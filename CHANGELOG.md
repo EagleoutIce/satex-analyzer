@@ -32,6 +32,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **An undefined name offers every installed package that defines it, the most general first:** xcolor before color for `\textcolor`. A package that loads the other one is not offered: tcolorbox is no fix for a TikZ picture.
 
+### LuaTeX
+
+- `fix` **A LuaTeX format keeps the Lua registers its dump filled.** expl3 keeps its integer arrays there: without them l3regex forked on empty arrays, and a regex-heavy document took 94 s instead of 3.
+
 ### Speed
 
 - `perf` **Less work per step:** the project-file test needs no `getcwd`, a round's writes are counted before they are gathered, and definition sites are kept in the binding.

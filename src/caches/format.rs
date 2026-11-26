@@ -61,6 +61,8 @@ pub struct Format {
     /// The commands the kernel wrote its definitions with, the name right
     /// after them ([`crate::caches::exports::written`]).
     definers: Vec<String>,
+    /// LuaTeX's `lua.bytecode` registers at `\dump` ([`crate::plugins::lua::fresh`]).
+    lua: Vec<(i64, Vec<u8>)>,
 }
 
 /// The run's diagnostic codes, fact tags and metadata fields are
@@ -729,6 +731,7 @@ impl Format {
             diagnostics: Vec::new(),
             gaps: Vec::new(),
             definers: Vec::new(),
+            lua: Vec::new(),
         })
     }
 
@@ -842,6 +845,15 @@ impl Format {
 
     pub(crate) fn with_definers(mut self, definers: Vec<String>) -> Format {
         self.definers = definers;
+        self
+    }
+
+    pub fn lua(&self) -> &[(i64, Vec<u8>)] {
+        &self.lua
+    }
+
+    pub(crate) fn with_lua(mut self, lua: Vec<(i64, Vec<u8>)>) -> Format {
+        self.lua = lua;
         self
     }
 
@@ -982,6 +994,7 @@ mod tests {
             diagnostics: vec![(1, "invalid-code".into(), "invalid code (8217)".into(), Span::new(3, 2, 1), 2)],
             gaps: vec![("unsupported-primitive".into(), 0)],
             definers: vec!["def".into()],
+            lua: vec![(1, b"return {}".to_vec())],
             wild: {
                 let mut wild = crate::analysis::machine::Wild::default();
                 wild.add("MT@inh@".into(), String::new(), false, Some(crate::engine::tex::Meaning::Unknown));

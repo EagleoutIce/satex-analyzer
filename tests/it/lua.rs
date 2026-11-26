@@ -539,3 +539,23 @@ fn a_package_beside_a_lualatex_document_is_found_from_another_directory() {
     assert_eq!(load.status, satex::analysis::facts::LoadStatus::Read);
     assert!(defined(&analysis, "beside"));
 }
+
+/// LuaTeX's `\dump` keeps no Lua state but the `lua.bytecode` registers, which the
+/// `pre_dump` callback fills: expl3 stores the kernel's integer arrays there and
+/// `\everyjob` reads them back. Dropped, every kernel array was empty in the job, so
+/// l3regex read nil ("Missing number") and forked on unknown text
+/// (`benches/docs/expl3_doc.tex`: 500M steps for 1.5M). Pins: an array the kernel made
+/// has its size in the document, and an entry written there reads back among zeros.
+#[test]
+fn a_format_keeps_the_lua_registers_its_dump_filled() {
+    let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
+    let source = r"\documentclass{article}\begin{document}\ExplSyntaxOn
+\int_compare:nNnT { \intarray_count:N \g__regex_state_active_intarray } > { 0 } { \gdef\kept{} }
+\intarray_gset:Nnn \g__regex_state_active_intarray { 5 } { 7 }
+\edef\x{ \__kernel_intarray_range_to_clist:Nnn \g__regex_state_active_intarray { 4 } { 6 } }
+\str_if_eq:VnT \x { 0,7,0 } { \gdef\read{} }
+\ExplSyntaxOff\end{document}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    assert!(defined(&analysis, "kept"), "the kernel's array is empty");
+    assert!(defined(&analysis, "read"), "{:?}", crate::support::codes(&analysis));
+}

@@ -31,6 +31,8 @@ pub struct Lua {
     pub(super) state: Option<mlua::Lua>,
     /// The runs in progress.
     pub(super) depth: usize,
+    /// The `lua.bytecode` registers of the format the job started from ([`run::dump`]).
+    pub dumped: Rc<Vec<(i64, Vec<u8>)>>,
 }
 
 /// Whether the one Lua state is `m`'s own: a copy of a machine (a checkpoint) whose state
@@ -39,9 +41,10 @@ pub fn in_step(m: &Machine) -> bool {
     run::in_step(m)
 }
 
-/// A job's fresh Lua state, as LuaTeX starts one after a format.
+/// A job's fresh Lua state, as LuaTeX starts one after a format, whose registers it finds.
 pub fn fresh(m: &mut Machine) {
-    m.lua = Default::default();
+    let dumped = Rc::new(run::dump(m));
+    m.lua = Lua { dumped, ..Default::default() };
     run::fresh(m);
 }
 

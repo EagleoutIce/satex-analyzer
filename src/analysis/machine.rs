@@ -4894,6 +4894,7 @@ impl<'a> Machine<'a> {
                     // The cache carries what the kernel build diagnosed.
                     self.restore_format_diagnostics(&cached);
                     let definers = cached.definers().to_vec();
+                    self.lua.dumped = Rc::new(cached.lua().to_vec());
                     let deltas = cached.install(&mut self.out.interner, &mut self.env);
                     self.catcodes = self.format_catcodes(&deltas);
                     self.replay_calls();
@@ -5073,6 +5074,7 @@ will look undefined",
                 format
                     .diagnosed(&self.out.facts.diagnostics, &self.gaps)
                     .with_definers(definers)
+                    .with_lua(self.lua.dumped.to_vec())
                     .with_catcodes(kernel.clone())
             });
         // Go on from the captured format whether it is stored or not, as a run that reads the

@@ -67,6 +67,9 @@ unsafe extern "C-unwind" {
 const FUNCTIONS: &str = "satex.functions";
 const TRACK: &str = "satex.track";
 const CHOICES: &str = "satex.choices";
+/// Registry keys of the prelude's two functions for [`dump`]: the registers' texts, and one put back.
+const DUMP: &str = "satex.dump";
+const UNDUMP: &str = "satex.undump";
 /// The outcomes one run is given at most: the bits `satex_choices` takes.
 const MAX_CHOICES: u32 = 16;
 /// What a run may still call once a test of an unknown value was given an outcome: it runs
@@ -163,6 +166,25 @@ pub(super) fn in_step(m: &Machine) -> bool {
     };
     let last = m.lua.state.as_ref().and_then(|lua| Some(lua.app_data_ref::<Shared>()?.last.get()));
     here == Some(last.unwrap_or(0))
+}
+
+/// What `\dump` keeps of the Lua state: it runs the `pre_dump` callback, and the format
+/// stores the `lua.bytecode` registers (LuaTeX manual, "Lua bytecode registers"; expl3 keeps
+/// the kernel's integer arrays there, which `\everyjob` reads back). Each register as the
+/// text it was loaded from; none when the state is not this path's own.
+pub(super) fn dump(m: &mut Machine) -> Vec<(i64, Vec<u8>)> {
+    if m.lua.state.is_none() {
+        return Vec::new();
+    }
+    let kept = RefCell::new(Vec::new());
+    // A run like any chunk's: the callbacks may `require` a module.
+    enter(m, Span::default(), None, None, |lua| {
+        let pairs: Vec<LV> = lua.named_registry_value::<mlua::Function>(DUMP)?.call(())?;
+        let register = |[n, code]: &[LV; 2]| Some((n.as_integer()?, code.as_string()?.as_bytes().to_vec()));
+        *kept.borrow_mut() = pairs.as_chunks::<2>().0.iter().filter_map(register).collect();
+        Ok(())
+    });
+    kept.into_inner()
 }
 
 /// A job starts with a fresh state (LuaTeX dumps none): no run is its last.
@@ -385,7 +407,10 @@ fn new_state(memory: u64, steps: u64) -> R<State> {
     // SAFETY: `satex_choices` is a `lua_CFunction` of this state's Lua (vendor/lua/lapi.c).
     lua.set_named_registry_value(CHOICES, unsafe { lua.create_c_function(satex_choices) }?)?;
     libraries.set("lpeg", lpeg)?;
-    lua.load(PRELUDE).set_name("=satex").set_mode(ChunkMode::Text).call::<()>(libraries)?;
+    let (dump, undump): (mlua::Function, mlua::Function) =
+        lua.load(PRELUDE).set_name("=satex").set_mode(ChunkMode::Text).call(libraries)?;
+    lua.set_named_registry_value(DUMP, dump)?;
+    lua.set_named_registry_value(UNDUMP, undump)?;
     Ok(lua)
 }
 
@@ -404,6 +429,12 @@ fn state(m: &mut Machine) -> Option<State> {
         if m.cfg.analysis.assume_environment {
             let getenv = lua.create_function(|_, name: String| Ok(std::env::var(name).ok())).ok()?;
             os.raw_set("getenv", getenv).ok()?;
+        }
+        // The registers of the format the job started from.
+        if let Ok(undump) = lua.named_registry_value::<mlua::Function>(UNDUMP) {
+            for (n, text) in m.lua.dumped.iter() {
+                undump.call::<()>((*n, lua.create_string(text).ok()?)).ok()?;
+            }
         }
         m.lua.state = Some(lua);
     }

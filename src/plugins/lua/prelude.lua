@@ -63,12 +63,19 @@ end
 local resume = coroutine.resume
 coroutine.resume = function(co, ...) return check(resume(co, ...)) end
 -- LuaTeX's Lua keeps these from 5.1 and 5.2.
-_G.unpack, _G.loadstring = table.unpack, function(s, name) return rawload(s, name, "t") end
+-- The text of each chunk loaded from a string: what a dumped format keeps of `lua.bytecode`.
+local sources = setmetatable({}, { __mode = "k" })
+local function textload(chunk, ...)
+  local f, e = rawload(chunk, ...)
+  if f and type(chunk) == "string" then sources[f] = chunk end
+  return f, e
+end
+_G.unpack, _G.loadstring = table.unpack, function(s, name) return textload(s, name, "t") end
 math.pow = function(x, y) return x ^ y end
 math.log10 = function(x) return math.log(x, 10) end
 math.ldexp = function(m, e) return m * 2.0 ^ e end
 -- No precompiled chunks.
-load = function(chunk, name, _, ...) return rawload(chunk, name, "t", ...) end
+load = function(chunk, name, _, ...) return textload(chunk, name, "t", ...) end
 -- The terminal is not the document.
 print = function() end
 collectgarbage = function(opt) if opt == "count" then return marker end return 0 end
@@ -327,3 +334,14 @@ setmetatable(_G, { __index = function(_, k)
   end
   if tainted(k) then unknown() end
 end })
+
+-- LuaTeX manual, "Lua bytecode registers": `\dump` runs `pre_dump` and stores the registers
+-- in the format, the one Lua state a job finds. Here: each register's text, and back.
+return function()
+  local pre, kept = registered.pre_dump, {}
+  if pre then pre() end
+  for n, f in pairs(lua.bytecode) do
+    if sources[f] then kept[#kept + 1] = n kept[#kept + 1] = sources[f] end
+  end
+  return kept
+end, function(n, text) lua.bytecode[n] = textload(text, nil, "t") end
