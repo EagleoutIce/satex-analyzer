@@ -1339,6 +1339,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   loop_entries: 256  # how often calls at one place may enter a loop afresh before it is summarized
     #! affects: precision, speed
     #! example: seven `\int_to_Hex:n` calls in one `\edef` stay exact
+  loop_copies: 2  # how often a call met in a copy of its caller's text (a beamer slide, a `\foreach` pass) counts as another call before copies are passes of the loop
+    #! affects: precision, speed
+    #! example: a `\foreach` over 30 items summarizes its body after 2 copies
   build_runs: 5  # how many LaTeX runs satex simulates to settle .aux, .toc and the rest. 1 runs once with no earlier files
     #! affects: precision, speed
     #! example: `1`: `\ref` and `\tableofcontents` read nothing from an earlier run

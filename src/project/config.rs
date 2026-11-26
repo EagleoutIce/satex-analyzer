@@ -122,6 +122,10 @@ pub struct Limits {
     /// pass of it, so the loop is summarized: sibling calls on one line (`\int_to_Hex:n` seven
     /// times in an `\edef`) stay exact up to this.
     pub loop_entries: u16,
+    /// How often a call met in a copy of its caller's text (beamer's slides of one frame, an
+    /// enclosing loop's next pass) counts as another call before such copies are passes of the
+    /// loop, so a body replayed per pass (`\foreach`) is summarized.
+    pub loop_copies: u16,
     /// How many runs of the build (latexmk's rounds) the analysis takes to
     /// reach the files' fixpoint; past them what still changes is unknown.
     /// 1 runs once, with no file of an earlier run.
@@ -330,6 +334,7 @@ impl Limits {
             "heads_apart" => self.heads_apart.into(),
             "widen_after" => self.widen_after.into(),
             "loop_entries" => self.loop_entries.into(),
+            "loop_copies" => self.loop_copies.into(),
             "recursion_depth" => self.recursion_depth.into(),
             "loop_heads" => self.loop_heads.into(),
             "call_summary_after" => self.call_summary_after.into(),
@@ -442,6 +447,7 @@ impl Default for Limits {
             meaning_splits: 4,
             widen_after: 3,
             loop_entries: 256,
+            loop_copies: 2,
             build_runs: 5,
             build_widen_after: 2,
             recursion_depth: 100,

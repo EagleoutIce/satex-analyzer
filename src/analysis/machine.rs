@@ -1913,6 +1913,9 @@ pub(crate) struct Scratch {
     /// Per loop identity, across drives: how often it was summarized, and
     /// how often it was entered afresh (capped in explore.rs).
     pub(crate) loop_summaries: HashMap<LoopId, (u32, u32)>,
+    /// Per loop point: how often a call met in a copy of its caller's text (an enclosing
+    /// loop's next pass replays it) counted as another call ([`Machine::loop_head`]).
+    pub(crate) loop_copies: HashMap<LoopId, u32>,
     /// The loops this path continues the summary of: never dropped as
     /// their re-entry.
     pub(crate) summary_of: Rc<Vec<LoopId>>,

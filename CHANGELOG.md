@@ -32,6 +32,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **An undefined name offers every installed package that defines it, the most general first:** xcolor before color for `\textcolor`. A package that loads the other one is not offered: tcolorbox is no fix for a TikZ picture.
 
+### Loops
+
+- `perf` **A body a loop replays (`\foreach`) is summarized again after `limits.loop_copies` copies.** Each copy counted as a fresh call, so nothing was summarized.
+
 ### Build reruns
 
 - `fix` **A lint stopped by `limits.seconds` inside a run goes on from there next time.** It started the build over.

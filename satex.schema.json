@@ -3319,6 +3319,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "loop_copies": {
+          "default": 2,
+          "description": "how often a call met in a copy of its caller's text (a beamer slide, a `\\foreach` pass) counts as another call before copies are passes of the loop",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "precision",
+            "speed"
+          ],
+          "x-example": "a `\\foreach` over 30 items summarizes its body after 2 copies"
+        },
         "loop_entries": {
           "default": 256,
           "description": "how often calls at one place may enter a loop afresh before it is summarized",

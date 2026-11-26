@@ -1170,7 +1170,11 @@ impl Machine<'_> {
                 pending(&[f]).is_some_and(|t| !t.iter().any(|t| t.cs().is_some_and(|s| self.is_unknown_marker(s))))
             })
             .collect();
-        let reentry = |l: &Loop| {
+        // A copy of the caller's text counts as another call (beamer's slides of one frame)
+        // only `limits.loop_copies` times per point: past that, a copy is a pass, so a body an
+        // enclosing loop replays (`\foreach`) is summarized like any loop.
+        let copies = self.scratch.loop_copies.get(&id).is_none_or(|&n| n < u32::from(self.limits.loop_copies));
+        let reentry_by = |l: &Loop, copies: bool| {
             l.id == id && l.depth.1 <= depth.1 && l.depth.2 <= depth.2 && {
                 // Walk up from the bottom while the entry's levels are unchanged
                 // (same list at the same position). If a level was read further
@@ -1181,7 +1185,10 @@ impl Machine<'_> {
                     if !equal {
                         // The same text at another place, or a copy of it (an
                         // enclosing loop's next pass replays it): another call.
-                        read = l.levels[m].same_text(&levels[m]);
+                        read = match copies {
+                            true => l.levels[m].same_text(&levels[m]),
+                            false => l.levels[m] == levels[m],
+                        };
                         break;
                     }
                     m += 1;
@@ -1207,6 +1214,7 @@ impl Machine<'_> {
                 m > 0 && !sibling && !read && !tail
             }
         };
+        let reentry = |l: &Loop| reentry_by(l, copies);
         // Met again after an enclosing loop passed a page: this is a call from
         // that loop's next pass, not a pass of this loop. Page building repeats
         // per page, and only the outermost loop counts.
@@ -1284,6 +1292,9 @@ impl Machine<'_> {
         // only `limits.loop_entries` times per point. After that every entry is
         // a re-entry, so every point is summarized after finitely many passes.
         let fresh = !paths.loops.iter().any(|l| l.id == id && reentry(l));
+        if fresh && copies && paths.loops.iter().any(|l| reentry_by(l, false)) {
+            *self.scratch.loop_copies.entry(id).or_default() += 1;
+        }
         let counts = self.scratch.loop_summaries.entry(id).or_default();
         counts.1 += u32::from(fresh && !paged_meet);
         let (summaries, capped) = (counts.0, counts.1 > u32::from(self.cfg.limits.loop_entries));
