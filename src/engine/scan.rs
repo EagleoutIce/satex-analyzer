@@ -1164,14 +1164,22 @@ impl Machine<'_> {
                 }
                 continue;
             }
-            match self.digit(token, DECIMAL) {
-                Some(d) => {
+            // One unknown digit (a place of a number spelled one digit at a time, pgfmath's
+            // `\\pgfmath@number`): the least digit it may be in the least, a 9 in the most.
+            let unknown = match token.tok {
+                Tok::Chr(c, Catcode::Other) if crate::engine::tex::is_unknown_digit(c) => {
+                    Some((i64::from(c == crate::engine::tex::UNKNOWN_NONZERO), 9))
+                }
+                _ => None,
+            };
+            match self.digit(token, DECIMAL).map(|d| (d, d)).or(unknown) {
+                Some((least, most)) => {
                     nines |= shifted;
                     if !lo_end {
-                        lo.push(d);
+                        lo.push(least);
                     }
                     if !nines {
-                        hi.push(d);
+                        hi.push(most);
                     }
                 }
                 None => {

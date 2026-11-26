@@ -298,6 +298,20 @@ fn a_line_that_may_be_missing_parts_the_path_and_the_paths_meet_again() {
     assert!(crate::support::defined(&analysis, "one"), "either choice defines it");
 }
 
+/// A dimension whose fraction holds an unknown digit, one place as a digit walk leaves it
+/// (pgfmath's `\\pgfmath@number` assembled digit by digit), reads that place as a digit: the
+/// whole `1.?pt` is the dimension, nothing is left to typeset. Bug pinned (2026-11-26, a
+/// tcolorbox of unknown height): the fraction ended at the unknown digit, the unit read as
+/// missing, and the digit and `pt` were typeset as stray text inside the box.
+#[test]
+fn an_unknown_digit_in_a_fraction_is_one_of_its_places() {
+    let digit = char::from_u32(0x10_FFFE).expect("the unknown digit");
+    let analysis = analyze(&format!("\n\\dimen1=1.{digit}5pt\\relax\\ifdim\\dimen1<2pt \\gdef\\below{{}}\\fi"));
+    assert!(crate::support::defined(&analysis, "below"), "1.?5pt is below 2pt");
+    let text = &analysis.facts.text.chars;
+    assert!(!text.contains('p') && !text.contains(digit), "stray text {text:?}");
+}
+
 /// A `\csname` over one unknown digit asks the same of every name it may build where those names
 /// hold one meaning (a dispatch table, as pgfmath's `pgfmath@token@numeric@0` to `9`): a test of the
 /// built name against `\relax` is decided and no path parts. A digit of ten values parts none, so

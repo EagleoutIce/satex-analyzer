@@ -36,6 +36,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **A LuaTeX format keeps the Lua registers its dump filled.** expl3 keeps its integer arrays there: without them l3regex forked on empty arrays, and a regex-heavy document took 94 s instead of 3.
 
+### Dimensions
+
+- `fix` **An unknown digit in a fraction reads as one of its places.** The scan stopped there, and the digit and `pt` were typeset as text (a box of unknown height in a tcolorbox).
+
 ### Speed
 
 - `perf` **Less work per step:** the project-file test needs no `getcwd`, a round's writes are counted before they are gathered, and definition sites are kept in the binding.
