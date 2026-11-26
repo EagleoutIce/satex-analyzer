@@ -15723,6 +15723,10 @@ will look undefined",
             && self.split(sym, span, classes.len(), |m, arm| {
                 m.joined_arm();
                 m.refine_to(sym, &classes[arm].1);
+                // A name scan that joins its arms splits per name at its end: each name's
+                // path takes this meaning again, so the text read after the name (an
+                // `\\xdef` body over the same macro) agrees with the name built.
+                m.note_took(sym, Narrowed::Texts(classes[arm].1.clone().into()));
                 true
             })
     }
