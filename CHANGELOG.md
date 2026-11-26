@@ -13,6 +13,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Playground
 
+- `fix` **A click on the PDF lands where it was made.** A mouse event names a whole pixel, and the page read it as the pixel's edge: every click landed up to a pixel to the left, and a click at the end of "first." typed before the period. A click now passes a character where its ink centre is, not at its nearest edge, so a narrow period counts as clicked when its ink is.
 - `fix` **The origins layer tints a macro's argument again.** In `\greet{world}` only the macro's own text was tinted: the run now places an argument at its own column and the macro's text at the call's closing brace, which the layer did not read as one call.
 
 ### Build and infrastructure

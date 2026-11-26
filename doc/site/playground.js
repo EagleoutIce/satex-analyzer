@@ -7130,6 +7130,9 @@
   }
   /** A page's size in bp, from its image. */
   const pageSize = (img) => [img.naturalWidth * 72 / pdf.dpi, img.naturalHeight * 72 / pdf.dpi];
+  /** A mouse event's whole pixel (`clientX`) stands for the pixel it is in: its centre is half a pixel further. Read as
+   * the pixel's edge, every click landed up to a pixel left of where it was (a click after "first." typed before the period). */
+  const PX = 0.5;
   /** A build's SyncTeX records and words by page and by source line, grouped once per build (keyed by the build's
    * own arrays: a page kept from an older build asks that build's). Every question about a page or a line reads its
    * group: a scan of all records per question took minutes on a book (900 000 records, asked once per finding, row and key). */
@@ -7319,7 +7322,7 @@
   pdfBody.addEventListener('dblclick', (e) => {
     const img = e.target.closest('.pdf-page img') ?? (e.target.closest('.pdf-ov:not(.pdf-keys), .pdf-caret, .pdf-echo') && e.target.closest('.pdf-page')?.querySelector('img'));
     if (!img?.naturalWidth || pdf?.slice || $('play-pdf').classList.contains('pdf-other')) return;
-    const [w, h] = pageSize(img), r = img.getBoundingClientRect(), page = +img.parentElement.dataset.page, x = (e.clientX - r.left) / r.width * w, y = (e.clientY - r.top) / r.height * h;
+    const [w, h] = pageSize(img), r = img.getBoundingClientRect(), page = +img.parentElement.dataset.page, x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
     // outside the text zone: the Page layout widget on the matching tab (a page number: its numbering; the header or
     // footer band without the document's own text: that field; a side margin: the margins)
     const zone = pdfZone(page, x, y, w, h);
@@ -7382,7 +7385,7 @@
     const img = e.target.closest('.pdf-page img') ?? (e.target.closest('.pdf-ov:not(.pdf-keys)') && e.target.closest('.pdf-page')?.querySelector('img'));
     if (!img || pdf.slice) return;
     const [w, h] = pageSize(img), r = img.getBoundingClientRect(), page = +img.parentElement.dataset.page;
-    const x = (e.clientX - r.left) / r.width * w, y = (e.clientY - r.top) / r.height * h;
+    const x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
     // the header or footer band: text the document writes there types as anywhere, the rest (empty space, a running
     // title the class sets) opens the Page layout widget's header and footer at the field of the click's third; in
     // Type mode the footer's generated text and empty space type into its cell (pdfFootAt)
@@ -7490,9 +7493,9 @@
     const img = e.button === 0 && !pdf?.slice && (e.target.closest('.pdf-page img') ?? (e.target.closest('.pdf-ov:not(.pdf-keys)') && e.target.closest('.pdf-page')?.querySelector('img')));
     if (!img?.naturalWidth || !pdf?.wordList) return;
     const page = +img.parentElement.dataset.page, words = pdfWordsOn(page), id = e.pointerId, [x0, y0] = [e.clientX, e.clientY];
-    const at = (m) => { const [w, h] = pageSize(img), r = img.getBoundingClientRect(); return PE.nearest(words, (m.clientX - r.left) / r.width * w, (m.clientY - r.top) / r.height * h); };
+    const at = (m) => { const [w, h] = pageSize(img), r = img.getBoundingClientRect(); return PE.nearest(words, (m.clientX + PX - r.left) / r.width * w, (m.clientY + PX - r.top) / r.height * h); };
     // the character boundary of word `k` nearest the pointer (pdfBounds): a drag may start or end inside a word
-    const col = (k, m) => { const [w] = pageSize(img), r = img.getBoundingClientRect(), x = (m.clientX - r.left) / r.width * w, xs = pdfBounds(img, words[k]);
+    const col = (k, m) => { const [w] = pageSize(img), r = img.getBoundingClientRect(), x = (m.clientX + PX - r.left) / r.width * w, xs = pdfBounds(img, words[k]);
       let best = 0; xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[best] - x)) best = i; }); return best; };
     const a = at(e), ca = a >= 0 ? col(a, e) : 0;
     let on = false;
@@ -9098,7 +9101,7 @@
     const img = e.target.closest?.('.pdf-page')?.querySelector('img');
     if (!img?.naturalWidth) return null;
     const [w, h] = pageSize(img), r = img.getBoundingClientRect();
-    return [+img.parentElement.dataset.page, (e.clientX - r.left) / r.width * w, (e.clientY - r.top) / r.height * h, w / r.width, img];
+    return [+img.parentElement.dataset.page, (e.clientX + PX - r.left) / r.width * w, (e.clientY + PX - r.top) / r.height * h, w / r.width, img];
   }
   /** The node at a page point and whether the point is on its frame: a band around the outline, its text inside. */
   function tikzHit(pt) {
@@ -10004,7 +10007,7 @@
       for (const el of pdfBody.querySelectorAll('.pdf-refpick')) el.remove();
       const img = e.target.closest?.('.pdf-page')?.querySelector('img'), page = +(img?.parentElement.dataset.page ?? 0);
       if (!img?.naturalWidth || !pdf?.wordList) return;
-      const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * w, y = (e.clientY - r.top) / r.height * h;
+      const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
       const word = pdfWordUnder(page, x, y), o = word && refUnder(page, word);
       if (!o) return;
       const el = Object.assign(document.createElement('span'), { className: 'pdf-refpick', title: `${o.kind === 'cite' ? 'Cites' : 'Refers to'} ${o.key}: click to switch it` });
@@ -10045,7 +10048,7 @@
     // the columns as written, asked once a table may be under the pointer
     if (img && pdfCols?.file !== state.file) pdfColsAsk();
     if (img?.naturalWidth && pdfCols?.file === state.file && pdf?.boxes) {
-      const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * w, y = (e.clientY - r.top) / r.height * h;
+      const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
       // the label row above the table counts as the table
       hit = pdfCols.tables.findIndex((t) => { const b = PE.extent(pdf.boxes, state.file, t); return b && b.page === page && x >= b.x && x <= b.x + b.w && y >= b.y - b.h - 14 && y <= b.y + b.d; });
     }
@@ -10398,7 +10401,7 @@
     if (made) return madeOpen(hit.file, made, { view: 'pdf', page, word, k: pdfK(page, x, word) + Math.max(0, word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u)) });
     // the boundary between two characters nearest the click
     // the clicked glyph boundary, kept: the caret is drawn there until a key moves it or a new build places its offset
-    const img = pdfImg(page), xs = img?.naturalWidth ? pdfBounds(img, word) : null, at = xs ? xs[PE.boundaryAt(xs, x)] : null;
+    const img = pdfImg(page), xs = img?.naturalWidth ? pdfBounds(img, word) : null, at = xs ? xs[xs.mid.filter((m) => m < x).length] : null;
     caretPut({ view: 'pdf', page, word, x: at, build: img?.__build ?? pdf }, hit.file, hit.line, word[5].normalize('NFKC'), pdfK(page, x, word), nth, () => readAt(hit.file, hit.line, word[5]), false, null, named);
   }
   /** The first of the macro-made characters (rowOrigins' `made`) a word set from about line `line` of `file` spells, null if none. */
@@ -10437,7 +10440,7 @@
     pdfMenuShow();
   }
   /** The boundary between two characters of `word` nearest `x`: the clicked character's index. */
-  const pdfK = (page, x, word) => { const img = pdfImg(page), lead = word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u); return (img ? PE.boundaryAt(pdfBounds(img, word), x) : Math.round((x - word[1]) / Math.max(1, word[3] - word[1]) * word[5].length)) - Math.max(0, lead); };
+  const pdfK = (page, x, word) => { const img = pdfImg(page), lead = word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u); return (img ? pdfBounds(img, word).mid.filter((m) => m < x).length : Math.round((x - word[1]) / Math.max(1, word[3] - word[1]) * word[5].length)) - Math.max(0, lead); };
   /** A word of a table of contents, list of figures or of tables: SyncTeX sets it from line n of the `.toc`, `.lof`,
    * `.lot` the build wrote, one `\contentsline` a line, so the n-th entry (PE.entries) is where its text is written:
    * the short title if there is one. Typing goes there, never into the build's file. */
@@ -12564,7 +12567,9 @@
   const pdfSymbol = (name) => { const s = self.satexMath?.sym?.(name); return !s ? '' : /^(bin|rel)$/.test(s[2]) ? ` ${s[0]} ` : s[0]; };
   let pdfEchoCtx = null, pdfInkCanvas = null;
   /** Word `w`'s caret stops on page image `img`, in bp: its character boundaries as the echo font spaces them, each
-   * inner one moved to the gap between glyphs the page's pixels show near it. Once per word and image. */
+   * inner one moved to the gap between glyphs the page's pixels show near it. `mid`: each glyph's ink centre, where a
+   * click passes from before it to after it (a period's ink sits at the left of its advance: a click right of the ink
+   * is after the period). Once per word and image. */
   const pdfBoundsOf = new WeakMap();
   function pdfBounds(img, w) {
     let memo = pdfBoundsOf.get(img);
@@ -12584,7 +12589,13 @@
       for (let p = 0; p < d.length; p += 4) ink[(p >> 2) % sw] += (765 - d[p] - d[p + 1] - d[p + 2]) * d[p + 3] / 255;
       const reach = (w[3] - w[1]) / Math.max(1, text.length) * k / 3;
       for (let i = 1; i < text.length; i++) xs[i] = (sx + PE.inkSnap(xs[i] * k - sx, ink, reach)) / k;
+      xs.mid = xs.slice(1).map((b, i) => {
+        let m = 0, n = 0;
+        for (let c = Math.max(0, Math.round(xs[i] * k - sx)); c < Math.min(sw, Math.round(b * k - sx)); c++) { m += c * ink[c]; n += ink[c]; }
+        return n > 0 ? (sx + m / n + 0.5) / k : (xs[i] + b) / 2;
+      });
     } catch {} // a page that cannot be read (tainted, not decoded) keeps the measured boundaries
+    xs.mid ??= xs.slice(1).map((b, i) => (xs[i] + b) / 2);
     memo.by.set(key, xs);
     return xs;
   }
