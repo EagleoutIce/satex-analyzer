@@ -202,6 +202,38 @@ fn a_build_cut_between_runs_goes_on_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A build whose run `limits.seconds` cut is kept as its last whole run with the files the
+/// cut run read. The next process starts that run again instead of run 1, and ends with the
+/// facts of a build nothing cut. Before, only a cut between two runs was kept: a build whose
+/// runs are long (a thesis) began at run 1 in every process and never ended.
+#[test]
+fn a_build_cut_inside_a_run_goes_on_with_that_run_in_the_next_process() {
+    if !installed() {
+        return;
+    }
+    let dir = project("pending-inside");
+    let mut cfg = config(&dir);
+    cfg.limits.seconds = 3600;
+    let doc = dir.join("doc.tex");
+    let source = "\\documentclass{article}\\begin{document}\\tableofcontents\\section{A}\\label{a}\
+        See \\ref{a} and \\pageref{z}.\\newpage\\section{B}\\label{z}\\end{document}\n";
+    let whole = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
+    analyze(&doc, source, &whole);
+    let whole = analyze(&doc, source, &whole);
+    assert!(whole.build_runs > 1, "the build needs a second run: {}", whole.build_runs);
+    let last = whole.build_runs;
+    satex::analysis::machine::RUN_CUT.set(last);
+    let cut = analyze(&doc, source, &cfg);
+    satex::analysis::machine::RUN_CUT.set(0);
+    let pending = cut.build_pending.as_ref().map(|p| p.run);
+    assert!(cut.stopped() && pending == Some(last - 1), "{pending:?} {:?}", cut.limits);
+    let next = analyze(&doc, source, &cfg);
+    assert!(!served(&next) && !next.stopped(), "{:?} {:?}", next.package_caches, next.limits);
+    assert_eq!(next.build_runs, last, "the next process starts at the cut run");
+    assert_eq!(differs_unordered(&whole, &next), None, "the build in two processes differs from the build in one");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A finished build is kept with the files it left. The next process builds an edited text
 /// from them: an edit that changes no build file settles in one run, one that adds a label
 /// takes the runs that change needs, and both end with the facts of a build from nothing.

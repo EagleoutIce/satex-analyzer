@@ -228,6 +228,11 @@ thread_local! {
     /// For tests: the build takes its time as used up after this run (0: the clock decides).
     #[doc(hidden)]
     pub static BUILD_CUT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// For tests: the build's time ends inside this run (0: the clock decides).
+    #[doc(hidden)]
+    pub static RUN_CUT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Whether the run on this thread is the one [`RUN_CUT`] names.
+    static CUT_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 thread_local! {
@@ -3793,7 +3798,9 @@ impl<'a> Machine<'a> {
             let mut laps = crate::util::progress::Laps::new(cfg.verbose >= 2, "build run");
             let bbl = Machine::bbl_path(&base, path);
             let early = bbl.as_ref().filter(|at| !crate::project::overlay::holds(at));
+            CUT_NOW.set(RUN_CUT.get() == run);
             let mut analysis = checkpoints.analyze(source, path);
+            CUT_NOW.set(false);
             laps.lap("run");
             analysis.build_runs = run;
             // A `.bbl` the run made itself when it looked for one ([`Machine::early_tool_file`]) is
@@ -3837,6 +3844,11 @@ impl<'a> Machine<'a> {
                     earlier.limits.push(hit);
                 }
                 earlier.exhausted = true;
+                // Time cut the run, not the build: a later process starts this run again
+                // from the files it read, with its own time.
+                if cfg.limits.seconds > 0 && earlier.limits.iter().any(|hit| hit.key == "seconds") {
+                    earlier.build_pending = Some(Box::new(Machine::pending(run - 1, &mut placed, &widened, &written)));
+                }
                 earlier.facts.diagnostics.push(crate::analysis::facts::Diagnostic {
                     severity: Severity::Imprecision,
                     code: "budget-exhausted",
@@ -3979,14 +3991,7 @@ impl<'a> Machine<'a> {
                     at: Span::default(),
                     count: 1,
                 });
-                let mut written: Vec<_> =
-                    written.iter().map(|(at, texts)| (at.clone(), texts.iter().cloned().collect::<Vec<_>>())).collect();
-                written.iter_mut().for_each(|(_, texts)| texts.sort());
-                written.sort();
-                let mut widened: Vec<_> = widened.iter().cloned().collect();
-                widened.sort();
-                let files = Machine::build_files(&mut placed);
-                analysis.build_pending = Some(Box::new(BuildPending { run, files, widened, written }));
+                analysis.build_pending = Some(Box::new(Machine::pending(run, &mut placed, &widened, &written)));
                 break analysis;
             }
             if let Some(hear) = &checkpoints.between_runs {
@@ -4009,6 +4014,22 @@ impl<'a> Machine<'a> {
         (analysis.package_caches, analysis.format) = caches.unwrap_or_default();
         analysis.written_runs = history;
         analysis
+    }
+
+    /// The build after its run `run`, for a later process to go on from.
+    fn pending(
+        run: u32,
+        placed: &mut Vec<PathBuf>,
+        widened: &HashSet<PathBuf>,
+        written: &HashMap<PathBuf, HashSet<String>>,
+    ) -> BuildPending {
+        let mut written: Vec<_> =
+            written.iter().map(|(at, texts)| (at.clone(), texts.iter().cloned().collect::<Vec<_>>())).collect();
+        written.iter_mut().for_each(|(_, texts)| texts.sort());
+        written.sort();
+        let mut widened: Vec<_> = widened.iter().cloned().collect();
+        widened.sort();
+        BuildPending { run, files: Machine::build_files(placed), widened, written }
     }
 
     /// The build's files in the overlay, by path.
@@ -9839,7 +9860,8 @@ will look undefined",
         } else if used >= self.cfg.limits.facts {
             ("fact budget", "facts")
         } else if self.cfg.limits.seconds > 0
-            && self.started.elapsed().saturating_sub(self.out.caching).as_secs() >= self.cfg.limits.seconds
+            && (self.started.elapsed().saturating_sub(self.out.caching).as_secs() >= self.cfg.limits.seconds
+                || CUT_NOW.get() && !self.reading_format())
         {
             ("time limit", "seconds")
         } else if self.cfg.limits.memory.as_u64() > 0

@@ -24,12 +24,17 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **The prompt no longer covers the page's last lines.** Its examples fold into one line.
 
+### Contrast lint
+
+- `fix` **Text that never reaches the page gets no contrast finding.** A box title typeset on a path that was later dropped was checked against the white page.
+
 ### Package suggestions
 
 - `fix` **An undefined name offers every installed package that defines it, the most general first:** xcolor before color for `\textcolor`. A package that loads the other one is not offered: tcolorbox is no fix for a TikZ picture.
 
 ### Build reruns
 
+- `fix` **A lint stopped by `limits.seconds` inside a run goes on from there next time.** It started the build over.
 - `fix` **The reruns settle.** A file that keeps changing is joined into one text, not kept once more per run. A line only some runs wrote reads as that line or none.
 - `fix` **Page numbers read back from the build's files stay numbers**, so a counter per page stays one per page.
 
