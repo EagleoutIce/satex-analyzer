@@ -3927,12 +3927,7 @@ impl<'a> Machine<'a> {
                     let seen = written.entry(at.clone()).or_default();
                     let text = match text {
                         Some(t) if run + 1 < runs && !widen => t.clone(),
-                        Some(t) => widen_text(
-                            now.as_deref().unwrap_or_default(),
-                            t,
-                            usize::from(cfg.limits.meaning_set),
-                            |x| seen.contains(x),
-                        ),
+                        Some(t) => widen_text(now.as_deref().unwrap_or_default(), t, |x| seen.contains(x)),
                         None => crate::engine::tex::UNKNOWN_ANY.to_string(),
                     };
                     seen.extend(fresh);
@@ -5748,6 +5743,7 @@ will look undefined",
     }
 
     pub fn take_stream_line(&mut self, stream: i64) -> Option<String> {
+        self.choose_stream_line(stream);
         self.use_stream(stream);
         // The lines stay shared. Only the position moves, so a snapshot of
         // the streams costs nothing however long the file is.
@@ -5779,6 +5775,91 @@ will look undefined",
         self.read_on(self.region.span, true);
         // tex.web § 31 `input_ln`: trailing spaces are dropped.
         Some(line.trim_end_matches(' ').to_string())
+    }
+
+    /// The line at the stream's place, when a join of build runs left it one of
+    /// several ([`crate::engine::tex::LINE_OR`]): a path per line, on which the
+    /// stream holds it. No line moves the stream past it, to the next. Where no
+    /// more paths may part, it is an unknown line: any lines, none too.
+    fn choose_stream_line(&mut self, stream: i64) {
+        loop {
+            let Some([At { lines, lo, hi }]) = self.streams.get(&stream).map(|t| &t[..]) else { return };
+            let Some(line) = (lo == hi).then(|| lines.get(*lo)).flatten() else { return };
+            if !line.contains(crate::engine::tex::LINE_OR) {
+                return;
+            }
+            let choices: Vec<String> = line.split(crate::engine::tex::LINE_OR).map(str::to_string).collect();
+            let at = *lo;
+            let span = self.region.span;
+            let mut taken = None;
+            let parted = self.split(self.unknown, span, choices.len(), |_, arm| {
+                taken = Some(arm);
+                true
+            });
+            let chosen = match taken.filter(|_| parted) {
+                Some(i) => choices[i].clone(),
+                None => crate::engine::tex::UNKNOWN_ANY.to_string(),
+            };
+            let Some(texts) = Rc::make_mut(&mut self.streams).get_mut(&stream) else { return };
+            let [At { lines, lo, hi }] = &mut Rc::make_mut(texts)[..] else { return };
+            if chosen.is_empty() {
+                (*lo, *hi) = (at + 1, at + 1);
+                self.source_progress += 1;
+                continue;
+            }
+            Rc::make_mut(lines)[at] = chosen;
+            return;
+        }
+    }
+
+    /// A line of a file the mouth reads, when a join of build runs left it one
+    /// of several ([`crate::engine::tex::LINE_OR`]): read as `\\ifcase` over an
+    /// unknown number with an arm per line (an empty one for no line), so the arms
+    /// part and join at its `\\fi` like any undecided conditional, inside the
+    /// command that reads the file too. The line itself reads as an empty comment,
+    /// so the lines keep their numbers. A line holding a conditional, or read where
+    /// `%` is no comment, is a line of unknown text.
+    fn choose_line(&mut self, choices: &[String]) {
+        let Some(Frame::File { mouth, .. }) = self.input.last() else { return };
+        let span = mouth.here();
+        let comment = self.catcodes.get('%') == Catcode::Comment;
+        let arms: Vec<Vec<Token>> =
+            choices.iter().map(|c| self.tokenize(c).into_iter().map(|t| Token::new(t.tok, span)).collect()).collect();
+        let conditional = |m: &Self, t: &Token| {
+            t.cs().is_some_and(|s| {
+                matches!(
+                    m.env.meaning(s).prim(),
+                    Some(Primitive::If(_) | Primitive::Fi | Primitive::Else | Primitive::Or)
+                )
+            })
+        };
+        let plain = comment && !arms.iter().flatten().any(|t| conditional(self, t));
+        let text = if plain { "%".to_string() } else { crate::engine::tex::UNKNOWN_ANY.to_string() };
+        if let Some(Frame::File { mouth, .. }) = self.input.last_mut() {
+            Rc::make_mut(mouth).put_line(&text);
+        }
+        if !plain {
+            return;
+        }
+        let prim = |m: &mut Self, name: &str, p: Primitive| {
+            let sym = m.intern(&format!("\u{2}line choice:{name}"));
+            if m.env.slot(sym).is_none() {
+                m.env.constant(sym, crate::engine::env::Binding::builtin(Meaning::Primitive(p)));
+            }
+            Token::new(Tok::Cs(sym), span)
+        };
+        let num = crate::engine::value::Num::range(0, arms.len() as i64 - 1);
+        let mut toks = vec![prim(self, "ifcase", Primitive::If(crate::engine::builtins::Cond::Case))];
+        toks.extend(self.digits_in(num, span));
+        toks.push(Token::new(Tok::Chr(' ', Catcode::Space), span));
+        for (i, arm) in arms.into_iter().enumerate() {
+            if i > 0 {
+                toks.push(prim(self, "or", Primitive::Or));
+            }
+            toks.extend(arm);
+        }
+        toks.push(prim(self, "fi", Primitive::Fi));
+        self.push_tokens(toks.into());
     }
 
     /// Whether the kernel is being read, as an `-ini` run reads it.
@@ -5936,6 +6017,11 @@ will look undefined",
                 if matches!(self.input.last(), Some(Frame::File { .. } | Frame::Pseudo { .. })) {
                     self.leak_call_recs();
                 }
+            }
+            if let Some(Frame::File { mouth, .. }) = self.input.last()
+                && let Some(choices) = mouth.line_choices()
+            {
+                self.choose_line(&choices);
             }
             let Self { input, catcodes, end_line, out, own_files, .. } = self;
             match input.last_mut() {
@@ -18553,18 +18639,19 @@ fn line_key(l: &str) -> &str {
 }
 
 /// `new` joined into the texts `old` holds, each new text into its
-/// nearest ([`nearness`]). A text whose lines pair with none stays apart
-/// while fewer than `bound` are kept, so reruns settle. A text an earlier
-/// run wrote too (`seen`: the runs cycle) keeps digits place by place; a
-/// new one (the runs grow) widens its digits to any.
-fn widen_text(old: &str, new: &str, bound: usize, seen: impl Fn(&str) -> bool) -> String {
+/// nearest ([`nearness`]), never kept apart: a widened file only joins, so
+/// its lines climb the written-character lattice and the reruns settle. A
+/// text kept apart per rerun grew the file each run (a thesis built five
+/// times, its readers forking over the copies). A text an earlier run wrote
+/// too (`seen`: the runs cycle) keeps digits place by place; a new one (the
+/// runs grow) widens its digits to any.
+fn widen_text(old: &str, new: &str, seen: impl Fn(&str) -> bool) -> String {
     let mut texts: Vec<String> = texts_of(old).into_iter().map(str::to_string).collect();
     for t in texts_of(new) {
-        let full = texts.len() >= bound.max(1);
         match texts.iter_mut().max_by_key(|x| nearness(x, t)) {
             Some(x) if x == t => {}
-            Some(x) if full || nearness(x, t).0 => *x = join_written(x, t, seen(t)),
-            _ => texts.push(t.to_string()),
+            Some(x) => *x = join_written(x, t, seen(t)),
+            None => texts.push(t.to_string()),
         }
     }
     texts.join(&format!("{}\n", crate::engine::tex::TEXT_OR))
@@ -18686,8 +18773,15 @@ fn join_written(a: &str, b: &str, digits: bool) -> String {
         }
     }
     let stretch = |out: &mut Vec<String>, p: &[&str], q: &[&str]| {
-        if p.len() == q.len() {
-            p.iter().zip(q).for_each(|(p, q)| push(out, join_line(p, q, digits)));
+        // Lines in place pair where they set the same thing or differ in no name
+        // (labels renumbered); others are each there or not.
+        let alike =
+            |p: &&str, q: &&str| line_key(p) == line_key(q) || wide(p) || wide(q) || !wide(&join_line(p, q, digits));
+        if p.len() == q.len() && p.iter().zip(q).all(|(p, q)| alike(p, q)) {
+            p.iter().zip(q).for_each(|(p, q)| push(out, pair_lines(p, q, digits)));
+        } else if let Some(lines) = optional_lines(p, q) {
+            // Lines one text has and the other has not: each this line or none.
+            lines.into_iter().for_each(|l| push(out, l));
         } else {
             // Line ends read back as spaces, an empty line as `\par`.
             let class = p.iter().chain(q).fold(crate::engine::tex::TextClass::SPACE.0, |c, l| {
@@ -18700,7 +18794,7 @@ fn join_written(a: &str, b: &str, digits: bool) -> String {
     while i < mx.len() && j < my.len() {
         if line_key(mx[i]) == line_key(my[j]) {
             stretch(&mut out, &mx[from.0..i], &my[from.1..j]);
-            push(&mut out, join_line(mx[i], my[j], digits));
+            push(&mut out, pair_lines(mx[i], my[j], digits));
             (i, j) = (i + 1, j + 1);
             from = (i, j);
         } else if common[i + 1][j] >= common[i][j + 1] {
@@ -18712,6 +18806,85 @@ fn join_written(a: &str, b: &str, digits: bool) -> String {
     stretch(&mut out, &mx[from.0..], &my[from.1..]);
     x[x.len() - tail..].iter().for_each(|l| push(&mut out, l.to_string()));
     out.into_iter().map(|l| l + "\n").collect()
+}
+
+/// Most lines one written line may be ([`crate::engine::tex::LINE_OR`]): each
+/// parts the paths that read it, so past this a choice is an unknown line.
+const LINE_CHOICES: usize = 4;
+
+/// Whether a written line holds unknown text that may be letters or code (a
+/// name, a macro): a place join there loses what a reader looks up, where
+/// one of digits, signs or other characters (a page, `[1][7][]7`) keeps it.
+fn wide(line: &str) -> bool {
+    use crate::engine::tex::TextClass as T;
+    let named = T::LETTER.0 | T::CS.0;
+    line.chars().any(|c| {
+        c == crate::engine::tex::UNKNOWN_ANY
+            || crate::engine::tex::written_class(c).is_some_and(|(class, _)| class.0 & named != 0)
+    })
+}
+
+/// The lines a written line may be, `""` for no line.
+fn line_choices(line: &str) -> Vec<&str> {
+    line.split(crate::engine::tex::LINE_OR).collect()
+}
+
+/// One written line that is one of `alts` (`""`: no line), each line joined
+/// into an alternative of the same key where that keeps its control
+/// sequences ([`join_line`]). `None` past [`LINE_CHOICES`], or where an
+/// alternative is an unknown line or an empty line (which reads as `\par`).
+fn choice_of(alts: &[&str], digits: bool) -> Option<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for &a in alts {
+        if kept.iter().any(|k| k == a) {
+            continue;
+        }
+        if unknown_line_class(a).is_some() || a.trim().is_empty() && !a.is_empty() {
+            return None;
+        }
+        let near = (!a.is_empty()).then(|| kept.iter().position(|k| !k.is_empty() && line_key(k) == line_key(a)));
+        match near.flatten().map(|i| (i, join_line(&kept[i], a, digits))) {
+            Some((i, j)) if !(wide(&j) && !wide(&kept[i]) && !wide(a)) => kept[i] = j,
+            _ => kept.push(a.to_string()),
+        }
+    }
+    (kept.len() <= LINE_CHOICES).then(|| kept.join(&crate::engine::tex::LINE_OR.to_string()))
+}
+
+/// Two lines that set the same thing ([`line_key`]), joined: place by place
+/// ([`join_line`]) while that keeps their control sequences, else a choice
+/// of both lines ([`choice_of`]), else (past the bound) the place join.
+fn pair_lines(p: &str, q: &str, digits: bool) -> String {
+    let or = crate::engine::tex::LINE_OR;
+    let joined = (!p.contains(or) && !q.contains(or)).then(|| join_line(p, q, digits));
+    if let Some(j) = &joined
+        && (!wide(j) || wide(p) || wide(q))
+    {
+        return j.clone();
+    }
+    let alts: Vec<&str> = line_choices(p).into_iter().chain(line_choices(q)).collect();
+    choice_of(&alts, digits).or(joined).unwrap_or_else(|| {
+        let class = p.chars().chain(q.chars()).filter(|&c| c != or).fold(0, |c, ch| c | char_class(ch));
+        written_char(class, false).to_string()
+    })
+}
+
+/// The lines of a stretch only one text has, or two stretches of unequal
+/// length: each line of both may be there or not, in order. Sound, since
+/// either text is all of its lines and none of the other's. `None` past
+/// [`LINE_CHOICES`] lines.
+fn optional_lines(p: &[&str], q: &[&str]) -> Option<Vec<String>> {
+    if p.len() + q.len() > LINE_CHOICES {
+        return None;
+    }
+    // An empty line is a `\par`: no choice of it and none.
+    (p.iter().chain(q))
+        .map(|l| {
+            (!l.is_empty())
+                .then(|| choice_of(&line_choices(l).into_iter().chain([""]).collect::<Vec<_>>(), false))
+                .flatten()
+        })
+        .collect()
 }
 
 /// The class a line of one unknown character stands for.
@@ -18822,8 +18995,38 @@ fn char_class(c: char) -> u8 {
 
 #[cfg(test)]
 mod written {
-    use super::{either_text, join_line, texts_of, widen_text};
-    use crate::engine::tex::UNKNOWN_ANY;
+    use super::{either_text, join_line, join_written, texts_of, widen_text};
+    use crate::engine::tex::{LINE_OR, UNKNOWN_ANY};
+
+    /// A line one run wrote and the other did not is that line or none, not a
+    /// line of any text: a reader parts on two known texts instead of running
+    /// unknown code (the lars `.slnc` notes, an `\addvspace` in one run's `.lof`).
+    #[test]
+    fn a_line_one_text_lacks_is_that_line_or_none() {
+        let joined = join_written("\\a{1}\n\\b{2}\n\\c{3}\n", "\\a{1}\n\\c{3}\n", true);
+        assert_eq!(joined, format!("\\a{{1}}\n\\b{{2}}{LINE_OR}\n\\c{{3}}\n"));
+        assert!(!joined.contains(UNKNOWN_ANY), "{joined:?}");
+    }
+
+    /// Two lines that set the same thing with other control sequences are a
+    /// choice of both; digits apart still join place by place.
+    #[test]
+    fn lines_apart_in_their_control_sequences_are_a_choice_of_both() {
+        let joined = join_written("\\note{p}{\\cite{x}}\n", "\\note{p}{\\textsc{y}}\n", true);
+        assert_eq!(joined, format!("\\note{{p}}{{\\cite{{x}}}}{LINE_OR}\\note{{p}}{{\\textsc{{y}}}}\n"));
+        let digits = join_written("\\note{p}{1}\n", "\\note{p}{2}\n", true);
+        assert!(!digits.contains(LINE_OR), "{digits:?}");
+    }
+
+    /// Past the bound a choice is one line of unknown text again, so joins settle.
+    #[test]
+    fn a_choice_past_the_bound_is_an_unknown_line() {
+        let mut joined = "\\note{p}{\\a}\n".to_string();
+        for cs in ["b", "c", "d", "e"] {
+            joined = join_written(&joined, &format!("\\note{{p}}{{\\{cs}}}\n"), true);
+        }
+        assert!(!joined.contains(LINE_OR) && joined.contains(UNKNOWN_ANY), "{joined:?}");
+    }
 
     /// Pages apart in digits of one length join digit by digit: the page
     /// keeps its length, so its width stays bounded. Lengths apart do not.
@@ -18847,8 +19050,8 @@ mod written {
         let line = |page: &str| format!("\\newlabel{{x}}{{{{}}{{{page}}}{{}}{{}}{{}}}}\n");
         let earlier = [line("1"), line("2")];
         let seen = |t: &str| earlier.iter().any(|e| e == t);
-        assert_eq!(widen_text(&line("2"), &line("1"), 8, seen), line(&N.to_string()));
-        let grown = widen_text(&line("2"), &line("3"), 8, seen);
+        assert_eq!(widen_text(&line("2"), &line("1"), seen), line(&N.to_string()));
+        let grown = widen_text(&line("2"), &line("3"), seen);
         assert!(!grown.contains(N) && !grown.contains(D), "{grown:?}");
     }
 

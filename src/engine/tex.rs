@@ -219,6 +219,10 @@ pub const UNKNOWN_ANY: char = '\u{10FFFA}';
 /// may hold: one per path that wrote it otherwise, up to `limits.meaning_set`.
 pub const TEXT_OR: char = '\u{10FFF9}';
 
+/// Parts the lines one written line may be (a join of build runs that wrote it
+/// differently): `a LINE_OR b`. An empty one is no line at all.
+pub const LINE_OR: char = '\u{10FFF6}';
+
 /// One letter (category 11) of unknown text.
 pub const UNKNOWN_LETTER: char = '\u{10FFFD}';
 
@@ -1718,6 +1722,34 @@ impl Mouth {
         }
     }
 
+    /// The text from the mouth's place to the end of its line.
+    fn line_span(&self) -> (usize, usize) {
+        let end = self.src[self.pos..].iter().position(|&c| c == '\n').map_or(self.src.len(), |e| self.pos + e);
+        (self.pos, end)
+    }
+
+    /// At the start of a line a join of build runs left one of several
+    /// ([`LINE_OR`]): those lines, an empty one for no line.
+    pub fn line_choices(&self) -> Option<Vec<String>> {
+        if self.state != LineState::New || self.col != 1 {
+            return None;
+        }
+        let (from, to) = self.line_span();
+        let line = &self.src[from..to];
+        line.contains(&LINE_OR).then(|| line.split(|&c| c == LINE_OR).map(|s| s.iter().collect()).collect())
+    }
+
+    /// Reads the line at the mouth's place as `text`. The text is copied for
+    /// this mouth alone; the line count stays, so later lines keep their numbers.
+    pub fn put_line(&mut self, text: &str) {
+        let (from, to) = self.line_span();
+        let mut chars: Vec<char> = Vec::with_capacity(self.src.len() + text.len());
+        chars.extend_from_slice(&self.src[..from]);
+        chars.extend(text.chars());
+        chars.extend_from_slice(&self.src[to..]);
+        self.src = chars.into();
+    }
+
     /// Where the mouth stands, when that is the start of a line or the end
     /// of the file: a mouth [`Mouth::resumed`] there reads on the same.
     /// The source text from `line`:`col` up to where the mouth stands.
@@ -2238,7 +2270,8 @@ impl Mouth {
             // Text a run wrote to a file it did not know: the same unknown
             // text read back where the categories it was written in hold
             // now (tex.web § 343), else any text.
-            if written && (c == UNKNOWN_ANY || written_class(c).is_some()) {
+            // A choice of lines no reader resolved (in a line read whole): any text.
+            if written && (c == UNKNOWN_ANY || c == LINE_OR || written_class(c).is_some()) {
                 self.state = LineState::Middle;
                 self.written = written_class(c).filter(|&(class, _)| reads_as_written(cats, class));
                 return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));

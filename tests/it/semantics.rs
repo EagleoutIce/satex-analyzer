@@ -282,6 +282,22 @@ fn a_count_under_a_page_of_two_values_is_one_at_first() {
     assert!(!crate::support::maybe_defined(&analysis, "other"), "on every path");
 }
 
+/// A line of a build file a join left as "this line or none" (`LINE_OR`): the path
+/// parts there, one reads the line, one reads nothing, and both go on at the next line.
+/// A label defined on the line may be defined, the line after it is read on every path.
+/// Bug pinned (2026-11-26, lars): such a line was one line of any text, so every list
+/// and note reader ran unknown code over hundreds of paths.
+#[test]
+fn a_line_that_may_be_missing_parts_the_path_and_the_paths_meet_again() {
+    let or = char::from_u32(0x10_FFF6).expect("the line choice marker");
+    let analysis =
+        analyze(&format!("\n\\gdef\\lab{{1}}{or}\n\\gdef\\after{{}}\n\\gdef\\one{{a}}{or}\\gdef\\one{{b}}\n"));
+    assert!(crate::support::maybe_defined(&analysis, "lab"), "on the path that read the line");
+    assert!(!crate::support::defined(&analysis, "lab"), "not on the other");
+    assert!(crate::support::defined(&analysis, "after"), "the next line on both");
+    assert!(crate::support::defined(&analysis, "one"), "either choice defines it");
+}
+
 /// A `\csname` over one unknown digit asks the same of every name it may build where those names
 /// hold one meaning (a dispatch table, as pgfmath's `pgfmath@token@numeric@0` to `9`): a test of the
 /// built name against `\relax` is decided and no path parts. A digit of ten values parts none, so
