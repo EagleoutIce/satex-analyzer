@@ -240,6 +240,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Playground
 
+- `fix` **Type mode: a click on a printed index term opens the index manager on that term**, and a click on its page number goes to its `\index` call. A click on a word the bibliography style adds opens the bibliography manager on that entry, not on the first.
+- `fix` **Type mode: a selection dragged over an `\input` file's words is typed over.** It said "the selection is not found in the open file"; that file opens now.
 - `fix` **A turned TikZ node's outline and handles turn with it.** After a rotation the hover outline, the move pin and the rotate knob stood upright beside the node; hovering and dragging now act on the node as drawn.
 - `feat` **The theorem manager lists every instance.** Each with its number as typeset, its note and labels, where it stands and where it is referenced, searchable and a click away. A kind shows its counter and the counter that resets it as two pills.
 - `feat` **Feature models are edited with toggles.** When the document defines feature-model styles for forest (named abstract, concrete, mandatory, optional, or, alternative, with or without a prefix such as `fm`), the tree widget and the PDF node toolbar show toggles for them on a tree that uses them. They switch a node abstract or concrete and mandatory or optional, and a parent's children between and, or and alternative, writing the style names into the node's options. The analysis finds the styles by their names, so a document's own feature-model styles work too.

@@ -7351,7 +7351,7 @@
     pdfSelDraw();
     pdfSelEnd = performance.now();
     const span = pdfSelSpan();
-    if (span) editor.select(span);
+    if (span) editor.select(span); else pdfSelOpen();
     if (pdfTypeIn.parentElement !== $('play-pdf')) $('play-pdf').append(pdfTypeIn);
     pdfTypeIn.focus({ preventScroll: true });
   }
@@ -7456,6 +7456,19 @@
    * jump to the source). Ctrl+C copies their source text where the open file spells the first and the last word near
    * the lines SyncTeX names, else the words as the page reads. */
   var pdfSel = null, pdfSelEnd = 0; // pdfSel: { page, words, of }
+  /** A selection set from another file than the open one (an `\\input` chapter): that file opens, its source selected,
+   * so a key typed over it finds its span (was: "the selection is not found in the open file"). */
+  async function pdfSelOpen() {
+    const sel = pdfSel, w = sel?.words[0], hit = w && pdfSource(w[0], w[1] + 1, w[4] - 1, w);
+    if (!hit || hit.file === state.file || !(hit.file in state.texts)) return;
+    await openPlace(hit.file, { line: hit.line - 1, character: 0 });
+    if (state.file !== hit.file) return;
+    pdfSel = sel;
+    pdfSelDraw();
+    const span = pdfSelSpan();
+    if (span) editor.select(span);
+    pdfTypeIn.focus({ preventScroll: true });
+  }
   const pdfSelOff = () => { pdfSel = null; pdfBody.querySelectorAll('.pdf-sel').forEach((b) => b.remove()); };
   function pdfSelDraw() {
     pdfBody.querySelectorAll('.pdf-sel').forEach((b) => b.remove());
@@ -7502,6 +7515,7 @@
       // the hidden input takes the keys: Ctrl+C copies, Ctrl+V finds no caret
       if (pdfTypeIn.parentElement !== $('play-pdf')) $('play-pdf').append(pdfTypeIn);
       pdfTypeIn.focus({ preventScroll: true });
+      pdfSelOpen();
     };
     for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
   });
@@ -10363,9 +10377,9 @@
     }
     // a contents line's number or page (`2`, `4`): generated, never the source line SyncTeX names (`\tableofcontents`)
     if (list) return toast('Not typed here: a contents line\'s number and page are generated. Type on its title');
-    // a bibliography row: its text is written in the `.bib` entry
+    // an index or bibliography row: its text is written at the `\index` calls or in the `.bib` entry
     const gen = word && pdfGenBox(page, word);
-    if (gen) return pdfBibAt(page, x, word, gen);
+    if (gen) return gen.file.endsWith('.ind') ? pdfIndexAt(page, x, word) : pdfBibAt(page, x, word, gen);
     // a click between lines or in the margin: say why no caret came; an image's own glyphs are the image's
     // an empty table cell: its place in the source
     if (!word && pdfCellCaret(page, x, y)) return;
@@ -10436,12 +10450,47 @@
     const text = e[0] === state.file ? editor.text() : state.texts[e[0]];
     return { file: e[0], line: text.slice(0, e[1]).split('\n').length, span: [e[1], e[2]], head: e[3] };
   }
-  /** The SyncTeX box of a bibliography (`.bbl`) line a word of page `page` is set on, null if none. */
-  const pdfGenBox = (page, word) => pdfBoxesOn(page).find((b) => /\.bbl$/.test(b.file) && Math.abs(b.y - word[4]) <= 4) ?? null;
+  /** The SyncTeX box of an index (`.ind`) or bibliography (`.bbl`) line a word of page `page` is set on, null if none. */
+  const pdfGenBox = (page, word) => pdfBoxesOn(page).find((b) => /\.(ind|bbl)$/.test(b.file) && Math.abs(b.y - word[4]) <= 4) ?? null;
   /** The project's texts as now: the open file's from the editor. */
   const pdfTexts = () => ({ ...state.texts, [state.file]: editor.text() });
   /** Text as a list sets it: commands and braces dropped, spaces joined. */
   const pdfShownText = (t) => t.replace(/\\[A-Za-z@]+\*?\s*/g, '').replace(/\\(.)/g, '$1').replace(/[{}]/g, '').replace(/~/g, ' ').replace(/\s+/g, ' ').trim().normalize('NFKC');
+  /** The `\index{…}` calls of the project whose entry prints as `term` (makeindex: the level after the last `!`, the
+   * part after `@`, before `|`): each [file, from, to] of its argument. */
+  function pdfIndexCalls(term) {
+    const out = [];
+    for (const [file, text] of Object.entries(pdfTexts())) {
+      if (typeof text !== 'string' || !/\.tex$/.test(file)) continue;
+      for (const m of text.matchAll(/\\index\s*\{/g)) {
+        const open = m.index + m[0].length - 1, c = PE.callAround(text, open + 1);
+        if (!c || /(?<!\\)%/.test(text.slice(text.lastIndexOf('\n', m.index) + 1, m.index))) continue;
+        const arg = text.slice(open + 1, c.close), level = arg.split('|')[0].split('!').at(-1), shown = level.includes('@') ? level.slice(level.indexOf('@') + 1) : level;
+        if (pdfShownText(shown) === term) out.push([file, open + 1, c.close]);
+      }
+    }
+    return out;
+  }
+  /** A click on an index row (makeindex's `term, 4, 7`): on a page number the pages go to the `\index` call set
+   * there; on the term the index manager opens on it. */
+  async function pdfIndexAt(page, x, word) {
+    const row = pdfWordsOn(page).filter((w) => Math.abs(w[4] - word[4]) < 1).sort((a, b) => a[1] - b[1]), i = row.indexOf(word);
+    // the term: the row's words up to the first page number
+    const n = row.findIndex((w, j) => j > 0 && /^[\divxlc]+[,–-]?$/.test(w[5].normalize('NFKC')) && /,$/.test(row[j - 1][5]));
+    const term = pdfShownText(row.slice(0, n < 0 ? row.length : n).map((w) => w[5]).join(' ')).replace(/,$/, '');
+    const calls = pdfIndexCalls(term);
+    if (!calls.length) return toast(`Not typed here: no \\index{${term}} in your files`);
+    if (n >= 0 && i >= n) {
+      // a page number: the call whose place the build set on that page, else the first
+      const num = word[5].normalize('NFKC').replace(/[,–-]$/, ''), lines = (f, a) => pdfPos(pdfTexts()[f], a).line + 1;
+      const [f, a] = calls.find(([f, a]) => pdfRects(f, lines(f, a))[0]?.page === +num) ?? calls[0], r = pdfRects(f, lines(f, a))[0];
+      if (r) pdfScroll(r.page, Math.max(0, r.t / pageSize(pdfImg(r.page))[1] - 0.2));
+      return openPlace(f, pdfPos(pdfTexts()[f], a));
+    }
+    // an index term is a key (typing one call would split the entry): the index manager renames it at every call
+    toast(`“${term}”: the index manager renames it at ${calls.length === 1 ? 'its call' : `all ${calls.length} calls`}`);
+    return manage('index', { q: term, open: term });
+  }
   /** The `.bbl` the build wrote (its SyncTeX name `file`), as text: asked once per build. */
   const pdfBblOf = new WeakMap();
   async function pdfBbl(file) {
@@ -10483,7 +10532,7 @@
     // the field spelling the word, in any case (styles lowercase titles): the source's spelling is typed into
     const text = pdfTexts()[e.file], re = bare && new RegExp(`(?<![\\p{L}\\p{N}\\\\])${bare.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu');
     const f = re && e.fields.map(([, a, b]) => [a, b, re.exec(text.slice(a, b))]).find((x) => x[2]);
-    if (!f) { toast(`“${word[5]}” is set by the bibliography style: edit ${e.key} here`); return manage('bibliography', { q: e.key }); }
+    if (!f) { toast(`“${word[5]}” is set by the bibliography style: edit ${e.key} here`); return manage('bibliography', { q: e.key, open: e.key }); }
     return caretPut({ view: 'pdf', page, word, entry: true }, e.file, pdfPos(text, f[0]).line + 1, f[2][0], Math.min(pdfK(page, x, word), bare.length), () => 0, () => null, false, [f[0], f[1]]);
   }
   /** The SyncTeX box of a `.toc`, `.lof` or `.lot` line a word of page `page` is set on, null if none. */
