@@ -2498,12 +2498,105 @@ impl Env {
         self.corr = fork.corr.clone();
     }
 
-    /// Continue `path` from `fork`.
+    /// Continue `path` from `fork`. Where the running path's map is at hand,
+    /// only the names the two paths hold differently move ([`Changed::pairs`]
+    /// skips what they share): paths that take turns over one text pay what
+    /// sets them apart, not everything written since the fork.
     pub fn resume(&mut self, fork: &Fork, path: &PathEnv) {
+        RESUMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let innermost = self.floors.len() == fork.level + 1 && self.changed.len() == fork.level + 1;
+        let Some(live) = self.changed.last_mut().filter(|_| innermost).and_then(Option::take) else {
+            return self.resume_rewound(fork, path);
+        };
+        self.switches += 2;
+        self.effective += 2;
+        if self.tracking.get() && self.trail.len() > fork.trail {
+            let mut reads = self.reads.borrow_mut();
+            for (_, amb) in std::mem::take(&mut reads.ambient) {
+                reads.settle(&amb);
+            }
+        }
+        // Without the fork's own map, a write reaches the outer forks' maps only.
+        self.changed.pop();
+        self.corr = None;
+        // The path's map, built on the running one's: what both hold alike stays one
+        // entry, so the next turn between the two skips it.
+        let mut own = live.clone();
+        let pairs = live.pairs(&path.slots, |_| true, &self.walked);
+        for (sym, mine, theirs) in pairs {
+            let i = sym as usize;
+            if mine.zip(theirs).is_some_and(|(a, b)| a.1 == b.1 && identical(&a.0, &b.0)) {
+                continue;
+            }
+            RESUME_SLOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match theirs {
+                Some(entry) => own.insert_mut(sym, entry.clone()),
+                None => drop(own.remove_mut(&sym)),
+            }
+            // A name the path left as the fork has it is the fork's, not written.
+            let theirs = theirs.filter(|(slot, saved)| match self.seen(fork, i) {
+                Some(e) => self.trail[e].2 != *saved || !same_slot(&self.trail[e].1, slot),
+                None => self.level[i] != *saved || !same_slot(&self.slots[i], slot),
+            });
+            if let Some((slot, saved)) = theirs {
+                self.log(i);
+                self.slots[i] = slot.clone();
+                self.level[i] = *saved;
+                self.stamp.set(i, self.assignments);
+                self.changed(i);
+            } else if let Some(e) = self.seen(fork, i) {
+                // Back to what the fork saw, as a rewind puts it: the trail keeps the entry.
+                let (_, slot, saved, prev, stamp) = self.trail[e].clone();
+                (self.slots[i], self.level[i]) = (slot, saved);
+                self.stamp.set(i, stamp);
+                let entry = (self.slots[i].clone(), saved);
+                for (floor, map) in self.floors.iter().zip(&mut self.changed) {
+                    let Some(map) = map else { continue };
+                    if prev != NONE && prev as usize >= *floor {
+                        map.insert_mut(sym, entry.clone());
+                    } else {
+                        map.remove_mut(&sym);
+                    }
+                }
+            }
+        }
+        // What the path wrote counts as written now, also where both paths hold it.
+        for (sym, (slot, saved)) in path.slots.iter(&Walked::default()) {
+            let i = *sym as usize;
+            let wrote = |(_, old, level, _, stamp): &(u32, Option<Binding>, u32, u32, u64)| {
+                *stamp != self.stamp[i] || level != saved || !same_slot(old, slot)
+            };
+            if self.seen(fork, i).is_some_and(|e| wrote(&self.trail[e])) {
+                self.stamp.set(i, self.assignments);
+            }
+        }
+        self.changed.push(Some(own));
+        self.resume_stack(fork, path);
+    }
+
+    /// The trail entry with what `fork`, the innermost, saw of slot `i`, if it changed since.
+    fn seen(&self, fork: &Fork, i: usize) -> Option<usize> {
+        Some(self.trailed[i] as usize).filter(|&e| self.trailed[i] != NONE && e >= fork.trail)
+    }
+
+    /// The save stack of `path`, from `fork`.
+    fn resume_stack(&mut self, fork: &Fork, path: &PathEnv) {
+        if let Some(low) = self.lows.get_mut(fork.level) {
+            *low = fork.marks.len();
+        }
+        self.journal = path.journal.clone();
+        self.marks = path.marks.clone();
+        for low in &mut self.lows {
+            *low = (*low).min(path.low);
+        }
+        self.corr = path.corr.clone();
+    }
+
+    /// [`Env::resume`] by way of the fork: everything back, then all of `path`.
+    fn resume_rewound(&mut self, fork: &Fork, path: &PathEnv) {
         self.switches += 1;
         self.effective += 1;
         self.rewind(fork);
-        RESUMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         RESUME_SLOTS.fetch_add(path.slots.size() as u64, std::sync::atomic::Ordering::Relaxed);
 
         // Share the path's map as the fork's own map. Rebuilding it per resume
@@ -2529,12 +2622,7 @@ impl Env {
         if own {
             self.changed.push(Some(path.slots.clone()));
         }
-        self.journal = path.journal.clone();
-        self.marks = path.marks.clone();
-        for low in &mut self.lows {
-            *low = (*low).min(path.low);
-        }
-        self.corr = path.corr.clone();
+        self.resume_stack(fork, path);
     }
 
     /// Rebases `paths` (each from `fork`) onto the running path's current
@@ -4730,6 +4818,77 @@ mod tests {
         }
         assert!(grown > 4 * bound, "the whole log grows with the writes: {grown}");
         assert!(shallower > 0, "the case a fold must keep: a name written again less deep than its first write");
+    }
+
+    /// Intuition: paths that take turns differ in a few names, so a resume moves
+    /// only those. Pins that it leaves every binding and the maps of this fork and
+    /// of the one around it as the plain way does (back to the fork, then all of
+    /// the path), over random writes and turns, and that a name counts as written
+    /// since a mark at least where the plain way says so.
+    #[test]
+    fn a_resume_moves_what_differs_and_ends_as_the_plain_one() {
+        let mut seed = 11u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let syms = 40u32;
+        let mut fast = Env::with_capacity(64);
+        for sym in 0..syms / 2 {
+            fast.set(Sym(sym), int(i64::from(sym)), true);
+        }
+        let outer = fast.fork();
+        fast.set(Sym(1), int(-1), true);
+        fast.path(&outer);
+        let fork = fast.fork();
+        let mut plain = fast.clone();
+        let mut parked: Vec<(PathEnv, PathEnv)> = Vec::new();
+        let entries = |env: &mut Env, fork: &Fork| -> Vec<(u32, Option<i64>, u32)> {
+            let mut all: Vec<_> = (env.path(fork).slots.iter(&Walked::default()))
+                .map(|(k, (b, level))| (*k, b.as_ref().and_then(|b| b.value.as_int()), *level))
+                .collect();
+            all.sort_unstable();
+            all
+        };
+        for step in 0..4000 {
+            for env in [&mut fast, &mut plain] {
+                env.assignments += 1;
+            }
+            let (sym, to) = (Sym(next(u64::from(syms)) as u32), next(3) as i64);
+            match next(10) {
+                0 => parked.push((fast.path(&fork), plain.path(&fork))),
+                1 | 2 if !parked.is_empty() => {
+                    let (a, b) = parked.swap_remove(next(parked.len() as u64) as usize);
+                    parked.push((fast.path(&fork), plain.path(&fork)));
+                    fast.resume(&fork, &a);
+                    plain.resume_rewound(&fork, &b);
+                    for sym in 0..syms {
+                        assert_eq!(value(&fast, sym), value(&plain, sym), "step {step}, name {sym}");
+                        assert_eq!(fast.level[sym as usize], plain.level[sym as usize]);
+                        assert!(fast.stamp_of(Sym(sym)) >= plain.stamp_of(Sym(sym)), "step {step}, name {sym}");
+                    }
+                    assert_eq!(entries(&mut fast, &fork), entries(&mut plain, &fork), "step {step}");
+                    // The outer map may keep a name written back to what that fork saw.
+                    let moved = |env: &mut Env| -> Vec<(u32, Option<i64>, u32)> {
+                        let kept = entries(env, &outer);
+                        let seen = |sym: u32| env.at_fork(&outer, sym).and_then(|b| b.value.as_int());
+                        kept.into_iter().filter(|(sym, now, _)| seen(*sym) != *now).collect()
+                    };
+                    assert_eq!(moved(&mut fast), moved(&mut plain), "step {step}");
+                }
+                _ => {
+                    fast.set(sym, int(to), true);
+                    plain.set(sym, int(to), true);
+                }
+            }
+        }
+        for env in [&mut fast, &mut plain] {
+            env.rewind(&fork);
+        }
+        for sym in 0..syms {
+            assert_eq!(value(&fast, sym), value(&plain, sym));
+            assert_eq!(fast.stamp_of(Sym(sym)), plain.stamp_of(Sym(sym)));
+        }
     }
 
     /// A path rebased onto where the running path stands resumes from a
