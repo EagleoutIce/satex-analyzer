@@ -2559,6 +2559,9 @@ pub struct Machine<'a> {
     /// `out.files` by path ([`Machine::file_index`]): a font's metrics are
     /// looked up per space.
     file_ids: HashMap<PathBuf, usize>,
+    /// Each file's stamp (size, times) when the run first opened it: a kernel cache whose files
+    /// changed while the run read them holds the old text's meanings under the new text's hashes.
+    read_stamps: HashMap<String, Option<(u64, u64)>>,
     /// The step the last typed digits were made at, and how many then: their
     /// names, so a name never depends on how many names the run interned.
     pub(crate) digits_made: DigitsMade,
@@ -3546,6 +3549,7 @@ impl<'a> Machine<'a> {
             def_command: None,
             own_files: Vec::new(),
             file_ids: HashMap::default(),
+            read_stamps: HashMap::default(),
             digits_made: (0, 0),
             line_seq: Default::default(),
             gaps_raised: 0,
@@ -5036,6 +5040,11 @@ will look undefined",
         // so installing this cache hands out the same file numbers the cached spans carry.
         let files: Vec<(String, LoadKind)> =
             self.out.files.iter().skip(1).map(|file| (file.path.clone(), file.kind)).collect();
+        // a file that changed while the run read it: what the run built is no cache of either text
+        let still = |f: &(String, LoadKind)| {
+            self.read_stamps.get(&f.0).is_none_or(|&then| then == crate::caches::format::stamp(Path::new(&f.0)))
+        };
+        let cacheable = cacheable && files.iter().all(still);
         let captured =
             Format::capture(&source, &self.out.interner, &self.env, files, sites, &self.wild, &roots).map(|format| {
                 format
@@ -15960,6 +15969,7 @@ will look undefined",
             short = qualified_name(&path);
         }
         self.file_ids.insert(PathBuf::from(&path), self.out.files.len());
+        self.read_stamps.entry(path.clone()).or_insert_with(|| crate::caches::format::stamp(Path::new(&path)));
         self.out.files.push(FileInfo { path, kind, short });
         self.out.entry.push(None);
         (self.out.files.len() - 1) as FileId

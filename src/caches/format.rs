@@ -789,6 +789,14 @@ impl Format {
         bound: u64,
         roots: &Roots,
     ) -> std::io::Result<()> {
+        // a file changed since the capture (`language.dat` regenerated meanwhile): stale before it is
+        // written, and stored after a newer run's cache it would make the next run rebuild
+        let changed = |((file, _), hash): (&(String, LoadKind), &Option<u64>)| {
+            content_hash(Path::new(&roots.decode(file))) != *hash
+        };
+        if self.files.iter().zip(&self.hashes).any(changed) {
+            return Ok(());
+        }
         std::fs::create_dir_all(dir)?;
         let bytes = postcard::to_allocvec(self).map_err(|e| std::io::Error::other(e.to_string()))?;
         save_hashes(dir, bound);

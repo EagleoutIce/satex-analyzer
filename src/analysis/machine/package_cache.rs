@@ -1763,6 +1763,7 @@ impl Machine<'_> {
             def_command: _,
             own_files: _,
             file_ids: _,
+            read_stamps: _,
             digits_made: _,
             line_seq: _,
             gaps_raised: _,
@@ -4565,6 +4566,10 @@ impl Machine<'_> {
         for path in opened.chain(new_files) {
             if path.starts_with('<') || !seen.insert(path.clone()) {
                 continue;
+            }
+            // changed while the run read it: the reads are of the old text, the hash of the new one
+            if self.read_stamps.get(&path).is_some_and(|&then| then != crate::caches::format::stamp(Path::new(&path))) {
+                return None;
             }
             let hash = crate::caches::format::content_hash(Path::new(&path))?;
             stamps.push((roots.encode(&path), hash));
