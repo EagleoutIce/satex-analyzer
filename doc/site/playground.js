@@ -388,7 +388,8 @@
       const where = `${name(e.path).split('/').pop()}:${e.line}`;
       return `<button type="button" class="style-place" data-at="${escape(JSON.stringify(e))}" title="Open ${escape(where)}"><code>${snip}</code><small>${escape(where)}${n > 1 ? ` · same line ${n}×` : ''}</small></button>`;
     }).join('');
-    return files || rows ? `<div class="style-places">${files ? `<p class="muted">${files}</p>` : ''}${rows}</div>` : '';
+    // folded: open, the places would hide a third of the page under the prompt (its clicks went nowhere)
+    return files || rows ? `<details class="style-places"><summary class="muted">${files || 'Where'}</summary>${rows}</details>` : '';
   }
   self.satexToast = (text) => toast(text);
   /** A short note at the bottom; `ms` null keeps it until the next note or `toast.off(text)`. */

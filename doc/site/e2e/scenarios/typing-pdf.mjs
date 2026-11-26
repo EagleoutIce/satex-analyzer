@@ -65,8 +65,8 @@ export default [
     steps: 'a doc with \\textbf{bold words}; click the end of "bold"; type " Quokka"' },
   { name: 'emph', source: MARKUP, example: 'hello.tex', word: is('slanted'), src: /\{slanted/, keys: [' Quokka'], marker: 'Quokka', style: /italic|oblique|Italic|ti/, endWord: is('Quokka'), forward: true,
     steps: 'a doc with \\emph{slanted words}; click the end of "slanted"; type " Quokka"' },
-  { name: 'pagebreak', source: PAGEBREAK, example: 'hello.tex', word: lastOn1, src: after(), keys: [' Quokka zebu wombat emu koala dingo'], marker: 'Quokka', endWord: is('dingo.'), endBack: 2.78,
-    steps: 'a 46-line filler doc over two pages; click the end of the last word on page 1; type " Quokka zebu wombat emu koala dingo" at 20-60 ms (the text crosses the page break)' },
+  { name: 'pagebreak', source: PAGEBREAK, example: 'hello.tex', word: lastOn1, src: after('w45f.'), keys: [' Quokka zebu wombat emu koala dingo'], marker: 'Quokka', endWord: is('dingo'), endBack: 2.78,
+    steps: 'a 46-line filler doc; click the end of the last word on page 1 (after its period, as sw-end-dot); type " Quokka zebu wombat emu koala dingo" at 20-60 ms (the text crosses the page break)' },
   // the user's 18:04 report: text typed at a paragraph's end echoed in a bigger font on another baseline
   { name: 'para-end', source: MARKUP, example: 'hello.tex', word: is('paragraph.'), src: /second paragraph\./, keys: [' in this setup'], marker: 'setup', fit: 0.05, style: /^(?!.*(bold|700|italic)).*$/i, endWord: is('setup'), forward: true,
     steps: 'a small doc; click the end of the paragraph "...in a second paragraph."; type " in this setup": the echo has the page glyphs\' size and baseline (5%)' },
