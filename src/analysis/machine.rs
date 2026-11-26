@@ -12208,12 +12208,11 @@ will look undefined",
         if !repeat || site.effective == self.env.effective {
             return false;
         }
-        let names = match self.env.written_since(site.assigned) {
-            Some(names) if site.other == self.env.effective - self.env.slot_changes => names,
-            _ => {
-                self.site_writes.remove(&key);
-                return false;
-            }
+        // The count first: the names are every write of the round, gathered for nothing otherwise.
+        let counted = site.other == self.env.effective - self.env.slot_changes;
+        let Some(names) = counted.then(|| self.env.written_since(site.assigned)).flatten() else {
+            self.site_writes.remove(&key);
+            return false;
         };
         let now: Rc<[(Sym, Option<Binding>)]> = names.into_iter().map(|s| (s, self.env.slot_at(s.0))).collect();
         let same = self.site_writes.get(&key).is_some_and(|(at, then)| {
