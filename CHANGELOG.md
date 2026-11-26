@@ -11,6 +11,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **An undefined name offers every installed package that fits, the most general first.** `\textcolor` offered only color. Now xcolor comes first and color second, each as its own fix. A package fits when it defines the name and everything the first one defines without loading it: tcolorbox, which loads tikz, is no choice for a TikZ picture.
 
+### Site
+
+- `docs` **The landing page links the compile benchmarks instead of quoting them.** Ratios this close to latexmk's said little at a glance. The benchmark page keeps every number.
+
 ### Playground
 
 - `fix` **Typing after an author with `\thanks` keeps the line centered.** The mark sticks out of the centered box (`\rlap`), so the echo took the line as left-aligned and the caret jumped half the typed width when the build landed.

@@ -1978,45 +1978,10 @@ def symbols(satex, project, env):
 
 
 def compile_stats(path):
-    """The landing page's strip of compile numbers: the newest entry of bench/compile.json
-    (scripts/bench_compile.py), else a line that says none are measured yet."""
-    entries = json.loads(path.read_text()) if path.exists() else []
-    link = '<a href="bench/index.html#compile">Compile benchmarks</a>'
-    if not entries or not entries[-1].get("summary"):
-        return f'<p class="muted small">{link}: not measured yet.</p>'
-    e = entries[-1]
-    s, tiles = e["summary"], []
-    def times(x):
-        return f"{x:.2f}×" if x < 2 else f"{x:.1f}×" if x < 10 else f"{x:.0f}×"
-    # one measure for every tile: latexmk's time over satex's (above 1 faster), never "faster" and "slower" mixed
-    def ratio(x, what):
-        if x:
-            tiles.append((times(x), f"speed vs latexmk, {what}"))
-    # a thesis as theses are: chapters, TikZ and pgfplots figures, hyperref (benches/speed/gen.py `thesis`)
-    th = {(r["scenario"], r["tool"]): r for r in e["runs"] if r["doc"].startswith("gen:thesis")}
-    mine, theirs = th.get(("edit", s.get("tool", "satex-build"))), th.get(("edit", "latexmk"))
-    if mine and theirs:
-        tiles.append((f'{mine["wall"]["median"]:.1f} s', f'one-edit rebuild, {mine["pages"]}-page thesis with figures (latexmk {theirs["wall"]["median"]:.1f} s)'))
-    big = s.get("big_edit")
-    if big and big.get("satex"):
-        pages = big.get("pages") or next((r["pages"] for r in e["runs"] if r["doc"] == big["doc"] and r.get("pages")), None)
-        doc = f"{pages} pages" if pages else html.escape(big["doc"])
-        tiles.append((f'{big["satex"]:.1f} s', f'one-edit rebuild, {doc} (latexmk {big["latexmk"]:.1f} s)'))
-    for key, what in (("edit", "one-edit rebuild"), ("cold", "cold build"), ("warm", "nothing changed")):
-        ratio(s.get("speedup", {}).get(key), what)
-    # the same output is what every build must give, not a gain: said first, as a fact
-    same = s.get("identical")
-    lead = ""
-    if same and "/" in same:
-        a, b = same.split("/")
-        lead = f'<p class="muted small">{"All" if a == b else a + " of"} {b} builds give the same pages and text as latexmk.</p>'
-    strip = "".join(f"<div class=\"stat\"><b>{html.escape(v)}</b><span>{html.escape(t[:1].upper() + t[1:])}</span></div>" for v, t in tiles)
-    n = e.get("repeats")
-    runs = "one run each" if n == 1 else f"median of {n} runs" if n else "median of repeated runs"
-    mode = {"satex-build": " (the PDF only)", "satex-warm": " (the PDF only, warm engine)"}.get(s.get("tool"), "")
-    return (f'{lead}<div class="stat-strip">{strip}</div><p class="muted small"><code>satex compile</code>{mode} against latexmk on '
-            f'{html.escape(e.get("machine", {}).get("cpu", "one machine"))}, {runs}, SaTeX {html.escape(e["version"])} ({html.escape(e["date"])}). '
-            f'Geometric means over the benchmark documents. {link} has every document, toolchain and spread.</p>')
+    """The landing page's line on compile speed: the benchmark page only, which has every number
+    and its spread (scripts/bench_compile.py). The page itself shows none: ratios this close to
+    latexmk's say little at a glance."""
+    return '<p class="muted small"><a href="bench/index.html#compile">Compile benchmarks</a>: <code>satex compile</code> against latexmk, per document and toolchain.</p>'
 
 
 def main():
