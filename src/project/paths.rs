@@ -236,6 +236,12 @@ pub fn from_file_url(url: &str) -> Option<PathBuf> {
 /// both are made absolute against the working directory first, without
 /// resolving symlinks, so `-f main.tex` and a client's link name agree.
 pub fn within(dir: &Path, file: &Path) -> bool {
+    // Absolute and without `..`, a path's components are its absolute form already: asked per
+    // call of a document command, so neither the working directory nor a copy is taken.
+    let plain = |p: &Path| p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir);
+    if plain(dir) && plain(file) {
+        return file.starts_with(dir);
+    }
     // `..` resolved by name: `doc/../lib/x.sty` is not in `doc`.
     let absolute = |p: &Path| {
         let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
@@ -339,6 +345,20 @@ mod tests {
 
     fn recursive(value: &str, syntax: Syntax) -> Vec<bool> {
         parse_in(value, syntax).iter().map(|c| matches!(c, Component::Dir { recursive: true, .. })).collect()
+    }
+
+    /// `within` answers alike for a path however it is written: the short way for
+    /// absolute paths without `..` (asked per document call: 3% of a thesis run went
+    /// into making both absolute anew) and the long way agree.
+    #[test]
+    fn within_is_one_answer_for_every_spelling() {
+        let cwd = std::env::current_dir().unwrap();
+        let (dir, sub) = (cwd.join("doc"), cwd.join("doc/./seg//a.tex"));
+        assert!(within(&dir, &sub) && within(Path::new("doc"), &sub) && within(&dir, Path::new("doc/seg/a.tex")));
+        assert!(!within(&dir, &cwd.join("docs/a.tex")) && !within(&dir, &cwd.join("lib/a.sty")));
+        // `..` goes the long way and leaves the folder by name.
+        assert!(!within(&dir, &cwd.join("doc/../lib/a.sty")) && within(&dir, &cwd.join("doc/x/../a.tex")));
+        assert!(within(&cwd.join("doc/x/.."), &sub));
     }
 
     #[test]
