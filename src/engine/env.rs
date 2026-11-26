@@ -16,8 +16,9 @@ const NONE: u32 = u32::MAX;
 
 pub type NodeId = u32;
 
-/// A copy of a name's definition sites, as a macro call or a reference reads
-/// them: nearly always one or two, so the copy stays off the heap.
+/// A name's definition sites, in its binding and as a macro call or a reference reads
+/// them: nearly always one or two, so a copy (of the list, or of the binding with every
+/// assignment logged and every path switched to) stays off the heap.
 pub type Defs = smallvec::SmallVec<[NodeId; 2]>;
 
 /// What a control sequence is bound to: its [`Meaning`], [`Value`], and the
@@ -26,7 +27,7 @@ pub type Defs = smallvec::SmallVec<[NodeId; 2]>;
 pub struct Binding {
     pub meaning: Meaning,
     pub value: Value,
-    pub defs: Vec<NodeId>,
+    pub defs: Defs,
     pub certain: bool,
     /// Set by `\global`, `\gdef`, `\xdef`, `\glet`.
     pub global: bool,
@@ -37,10 +38,10 @@ pub struct Binding {
 
 impl Binding {
     pub fn new(meaning: Meaning, def: NodeId) -> Self {
-        Self { meaning, value: Value::Unknown, defs: vec![def], certain: true, global: false, may: None }
+        Self { meaning, value: Value::Unknown, defs: smallvec::smallvec![def], certain: true, global: false, may: None }
     }
     pub fn builtin(meaning: Meaning) -> Self {
-        Self { meaning, value: Value::Unknown, defs: Vec::new(), certain: true, global: true, may: None }
+        Self { meaning, value: Value::Unknown, defs: Defs::new(), certain: true, global: true, may: None }
     }
 }
 

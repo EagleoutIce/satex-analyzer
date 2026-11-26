@@ -1574,7 +1574,7 @@ impl Machine<'_> {
         }
         // What a replay compares ([`crate::engine::env::same_part`]): not where it was defined.
         let part = |b: &Binding| Binding {
-            defs: Vec::new(),
+            defs: Default::default(),
             meaning: b.meaning.clone(),
             value: b.value.clone(),
             may: b.may.clone(),

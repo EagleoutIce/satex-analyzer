@@ -6965,7 +6965,7 @@ will look undefined",
             false => value.render(),
         });
         binding.value = value;
-        binding.defs = self.def_sites(name, node);
+        binding.defs = self.def_sites(name, node).into();
         binding.certain = self.cds.is_empty();
         self.env.set(name, binding, global);
         self.record_with(Step::Assign, name, span, || shown);
@@ -6984,7 +6984,7 @@ will look undefined",
         }
         let sites = self.def_sites(name, node);
         if let Some(mut binding) = self.env.get(name).cloned() {
-            binding.defs = sites;
+            binding.defs = sites.into();
             self.env.set(name, binding, global);
         }
     }
@@ -8089,7 +8089,7 @@ will look undefined",
                 binding.value = old.value.clone();
             }
             binding.certain = certain;
-            binding.defs = self.def_sites(name, node);
+            binding.defs = self.def_sites(name, node).into();
             self.env.set(name, binding, global);
         }
         if let Some(outer) = environment {

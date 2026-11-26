@@ -2951,7 +2951,7 @@ impl Machine<'_> {
             let binding = Binding {
                 meaning,
                 value,
-                defs,
+                defs: defs.into(),
                 certain: b.certain,
                 global: b.global,
                 may: b.may.clone().map(Into::into),
@@ -2971,7 +2971,7 @@ impl Machine<'_> {
             for d in defs {
                 resolved.extend(self.resolve_vertex(&st, &mut ids, &reached, before, site, *d, 0));
             }
-            binding.defs = resolved;
+            binding.defs = resolved.into();
             ambs.remove(&sym);
             self.env.set(sym, binding, true);
         }
@@ -3392,7 +3392,7 @@ impl Machine<'_> {
                     .slots
                     .get(sym.0 as usize)
                     .and_then(|b| b.as_ref())
-                    .map(|b| b.defs.clone())
+                    .map(|b| b.defs.to_vec())
                     .unwrap_or_default();
             }
             VRef::Table(i) => i as usize,
