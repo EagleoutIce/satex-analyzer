@@ -181,6 +181,17 @@ def prune_memo():
                 p.unlink(missing_ok=True)
 
 
+def alive(value):
+    """Whether every path `value` holds (in tuples, lists, dicts) still exists."""
+    if isinstance(value, Path):
+        return value.exists()
+    if isinstance(value, (list, tuple)):
+        return all(alive(v) for v in value)
+    if isinstance(value, dict):
+        return all(alive(v) for v in value.values())
+    return True
+
+
 def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
     """`make()`, remembered in WORK/memo under `label` while `parts` (its inputs) and `key` (the satex
     code whose output it is: KEY, VIEW or BINARY) stay the same: a build that changes only the page's
@@ -190,9 +201,12 @@ def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
     slot = digest(json.dumps(parts, default=str).encode())
     path = work / "memo" / f"{label}-{slot}-{digest(json.dumps(key).encode())}.pkl"
     MEMO_USED.add(path)
-    if path.exists() and not FRESH:
-        return pickle.loads(path.read_bytes())
+    # a result naming a file or directory gone since (a killed build's work tree) is no result
+    held = lambda p: (v := pickle.loads(p.read_bytes()), alive(v))
+    if path.exists() and not FRESH and (got := held(path))[1]:
+        return got[0]
     last = max(path.parent.glob(f"{label}-{slot}-*.pkl"), key=lambda p: p.stat().st_mtime, default=None) if reuse else None
+    last = last if last and held(last)[1] else None
     if FAST and (later is not None or stale and last):
         SKIPPED.append(label)
         return pickle.loads(last.read_bytes()) if last else later
