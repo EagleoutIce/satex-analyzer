@@ -1533,6 +1533,16 @@ def compile_reads(work, project):
     return {d.name: (found, absent) for d, (_, found, absent) in zip(docs, done)}
 
 
+LM_FACES = {"regular": ("normal", "normal"), "bold": ("bold", "normal"), "italic": ("normal", "italic"), "bolditalic": ("bold", "italic")}
+
+
+def lm_faces(out):
+    """LM Roman 10's text faces as the site serves them, each with its CSS weight and style (GUST Font License)."""
+    dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
+    faces = [(dist / "fonts/opentype/public/lm" / f"lmroman10-{n}.otf", w, st) for n, (w, st) in LM_FACES.items()]
+    return [{"url": emit(out, f"play/fonts/{f.name}", f.read_bytes()), "weight": w, "style": st} for f, w, st in faces if f.exists()]
+
+
 def browser_tex(out, work, tables, packages, project):
     """The manifest's `tex`, or None when a download fails: Compile on a static host then says it has none."""
     keep = work / "browser-tex"
@@ -1663,6 +1673,8 @@ def playground(satex, wasm, work, out):
         "symbols": emit(out, "play/symbols.json", json.dumps({**table, "glyphs": emit(out, "play/glyphs.bin.gz", gz(table["glyphs"])),
                                                                 "fonts": [emit(out, f"play/fonts/{f.name}", f.read_bytes()) for f in files]}).encode()),
         "schema": emit(out, "play/satex.schema.json", (ROOT / "satex.schema.json").read_bytes()),
+        # the echo's Latin Modern text faces, for glyphs a page's font subset lacks (a bold title's letters)
+        "lm": lm_faces(out),
         # the playground's own settings' defaults (playground.js `play`), from the schema
         "playground": {k: p.get("default") for k, p in json.loads((ROOT / "satex.schema.json").read_text())["properties"]["playground"]["properties"].items()},
     }

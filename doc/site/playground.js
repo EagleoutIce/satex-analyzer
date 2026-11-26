@@ -11435,16 +11435,19 @@
     ctx.font = font;
     return n;
   }
-  /** Latin Modern (the symbols table's Latin Modern Math: its ASCII letters are Latin Modern Roman's) as the echo's
-   * fallback, loaded once on the first word the page's subset lacks a glyph of; the caret drawn again when in. */
+  /** Latin Modern as the echo's fallback, loaded once on the first word the page's subset lacks a glyph of; the caret
+   * drawn again when in: LM Roman's text faces (`manifest.lm`, each weight and style: a bold title measures bold), else
+   * the symbols table's Latin Modern Math, whose ASCII letters are LM Roman's regular ones. */
   let pdfLm = null;
   self.satexLmLoad = () => pdfLmLoad();
   function pdfLmLoad() {
-    if (!manifest.symbols) return;
-    pdfLm ??= fetch(`${base}${manifest.symbols}`).then((r) => r.json()).then((t) => {
+    const faces = (manifest.lm ?? []).map((f) => new FontFace('satex-lm', `url(${base}${f.url})`, { weight: f.weight, style: f.style }));
+    const math = () => !manifest.symbols ? [] : fetch(`${base}${manifest.symbols}`).then((r) => r.json()).then((t) => {
       const url = t.fonts?.find((u) => /latinmodern-math/i.test(u));
-      return url && new FontFace('satex-lm', `url(${base}${url})`).load();
-    }).then((face) => { if (!face) return; document.fonts.add(face); if (pdfCaret) pdfCaretDraw(); }).catch(() => {});
+      return url ? [new FontFace('satex-lm', `url(${base}${url})`)] : [];
+    });
+    pdfLm ??= Promise.resolve(faces.length ? faces : math()).then((fs) => Promise.all(fs.map((f) => f.load())))
+      .then((fs) => { for (const f of fs) document.fonts.add(f); if (fs.length && pdfCaret) pdfCaretDraw(); }).catch(() => {});
   }
   /** The faces of runs whose PDF closed, added back to the document while a shown page's runs use them. pdf.js names
    * each face per document (`g_d3_f1`), so one never stands for another build's. */
