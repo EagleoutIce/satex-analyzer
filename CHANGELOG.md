@@ -13,6 +13,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Playground
 
+- `fix` **Typing after an author with `\thanks` keeps the line centered.** The mark sticks out of the centered box (`\rlap`), so the echo took the line as left-aligned and the caret jumped half the typed width when the build landed.
 - `fix` **The style prompt no longer hides the page's last lines.** "Your project has 36 findings of …" stood over the PDF's lower corner, and a click on the text under it went nowhere. Its example places fold behind one line, and the pages scroll out from under it.
 - `fix` **Text typed into a bold title no longer jumps when the build lands.** The echo drew letters the page's font subset lacks in a generic serif, 12 % short of the build's bold Latin Modern. The site ships LM Roman's regular, bold and italic faces for them.
 - `fix` **A click on the PDF lands where it was made.** A mouse event names a whole pixel, and the page read it as the pixel's edge: every click landed up to a pixel to the left, and a click at the end of "first." typed before the period. A click now passes a character where its ink centre is, not at its nearest edge, so a narrow period counts as clicked when its ink is.

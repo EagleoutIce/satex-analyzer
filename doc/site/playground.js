@@ -11301,7 +11301,14 @@
     return around.find((y) => l - y.x > 1 || y.x + y.w - r > 1) ?? around.at(-1) ?? null;
   }
   /** Whether row `ws` stands centered in line box `box`: as far from both its edges (a caption, `\centering`). */
-  const pdfCentered = (box, ws) => !!box && ws.length > 0 && ws[0][1] - box.x > 4 && Math.abs(ws[0][1] - box.x - (box.x + box.w - ws.at(-1)[3])) < Math.max(2, 0.2 * (ws[0][4] - ws[0][2]));
+  /** Whether row `ws` stands centered in line box `box`, also without the raised marks at its end: a \\thanks or footnote
+   * mark is often set with `\\rlap` (article's \\maketitle), sticking out of the box it is centered in. */
+  const pdfCentered = (box, ws) => {
+    const even = (q) => !!box && q.length > 0 && q[0][1] - box.x > 4 && Math.abs(q[0][1] - box.x - (box.x + box.w - q.at(-1)[3])) < Math.max(2, 0.2 * (q[0][4] - q[0][2]));
+    const base = Math.max(...ws.map((w) => w[4])), body = [...ws];
+    while (body.length > 1 && body.at(-1)[4] < base - 1) body.pop();
+    return even(ws) || body.length < ws.length && even(body);
+  };
   /** The font page image `img` sets word `w` in: pdf.js's embedded font of the text run under the word's glyphs (by
    * position: the run on its baseline overlapping it most, never by spelling), its size and baseline in bp. A run
    * whose PDF was closed for a newer build has its face added back (pdfFaces). No run: the echo font as wide as the word. */
