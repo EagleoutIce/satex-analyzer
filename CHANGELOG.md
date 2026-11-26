@@ -9,7 +9,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Build and infrastructure
 
-- `fix` **A failed release step needs no new tag.** The release workflow runs again from main for an existing tag (`-f tag=vX.Y.Z`), and every step can repeat: the release keeps its files, the crate is published once. `-f tag=main -f publish=false` builds every target before tagging. The binaries no longer fail to download beside the container image's build record.
+- `fix` **A failed release step needs no new tag.** The release workflow runs again from main for an existing tag (`-f tag=vX.Y.Z`), and every step can repeat: the release keeps its files, the crate is published once. `scripts/release-tag.sh --dry-run` runs every release job on main without uploading, and tags only when that run and CI are green on the same commit. The binaries no longer fail to download beside the container image's build record.
 
 ## v0.2.7 (2026-11-25)
 
