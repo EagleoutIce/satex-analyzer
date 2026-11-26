@@ -367,6 +367,39 @@ impl Exports {
         ranked.into_iter().map(|(_, f)| f.trim_end_matches(".sty").to_string()).collect()
     }
 
+    /// The other packages that define `name` themselves and every name a document can write that
+    /// `package` defines, and more, so each fits wherever `package` does (xcolor for color's `\\textcolor`):
+    /// most loaded first.
+    pub fn wider(&self, package: &str, name: &str) -> Vec<String> {
+        let public = |n: &str| !n.contains(['@', '_', ':']);
+        let Some(&own) = self.position().get(&format!("{package}.sty")) else { return Vec::new() };
+        let names_of = |f: u32| -> HashSet<&str> {
+            self.defines.iter().filter(|(n, fs)| public(n) && fs.contains(&f)).map(|(n, _)| n.as_str()).collect()
+        };
+        let mine = names_of(own);
+        let definers = self.defines.get(name).into_iter().flatten().copied();
+        let fits: Vec<u32> = definers
+            .filter(|&f| f != own && self.files[f as usize].ends_with(".sty"))
+            // one that requires `package` itself builds on it, it does not replace it (tcolorbox loads
+            // tikz); a load further down may hang on an option (xcolor's `table` loads colortbl, color)
+            .filter(|&f| !self.loads[f as usize].contains(&own))
+            // more than `package`: a copy of it (`color-ltx`) is no other choice
+            .filter(|&f| {
+                let theirs = names_of(f);
+                theirs.len() > mine.len() && theirs.is_superset(&mine)
+            })
+            .collect();
+        // a file another one loads is that one's part (xcolor's rollback copy `xcolor-2022-06-12`)
+        let reached: HashSet<u32> =
+            fits.iter().chain([&own]).flat_map(|&g| self.reach(g).into_iter().filter(move |&f| f != g)).collect();
+        let mut out: Vec<(std::cmp::Reverse<usize>, &String)> = (fits.into_iter())
+            .filter(|f| !reached.contains(f))
+            .map(|f| (std::cmp::Reverse(self.users(f)), &self.files[f as usize]))
+            .collect();
+        out.sort();
+        out.into_iter().map(|(_, f)| f.trim_end_matches(".sty").to_string()).collect()
+    }
+
     /// How many files load `file`, directly or through others.
     fn users(&self, file: u32) -> usize {
         let (loaded_by, mut seen, mut queue) = (self.loaded_by(), HashSet::default(), vec![file]);
@@ -687,6 +720,26 @@ mod tests {
     /// package that may provide it. Pins graphicx being no candidate there for
     /// `\\includegraphics[width=…]` (the snapshot printer loaded graphics, the build failed), and
     /// an alternative never becoming the usual provider (`tikzpicture` stays tikz's).
+    /// Intuition: a package fits where another does when it defines the name and all the other
+    /// defines, without requiring it: xcolor for color's `\\textcolor`, though its `table` option
+    /// reaches color through colortbl. One that requires the other (tcolorbox requires tikz) only
+    /// uses it. Pins the snapshot printer loading tcolorbox for a TikZ picture once the index knew
+    /// tcolorbox.
+    #[test]
+    fn a_wider_package_never_requires_the_narrow_one() {
+        let files = ["tikz.sty", "tcolorbox.sty", "color.sty", "xcolor.sty", "colortbl.sty"];
+        let mut e = super::Exports { files: files.map(String::from).to_vec(), ..Default::default() };
+        e.loads = vec![vec![], vec![0], vec![], vec![4], vec![2]];
+        for (name, at) in [("tikzpicture", vec![0, 1]), ("tikz", vec![0, 1]), ("tcbset", vec![1])] {
+            e.defines.insert(name.to_string(), at);
+        }
+        for (name, at) in [("textcolor", vec![2, 3]), ("color", vec![2, 3]), ("colorlet", vec![3])] {
+            e.defines.insert(name.to_string(), at);
+        }
+        assert!(e.wider("tikz", "tikzpicture").is_empty(), "{:?}", e.wider("tikz", "tikzpicture"));
+        assert_eq!(e.wider("color", "textcolor"), ["xcolor"]);
+    }
+
     #[test]
     fn the_shipped_index_keeps_alternatives_apart() {
         let e = super::Exports::of_names(

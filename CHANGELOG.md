@@ -7,6 +7,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+### Lints
+
+- `fix` **An undefined name offers every installed package that fits, the most general first.** `\textcolor` offered only color. Now xcolor comes first and color second, each as its own fix. A package fits when it defines the name and everything the first one defines without loading it: tcolorbox, which loads tikz, is no choice for a TikZ picture.
+
 ### Playground
 
 - `fix` **The origins layer tints a macro's argument again.** In `\greet{world}` only the macro's own text was tinted: the run now places an argument at its own column and the macro's text at the call's closing brace, which the layer did not read as one call.
