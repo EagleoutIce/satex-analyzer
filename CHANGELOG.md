@@ -32,12 +32,17 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **An undefined name offers every installed package that defines it, the most general first:** xcolor before color for `\textcolor`. A package that loads the other one is not offered: tcolorbox is no fix for a TikZ picture.
 
+### Speed
+
+- `perf` **Less work per step:** the project-file test needs no `getcwd`, a round's writes are counted before they are gathered, and definition sites are kept in the binding.
+
 ### Loops
 
 - `perf` **A body a loop replays (`\foreach`) is summarized again after `limits.loop_copies` copies.** Each copy counted as a fresh call, so nothing was summarized.
 
 ### Build reruns
 
+- `fix` **A rerun that writes its lines in a new order keeps its own lines.** The lines are joined once an order comes back. The Lars thesis lint now ends (2494 s, 5 runs), where it never did.
 - `fix` **A lint stopped by `limits.seconds` inside a run goes on from there next time.** It started the build over.
 - `fix` **The reruns settle.** A file that keeps changing is joined into one text, not kept once more per run. A line only some runs wrote reads as that line or none.
 - `fix` **Page numbers read back from the build's files stay numbers**, so a counter per page stays one per page.

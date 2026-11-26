@@ -3942,7 +3942,11 @@ impl<'a> Machine<'a> {
                     let seen = written.entry(at.clone()).or_default();
                     let text = match text {
                         Some(t) if run + 1 < runs && !widen => t.clone(),
-                        Some(t) => widen_text(now.as_deref().unwrap_or_default(), t, |x| seen.contains(x)),
+                        Some(t) => {
+                            let orders: HashSet<u64> = seen.iter().map(|x| line_order(x)).collect();
+                            let ordered = |x: &str| orders.contains(&line_order(x));
+                            widen_text(now.as_deref().unwrap_or_default(), t, |x| seen.contains(x), ordered)
+                        }
                         None => crate::engine::tex::UNKNOWN_ANY.to_string(),
                     };
                     seen.extend(fresh);
@@ -18667,23 +18671,63 @@ fn line_key(l: &str) -> &str {
     l[open..].find('}').map_or(l, |close| &l[..open + close + 1])
 }
 
-/// `new` joined into the texts `old` holds, each new text into its
-/// nearest ([`nearness`]), never kept apart: a widened file only joins, so
-/// its lines climb the written-character lattice and the reruns settle. A
-/// text kept apart per rerun grew the file each run (a thesis built five
-/// times, its readers forking over the copies). A text an earlier run wrote
-/// too (`seen`: the runs cycle) keeps digits place by place; a new one (the
-/// runs grow) widens its digits to any.
-fn widen_text(old: &str, new: &str, seen: impl Fn(&str) -> bool) -> String {
+/// `new` widened into the texts `old` holds, each new text into its nearest
+/// ([`nearness`]), never kept apart, so the reruns settle. A text kept apart
+/// per rerun grew the file each run (a thesis built five times, its readers
+/// forking over the copies).
+///
+/// A build ends on a run whose files lie in the ones it read, so only that
+/// last text has to hold what the run wrote: a widened text need not hold
+/// the earlier runs' texts. While the lines of `new` set things in an order
+/// no run wrote before, the runs still move on: the text is `new`'s own
+/// lines, each joined with the old line that says the same but for its
+/// numbers ([`follow_written`]). Lines an earlier order held and this one
+/// lacks are gone, as the next run would find them. Once an order comes
+/// back (`ordered`) or the very text does (`seen`), the runs cycle: the
+/// texts join ([`join_written`]), so the file only climbs. A text an
+/// earlier run wrote too keeps digits place by place; a new one (the runs
+/// grow) widens its digits to any.
+fn widen_text(old: &str, new: &str, seen: impl Fn(&str) -> bool, ordered: impl Fn(&str) -> bool) -> String {
     let mut texts: Vec<String> = texts_of(old).into_iter().map(str::to_string).collect();
     for t in texts_of(new) {
         match texts.iter_mut().max_by_key(|x| nearness(x, t)) {
             Some(x) if x == t => {}
-            Some(x) => *x = join_written(x, t, seen(t)),
+            Some(x) if seen(t) || nearness(x, t).0 || ordered(t) => *x = join_written(x, t, seen(t)),
+            Some(x) => *x = follow_written(x, t),
             None => texts.push(t.to_string()),
         }
     }
     texts.join(&format!("{}\n", crate::engine::tex::TEXT_OR))
+}
+
+/// What the lines of a written text set, in order ([`line_key`]): two texts of one
+/// order pair line by line.
+fn line_order(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.lines().for_each(|l| line_key(l).hash(&mut hasher));
+    hasher.finish()
+}
+
+/// The lines of `new`, each joined with the first line of `old` not yet taken
+/// that it equals, or that sets the same thing ([`line_key`]) and differs in
+/// no name (a page, a count: [`wide`]). Any other line of `new` stays as it
+/// is, and what only `old` holds is left out ([`widen_text`]).
+fn follow_written(old: &str, new: &str) -> String {
+    let mut left: HashMap<&str, std::collections::VecDeque<&str>> = HashMap::default();
+    old.lines().for_each(|l| left.entry(line_key(l)).or_default().push_back(l));
+    let mut out = String::with_capacity(new.len());
+    for q in new.lines() {
+        let waiting = left.get_mut(line_key(q));
+        let joined = waiting.and_then(|w| {
+            let near = |p: &&str| !p.contains(crate::engine::tex::LINE_OR) && !wide(&join_line(p, q, false));
+            let at = w.iter().position(|p| *p == q).or_else(|| w.iter().position(|p| wide(p) || near(p)))?;
+            w.remove(at).map(|p| pair_lines(p, q, false))
+        });
+        out.push_str(joined.as_deref().unwrap_or(q));
+        out.push('\n');
+    }
+    out
 }
 
 /// How well two texts join: first whether their lines set the same things
@@ -19079,9 +19123,39 @@ mod written {
         let line = |page: &str| format!("\\newlabel{{x}}{{{{}}{{{page}}}{{}}{{}}{{}}}}\n");
         let earlier = [line("1"), line("2")];
         let seen = |t: &str| earlier.iter().any(|e| e == t);
-        assert_eq!(widen_text(&line("2"), &line("1"), seen), line(&N.to_string()));
-        let grown = widen_text(&line("2"), &line("3"), seen);
+        assert_eq!(widen_text(&line("2"), &line("1"), seen, |_| true), line(&N.to_string()));
+        let grown = widen_text(&line("2"), &line("3"), seen, |_| true);
         assert!(!grown.contains(N) && !grown.contains(D), "{grown:?}");
+    }
+
+    /// A rerun that wrote its lines in a new order (a page break moved, so a
+    /// citation's line now stands before a bookmark's) is read as its own lines,
+    /// only the numbers apart from the last run's joined: no line is one of two
+    /// and none is optional, so a reader parts no path. A line only the last
+    /// run held is gone. Before, each moved line was a choice at both places
+    /// (lars: 73 choices in the main `.aux`, each a fork of its reader).
+    #[test]
+    fn a_rerun_in_a_new_order_keeps_its_own_lines_and_joins_the_numbers() {
+        let old = "\\newlabel{x}{{1}{5}}\n\\cite{0}{a}\n\\entry{id=1}\n\\cite{0}{b}\n\\gone{1}\n";
+        let new = "\\cite{0}{a}\n\\newlabel{x}{{1}{6}}\n\\cite{0}{c}\n\\entry{id=1}\n";
+        let widened = widen_text(old, new, |_| false, |_| false);
+        let lines: Vec<&str> = widened.lines().collect();
+        assert!(!widened.contains(LINE_OR) && !widened.contains(UNKNOWN_ANY), "{widened:?}");
+        assert_eq!((lines.len(), lines[0], lines[2], lines[3]), (4, "\\cite{0}{a}", "\\cite{0}{c}", "\\entry{id=1}"));
+        // The page is a number still, no longer 5 or 6 alone.
+        assert!(lines[1].starts_with("\\newlabel{x}{{1}{") && !lines[1].contains(['5', '6']), "{widened:?}");
+        // What it widened to holds the run's text: the same text again changes nothing.
+        assert_eq!(widen_text(&widened, new, |_| false, |_| false), widened);
+    }
+
+    /// Once an order comes back the runs cycle, and the texts join as two
+    /// paths' do: each text is in the result, which only climbs from there.
+    #[test]
+    fn a_rerun_in_an_order_seen_before_joins() {
+        let (old, new) = ("\\a{1}\n\\b{2}\n", "\\b{2}\n\\a{1}\n");
+        let widened = widen_text(old, new, |_| false, |_| true);
+        assert_eq!(widened, join_written(old, new, false));
+        assert!(widened.contains(LINE_OR), "{widened:?}");
     }
 
     /// Two lines that differ on both sides of a brace join per braced part:
