@@ -1757,15 +1757,7 @@ impl Machine<'_> {
     /// Token for a `\csname` name with unknown digits: one of the names they
     /// make, each possibly made `\relax`.
     fn one_of_names(&mut self, name: &str, at: Span) -> Token {
-        let mut candidates = vec![String::new()];
-        for c in name.chars() {
-            // What [`crate::engine::tex::may_equal_unknown_char`] lets each be.
-            let options: Vec<char> =
-                crate::engine::tex::unknown_number_chars(c).map_or(vec![c], |cs| cs.chars().collect());
-            candidates =
-                candidates.iter().flat_map(|p| options.iter().map(move |o| format!("{p}{o}"))).take(10_000).collect();
-        }
-        self.one_of_spelled(&candidates, name, at)
+        self.one_of_spelled(&number_spellings(name), name, at)
     }
 
     /// Token `name` for a `\csname` that is one of `candidates`: it holds
@@ -6097,4 +6089,17 @@ fn reach(params: &ParameterText, get: &mut impl FnMut(usize) -> Option<Token>) -
         k += 1 + delimiter.len();
     }
     Some(i)
+}
+
+/// The names a name with unknown number characters may be: each such
+/// character one it may equal ([`crate::engine::tex::unknown_number_chars`]).
+/// A `\csname` over it looks them up, a definition through it reaches them.
+pub(crate) fn number_spellings(name: &str) -> Vec<String> {
+    let mut candidates = vec![String::new()];
+    for c in name.chars() {
+        let options: Vec<char> = crate::engine::tex::unknown_number_chars(c).map_or(vec![c], |cs| cs.chars().collect());
+        candidates =
+            candidates.iter().flat_map(|p| options.iter().map(move |o| format!("{p}{o}"))).take(10_000).collect();
+    }
+    candidates
 }

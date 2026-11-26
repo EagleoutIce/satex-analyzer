@@ -6,6 +6,8 @@
 # == soundness ==
 
 # == precision ==
+# owner main (found by opus lars-now 2026-11-26, root of the lars run-5 .lof stall): paths split on a macro of two meanings (`\pa` 6|7) each define `c@<value>`; the join at `\fi` keeps no pairing of the macro's value with the name defined, so the next lookup reads "0 or undefined": possible Missing number, the per-page float number becomes any text in the .lof. MWE S/lars-now/m/wo.tex; extend the register pairing (domains: names from unknown text) to macros with meaning sets.
+semantics::a_count_under_a_page_of_two_values_is_one_at_first
 # owner pgf (found by night 2026-11-22, root of the digit-walk cluster): `\csname` over a typed digit in a small interval parts a path per value (exec.rs name_step) and per name (scan_csname_chars) at every lookup, though the names hold one meaning: 40 forks for 3 lookups of a digit in 0..3, 0 for one in 0..9. Keeping such names one token (one_of_spelled) takes the ledger's signed count from 2548 to 259 forks but lets arms join earlier and lose their pairing (tikz_bend 7 s -> 58 s). Experiment + traces: S/night/p2-experiment.patch, S/night/LAND.md.
 semantics::a_name_over_a_digit_of_few_values_parts_no_more_paths_than_one_of_ten
 # owner pgf (found by cert-finish 2026-11-21): red on main without a ledger line; base and patched give the same output ({0 | ?.?}, NEG|POS). See S/cert-finish/ab.out.

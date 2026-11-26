@@ -7889,6 +7889,10 @@ will look undefined",
         let typed = self.typed_shape(token).map(|(_, _, cs)| cs).unwrap_or_default();
         let mut names: Vec<String> = spelled_names(&spelled).into_iter().flatten().map(str::to_string).collect();
         names.extend(typed.iter().map(|&cs| self.name(cs).to_string()));
+        // A name over unknown digits stands for the names they spell: a lookup reads those.
+        if spelled.contains(|c| crate::engine::tex::unknown_number_chars(c).is_some()) {
+            names.extend(crate::engine::exec::number_spellings(&spelled));
+        }
         for n in names {
             let sym = self.intern(&n);
             let b = self.env.slot(sym).cloned().unwrap_or_else(|| Binding::builtin(Meaning::Undefined));
@@ -14958,6 +14962,13 @@ will look undefined",
     /// that class, an unknown digit (`digit`) as [`Machine::written_digit`].
     fn read_back(&mut self, t: Token, written: Option<(TextClass, bool)>, digit: Option<char>) -> Token {
         match (written, digit) {
+            // Digits a run wrote of a number it did not know (a page in the `.aux`): a number
+            // of its own, one per read. A name built from it (`\csname c@\page\endcsname`)
+            // is then that number's name, so a definition under it meets later lookups.
+            (Some((TextClass::DIGIT, true)), _) => {
+                let num = crate::engine::value::Num::range(0, crate::engine::value::MAX_INT);
+                self.digits_in(num, t.span).pop().unwrap_or(t)
+            }
             (Some((class, one)), _) => self.unknown_text(Unk::Class(class, one, None, &[]), t.span),
             (_, Some(c)) => self.written_digit(c, t.span),
             _ => t,
@@ -17918,7 +17929,29 @@ impl Machine<'_> {
                 let id = self.name(n);
                 let id = id.strip_prefix(crate::engine::scan::TYPED_DIGITS).unwrap_or(id).to_string();
                 let sym = self.intern(&format!("{family}{NAME_NUMBER}{id}"));
-                if self.env.slot(sym).is_some_and(|b| !b.defs.is_empty()) {
+                if let Some(b) = self.env.slot(sym).filter(|b| !b.defs.is_empty()) {
+                    // Defined on some paths only (a join with an arm that defined nothing):
+                    // where it was not, it is a name of its family, which another number of
+                    // the same values may have defined. Those meanings join its own.
+                    let Some(own) = b.may.as_deref().filter(|m| m.contains(&Meaning::Undefined)) else {
+                        return Token::new(Tok::Cs(sym), span);
+                    };
+                    let mut b = b.clone();
+                    let mut all: Vec<Meaning> = own.iter().filter(|m| **m != Meaning::Undefined).cloned().collect();
+                    let num = self.typed_digits_of(n);
+                    match self.spelled_meanings(prefix, suffix, class, num) {
+                        Some(ms) => {
+                            for m in std::iter::once(Meaning::Primitive(Primitive::Relax)).chain(ms) {
+                                if !all.contains(&m) {
+                                    all.push(m);
+                                }
+                            }
+                            b.meaning = Meaning::Unknown;
+                            b.may = Some(all.into());
+                        }
+                        None => (b.meaning, b.may) = (Meaning::Unknown, None),
+                    }
+                    self.env.set(sym, b, false);
                     return Token::new(Tok::Cs(sym), span);
                 }
                 sym

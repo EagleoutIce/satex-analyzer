@@ -212,6 +212,76 @@ fn a_spelled_name_with_an_unknown_character_may_be_any_name_of_its_family() {
     assert!(crate::support::maybe_defined(&a, "yes"), "`a@\\r` may be `a@i`, which gives 5");
 }
 
+/// A name over one unknown digit, defined and then looked up by the same text (a counter per
+/// page, `\csname c@\page\endcsname`). The lookup may find the definition. Bug pinned
+/// (2026-11-26, lars .lof): the definition went to the name spelled with the unknown digit
+/// alone, which no lookup reads; the lookup rebuilt that name as `\relax` from its ten
+/// undefined candidates, certainly, so `\ifx` decided "undefined" and a count read of it
+/// raised a false "Missing number". TeX finds `0` here on every value of the digit.
+#[test]
+fn a_name_over_an_unknown_digit_defined_then_looked_up_may_be_defined() {
+    let analysis = analyze(
+        r"\xdef\q{\number\pdfuniformdeviate 9}
+          \expandafter\def\csname d@\q\endcsname{0}
+          \expandafter\ifx\csname d@\q\endcsname\relax \gdef\undef{}\else\gdef\found{}\fi",
+    );
+    assert!(crate::support::maybe_defined(&analysis, "found"), "the lookup may see the definition");
+}
+
+/// A counter per page, `\ifcsname c@\page\else ... 0\fi` then `+1`, over two pages that are
+/// unknown numbers. They may be the same page, so the second count may be 2. Bug pinned
+/// (2026-11-26, lars .lof): the second name was defined on the arm that found it undefined,
+/// and the join with the other arm left it "defined as 0, or undefined". Read again, the own
+/// definition won, so the other page's count was lost and the count was 1 on every path.
+#[test]
+fn a_count_under_one_unknown_number_may_be_the_count_under_another() {
+    let analysis = analyze(
+        r"\def\cnt#1{\ifcsname c@#1\endcsname\else\expandafter\xdef\csname c@#1\endcsname{0}\fi
+            \expandafter\xdef\csname c@#1\endcsname{\the\numexpr\csname c@#1\endcsname+1}%
+            \expandafter\xdef\expandafter\v\expandafter{\csname c@#1\endcsname}}
+          \xdef\p{\number\pdfuniformdeviate 100000}\cnt\p
+          \xdef\p{\number\pdfuniformdeviate 100000}\cnt\p
+          \ifnum\v=2 \gdef\two{}\else\gdef\one{}\fi",
+    );
+    assert!(crate::support::maybe_defined(&analysis, "two"), "both pages may be one");
+    assert!(crate::support::maybe_defined(&analysis, "one"), "or two pages");
+}
+
+/// Digits an earlier run wrote of a number it did not know (a page in the `.aux`, one
+/// character U+100003 standing for digits) read back as a number of its own. A name built
+/// from it is that number's name: what is defined under it is what a lookup finds. Bug
+/// pinned (2026-11-26, lars .lof): the text read back as untyped digits, every such name was
+/// one family, a lookup found `\relax` or any member, and the per-page float numbers became
+/// any text, which the next run typeset in the list of figures over 100+ paths.
+#[test]
+fn written_unknown_digits_read_back_as_a_number_whose_name_keeps_its_definition() {
+    let page = char::from_u32(0x10_0003).expect("a written unknown");
+    let analysis = analyze(&format!(
+        r"\xdef\p{{{page}}}\expandafter\def\csname d@\p\endcsname{{5}}
+          \count1=\csname d@\p\endcsname\relax \ifnum\count1=5 \gdef\five{{}}\else\gdef\other{{}}\fi"
+    ));
+    assert!(crate::support::defined(&analysis, "five"), "the name keeps its definition");
+    assert!(!crate::support::maybe_defined(&analysis, "other"), "and nothing else");
+}
+
+/// A count per page where the page is one of two values (a join left `\pa` as `6` or `7`):
+/// the first count under it is 1 on every path, as in TeX. Red (precision, lars .lof): the
+/// paths that split on `\pa` and each defined `c@6` or `c@7` join at the `\fi`, which keeps no
+/// pairing of `\pa`'s value with the name defined; the next `\csname c@\pa` reads `c@6` as
+/// "0 or undefined", so a possible "Missing number" and a count of any text follow.
+#[test]
+fn a_count_under_a_page_of_two_values_is_one_at_first() {
+    let analysis = analyze(
+        r"\def\cnt#1{\ifcsname c@#1\endcsname\else\expandafter\xdef\csname c@#1\endcsname{0}\fi
+            \expandafter\xdef\csname c@#1\endcsname{\the\numexpr\csname c@#1\endcsname+1}%
+            \expandafter\xdef\expandafter\v\expandafter{\csname c@#1\endcsname}}
+          \ifnum\pdfuniformdeviate 2=0 \xdef\pa{6}\else\xdef\pa{7}\fi
+          \cnt\pa \ifnum\v=1 \gdef\one{}\else\gdef\other{}\fi",
+    );
+    assert!(crate::support::defined(&analysis, "one"), "the first count is 1");
+    assert!(!crate::support::maybe_defined(&analysis, "other"), "on every path");
+}
+
 /// A `\csname` over one unknown digit asks the same of every name it may build where those names
 /// hold one meaning (a dispatch table, as pgfmath's `pgfmath@token@numeric@0` to `9`): a test of the
 /// built name against `\relax` is decided and no path parts. A digit of ten values parts none, so
