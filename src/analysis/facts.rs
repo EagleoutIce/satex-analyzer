@@ -482,6 +482,10 @@ pub struct Text {
     /// Character ranges of boxes lost unused: a register overwritten or put back at a group's
     /// end (tex.web § 283) while nothing else held them. Never on the page unless also `placed`.
     pub dropped: Vec<(u32, u32)>,
+    /// Character ranges set into a box register (`\\setbox`): on the page only where also
+    /// `placed`. A box measured and never used, or held by a path a join left, is not.
+    #[serde(default)]
+    pub boxed: Vec<(u32, u32)>,
     /// Character ranges (start, end) set in an `\insert` (a footnote's text): the page
     /// places them at its foot, not where they were set.
     pub inserts: Vec<(u32, u32)>,

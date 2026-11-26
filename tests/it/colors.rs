@@ -305,6 +305,27 @@ fn a_colorbox_is_the_background_of_its_text() {
     assert!(light[0]["message"].as_str().unwrap().contains("`yellow`"), "{light:?}");
 }
 
+/// Intuition: a box measured and never used is not on the page, whatever its colors. Pins that
+/// text which never reached a shipped page is not compared to the page. Bug (2026-11-26, a thesis's
+/// tcolorbox titles): a title set on a path the run then joined away was never placed, had no
+/// background, and was reported as white text on the white page.
+#[test]
+fn text_that_never_reaches_the_page_has_no_contrast() {
+    if !installed() {
+        return;
+    }
+    let found = records(
+        "measured",
+        "low-contrast-color",
+        XCOLOR,
+        "\\setbox0=\\hbox{\\color{white}Measured words}\\dimen0=\\wd0 Plain text after.",
+    );
+    assert!(found.is_empty(), "{found:?}");
+    let shown =
+        records("shown", "low-contrast-color", XCOLOR, "\\setbox0=\\hbox{\\color{white}Shown words}\\box0 Plain text.");
+    assert_eq!(shown.len(), 1, "{shown:?}");
+}
+
 /// Intuition: `\pagecolor` repaints the page under all text. Pins the page color as the
 /// background, both ways: white text reads on black, black text does not.
 #[test]

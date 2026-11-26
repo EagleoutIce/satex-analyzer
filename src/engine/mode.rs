@@ -7700,6 +7700,12 @@ impl Machine<'_> {
     /// Box register `register` now holds text set in these character ranges.
     fn set_box_chars(&mut self, register: Option<i64>, ranges: Vec<(u32, u32)>, global: bool) {
         self.side_effects += 1;
+        let text = &mut self.out.facts.text;
+        for &r in ranges.iter().filter(|r| r.0 < r.1) {
+            if text.boxed.len() < self.cfg.limits.facts && text.boxed.last() != Some(&r) {
+                text.boxed.push(r);
+            }
+        }
         self.note_box_use(register);
         let Some(n) = register else { return };
         let depth = self.env.depth();

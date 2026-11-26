@@ -476,9 +476,22 @@ fn low_contrast_color(report: &mut Report) {
         }
     }
     let chosen = author_colors(report);
+    // Text set in a box register that no placed box carried never reached the page: a box
+    // measured and dropped, or one a path held that a join then left (a tcolorbox title). Its
+    // background is no page.
+    let (on_page, lost) = crate::queries::query::reach(text);
+    let mut boxed = vec![false; text.at.len()];
+    for &(from, to) in &text.boxed {
+        let end = boxed.len();
+        boxed[(from as usize).min(end)..(to as usize).min(end)].fill(true);
+    }
     let mut last = None;
     for (i, (ch, spot)) in text.chars.chars().zip(&text.at).enumerate() {
         if ch.is_whitespace() {
+            continue;
+        }
+        if lost[i] || boxed[i] && !on_page[i] {
+            last = None;
             continue;
         }
         let Some(state) = states.get(usize::from(spot.font_state)) else { continue };
