@@ -8173,8 +8173,17 @@
     }
     // a cell is set at its row's end, read in place: no move
     const cell = (a, b) => (pdfCols?.tables ?? []).some((t) => t.lines[0] <= Math.min(a, b) && Math.max(a, b) <= t.lines[1]);
+    // an argument read in place (its own column, as the run reports it) of a call whose macro text the row sets:
+    // `world` in `\greet{world}`, inside the braced or bracketed groups right after the call's name
+    const args = new Map();
     chars.forEach((ch, i) => {
-      ch.kind = ch.from?.def || ch.lib || shared.get(okeys[i]) ? 'macro' : ch.from && !cell(ch.line, ch.from.line) ? 'moved' : calls.has(keys[i]) ? 'arg' : 'text';
+      if (!ch.from?.def || args.has(keys[i])) return;
+      const line = srcLine(ch.path, ch.line), call = callEnding(line, ch.col) ?? callClosing(line, ch.col);
+      args.set(keys[i], { path: ch.path, line: ch.line, groups: call ? argGroups(line, call.to).filter(([, y]) => y < ch.col + 1) : [] });
+    });
+    const inArg = (ch) => [...args.values()].some((a) => a.path === ch.path && a.line === ch.line && a.groups.some(([x, y]) => x < ch.col && ch.col <= y));
+    chars.forEach((ch, i) => {
+      ch.kind = ch.from?.def || ch.lib || shared.get(okeys[i]) ? 'macro' : ch.from && !cell(ch.line, ch.from.line) ? 'moved' : calls.has(keys[i]) || inArg(ch) ? 'arg' : 'text';
       ch.made = ch.kind === 'macro' && !ch.from?.def;
     });
     caseMoved(chars);
@@ -8253,6 +8262,38 @@
   const callEnding = (line, col) => {
     const head = !/[A-Za-z@]/.test(line?.[col] ?? '') && line?.slice(0, col).match(/\\([A-Za-z@]+)$/);
     return head ? { from: col - head[0].length, to: col, name: head[0] } : null;
+  };
+  /** The groups (`{…}`, `[…]`) right after index `to` of a line, as [open, close] indices: a 1-based column `c` with
+   * open < c <= close is inside one. Spaces between groups are skipped; a group not closed on the line ends there. */
+  const argGroups = (line, to) => {
+    const groups = [], pairs = { '{': '}', '[': ']' };
+    for (let j = to; j < line.length;) {
+      if (line[j] === ' ') { j++; continue; }
+      const close = pairs[line[j]];
+      if (!close) break;
+      let depth = 0, k = j;
+      for (; k < line.length; k++) {
+        if (line[k] === '\\') { k++; continue; }
+        if (line[k] === line[j]) depth++;
+        else if (line[k] === close && !--depth) break;
+      }
+      groups.push([j + 1, k]);
+      j = k + 1;
+    }
+    return groups;
+  };
+  /** The call whose last argument closes at column `col` (1-based, a `}` or `]`: where the run sets the macro's text,
+   * `\\greet{world}`'s `}`): back over its groups to the name, as callEnding gives it. */
+  const callClosing = (line, col) => {
+    let j = col - 1;
+    if (!line || !/[}\]]/.test(line[j] ?? '')) return null;
+    while (j >= 0 && /[}\]]/.test(line[j])) {
+      const close = line[j], open = close === '}' ? '{' : '[';
+      for (let d = 0; j >= 0; j--) { if (line[j] === close) d++; else if (line[j] === open && !--d) break; }
+      j--;
+      while (line[j] === ' ') j--;
+    }
+    return callEnding(line, j + 1);
   };
   /** Line `n` (1-based) of the open file or another file of the project the run's `path` names. */
   /** Each file's text split into lines, per file while its text stands: rows of several files ask in turn. */

@@ -7,6 +7,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+### Playground
+
+- `fix` **The origins layer tints a macro's argument again.** In `\greet{world}` only the macro's own text was tinted: the run now places an argument at its own column and the macro's text at the call's closing brace, which the layer did not read as one call.
+
 ### Build and infrastructure
 
 - `fix` **A failed release step needs no new tag.** The release workflow runs again from main for an existing tag (`-f tag=vX.Y.Z`), and every step can repeat: the release keeps its files, the crate is published once. `scripts/release-tag.sh --dry-run` runs every release job on main without uploading, and tags only when that run and CI are green on the same commit. The binaries no longer fail to download beside the container image's build record.

@@ -6,6 +6,9 @@ export default [
     steps: 'thesis.tex, PDF, Compile with pdf.js drawing page 1 failing: page 1 stays blank with no tints over it, page 2 shows its tints' },
   { kind: 'tint', name: 'tint-bang', source: BANG, example: 'hello.tex', want: [['Hello,', 'macro'], ['Walter!', 'arg'], ['you!', '!macro'], ['Generally', null]], toggle: true,
     steps: 'the \\greet doc of the 13:04 report; PDF, Compile, Type on: "Hello," is macro, Walter argument, the "!" after "you" is plain (no macro tint); toggle the first layer off and on' },
+  // the argument tint lost on the default example (user 2026-11-26): the run reports an argument at its own column
+  { kind: 'tint', name: 'tint-hello', example: 'hello.tex', want: [['Hello,', 'macro'], ['world!', 'arg']],
+    steps: 'hello.tex as it opens (\\greet{world}), PDF, Compile, Type on: "Hello," is macro, world argument' },
   { kind: 'tint', name: 'tint-thesis', whole: ['SaTeX'], toggle: true,
     steps: 'thesis.tex, PDF, Compile, Type on: each "SaTeX" is tinted in one piece (user report 15:30); toggle the first layer off and on: tints stay put (15:29)' },
   // the Typeset view
