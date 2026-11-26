@@ -76,6 +76,9 @@
   let data;
   try { data = await (await fetch("{{root}}bench/data.json")).json(); } catch { data = []; }
   if (!data.length) { $("b-note").textContent = "No benchmark data yet. Run python3 scripts/bench.py --build in the repository and reload."; return; }
+  // a release whose numbers got worse is published with what got worse
+  const worse = data.at(-1).regressions ?? [];
+
 
   const short = d => d.replace(/^.*\/(?=[^/]+\/[^/]+$)/, "");
   const el = (n, a = {}, t) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; };
@@ -369,7 +372,8 @@
 
   function draw() {
     const kernel = $("b-kernel").value, i = +$("b-version").value;
-    $("b-note").textContent = data.length === 1 ? `One release so far (${data[0].version}). The charts fill in as releases are benchmarked.` : `${data.length} releases, ${docs.length} documents.`;
+    $("b-note").textContent = (data.length === 1 ? `One release so far (${data[0].version}). The charts fill in as releases are benchmarked.` : `${data.length} releases, ${docs.length} documents.`)
+      + (worse.length ? ` ${data.at(-1).version} got worse than the version before: ${worse.join("; ")}.` : "");
     releases(kernel); cards(kernel, i); engines(i); phases(kernel); stages(kernel, i); charts(kernel); table(i); csv(i);
   }
   const last = data.at(-1);

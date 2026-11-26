@@ -52,6 +52,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Releases
 
+- `fix` **Every release's benchmark numbers are published, also when they got worse.** The page names what got worse, and the job still fails. v0.2.7's numbers were dropped because some documents regressed.
 - `fix` **A failed release step is rerun from main for the same tag.** `scripts/release-tag.sh --dry-run` builds every target before the tag is pushed.
 
 ## v0.2.7 (2026-11-25)

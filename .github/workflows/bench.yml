@@ -60,7 +60,9 @@ jobs:
           echo "version=${VERSION#v}" >> "$GITHUB_OUTPUT"
           python3 scripts/bench.py --satex target/release/satex --version "${VERSION#v}" --commit "$(git rev-parse --short HEAD)" --data bench-data.json
 
+      # A regression fails the job, but its numbers are kept and published with it
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.bench.outputs.version != '' && hashFiles('bench-data.json') != '' }}
         with:
           name: bench
           path: bench-data.json
@@ -68,6 +70,7 @@ jobs:
   # The data lives on main beside the site, which rebuilds on the push.
   publish:
     needs: bench
+    if: ${{ !cancelled() && needs.bench.outputs.version != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

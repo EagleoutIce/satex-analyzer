@@ -148,7 +148,9 @@ def main():
 
     # compared before the merge: --data may be the baseline itself
     lost = regressions(Path(args.baseline), args.version, runs)
-    merge(data, [{"version": args.version, "date": args.date, "commit": args.commit, "runs": runs}])
+    # the numbers are kept with what got worse: the page shows both, the job still fails
+    entry = {"version": args.version, "date": args.date, "commit": args.commit, "runs": runs}
+    merge(data, [{**entry, "regressions": lost} if lost else entry])
     print(f"wrote {data}", file=sys.stderr)
     if lost:
         sys.exit("REGRESSION against the last benchmarked version:\n  " + "\n  ".join(lost))
