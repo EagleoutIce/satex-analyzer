@@ -18939,14 +18939,29 @@ fn choice_of(alts: &[&str], digits: bool) -> Option<String> {
     (kept.len() <= LINE_CHOICES).then(|| kept.join(&crate::engine::tex::LINE_OR.to_string()))
 }
 
+/// Whether two lines hold the same control sequences in the same order.
+fn same_names(p: &str, q: &str) -> bool {
+    let names = |l: &str| {
+        l.split('\\')
+            .skip(1)
+            .map(|c| c.chars().take_while(|ch| ch.is_alphabetic() || *ch == '@').collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    names(p) == names(q)
+}
+
 /// Two lines that set the same thing ([`line_key`]), joined: place by place
 /// ([`join_line`]) while that keeps their control sequences, else a choice
 /// of both lines ([`choice_of`]), else (past the bound) the place join.
 fn pair_lines(p: &str, q: &str, digits: bool) -> String {
     let or = crate::engine::tex::LINE_OR;
     let joined = (!p.contains(or) && !q.contains(or)).then(|| join_line(p, q, digits));
+    // Two lines that set the same thing join place by place, also where that makes a letter
+    // unknown: as a choice, `\gdef\foo{A}` or `\gdef\foo{B}` of two paths kept only one
+    // (latex::the_aux_of_two_paths_holds_what_either_wrote). Only lines apart in their
+    // control sequences become a choice.
     if let Some(j) = &joined
-        && (!wide(j) || wide(p) || wide(q))
+        && (!wide(j) || wide(p) || wide(q) || same_names(p, q))
     {
         return j.clone();
     }

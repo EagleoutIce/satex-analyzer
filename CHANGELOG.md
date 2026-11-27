@@ -50,6 +50,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Build reruns
 
+- `fix` **A thesis with a note column settles.** A page satex sets for a whole chapter stands for several TeX pages, so the note column's `\vsplit` takes all of it (`analysis.assume_forced_page_breaks`). Lars's lint now ends at a fixpoint in 4 runs, 1030 s.
+- `fix` **Two lines that set the same thing join into one.** `\gdef\foo{A}` and `\gdef\foo{B}` from two paths had become a choice, and the rerun kept only one of them.
 - `fix` **A rerun that writes its lines in a new order keeps its own lines.** The lines are joined once an order comes back. The Lars thesis lint now ends (2494 s, 5 runs), where it never did.
 - `fix` **A lint stopped by `limits.seconds` inside a run goes on from there next time.** It started the build over.
 - `fix` **The reruns settle.** A file that keeps changing is joined into one text, not kept once more per run. A line only some runs wrote reads as that line or none.
