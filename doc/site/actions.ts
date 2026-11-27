@@ -146,12 +146,37 @@ declare global {
       const x = (e.target as HTMLElement).closest?.('.pa-tog, .pa-dd') as HTMLElement | null;
       if (!x) return;
       e.stopPropagation();
-      const r = x.getBoundingClientRect();
+      if (x.classList.contains('pa-dd')) return drop(x, b.selects[+x.dataset.s!]!, done);
       done();
-      if (x.classList.contains('pa-dd')) { const s = b.selects[+x.dataset.s!]!; open(r.left, r.bottom + 2, s.title, [{ title: s.title, inline: true, items: s.options.map(([label, v, sample]) => ({ label, sample, on: v === s.value, run: () => s.pick(v) })) }]); }
-      else if (x.classList.contains('pa-col')) b.color!.run(); else b.toggles[+x.dataset.k!]!.run();
+      if (x.classList.contains('pa-col')) b.color!.run(); else b.toggles[+x.dataset.k!]!.run();
     });
     return el;
+  }
+  /** Dropdown `s` of toolbar button `x` under it, the menu holding the toolbar left open: a pick closes both (`done`),
+   * a second click on `x`, Escape or a press elsewhere only the dropdown. */
+  function drop(x: HTMLElement, s: PaBar['selects'][number], done: () => void) {
+    const was = (x as any).sub;
+    for (const o of [...document.querySelectorAll('.pa-drop')]) shut(o);
+    if (was) return;
+    const r = x.getBoundingClientRect();
+    const d = box(s.options.map(([label, v, sample]) => ({ label, sample, on: v === s.value, run: () => { shut(d); done(); s.pick(v); } })), r.left, r.bottom + 2, x);
+    d.classList.add('pa-drop');
+    x.setAttribute('aria-expanded', 'true');
+    (x as any).sub = d;
+    // the pages' menu routes its rows' clicks and keys itself (open); the editor's menu (playground.js showMenu) does not
+    d.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest?.('button[data-i]') as HTMLElement | null; if (b) { e.stopPropagation(); (d as any).acts[+b.dataset.i!].run(); } });
+    d.addEventListener('keydown', (e) => {
+      const bs = [...d.querySelectorAll('button')] as HTMLElement[], i = bs.indexOf(document.activeElement as HTMLElement);
+      const go: Record<string, () => void> = { ArrowDown: () => bs[(i + 1) % bs.length]?.focus(), ArrowUp: () => bs[(i - 1 + bs.length) % bs.length]?.focus(), Escape: () => { shut(d); x.focus(); } };
+      if (go[e.key]) { e.preventDefault(); e.stopPropagation(); go[e.key]!(); }
+    });
+    const away = (e: PointerEvent) => {
+      if (d.isConnected && ((e.target as HTMLElement).closest?.('.pa-drop') || e.target === x)) return;
+      if (d.isConnected) shut(d);
+      removeEventListener('pointerdown', away, true);
+    };
+    addEventListener('pointerdown', away, true);
+    (d.querySelector('button[aria-checked=true]') as HTMLElement | null ?? d.querySelector('button'))?.focus({ preventScroll: true });
   }
   /** A row's face, in the pages' menu and the editor's alike (playground.js showMenu): swatch, picture, label, hint or ▸. */
   const face = (r: PaItem) => `${r.swatch ? `<i class="pa-sw" style="background:${esc(r.swatch)}"></i>` : ''}${r.img ? `<img class="pa-img" alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(r.img))}">` : ''}<span>${esc(r.label)}</span>${r.sample ? (self.satexLmLoad?.(), `<span class="pa-sample" style="font-family:${esc(r.sample.font)}">${esc(r.sample.text)}</span>`) : ''}${r.items ? '<span class="pa-more">▸</span>' : r.hint ? `<small>${esc(r.hint)}</small>` : ''}`;

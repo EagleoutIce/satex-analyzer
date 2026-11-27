@@ -3544,7 +3544,7 @@
     const inMenu = document.activeElement?.closest?.('.ctx'), back = inMenu ? (again ? ctxMenu.back : null) : document.activeElement;
     const focused = again && inMenu ? document.activeElement.firstChild?.textContent : null;
     ctxMenu.back = back;
-    const close = () => { const had = ctxMenu.contains(document.activeElement); ctxMenu.hidden = true; ctxMenu.innerHTML = ''; if (had && back?.isConnected) back.focus({ preventScroll: true }); };
+    const close = () => { const had = ctxMenu.contains(document.activeElement) || !!document.activeElement?.closest?.('.pa-drop'); for (const d of document.querySelectorAll('.pa-drop')) d.remove(); ctxMenu.hidden = true; ctxMenu.innerHTML = ''; if (had && back?.isConnected) back.focus({ preventScroll: true }); };
     const build = (box, rows) => {
       box.innerHTML = rows.map((r, i) => typeof r === 'string' ? `<li role="presentation" class="ctx-head">${escape(r)}</li>` : r.bar ? `<li role="presentation" class="ctx-bar" data-bar="${i}"></li>`
         // a page-action plugin's row: its face as the pages' menu draws it (PA.face), its caption above it
@@ -3614,7 +3614,7 @@
     (rows.find((li) => li.firstChild?.textContent === focused) ?? rows[0])?.focus();
     return (ctxMenu.shown = again ?? {});
   }
-  addEventListener('mousedown', (e) => { if (!e.target.closest('.ctx')) for (const m of document.querySelectorAll('.ctx')) m.hidden = true; });
+  addEventListener('mousedown', (e) => { if (!e.target.closest('.ctx, .pa-drop')) for (const m of document.querySelectorAll('.ctx')) m.hidden = true; });
   /** The open menu's peek (showMenu's `peek`) and the row it shows: beside the menu, on the side with room. */
   let ctxPeek = null;
   ctxMenu.addEventListener('focusin', async (e) => {
