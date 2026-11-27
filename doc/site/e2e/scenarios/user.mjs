@@ -225,6 +225,14 @@ export default [
       { js: `JSON.stringify([...document.querySelectorAll('.pa-suggest button')].map((b) => [b.querySelector('span')?.textContent, b.querySelector('small')?.textContent, !!b.querySelector('.pa-img')]))` }],
     expect: [{ js: /"EB Garamond","main font · \\\\usepackage\{ebgaramond\}"/ }],
     steps: 'select "plain", right-click, family dropdown, Custom…, type "gara": EB Garamond is suggested with what it writes (was: a bare text box)' },
+  // the Explain panel follows the caret, not the mouse's way to it (user 2026-11-27): the caret on \documentclass, the
+  // mouse across plain text to the Explain tab: the card stays bright
+  { kind: 'user', name: 'u-explain-stays', settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n',
+    do: [{ do: { select: { from: 'documentclass', to: 'documentclass' } } }, { wait: 900 }, { row: { sel: '#play-editor .cm-line', starts: 'Some' } },
+      { row: { sel: '.side-tabs [data-panel=play-explain]', starts: '' }, click: true }, { wait: 900 }, { shot: 'explain' },
+      { js: `JSON.stringify([document.getElementById('explain-body').classList.contains('off'), document.getElementById('explain-body').textContent.includes('documentclass')])` }],
+    expect: [{ js: /\[false,true\]/ }],
+    steps: 'put the caret on \\documentclass, move the mouse over "Some plain words" to the Explain tab: the card of \\documentclass shows, not dimmed (was: grayed as off a command)' },
   { kind: 'user', name: 'u-math-alphabets', settle: true, source: '\\documentclass{article}\n\\begin{document}\nLet $x + Ry$ hold.\n\\end{document}\n',
     do: [{ do: { select: { from: 'Ry', to: 'Ry' } } }, { wait: 300 }, { right: 'Ry', k: 1 }, { row: { sel: '#play-ctx li', starts: 'Font' } }, { shot: 'alphabets' },
       { js: `JSON.stringify([...document.querySelectorAll('#play-ctx .pa-sample')].map((e) => e.textContent))` },

@@ -1669,7 +1669,7 @@
     }
     let linked = null;
     const underline = (r) => { if (String(r) !== String(linked)) { linked = r; ev.dispatch({ effects: link.of(r) }); } };
-    parent.addEventListener('mousemove', (e) => { const ctrl = e.ctrlKey || e.metaKey; if (ctrl) resolve(e); underline(ctrl ? under(e) : null); const pos = ev.posAtCoords({ x: e.clientX, y: e.clientY }); if (pos != null) explainSoon(position(doc(), pos)); });
+    parent.addEventListener('mousemove', (e) => { const ctrl = e.ctrlKey || e.metaKey; if (ctrl) resolve(e); underline(ctrl ? under(e) : null); const pos = ev.posAtCoords({ x: e.clientX, y: e.clientY }); if (pos != null) explainSoon(position(doc(), pos), true); });
     parent.addEventListener('mouseleave', () => underline(null));
     const inRect = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     let hovered = null, hoverTimer = 0;
@@ -3646,14 +3646,16 @@
   const explainBody = $('explain-body'), explainOff = $('explain-off');
   var explainTimer = 0, explained = '';
   const explanations = new Map(); // `name|file|version|kernel` -> records
-  function explainSoon(at) {
+  /** `hover`: `at` is under the mouse, which off a command leaves the card as it is (the way to the panel crosses text). */
+  function explainSoon(at, hover = false) {
     if (!at) { typesetFollow(); pdfFollow(); }
     clearTimeout(explainTimer);
-    explainTimer = setTimeout(() => explainAt(at ?? editor?.position()), 200);
+    explainTimer = setTimeout(() => explainAt(at ?? editor?.position(), hover), 200);
   }
-  async function explainAt(at) {
+  async function explainAt(at, hover = false) {
     if (!editor || !at) return;
     const line = editor.text().split('\n')[at.line] ?? '', w = wordAt(line, at.character);
+    if (hover && !w?.[3]) return;
     explainOff.hidden = !!w?.[3] || !explained;
     explainBody.classList.toggle('off', !w?.[3] && !!explained);
     if (!w?.[3]) return;
@@ -3708,6 +3710,9 @@
   /** The Explain macro panel shows `name`: its full record, or the hover until that is back. */
   async function explainName(name, at = null, records = null) {
     const k = `${name}|${version}|${state.file}`;
+    // the card shown is the one asked for: a name chip followed from it is not dimmed as off the caret's command
+    explainOff.hidden = true;
+    explainBody.classList.remove('off');
     if (k === explained && !records) return;
     explained = k;
     if (!records && at) {
