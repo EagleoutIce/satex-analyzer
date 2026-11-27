@@ -6216,3 +6216,26 @@ fn a_braced_siunitx_cell_ends_where_tex_ends_it() {
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// Pages break only where forced (`analysis.assume_forced_page_breaks`), so a page past
+/// `\vsize` stands for several of TeX's, and what its output routine splits off to a page's
+/// height is spread over them: the split takes the whole box. A real split left the rest of
+/// a chapter's notes in scrlayer-notecolumn's box, the class added a page for it, the next
+/// run placed every note anew, and a thesis build never settled (5 runs, 2494 s, for 4 runs,
+/// 1030 s). Pins: all gone on a page past `\vsize`, a real split on a page that is not.
+#[test]
+fn a_page_standing_for_several_takes_all_its_output_splits_off() {
+    let run = |fill: &str| {
+        analyze(&format!(
+            "\\documentclass{{article}}\\newbox\\notes\\begin{{document}}\n\
+             \\setbox\\notes\\vbox{{\\hrule height 300pt\\penalty0\\hrule height 300pt\\penalty0\\hrule height 300pt}}\n\
+             \\AddToHook{{shipout/before}}{{\\setbox0\\vsplit\\notes to 400pt \
+             \\ifvoid\\notes\\gdef\\allgone{{}}\\else\\gdef\\someleft{{}}\\fi}}\n\
+             {fill}\\newpage\\end{{document}}\n"
+        ))
+    };
+    let long = run(&"\\vbox to 300pt{}\\par".repeat(4));
+    assert!(defined(&long, "allgone") && !defined(&long, "someleft"));
+    let short = run("\\vbox to 100pt{}\\par");
+    assert!(defined(&short, "someleft") && !defined(&short, "allgone"));
+}

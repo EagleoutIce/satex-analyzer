@@ -10004,6 +10004,20 @@ will look undefined",
     }
 
     /// tex.web § 989 `output_active`: an output group is open (§§ 1025, 1100).
+    /// Whether the page being made passed `\vsize` while pages break only where forced
+    /// (`analysis.assume_forced_page_breaks`): it stands for several of TeX's pages, so what an
+    /// output routine splits off to a page's height (a note column, an insert) is spread over
+    /// them. The assumption then covers the split too: nothing is left over for a next page.
+    /// Else a column of all the page's notes overflows, the class adds a page for the rest,
+    /// and the next run places every note anew: the build never settles.
+    pub(crate) fn page_holds_several(&self) -> bool {
+        let text = &self.out.facts.text;
+        let shipped = text.pages.len() as u32;
+        self.cfg.analysis.assume_forced_page_breaks
+            && self.output_active()
+            && (text.fills.iter().any(|f| f.2 == shipped) || text.open_pages.contains(&shipped))
+    }
+
     pub(crate) fn output_active(&self) -> bool {
         self.env.nests().flatten().any(|n| n.code == Some(crate::engine::mode::group::OUTPUT))
     }

@@ -4402,7 +4402,10 @@ impl Machine<'_> {
                     (Some((items, _)), Some(h), Some(m), Some(top), Some(_))
                         if real == Some(BoxState::VBox) && line.is_none() =>
                     {
-                        crate::engine::linebreak::vsplit_list(items, h, m, top).map(|p| (p, h, m))
+                        // A page that stands for several of TeX's holds a column's worth on each:
+                        // what is split off for it is all there is.
+                        let reach = if self.page_holds_several() { crate::engine::value::MAX_DIMEN } else { h };
+                        crate::engine::linebreak::vsplit_list(items, reach, m, top).map(|p| (p, h, m))
                     }
                     _ => None,
                 };
