@@ -1587,6 +1587,28 @@ fn a_site_run_again_after_the_paths_joined_holds_its_last_text() {
     assert_eq!(texts("\\ifnum\\pdfuniformdeviate 2=0 \\set{b}\\fi \\relax\\set{c}"), ["c"]);
 }
 
+/// Intuition: a site several paths ran holds their texts as one token. A load's end forgets
+/// which path gave which, and the site run again on an arm goes on from those texts.
+/// Bug pinned: it went on from the token instead, so the fact held a token of a token, and
+/// that token was bound in the run's own names, where a run's join of other texts could
+/// meet it. Now no path meets it: it is bound when the run ends.
+#[test]
+fn a_site_run_on_an_arm_after_a_load_holds_the_texts_it_held() {
+    if !installed() {
+        return;
+    }
+    let fork = "\\ifnum\\pdfuniformdeviate 2=0 ";
+    let a = analyze_latex(&format!(
+        "\\documentclass{{article}}\\def\\set#1{{\\def\\tx{{#1}}}}\n{fork}\\set{{a}}\\else\\set{{b}}\\fi\n\\usepackage{{ifthen}}\n{fork}\\set{{c}}\\fi\n\\begin{{document}}\\end{{document}}"
+    ));
+    let mut texts: Vec<String> = (a.facts.defs.iter())
+        .filter(|d| a.interner.name(d.name) == "tx")
+        .flat_map(|d| crate::support::site_bodies(&a, d))
+        .collect();
+    texts.sort();
+    assert_eq!(texts, ["a", "b", "c"]);
+}
+
 /// Tokens TeX ignores must not change what the run reports. `\includegraphics` of an EPS with
 /// its converted PDF beside it makes pdftex.def compare two unknown file dates digit by digit
 /// (`\GPT@ZapLeadingZeros`, pdftex.def; `\rem@pt`, latex.ltx): hundreds of undecided choices.

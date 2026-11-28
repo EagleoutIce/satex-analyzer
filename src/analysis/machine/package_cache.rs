@@ -1716,6 +1716,7 @@ impl Machine<'_> {
             color_specs: _,
             env,
             definition_sites: _,
+            site_one_ofs: _,
             expansion_sites: _,
             site_writes: _,
             shape_memo: _,

@@ -1832,7 +1832,7 @@ pub(crate) struct SiteRuns {
     runs: Vec<(u64, Option<Rc<MacroDef>>, u64)>,
     joined: Vec<Rc<MacroDef>>,
     every: bool,
-    result: Option<SiteJoin>,
+    result: Option<Option<Rc<MacroDef>>>,
 }
 
 /// No path's id: the paths that have not run a site since they parted.
@@ -1840,9 +1840,6 @@ const BEFORE_PATHS: u64 = u64::MAX;
 
 /// The name of [`Machine::end_template`]: no file can spell it.
 const END_TEMPLATE: &str = "\u{2}endtemplate:";
-
-/// A site's joined text, with the one-of name it holds and that name's members.
-type SiteJoin = (Option<Rc<MacroDef>>, Option<(Sym, Vec<Meaning>)>);
 
 /// Whether two definitions take the same parameters and hold the same text.
 fn same_text_def(a: &MacroDef, b: &MacroDef) -> bool {
@@ -2421,6 +2418,9 @@ pub struct Machine<'a> {
     /// does not duplicate what it observed. Packages running one kernel site
     /// (`\DeclareOption*`'s `\edef\default@ds`) each keep their own fact.
     definition_sites: crate::fixed::SharedMap<(Span, Sym, Option<Sym>), usize>,
+    /// The one-of tokens of joined definition facts, with their texts: bound only
+    /// when the run ends ([`Machine::conclude`]), so no path meets them.
+    site_one_ofs: crate::fixed::SharedMap<Sym, Rc<[Rc<MacroDef>]>>,
     /// Persistent, so a checkpoint or a fork shares it instead of copying it.
     expansion_sites: crate::fixed::HotMap<(Span, Sym), Site>,
     /// Per site, the names written in the round before its last expansion
@@ -3503,6 +3503,7 @@ impl<'a> Machine<'a> {
             minted: Default::default(),
             def_body_depth: None,
             definition_sites: Default::default(),
+            site_one_ofs: Default::default(),
             expansion_sites: Default::default(),
             site_writes: Default::default(),
             shape_memo: std::cell::RefCell::new(vec![None; SHAPE_MEMO]),
@@ -4399,6 +4400,12 @@ impl<'a> Machine<'a> {
         laps.lap("cross references");
         m.collect_fonts();
         laps.lap("fonts");
+        // Hover and `explain` read a joined fact's texts from its token's binding.
+        let joined: Vec<(Sym, Rc<[Rc<MacroDef>]>)> = m.site_one_ofs.iter().map(|(s, d)| (*s, d.clone())).collect();
+        for (sym, defs) in joined {
+            let may = defs.iter().map(|d| explore::text_meaning(d.replacement_text.clone())).collect::<Vec<_>>();
+            m.env.constant(sym, Binding { may: Some(may.into()), ..Binding::builtin(Meaning::Unknown) });
+        }
         m.out.env = std::mem::take(&mut m.env);
         m.out.catcodes = m.catcodes.clone();
         let live = std::mem::take(&mut m.diag_live);
@@ -5314,6 +5321,7 @@ will look undefined",
         self.out.facts.shapes.clear();
         self.call_shape = None;
         self.definition_sites = Default::default();
+        self.site_one_ofs = Default::default();
         self.expansion_sites = Default::default();
         self.out.facts.spaces.clear();
         self.out.facts.kept_spaces.clear();
@@ -8243,10 +8251,13 @@ will look undefined",
                 }
                 true => {
                     let key = mac.as_deref().map_or(0, site_key);
-                    let site = self.scratch.site_texts.entry(i).or_insert_with(|| SiteRuns {
-                        runs: vec![(BEFORE_PATHS, had.clone(), had.as_deref().map_or(0, site_key))],
-                        ..SiteRuns::default()
-                    });
+                    if !self.scratch.site_texts.contains_key(&i) {
+                        let runs = (self.site_members(had).into_iter())
+                            .map(|d| (BEFORE_PATHS, d.clone(), d.as_deref().map_or(0, site_key)))
+                            .collect();
+                        self.scratch.site_texts.insert(i, SiteRuns { runs, ..SiteRuns::default() });
+                    }
+                    let site = self.scratch.site_texts.get_mut(&i).expect("recorded");
                     // One copy per text, spans and all: paths that ran the same code hold the same
                     // one, so the join below compares addresses, not texts, however many paths passed.
                     let held = |d: &Rc<MacroDef>| {
@@ -8284,8 +8295,8 @@ will look undefined",
     /// `stands`: no path's text changed since the last join.
     fn site_text(&mut self, i: usize, span: Span, stands: bool) -> Option<Rc<MacroDef>> {
         let site = self.scratch.site_texts.get_mut(&i).expect("recorded");
-        if let Some((mac, one_of)) = site.result.clone().filter(|_| stands) {
-            return self.site_join(mac, one_of);
+        if let Some(mac) = site.result.clone().filter(|_| stands) {
+            return mac;
         }
         let same = same_text_def;
         // Many paths hold few distinct texts: compare in full only texts whose keys are alike.
@@ -8304,7 +8315,7 @@ will look undefined",
         let again = site.every == every
             && site.joined.len() == defs.len()
             && site.joined.iter().zip(&defs).all(|(a, b)| Rc::ptr_eq(a, b) || identical_text(a, b));
-        let (mac, one_of) = match (again, &site.result) {
+        match (again, &site.result) {
             (true, Some(result)) => result.clone(),
             _ => {
                 let result = self.join_site_texts(&defs, every, span);
@@ -8312,38 +8323,53 @@ will look undefined",
                 (site.joined, site.every, site.result) = (defs, every, Some(result.clone()));
                 result
             }
-        };
-        self.site_join(mac, one_of)
-    }
-
-    /// A site's joined text, its one-of name bound to its members.
-    fn site_join(&mut self, mac: Option<Rc<MacroDef>>, one_of: Option<(Sym, Vec<Meaning>)>) -> Option<Rc<MacroDef>> {
-        if let Some((sym, may)) = one_of
-            && self.env.slot(sym).is_none()
-        {
-            self.env.constant(sym, Binding { may: Some(may.into()), ..Binding::builtin(Meaning::Unknown) });
         }
-        mac
     }
 
-    /// [`Self::site_text`]'s join of the distinct texts, with the one-of
-    /// token it names and that token's members, to bind where unbound.
-    fn join_site_texts(&mut self, defs: &[Rc<MacroDef>], every: bool, span: Span) -> SiteJoin {
+    /// The texts a site's fact stands for: each of its one-of token's
+    /// ([`Self::join_site_texts`]), else its own. A site whose record a load's end
+    /// dropped starts from them.
+    fn site_members(&self, mac: Option<Rc<MacroDef>>) -> Vec<Option<Rc<MacroDef>>> {
+        let one_of = |d: &MacroDef| match &*d.replacement_text {
+            [t] => self.site_one_ofs.get(&t.cs()?).cloned(),
+            _ => None,
+        };
+        match mac.as_deref().and_then(|d| Some((d, one_of(d)?))) {
+            // With this site's parameters: another site may have named the same texts.
+            Some((joined, defs)) => (defs.iter())
+                .map(|d| Some(Rc::new(MacroDef { replacement_text: d.replacement_text.clone(), ..joined.clone() })))
+                .collect(),
+            None => vec![mac],
+        }
+    }
+
+    /// [`Self::site_text`]'s join of the distinct texts. The one-of token it
+    /// names is kept apart from the run's bindings ([`Machine::site_one_ofs`]):
+    /// bound now, a run's own one-of of the same texts would take its texts.
+    fn join_site_texts(&mut self, defs: &[Rc<MacroDef>], every: bool, span: Span) -> Option<Rc<MacroDef>> {
         let last = match defs.len() {
-            0 => return (None, None),
-            1 if every => return (defs.last().cloned(), None),
+            0 => return None,
+            1 if every => return defs.last().cloned(),
             _ => defs.last().cloned().expect("not empty"),
         };
         let alike = every && defs.iter().all(|d| d.parameter_text == last.parameter_text);
-        let (sym, made) = match alike && defs.len() <= usize::from(self.limits.meaning_set) {
+        let sym = match alike && defs.len() <= usize::from(self.limits.meaning_set) {
             true => {
-                let (sym, may) = self.one_of_sym(defs.iter().map(|d| d.replacement_text.clone()).collect());
-                (sym, Some((sym, may)))
+                // Named by its texts alone, without the class a run's one-of name
+                // ends with ([`Self::one_of_sym`]): read from no state, met by no path.
+                let mut ids: Vec<u128> =
+                    defs.iter().map(|d| explore::text_hash(&d.replacement_text, |s| self.name(s).to_owned())).collect();
+                ids.sort_unstable();
+                let sym = self.intern(&format!("{UNKNOWN_NAME}{}{ids:x?}", explore::ONE_OF));
+                if self.site_one_ofs.get(&sym).is_none() {
+                    self.site_one_ofs.insert_mut(sym, Rc::from(defs));
+                }
+                sym
             }
-            false => (self.unknown, None),
+            false => self.unknown,
         };
         let mac = MacroDef { replacement_text: Rc::from([Token::new(Tok::Cs(sym), span)]), ..(*last).clone() };
-        (Some(Rc::new(mac)), made)
+        Some(Rc::new(mac))
     }
 
     /// `\ref{k}` depends on `\label{k}`, wherever it is.

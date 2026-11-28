@@ -3675,7 +3675,7 @@ pub(super) fn place(frame: &Frame) -> Option<Place> {
 /// A 128-bit hash of a text, used to name it (collisions are not expected in
 /// practice). Control sequences hash by name, not symbol number, so names and
 /// set order do not depend on what the run interned before.
-fn text_hash(text: &[Token], name: impl Fn(Sym) -> String) -> u128 {
+pub(super) fn text_hash(text: &[Token], name: impl Fn(Sym) -> String) -> u128 {
     use std::hash::{Hash, Hasher};
     let half = |salt: u8| {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
