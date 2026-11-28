@@ -1562,6 +1562,31 @@ fn the_texts_of_a_joined_macro_keep_their_order_after_tokens_tex_ignores() {
     }
 }
 
+/// Intuition: a definition site holds the text each path last gave it, and a path that is
+/// every run (the paths before it joined or ended) gives the one text all of them end with.
+/// Bug pinned: a path's text stayed an alternative after the paths had joined, so every site
+/// run again past the document's first undecided conditional held a one-of token of a stale
+/// text and its last one, named anew on each run of the site (Lars: 4.7 % of a build run).
+#[test]
+fn a_site_run_again_after_the_paths_joined_holds_its_last_text() {
+    let texts = |body: &str| {
+        let a = analyze(&format!("\\def\\set#1{{\\def\\t{{#1}}}}\\set{{a}}{body}"));
+        let mut texts: Vec<String> = (a.facts.defs.iter())
+            .filter(|d| a.interner.name(d.name) == "t")
+            .flat_map(|d| crate::support::site_bodies(&a, d))
+            .collect();
+        texts.sort();
+        texts
+    };
+    let fork = "\\ifnum\\pdfuniformdeviate 2=0 \\def\\u{1}\\else\\def\\u{2}\\fi ";
+    // Joined again: the one path's text replaces what stood before the conditional.
+    assert_eq!(texts(&format!("{fork}\\set{{b}}\\set{{c}}")), ["c"]);
+    // One arm only runs the site: the other arm's runs end with the text before.
+    assert_eq!(texts("\\ifnum\\pdfuniformdeviate 2=0 \\set{b}\\fi "), ["a", "b"]);
+    // And the one path after it replaces both.
+    assert_eq!(texts("\\ifnum\\pdfuniformdeviate 2=0 \\set{b}\\fi \\relax\\set{c}"), ["c"]);
+}
+
 /// Tokens TeX ignores must not change what the run reports. `\includegraphics` of an EPS with
 /// its converted PDF beside it makes pdftex.def compare two unknown file dates digit by digit
 /// (`\GPT@ZapLeadingZeros`, pdftex.def; `\rem@pt`, latex.ltx): hundreds of undecided choices.

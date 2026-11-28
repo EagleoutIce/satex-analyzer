@@ -191,6 +191,62 @@ fn a_rerun_resumes_where_the_document_begins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads
+/// back under a name of its own (a note column's `.slnc`) changes from run to run: that is the
+/// build, and the read log sends the rerun back before its read. Bug pinned: such a file
+/// counted as a text of the project, so a rerun after which only it had changed was taken for
+/// an edit of it: the run first ran the old text again to place checkpoints around the "edit"
+/// (Lars: 18.5 s of build run 3) and numbered its lists and names as an edit's run does.
+#[test]
+fn a_file_the_build_wrote_is_no_edit_of_the_next_run() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("incremental-own-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text = r"\documentclass{article}
+\newcount\runs \newwrite\own
+\begin{document}
+One.
+
+Two.
+
+\InputIfFileExists{\jobname.dat}{}{}
+Three.
+
+\advance\runs 1
+\immediate\openout\own=\jobname.dat
+\immediate\write\own{\global\runs=\the\runs\relax}
+\immediate\closeout\own
+Four.
+\end{document}
+";
+    std::fs::write(&main, text).unwrap();
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let mut wrote = Vec::new();
+    // The third run is the first whose only changed text is the file its build wrote.
+    let runs = 3;
+    for run in 1..=runs {
+        let analysis = checkpoints.analyze(text, &main);
+        assert_eq!(checkpoints.placed, 0, "run {run} took the file it wrote itself for an edit");
+        // As the build leaves them for its next run.
+        for (name, written) in &analysis.written {
+            if let Some(written) = written {
+                satex::project::overlay::set(&dir.join(name), written.clone());
+                if name.ends_with(".dat") {
+                    wrote.push(written.chars().filter(char::is_ascii_digit).collect::<String>());
+                }
+            }
+        }
+    }
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    // The file is read back: each run counts one further.
+    assert_eq!(wrote, (1..=runs).map(|n| n.to_string()).collect::<Vec<_>>());
+}
+
 /// Intuition: a build's second run reads the `.aux` the first wrote. When
 /// the project changes between the runs (a tool writes a `.tex` file next
 /// to the document), the checkpoints and the read log go, and with them the

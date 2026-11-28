@@ -1133,8 +1133,9 @@ impl<'a> Checkpoints<'a> {
         laps.lap("end taken");
         self.steps = m.out.steps;
         // The project's files as this run read them: the next edit is told from them ([`Checkpoints::change`]).
+        // Not what the run wrote itself: that changing is the build, which the read log answers.
         self.texts = (0..m.out.files.len() as crate::engine::tex::FileId)
-            .filter(|&f| f != id && m.out.project_file(f))
+            .filter(|&f| f != id && m.project_file(f))
             .filter_map(|f| {
                 let at = PathBuf::from(&m.out.files[usize::from(f)].path);
                 let text = crate::project::overlay::peek(&at)?;

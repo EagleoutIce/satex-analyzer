@@ -495,7 +495,7 @@ pub fn defined_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
         return;
     }
     let Some((call, span)) = m.file_call else { return };
-    if !m.project_file(span.file) {
+    if !m.own_file(span.file) {
         return;
     }
     let parts = call_parts(m, span);
@@ -508,7 +508,7 @@ pub fn defined_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
 /// What the call at `span` in a document file was given: the contents of
 /// its braced arguments, so far as it has read them.
 fn call_parts(m: &mut Machine, span: Span) -> std::rc::Rc<[String]> {
-    if !m.project_file(span.file) {
+    if !m.own_file(span.file) {
         return std::rc::Rc::from([]);
     }
     let Some(mouth) = m.reading(span.file) else { return std::rc::Rc::from([]) };

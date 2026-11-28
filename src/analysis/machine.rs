@@ -1825,7 +1825,8 @@ carried! {
 }
 
 /// The text each path last gave a definition site, by path id, with each
-/// text's key, and the distinct texts last joined with their result.
+/// text's key, and the distinct texts last joined with their result. The
+/// text it held before any of them ran it stands under [`BEFORE_PATHS`].
 #[derive(Clone, Default)]
 pub(crate) struct SiteRuns {
     runs: Vec<(u64, Option<Rc<MacroDef>>, u64)>,
@@ -1833,6 +1834,9 @@ pub(crate) struct SiteRuns {
     every: bool,
     result: Option<SiteJoin>,
 }
+
+/// No path's id: the paths that have not run a site since they parted.
+const BEFORE_PATHS: u64 = u64::MAX;
 
 /// The name of [`Machine::end_template`]: no file can spell it.
 const END_TEMPLATE: &str = "\u{2}endtemplate:";
@@ -8211,8 +8215,8 @@ will look undefined",
                     self.carried.own_switches.insert(name);
                 }
                 if existing.is_none() {
-                    // Path 0, the first, is the one a site without a record had.
-                    if self.path_id != 0 {
+                    // A site without a record holds one text for every path.
+                    if self.on_paths() {
                         let key = mac.as_deref().map_or(0, site_key);
                         let runs = SiteRuns { runs: vec![(self.path_id, mac.clone(), key)], ..SiteRuns::default() };
                         self.scratch.site_texts.insert(self.out.facts.defs.len(), runs);
@@ -8231,13 +8235,16 @@ will look undefined",
             && !context_is_new
         {
             let (id, had) = (self.path_id, self.out.facts.defs[i].mac.clone());
-            let mac = match self.scratch.site_texts.contains_key(&i) || id != 0 {
-                // The first path alone: its last text.
-                false => mac,
+            let mac = match self.on_paths() {
+                // Every run takes this path: its text replaces what the paths before gave.
+                false => {
+                    self.scratch.site_texts.remove(&i);
+                    mac
+                }
                 true => {
                     let key = mac.as_deref().map_or(0, site_key);
                     let site = self.scratch.site_texts.entry(i).or_insert_with(|| SiteRuns {
-                        runs: vec![(0, had.clone(), had.as_deref().map_or(0, site_key))],
+                        runs: vec![(BEFORE_PATHS, had.clone(), had.as_deref().map_or(0, site_key))],
                         ..SiteRuns::default()
                     });
                     // One copy per text, spans and all: paths that ran the same code hold the same
