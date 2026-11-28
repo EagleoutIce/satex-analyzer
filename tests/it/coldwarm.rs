@@ -739,3 +739,34 @@ fn a_run_that_builds_the_kernel_keeps_the_vertex_cap() {
     let a = Machine::analyze(text, None, &cfg);
     assert_eq!(a.graph.cap, cfg.limits.vertices);
 }
+
+/// Two runs of one document make one graph, whatever the cache holds: the first builds the
+/// kernel and the package caches, the later ones are served from them. The run that built the
+/// kernel lost `limits.vertices` with the kernel's graph, so its bytes differed, and on a
+/// document past the cap so did its edges: only the served run shared an overflow vertex.
+#[test]
+fn a_graph_does_not_depend_on_what_the_cache_holds() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("coldwarm-graph-cache-state");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("own.sty"),
+        "\\ProvidesPackage{own}\n\\RequirePackage{xcolor}\n\\newcommand\\own[1]{\\textcolor{red}{#1}}\n",
+    )
+    .unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{own}\n\\begin{document}\n\\own{x}\n\\end{document}\n";
+    let main = dir.join("main.tex");
+    std::fs::write(&main, text).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.cache.dir = Some(dir.join("cache"));
+    cfg.cache.document = false;
+    let runs: Vec<_> = (0..3).map(|_| graph_of(&Machine::analyze(text, Some(&main), &cfg))).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    for (i, run) in runs.iter().enumerate().skip(1) {
+        assert!(runs[0].0 == run.0, "run {i}: edges differ from the run that built the caches");
+        assert!(runs[0].1 == run.1, "run {i}: stored bytes differ from the run that built the caches");
+    }
+}
