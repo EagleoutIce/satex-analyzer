@@ -3969,6 +3969,8 @@ impl Machine<'_> {
             let _ = std::fs::remove_file(&temporary);
             return None;
         }
+        // This run's later build runs read it: in use from here on.
+        crate::caches::format::touch(&rec.cache);
         // A load that waits for a nested one is stored in parts: said once, when it ends.
         if !suspend {
             crate::util::progress::cache_built();

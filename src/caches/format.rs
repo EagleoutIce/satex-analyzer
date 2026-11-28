@@ -391,6 +391,10 @@ fn remove_with_lock(path: &Path) -> bool {
     // an inode nothing else can reach, and two writers would then both
     // believe they hold it.
     let Some(lock) = StoreLock::try_take(path) else { return false };
+    // Nor one a run still reads: its later build runs would find the cache gone and build it again.
+    if in_use(path) {
+        return false;
+    }
     let removed = std::fs::remove_file(path).is_ok();
     // The handle goes first: Windows refuses to unlink a file still open without it.
     drop(lock);
@@ -615,11 +619,26 @@ pub(crate) fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Mark a cache as just used, for [`prune_caches`]' least-recently-used order.
+/// The caches this process used, each open under a shared lock until it ends:
+/// [`prune_caches`] of any process leaves a cache alone that one still runs on.
+static IN_USE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::fs::File>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Mark a cache as just used, for [`prune_caches`]' least-recently-used order,
+/// and as in use by this process ([`IN_USE`]). A cache stored anew is another
+/// file under the same name: the mark moves to it.
 pub(crate) fn touch(path: &Path) {
-    if let Ok(file) = std::fs::File::options().append(true).open(path) {
-        let _ = file.set_modified(std::time::SystemTime::now());
-    }
+    let Ok(file) = std::fs::File::options().append(true).open(path) else { return };
+    let _ = file.set_modified(std::time::SystemTime::now());
+    // Where the file system has no locks (the browser's) no other process prunes.
+    let _ = file.try_lock_shared();
+    IN_USE.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), file);
+}
+
+/// Whether some process runs on the cache at `path` ([`touch`]): its file is locked.
+fn in_use(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::options().append(true).open(path) else { return false };
+    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
 }
 
 /// The release a kernel file belongs to: the year of its own `\fmtversion`,
@@ -1122,6 +1141,33 @@ mod tests {
         std::fs::write(dir.join(name(key).replace("0123", "4567")), b"").unwrap();
         let reason = miss_reason(&dir, &dir.join(name(key)));
         assert!(reason.contains("under another key"), "{reason}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: the size bound drops the caches used longest ago, and a build of several
+    /// runs uses each of its caches again in every run. Bug pinned: a cache a running
+    /// process had used was dropped under it (by its own next store, or by another
+    /// process), so the next build run found it missing and built it again, run after run.
+    #[test]
+    fn pruning_leaves_a_cache_a_process_runs_on() {
+        let key = cache_key();
+        let dir = std::env::temp_dir().join(format!("satex-prune-used-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes = 100;
+        let names = ["used", "idle"].map(|n| dir.join(format!("package-{n}-{key}-1.postcard")));
+        for path in &names {
+            std::fs::File::create(path).unwrap().set_len(bytes).unwrap();
+        }
+        std::fs::File::create(dir.join(format!("format-pdftex-2026-{key}-1.postcard"))).unwrap();
+        touch(&names[0]);
+        // A bound below either file: only what is in use stays.
+        let pruned = prune_caches(&dir, bytes / 2);
+        assert_eq!((pruned.files, names[0].exists(), names[1].exists()), (1, true, false));
+        // The process is done with it: the bound holds again.
+        IN_USE.lock().unwrap().remove(&names[0]);
+        let pruned = prune_caches(&dir, bytes / 2);
+        assert_eq!((pruned.files, names[0].exists()), (1, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
