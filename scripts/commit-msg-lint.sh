@@ -127,12 +127,9 @@ if [ ${#header} -gt 72 ]; then
     warn "the subject line is longer than 72 characters"
 fi
 
-# Body: git's own shape, and no sign-off, which this project does not use.
-if printf '%s\n' "$message" | sed -n '2p' | grep -qE '.'; then
-    warn "the body does not start with a blank line"
-fi
-if printf '%s\n' "$message" | grep -qE '^.{101,}$'; then
-    warn "a line of the body is longer than 100 characters"
+# Body: none. A commit is its header line alone; the details live in the code, its tests and the changelog.
+if printf '%s\n' "$message" | sed -n '2,$p' | grep -qE '[^[:space:]]'; then
+    fail "the message has a body; a commit is its header line alone"
 fi
 if printf '%s\n' "$message" | grep -qiE '^signed-off-by:'; then
     fail "the message carries a \`Signed-off-by:\` line"
