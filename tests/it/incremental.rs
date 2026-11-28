@@ -453,6 +453,35 @@ fn a_run_after_an_edit_reuses_the_last_runs_rest_only_when_the_states_meet() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A `\title` is rendered aside (`Machine::aside`) on a copy of the state, which starts
+/// without the last uses of the names. Put back, the run then noted no use from there on,
+/// so after an edit of a definition the last run's rest seemed to read no name the edit
+/// changed: the rest was spliced before the line that reads it. It must meet past that line.
+#[test]
+fn a_title_keeps_the_uses_a_splice_checks() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-title");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let titled = PARAGRAPHS.replacen("\\begin{document}", "\\title{A Title}\n\\begin{document}", 1);
+    std::fs::write(&main, &titled).unwrap();
+    let mut checkpoints = Checkpoints::new(&cfg).every(64);
+    checkpoints.analyze(&titled, &main);
+    let text = titled.replacen("\\def\\name{first}", "\\def\\name{second}", 1);
+    std::fs::write(&main, &text).unwrap();
+    let incremental = checkpoints.analyze(&text, &main);
+    assert!(checkpoints.resumed.is_some(), "the run did not resume");
+    let full = Machine::analyze_once(&text, Some(&main), &cfg);
+    assert_eq!(first_difference(&said(&incremental), &said(&full)), None);
+    let reads = 1 + text.lines().position(|l| l.contains("reads \\name")).unwrap() as u32;
+    let at = checkpoints.converged.as_ref().map(|(_, line, _)| *line);
+    assert!(at.is_none_or(|l| l > reads), "met at {at:?}, before the line that reads \\name");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A word typed in a paragraph leaves nothing a later line reads, so the run
 /// after it reuses the last run's rest from a later line on: `Text`'s offsets
 /// into the characters set move by the word's change in length. The line right

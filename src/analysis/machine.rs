@@ -4487,7 +4487,10 @@ impl<'a> Machine<'a> {
         let kept = (facts.diagnostics.clone(), facts.occurrences.len(), facts.raised.len(), self.tex_errors);
         let out = f(self);
         self.restore_path(state);
+        // The uses go on: a copy starts without them ([`crate::engine::env::LastUse`]).
+        let touched = std::mem::take(&mut self.env.touched);
         (self.env, self.out.limits) = (env, limits);
+        self.env.touched = touched;
         let facts = &mut self.out.facts;
         facts.diagnostics = kept.0;
         facts.occurrences.truncate(kept.1);
