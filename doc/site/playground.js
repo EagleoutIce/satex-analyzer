@@ -4220,7 +4220,7 @@
   function texSave() {
     const lines = $('cfg-tex-hosts').value.split('\n').map((l) => l.trim()).filter(Boolean), bad = lines.find((l) => !l.includes('{name}') || !/^(https?:\/\/[^\s/{]+\/|[\w.-]+\/)\S*$/.test(l));
     if (bad) { $('cfg-tex-say').textContent = `Not kept: ${bad} needs {name} and a host or a path of this site.`; return; }
-    const same = lines.join('\n') === (TEX.sources ?? []).join('\n'), off = !$('cfg-tex-on').checked;
+    const same = !lines.length || lines.join('\n') === (TEX.sources ?? []).join('\n'), off = !$('cfg-tex-on').checked;
     self.satexStore.set('tex-sources', off || !same ? { ...(off ? { off } : {}), ...(same ? {} : { hosts: lines }) } : null);
     texSettings();
     if (!pdf && pdfBody.querySelector('.no-server')) pdfBody.querySelector('.no-server').innerHTML = browserTex();
@@ -6404,7 +6404,8 @@
   const NO_TEX = `Compiling needs ${GUI}: it runs your TeX, on your folder. Everything else here keeps working without it.`;
   /** Where Compile looks for TeX files, for this viewer: the list set in Settings, else the site's. Off: none. */
   const texKept = () => self.satexStore.get('tex-sources') ?? {};
-  const texList = () => texKept().hosts ?? TEX?.sources ?? [];
+  // an empty list kept is no list: the site's then, so switching downloads back on finds files again
+  const texList = () => (texKept().hosts?.length ? texKept().hosts : TEX?.sources) ?? [];
   /** The addresses asked, in order. A relative one is this site's. */
   const texSources = () => texKept().off ? [] : texList().map((t) => /^https?:/.test(t) ? t : base + t);
   const browserTex = () => {
@@ -7081,9 +7082,11 @@
     if (gave && pdfNaming()) return '';
     const text = `${pdf.log ?? Object.values(pdf.logs ?? {}).join('\n')}\n${pdf.stderr ?? ''}`;
     const bang = /^! (.+)$/m.exec(text), at = bang && /^l\.(\d+)/m.exec(text.slice(bang.index));
+    // a file missing while downloads are off: the setting is why, said beside the error
+    const off = pdf.browser && !pdf.asked?.length && /File `[^']+' not found|Emergency stop/.test(text) ? ' Downloading TeX files on demand is off (Settings, Playground).' : '';
     const what = rec ? `${rec.message} (${rec.line ? `${rec.path}:${rec.line}` : rec.path})` : bang ? `${bang[1]}${at ? ` (line ${at[1]})` : ''}` : pdf.error ?? `the build stopped (exit ${status})`;
     const undo = pdfLastType && state.file === pdfLastType.file && pdfLastType.after === editor.text() ? '<button type="button" class="small" data-do="undo">Undo typing since the last good build</button>' : '';
-    return `<p class="pdf-head pdf-fail x-err" role="alert"><span>${pdfDated() ? '<b>The last build, of an older text:</b> ' : ''}${pdf.error && rec ? `${escape(pdf.error)}: ` : status || !gave ? 'The build failed: ' : 'TeX stopped at an error: '}${escape(what)}${pdf.kept ? '. The pages below are the last build\'s' : ''}</span> ${undo}</p>`;
+    return `<p class="pdf-head pdf-fail x-err" role="alert"><span>${pdfDated() ? '<b>The last build, of an older text:</b> ' : ''}${pdf.error && rec ? `${escape(pdf.error)}: ` : status || !gave ? 'The build failed: ' : 'TeX stopped at an error: '}${escape(what)}${pdf.kept ? '. The pages below are the last build\'s' : ''}${off}</span> ${undo}</p>`;
   }
   /** The builds after a widget wrote a table (pdfWrote): an error they end with shows at the table, saying whether
    * the change broke it or it was there before; without its place on a page, at the head of the pages. Each build's

@@ -71,7 +71,8 @@ function ask(format: string, name: string): [number, ArrayBuffer | null] {
     dead.add(host);
     clean = false;
   }
-  if (!clean) failed.add(name); else missed.add(key);
+  // nothing asked (downloads off) proves nothing absent: only a 404 from every source is remembered
+  if (!clean) failed.add(name); else if (sources.length) missed.add(key);
   // not a 404 after a failure: the engine remembers a 404 as absent
   return [clean ? 404 : 503, null];
 }

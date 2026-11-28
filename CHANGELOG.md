@@ -126,6 +126,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Compile
 
+- `fix` **Compile in the browser finds packages again after downloads were switched off.** An empty source list now means the site's list, a build with downloads off no longer marks packages as missing for a week, and a missing file says that downloads are off.
 - `fix` `TL 2019` **`satex compile` rests on TeX Live 2019**: the first pass's `.aux` follows the installed kernel, which never writes `\@abspage@last`.
 - `perf` **`compile.warm` is on by default on Linux.** A build whose preamble has a format leaves one pdfTeX waiting for the next build in the same clock minute and says so; it ends a second after that minute. Small edits rebuild in about half the time.
 - `perf` **XeLaTeX builds run their passes without the PDF driver and xdvipdfmx once at the end, as latexmk does; helpers that outlive a build release the locks and descriptors it inherited; a warm engine is taken only when TeX's environment is the build's.**
