@@ -209,7 +209,7 @@ impl<'a> Fonts<'a> {
         self.read
             .entry(font)
             .or_insert_with(|| {
-                let used = analysis.fonts.get(usize::from(font))?.as_ref()?;
+                let used = analysis.fonts.get(&u32::from(font))?;
                 let path = crate::engine::tfm::locate(base, &analysis.distribution.roots, &used.name, "tfm")?;
                 Some((crate::engine::tfm::load(&path)?, used.size))
             })
@@ -224,7 +224,7 @@ impl<'a> Fonts<'a> {
     }
 
     pub(crate) fn name(&self, state: &crate::analysis::facts::FontState) -> String {
-        match self.analysis.fonts.get(usize::from(state.font)).and_then(Option::as_ref) {
+        match self.analysis.fonts.get(&u32::from(state.font)) {
             Some(used) => format!("{} ({})", state.nfss(), used.name),
             None => state.nfss(),
         }

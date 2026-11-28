@@ -458,9 +458,8 @@ pub struct Analysis {
     /// Where the kernel defined each name it brought in, so a name with no
     /// definition site in this run still points at `latex.ltx`.
     pub kernel_sites: HashMap<Sym, Span>,
-    /// The fonts the run loaded, indexed by the number `\the\font` gives
-    /// them (what [`crate::analysis::facts::FontState::font`] indexes).
-    pub fonts: Vec<Option<FontUse>>,
+    /// The fonts the run loaded, by number (what [`crate::analysis::facts::FontState::font`] names).
+    pub fonts: std::collections::BTreeMap<u32, FontUse>,
     /// The distinct font states passed through, row 0 the unknown one:
     /// what [`crate::analysis::facts::Spot::font_state`] indexes.
     pub font_states: Vec<crate::analysis::facts::FontState>,
@@ -3316,7 +3315,7 @@ impl<'a> Machine<'a> {
                 justified_text: 0,
                 entry: Vec::new(),
                 format: None,
-                fonts: Vec::new(),
+                fonts: Default::default(),
                 font_states: vec![crate::analysis::facts::FontState::default()],
                 env: Env::default(),
                 catcodes: CatcodeTable::latex(),

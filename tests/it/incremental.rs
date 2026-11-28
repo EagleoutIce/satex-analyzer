@@ -1635,3 +1635,47 @@ fn the_edge_worker_keeps_the_graph_the_run_keeps() {
         assert_eq!(first_difference(&off.2, &on.2), None, "graph {i}");
     }
 }
+
+/// The number the run gave font `name` at its design size.
+fn font_number(analysis: &Analysis, name: &str) -> Option<u32> {
+    analysis.fonts.iter().find_map(|(&n, f)| (f.name == name).then_some(n))
+}
+
+/// Intuition: a font is numbered by what it is (its file and size), not by when the run first
+/// loads it. A build's second run that loads a font earlier (here behind a label only the
+/// `.aux` of the first run defines) numbers every font as the first run did, so the bindings
+/// that hold font numbers (`\the\font`, `\textfont`, each font's `\u{4}font<n>.*` slots) agree
+/// and a rerun can reuse what the run before did from a checkpoint on.
+/// Bug pinned: fonts were numbered by first load. On a thesis about 490 fonts were numbered
+/// apart between build runs 2 and 3, and no segment of run 3 could reuse run 2's.
+#[test]
+fn a_font_keeps_its_number_when_a_rerun_loads_it_earlier() {
+    if !installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\n\
+                \\makeatletter\\@ifundefined{r@one}{}{\\font\\early=cmss10 \\relax}\\makeatother\n\
+                \\font\\mid=cmtt10 \\relax\n\\font\\late=cmss10 \\relax\n\
+                \\section{One}\\label{one}\n\\end{document}\n";
+    let cfg = crate::support::config();
+    let run = |tag: &str, build: bool| {
+        let dir = crate::support::tmp_root().join(format!("incremental-font-order-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        std::fs::write(&main, text).unwrap();
+        let analysis = match build {
+            true => Machine::build(&mut Checkpoints::new(&cfg), text, &main, &cfg, false),
+            false => Machine::analyze_once(text, Some(&main), &cfg),
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        analysis
+    };
+    let (first, built) = (run("first", false), run("built", true));
+    assert!(built.build_runs > 1, "the build ran once");
+    for name in ["cmss10", "cmtt10"] {
+        let (a, b) = (font_number(&first, name), font_number(&built, name));
+        assert!(a.is_some(), "{name} loaded");
+        assert_eq!(a, b, "{name}: numbered by its load in the first run and in the last");
+    }
+}

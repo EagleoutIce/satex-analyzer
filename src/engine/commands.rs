@@ -198,7 +198,7 @@ const CODE_TABLES: [&str; 5] = ["lccode", "uccode", "sfcode", "mathcode", "delco
 
 /// `\fontdimen`s with a row each, fonts and characters with a column each.
 const CELL_PARAMS: u64 = 16;
-const CELL_FONTS: u64 = 1024;
+const CELL_FONTS: u64 = 1 << u16::BITS;
 const CELL_CHARS: u64 = 256;
 
 /// Where [`crate::engine::tex::Interner::keyed`] keeps the hottest keys (one cell per key):
@@ -1425,22 +1425,74 @@ impl Machine<'_> {
         }
     }
 
-    /// The fonts the run loaded, by the number `\the\font` gives them, with
-    /// TFM name and load size (tex.web § 1257). A native XeTeX font has no
-    /// TFM and is left out.
+    /// The fonts the run loaded, by their number, with TFM name and load size
+    /// (tex.web § 1257). A native XeTeX font has no TFM and is left out.
     pub(crate) fn collect_fonts(&mut self) {
-        let count = self.font_count();
-        self.out.fonts = (0..=count)
-            .map(|id| {
-                let native = id > 0 && self.font_native(id) != Some(false);
-                match native {
-                    true => None,
-                    false => {
-                        Some(crate::analysis::machine::FontUse { name: self.font_name(id)?, size: self.font_size(id)? })
-                    }
-                }
+        let fonts = std::iter::once(0).chain(self.fonts_loaded());
+        self.out.fonts = fonts
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|id| {
+                let tfm = id == 0 || self.font_native(id) == Some(false);
+                let used = crate::analysis::machine::FontUse { name: self.font_name(id)?, size: self.font_size(id)? };
+                tfm.then_some((id, used))
             })
             .collect();
+    }
+
+    /// The fonts loaded, in the order they loaded (`fontat.⟨k⟩`).
+    fn fonts_loaded(&mut self) -> Vec<u32> {
+        (1..=self.font_count()).filter_map(|k| u32::try_from(self.engine_int(&format!("fontat.{k}"))?).ok()).collect()
+    }
+
+    /// Where `\fontid` counts it: the how-manyth font loaded (`None`: not known).
+    fn font_order(&mut self, font: u32) -> Option<u32> {
+        match font {
+            0 => Some(0),
+            _ => u32::try_from(self.font_field(font, "order").as_int()?).ok(),
+        }
+    }
+
+    /// The font loaded last, which alone grows its `\fontdimen` table (tex.web § 580).
+    fn last_font(&mut self) -> u32 {
+        self.engine_int("lastfont").and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+    }
+
+    /// Whether a font has number `font`.
+    fn font_loaded(&mut self, font: u32) -> bool {
+        let sym = self.font_key(font, Key::Static("name"));
+        font == 0 || self.env.get(sym).is_some()
+    }
+
+    /// The number of the font `key` names, and whether it is loaded already. A font is
+    /// numbered by what it is, `key`'s hash, not by when it loads: runs that load the same
+    /// fonts in another order, and a package cache served into either, bind the same names
+    /// to the same values. A number taken by another font gives way to the next (linear
+    /// probing); the numbers passed are read, so whatever depends on them reads them too.
+    /// `None` when every number is taken.
+    fn font_place(&mut self, key: &str, same: impl Fn(&mut Self, u32) -> bool) -> Option<(u32, bool)> {
+        let span = u64::from(u16::MAX);
+        let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        let mut font = (hash % span) as u32 + 1;
+        for _ in 0..span {
+            if !self.font_loaded(font) {
+                return Some((font, false));
+            }
+            if same(self, font) {
+                return Some((font, true));
+            }
+            font = font % span as u32 + 1;
+        }
+        None
+    }
+
+    /// Counts a new font `font` loaded: the how-manyth it is, and the last.
+    fn font_added(&mut self, font: u32) {
+        let order = self.font_count() + 1;
+        self.set_engine("fonts", Value::Int(order.into()), true);
+        self.set_engine(&format!("fontat.{order}"), Value::Int(font.into()), true);
+        self.set_engine("lastfont", Value::Int(font.into()), true);
+        self.set_font_field(font, "order", Value::Int(order.into()));
     }
 
     /// tex.web § 232: every math family starts at `\nullfont`.
@@ -1604,7 +1656,14 @@ impl Machine<'_> {
         let (family, style, features, size) = request(self, font)?;
         let roots = self.resolver_mut().distribution().roots.clone();
         let face = crate::engine::tfm::named_face(&roots, &family, &style);
-        for earlier in 1..font {
+        // The fonts loaded before this one.
+        let Some(order) = self.font_order(font) else { return Some(None) };
+        let loaded = self.fonts_loaded();
+        if loaded.len() != self.font_count() as usize {
+            return Some(None);
+        }
+        let earlier: Vec<u32> = loaded.into_iter().take(order.saturating_sub(1) as usize).collect();
+        for earlier in earlier {
             let Some((other, other_style, other_features, other_size)) = request(self, earlier) else { continue };
             if other_features != features || !crate::engine::tfm::may_share(&roots, &family, &other) {
                 continue;
@@ -1670,18 +1729,28 @@ impl Machine<'_> {
             None => None,
         };
         let request = requested.map_or(Value::Unknown, Value::Dimen);
-        let count = self.font_count();
-        for font in 1..=count {
-            if self.font_name(font).as_deref() == Some(name) {
-                let same_size = size.is_some() && self.font_size(font) == size;
-                let same_request = requested.is_some() && self.font_field(font, "request") == request;
-                if same_size || same_request {
-                    return font;
-                }
+        // tex.web § 1260: a font of that name loaded at that size is shared. Of two loads at a
+        // size only one may know, the size is the key where known, else what was asked.
+        let key = match (size, requested) {
+            (Some(size), _) => format!("{name} at {size}"),
+            (None, Some(asked)) => format!("{name} as {asked}"),
+            (None, None) => format!("{name} new"),
+        };
+        let same = |m: &mut Self, font: u32| {
+            m.font_name(font).as_deref() == Some(name)
+                && (size.is_some() && m.font_size(font) == size
+                    || requested.is_some() && m.font_field(font, "request") == request)
+        };
+        let font = match self.font_place(&key, same) {
+            Some((font, true)) => return font,
+            Some((font, false)) => font,
+            None => {
+                let message = format!("font {name} not loaded: no font number left");
+                self.diagnose(crate::analysis::facts::Severity::Warning, "font-not-loadable", span, message);
+                return 0;
             }
-        }
-        let font = count + 1;
-        self.set_engine("fonts", Value::Int(font.into()), true);
+        };
+        self.font_added(font);
         self.set_font_field(font, "name", Value::Toks(Rc::from(chars(name, Span::default()))));
         self.set_font_field(font, "size", size.map_or(Value::Unknown, Value::Dimen));
         self.set_font_field(font, "dsize", design.map_or(Value::Unknown, Value::Dimen));
@@ -1769,7 +1838,7 @@ impl Machine<'_> {
             // tex.web §§ 578-580: past the end, the font loaded last grows;
             // any other gets "Font has only n fontdimen parameters".  Both
             // read zero.
-            if k > 0 && font == self.font_count() {
+            if k > 0 && font == self.last_font() {
                 self.set_font_field(font, "params", Value::Int(k as i64));
             }
             return Some(Value::Dimen(0));
@@ -1855,7 +1924,7 @@ impl Machine<'_> {
             match self.font_params(font) {
                 Some(params) if k > params => {
                     // tex.web § 580: only the font loaded last grows.
-                    if font < self.font_count() {
+                    if font != self.last_font() {
                         return;
                     }
                     self.set_font_field(font, "params", Value::Int(k));
@@ -1897,7 +1966,7 @@ impl Machine<'_> {
                 format!("{}.0", self.name(by))
             }
         };
-        for font in 0..=self.font_count() {
+        for font in std::iter::once(0).chain(self.fonts_loaded()) {
             let family = font_field_family(font, &field);
             self.weaken_engine(&family, true);
         }
@@ -2171,7 +2240,7 @@ impl Machine<'_> {
                 if amount {
                     self.scan_int();
                 }
-                let copy = font.map(|font| self.copy_font(font));
+                let copy = font.and_then(|font| self.copy_font(font));
                 // A copy of a font satex could not name is no font it
                 // knows, and not `\nullfont` either.
                 let Some(copy) = copy else {
@@ -2207,7 +2276,12 @@ impl Machine<'_> {
             Syntax::SetFontId => {
                 let font = self.scan_int();
                 let global = self.take_global();
-                let known = font.filter(|&f| f >= 0 && f <= i64::from(self.font_count()));
+                // The how-manyth font loaded, as `\fontid` counts.
+                let count = i64::from(self.font_count());
+                let known = font.filter(|f| (0..=count).contains(f)).and_then(|k| match k {
+                    0 => Some(0),
+                    k => self.engine_int(&format!("fontat.{k}")),
+                });
                 self.set_engine("font", known.map_or(Value::Unknown, Value::Int), global);
             }
             Syntax::Numbers(n) => {
@@ -2495,14 +2569,15 @@ impl Machine<'_> {
         }
     }
 
-    fn copy_font(&mut self, font: u32) -> u32 {
-        let copy = self.font_count() + 1;
-        self.set_engine("fonts", Value::Int(copy.into()), true);
+    /// A new font, never shared, numbered by the font it copies.
+    fn copy_font(&mut self, font: u32) -> Option<u32> {
+        let (copy, _) = self.font_place(&format!("{font} copied"), |_, _| false)?;
+        self.font_added(copy);
         for field in ["name", "size", "dsize", "request", "native", "exists", "params", "hyphenchar", "skewchar"] {
             let value = self.font_field(font, field);
             self.set_font_field(copy, field, value);
         }
-        copy
+        Some(copy)
     }
 
     /// e-TeX's `\readline⟨n⟩to⟨cs⟩` (etex_man § 3.2): the line as characters
@@ -2550,7 +2625,7 @@ impl Machine<'_> {
             C::EtexRevision => Some(ETEX_REVISION.into()),
             C::PdftexRevision => Some(pdftex_release().1),
             C::XetexRevision => Some(xetex_release().1),
-            C::FontId => self.scan_font_ident().map(|f| f.to_string()),
+            C::FontId => self.scan_font_ident().and_then(|f| self.font_order(f)).map(|k| k.to_string()),
             C::Xetex(crate::engine::builtins::XeQuery::GlyphName) => self.xetex_glyph_name(),
             C::Xetex(query) => match self.xetex_query(query) {
                 Some(Value::Toks(_)) => Some(String::new()),

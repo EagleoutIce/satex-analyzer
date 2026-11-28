@@ -377,7 +377,7 @@ fn fonts_at(cx: &Cx, col: Option<u32>) -> Vec<(String, [Option<i64>; 2])> {
     let mut out: Vec<(String, [Option<i64>; 2])> = Vec::new();
     for state in states.iter().filter_map(|s| analysis.font_states.get(usize::from(*s))) {
         let Some((metrics, size)) = fonts.metrics(state.font) else { continue };
-        let Some(used) = analysis.fonts.get(usize::from(state.font)).and_then(Option::as_ref) else { continue };
+        let Some(used) = analysis.fonts.get(&u32::from(state.font)) else { continue };
         let entry = (
             format!("{} at {}pt", used.name, trimmed(size as f64 / UNIT as f64, 2)),
             [6, 5].map(|k| metrics.param(k, size).filter(|v| *v > 0)),
