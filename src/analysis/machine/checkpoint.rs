@@ -410,8 +410,11 @@ impl Machine<'_> {
         if !mouth.quiet_line_mark(&self.catcodes).is_some_and(|m| !m.ended) {
             return;
         }
-        let here = files_at(&self.input);
-        let Some(i) = taking.prior.stale.iter().position(|c| files_at(&c.machine.input) == here) else { return };
+        let here = files_at(&self.input, &self.out.files);
+        let Some(i) = taking.prior.stale.iter().position(|c| files_at(&c.machine.input, &c.machine.out.files) == here)
+        else {
+            return;
+        };
         let (line, path) = (mouth.position().0, self.out.files[usize::from(mouth.file)].path.clone());
         let Some(taking) = self.checkpoints.on.as_mut() else { return };
         let mut old: Vec<Checkpoint> = taking.prior.stale.drain(..=i).collect();
@@ -595,7 +598,8 @@ impl Machine<'_> {
             ((self.mode, self.list) != (old.mode, old.list) || !lax && self.pages != old.pages, "mode or pages"),
             (!lax && self.natural != old.natural, "page so far"),
             (self.out.graph.len() != old.out.graph.len(), "graph"),
-            (self.out.files.len() != old.out.files.len(), "files read"),
+            // In one order: the rest's records name files by number.
+            (!self.out.files.iter().map(|f| &f.path).eq(old.out.files.iter().map(|f| &f.path)), "files read"),
             (counts(f) != counts(g), "facts"),
         ]
         .into_iter()
@@ -701,13 +705,17 @@ fn reading_file_after(input: &super::Input, tail: usize) -> Option<(&Mouth, bool
     None
 }
 
-/// Each open file of `input` with its position and the text still to read.
-fn files_at(input: &super::Input) -> Vec<(crate::engine::tex::FileId, (u32, u32), &[char])> {
+/// Each open file of `input` by its path, with its position and the text still to read. By path,
+/// not by number: a run numbers its files as it first reads them, and a rerun that reads one
+/// earlier (a `.toc` from the run before) numbers every later one apart.
+fn files_at<'m>(input: &'m super::Input, files: &'m [super::FileInfo]) -> Vec<(&'m str, (u32, u32), &'m [char])> {
     (input.iter())
         .filter_map(|f| match f {
-            Frame::File { mouth, .. } => {
-                Some((mouth.file, mouth.position(), &mouth.source()[mouth.offset().min(mouth.source().len())..]))
-            }
+            Frame::File { mouth, .. } => Some((
+                files.get(usize::from(mouth.file)).map_or("", |f| f.path.as_str()),
+                mouth.position(),
+                &mouth.source()[mouth.offset().min(mouth.source().len())..],
+            )),
             _ => None,
         })
         .collect()
