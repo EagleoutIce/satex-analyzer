@@ -529,6 +529,8 @@ body:has(.style-ask) .pdf > .pdf-pages { padding-bottom: 12rem; }
 .pa-bar .pa-dd::after { content: '▾'; position: absolute; right: 5px; top: 50%; transform: translateY(-50%); font-size: 10px; opacity: .7; }
 .pa-bar .pa-dd:hover, .pa-bar .pa-dd:focus-visible { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .pa-sample { flex: none; margin-left: auto; padding-left: 1em; font-size: 15px; line-height: 1; color: var(--fg); }
+/* TeX's sample of a font offer: the height of a family's text sample, so every font row reads alike */
+.pa-sample img { display: block; height: 1.2em; width: auto; max-width: 9em; }
 /* a menu still looking its rows up, and a go-to list's peek at the focused target beside it */
 .ctx li.ctx-wait { justify-content: flex-start; align-items: center; gap: .5rem; cursor: progress; color: var(--muted); background: none; }
 .ctx-wait::before { content: ""; position: absolute; left: 7px; flex: none; width: .8rem; height: .8rem; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: ctx-spin .8s linear infinite; } @keyframes ctx-spin { to { rotate: 1turn; } }
@@ -2655,11 +2657,11 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .tikz-input { position: fixed; z-index: 1000; width: 240px; padding: 6px; display: grid; gap: 3px; background: var(--bg, #fff); border: 1px solid #7c3aed; border-radius: 6px; box-shadow: var(--shadow, 0 4px 16px #0004); }
 .tikz-input input { font: inherit; padding: 3px 6px; }
 .tikz-input small { color: var(--muted, #888); font-size: 11px; }
-.tikz-input:has(.pa-suggest:not([hidden])) { width: 320px; }
+.tikz-input:has(.pa-suggest:not([hidden])) { width: 400px; }
 .pa-suggest { max-height: 260px; overflow-y: auto; display: grid; }
 .pa-suggest button { all: unset; display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 4px; cursor: pointer; font-size: 12px; }
 .pa-suggest button > span { white-space: nowrap; }
-.pa-suggest button small { margin-left: auto; color: var(--muted, #888); font-size: 11px; }
+.pa-suggest button small { margin-left: auto; color: var(--muted, #888); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pa-suggest button .pa-img { width: 64px; height: 18px; }
 .pa-suggest button:hover, .pa-suggest button.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .pdf .pdf-tikz-on { opacity: .35; }

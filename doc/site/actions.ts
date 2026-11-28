@@ -8,7 +8,7 @@ declare global {
   /** A menu row: a choice (`run`), a submenu (`items`), radio state `on`, a color `swatch`, a picture `img` (SVG), a rule and caption `head` above it. */
   type PaItem = { label: string; run?: () => void; items?: PaItem[]; on?: boolean; swatch?: string; hint?: string; img?: string | null; sample?: PaSample; head?: string; title?: string; disabled?: boolean; bar?: PaBar };
   /** Text set in a face the page loaded (`font`, a CSS family list): a font or math alphabet's sample. */
-  type PaSample = { text: string; font: string };
+  type PaSample = { text: string; font: string } | { svg: string };
   /** A toolbar row (the selection menu's first): toggles on or off, dropdowns at their current value. */
   type PaBar = { color?: { css: string | null; title: string; run: () => void }; toggles: { label: string; title: string; on: boolean; run: () => void }[]; selects: { title: string; value: string; options: [string, string, PaSample?][]; pick: (v: string) => void }[] };
   /** A group of rows: a submenu row by its title, or its rows inline. */
@@ -178,8 +178,10 @@ declare global {
     addEventListener('pointerdown', away, true);
     (d.querySelector('button[aria-checked=true]') as HTMLElement | null ?? d.querySelector('button'))?.focus({ preventScroll: true });
   }
+  /** TeX's sample in the text's color: its ink (preview.rs INK, a gray that reads on both themes) as the page's `--fg`. */
+  const inked = (svg: string) => svg.replace(/#888(?:888)?\b/gi, getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || '#000');
   /** A row's face, in the pages' menu and the editor's alike (playground.js showMenu): swatch, picture, label, hint or ▸. */
-  const face = (r: PaItem) => `${r.swatch ? `<i class="pa-sw" style="background:${esc(r.swatch)}"></i>` : ''}${r.img ? `<img class="pa-img" alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(r.img))}">` : ''}<span>${esc(r.label)}</span>${r.sample ? (self.satexLmLoad?.(), `<span class="pa-sample" style="font-family:${esc(r.sample.font)}">${esc(r.sample.text)}</span>`) : ''}${r.items ? '<span class="pa-more">▸</span>' : r.hint ? `<small>${esc(r.hint)}</small>` : ''}`;
+  const face = (r: PaItem) => `${r.swatch ? `<i class="pa-sw" style="background:${esc(r.swatch)}"></i>` : ''}${r.img ? `<img class="pa-img" alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(r.img))}">` : ''}<span>${esc(r.label)}</span>${r.sample ? 'svg' in r.sample ? `<span class="pa-sample"><img alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(inked(r.sample.svg)))}"></span>` : (self.satexLmLoad?.(), `<span class="pa-sample" style="font-family:${esc(r.sample.font)}">${esc(r.sample.text)}</span>`) : ''}${r.items ? '<span class="pa-more">▸</span>' : r.hint ? `<small>${esc(r.hint)}</small>` : ''}`;
   /** Opens the submenu of row `b`, its first row focused when `focus`. */
   function sub(b: HTMLElement, focus: boolean) {
     const m = b.closest('.pa-menu') as any, it: PaItem = m.acts[+b.dataset.i!];

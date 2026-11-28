@@ -222,9 +222,15 @@ export default [
   { kind: 'user', name: 'u-bar-family-custom', settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n',
     do: [{ do: { select: { from: 'plain', to: 'plain' } } }, { wait: 300 }, { right: 'plain', k: 2 }, { row: { sel: '.pa-bar .pa-dd', starts: 'Roman' }, click: true },
       { row: { sel: '.pa-drop button', starts: 'Custom' }, click: true }, { until: { sel: '.pa-suggest button' }, ms: 30000 }, { type: 'gara' }, { wait: 300 }, { shot: 'custom' },
-      { js: `JSON.stringify([...document.querySelectorAll('.pa-suggest button')].map((b) => [b.querySelector('span')?.textContent, b.querySelector('small')?.textContent, !!b.querySelector('.pa-img')]))` }],
-    expect: [{ js: /"EB Garamond","main font · \\\\usepackage\{ebgaramond\}"/ }],
-    steps: 'select "plain", right-click, family dropdown, Custom…, type "gara": EB Garamond is suggested with what it writes (was: a bare text box)' },
+      { js: `JSON.stringify([...document.querySelectorAll('.pa-suggest button')].map((b) => [b.querySelector('span')?.textContent, b.querySelector('small')?.textContent, !!b.querySelector('.pa-sample img')]))` }],
+    expect: [{ js: /"EB Garamond","main font · \\\\usepackage\{ebgaramond\}",true/ }],
+    steps: 'select "plain", right-click, family dropdown, Custom…, type "gara": EB Garamond is suggested with what it writes and TeX\'s sample where the dropdown shows its samples (was: a bare text box; then the sample a small icon before the name)' },
+  // one look for every font row (user 2026-11-28): the menu's Font ▸ shows each family's sample as the bar's dropdown does
+  { kind: 'user', name: 'u-menu-family-samples', settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n',
+    do: [{ do: { select: { from: 'plain', to: 'plain' } } }, { wait: 300 }, { right: 'plain', k: 2 }, { row: { sel: '#play-ctx li', starts: 'Font' } }, { shot: 'menu-family' },
+      { js: `JSON.stringify([...document.querySelectorAll('#play-ctx .pa-sample')].map((e) => e.textContent))` }],
+    expect: [{ js: /\["plain","𝗉𝗅𝖺𝗂𝗇","𝚙𝚕𝚊𝚒𝚗"\]/ }],
+    steps: 'select "plain", right-click, Font ▸: Roman, Sans serif and Typewriter each show "plain" in its face, as the format bar\'s Family dropdown does (was: names only)' },
   // the Explain panel follows the caret, not the mouse's way to it (user 2026-11-27): the caret on \documentclass, the
   // mouse across plain text to the Explain tab: the card stays bright
   { kind: 'user', name: 'u-explain-stays', settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n',
@@ -244,7 +250,7 @@ export default [
   { kind: 'user', name: 'u-math-font-custom', settle: true, source: '\\documentclass{article}\n\\begin{document}\nLet $x + Ry$ hold.\n\\end{document}\n',
     do: [{ do: { select: { from: 'Ry', to: 'Ry' } } }, { wait: 300 }, { right: 'Ry', k: 1 }, { row: { sel: '#play-ctx li', starts: 'Font' } },
       { row: { sel: '#play-ctx li', starts: 'Custom' }, click: true }, { until: { sel: '.pa-suggest button' }, ms: 60000 }, { type: 'newtx' }, { wait: 300 }, { shot: 'fonts' },
-      { js: `JSON.stringify([...document.querySelectorAll('.pa-suggest button')].map((b) => [b.querySelector('span')?.textContent, b.querySelector('small')?.textContent, !!b.querySelector('.pa-img')]))` },
+      { js: `JSON.stringify([...document.querySelectorAll('.pa-suggest button')].map((b) => [b.querySelector('span')?.textContent, b.querySelector('small')?.textContent, !!b.querySelector('.pa-sample img')]))` },
       { row: { sel: '.pa-suggest button', starts: 'newtxmath' }, click: true }],
     expect: [{ js: /\["newtxmath","\\\\usepackage\{newtxmath\}",true\]/ }, { has: /\\usepackage\{newtxmath\}/ }],
     steps: 'select "Ry" in $x + Ry$, right-click, Font ▸ Custom…, type "newtx": newtxmath is offered with its TeX sample (big operators); a click loads it (was: no math fonts)' },

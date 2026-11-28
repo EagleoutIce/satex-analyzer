@@ -665,12 +665,7 @@ declare global {
     const ar = formatAround(ctx.text, a + lead, b), emph = !!ar && /^\\emph\b/.test(ctx.text.slice(ar[0]));
     const fam: [string, string][] = [['Roman', 'rm'], ['Sans serif', 'sf'], ['Typewriter', 'tt']];
     const pre = blank(ctx.all), base = /\\documentclass\s*\[[^\]]*\b(1[012])pt\b/.exec(pre)?.[1] ?? '10', pt = SIZE_PT[base]!;
-    const pkgs = [...pre.matchAll(/\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)].map((m) => m[1]).join(','), lm = /\blmodern\b/.test(pkgs);
-    const face = (v: string) => FACES.find(([re, k]) => k === v && re.test(pkgs))?.[2] ?? `${lm ? 'Latin Modern' : 'Computer Modern'}${v === 'sf' ? ' Sans' : v === 'tt' ? ' Typewriter' : ''}`;
-    // each family's sample in Latin Modern (Computer Modern's outlines): its sans and typewriter as Latin Modern Math's
-    // alphabets; a font package's face has no sample here
-    const own = blank(ctx.text.slice(a, b)).replace(/\\[A-Za-z@]+\*?|[{}\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 14) || 'Aa Bb 123';
-    const sample = (v: string): PaSample | undefined => FACES.some(([re, k]) => k === v && re.test(pkgs)) ? undefined : { text: alphabet({ sf: 'mathsf', tt: 'mathtt' }[v] ?? 'mathrm', own), font: SAMPLE_FONT };
+    const { pkgs, face, sample } = families(ctx, a, b);
     const known = PA.colors(ctx.all, ctx.facts), colorCss = (n: string) => [...known.doc, ...known.base, ...known.more].find(([k]) => k === n)?.[1] ?? null;
     return { label: 'Format bar', bar: {
       toggles: [{ label: 'B', title: f.bold ? 'Bold is on: \\textmd' : 'Bold: \\textbf', on: f.bold, run: toggle('textbf', 'textmd', f.bold) },
@@ -682,14 +677,26 @@ declare global {
           // the fonts this engine can set as suggestions: with fontspec a font by name for the selection; on pdfLaTeX a
           // font is a package, which sets the main font (its NFSS family is the package's own), so it says so
           const offers = (ctx.fonts?.() ?? Promise.resolve([])).then((fs) => fs.map((o): PaItem => /^\\setmainfont/.test(o.detail)
-            ? { label: o.title, hint: '\\fontspec', img: o.svg, run: wrap(`{\\fontspec{${o.title}}`, '}', /\bfontspec\b/.test(pkgs) ? null : 'fontspec') }
-            : { label: o.title, hint: `main font · ${o.detail}`, img: o.svg, run: o.main }));
+            ? { label: o.title, hint: '\\fontspec', sample: offerSample(o.svg), run: wrap(`{\\fontspec{${o.title}}`, '}', /\bfontspec\b/.test(pkgs) ? null : 'fontspec') }
+            : { label: o.title, hint: `main font · ${o.detail}`, sample: offerSample(o.svg), run: o.main }));
           if (!v) PA.ask(ctx.x, ctx.y, '', 'a font family (NFSS name: ppl, phv, lmss)', (n) => { if (n.trim()) wrap(`{\\fontfamily{${n.trim()}}\\selectfont `)(); }, false, offers);
           else if (v !== f.family) wrap(`\\text${v}{`)();
         } }],
       color: { css: f.color ? colorCss(f.color) : null, title: f.color ? `Color ${f.color}: pick another` : 'Color: pick one', run: () => PA.open(ctx.x, ctx.y, 'Color', [{ title: 'Color', inline: true, items: PA.colorRows(ctx, f.color ?? null, colorPick) }]) },
     } };
   }
+  /** The text families' names and row samples for a selection `a`–`b`, one look in the format bar's Family dropdown and
+   * the menu's Font ▸: each in Latin Modern (Computer Modern's outlines), its sans and typewriter as Latin Modern Math's
+   * alphabets; a font package's face has no sample here. */
+  function families(ctx: PaCtx, a: number, b: number) {
+    const pkgs = [...blank(ctx.all).matchAll(/\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)].map((m) => m[1]).join(','), lm = /\blmodern\b/.test(pkgs);
+    const face = (v: string) => FACES.find(([re, k]) => k === v && re.test(pkgs))?.[2] ?? `${lm ? 'Latin Modern' : 'Computer Modern'}${v === 'sf' ? ' Sans' : v === 'tt' ? ' Typewriter' : ''}`;
+    const own = blank(ctx.text.slice(a, b)).replace(/\\[A-Za-z@]+\*?|[{}\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 14) || 'Aa Bb 123';
+    const sample = (v: string): PaSample | undefined => FACES.some(([re, k]) => k === v && re.test(pkgs)) ? undefined : { text: alphabet({ sf: 'mathsf', tt: 'mathtt' }[v] ?? 'mathrm', own), font: SAMPLE_FONT };
+    return { pkgs, face, sample };
+  }
+  /** A font offer's row (the font widget's, Custom…): TeX's sample in the same place as a family's. */
+  const offerSample = (svg?: string | null): PaSample | undefined => svg ? { svg } : undefined;
   function formatMenu(t: PaTarget, ctx: PaCtx): PaGroup[] {
     const s: [number, number] | null = t.sel;
     if (!s || s[0] === s[1]) return [];
@@ -717,11 +724,11 @@ declare global {
     // in math the alphabets, each with the selection set in it (its letters; `Ab1` for a command alone), the package
     // it needs loaded with it
     const letters = body.replace(/\\[A-Za-z@]+\*?|[^A-Za-z0-9]/g, '').slice(0, 10) || 'Ab1', symb = has('(?:amssymb|amsfonts)');
-    const font: PaItem[] = math ? Object.entries(ALPHABETS).map(([cmd, x]) => ({ label: x.name, hint: `\\${cmd}${x.pkg && !symb ? ` · ${x.pkg}` : ''}`, sample: { text: alphabet(cmd, letters), font: SAMPLE_FONT }, run: wrap(`\\${cmd}{`, '}', x.pkg && !symb ? x.pkg : null) })) : [['Roman', 'textrm'], ['Sans serif', 'textsf'], ['Typewriter', 'texttt']].map(([label, cmd]) => ({ label: label!, hint: `\\${cmd}`, run: wrap(`\\${cmd}{`) }));
+    const font: PaItem[] = math ? Object.entries(ALPHABETS).map(([cmd, x]) => ({ label: x.name, hint: `\\${cmd}${x.pkg && !symb ? ` · ${x.pkg}` : ''}`, sample: { text: alphabet(cmd, letters), font: SAMPLE_FONT }, run: wrap(`\\${cmd}{`, '}', x.pkg && !symb ? x.pkg : null) })) : [['Roman', 'textrm', 'rm'], ['Sans serif', 'textsf', 'sf'], ['Typewriter', 'texttt', 'tt']].map(([label, cmd, v]) => ({ label: label!, hint: `\\${cmd}`, sample: families(ctx, a, b).sample(v!), run: wrap(`\\${cmd}{`) }));
     // in math Custom… is another math font for the document: the installation's, each with TeX's sample of big
     // operators and letters in it, choosing one loads it (a package, or \\setmathfont with unicode-math)
     if (math && ctx.fonts) font.push({ label: 'Custom…', hint: 'math font', run: () => PA.ask(ctx.x, ctx.y, '', 'a math font of this installation', () => {}, false,
-      ctx.fonts!(true).then((fs) => fs.map((o): PaItem => ({ label: o.title, hint: o.detail, img: o.svg, run: o.main })))) });
+      ctx.fonts!(true).then((fs) => fs.map((o): PaItem => ({ label: o.title, hint: o.detail, sample: offerSample(o.svg), run: o.main })))) });
     const size: PaItem[] = math ? [] : ['tiny', 'scriptsize', 'footnotesize', 'small', 'normalsize', 'large', 'Large', 'LARGE', 'huge', 'Huge'].map((z) => ({ label: z, hint: `{\\${z} …}`, run: wrap(`{\\${z} `) }));
     // any size: `\fontsize{v}{1.2v}\selectfont`, the baseline at LaTeX's usual 1.2 of the size
     const customSize = () => PA.ask(ctx.x, ctx.y, '12pt', 'the font size with its unit (12pt, 1.2em)', (v) => {

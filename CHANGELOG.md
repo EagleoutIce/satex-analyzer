@@ -16,6 +16,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A click on a word the bibliography style adds opens that entry** in the bibliography manager, not the first one.
 - `fix` **A selection over the words of an `\input` file can be typed over.** That file opens.
 
+### Font picker
+
+- `fix` **Every font row shows its sample the same way**: the format bar's Family dropdown, the menu's Font ▸ and Custom…, in the text's color.
+
 ### Origins layer
 
 - `fix` **A macro's argument is tinted again**, as `world` in `\greet{world}`.
