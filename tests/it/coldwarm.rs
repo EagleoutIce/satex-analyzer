@@ -283,6 +283,41 @@ fn a_line_cut_falls_on_the_same_step_built_and_served() {
     assert_eq!(three_ways(&root, "cut-built-served"), "");
 }
 
+/// Intuition: `\the\font` gives the name a font was loaded under, whatever the run numbered
+/// its names. A package cache writes names by their spelling, so a run that made other names
+/// first installs it all the same.
+/// Bug pinned: the font kept its name's number, which the cache copied as it was: served in a
+/// run that had made two names more before the load, `\the\font` named another control
+/// sequence (csquotes' `\enquote` then ran that as its font, and a thesis lost its chapters).
+#[test]
+fn a_font_served_from_a_cache_keeps_its_identifier() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("coldwarm-font-identifier");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("own.sty"), "\\ProvidesPackage{own}\n\\font\\mwe=cmr10 \\relax\n").unwrap();
+    let main = dir.join("main.tex");
+    let mut cfg = crate::support::config();
+    cfg.cache.dir = Some(dir.join("cache"));
+    crate::support::seed_kernel(&cfg);
+    cfg.cache.document = false;
+    let run = |before: &str| {
+        let text = format!(
+            "\\documentclass{{article}}\n{before}\\usepackage{{own}}\n\\begin{{document}}\n\
+             \\mwe\\expandafter\\ifx\\the\\font\\mwe \\def\\same{{}}\\fi\n\\end{{document}}\n"
+        );
+        std::fs::write(&main, &text).unwrap();
+        let analysis = Machine::analyze(&text, Some(&main), &cfg);
+        crate::support::defined(&analysis, "same")
+    };
+    assert!(run(""), "read");
+    // Names made before the load: the served package's names are numbered after them.
+    assert!(run("\\ifx\\mweA\\mweB\\fi\n"), "served");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A document beside a package of its own, analyzed twice from a cache that holds only the
 /// kernel: the package read, then served. Returns what the two runs said.
 fn built_and_served(tag: &str, package: &str, body: &str, line_steps: u64) -> (Vec<String>, Vec<String>) {

@@ -1467,7 +1467,7 @@ impl Machine<'_> {
         };
         let font = self.find_or_load_font(&name, quoted, requested, span);
         if font > 0 {
-            self.set_font_field(font, "cs", Value::Int(i64::from(name_cs.0)));
+            self.name_font(font, name_cs);
         }
         self.prefixes.global = global;
         self.define(name_cs, Meaning::Primitive(Primitive::FontIdent(font)), by, DefMode::Declare, span);
@@ -2178,7 +2178,7 @@ impl Machine<'_> {
                     self.define(name_cs, Meaning::Unknown, by, DefMode::Declare, span);
                     return;
                 };
-                self.set_font_field(copy, "cs", Value::Int(i64::from(name_cs.0)));
+                self.name_font(copy, name_cs);
                 self.define(name_cs, Meaning::Primitive(Primitive::FontIdent(copy)), by, DefMode::Declare, span);
             }
             Syntax::UMathCharDef { num } => {
@@ -3053,8 +3053,16 @@ impl Machine<'_> {
         if font == 0 {
             return Some(self.intern("nullfont"));
         }
-        let index = self.font_field(font, "cs").as_int()?;
-        Some(Sym(u32::try_from(index).ok()?))
+        match self.font_field(font, "cs") {
+            Value::Toks(cs) => cs.first()?.cs(),
+            _ => None,
+        }
+    }
+
+    /// Keeps `cs` as the identifier of `font`: as a token, which a package cache
+    /// writes by its name, not as its number, which only this run's names give.
+    fn name_font(&mut self, font: u32, cs: Sym) {
+        self.set_font_field(font, "cs", Value::Toks(Rc::from([Token::new(Tok::Cs(cs), Span::default())])));
     }
 }
 
