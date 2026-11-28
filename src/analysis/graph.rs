@@ -2,6 +2,8 @@
 
 use crate::fixed::{HashMap, LookupMap};
 
+pub(crate) mod edges;
+
 use serde::Serialize;
 
 use crate::engine::env::NodeId;
@@ -110,14 +112,8 @@ pub struct DependencyGraph {
     /// the graph stops growing while the analysis goes on.
     pub cap: usize,
     overflow: Option<NodeId>,
-    /// Outgoing edges, indexed by source vertex.
-    #[serde(with = "crate::fixed::flat")]
-    out: crate::fixed::Chunked<Vec<(NodeId, EdgeKind)>>,
-    /// Where each target sits in `out`, for the vertices with many outgoing
-    /// edges: a call that runs a long loop reaches every vertex the loop
-    /// makes, and finding an edge by scanning would make it quadratic.
-    /// Shared with copies, each index copied once written.
-    wide: crate::fixed::SharedMap<NodeId, std::rc::Rc<LookupMap<NodeId, u32>>>,
+    /// Outgoing edges, indexed by source vertex, kept here or by a worker ([`edges::Edges`]).
+    edges: edges::Edges,
     /// One vertex per source site.  A macro body that is read several times —
     /// because a package is analyzed under both arms of an undecided
     /// conditional, or because a loop is unrolled — describes the same
@@ -171,7 +167,7 @@ pub struct GraphLog {
 
 impl DependencyGraph {
     pub fn probe(&self) -> Vec<(&'static str, usize)> {
-        crate::probe_sz!("g.vertices" => self.vertices, "g.out" => self.out, "g.wide" => self.wide, "g.sites" => self.sites, "g.extents" => self.extents, "g.made_by" => self.made_by, "g.defs_of" => self.defs_of, "g.ends" => self.ends, "g.touched" => self.touched, "g.touched_readers" => self.touched_readers, "g.log" => self.log)
+        crate::probe_sz!("g.vertices" => self.vertices, "g.edges" => self.edges, "g.sites" => self.sites, "g.extents" => self.extents, "g.made_by" => self.made_by, "g.defs_of" => self.defs_of, "g.ends" => self.ends, "g.touched" => self.touched, "g.touched_readers" => self.touched_readers, "g.log" => self.log)
     }
 }
 
@@ -219,7 +215,7 @@ impl DependencyGraph {
         let alike =
             moves.iter().all(|&i| moved(&new.vertices[i], &at.vertices[i]) && self.vertices[i] == at.vertices[i])
                 && (new.cap, new.overflow, new.reader) == (at.cap, at.overflow, at.reader)
-                && new.out == at.out
+                && new.edges == at.edges
                 && new.made_by == at.made_by
                 && new.defs_of == at.defs_of
                 && new.ends == at.ends
@@ -250,7 +246,7 @@ impl DependencyGraph {
         let moved = |i: usize| Vertex { span: old.vertices[i].span, ..self.vertices[i].clone() } == old.vertices[i];
         self.vertices.len() == old.vertices.len()
             && self.vertices.differing(&old.vertices, |a, b| a == b).into_iter().all(moved)
-            && self.out == old.out
+            && self.edges == old.edges
     }
 
     pub fn push(
@@ -340,7 +336,7 @@ impl DependencyGraph {
         }
         let id = self.vertices.len() as NodeId;
         self.sites.insert_mut((vertex.span, vertex.name, vertex.tag), id);
-        self.out.push(Vec::new());
+        self.edges.push_vertex();
         self.vertices.push(vertex);
         id
     }
@@ -378,7 +374,7 @@ impl DependencyGraph {
             self.overflow = Some(id);
         }
         self.sites.insert_mut((span, name, tag), id);
-        self.out.push(Vec::new());
+        self.edges.push_vertex();
         self.vertices.push(Vertex { tag, name, key, span, cds: cds.to_vec(), within });
         // A control dependency is an edge like any other, so that slicing is
         // one walk in each direction rather than a walk plus a special case.
@@ -424,6 +420,11 @@ impl DependencyGraph {
 
     pub fn extents(&self) -> &HashMap<Span, u32> {
         &self.extents
+    }
+
+    /// Takes the edges back from their worker: what writes them after the run writes them here.
+    pub fn sync_edges(&mut self) {
+        self.edges.sync();
     }
 
     /// Moves the recent sites into the shared table, before a checkpoint copies the graph.
@@ -508,37 +509,7 @@ impl DependencyGraph {
         {
             log.edges.push((from, to, kind, self.reader));
         }
-        const WIDE: usize = 32;
-        // Only a new edge or kind unshares the vertex's chunk.
-        let Some(slot) = self.out.get(from as usize) else { return };
-        let at = match slot.len() < WIDE {
-            true => slot.iter().position(|(t, _)| *t == to),
-            false => self.wide.get(&from).and_then(|w| w.get(&to)).map(|&i| i as usize),
-        };
-        if at.is_some_and(|i| slot[i].1 | kind == slot[i].1) {
-            return;
-        }
-        let Some(slot) = self.out.get_mut(from as usize) else { return };
-        if slot.len() < WIDE {
-            if let Some(e) = slot.iter_mut().find(|(t, _)| *t == to) {
-                e.1 |= kind;
-            } else {
-                slot.push((to, kind));
-            }
-            return;
-        }
-        if self.wide.get(&from).is_none() {
-            let index = slot.iter().enumerate().map(|(i, (t, _))| (*t, i as u32)).rev().collect();
-            self.wide.insert_mut(from, std::rc::Rc::new(index));
-        }
-        let index = std::rc::Rc::make_mut(self.wide.get_mut(&from).expect("inserted"));
-        match index.get(&to) {
-            Some(&i) => slot[i as usize].1 |= kind,
-            None => {
-                index.insert(to, slot.len() as u32);
-                slot.push((to, kind));
-            }
-        }
+        self.edges.add(from, to, kind);
     }
 
     pub fn len(&self) -> usize {
@@ -550,9 +521,9 @@ impl DependencyGraph {
         Self { cap, ..Default::default() }
     }
 
-    /// Whether the graph reached [`DependencyGraph::cap`].
+    /// Whether the graph reached [`DependencyGraph::cap`], or lost edges with their worker.
     pub fn full(&self) -> bool {
-        self.overflow.is_some()
+        self.overflow.is_some() || edges::lost()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -564,17 +535,17 @@ impl DependencyGraph {
     }
 
     pub fn outgoing(&self, id: NodeId) -> &[(NodeId, EdgeKind)] {
-        self.out.get(id as usize).map(|v| &v[..]).unwrap_or(&[])
+        self.edges.table().get(id as usize).map(|v| &v[..]).unwrap_or(&[])
     }
 
     pub fn edge_count(&self) -> usize {
-        self.out.iter().map(|v| v.len()).sum()
+        self.edges.table().iter().map(|v| v.len()).sum()
     }
 
     /// The graph with every edge reversed, built on demand.
     fn transposed(&self) -> Vec<Vec<(NodeId, EdgeKind)>> {
         let mut out = vec![Vec::new(); self.vertices.len()];
-        for (from, targets) in self.out.iter().enumerate() {
+        for (from, targets) in self.edges.table().iter().enumerate() {
             for (to, kind) in targets {
                 out[*to as usize].push((from as NodeId, *kind));
             }
@@ -693,7 +664,7 @@ impl DependencyGraph {
                 ));
             }
         }
-        for (from, targets) in self.out.iter().enumerate() {
+        for (from, targets) in self.edges.table().iter().enumerate() {
             for (to, kind) in targets {
                 s.push_str(&format!("  n{from} -> n{to} [label=\"{}\"];\n", kind.names().join(","))); // not prose
             }
@@ -721,7 +692,8 @@ impl DependencyGraph {
             })
             .collect();
         let edges: Vec<_> = self
-            .out
+            .edges
+            .table()
             .iter()
             .enumerate()
             .flat_map(|(from, ts)| {

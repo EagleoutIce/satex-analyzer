@@ -1218,6 +1218,8 @@ record_arguments: false  # keep the argument text of every call, for the options
 arm_joins: true  # inside an \edef or \csname, merge both branches of an undecided \if where they meet. Off, the whole command runs once per branch
   #! affects: speed
   #! example: `\edef\x{\ifdraft a\else b\fi c}`: on, one run with a or b, off, two runs
+edge_worker: true  # keep the dependency graph's edges on a thread of their own while the run writes them. Off, the run keeps them
+  #! affects: speed
 
 # Limits: the termination argument. Reaching one stops that part of the run
 # and records a diagnostic. Only choices, site_forks, digit_lengths, paths, meaning_splits, widen_after, recursion_depth,

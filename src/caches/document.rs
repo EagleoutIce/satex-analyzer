@@ -237,13 +237,22 @@ impl Recording {
             files: std::mem::take(&mut analysis.build_files),
         };
         let label = Label { version: VERSION, document: self.document.clone() };
-        let (Ok(mut bytes), Ok(head)) = (postcard::to_allocvec(&label), postcard::to_allocvec(&head)) else { return };
-        bytes.extend_from_slice(&head);
-        // The body is encoded in place: one encoded copy beside the analysis, not two.
-        let start = bytes.len();
-        let Ok(bytes) = crate::fixed::shared::with(|| postcard::to_extend(&*analysis, bytes)) else { return };
-        let Ok(mut copy) = crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(&bytes[start..])) else {
-            return;
+        let encoded = (|| -> Result<(Vec<u8>, Analysis), postcard::Error> {
+            let mut bytes = postcard::to_allocvec(&label)?;
+            bytes.extend_from_slice(&postcard::to_allocvec(&head)?);
+            // The body is encoded in place: one encoded copy beside the analysis, not two.
+            let start = bytes.len();
+            let bytes = crate::fixed::shared::with(|| postcard::to_extend(&*analysis, bytes))?;
+            let copy = crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(&bytes[start..]))?;
+            Ok((bytes, copy))
+        })();
+        let (bytes, mut copy) = match encoded {
+            Ok(encoded) => encoded,
+            Err(e) => {
+                crate::util::progress::note!("satex: the document cache was not stored: {e}");
+                (analysis.build_files, analysis.build_pending) = (head.files, pending.map(Box::new));
+                return;
+            }
         };
         let temporary = format::temporary_for(&self.file);
         if self.file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())

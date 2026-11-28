@@ -2542,6 +2542,9 @@ pub struct Config {
     /// as paths and join where they meet in the scan (SEMANTICS.md § 14).
     /// Off, the command is re-run once per sequence of arms. On by default.
     pub arm_joins: bool,
+    /// The dependency graph's edges are kept by a thread of their own while the run writes
+    /// them ([`crate::analysis::graph::edges`]). Off, the run keeps them.
+    pub edge_worker: bool,
     pub record_arguments: bool,
     /// How the files a run reads map to TeX Live packages, for the
     /// dependency file depp writes.
@@ -2625,6 +2628,7 @@ impl Default for Config {
             timings: false,
             opaque_conditionals: Vec::new(),
             arm_joins: true,
+            edge_worker: true,
             record_arguments: false,
             depp: Default::default(),
             magic: Default::default(),

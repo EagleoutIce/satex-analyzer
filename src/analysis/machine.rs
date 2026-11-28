@@ -207,7 +207,13 @@ struct Report {
 impl Report {
     fn keep(mut a: Analysis, verbose: bool) -> Option<Report> {
         let clock = std::time::Instant::now();
-        let bytes = crate::fixed::shared::with(|| postcard::to_allocvec(&a)).ok()?;
+        let bytes = match crate::fixed::shared::with(|| postcard::to_allocvec(&a)) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                crate::util::progress::note!("satex: the build run's report was not kept: {e}");
+                return None;
+            }
+        };
         if verbose {
             let (mib, took) = (bytes.len() >> 20, clock.elapsed().as_secs_f64());
             crate::util::progress::note!("satex: build run kept as its report, {mib} MiB in {took:.2}s");
@@ -3234,6 +3240,7 @@ pub(crate) const WIDEN_ON: [&str; 6] = [
 
 impl<'a> Machine<'a> {
     pub fn new(cfg: &'a Config, base: PathBuf) -> Self {
+        crate::analysis::graph::edges::use_worker(cfg.edge_worker);
         let project = Project::discover_with(&base, &cfg.l3build);
         let plugins = Plugins::resolve(cfg, &project);
         // TEXINPUTS etc., in kpathsea's own precedence: environment, then
@@ -4337,6 +4344,7 @@ impl<'a> Machine<'a> {
     fn conclude(self, id: FileId, source: &str) -> Analysis {
         let mut m = self;
         let mut laps = crate::util::progress::Laps::new(m.cfg.verbose >= 2, "conclude");
+        m.out.graph.sync_edges();
         m.out.run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         m.out.started = Some(m.started);
         m.report_missing_end(source);
