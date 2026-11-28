@@ -717,3 +717,25 @@ fn a_job_name_a_package_only_stores_is_filled_in_where_it_is_served() {
     assert_eq!(own_cache(&runs[1]), "cached", "no part of the load is read again: {:?}", runs[1].package_caches);
     assert_eq!(difference(&said(&alone), &said(&runs[1])), "", "b alone vs b after first");
 }
+
+/// The graph a run ends with: its edges in order and its stored bytes.
+fn graph_of(a: &Analysis) -> (String, Vec<u8>) {
+    let g = &a.graph;
+    let edges: Vec<_> = (0..g.len() as u32).map(|v| g.outgoing(v).to_vec()).collect();
+    (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"))
+}
+
+/// A run that builds the kernel drops the kernel's graph once the format is installed. The
+/// graph that replaces it must keep `limits.vertices`: a default one has no cap, so the
+/// document's graph grew without bound once the kernel was built in the run itself.
+#[test]
+fn a_run_that_builds_the_kernel_keeps_the_vertex_cap() {
+    if !installed() {
+        return;
+    }
+    let mut cfg = crate::support::config();
+    cfg.cache.enabled = false;
+    let text = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
+    let a = Machine::analyze(text, None, &cfg);
+    assert_eq!(a.graph.cap, cfg.limits.vertices);
+}

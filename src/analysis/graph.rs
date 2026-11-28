@@ -521,6 +521,11 @@ impl DependencyGraph {
         Self { cap, ..Default::default() }
     }
 
+    /// An empty graph under the same configured limits.
+    pub fn cleared(&self) -> Self {
+        Self::with_cap(self.cap)
+    }
+
     /// Whether the graph reached [`DependencyGraph::cap`], or lost edges with their worker.
     pub fn full(&self) -> bool {
         self.overflow.is_some() || edges::lost()

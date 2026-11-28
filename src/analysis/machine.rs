@@ -5125,7 +5125,7 @@ will look undefined",
             };
             stored.unwrap_or(captured).install(&mut self.out.interner, &mut self.env);
             // the installed bindings name no vertex of the kernel's graph
-            self.out.graph = DependencyGraph::default();
+            self.out.graph = self.out.graph.cleared();
         }
         self.out.calls = CallGraph::default();
         self.out.observed = CallGraph::default();
