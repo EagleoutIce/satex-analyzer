@@ -52,6 +52,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `fix` **Argument reads count against `limits.nesting`.** A chain of arguments that each read the next could recurse until the stack ran out; past the limit the argument is unknown (`argument-nesting-widened`).
 - `perf` **`\fp_eval:n` on a random number ends in a second.** `round(\pdfuniformdeviate 300/7)` took 19 minutes. A number scan that meets more than `limits.scan_forks` undecided choices cuts the expansion around it.
 - `fix` **pgfmath's `int` and `round` of an interval keep their bound.** A digit compared with a number teaches each arm what the number is.
 - `perf` **Deep `\number` nests inside `\edef` no longer fork per level** (350 levels: 3 s to 0.2 s).
@@ -84,6 +85,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Build reruns
 
+- `fix` **A rerun counts the package caching of earlier runs once**, so its "took" time and `limits.seconds` are right: a 124 s rerun showed as 0.0 s.
 - `fix` **A widened build file keeps every text the run's paths wrote.** A second text replaced the first, so a `.lof` flipped between two versions until the run limit.
 - `fix` **A line of choices in a build file after a line ending in a control word or `%` is taken apart**, not run whole: the rerun saw only the last choice.
 - `fix` **A rerun that wrote what a joined build file holds leaves it unchanged.**

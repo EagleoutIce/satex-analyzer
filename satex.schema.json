@@ -3453,7 +3453,7 @@
         },
         "nesting": {
           "default": 300,
-          "description": "how deeply steps nest inside scans, and quantities inside quantities (`\\numexpr(\\numexpr(…`), before the nesting is widened. It decides alone, on every machine: limits.stack holds it",
+          "description": "how deeply steps nest inside scans, quantities inside quantities (`\\numexpr(\\numexpr(…`) and argument reads inside argument reads (text that may be empty takes the next argument), before the nesting is widened. It decides alone, on every machine: limits.stack holds it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

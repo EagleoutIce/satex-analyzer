@@ -1036,11 +1036,13 @@ impl<'a> Checkpoints<'a> {
                     m.run_guarded();
                     return m.conclude(id, source);
                 }
+                let mut m = m;
+                // A resumed machine holds the build's caching already ([`Checkpoints::resume`]).
+                m.out.caching += self.build_caching;
                 (m, id)
             }
         };
         m.started = *self.build_started.get_or_insert(m.started);
-        m.out.caching += self.build_caching;
         // The last run's lists and names keep their numbers in this one, its own new ones come
         // after: what both runs make is numbered alike, whatever the edit made in between. A
         // name is only ever asked for its meaning (tex.web § 259 `id_lookup`: one never seen

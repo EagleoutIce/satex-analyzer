@@ -4192,6 +4192,35 @@ fn the_build_reruns_only_for_what_it_read() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Intuition: varioref writes its `N@xvr`/`N@vr` labels only where a `\vpageref` runs, and a
+/// document may guard it by its label being known (Lars' margin references test `\r@⟨key⟩`) and
+/// hide it once a flag it wrote comes back. TeX then writes 0, 3, 0, 0 such labels in its runs and
+/// needs four. satex writes the same per run and ends with the same run. Pins that the count
+/// moving between runs is the document's, not an undefined-label path of satex's (Lars writes
+/// 0 / 152 / 102 / 102 under pdfTeX and satex alike, 2026-11-30).
+#[test]
+fn varioref_labels_per_run_are_those_tex_writes() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-vref-runs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = "\\documentclass{article}\\usepackage{varioref}\\makeatletter
+\\newcommand\\g[1]{\\ifcsname r@#1\\endcsname\\ifcsname hide@#1\\endcsname\\else\\vpageref{#1}\\fi
+\\protected@write\\@auxout{}{\\string\\gdef\\string\\hide@#1{}}\\fi}\\makeatother
+\\begin{document}A \\g{x} B \\g{y} C \\g{z}\\newpage\\section{X}\\label{x}\\section{Y}\\label{y}\\section{Z}\\label{z}
+\\end{document}\n";
+    let path = dir.join("vref.tex");
+    std::fs::write(&path, source).unwrap();
+    let analysis = Machine::analyze(source, Some(&path), &crate::support::config());
+    let labels: Vec<usize> = (analysis.written_runs.iter())
+        .map(|run| run.iter().filter_map(|(_, t)| t.as_deref()).map(|t| t.matches("@xvr}").count()).sum())
+        .collect();
+    assert_eq!(labels, [0, 3, 0, 0], "xvr labels per run");
+    assert_eq!(analysis.build_runs, 4);
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// Runs that wrote a value 40 and then 41 (a page that moved) leave 40..41 in
 /// the widened `.aux`, not `4` and any digits: the next run's `\ifcase` over it
 /// reaches two arms, never its `\else` (`\alphalph`'s error arm, which forked

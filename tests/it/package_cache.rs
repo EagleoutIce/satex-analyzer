@@ -2177,7 +2177,9 @@ fn request_lines_of_cached_children_replay_with_their_parent() {
 /// rerun starts with the caching its build has done, so the budget and its own time count it
 /// once. Pins a rerun that knew only its own caching (none: run 1 cached all) and so charged run
 /// 1's caching to the budget, and a resumed rerun whose cloned caching made `build run 2 took
-/// 0.0s` (bug 2026-11-25).
+/// 0.0s` (bug 2026-11-25). And counts it once: a resumed rerun held the build's caching and was
+/// given it again, so each run doubled it and Lars' fourth run of 124 s showed as `took 0.0s`
+/// (bug 2026-11-30).
 #[test]
 fn a_rerun_counts_the_caching_of_the_runs_before() {
     if !installed() {
@@ -2201,4 +2203,6 @@ fn a_rerun_counts_the_caching_of_the_runs_before() {
     let first = first.take().expect("a rerun");
     assert!(first > std::time::Duration::ZERO, "run 1 cached no package");
     assert!(last.caching >= first, "the rerun counts {:?} of run 1's {first:?}", last.caching);
+    // The rerun caches nothing (run 1 cached xcolor): the build's caching stays run 1's.
+    assert!(last.caching < first * 3 / 2, "the rerun counts {:?} for run 1's {first:?}", last.caching);
 }

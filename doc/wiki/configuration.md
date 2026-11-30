@@ -1477,7 +1477,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   paragraph_items: 4000  # most items of one recorded list (a paragraph's characters, glue and boxes, a box, the page's marks). Past it that list is not recorded and its lines and size stay unknown
     #! affects: speed, output
     #! example: a paragraph of 800 words is about 5000 items: with the default its line breaks stay unknown
-  nesting: 300  # how deeply steps nest inside scans, and quantities inside quantities (`\numexpr(\numexpr(…`), before the nesting is widened. It decides alone, on every machine: limits.stack holds it
+  nesting: 300  # how deeply steps nest inside scans, quantities inside quantities (`\numexpr(\numexpr(…`) and argument reads inside argument reads (text that may be empty takes the next argument), before the nesting is widened. It decides alone, on every machine: limits.stack holds it
     #! affects: output
     #! example: `nesting: 1000` follows deeper nesting
   stack: 256MiB  # the stack of a run. The threads satex starts have it, and a run on a thread with less than half of it free moves to a fresh one. A run that used a quarter of it is cut there, which limits.nesting is meant to do first. Only touched pages cost memory

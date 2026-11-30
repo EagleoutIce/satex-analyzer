@@ -2007,3 +2007,28 @@ fn a_number_nest_past_the_nesting_bound_forks_within_one_scan_budget() {
     assert!(a.forks <= budget, "{} forks", a.forks);
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
+
+/// Intuition: an undelimited argument over text that may be empty takes the argument after it,
+/// and that read may meet such text again: argument reads nest, one Rust frame each. They count
+/// with the steps around them against `limits.nesting`. Past it the argument is unknown text and
+/// the run reads on. Pins the crash of `tagging::lualatex_without_unicode_math_writes_no_mathml`:
+/// `read_undelimited` and `next_argument` called each other until the stack overflowed, since
+/// no counter covered that recursion. A chain of `\romannumeral` texts of unknown length nests
+/// the reads; the bound here is far below it.
+#[test]
+fn argument_reads_nest_no_deeper_than_limits_nesting() {
+    /// Levels the chain below passes many times over.
+    const NESTING: u32 = 20;
+    let mut cfg = crate::support::bare();
+    (cfg.limits.nesting, cfg.limits.choices) = (NESTING, 0);
+    let doubled = "\\edef\\u{\\u\\u}".repeat(10);
+    let source = format!(
+        "{}\\count1=\\pdfuniformdeviate 100000 \\edef\\r{{\\romannumeral\\count1}}\\edef\\u{{\\r}}{doubled}\
+         \\def\\g#1{{\\def\\got{{#1}}}}\\expandafter\\g\\u\\relax\\def\\after{{1}}",
+        crate::support::PRELUDE
+    );
+    let a = Machine::analyze(&source, None, &cfg);
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"argument-nesting-widened"), "{codes:?}");
+    assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
+}

@@ -2749,6 +2749,8 @@ pub struct Machine<'a> {
     pub(crate) wild: Wild,
     /// How deeply `step` is nested on the Rust stack.
     step_depth: u32,
+    /// How deeply argument reads are nested in one another ([`Machine::read_undelimited`]).
+    read_depth: u32,
     /// How many quantities are being read inside one another ([`Machine::internal_quantity`]).
     pub(crate) quantity_depth: u32,
     /// Where on the stack the run began ([`Machine::run`]). Outside one it is 0: no backstop.
@@ -3748,6 +3750,7 @@ impl<'a> Machine<'a> {
             par_inserted: None,
             list: crate::engine::mode::Modes::VERTICAL,
             step_depth: 0,
+            read_depth: 0,
             quantity_depth: 0,
             stack_base: 0,
             scanner: Scanner::Normal,
@@ -10587,7 +10590,7 @@ will look undefined",
     /// for levels of unusual size and for what nests without a step (a loop's passes): a quarter
     /// of `limits.stack` used since the run began ([`crate::project::config::on_stack`] left half free).
     pub(crate) fn nested_out(&mut self, depth: u32) -> bool {
-        let stack = self.stack_base.saturating_sub(stack_here()) > self.cfg.limits.stack.as_u64() as usize / 4;
+        let stack = self.stack_spent();
         if depth < self.cfg.limits.nesting && !stack {
             return false;
         }
@@ -13561,7 +13564,35 @@ will look undefined",
         digit
     }
 
+    /// Whether a quarter of `limits.stack` is used since the run began ([`Machine::nested_out`]).
+    fn stack_spent(&self) -> bool {
+        self.stack_base.saturating_sub(stack_here()) > self.cfg.limits.stack.as_u64() as usize / 4
+    }
+
+    /// An undelimited argument (tex.web § 392). Its reads nest: typed text that may be empty
+    /// takes the argument after it, and that read may meet such text again. Each level is
+    /// counted with the steps around it against `limits.nesting`, the stack is the backstop.
+    /// Past them the argument is unknown text and nothing more is read: what TeX takes stays in
+    /// the input, read again as the next argument, as for text that may be empty.
     pub fn read_undelimited(&mut self) -> Vec<Token> {
+        if self.step_depth + self.read_depth >= self.cfg.limits.nesting || self.stack_spent() {
+            let span = self.position_span();
+            self.diagnose(
+                Severity::Unsupported,
+                "argument-nesting-widened",
+                span,
+                format!("argument reads nested deeper than limits.nesting ({}): the argument is unknown text, and what it would take stays to be read", self.cfg.limits.nesting),
+            );
+            self.approximated = true;
+            return vec![self.unknown_text(Unk::Any, span)];
+        }
+        self.read_depth += 1;
+        let read = self.read_argument();
+        self.read_depth -= 1;
+        read
+    }
+
+    fn read_argument(&mut self) -> Vec<Token> {
         self.skip_spaces();
         match self.next_token() {
             None => Vec::new(),

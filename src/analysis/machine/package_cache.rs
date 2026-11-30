@@ -1972,6 +1972,7 @@ impl Machine<'_> {
             trace_full: _,
             started: _,
             step_depth: _,
+            read_depth: _,
             quantity_depth: _,
             stack_base: _,
             scanner: _,
