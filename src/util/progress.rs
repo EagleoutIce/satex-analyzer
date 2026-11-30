@@ -204,6 +204,11 @@ pub fn set_run(run: u32, runs: u32) {
     RUNS.store(runs, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The build's run going on.
+pub fn run() -> u32 {
+    RUN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// `steps`: the tokens read so far, and on the line being read.
 pub fn bar(
     label: &str,
@@ -536,27 +541,29 @@ pub fn headline(line: Option<String>) {
     bars.draw(&mut std::io::stderr().lock(), "");
 }
 
-/// Findings made while the run goes on: `line` above the bars, and `listing`
-/// printed above them each time `l` is pressed. `None` where no key can be
+/// Findings made while the run goes on: `line` above the bars if any, and what `listing`
+/// holds printed above them each time `l` is pressed. `None` where no key can be
 /// read, so the caller prints the listing itself. The keys are read until the
 /// guard drops.
-pub fn findings(line: &str, listing: &str) -> Option<super::keys::Keys> {
+pub fn findings(line: Option<&str>, listing: std::sync::Arc<std::sync::Mutex<String>>) -> Option<super::keys::Keys> {
     if !active() {
         return None;
     }
-    let paint = |text: &str| {
-        let mut out = Vec::new();
-        let _ = write!(anstream::AutoStream::new(&mut out, anstream::stderr().current_choice()), "{text}");
-        String::from_utf8_lossy(&out).into_owned()
-    };
-    let listing = paint(listing.trim_end());
     let keys = super::keys::listen(move |key| {
-        if key.eq_ignore_ascii_case(&b'l') {
+        let listing = listing.lock().map(|l| paint(l.trim_end())).unwrap_or_default();
+        if key.eq_ignore_ascii_case(&b'l') && !listing.is_empty() {
             message(format_args!("{listing}"));
         }
     })?;
-    headline(Some(paint(line)));
+    headline(line.map(paint));
     Some(keys)
+}
+
+/// `text` as standard error shows it.
+pub fn paint(text: &str) -> String {
+    let mut out = Vec::new();
+    let _ = write!(anstream::AutoStream::new(&mut out, anstream::stderr().current_choice()), "{text}");
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The run is over: the headline and every bar go.

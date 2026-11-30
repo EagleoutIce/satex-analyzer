@@ -10,3 +10,6 @@ doc/site/showcase/img/*.mp4
 # patch(1) leftovers
 *.orig
 *.rej
+
+# private benchmark documents (scripts/bench.py --local)
+/benches/local.txt

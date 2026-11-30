@@ -6904,8 +6904,9 @@ fn a_build_publishes_each_run_provisionally_then_the_final_set() {
         let mut runs = Vec::new();
         let last = loop {
             let msg = server.read();
-            if msg["method"] == "satex/settled" && msg["params"]["uri"] == uri.as_str() && msg["params"]["run"].is_u64()
-            {
+            // a slow machine's run also sends what it found so far (`stream`): `partial`
+            let whole = msg["params"]["run"].is_u64() && msg["params"]["partial"].is_null();
+            if msg["method"] == "satex/settled" && msg["params"]["uri"] == uri.as_str() && whole {
                 runs.push(msg["params"].clone());
             } else if msg["method"] == "textDocument/publishDiagnostics"
                 && msg["params"]["uri"] == uri.as_str()
@@ -6935,6 +6936,202 @@ fn a_build_publishes_each_run_provisionally_then_the_final_set() {
     for d in diagnostics.as_array().unwrap() {
         assert!(d["data"]["settled"] == true || d["data"]["provisional"] == true, "neither settled nor marked: {d}");
     }
+}
+
+/// Intuition: a run reads the document front to back, so the server sends what it found on the
+/// lines read so far while it goes on (`stream`): on the settled channel, `partial` and `run`
+/// said, each finding of the run marked provisional. A client that reads only diagnostics gets
+/// the first such set too. The run's own publish replaces them, and is the set a server sends
+/// that streams nothing.
+/// Bug pinned: a 700-page document showed no finding of its run for minutes, though the error
+/// on its first page was known after a second.
+#[test]
+fn a_run_sends_the_findings_of_the_lines_it_read_while_it_goes_on() {
+    let text = "\\documentclass{article}\n\\begin{document}\nOne \\undefinedone.\n\nTwo.\n\nThree \\undefinedtwo.\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let uri = fixture_uri(&dir.join("main.tex"));
+    let run = |stream: bool| {
+        let on = format!("stream.enabled={stream}");
+        let set = ["--set", "stream.after_ms=0", "--set", "stream.every_ms=0", "--set", "stream.share_percent=100"];
+        let mut server =
+            Server::start_with(&crate::support::test_cache(), &dir, &[&set[..], &["--set", on.as_str()]].concat());
+        let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+        server.response(id);
+        server.notify("initialized", json!({}));
+        server.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+        );
+        let (mut partial, mut early) = (Vec::new(), 0);
+        let last = loop {
+            let msg = server.read();
+            let own = msg["params"]["uri"] == uri.as_str();
+            if msg["method"] == "satex/settled" && own && msg["params"]["partial"] == true {
+                partial.push(msg["params"].clone());
+            } else if msg["method"] == "textDocument/publishDiagnostics" && own && provisional(&msg) {
+                early += 1;
+            } else if msg["method"] == "textDocument/publishDiagnostics" && own {
+                break msg["params"]["diagnostics"].clone();
+            }
+        };
+        server.shutdown();
+        (partial, early, last)
+    };
+    let (partial, early, last) = run(true);
+    let (none, _, before) = run(false);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(none.is_empty(), "stream off sends none: {none:?}");
+    assert_eq!(last, before, "the final set is the one a server sends that streams nothing");
+    let has = |set: &Value, name: &str| set.as_array().unwrap().iter().any(|d| d["message"].to_string().contains(name));
+    assert!(has(&last, "undefinedone") && has(&last, "undefinedtwo"), "{last}");
+    let first = (partial.iter().find(|p| has(&p["diagnostics"], "undefinedone")))
+        .unwrap_or_else(|| panic!("a partial set with the first error: {partial:?}"));
+    assert!(first["run"].is_u64(), "{first}");
+    assert!(!has(&first["diagnostics"], "undefinedtwo"), "its line was not read yet: {first}");
+    assert!(early > 0, "a client that reads only diagnostics gets the first partial set");
+    for d in partial.iter().flat_map(|p| p["diagnostics"].as_array().unwrap()) {
+        assert_eq!(d["data"]["provisional"], true, "a finding of a run going on is marked: {d}");
+    }
+}
+
+/// Intuition: while a run reads on, it has no word yet on the lines it did not reach. There the
+/// findings the last run showed stand, marked provisional, so a long rerun never empties the
+/// list down to its first lines. On the lines it read, its own findings replace the old ones.
+/// Bug pinned: the first cut sent only the prefix's findings, so an edit at the top of a long
+/// document dropped every finding below until the run reached it.
+#[test]
+fn findings_of_lines_not_read_yet_stand_while_the_run_goes_on() {
+    let text = "\\documentclass{article}\n\\begin{document}\nOne \\undefinedone.\n\nTwo.\n\nThree.\n\nFour.\n\nFive \\undefinedtwo.\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-stream-kept-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let uri = fixture_uri(&dir.join("main.tex"));
+    let set = ["--set", "stream.after_ms=0", "--set", "stream.every_ms=0", "--set", "stream.share_percent=100"];
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &set);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+    );
+    let has = |set: &Value, name: &str| set.as_array().unwrap().iter().any(|d| d["message"].to_string().contains(name));
+    let ended = |server: &mut Server, version: i64| {
+        let mut partial = Vec::new();
+        loop {
+            let msg = server.read();
+            let own = msg["params"]["uri"] == uri.as_str() && msg["params"]["version"] == version;
+            if msg["method"] == "satex/settled" && own && msg["params"]["partial"] == true {
+                partial.push(msg["params"]["diagnostics"].clone());
+            } else if msg["method"] == "textDocument/publishDiagnostics" && own && !provisional(&msg) {
+                return (partial, msg["params"]["diagnostics"].clone());
+            }
+        }
+    };
+    let (_, first) = ended(&mut server, 1);
+    assert!(has(&first, "undefinedone") && has(&first, "undefinedtwo"), "{first}");
+    let fixed = text.replace("\\undefinedone", "fine");
+    server.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": fixed }] }),
+    );
+    let (partial, last) = ended(&mut server, 2);
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!has(&last, "undefinedone") && has(&last, "undefinedtwo"), "{last}");
+    assert!(!partial.is_empty(), "the rerun sends what it found so far");
+    for set in &partial {
+        assert!(has(set, "undefinedtwo"), "the last line's finding stands until the run reads it: {set}");
+    }
+    let read = partial.last().unwrap();
+    assert!(!has(read, "undefinedone"), "once the fixed line was read, its old finding is gone: {read}");
+}
+
+/// Intuition: a build's second run starts at the top again. What its first run found further
+/// down still shows until the second run reads those lines, and what only the whole document
+/// decides (a name never used) shows until the run's end says otherwise: the editor's list
+/// only grows more certain, it never falls back to the first lines.
+/// Bug pinned: on a 2000-page document the first set of run 2 dropped the list from 8 findings
+/// to the 2 of the preamble, 166 s into the build.
+#[test]
+fn a_later_run_of_the_build_keeps_the_earlier_run_s_findings_on_unread_lines() {
+    let text = "\\documentclass{article}\n\\newcommand\\unusedhere{x}\n\\begin{document}\n\\tableofcontents\n\\section{One}\\label{one}\nOne.\n\nTwo.\n\nThree \\undefinedlast.\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-stream-runs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let uri = fixture_uri(&dir.join("main.tex"));
+    let set = ["--set", "stream.after_ms=0", "--set", "stream.every_ms=0", "--set", "stream.share_percent=100"];
+    let all = [&set[..], &["--set", "lsp.provisional_after_ms=0"]].concat();
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &all);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+    );
+    let mut second = Vec::new();
+    loop {
+        let msg = server.read();
+        let own = msg["params"]["uri"] == uri.as_str();
+        if msg["method"] == "satex/settled" && own && msg["params"]["partial"] == true && msg["params"]["run"] == 2 {
+            second.push(msg["params"]["diagnostics"].clone());
+        } else if msg["method"] == "textDocument/publishDiagnostics" && own && !provisional(&msg) {
+            break;
+        }
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!second.is_empty(), "the table of contents asks for a second run, which sends what it found so far");
+    for set in &second {
+        let has = |name: &str| set.as_array().unwrap().iter().any(|d| d["message"].to_string().contains(name));
+        assert!(has("undefinedlast"), "run 1 found it, run 2 has not read its line yet or found it again: {set}");
+        assert!(has("unusedhere"), "only the run's end says whether the name is used: run 1's word stands: {set}");
+    }
+}
+
+/// Intuition: what a run found on a line it read can still fall: the build's first run has no
+/// `.aux`, so a name the `.aux` defines is undefined in it and defined in the next. A set sent
+/// while a run goes on is therefore marked provisional, the build's end replaces it, and the
+/// server names each finding the end took back in its log: never contradicted silently.
+/// Bug pinned: none yet. It guards the one way a streamed finding can be wrong.
+#[test]
+fn a_finding_sent_while_the_run_went_on_and_taken_back_is_named() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\makeatletter\n\\ifcsname r@two\\endcsname\\else\\onlyinthefirstrun\\fi\n\nText.\n\n\\section{Two}\\label{two}\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-stream-back-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let uri = fixture_uri(&dir.join("main.tex"));
+    let set = ["--set", "stream.after_ms=0", "--set", "stream.every_ms=0", "--set", "stream.share_percent=100"];
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &set);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+    );
+    let has =
+        |set: &Value| set.as_array().unwrap().iter().any(|d| d["message"].to_string().contains("onlyinthefirstrun"));
+    let mut partial = Vec::new();
+    let last = loop {
+        let msg = server.read();
+        let own = msg["params"]["uri"] == uri.as_str();
+        if msg["method"] == "satex/settled" && own && msg["params"]["partial"] == true {
+            partial.push(msg["params"].clone());
+        } else if msg["method"] == "textDocument/publishDiagnostics" && own && !provisional(&msg) {
+            break msg["params"]["diagnostics"].clone();
+        }
+    };
+    let said = server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+    let first = partial.iter().find(|p| has(&p["diagnostics"])).unwrap_or_else(|| panic!("run 1 says it: {partial:?}"));
+    assert_eq!(first["run"], 1, "{first}");
+    assert!(!has(&last), "the build's end has the label: {last}");
+    let back = said.lines().find(|l| l.contains("took back")).unwrap_or_else(|| panic!("named in the log: {said}"));
+    assert!(back.contains("main.tex:4 undefined-control-sequence"), "{back}");
 }
 
 /// Intuition: the rules that need no run report on a sketch before the run starts, on the settled

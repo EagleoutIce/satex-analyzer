@@ -223,6 +223,33 @@ pub const TEXT_OR: char = '\u{10FFF9}';
 /// differently): `a LINE_OR b`. An empty one is no line at all.
 pub const LINE_OR: char = '\u{10FFF6}';
 
+/// What a file's mouth gives where a read runs into a line of choices
+/// ([`Mouth::choices`]): no token of the file, a sign to take the line apart.
+pub const LINE_CHOICE: &str = "\u{2}line choice";
+
+/// Opens and closes a number a run wrote that lies in an interval:
+/// `NUMBER lo..hi NUMBER` reads back as unknown digits of that interval,
+/// spelled as `\number` prints (a join of build runs that wrote 40 and 41).
+pub const WRITTEN_NUMBER: char = '\u{10FFF5}';
+
+/// The text that writes a number in `lo..hi` ([`WRITTEN_NUMBER`]).
+pub fn written_number(lo: i64, hi: i64) -> String {
+    match lo == hi {
+        true => lo.to_string(),
+        false => format!("{WRITTEN_NUMBER}{lo}..{hi}{WRITTEN_NUMBER}"),
+    }
+}
+
+/// The interval of a written number whose text after the opening
+/// [`WRITTEN_NUMBER`] begins `s`, and the characters it takes with the close.
+pub fn read_written_number(s: &[char]) -> Option<((i64, i64), usize)> {
+    let end = s.iter().position(|&c| c == WRITTEN_NUMBER || c == '\n')?;
+    let text: String = s[..end].iter().collect();
+    let (lo, hi) = text.split_once("..")?;
+    let (lo, hi): (i64, i64) = (lo.parse().ok()?, hi.parse().ok()?);
+    (s[end] == WRITTEN_NUMBER && lo < hi).then_some(((lo, hi), end + 1))
+}
+
 /// One letter (category 11) of unknown text.
 pub const UNKNOWN_LETTER: char = '\u{10FFFD}';
 
@@ -1584,6 +1611,14 @@ pub struct Mouth {
     /// The unknown digit a run wrote that the last token stands for, its
     /// digits of other categories now: one of them, each as it reads now.
     pub digit: Option<char>,
+    /// The interval of the written number the last token stands for
+    /// ([`WRITTEN_NUMBER`]). [`Self::written`] is its class where its
+    /// characters read as written, else `None`.
+    pub number: Option<(i64, i64)>,
+    /// Set by the machine before a read of a file: a line of several choices
+    /// ([`LINE_OR`]) reached within that read gives [`LINE_CHOICE`] and clears
+    /// it, so the reader takes the line apart before any of it is read.
+    pub choices: bool,
     /// A `^^` after a control word, reduced when the name ended (tex.web
     /// § 356 rewrites the buffer): its position, width and character.
     reduced: Option<(usize, usize, char)>,
@@ -1615,6 +1650,8 @@ impl std::fmt::Debug for Mouth {
             undecided,
             written,
             digit,
+            number,
+            choices,
             reduced,
             file,
             directives,
@@ -1623,7 +1660,7 @@ impl std::fmt::Debug for Mouth {
         } = self;
         let all: (&dyn std::fmt::Debug, &dyn std::fmt::Debug, &dyn std::fmt::Debug) = (
             &(src.len().saturating_sub(*pos), line, col, state, force_eof, line_end),
-            &(last_unknown, undecided, written, digit, reduced),
+            &(last_unknown, undecided, written, digit, number, choices, reduced),
             &(file, directives, lines, reading),
         );
         write!(f, "Mouth{all:?}")
@@ -1714,6 +1751,8 @@ impl Mouth {
             undecided: None,
             written: None,
             digit: None,
+            number: None,
+            choices: false,
             reduced: None,
             file,
             directives: Vec::new(),
@@ -2233,6 +2272,7 @@ impl Mouth {
 
     /// `end_line` is appended to each line; if not `Eol`, produces that category instead.
     pub fn next_with(&mut self, cats: &CatcodeTable, it: &mut Interner, end_line: EndLineChar) -> Option<Token> {
+        let begun = self.line;
         loop {
             if self.force_eof.is_some_and(|line| self.line > line) {
                 return None;
@@ -2241,6 +2281,12 @@ impl Mouth {
             if self.col == 1 {
                 self.line_end = end_line;
                 self.state = LineState::New;
+                // A line of choices this read ran into (past a skipped line
+                // end): the reader takes it apart first.
+                if self.choices && self.line != begun && self.line_choices().is_some() {
+                    self.choices = false;
+                    return Some(Token::new(Tok::Cs(it.intern(LINE_CHOICE)), self.here()));
+                }
             }
             self.skip_trailing_spaces();
             let span = self.here();
@@ -2270,6 +2316,21 @@ impl Mouth {
             // Text a run wrote to a file it did not know: the same unknown
             // text read back where the categories it was written in hold
             // now (tex.web § 343), else any text.
+            // A number a run wrote in an interval: unknown digits of that interval
+            // where digits (and a sign) read as written, else any text.
+            if written && c == WRITTEN_NUMBER {
+                self.state = LineState::Middle;
+                let read = read_written_number(&self.src[self.pos..]);
+                let class = match read {
+                    Some(((lo, _), _)) if lo >= 0 => TextClass::DIGIT,
+                    Some(_) => TextClass(TextClass::DIGIT.0 | TextClass::SIGN.0),
+                    None => return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span)),
+                };
+                (0..read.map_or(0, |r| r.1)).for_each(|_| _ = self.bump());
+                self.written = Some((class, true)).filter(|&(class, _)| reads_as_written(cats, class));
+                self.number = read.map(|r| r.0);
+                return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
+            }
             // A choice of lines no reader resolved (in a line read whole): any text.
             if written && (c == UNKNOWN_ANY || c == LINE_OR || written_class(c).is_some()) {
                 self.state = LineState::Middle;

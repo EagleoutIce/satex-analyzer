@@ -1800,6 +1800,7 @@ const PRECISION_LIMITS: &[&str] = &[
     "loop_heads",
     "call_summary_after",
     "rest_splits",
+    "scan_forks",
     "call_learn_after",
     "call_learn_forks",
     "meaning_set",

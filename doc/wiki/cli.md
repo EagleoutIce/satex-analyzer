@@ -105,6 +105,30 @@ satex updates main.tex --set updates.fetch=true --set updates.changes=true
 
 ## Benchmarks
 
-`python3 scripts/bench.py --build` builds the release binary, runs the documents of `benches/docs.txt` under every kernel and writes the entry for the current version to `doc/site/bench/data.json`. Entries of other versions stay. `cargo playground` then serves the Benchmarks page from that file, and shows a hint while it is missing. `cargo bench --bench analysis` runs the Criterion micro-benchmarks. CI appends an entry on each release.
+`scripts/bench.py` is the one entry point for `satex lint` timings. `python3 scripts/bench.py --build` builds the release binary, runs the documents of `benches/docs.txt` under every kernel and writes the entry for the current version to `doc/site/bench/data.json`. Entries of other versions stay. `cargo playground` then serves the Benchmarks page from that file, and shows a hint while it is missing. `cargo bench --bench analysis` runs the Criterion micro-benchmarks. CI appends an entry on each release.
+
+`python3 scripts/bench.py --ab OLD NEW` compares two binaries on the documents of `benches/ab.txt`, or on the documents given.
+
+```sh
+python3 scripts/bench.py --ab target/base/satex target/fast/satex            # the A/B corpus, 9 pairs each
+python3 scripts/bench.py --ab OLD NEW --pairs 15 benches/docs/thesis/main.tex
+python3 scripts/bench.py --ab OLD NEW --scenario edit gen:bigbuild-8         # rebuilds after an edit
+python3 scripts/bench.py --ab NEW NEW --args-new "--set cache.files=true"    # one binary, two settings
+```
+
+A benchmark never reports a speedup that is a change of behaviour or noise:
+
+- **Identity.** Every run yields its findings as a set, its steps, build runs and pages, and whether it reached the end. All runs of one binary must agree, with cold caches and with warm ones. The old binary is the reference of the new one. Other findings, pages or end fail the comparison, and the findings only one binary has are listed. Other steps or runs fail too, unless `--allow steps,runs` says the change means them.
+- **Metric.** Steps are the same on every machine, allocations nearly (`--stats-json` gives both). Time is CPU seconds, user plus system, of the process and its children. Wall time is shown, never compared. Where Linux allows (`perf_event_open`), the user-space instructions are counted too. They repeat to about 0.01 %, so a small change shows there first. The verdict stays with the CPU time.
+- **Pairs.** Each pair starts both binaries together, so both see the same load. The order swaps every pair. `--serial` runs them one after the other.
+- **Verdict.** The change is the median of the paired CPU ratios, with its 95 % bootstrap interval and a sign test. It is "no significant change" unless the interval excludes 0 and the sign test has p < 0.05. A real change under `--min-effect` (1 %) is named so and counts as none. Fewer than six pairs can never show a change.
+- **Caches.** Each binary has its own cache folder under `--work`, named by the binary's hash, and its own copy of the document. `SATEX_NO_SETUP` keeps the background cache build off. Both caches of a comparison have the same past, the documents run with them in order. Otherwise both start empty (`--fresh` forces it): a cache serves a document differently after other documents used it. A binary runs unmeasured until two runs in a row report the same cache use and the same steps served from caches (`--prime`, at most 8). A measured run that is served other steps fails: the caches still moved.
+- **Load.** A run starts while the 1-minute load is at most `--max-load` (3/4 of the cores). Above it `--on-load` waits (`--load-wait`, 120 s, then goes on with a warning), warns or refuses.
+
+`--scenario` names what is measured. `build` is the whole build from nothing with warm package caches (`cache.document=false`). `edit` is the rebuild after one comment line changed, from the files the last build left. `cold` empties the cache folder before every run.
+
+The table per document shows CPU seconds, instructions, wall seconds, steps, runs, pages, allocations, peak memory and findings, then the phases (`discovery`, `format`, `document`, `hooks`, `lint`), the package caches reused and rebuilt, and the call memo. All runs go to a JSON file under `--work`.
+
+`gen:bigbuild-N` is a generated document with the shape of a big build: N chapters in files, TikZ figures, biblatex, microtype, cleveref and varioref, three and more runs. `--local` adds the documents of `benches/local.txt`. Git ignores that file: private documents are listed there and nowhere else.
 
 `python3 scripts/bench_compile.py` compares `satex compile --system satex` with latexmk and the plain engine on the documents of `benches/compile.txt` and, with `--big article-200,book-1000`, on generated ones. It measures a cold build, a rebuild with nothing changed and a rebuild after one changed word. For each it records the median wall time of N runs and its spread, CPU time, peak memory and engine passes. It also checks that each PDF has latexmk's page count and text. The clock is pinned for every tool. The entry goes to `doc/site/bench/compile.json`; the module docstring says which caches each scenario has.

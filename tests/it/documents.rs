@@ -1077,7 +1077,7 @@ fn graph_arrow_to_a_node_of_unknown_width_joins_its_digit_arms() {
 /// quotient's digits: 227 forks today (Root L, W2). A single division is a handful of arms.
 const DIVIDE_FORKS: u64 = 20;
 
-/// Forks one `\pgfmathreciprocal@` of an interval may take (40 today, Root D, W1).
+/// Forks one `\pgfmathreciprocal@` of an interval may take (6: its zero and size tests).
 const RECIPROCAL_FORKS: u64 = 10;
 
 /// One `\pgfmathdivide@` of two random dimensions in a box. Bug pinned: the long
@@ -1113,7 +1113,7 @@ fn pgfmath_divides_learn_past_their_scratch_names() {
 }
 
 /// One `\pgfmathreciprocal@` of a random dimension. Bug pinned: the reciprocal's
-/// digit scan forks per arm (40 forks). RED (owner: Root D (W1)).
+/// digit scan parted a path per length of the printed fraction (40 forks).
 #[test]
 fn one_pgfmath_reciprocal_of_an_interval_stays_on_few_forks() {
     let Some(a) = check("pgfmath_divide_of_intervals", "rec1.tex", &[]) else { return };

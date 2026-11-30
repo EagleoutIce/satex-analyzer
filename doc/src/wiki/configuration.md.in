@@ -172,6 +172,7 @@ stubs:
 | Key | Default | Effect |
 | --- | --- | --- |
 | `limits.memory` | `8GiB` | stops the run with `budget-exhausted` (`--max-memory`), library users get no limit |
+| `limits.stack` | `256MiB` | the stack of a run, whatever the thread or `ulimit -s`. `limits.nesting` cuts deep expansion first, so results do not depend on it. Only touched pages cost memory |
 | `limits.checkpoint_memory` | `1GiB` | what the saved states for reruns may copy together, past it every other one goes. Results stay the same, reruns resume further back |
 | `limits.checkpoint_steps` | `8388608` | steps between two saved states at first. Past `limits.checkpoints` of them every other one goes and the spacing doubles |
 | `limits.checkpoints` | `8` | saved states a run keeps for its reruns, besides the ones around the last edit and where the document begins |

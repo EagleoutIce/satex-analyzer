@@ -143,6 +143,34 @@ fn the_cli_prints_early_findings_and_the_verdict() {
     assert!(stdout.ends_with("complete: the run reached the end\n"), "{stdout}");
 }
 
+/// Intuition: `satex lint` shows what the run found on the lines read so far on stderr while it
+/// goes on, as it shows the early findings, and stdout stays the end's alone. What a later run
+/// of the build takes back (a name the `.aux` defines, undefined in the first run) is named
+/// at the end: never contradicted silently.
+/// Bug pinned: a long `satex lint` printed nothing of its run until its end.
+#[test]
+fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "\\makeatletter\n\\ifcsname r@two\\endcsname\\else\\onlyinthefirstrun\\fi\n\nText \\stays.\n\n\\section{Two}\\label{two}\n";
+    let project = project("cli-stream", &[("doc.tex", &document(body))]);
+    let out = crate::support::satex()
+        .args(["lint", "--set", "limits.seconds=0"])
+        .args(["--set", "stream.after_ms=0", "--set", "stream.every_ms=0", "--set", "stream.share_percent=100", "-f"])
+        .arg(project.0.join("doc.tex"))
+        .env("SATEX_CACHE", crate::support::test_cache())
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let so_far = stderr.find("findings of the lines read so far").unwrap_or_else(|| panic!("{stderr}"));
+    let row = stderr.find("onlyinthefirstrun").unwrap_or_else(|| panic!("{stderr}"));
+    let back = stderr.find("its end took back 1: doc.tex:4").unwrap_or_else(|| panic!("{stderr}"));
+    assert!(so_far < row && row < back, "{stderr}");
+    assert!(stderr.matches("`\\stays` is never defined").count() == 1, "a finding shows once: {stderr}");
+    assert!(stdout.contains("stays") && !stdout.contains("onlyinthefirstrun"), "{stdout}");
+}
+
 /// The early findings of `codes` and the run's, for a document with the kernel and packages.
 fn of_codes(name: &str, body: &str, extra: &[(&str, &str)], codes: &[&str]) -> Option<(Vec<String>, Vec<String>)> {
     if !crate::support::installed() {
@@ -276,4 +304,154 @@ fn unchecked_early_findings_stay_in_the_full_list() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("kept"), "{stdout}");
+}
+
+/// The prefixes a run of `doc.tex` hands on, as often as it can (`stream`), with the run's end:
+/// per prefix its findings on the lines it read, the precision notes aside.
+fn prefixes(project: &Project, mut cfg: Config) -> (Vec<Vec<Record>>, Analysis) {
+    let path = project.0.join("doc.tex");
+    let source = std::fs::read_to_string(&path).unwrap();
+    (cfg.stream.after_ms, cfg.stream.every_ms, cfg.stream.share_percent) = (0, 0, 100);
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let then = {
+        let seen = seen.clone();
+        Box::new(move |prefix: Analysis| {
+            assert!(prefix.prefix() && prefix.stopped(), "a prefix is a run that was stopped");
+            let found = satex::linter::lint_prefix(&prefix);
+            seen.borrow_mut().push(found.into_iter().filter(satex::linter::decided).collect());
+        })
+    };
+    let end = satex::analysis::machine::streaming(then, || Machine::analyze_build(&source, Some(&path), &cfg));
+    (seen.take(), end)
+}
+
+/// The prefixes of a run of `source` at `path`, at the pace `cfg.stream` sets: what each says
+/// that the run's end does not, as `code file:line message`.
+fn said_too_early(source: &str, path: &std::path::Path, cfg: &Config) -> Vec<String> {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let then = {
+        let seen = seen.clone();
+        Box::new(move |prefix: Analysis| {
+            let found = satex::linter::lint_prefix(&prefix);
+            seen.borrow_mut().extend(messages(&found.into_iter().filter(satex::linter::decided).collect::<Vec<_>>()));
+        })
+    };
+    let end = satex::analysis::machine::streaming(then, || Machine::analyze_build(source, Some(path), cfg));
+    let last = messages(&satex::linter::lint_document(&end));
+    let mut early: Vec<String> = seen.take().into_iter().filter(|said| !last.contains(said)).collect();
+    early.sort();
+    early.dedup();
+    // a run cut short says less than its prefixes may: no verdict on them
+    if end.stopped() { Vec::new() } else { early }
+}
+
+/// Sweep tool: `SATEX_PREFIX_SWEEP=<substring or all>` runs every fixture document whose name
+/// holds it in one run (no later run of a build takes anything back), a prefix every 50 ms,
+/// and fails with each finding a prefix made that the run's end does not make: a rule that is
+/// not sound on a stopped run. Without the variable it does nothing.
+#[test]
+fn prefix_sweep() {
+    let Ok(filter) = std::env::var("SATEX_PREFIX_SWEEP") else { return };
+    let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/documents");
+    let mut roots: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.path()).collect();
+    roots.sort();
+    let mut failed = Vec::new();
+    for root in roots.iter().filter(|r| filter == "all" || r.to_string_lossy().contains(&filter)) {
+        let path = root.join("main.tex");
+        let Ok(source) = std::fs::read_to_string(&path) else { continue };
+        if !crate::support::ships_what_it_loads(root, &source) {
+            continue;
+        }
+        let mut cfg = crate::support::discover(root);
+        cfg.limits.build_runs = 1;
+        (cfg.stream.after_ms, cfg.stream.every_ms, cfg.stream.share_percent) = (0, 50, 50);
+        let early = said_too_early(&source, &path, &cfg);
+        eprintln!("{}: {}", root.display(), if early.is_empty() { "ok".into() } else { early.join("\n  ") });
+        failed.extend(early.into_iter().map(|e| format!("{}: {e}", root.display())));
+    }
+    assert!(failed.is_empty(), "prefixes said what their runs do not:\n{}", failed.join("\n"));
+}
+
+/// Intuition: some rules speak of the run's end: math still open, a category code not put
+/// back, expl3 syntax left on, a PDF graphics state never closed. A run stopped between the
+/// opener and its closer has not seen the end, so it says none of them: the lines it did not
+/// read may close each. A prefix is such a run.
+/// Bug pinned: a prefix inside a `tikzpicture` said `\pdfliteral` never closes its `q`, one
+/// inside `\[ … \]` said math was still on at the document's end, and one after
+/// `\catcode` said the code still held at the end of the run. A run that `limits.seconds`
+/// stopped there said the same.
+#[test]
+fn a_prefix_does_not_say_open_what_a_later_line_closes() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\n\\catcode`\\!=13\n\\def!{bang}\nText ! here.\n\\catcode`\\!=12\n\\ExplSyntaxOn\n\\tl_new:N \\l_my_tl\n\\ExplSyntaxOff\n\\[\n  a = b\n\\]\n\\begin{tikzpicture}\n\\draw (0,0) -- (1,1);\n\\node at (0,0) {x};\n\\end{tikzpicture}\n\\end{document}\n";
+    let project = project("prefix-open", &[("doc.tex", text)]);
+    let mut cfg =
+        Config { load: Load { classes: true, packages: true, ..Default::default() }, ..crate::support::config() };
+    cfg.limits.build_runs = 1;
+    (cfg.stream.after_ms, cfg.stream.every_ms, cfg.stream.share_percent) = (0, 0, 100);
+    let early = said_too_early(text, &project.0.join("doc.tex"), &cfg);
+    assert!(early.is_empty(), "prefixes said what the run does not:\n{}", early.join("\n"));
+}
+
+/// Intuition: a real paper, with packages, floats, a bibliography and cross references, is
+/// where a rule would say too early what only the rest of the document decides. Each of its
+/// prefixes says only what its run says.
+/// Bug pinned: none yet. It is the soundness check of streamed findings on a whole document.
+#[test]
+fn the_sample_paper_s_prefixes_say_only_what_its_run_says() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("samples/paper.tex");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let mut cfg = crate::support::discover(path.parent().unwrap());
+    cfg.limits.build_runs = 1;
+    (cfg.stream.after_ms, cfg.stream.every_ms, cfg.stream.share_percent) = (0, 0, 100);
+    let early = said_too_early(&source, &path, &cfg);
+    assert!(early.is_empty(), "prefixes said what the run does not:\n{}", early.join("\n"));
+}
+
+/// What the whole document decides, each on a line long before the one that decides it: a name
+/// used only at the end, a label referenced only at the end, a reference to a label set at the end.
+const DECIDED_LATE: &str = "\\newcommand\\late{late}\n\\section{One}\\label{one}\nSee \\ref{two}.\n\nMiddle \\undefinedone.\n\n\\section{Two}\\label{two}\n\\late{} \\ref{one} \\undefinedtwo\n";
+
+/// Intuition: a run reads the document front to back, so what it found on the lines it read is
+/// known long before its end. A prefix is the run stopped there: it says a finding only if the
+/// end says it too, and what only the rest of the document decides (a name never used, a label
+/// never referenced) it does not say. So an editor can show a prefix's findings at once.
+/// Bug pinned: a 700-page document showed nothing of its run until the run's end, minutes later.
+#[test]
+fn a_prefix_says_what_the_run_says_of_the_lines_it_read() {
+    let project = project("prefix", &[("doc.tex", &document(DECIDED_LATE))]);
+    let mut cfg = config();
+    // one run: what a later run of the build takes back is another test's
+    cfg.limits.build_runs = 1;
+    let (prefixes, end) = prefixes(&project, cfg);
+    let last = messages(&satex::linter::lint_document(&end));
+    assert!(prefixes.len() > 3, "the run hands on a prefix per command: {}", prefixes.len());
+    let of = |prefix: &[Record], name: &str| prefix.iter().any(|r| r["message"].to_string().contains(name));
+    let first = prefixes.iter().position(|p| of(p, "undefinedone")).expect("a prefix with the first error");
+    assert!(!of(&prefixes[first], "undefinedtwo"), "before its line was read: {:?}", messages(&prefixes[first]));
+    assert!(of(prefixes.last().unwrap(), "undefinedone"), "a finding stays");
+    for prefix in &prefixes {
+        for said in messages(prefix) {
+            assert!(last.contains(&said), "a prefix said what the end does not: {said}\nthe end: {last:#?}");
+        }
+    }
+}
+
+/// Intuition: handing on prefixes is work beside the run. The run reads, records and ends as
+/// it does without them, so switching `stream.enabled` never changes a result.
+/// Bug pinned: none yet. It guards the copy, the conclusion and the reads of a prefix
+/// (`overlay::aside`) against leaking into the run they are taken from.
+#[test]
+fn prefixes_leave_the_run_as_it_is() {
+    let project = project("prefix-same", &[("doc.tex", &document(DECIDED_LATE))]);
+    let (prefixes, with) = prefixes(&project, config());
+    let mut cfg = config();
+    cfg.stream.enabled = false;
+    let (none, without) = self::prefixes(&project, cfg);
+    assert!(!prefixes.is_empty() && none.is_empty(), "off hands on nothing: {}", none.len());
+    assert!(!with.prefix() && !with.stopped(), "the end is no prefix");
+    assert_eq!(messages(&satex::linter::lint(&with)), messages(&satex::linter::lint(&without)));
+    assert_eq!(with.steps, without.steps);
 }

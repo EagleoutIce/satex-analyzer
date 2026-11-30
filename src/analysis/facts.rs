@@ -408,7 +408,7 @@ pub struct Spot {
 
 /// What was too wide: a paragraph's line, an `\hbox to`, or a box or rule
 /// set in a paragraph that is wider than its lines.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Wide {
     Line,
     Box,

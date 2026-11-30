@@ -64,12 +64,12 @@ Every name the document or its packages define. `origin` is `document` for files
 ```text
 $ satex query definitions -f samples/paper.tex --filter 'tag=macro and arity>0'
 tag    name      paramet…  comment   arguments    body      file                  
-macro  \__sys_…  #1                               \str_if…  expl3-code.tex        @ expl3-code.tex:1539:17
-macro  \sys_gs…  #1                               \tex_se…  expl3-code.tex        @ expl3-code.tex:1531:34
+macro  \__sys_…  #1                               \str_if…  expl3-code.tex        @ expl3-code.tex:8182:19
+macro  \sys_gs…  #1                               \tex_se…  expl3-code.tex        @ expl3-code.tex:8226:27
 macro  \reserv…  #1.sty\…                         \def \r…  latex.ltx             @ latex.ltx:18742:20
 macro  \reserv…  #10#2#{                          \expand…  latex.ltx             @ latex.ltx:1277:3
 macro  \reserv…  #1\@nil                          \@for \…  latex.ltx             @ latex.ltx:18611:3
-… 2591 more lines omitted
+… 2592 more lines omitted
 ```
 
 ## dependencies
@@ -99,7 +99,7 @@ variable-definition  \pkgcls@targetdate                                         
 use                  @                                                             paper.tex  @ paper.tex:1:1
 use                  11pt                                                          paper.tex  @ paper.tex:1:1
 macro-call           \value                                                        paper.tex  @ paper.tex:0:0
-… 530 more lines omitted
+… 523 more lines omitted
 ```
 
 ## diagnostics
@@ -158,7 +158,7 @@ id   kind     file
 2    input    texsys.cfg                                
 3    input    texsys.aux                                
 4    input    expl3.ltx                                 
-… 307 more lines omitted
+… 295 more lines omitted
 ```
 
 ## gaps
@@ -216,7 +216,7 @@ style      /demo/c…  \pgfkey…  red                                          
 is if      /demo/d…  \pgfkey…  true                                                    keys.tex  @ keys.tex:5:1
 initial    /demo/f…  /demo                                                             keys.tex  @ keys.tex:5:1
 code args  /demo/l…  \def \d…                                                          keys.tex  @ keys.tex:5:1
-… 1932 more lines omitted
+… 1933 more lines omitted
 ```
 
 ## plugins
@@ -246,7 +246,7 @@ arrow:-<
 arrow:->                                  
 arrow:->|                                 
 arrow:-Bar                                
-… 261 more lines omitted
+… 349 more lines omitted
 ```
 
 ## produces
@@ -340,7 +340,7 @@ variable-definition  \ifdraft                   while expanding at 3:1       pap
 variable-definition  \drafttrue                 while expanding at 3:1       paper.tex  @ paper.tex:3:7
 variable-definition  \draftfalse                while expanding at 3:1       paper.tex  @ paper.tex:3:7
 macro-call           \usepackage                while expanding at 1:1       paper.tex  @ paper.tex:4:1
-… 116 more lines omitted
+… 113 more lines omitted
 ```
 
 ## trace
@@ -355,7 +355,7 @@ index   step         name                        detail    arguments       file
 10261   expand       \par                                                  paper.tex      @ paper.tex:2:1
 10268   expand       \newif                                \ifdraft        paper.tex      @ paper.tex:3:1
 10272   define       \ifdraft                    iffalse                   paper.tex      @ paper.tex:3:7
-… 184 more lines omitted
+… 185 more lines omitted
 ```
 
 `--lines FROM:TO` records only those lines of the main file and what their calls do. `--steps FROM:TO` only those steps. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded. `--from [FILE:]LINE[:COL]` starts at a position (`FILE` is a trailing part of a path, for a subfile, and `--to` and `--lines` take it too) and runs to the end. `--to [FILE:]LINE[:COL]` ends there. `--interactive` steps through the events one at a time, showing each macro's definition, arguments and inserted tokens: Enter or `e` steps into a call, `o` steps over it, `l` goes to the next line of the main file, `s N` to line N, `c` runs on, `q` quits. Only the document's own files are shown. `--include-internal` adds packages, classes and the kernel. `--format compact` prints at most 8 text lines instead: what each top-level call of the main file expands to, and each conditional's outcome. `--interactive` marks each run of hidden steps in gray, and with `--lines`, `--from` or `--to` ends with the text those lines typeset.
@@ -404,7 +404,7 @@ widget       environment      environment name                            change
 widget       table            environment the run met                     a grid dialog for each tabular, booktabs an…  
 widget       image            graphic file                                a crop, rotate and size dialog for each fig…  
 widget       float            environment the run met                     a float's placement: what each letter lets …  
-… 22 more lines omitted
+… 23 more lines omitted
 ```
 
 ## typeset
@@ -468,7 +468,7 @@ In a [request](#json-requests), an `explain` entry takes the same place as `"at"
 
 ```text
 $ satex explain '\itshape' --at preamble
-\itshape @ latex.ltx:1416:0
+\itshape @ latex.ltx:13803:22
   tag            macro
   when           preamble
   context        outside environments

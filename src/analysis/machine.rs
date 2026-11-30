@@ -63,16 +63,19 @@ pub(crate) use classes::decide;
 mod calls;
 mod checkpoint;
 pub mod directive;
+mod gullet;
 pub(crate) use checkpoint::setup_key;
 pub use checkpoint::{BetweenRuns, Checkpoints, Lax, Preview, RunHooks};
 pub(crate) mod explore;
 mod inspect;
 mod package_cache;
 mod provisional;
+mod stream;
 use package_cache::Delta;
 pub use package_cache::prune as prune_caches;
 pub use package_cache::served as cache_served;
 pub use package_cache::{TreeSize, tree_sizes};
+pub use stream::{PREFIX, Stream, streaming};
 
 /// One kind of thing the interpreter did, recorded as an [`Event`] in the
 /// trace.
@@ -349,6 +352,8 @@ pub struct Hot {
     pub forks: LookupMap<(FileId, u32), u64>,
     pub joins: LookupMap<(FileId, u32), u64>,
     pub heads: LookupMap<(FileId, u32), u64>,
+    /// The line the last steps stood on and how many: in `steps` once another line is met.
+    line: ((FileId, u32), u64),
     /// Untyped unknown text made, per place in satex's source that made it.
     pub untyped: HashMap<(&'static str, u32), u64>,
     /// Steps of the run's commands by how many paths were live (index 7: more).
@@ -365,9 +370,22 @@ impl Analysis {
         }
     }
 
+    /// One step at `span`, when `--stats` is on: a run of steps on one line is one write.
+    pub(crate) fn heat_step(&mut self, span: Span) {
+        let Some(hot) = &mut self.hot else { return };
+        if hot.line.0 != (span.file, span.line) {
+            let (line, n) = std::mem::replace(&mut hot.line, ((span.file, span.line), 0));
+            *hot.steps.entry(line).or_default() += n;
+        }
+        hot.line.1 += 1;
+    }
+
     /// The `n` hottest lines of each table, one line per table.
     pub fn hotspots(&self, n: usize) -> Vec<String> {
         let Some(hot) = &self.hot else { return Vec::new() };
+        let mut steps = hot.steps.clone();
+        *steps.entry(hot.line.0).or_default() += hot.line.1;
+        steps.retain(|_, n| *n > 0);
         let forks: u64 = hot.forks.values().sum();
         let (r, slots) = (
             crate::engine::env::RESUMES.load(std::sync::atomic::Ordering::Relaxed),
@@ -383,7 +401,7 @@ impl Analysis {
             by.join(" "),
             compact_count(hot.replayed)
         );
-        let tables = [("steps", &hot.steps), ("forks", &hot.forks), ("joins", &hot.joins), ("heads", &hot.heads)];
+        let tables = [("steps", &steps), ("forks", &hot.forks), ("joins", &hot.joins), ("heads", &hot.heads)];
         tables
             .iter()
             .filter(|(_, t)| !t.is_empty())
@@ -509,6 +527,9 @@ pub struct Analysis {
     /// Kept call effects: kept, replayed, steps the replays saved.
     #[serde(default)]
     pub call_memo: [u64; 3],
+    /// Kept call effects of the build run before ([`calls::MemoCarry`]): handed on, replayed, steps saved.
+    #[serde(default)]
+    pub call_memo_carried: [u64; 3],
     /// Where the run spent itself, counted only under `--stats`.
     #[serde(skip)]
     pub hot: Option<Box<Hot>>,
@@ -699,6 +720,7 @@ const SPARE_TOKENS: usize = 64;
 /// the hashes of what is pending there (exact, and with unknown text's
 /// serials dropped where it holds some).
 /// The loose hash is filled in at the first approximated read.
+/// At position `usize::MAX`: a macro body's hash for [`Machine::call_key`].
 type ShapeSlot = Option<(Rc<[Token]>, usize, u64, Option<Option<u64>>)>;
 
 /// Peak resident set size in kibibytes, where the platform reports it.
@@ -1108,7 +1130,26 @@ pub(crate) enum Frame {
 /// while a snapshot still holds it. A file's reader is shared once more, so
 /// that copy is small.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Input(Vec<Rc<Frame>>);
+pub(crate) struct Input(Vec<Rc<Frame>>, Shapes);
+
+/// Per frame of an [`Input`], the hash of the levels up to it and their
+/// number ([`Machine::call_shape_hash`]), for the lowest frames unchanged
+/// since: a call hashes the frames above them only. A copy starts without.
+#[derive(Debug, Default)]
+struct Shapes(std::cell::RefCell<Vec<(u64, usize)>>);
+
+impl Clone for Shapes {
+    fn clone(&self) -> Shapes {
+        Shapes::default()
+    }
+}
+
+impl Shapes {
+    /// The frames from `frames` on may have changed.
+    fn keep(&mut self, frames: usize) {
+        self.0.get_mut().truncate(frames);
+    }
+}
 
 /// Notes the lines `mouth` read to their end: of the user's files, as
 /// [`Machine::own_file`] decided at the open (undecided ones are kept).
@@ -1153,6 +1194,7 @@ impl Input {
     }
 
     pub(crate) fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Frame> {
+        self.1.keep(0);
         self.0.iter_mut().map(Rc::make_mut)
     }
 
@@ -1165,10 +1207,12 @@ impl Input {
     }
 
     pub(crate) fn last_mut(&mut self) -> Option<&mut Frame> {
+        self.1.keep(self.0.len().saturating_sub(1));
         self.0.last_mut().map(Rc::make_mut)
     }
 
     pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut Frame> {
+        self.1.keep(i);
         self.0.get_mut(i).map(Rc::make_mut)
     }
 
@@ -1183,6 +1227,7 @@ impl Input {
     /// The top frame, still shared with the states that hold it: a frame
     /// popped is mostly looked at, not changed.
     pub(crate) fn pop(&mut self) -> Option<Rc<Frame>> {
+        self.1.keep(self.0.len().saturating_sub(1));
         self.0.pop()
     }
 }
@@ -1197,7 +1242,7 @@ impl<'a> IntoIterator for &'a Input {
 
 impl FromIterator<Frame> for Input {
     fn from_iter<I: IntoIterator<Item = Frame>>(frames: I) -> Input {
-        Input(frames.into_iter().map(Rc::new).collect())
+        Input(frames.into_iter().map(Rc::new).collect(), Shapes::default())
     }
 }
 
@@ -1210,6 +1255,7 @@ impl std::ops::Index<usize> for Input {
 
 impl std::ops::IndexMut<usize> for Input {
     fn index_mut(&mut self, i: usize) -> &mut Frame {
+        self.1.keep(i);
         Rc::make_mut(&mut self.0[i])
     }
 }
@@ -1306,7 +1352,7 @@ pub(crate) enum Unit {
 }
 
 /// The name a `\csname` has built so far ([`Machine::scan_csname_chars`]).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct NameAccum {
     /// The names the joined paths built, each the text before its first
     /// unknown part (once it has one) and the text after its last. The
@@ -1331,6 +1377,22 @@ pub(crate) struct NameAccum {
     pub(crate) number: Option<Sym>,
     /// The `\csname` that reads it: where its choices are made.
     pub(crate) site: Span,
+}
+
+impl Clone for NameAccum {
+    fn clone(&self) -> NameAccum {
+        NameAccum { names: self.names.clone(), took: self.took.clone(), files: self.files.clone(), ..*self }
+    }
+
+    /// Into the buffers it has ([`Accum::clone_from`]).
+    fn clone_from(&mut self, o: &NameAccum) {
+        let NameAccum { names, took, files, .. } = self;
+        names.clone_from(&o.names);
+        took.clone_from(&o.took);
+        files.clone_from(&o.files);
+        let (names, took, files) = (std::mem::take(names), std::mem::take(took), std::mem::take(files));
+        *self = NameAccum { names, took, files, ..*o };
+    }
 }
 
 impl Default for NameAccum {
@@ -1455,8 +1517,7 @@ pub(crate) type Gapped = (String, String, TextClass, Option<Sym>);
 /// What an expanding scan has made so far. It goes with the path, so the
 /// arms of a choice inside the scan join where they meet again. Older
 /// tokens are frozen in shared chunks, so saving a path costs little.
-#[derive(Debug, Clone, Default)]
-
+#[derive(Debug, Default)]
 pub(crate) struct Accum {
     chunks: Vec<Rc<[Token]>>,
     tail: Vec<Token>,
@@ -1485,6 +1546,33 @@ pub(crate) struct Accum {
     /// Where it holds the expansion of a name a join left paired, and the
     /// name ([`Machine::settle_paired`]).
     pub(crate) paired: Vec<(usize, Sym, Tok)>,
+    /// The step it began at: its name over reruns of what it encloses ([`Machine::scan_spent`]).
+    born: u64,
+}
+
+impl Clone for Accum {
+    fn clone(&self) -> Accum {
+        let mut copy = Accum::default();
+        copy.clone_from(self);
+        copy
+    }
+
+    /// Into the buffers it has: a path's start is saved before every command
+    /// and scan ([`Machine::save_start`]), with every scan open around it.
+    fn clone_from(&mut self, o: &Accum) {
+        let Accum { chunks, tail, name, spell, paired, .. } = self;
+        // An enclosing scan stands still while one inside it runs: the same chunks stay, uncounted.
+        if chunks.len() != o.chunks.len() || !chunks.iter().zip(&o.chunks).all(|(a, b)| Rc::ptr_eq(a, b)) {
+            chunks.clone_from(&o.chunks);
+        }
+        tail.clone_from(&o.tail);
+        name.clone_from(&o.name);
+        spell.clone_from(&o.spell);
+        paired.clone_from(&o.paired);
+        (self.depth, self.own, self.done, self.number) = (o.depth, o.own, o.done, o.number);
+        (self.base, self.conds, self.text, self.hole) = (o.base, o.conds, o.text, o.hole);
+        self.born = o.born;
+    }
 }
 
 impl Accum {
@@ -1547,6 +1635,7 @@ impl Accum {
             paired: Vec::new(),
             text: self.text,
             hole: self.hole,
+            born: self.born,
         }
     }
 
@@ -1577,53 +1666,6 @@ impl Accum {
     pub(crate) fn shape(&self) -> (usize, bool) {
         (self.depth, self.done)
     }
-}
-
-/// How much of the Rust stack nested steps may take before the run stops,
-/// whatever each level costs: half the 2 MiB a spawned thread gets.
-/// Only where the thread's own stack is not known.
-const MAX_STACK_BYTES: usize = 1 << 20;
-
-/// The stack nested steps leave free where the thread's stack is known: at
-/// most half of it, so a 2 MiB thread nests too.
-#[cfg(target_os = "linux")]
-const STACK_MARGIN: usize = 1 << 20;
-
-/// The address nested steps and scans stay above on this thread's stack,
-/// where the platform tells where it ends.
-/// A level costs about 13 KiB, so the 8 MiB main stack holds ~500 levels.
-fn stack_low() -> Option<usize> {
-    thread_local! {
-        static LOW: std::cell::Cell<Option<Option<usize>>> = const { std::cell::Cell::new(None) };
-    }
-    LOW.with(|low| {
-        if let Some(known) = low.get() {
-            return known;
-        }
-        let found = stack_low_os();
-        low.set(Some(found));
-        found
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn stack_low_os() -> Option<usize> {
-    // SAFETY: the attribute is initialised by pthread_getattr_np and destroyed once read.
-    unsafe {
-        let mut attr: libc::pthread_attr_t = std::mem::zeroed();
-        if libc::pthread_getattr_np(libc::pthread_self(), &mut attr) != 0 {
-            return None;
-        }
-        let (mut addr, mut size) = (std::ptr::null_mut(), 0usize);
-        let ok = libc::pthread_attr_getstack(&attr, &mut addr, &mut size) == 0;
-        libc::pthread_attr_destroy(&mut attr);
-        ok.then(|| addr as usize + STACK_MARGIN.min(size / 2))
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn stack_low_os() -> Option<usize> {
-    None
 }
 
 /// Where the stack is now: the address of a local.
@@ -2162,11 +2204,18 @@ pub struct Machine<'a> {
     ended_run: bool,
     /// What the running command changed of the counters in [`Undo`].
     undo: Vec<Undo>,
+    /// Where in `undo` the innermost running command began ([`Machine::explore`]).
+    undo_mark: usize,
+    /// Up to where `undo` holds no save of a site's first fields alone ([`Machine::keep_site_rests`]).
+    undo_kept: usize,
     /// Paths waiting in the innermost drive, for progress reports.
     waiting: usize,
     /// The expansion that carries a loop whose body met a state it was in
     /// before: cut at its next call.
     loop_cut: Option<Sym>,
+    /// The body the fast path expanded last, the assignment count then, and how often in a
+    /// row it met both again without reading a token ([`Machine::expand_concrete`]).
+    fast_loop: (usize, u64, u32),
     /// Dev mode: the waiting paths it was taken at, and why they stay apart.
     apart: Option<(usize, Rc<str>)>,
     /// A path ended while others went on: what the run does from then on
@@ -2284,7 +2333,8 @@ pub struct Machine<'a> {
     format_progress: Option<usize>,
     /// While the kernel builds: its graph is dropped and its calls are replayed from the
     /// installed format once it ends ([`Machine::replay_calls`]), so none is recorded on the way.
-    building_kernel: bool,
+    /// What only a document's run reads is not read meanwhile ([`Machine::kernel_keys`]).
+    pub(crate) building_kernel: bool,
     /// Tokens the input stack currently holds, so that deep nesting of large
     /// replacement texts cannot grow without bound.
     held_tokens: usize,
@@ -2317,6 +2367,8 @@ pub struct Machine<'a> {
     pub(crate) font_watch: FontWatch,
     /// The marker `\noexpand` puts in front of the token it guards.
     pub(crate) dont_expand: Sym,
+    /// `\par`: every token of an argument that is not `\long` is compared with it.
+    pub(crate) par: Sym,
     /// `\endtemplate`, the token a cell's `v` part ends in (tex.web § 780):
     /// it stands in front of the `&` or `\cr` given back behind that part.
     pub(crate) end_template: Sym,
@@ -2340,14 +2392,18 @@ pub struct Machine<'a> {
     memo_codes: LookupMap<u64, calls::MemoCode>,
     /// Keys of calls met once ([`calls`]).
     memo_seen: crate::fixed::LookupSet<u64>,
+    /// The kept effects of the build run before ([`calls::MemoCarry`]).
+    memo_carry: Option<Rc<calls::MemoCarry>>,
+    /// Why kept effects of the run before did not stand, by [`calls::MISFITS`].
+    pub(crate) memo_misses: [u64; calls::MISFITS.len()],
     /// What the kept effects hold, about ([`calls::Memo::bytes`]).
     memo_bytes: usize,
     /// A hit that `limits.call_memo_verify` runs for real, compared at its end.
     memo_verify: Option<(Rc<calls::Memo>, Sym)>,
     /// Occurrences recorded calls said again, each already said ([`calls`]).
     memo_said: Vec<(OccKind, String, Span)>,
-    /// Call sites recorded calls counted, once per use: a replay counts them again ([`calls`]).
-    memo_uses: Vec<(Span, Sym)>,
+    /// Sites recorded calls met, once per use: a replay needs and counts them again ([`calls::Use`]).
+    memo_uses: Vec<calls::Use>,
     /// How many uses were dropped from the front of `memo_uses`: the ones
     /// before every open recording began ([`Machine::set_memo_floor`]).
     memo_uses_base: usize,
@@ -2538,7 +2594,7 @@ pub struct Machine<'a> {
     body: Vec<Token>,
     /// Names document calls defined from their arguments: the name, the key,
     /// the calling command and the call.
-    pub key_names: Vec<(String, String, Sym, Span, crate::analysis::observe::OccContext)>,
+    pub key_names: Vec<crate::analysis::observe::KeyName>,
     /// The file each open `\openout` stream writes.
     pub stream_files: HashMap<i64, String>,
     /// The prefix of LaTeX's counter registers, once learnt.
@@ -2627,8 +2683,8 @@ pub struct Machine<'a> {
     /// The running path approximated since the paths parted: its errors
     /// are not certain.
     pub(crate) approximated: bool,
-    /// The Rust stack ran low and an expansion was widened ([`Machine::abandon_nesting`]):
-    /// what was read depends on the thread, so no cache keeps it.
+    /// The Rust stack cut an expansion ([`Machine::nested_out`]): what was read depends on
+    /// the build's frames, so no cache keeps it.
     pub(crate) stack_cut: bool,
     /// The running path took an arm of a box test whose box it cannot see
     /// into: a library fault on it is no run (`analysis.assume_compiles`).
@@ -2677,7 +2733,7 @@ pub struct Machine<'a> {
     /// Whether material reached the page since the page builder last looked.
     pub(crate) page_grew: bool,
     /// The natural size of the current list, where known.
-    pub(crate) natural: Option<crate::engine::mode::Natural>,
+    pub(crate) natural: crate::engine::mode::Looked<Option<crate::engine::mode::Natural>>,
     /// The last item put on the main vertical list, where known: what
     /// `\lastskip` and `\lastkern` read there, whether the page builder has
     /// taken it or not (tex.web §§ 424, 996: `last_glue` and `last_kern` are
@@ -2695,7 +2751,7 @@ pub struct Machine<'a> {
     step_depth: u32,
     /// How many quantities are being read inside one another ([`Machine::internal_quantity`]).
     pub(crate) quantity_depth: u32,
-    /// Where on the stack the outermost `step` runs.
+    /// Where on the stack the run began ([`Machine::run`]). Outside one it is 0: no backstop.
     stack_base: usize,
     pub(crate) scanner: Scanner,
     /// What a `\scantokens` pseudo file is expanded as, so that its end
@@ -2787,6 +2843,16 @@ impl Refresh for CatcodeTable {
     }
 }
 
+impl<T: Clone> Refresh for crate::engine::mode::Looked<T> {
+    /// A saved value at the live count was taken from the live one and nothing
+    /// looked since: every write counts, and a restore goes above both counts.
+    fn refresh(&mut self, live: &Self) {
+        if self.looks() != live.looks() {
+            self.clone_from(live);
+        }
+    }
+}
+
 impl Refresh for Wild {
     fn refresh(&mut self, live: &Wild) {
         self.0.refresh(&live.0);
@@ -2798,6 +2864,7 @@ impl Refresh for Input {
     /// command reads on in it, and a shared frame would be copied into a new
     /// box then ([`Input::last_mut`]). The frames below are shared.
     fn refresh(&mut self, live: &Input) {
+        self.1.keep(0);
         self.0.truncate(live.0.len());
         let top = live.0.len().wrapping_sub(1);
         for (i, frame) in live.0.iter().enumerate() {
@@ -2872,7 +2939,7 @@ struct PathState {
     material: u8,
     page_touched: bool,
     page_grew: bool,
-    natural: Option<crate::engine::mode::Natural>,
+    natural: crate::engine::mode::Looked<Option<crate::engine::mode::Natural>>,
     main_tail: crate::engine::mode::Last,
     main_depth: crate::engine::mode::Dim,
     wild: Wild,
@@ -2951,20 +3018,29 @@ impl PartialEq for Place {
 }
 
 /// What one call site has done so far.
+/// The fields every expansion reads and writes come first, in one cache line: a primitive's
+/// expansion touches no other.
 #[derive(Clone, Copy)]
+#[repr(C)]
+#[cfg_attr(test, derive(PartialEq, Debug))]
 struct Site {
     fact: usize,
     /// Expansions since the last one that read something new from a file.
     repeats: u32,
+    unread: u32,
     progress: u64,
-    /// How many tokens the last expansion here was handed.  A recursion
-    /// that does not make this smaller has no measure that is running out.
-    size: usize,
     /// The source position of the last expansion here, and how many have
     /// happened since it moved.  Unlike `repeats` an assignment does not
     /// reset this, so a recursion that only assigns cannot hide from it.
     source: u64,
-    unread: u32,
+    /// [`Env::assignments`] when the recursion through this site began:
+    /// a cut widens only what was written after it.
+    recent: u64,
+    /// Where in [`Machine::undo`] the site was last saved ([`Site::save`]).
+    saved: u32,
+    /// How many tokens the last expansion here was handed.  A recursion
+    /// that does not make this smaller has no measure that is running out.
+    size: usize,
     /// The arguments and the input the last expansion here had, hashed,
     /// with how many input levels that input stood on and its conditional
     /// and group depth.
@@ -3000,9 +3076,6 @@ struct Site {
     /// at the last expansion here.
     other: u64,
     assigned: u64,
-    /// [`Env::assignments`] when the recursion through this site began:
-    /// a cut widens only what was written after it.
-    recent: u64,
 }
 
 impl Site {
@@ -3029,8 +3102,65 @@ impl Site {
             other: u64::MAX,
             assigned: u64::MAX,
             recent: 0,
+            saved: u32::MAX,
         }
     }
+
+    /// Saves the site for a rerun of the running command, unless it holds a save
+    /// of it already: going back to where a command began ends at each site's
+    /// first save since, so a later one is never the last word. A loop inside one
+    /// command then keeps one entry per site, not one per round.
+    /// Not `whole`: only the first fields change, which is all an expansion that is
+    /// no macro call does, so the rest is neither read nor copied. Whoever writes
+    /// the rest without the log calls [`Machine::keep_site_rests`] first.
+    fn save(&mut self, key: (Span, Sym), undo: &mut Vec<Undo>, mark: usize, whole: bool) {
+        let (at, whole) = (self.saved as usize, whole || undo_all());
+        let saved = match undo.get(at) {
+            Some(Undo::Site(k, _)) => *k == key,
+            Some(Undo::Head(k, _)) => *k == key && !whole,
+            _ => false,
+        };
+        if saved && at >= mark && !undo_all() {
+            return;
+        }
+        let old = if whole { Undo::Site(key, *self) } else { Undo::Head(key, self.head()) };
+        self.saved = u32::try_from(undo.len()).unwrap_or(u32::MAX);
+        undo.push(old);
+    }
+
+    fn head(&self) -> SiteHead {
+        let Site { fact, repeats, unread, progress, source, recent, saved, .. } = *self;
+        SiteHead { fact, repeats, unread, progress, source, recent, saved }
+    }
+
+    /// The site with `head` for its first fields.
+    fn with_head(self, head: SiteHead) -> Site {
+        let SiteHead { fact, repeats, unread, progress, source, recent, saved } = head;
+        Site { fact, repeats, unread, progress, source, recent, saved, ..self }
+    }
+}
+
+/// The first fields of a [`Site`], as [`Site::save`] saves them alone.
+#[derive(Clone, Copy)]
+struct SiteHead {
+    fact: usize,
+    repeats: u32,
+    unread: u32,
+    progress: u64,
+    source: u64,
+    recent: u64,
+    saved: u32,
+}
+
+// Tests switch the check in [`Site::save`] off to compare a run with one that saves the whole site every time.
+#[cfg(test)]
+thread_local! { static UNDO_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+fn undo_all() -> bool {
+    #[cfg(test)]
+    return UNDO_ALL.get();
+    #[cfg(not(test))]
+    false
 }
 
 /// A counter that decides when the run gives up, as the running command
@@ -3038,6 +3168,7 @@ impl Site {
 #[derive(Clone)]
 enum Undo {
     Site((Span, Sym), Site),
+    Head((Span, Sym), SiteHead),
     Count(usize, u32),
 }
 
@@ -3088,6 +3219,9 @@ struct LineGuard {
     tally: LookupMap<(FileId, u32), u64>,
     /// Undecided choices per site over the run, never reset, for `-vv`.
     choices: LookupMap<(FileId, u32), u64>,
+    /// The number scan last charged a choice ([`Accum::born`]) and the
+    /// choices met in it since it began ([`Machine::scan_spent`]).
+    scan: (u64, u32),
 }
 
 /// A path's view of the guard: the line it stands on, the overruns of it
@@ -3240,6 +3374,7 @@ pub(crate) const WIDEN_ON: [&str; 6] = [
 impl<'a> Machine<'a> {
     pub fn new(cfg: &'a Config, base: PathBuf) -> Self {
         crate::analysis::graph::edges::use_worker(cfg.edge_worker);
+        crate::analysis::graph::use_call_rows(cfg.call_rows);
         let project = Project::discover_with(&base, &cfg.l3build);
         let plugins = Plugins::resolve(cfg, &project);
         // TEXINPUTS etc., in kpathsea's own precedence: environment, then
@@ -3250,7 +3385,7 @@ impl<'a> Machine<'a> {
         // Sym(0) is the empty name, used where an event has no subject.
         interner.intern("");
         // No file can spell this name with the catcodes a run starts with.
-        let dont_expand = interner.intern("\u{2}notexpanded:");
+        let (dont_expand, par) = (interner.intern("\u{2}notexpanded:"), interner.intern("par"));
         let end_template = interner.intern(END_TEMPLATE);
         let unknown = interner.intern(crate::engine::tex::UNKNOWN_CS);
         let unknown_digits = interner.intern("\u{2}unknown digits:");
@@ -3339,6 +3474,7 @@ impl<'a> Machine<'a> {
                 forks: 0,
                 output_forks: 0,
                 call_memo: [0; 3],
+                call_memo_carried: [0; 3],
                 hot: HOT.load(std::sync::atomic::Ordering::Relaxed).then(Default::default),
                 joined_slots: 0,
                 memory_reported: 0,
@@ -3417,8 +3553,11 @@ impl<'a> Machine<'a> {
             absent: false,
             ended_run: false,
             undo: Vec::new(),
+            undo_mark: 0,
+            undo_kept: 0,
             waiting: 0,
             loop_cut: None,
+            fast_loop: (0, 0, 0),
             apart: None,
             parted: false,
             abs: None,
@@ -3479,12 +3618,15 @@ impl<'a> Machine<'a> {
             name_slot: None,
             font_watch: FontWatch::default(),
             dont_expand,
+            par,
             end_template,
             unknown,
             call_runs: Default::default(),
             memos: Default::default(),
             memo_codes: Default::default(),
             memo_seen: Default::default(),
+            memo_carry: None,
+            memo_misses: Default::default(),
             memo_bytes: 0,
             memo_verify: None,
             memo_said: Vec::new(),
@@ -3620,14 +3762,14 @@ impl<'a> Machine<'a> {
             page_grew: false,
             // tex.web § 991: the job starts with an empty page.
             // Its items are recorded for the page's marks.
-            natural: Some({
+            natural: crate::engine::mode::Looked::new(Some({
                 let mut n = crate::engine::mode::Natural {
                     tail: [crate::engine::mode::Last::Empty; crate::engine::mode::TAIL],
                     ..Default::default()
                 };
                 n.para.items = Some(0);
                 n
-            }),
+            })),
             main_tail: crate::engine::mode::Last::UNKNOWN,
             main_depth: crate::engine::mode::Dim::ANY,
             wild: Wild::default(),
@@ -3780,11 +3922,10 @@ impl<'a> Machine<'a> {
         // `limits.seconds` bounds the build, not each run: a run starts only
         // while the time left would let one more as long as the last finish.
         // The clock starts once the first run has its kernel in place.
-        checkpoints.build_started = None;
         // Package caching is one-time work, no part of the budget ([`Analysis::caching`]).
-        let mut caching = std::time::Duration::ZERO;
-        let elapsed = |c: &Checkpoints, caching: std::time::Duration| {
-            c.build_started.map_or(std::time::Duration::ZERO, |s| s.elapsed()).saturating_sub(caching)
+        (checkpoints.build_started, checkpoints.build_caching) = (None, std::time::Duration::ZERO);
+        let elapsed = |c: &Checkpoints| {
+            c.build_started.map_or(std::time::Duration::ZERO, |s| s.elapsed()).saturating_sub(c.build_caching)
         };
         let budget = std::time::Duration::from_secs(cfg.limits.seconds);
         // Later runs replay the caches the first stored: the build reports the first.
@@ -3806,8 +3947,9 @@ impl<'a> Machine<'a> {
             complete = earlier.and_then(|e| Report::keep(*e, cfg.verbose >= 2));
         }
         let was = IN_BUILD.replace(true);
+        let choices = LINE_CHOICES.replace(cfg.limits.line_choices.into());
         let mut analysis = loop {
-            let before = elapsed(checkpoints, caching);
+            let before = elapsed(checkpoints);
             crate::util::progress::set_run(run, runs);
             let mut laps = crate::util::progress::Laps::new(cfg.verbose >= 2, "build run");
             let bbl = Machine::bbl_path(&base, path);
@@ -3877,8 +4019,9 @@ impl<'a> Machine<'a> {
                 });
                 break earlier;
             }
-            caching += analysis.caching;
-            let took = elapsed(checkpoints, caching).saturating_sub(before);
+            // the run started with the earlier runs' caching ([`Checkpoints::build_caching`])
+            checkpoints.build_caching = analysis.caching;
+            let took = elapsed(checkpoints).saturating_sub(before);
             // What this run read that a build file defines: the keys it
             // referenced (`\ref` tests `\r@⟨key⟩`) and the macros it expanded
             // (`\@abspage@last` at each shipout) or defined (a note column's
@@ -4002,7 +4145,7 @@ impl<'a> Machine<'a> {
             }
             // No time for a run as long as the last: the build stops between
             // two runs, and a later process goes on from its files.
-            if cfg.limits.seconds > 0 && (elapsed(checkpoints, caching) + took > budget || BUILD_CUT.get() == run) {
+            if cfg.limits.seconds > 0 && (elapsed(checkpoints) + took > budget || BUILD_CUT.get() == run) {
                 analysis.limits.push(LimitHit {
                     key: "seconds",
                     value: cfg.limits.seconds,
@@ -4021,7 +4164,9 @@ impl<'a> Machine<'a> {
             checkpoints.meet = false;
         };
         IN_BUILD.set(was);
+        LINE_CHOICES.set(choices);
         checkpoints.meet = true;
+        checkpoints.memo_carry = None;
         crate::util::progress::set_run(1, 1);
         if !analysis.stopped() {
             analysis.build_files = Machine::build_files(&mut placed);
@@ -4069,7 +4214,12 @@ impl<'a> Machine<'a> {
     /// and compares: a citation that came later changes it, and the build goes round again.
     pub(crate) fn early_tool_file(&mut self, name: &str) {
         let name = name.trim();
-        if !name.ends_with(".bbl") || !IN_BUILD.get() || !self.cfg.bib.early || self.cfg.load.build_files {
+        if self.building_kernel
+            || !name.ends_with(".bbl")
+            || !IN_BUILD.get()
+            || !self.cfg.bib.early
+            || self.cfg.load.build_files
+        {
             return;
         }
         let Some(main) = self.out.file_path(self.out.main_file).map(Path::to_path_buf) else { return };
@@ -4205,7 +4355,9 @@ impl<'a> Machine<'a> {
         // Memory is counted per run, apart from runs beside it in the process.
         let (_run, _entered) = crate::analysis::budget::Run::start();
         let (mut m, id) = Machine::begin(source, path, cfg);
+        m.stream(id, source);
         m.run_guarded();
+        m.stream_end();
         m.conclude(id, source)
     }
 
@@ -4855,25 +5007,16 @@ impl<'a> Machine<'a> {
         } else {
             self.cfg.cache.rebuild.then(|| "asked for (cache.rebuild)".into())
         };
+        let keys = self.kernel_keys();
         if let (Some(directory), false) = (&cache_dir, self.cfg.cache.rebuild) {
-            let load = || {
-                Format::load(
-                    directory,
-                    &source,
-                    self.out.plugins.engine.as_str(),
-                    self.preload_key(),
-                    self.cfg.eviction_bound(),
-                    &roots,
-                )
-            };
-            let mut cached = load();
+            let mut cached = self.load_format(directory, &source, keys);
             if cached.is_err() {
                 _building = Some(crate::caches::format::BUILDING.lock().unwrap_or_else(|e| e.into_inner()));
                 let target = crate::caches::format::cache_file(
                     directory,
                     &source,
                     self.out.plugins.engine.as_str(),
-                    self.preload_key(),
+                    keys[0],
                     &roots,
                 );
                 // The background builder takes none: no run waits on it.
@@ -4885,7 +5028,7 @@ impl<'a> Machine<'a> {
                         )
                     })
                     .flatten();
-                cached = load();
+                cached = self.load_format(directory, &source, keys);
             }
             match cached {
                 Err(reason) => {
@@ -4899,7 +5042,7 @@ impl<'a> Machine<'a> {
                         "this may take a couple of minutes",
                     );
                 }
-                Ok(cached) => {
+                Ok((cached, key)) => {
                     let definitions = cached.definitions();
                     for (path, kind) in cached.files().to_vec() {
                         self.cached_lines +=
@@ -4928,7 +5071,7 @@ impl<'a> Machine<'a> {
                                 directory,
                                 &source,
                                 self.out.plugins.engine.as_str(),
-                                self.preload_key(),
+                                key,
                                 &roots,
                             )
                             .display()
@@ -4950,6 +5093,8 @@ impl<'a> Machine<'a> {
             self.run_without_format();
             return;
         };
+        // What the run looked up before is the document's, not the kernel's.
+        let asked: HashSet<(String, LoadKind)> = self.resolver.lookups().map(|(key, _)| key.clone()).collect();
         let plain = self.format_catcodes(&[]);
         // The kernel is read under the table it hands on (see below).
         self.catcodes = plain.clone();
@@ -4964,6 +5109,11 @@ impl<'a> Machine<'a> {
             eof_seen: false,
             ends_at: None,
         });
+        // A format is dumped by a job of its own, named after the program (tex.web § 1337), not
+        // by the document: `hyphen.cfg` asks for `babel-\jobname.cfg`.
+        let job = self.text_tokens(self.out.plugins.engine.program(), Span::default());
+        let (job, name) = (self.make_macro(Default::default(), job), self.intern(JOB_NAME));
+        self.env.set(name, Binding { global: true, ..Binding::builtin(job) }, true);
         self.budget = Some(self.cfg.limits.format_steps);
         let lines = text.lines().count() as u32;
         self.format_progress = Some(self.input.len() - 1);
@@ -5015,17 +5165,11 @@ impl<'a> Machine<'a> {
         };
         self.forget_facts();
         (self.halted, self.out.exhausted) = (stopped, stopped);
-        let preload_key = self.preload_key();
-
         let format = FormatInfo {
             source: source.display().to_string(),
             definitions: self.env.meaning_count(),
             cached: false,
-            cache: cache_dir.as_deref().map(|dir| {
-                crate::caches::format::cache_file(dir, &source, self.out.plugins.engine.as_str(), preload_key, &roots)
-                    .display()
-                    .to_string()
-            }),
+            cache: None,
             reached,
             lines,
             steps: kernel_steps,
@@ -5079,7 +5223,7 @@ will look undefined",
         // runs `ltluatex`, luaotfload and expl3's Lua again (LuaTeX manual, "Lua
         // general"). So the cache, which carries no Lua state, loses nothing.
         crate::plugins::lua::fresh(self);
-        // A kernel the stack cut is the thread's, not the kernel's: another thread reads more of it.
+        // A kernel the stack cut is this build's, not the kernel's.
         let cacheable = self.cfg.cache.enabled && !truncated && !preload_truncated && complete && !self.stack_cut;
         // Every file the kernel was read from, in order, minus the document itself,
         // so installing this cache hands out the same file numbers the cached spans carry.
@@ -5097,7 +5241,16 @@ will look undefined",
                     .with_definers(definers)
                     .with_lua(self.lua.dumped.to_vec())
                     .with_catcodes(kernel.clone())
+                    .with_lookups(self.resolver.lookups().filter(|(key, _)| !asked.contains(*key)), &roots)
             });
+        // A kernel that read a file outside the TeX trees is this project's own.
+        let preload_key = keys[usize::from(!captured.as_ref().is_some_and(Format::shared))];
+        if let (Some(format), Some(dir)) = (&mut self.out.format, &cache_dir) {
+            let engine = self.out.plugins.engine.as_str();
+            format.cache = Some(
+                crate::caches::format::cache_file(dir, &source, engine, preload_key, &roots).display().to_string(),
+            );
+        }
         // Go on from the captured format whether it is stored or not, as a run that reads the
         // cache does: a cache never changes an answer, and cold, warm and uncached runs start the
         // document from the same state. Read back from disk where it was stored: the bytes share
@@ -5143,26 +5296,54 @@ will look undefined",
         }
     }
 
-    /// What the preloaded format contributes to the cache key: a document starting
-    /// from its own format cannot share a cache with one starting from the stock kernel.
-    /// What a kernel cache is keyed by beside its source and engine: the preload it
-    /// ends with and the configuration it was interpreted under
-    /// ([`crate::project::config::Config::interpretation`]), so a run never loads a
-    /// kernel another configuration built.
-    fn preload_key(&self) -> u64 {
+    /// The keys a kernel cache is stored under beside its source and engine: the one every
+    /// project shares, and this project's own for a kernel that read a file outside the TeX
+    /// trees. Both hold the configuration it was interpreted under and the names the run had
+    /// before it (a [`Sym`] made earlier must stay the same name after the install). The shared
+    /// one of a stock kernel leaves out what only a document's run reads
+    /// ([`crate::project::config::Config::kernel`]). A preloaded format keys both: a document
+    /// starting from its own format cannot share a cache with one starting from the stock kernel.
+    fn kernel_keys(&self) -> [u64; 2] {
+        use crate::caches::format::digest;
         let roots = self.cache_roots();
         let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
         let settings = self.cfg.interpretation(&local, self.out.plugins.shell_escape);
-        let config = crate::caches::format::digest(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
-        let Some(source) = self.out.plugins.preload.as_ref().and_then(|p| p.source.as_ref()) else {
-            return config;
+        let of = |c: &crate::project::config::Config| digest(serde_json::to_string(c).unwrap_or_default().as_bytes());
+        let names = (0..self.out.interner.len())
+            .fold(0, |h: u64, i| h.rotate_left(5) ^ digest(self.out.interner.name(Sym(i as u32)).as_bytes()));
+        let mut own = of(&settings) ^ names;
+        let shared = match self.out.plugins.preload.as_ref().and_then(|p| p.source.as_ref()) {
+            Some(source) => {
+                own ^= digest(roots.encode(&source.display().to_string()).as_bytes());
+                if let Some(content) = crate::caches::format::content_hash(source) {
+                    own ^= digest(&content.to_le_bytes());
+                }
+                own
+            }
+            None => of(&settings.kernel(self.out.plugins.engine != crate::project::config::Engine::LuaTeX)) ^ names,
         };
-        let encoded = self.cache_roots().encode(&source.display().to_string());
-        let mut hash = crate::caches::format::digest(encoded.as_bytes());
-        if let Some(content) = crate::caches::format::content_hash(source) {
-            hash ^= crate::caches::format::digest(&content.to_le_bytes());
+        [shared, own ^ digest(self.base.display().to_string().as_bytes()).rotate_left(1)]
+    }
+
+    /// The kernel cache this run may install and the key it has: one whose every file lookup
+    /// finds here what it found where the kernel was read.
+    fn load_format(&mut self, dir: &Path, source: &Path, keys: [u64; 2]) -> Result<(Format, u64), String> {
+        let (roots, base, bound) = (self.cache_roots(), self.base.clone(), self.cfg.eviction_bound());
+        let mut miss = None;
+        for key in keys {
+            let loaded = Format::load(dir, source, self.out.plugins.engine.as_str(), key, bound, &roots);
+            let other = loaded.as_ref().ok().and_then(|format| {
+                let mut all = format.lookups(&roots);
+                all.find(|(name, kind, found)| self.resolver.resolve(name, *kind, &base) != *found)
+                    .map(|l| l.0.to_string())
+            });
+            match (loaded, other) {
+                (Ok(format), None) => return Ok((format, key)),
+                (Ok(_), Some(name)) => miss = Some(format!("{name} is another file here")),
+                (Err(reason), _) => miss = miss.or(Some(reason)),
+            }
         }
-        hash ^ config
+        Err(miss.unwrap_or_default())
     }
 
     /// Interpret the preamble a project dumps into its own format (what a `.fmt`
@@ -5332,6 +5513,7 @@ will look undefined",
         self.call_shape = None;
         self.definition_sites = Default::default();
         self.site_one_ofs = Default::default();
+        self.keep_site_rests();
         self.expansion_sites = Default::default();
         self.out.facts.spaces.clear();
         self.out.facts.kept_spaces.clear();
@@ -5377,6 +5559,44 @@ will look undefined",
         self.leave_load();
     }
 
+    /// Called before the site table is written without the log (a load ends, a replay
+    /// brings its sites): a save of a site's first fields becomes one of the whole site,
+    /// with the rest it had then, which is the one of its next whole save, else the one
+    /// it has now. So a rerun still starts from every site as the command found it.
+    pub(crate) fn keep_site_rests(&mut self) {
+        let mut heads: LookupMap<(Span, Sym), Vec<usize>> = LookupMap::default();
+        let whole = |undo: &mut Vec<Undo>, at: usize, rest: Site| {
+            if let Undo::Head(key, head) = undo[at] {
+                undo[at] = Undo::Site(key, rest.with_head(head));
+            }
+        };
+        for i in self.undo_kept.min(self.undo.len())..self.undo.len() {
+            match self.undo[i] {
+                Undo::Head(key, _) => heads.entry(key).or_default().push(i),
+                Undo::Site(key, rest) => {
+                    for at in heads.remove(&key).unwrap_or_default() {
+                        whole(&mut self.undo, at, rest);
+                    }
+                }
+                Undo::Count(..) => {}
+            }
+        }
+        for (key, places) in heads {
+            for at in places {
+                let rest = self.expansion_sites.get(&key).copied().unwrap_or(Site::fresh(0));
+                whole(&mut self.undo, at, rest);
+            }
+        }
+        self.undo_kept = self.undo.len();
+    }
+
+    /// Every site as a first expansion finds it.
+    pub(super) fn forget_site_rounds(&mut self) {
+        self.keep_site_rests();
+        let fresh = self.expansion_sites.iter().map(|(k, s)| (*k, Site::fresh(s.fact)));
+        self.expansion_sites = fresh.collect();
+    }
+
     /// What the end of a cacheable load leaves alike after a read and after a replay: also
     /// where a replayed segment spans a nested load's end.
     pub(crate) fn leave_load(&mut self) {
@@ -5387,8 +5607,7 @@ will look undefined",
         // options) after a read, and where they were after a replay: a later row is raised
         // at the call either way ([`Machine::raised_at`]).
         (self.project_site, self.project_call, self.typed_at, self.text_site, self.built_name) = Default::default();
-        let fresh = self.expansion_sites.iter().map(|(k, s)| (*k, Site::fresh(s.fact)));
-        self.expansion_sites = fresh.collect();
+        self.forget_site_rounds();
     }
 
     /// `\count5` and the rest: a register addressed by number keeps its value
@@ -5875,8 +6094,7 @@ will look undefined",
         let Some(Frame::File { mouth, .. }) = self.input.last() else { return };
         let span = mouth.here();
         let comment = self.catcodes.get('%') == Catcode::Comment;
-        let arms: Vec<Vec<Token>> =
-            choices.iter().map(|c| self.tokenize(c).into_iter().map(|t| Token::new(t.tok, span)).collect()).collect();
+        let arms: Vec<Vec<Token>> = choices.iter().map(|c| self.tokenize_written(c, span)).collect();
         let conditional = |m: &Self, t: &Token| {
             t.cs().is_some_and(|s| {
                 matches!(
@@ -5973,7 +6191,10 @@ will look undefined",
     /// Every token read counts against the budget, so that a runaway loop in
     /// any reader terminates and not just the main one.
     fn read(&mut self, across_files: bool) -> Option<Token> {
-        let token = self.read_token(across_files)?;
+        let token = match self.list_token() {
+            Some(token) => token,
+            None => self.read_token(across_files)?,
+        };
         self.count_brace(&token, 1);
         if self.template_end_read(token) {
             return self.read(across_files);
@@ -6004,6 +6225,42 @@ will look undefined",
     /// marker and would otherwise have been expanded.
     pub fn read_noexpanded(&self, token: Token) -> bool {
         self.noexpanded.is_some_and(|t| t.tok == token.tok && t.span == token.span)
+    }
+
+    /// [`Machine::read_token`] where a token list is on top and nothing else decides the read:
+    /// no budget check or pause due, no cut, no recording that ends. `None` leaves
+    /// the read to it, with nothing changed but a top frame no longer shared.
+    #[inline]
+    fn list_token(&mut self) -> Option<Token> {
+        let steps = self.out.steps;
+        if self.halted
+            || steps >= self.cfg.limits.steps
+            || steps.wrapping_sub(self.checked_at) >= CHECK_INTERVAL
+            || (steps + 1) & PAUSE_MASK == 0
+            || self.scan_stop.is_some()
+            || self.scan_cut
+            || self.guard_seen.cut
+            || self.call_rec_ends()
+        {
+            return None;
+        }
+        let Some(Frame::Tokens { toks, pos, expanding, .. }) = self.input.last_mut() else { return None };
+        let t = *toks.get(*pos)?;
+        *pos += 1;
+        if expanding.is_some() {
+            self.source = *expanding;
+        }
+        self.out.steps += 1;
+        self.read += 1;
+        if self.out.timings.is_enabled() {
+            self.out.timings.count_token();
+        }
+        self.out.timings.count_main_token();
+        (self.last_file, self.read_at) = (None, t.span);
+        if t.span.file == self.out.main_file {
+            self.out.timings.at_main_line(t.span.line);
+        }
+        Some(t)
     }
 
     fn read_token(&mut self, across_files: bool) -> Option<Token> {
@@ -6112,10 +6369,14 @@ will look undefined",
                     let mut load = false;
                     let mouth = Rc::make_mut(mouth);
                     let next = match mouth.next_with(catcodes, &mut out.interner, *end_line) {
-                        Some(t) => Some((Token::new(t.tok, *at), mouth.written.take(), mouth.digit.take())),
+                        Some(t) => Some((
+                            Token::new(t.tok, *at),
+                            mouth.written.take(),
+                            (mouth.digit.take(), mouth.number.take()),
+                        )),
                         None => {
                             load = *pos == 0 && eof.is_empty();
-                            eof.get(*pos).copied().inspect(|_| *pos += 1).map(|t| (t, None, None))
+                            eof.get(*pos).copied().inspect(|_| *pos += 1).map(|t| (t, None, (None, None)))
                         }
                     };
                     if let Some((t, written, digit)) = next {
@@ -6150,8 +6411,13 @@ will look undefined",
                     // Kept for a reread only where a category may be undecided.
                     let mut before = (!catcodes.all_known()).then(|| rc.clone());
                     let mouth = Rc::make_mut(rc);
+                    mouth.choices = true;
                     let next = mouth.next_with(catcodes, &mut out.interner, *end_line);
                     note_lines(out, own_files, mouth);
+                    // A line of choices this read ran into: taken apart at the loop's top.
+                    if !mouth.choices {
+                        continue;
+                    }
                     if let Some(t) = next {
                         // A character that may be structural: a path for each
                         // category, on which it has that one, reads it again.
@@ -6184,7 +6450,7 @@ will look undefined",
                         // that character could mean (tex.web §§ 232, 344).
                         let unknown = mouth.last_unknown.take();
                         let written = mouth.written.take();
-                        let digit = mouth.digit.take();
+                        let digit = (mouth.digit.take(), mouth.number.take());
                         if let Some(c) = unknown {
                             self.unknown_chars.insert(t.span, c);
                         }
@@ -6285,7 +6551,7 @@ will look undefined",
             Scanner::Normal => return None,
             Scanner::Skipping => ("conditional text", Tok::Cs(self.intern("fi"))),
             Scanner::Defining => ("definition", Tok::Chr('}', Catcode::End)),
-            Scanner::Matching(_) => ("use", Tok::Cs(self.intern("par"))),
+            Scanner::Matching(_) => ("use", Tok::Cs(self.par)),
             Scanner::Absorbing => ("text", Tok::Chr('}', Catcode::End)),
         };
         let of = match self.scanner {
@@ -7109,7 +7375,7 @@ will look undefined",
             self.material,
             self.page_touched,
             self.page_grew,
-            self.natural,
+            *self.natural,
             self.main_tail,
             self.main_depth,
         )
@@ -7123,7 +7389,7 @@ will look undefined",
             self.material,
             self.page_touched,
             self.page_grew,
-            self.natural,
+            *self.natural,
             self.main_tail,
             self.main_depth,
         ) = state;
@@ -8143,20 +8409,16 @@ will look undefined",
             _ => span,
         };
         let existing = self.definition_sites.get(&(site, name, self.package())).copied();
+        if self.env.memo_recording() {
+            self.memo_uses.push(calls::Use::Definition(site, name, self.package()));
+        }
         // Kernel code re-run in a new environment (`\list`'s own `\def\@itemlabel{#1}`,
         // once per `\begin{itemize}`/`\begin{enumerate}`) hits the same site every time.
         // Without this, the first context seen there would be the only one `explain`
         // ever finds, so a context not already on record gets its own fact.
-        let current_context: Rc<[Sym]> = Rc::from(self.env_stack.as_slice());
-        let context_is_new = existing.is_some_and(|i| {
-            self.out.facts.defs[i].context.as_ref() != current_context.as_ref()
-                && !self.out.facts.defs.iter().rev().take(256).any(|d| {
-                    d.name == name
-                        && d.span == span
-                        && d.package == self.package()
-                        && d.context.as_ref() == current_context.as_ref()
-                })
-        });
+        let current_context = self.env_stack.clone();
+        let context_is_new =
+            existing.is_some_and(|i| self.context_is_new(i, name, span, self.package(), &current_context));
         // A package being cached records the fact it would have made even
         // where this run already has one for the site: a run that replays
         // it may not.
@@ -8214,7 +8476,7 @@ will look undefined",
                     redefines,
                     certain,
                     cds: self.cds.to_vec(),
-                    context: current_context,
+                    context: Rc::from(current_context.as_slice()),
                     via: self.within.last().map(|(sym, _)| *sym),
                     spelled: own_name,
                     // A macro body stands before the call that runs it.
@@ -8510,6 +8772,7 @@ will look undefined",
         m.env = env;
         m.catcodes = catcodes;
         m.dont_expand = m.out.interner.intern("\u{2}notexpanded:");
+        m.par = m.out.interner.intern("par");
         m.end_template = m.out.interner.intern(END_TEMPLATE);
         m.unknown = m.out.interner.intern(crate::engine::tex::UNKNOWN_CS);
         m.unknown_digits = m.out.interner.intern("\u{2}unknown digits:");
@@ -8709,7 +8972,13 @@ will look undefined",
                 self.join_hooks.push(sym);
             }
         }
-        self.drive(Unit::Command, |_| false);
+        // Every run starts here, on whatever thread its caller has. The stack's backstop
+        // counts from here ([`Machine::nested_out`]).
+        crate::project::config::on_stack(self.cfg.limits.stack, || {
+            let outer = std::mem::replace(&mut self.stack_base, stack_here());
+            self.drive(Unit::Command, |_| false);
+            self.stack_base = outer;
+        });
         // Never silent: every path ended while a file was still being read,
         // with no fatal end and no budget hit.
         let open = self.input.iter().rev().find_map(|f| match f {
@@ -9073,6 +9342,18 @@ will look undefined",
             .map(|here| here.line)
     }
 
+    /// Whether a definition at the site of fact `i` is made in environments no recent fact
+    /// of the name there is on record with: it then gets a fact of its own, read or served.
+    fn context_is_new(&self, i: usize, name: Sym, span: Span, package: Option<Sym>, context: &[Sym]) -> bool {
+        let defs = &self.out.facts.defs;
+        defs[i].context.as_ref() != context
+            && !defs
+                .iter()
+                .rev()
+                .take(256)
+                .any(|d| d.name == name && d.span == span && d.package == package && d.context.as_ref() == context)
+    }
+
     /// Whether `file` is the document's own: the main file, or one beside
     /// it or below its directory.
     pub fn project_file(&self, file: FileId) -> bool {
@@ -9174,18 +9455,13 @@ will look undefined",
     pub fn step(&mut self) -> bool {
         // A scan that expands what makes it scan again (`\def\a{\number\a}`)
         // nests without end. TeX runs out of input stack there (tex.web § 321,
-        // "TeX capacity exceeded"), and so does the run. The cost per level
-        // varies, so bound the stack bytes too, not just the depth.
-        if self.step_depth == 0 {
-            self.stack_base = stack_here();
-        }
-        if self.step_depth >= self.cfg.limits.nesting || self.stack_spent() {
+        // "TeX capacity exceeded"), and so does the run, at `limits.nesting`.
+        if self.nested_out(self.step_depth) {
             // This is satex's own nesting bound, not the document's. The
             // expansion that nests too deeply is given up like a stalled loop,
             // and the run continues. Returning `false` ends this nested step,
             // so the caller one level up continues; staying at this depth
             // would give up again on every step.
-            self.abandon_nesting();
             return false;
         }
         self.step_depth += 1;
@@ -9387,8 +9663,7 @@ will look undefined",
     /// (§ 396): the call is dropped, and `\par }` is read next.
     fn extra_right_brace(&mut self, t: Token) {
         self.unread(t);
-        let par = self.intern("par");
-        self.unread(Token::new(Tok::Cs(par), t.span));
+        self.unread(Token::new(Tok::Cs(self.par), t.span));
         self.long_argument = false;
         let of = match self.scanner {
             Scanner::Matching(call) => format!(" of \\{}", self.name(call)),
@@ -9404,8 +9679,7 @@ will look undefined",
     /// but no error is raised. The `}` is put back. What the scan read is
     /// returned as the argument, for [`Machine::loosen_lost_closers`].
     fn cut_right_brace(&mut self, at: Span, read: Vec<Token>) -> Vec<Token> {
-        let par = self.intern("par");
-        self.unread(Token::new(Tok::Cs(par), at));
+        self.unread(Token::new(Tok::Cs(self.par), at));
         self.runaway = Runaway::Cut;
         self.diagnose(
             Severity::Imprecision,
@@ -9489,7 +9763,7 @@ will look undefined",
         if command && self.run_directives(token) {
             return true;
         }
-        self.out.heat(|h| &mut h.steps, token.span);
+        self.out.heat_step(token.span);
         if self.probe_reached(token) {
             return false;
         }
@@ -9520,7 +9794,7 @@ will look undefined",
         }
         // Inline math whose size is followed holds only characters: any
         // other command may add atoms of unknown size.
-        if self.natural.is_some() && self.mode.meets(crate::engine::mode::Modes::ANY_MATH) {
+        if self.mode.meets(crate::engine::mode::Modes::ANY_MATH) && self.natural.is_some() {
             let plain = match token.tok {
                 Tok::Cs(sym) => self.adds_no_atom(sym),
                 Tok::Chr(c, Catcode::Active) => {
@@ -9564,7 +9838,7 @@ will look undefined",
                         self.diagnose(Severity::Warning, "double-script", token.span, format!("Double {kind}"));
                     }
                 }
-                _ if !plain || script => self.natural = None,
+                _ if !plain || script => *self.natural = None,
                 _ => {}
             }
         }
@@ -9578,6 +9852,27 @@ will look undefined",
             Tok::Cs(sym) => {
                 // A built name parts per meaning and goes on in this step:
                 // given back, its paths would join at once, undoing it.
+                // Letters in a paragraph: typed text of their class, one path.
+                if command && self.characters_in_a_paragraph(token) {
+                    let texts = self.one_of_members(token).unwrap_or_default();
+                    // One letter or other character each (`\alphalph`'s letters): one
+                    // character of unknown code, horizontal material that keeps the
+                    // mode (tex.web § 1090). Typed text may be code, which may end the
+                    // paragraph, and the next letter parted the paths by mode.
+                    let one = |t: &Rc<[Token]>, cat: &[Catcode]| matches!(&t[..], [x] if matches!(x.tok, Tok::Chr(_, c) if cat.contains(&c)));
+                    if texts.iter().all(|t| one(t, &[Catcode::Letter, Catcode::Other])) {
+                        let tok = match texts.iter().all(|t| one(t, &[Catcode::Letter])) {
+                            true => Tok::Chr(crate::engine::tex::UNKNOWN_LETTER, Catcode::Letter),
+                            false => Tok::Chr(crate::engine::tex::UNKNOWN_OTHER, Catcode::Other),
+                        };
+                        self.unread(Token::new(tok, token.span));
+                        return true;
+                    }
+                    let refs: Vec<&[Token]> = texts.iter().map(|t| &t[..]).collect();
+                    let typed = self.unknown_text(Unk::Of(&refs), token.span);
+                    self.unread(typed);
+                    return true;
+                }
                 if command && !self.split_family(sym, token.span) && self.split_one_of(token) {
                     return true;
                 }
@@ -9662,7 +9957,7 @@ will look undefined",
                     self.template_next_cell(false, token.span);
                 }
             }
-            Some(Catcode::Sup | Catcode::Sub) if self.insert_dollar(token) => {}
+            Some(Catcode::Sup | Catcode::Sub) if self.insert_dollar(token, None) => {}
             // tex.web § 1045: a `#` is illegal in every mode, and ignored
             Some(Catcode::Param) if !self.mode.is_empty() => {
                 crate::analysis::observe::text_break(self);
@@ -10041,7 +10336,7 @@ will look undefined",
             self.end_output(n, span);
         }
         if nest.is_some() {
-            self.natural = None;
+            *self.natural = None;
             self.group_closed(nest, span);
         }
     }
@@ -10284,34 +10579,40 @@ will look undefined",
         self.push_tokens(Rc::from(vec![unknown]));
     }
 
-    /// Whether the Rust stack is used up to its margin here. Every recursion
-    /// that follows the document's own nesting asks this at its head and
-    /// gives up there ([`Machine::abandon_nesting`]): a step inside a scan
-    /// ([`Machine::step`]), a quantity inside a quantity
-    /// ([`Machine::internal_quantity`]).
-    pub(crate) fn stack_spent(&self) -> bool {
-        let here = stack_here();
-        match stack_low() {
-            Some(low) => here < low,
-            None => self.stack_base.saturating_sub(here) > MAX_STACK_BYTES,
+    /// Whether a recursion that follows the document's own nesting is given up at `depth`
+    /// levels: a step inside a scan ([`Machine::step`]), a quantity inside a quantity
+    /// ([`Machine::internal_quantity`]). Then what the expansion assigned becomes unknown, its
+    /// pending lists are dropped, and the run continues.
+    /// `limits.nesting` decides, the same on every thread and build. The stack is the backstop
+    /// for levels of unusual size and for what nests without a step (a loop's passes): a quarter
+    /// of `limits.stack` used since the run began ([`crate::project::config::on_stack`] left half free).
+    pub(crate) fn nested_out(&mut self, depth: u32) -> bool {
+        let stack = self.stack_base.saturating_sub(stack_here()) > self.cfg.limits.stack.as_u64() as usize / 4;
+        if depth < self.cfg.limits.nesting && !stack {
+            return false;
         }
-    }
-
-    /// An expansion nested deeper than satex follows: its assignments become
-    /// unknown, its pending lists are dropped, and the run continues.
-    pub(crate) fn abandon_nesting(&mut self) {
-        self.stack_cut = true;
-        self.spoil_recording("the Rust stack ran low");
+        // How deep the package's load stood is no part of its cache's key.
+        self.spoil_recording("an expansion nested too deeply");
+        // A kernel without what the cut expansion defined is none, and reading on in it finds
+        // unknown names at every turn: the format ends here, as at its step budget.
+        self.halted |= self.building_kernel;
         let balanced = Self::closed_note(self.give_up_lists(false, true, false));
+        if stack {
+            self.stack_cut = true;
+            self.limit_reached("stack", self.position_span());
+            return true;
+        }
         let (file, line) = self.position();
         self.diagnose(
             Severity::Unsupported,
             "nesting-widened",
             Span::default(),
             format!(
-                "an expansion at {file}:{line} nested deeper than satex follows; what it assigned is unknown{balanced}"
+                "an expansion at {file}:{line} nested deeper than limits.nesting ({}); what it assigned is unknown{balanced}",
+                self.cfg.limits.nesting
             ),
         );
+        true
     }
 
     /// Drops the rest of the line at `at` and warns about it. Returns whether
@@ -11013,7 +11314,8 @@ will look undefined",
     pub(crate) fn scan_paths(&mut self, unit: Unit, acc: Accum) -> Accum {
         let depth = self.scans.len();
         let text = matches!(unit, Unit::Expand | Unit::Body { .. });
-        self.scans.push(Accum { base: self.text_levels(), conds: self.conds.len(), text, ..acc });
+        let born = self.out.steps;
+        self.scans.push(Accum { base: self.text_levels(), conds: self.conds.len(), text, born, ..acc });
         self.drive(unit, |m| m.scans.get(depth).is_none_or(|a| a.done));
         if self.scan_stop.is_some_and(|j| j >= depth) {
             self.scan_stop = None;
@@ -11110,6 +11412,40 @@ will look undefined",
             return true;
         }
         done
+    }
+
+    /// Counts an undecided choice, a replayed one (`scripted`) too, toward the
+    /// outermost number scan in flight inside the innermost text scan. Past
+    /// `limits.scan_forks` a new choice is refused and `true` returned.
+    /// Inside a text scan that scan ends in unknown text ([`Machine::end_text_scan`]):
+    /// what took the number is text of it too. Else the expansion around it is
+    /// cut ([`Machine::cut`]): what takes the number would run on text no arm made.
+    pub(crate) fn scan_spent(&mut self, scripted: bool) -> bool {
+        let limit = self.limits.scan_forks;
+        let text = self.scans.iter().rposition(|a| a.text);
+        let from = text.map_or(0, |t| t + 1);
+        let Some(j) = (from..self.scans.len()).find(|&j| self.scans[j].name.is_none()) else { return false };
+        if limit == 0 || self.budget.is_some() {
+            return false;
+        }
+        let born = self.scans[j].born;
+        let n = if self.guard.scan.0 == born { self.guard.scan.1 + 1 } else { 1 };
+        self.guard.scan = (born, n);
+        if n <= limit || scripted {
+            return false;
+        }
+        let span = self.position_span();
+        self.diagnose(
+            Severity::Assumption,
+            "undecided-number",
+            span,
+            format!("a number was scanned through more than {limit} undecided choices (limits.scan_forks): the expansion around it leaves unknown text, and what it assigned is unknown"),
+        );
+        match text {
+            Some(t) => self.scan_stop = Some(t),
+            None => self.cut(),
+        }
+        true
     }
 
     /// Ends the text scan on top of `scans` whose step met a choice past the
@@ -11646,13 +11982,13 @@ will look undefined",
     /// math, or `\\par`, `\\end` and vertical material inside it, puts the
     /// `$` TeX lacks before `token`, which is read again. Entering math only
     /// outside alignments, in library text too (`\\sec` in text is `\\mathop`).
-    fn insert_dollar(&mut self, token: Token) -> bool {
+    fn insert_dollar(&mut self, token: Token, meaning: Option<&Meaning>) -> bool {
         use crate::engine::mode::Modes;
         // Neither arm can insert in no known mode: skip the name lookup.
         if self.mode.is_empty() {
             return false;
         }
-        let math = match (token.tok, token.cs().map(|sym| self.env.meaning(sym))) {
+        let math = match (token.tok, meaning) {
             (Tok::Chr(_, Catcode::Sup | Catcode::Sub), _) => true,
             (
                 _,
@@ -11661,7 +11997,7 @@ will look undefined",
                     _,
                 )),
             ) => true,
-            (Tok::Cs(sym), Some(Meaning::Primitive(_))) => {
+            (Tok::Cs(sym), Some(Meaning::Primitive(p))) if crate::engine::builtins::math_kind(*p) => {
                 match crate::engine::builtins::math_material(self.name(self.env.identity(sym))) {
                     Some(math) => math,
                     None => return false,
@@ -11757,15 +12093,16 @@ will look undefined",
                 self.diagnose(Severity::Assumption, "unknown-text-run", span, message);
             }
         }
-        if self.insert_dollar(Token::new(Tok::Cs(sym), span)) {
+        // What ran for an unknown meaning may have given it one.
+        let meaning = if unknown { self.env.meaning(sym) } else { meaning };
+        if self.insert_dollar(Token::new(Tok::Cs(sym), span), Some(&meaning)) {
             return;
         }
-        // What ran for an unknown meaning may have given it one.
-        match if unknown { self.env.meaning(sym) } else { meaning } {
+        match meaning {
             Meaning::Primitive(p) => {
                 self.record(Step::Execute, sym, span);
                 let node = self.reference(sym, span);
-                self.note_expansion(sym, span, MeaningKind::Primitive, node, Vec::new());
+                self.count_expansion(sym, span, MeaningKind::Primitive, node, Vec::new());
                 // tex.web § 1038: a command that is neither a character nor
                 // expands ends the word being set.
                 if !crate::engine::builtins::expandable(p)
@@ -11791,7 +12128,7 @@ will look undefined",
                 match crate::engine::tex::expl3_arity(self.name(sym)) {
                     Some(arity) => {
                         let node = self.reference(sym, span);
-                        self.note_expansion(sym, span, MeaningKind::Unknown, node, Vec::new());
+                        self.count_expansion(sym, span, MeaningKind::Unknown, node, Vec::new());
                         self.read_call_arguments(sym, arity as usize, span);
                     }
                     None => self.undefined(sym, span, true),
@@ -11800,7 +12137,7 @@ will look undefined",
             Meaning::Register(kind, _) => {
                 let node = self.reference(sym, span);
                 let named = if kind.is_constant() { MeaningKind::Char } else { MeaningKind::Register };
-                self.note_expansion(sym, span, named, node, Vec::new());
+                self.count_expansion(sym, span, named, node, Vec::new());
                 // A `\chardef` constant in the stomach typesets its character (tex.web
                 // § 1038); only a register takes an assignment. `\newbox` makes a
                 // `\chardef` (plain.tex `\alloc@`), which also typesets its character.
@@ -11887,7 +12224,7 @@ will look undefined",
                         "unknown text runs here; it is assumed to change no state".into(),
                     );
                 }
-                self.note_expansion(sym, span, kind, node, Vec::new());
+                self.count_expansion(sym, span, kind, node, Vec::new());
                 // An implicit `{`, `}` or `$` acts like the character it was
                 // `\let` to (tex.web § 1063): `\bgroup` opens a group.
                 self.do_character(Token::new(Tok::Cs(sym), span));
@@ -11901,7 +12238,7 @@ will look undefined",
     pub(crate) fn undefined(&mut self, sym: Sym, span: Span, raise: bool) {
         let node = self.reference(sym, span);
         let kind = self.undefined_kind();
-        self.note_expansion(sym, span, kind, node, Vec::new());
+        self.count_expansion(sym, span, kind, node, Vec::new());
         self.record(Step::Undefined, sym, span);
         if raise {
             let text = format!("Undefined control sequence \\{}", self.name(sym));
@@ -11922,6 +12259,7 @@ will look undefined",
         }
     }
 
+    /// [`Machine::count_expansion`], and the site as it left it.
     fn note_expansion(
         &mut self,
         name: Sym,
@@ -11930,26 +12268,36 @@ will look undefined",
         node: Option<NodeId>,
         arguments: Vec<Box<[Token]>>,
     ) -> Site {
+        self.count_expansion(name, span, meaning, node, arguments);
+        *self.expansion_sites.get(&(span, name)).expect("counted above")
+    }
+
+    fn count_expansion(
+        &mut self,
+        name: Sym,
+        span: Span,
+        meaning: MeaningKind,
+        node: Option<NodeId>,
+        arguments: Vec<Box<[Token]>>,
+    ) {
         // A join left the name undefined on some arm (env.rs `join`): it runs
         // with the meaning it has elsewhere, and where it was undefined TeX
         // stops here (tex.web § 370), as the conditionals its definitions
         // hang on decide. A possible error, never a certain one.
-        let mut cds = None;
-        let meaning = match self.env.peek(name.0) {
+        // Only a new fact asks: a site met again keeps its first.
+        let fact_of = |m: &Self| match m.env.peek(name.0) {
             Some(b) if b.may.as_ref().is_some_and(|m| m.contains(&Meaning::Undefined)) && !meaning.undefined() => {
-                let graph = &self.out.graph;
-                let mut deps = self.cds.to_vec();
+                let graph = &m.out.graph;
+                let mut deps = m.cds.to_vec();
                 deps.extend(b.defs.iter().filter_map(|&d| graph.vertex(d)).flat_map(|v| v.cds.iter().copied()));
                 deps.dedup();
-                let kind = if deps.is_empty() { MeaningKind::UndefinedOnArm } else { MeaningKind::Undefined };
-                cds = Some(deps);
-                kind
+                (if deps.is_empty() { MeaningKind::UndefinedOnArm } else { MeaningKind::Undefined }, deps)
             }
-            _ => meaning,
+            _ => (meaning, m.cds.to_vec()),
         };
         self.note_site(span, name);
         if self.env.memo_recording() {
-            self.memo_uses.push((span, name));
+            self.memo_uses.push(calls::Use::Expansion(span, name));
         }
         let progress = self.site_progress();
         // The macro whose text held the call, as its vertex was made: a list
@@ -11959,11 +12307,11 @@ will look undefined",
             Some(v) => v.within.and_then(|w| m.out.graph.vertex(w)).map(|w| w.name),
             None => m.within.last().map(|(sym, _)| *sym),
         };
-        let captured = self.package_capture.is_some().then(|| within(self)).flatten();
+        let captured = self.package_capture.is_some().then(|| (within(self), fact_of(self)));
         // A site this run already had before a package being cached reached
         // it: the package records the fact it would have made, for a run
         // that does not have the site.
-        if let Some(capture) = &mut self.package_capture
+        if let (Some(capture), Some((within, (meaning, cds)))) = (&mut self.package_capture, captured)
             && self.expansion_sites.get(&(span, name)).is_some_and(|site| site.fact < capture.expansions_start)
             && !capture.log.touched.contains_key(&(span, name))
         {
@@ -11973,9 +12321,9 @@ will look undefined",
                 package: self.packages.last().map(|(sym, _)| *sym),
                 node,
                 meaning,
-                within: captured,
+                within,
                 arguments: arguments.clone(),
-                cds: cds.clone().unwrap_or_else(|| self.cds.to_vec()),
+                cds,
                 count: 0,
                 mode: self.mode,
                 depth: self.env.group_level() as u16,
@@ -11986,7 +12334,7 @@ will look undefined",
         }
         let (active, written) = (self.expanding.get(name.0 as usize).is_some_and(|&d| d > 0), self.env.assignments);
         if let Some(site) = self.expansion_sites.get_mut(&(span, name)) {
-            self.undo.push(Undo::Site((span, name), *site));
+            site.save((span, name), &mut self.undo, self.undo_mark, false);
             // A loop re-expands one site while the source stands still
             // (`\loop … \repeat`, expl3's mapping functions). A helper
             // called again from a later line has made progress, so its
@@ -12003,13 +12351,12 @@ will look undefined",
             let read = self.source_progress;
             site.unread = if site.source == read { site.unread.saturating_add(1) } else { 1 };
             site.source = read;
-            let site = *site;
             let previous = &mut self.out.facts.expansions[site.fact];
             previous.count = previous.count.saturating_add(1);
             previous.mode = previous.mode.union(self.mode);
-            return site;
+            return;
         }
-        let (package, within) = (self.package(), within(self));
+        let (package, within, (meaning, cds)) = (self.package(), within(self), fact_of(self));
         let fact = self.out.facts.expansions.len();
         let site = Site {
             repeats: 1,
@@ -12017,6 +12364,7 @@ will look undefined",
             source: self.source_progress,
             unread: 1,
             recent: self.env.assignments,
+            saved: u32::try_from(self.undo.len()).unwrap_or(u32::MAX),
             ..Site::fresh(fact)
         };
         self.expansion_sites.insert_mut((span, name), site);
@@ -12029,12 +12377,11 @@ will look undefined",
             meaning,
             within,
             arguments,
-            cds: cds.unwrap_or_else(|| self.cds.to_vec()),
+            cds,
             count: 1,
             mode: self.mode,
             depth: self.env.group_level() as u16,
         });
-        site
     }
 
     /// A conditional at `at` was evaluated: `taken` is the arm its test
@@ -12163,20 +12510,26 @@ will look undefined",
             a.iter().for_each(|t| h.write_u64(t.tok.word()));
             walks |= vague && self.vague_hash(a, &mut v);
         }
-        let (mut levels, mut under) = (0, None);
-        for frame in &self.input {
+        // Each level's hash is chained onto the levels under it and kept with its frame
+        // ([`Shapes`]): only the frames read or pushed since the last call are hashed.
+        // The loose hash reads every level, so an approximated path keeps none.
+        let mut shapes = self.input.1.0.borrow_mut();
+        if vague {
+            shapes.clear();
+        }
+        for (i, frame) in self.input.iter().enumerate().skip(shapes.len()) {
+            let (under, levels) = i.checked_sub(1).map_or((0, 0), |i| shapes[i]);
             let level = match frame {
                 Frame::Tokens { toks, pos, .. } => *pos < toks.len(),
                 Frame::Returned(t) => !t.is_empty(),
                 _ => true,
             };
             if !level {
+                shapes.push((under, levels));
                 continue;
             }
-            if levels == below {
-                under = Some(h.finish());
-            }
-            levels += 1;
+            let mut g = crate::engine::tex::NameHash.build_hasher();
+            g.write_u64(under);
             match frame {
                 // By content, never by address: a freed list's address is
                 // reused, and where depends on allocation order.
@@ -12195,7 +12548,7 @@ will look undefined",
                             e.insert((toks.clone(), *pos, g.finish(), None))
                         }
                     };
-                    entry.2.hash(&mut h);
+                    entry.2.hash(&mut g);
                     // Only an approximated path reads the loose hash. It is a function of the
                     // window alone, so computing it at the first such read gives what an
                     // eager one would.
@@ -12209,20 +12562,31 @@ will look undefined",
                     }
                 }
                 Frame::Returned(t) => {
-                    t.iter().for_each(|t| h.write_u64(t.tok.word()));
+                    t.iter().for_each(|t| g.write_u64(t.tok.word()));
                     if vague {
                         self.vague_hash(t, &mut v);
                     }
                 }
-                Frame::File { mouth, .. } => (mouth.file, mouth.offset()).hash(&mut h),
-                Frame::Pseudo { mouth, at, pos, .. } => (at, mouth.offset() + pos).hash(&mut h),
-                Frame::Boundary => 0u8.hash(&mut h),
+                Frame::File { mouth, .. } => (mouth.file, mouth.offset()).hash(&mut g),
+                Frame::Pseudo { mouth, at, pos, .. } => (at, mouth.offset() + pos).hash(&mut g),
+                Frame::Boundary => 0u8.hash(&mut g),
             }
             if let Frame::File { mouth, .. } | Frame::Pseudo { mouth, .. } = frame {
                 (mouth.file, mouth.offset()).hash(&mut v);
             }
+            shapes.push((g.finish(), levels + 1));
         }
-        (h.finish(), levels, under, walks.then(|| v.finish()))
+        let (all, levels) = shapes.last().copied().unwrap_or((0, 0));
+        // The arguments with the levels of hash `under`.
+        let arguments = h.finish();
+        let on = |under: u64| {
+            let mut h = crate::engine::tex::NameHash.build_hasher();
+            h.write_u64(arguments);
+            h.write_u64(under);
+            h.finish()
+        };
+        let lowest = |below| if below == 0 { 0 } else { shapes[shapes.partition_point(|s| s.1 < below)].0 };
+        (on(all), levels, (levels > below).then(|| on(lowest(below))), walks.then(|| v.finish()))
     }
 
     /// Hashes `toks` into `v` as a loop over unknown text sees them: a rest
@@ -12362,10 +12726,16 @@ will look undefined",
         {
             self.at_join = Some(JoinAt::Command);
         }
-        let node = self.out.graph.push(VertexTag::MacroCall, sym, span, self.within.last().map(|(_, n)| *n), &self.cds);
-        let defs = self.env.link_defs(sym);
+        let (within, defs) = (self.within.last().map(|(_, n)| *n), self.env.link_defs(sym));
         let definition = defs.first().copied();
-        self.link_reads(node, sym, &defs);
+        // A package being cached logs the read by name ([`Machine::link_reads`]).
+        let node = match self.package_capture.is_some() {
+            true => self.out.graph.push(VertexTag::MacroCall, sym, span, within, &self.cds),
+            false => self.out.graph.call(sym, span, within, &self.cds, &defs),
+        };
+        if self.package_capture.is_some() {
+            self.link_reads(node, sym, &defs);
+        }
         if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.building_kernel) {
             self.out.calls.add(caller, sym);
         }
@@ -12378,6 +12748,9 @@ will look undefined",
             return;
         }
         if self.message_output_only(sym, &m, span) {
+            return;
+        }
+        if self.building_kernel && self.cfg.fast && self.expand_concrete(sym, &m, span, node) {
             return;
         }
 
@@ -12547,7 +12920,7 @@ will look undefined",
         let (shrinking, unread, deeper, cycled, vagued, since) = match self.expansion_sites.get_mut(&(span, sym)) {
             Some(site) => {
                 let since = site.assigned;
-                self.undo.push(Undo::Site((span, sym), *site));
+                site.save((span, sym), &mut self.undo, self.undo_mark, true);
                 let outside = nest.0 >= site.nest.0 && nest.1 >= site.nest.1;
                 // Deeper on the input stack, with the last round's input still
                 // unread below what that round left on top, and nothing written
@@ -12779,7 +13152,7 @@ will look undefined",
     /// Whether `sym`'s expansion is a configured stub (`stubs:`): only while
     /// its definition is not the document's own.
     fn stubbed(&mut self, sym: Sym, defs: &[NodeId]) -> bool {
-        if self.cfg.stubs.is_empty() {
+        if self.cfg.stubs.is_empty() || self.building_kernel {
             return false;
         }
         if self.stubs.is_none() {
@@ -12862,7 +13235,7 @@ will look undefined",
         } else {
             Vec::new()
         };
-        self.note_expansion(sym, span, MeaningKind::Macro(node), Some(node), recorded);
+        self.count_expansion(sym, span, MeaningKind::Macro(node), Some(node), recorded);
         let sets: Vec<(String, Option<crate::project::config::StubResult>)> = match &stub.sets {
             crate::project::config::StubSets::Names(names) => names.iter().map(|n| (n.clone(), None)).collect(),
             crate::project::config::StubSets::Typed(map) => map.iter().map(|(n, r)| (n.clone(), r.clone())).collect(),
@@ -13079,7 +13452,7 @@ will look undefined",
             return false;
         }
         let Tok::Cs(sym) = t.tok else { return false };
-        if self.name(sym) != "par" {
+        if sym != self.par {
             return false;
         }
         self.unread(t);
@@ -13177,6 +13550,17 @@ will look undefined",
 
     /// TeX's undelimited argument: one token, or a braced group with the outer
     /// braces removed (The TeXbook, ch. 20).
+    /// Takes the next token when it is one digit, known or not.
+    fn digit_follows(&mut self) -> bool {
+        use crate::engine::tex::{UNKNOWN_DIGIT, UNKNOWN_NONZERO};
+        let Some(d) = self.next_token() else { return false };
+        let digit = matches!(d.tok, Tok::Chr('0'..='9' | UNKNOWN_DIGIT | UNKNOWN_NONZERO, Catcode::Other));
+        if !digit {
+            self.unread(d);
+        }
+        digit
+    }
+
     pub fn read_undelimited(&mut self) -> Vec<Token> {
         self.skip_spaces();
         match self.next_token() {
@@ -13276,6 +13660,14 @@ will look undefined",
             // The rest of unknown text, perhaps none: a path where it is
             // empty, one where it is not ([`Machine::one_token`] reads that).
             Some(t) if let Some((class, false)) = self.typed_text_of(t) => {
+                // Digits, perhaps none, before a digit (padding, as `#1.#2#3#4#5#6` over a printed
+                // dimension and `00000` reads it): the argument is a digit either way, and what
+                // stays is such digits again, the read digit their last. No path parts.
+                if class == TextClass::DIGIT && self.digit_follows() {
+                    let rest = self.unknown_text(Unk::Class(class, false, self.text_len(t), &[]), t.span);
+                    self.unread(rest);
+                    return vec![Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_DIGIT, Catcode::Other), t.span)];
+                }
                 if self.split_rest(t, class) {
                     return self.read_undelimited();
                 }
@@ -14006,6 +14398,10 @@ will look undefined",
         // unknown, so the document is still read.
         let mut source_at: Option<usize> = None;
         let begun_in_library = self.call_in_library;
+        // Looked at only: asking [`Machine::after_cut`] at a file would end the taint.
+        let behind_cut = self.cut_taint.is_some_and(|floor| {
+            self.input.len() > floor && !matches!(self.input.last(), Some(Frame::File { .. } | Frame::Pseudo { .. }))
+        });
         let gives_back = |m: &mut Self,
                           out: &mut Vec<Token>,
                           k: usize,
@@ -14050,7 +14446,8 @@ will look undefined",
                     let span = out[k].span;
                     // An argument the document's own text began (`\cite[p.~3` never closed): the
                     // document opened what never closes, and TeX stops there (tex.web § 338).
-                    if k == 0 {
+                    // Not where the scan began behind a cut: its lists hold text no run has there.
+                    if k == 0 && !behind_cut {
                         self.tex_error("File ended while scanning use of an argument begun here", span);
                     }
                     // Past the main file's end the document's end was read as
@@ -14063,7 +14460,9 @@ will look undefined",
                 }
                 break;
             };
-            if begun_in_library && source_at.is_none() && self.own_file(t.span.file) {
+            // A placeholder stands where it was made: no text the document wrote.
+            let placed = t.cs().is_some_and(|sym| self.is_unknown_marker(sym));
+            if begun_in_library && source_at.is_none() && self.own_file(t.span.file) && !placed {
                 source_at = Some(out.len());
             }
             // Past unknown text at level 0, source text is never read into
@@ -14350,12 +14749,38 @@ will look undefined",
                 // (tex.web § 392): a path each way, the second reads on.
                 // Where no path may part, read on and keep the argument unknown.
                 let vaguely = out[at..].iter().zip(delimiter).any(|(t, d)| t.tok != *d);
-                let here = out[at..].iter().enumerate().all(|(i, t)| matches(i, t))
+                let fits = out[at..].iter().enumerate().all(|(i, t)| matches(i, t));
+                // A number as the one open token: each arm knows what it is then.
+                let mut open = out[at..].iter().zip(delimiter).filter(|(t, d)| t.tok != **d);
+                let digit = match (fits, open.next(), open.next()) {
+                    (true, Some((t, d)), None) => self.digit_delimiter(*d, *t),
+                    _ => None,
+                };
+                let narrow = |m: &mut Self, to: Option<crate::engine::value::Num>| match (digit, to) {
+                    (Some((sym, ..)), Some(num)) => m.refine_value(
+                        sym,
+                        crate::engine::value::Value::from_num(crate::engine::value::Quantity::Int, num),
+                    ),
+                    _ => true,
+                };
+                let here = fits
+                    && !matches!(digit, Some((_, None, _)))
                     && (!vaguely
+                        || matches!(digit, Some((_, _, None)))
                         || match fork_end(self, out[at].span) {
-                            Some(0) => true,
+                            Some(0) => {
+                                if !narrow(self, digit.and_then(|d| d.1)) {
+                                    self.refute();
+                                    return Vec::new();
+                                }
+                                true
+                            }
                             Some(_) => {
                                 self.arm_assumed = true;
+                                if !narrow(self, digit.and_then(|d| d.2)) {
+                                    self.refute();
+                                    return Vec::new();
+                                }
                                 false
                             }
                             None => {
@@ -14382,7 +14807,27 @@ will look undefined",
         Vec::new()
     }
 
-    /// The argument `out` of a delimited scan that met its end `after`.
+    /// A delimiter token `d` of typed digits against the digit `t` of the text: one token
+    /// matches one character (tex.web § 392), so it matches where the number is that digit.
+    /// The number, what it is where it matches and where it does not (`None`: never so).
+    fn digit_delimiter(
+        &self,
+        d: Tok,
+        t: Token,
+    ) -> Option<(Sym, Option<crate::engine::value::Num>, Option<crate::engine::value::Num>)> {
+        use crate::engine::value::Num;
+        let (Tok::Cs(sym), Tok::Chr(c, Catcode::Other)) = (d, t.tok) else { return None };
+        let (num, v) =
+            (self.typed_digits_of(sym).filter(|_| self.typed_slice(sym).is_none())?, i64::from(c.to_digit(10)?));
+        let miss = match v {
+            _ if v == num.lo => Num::without_zero(num.lo + 1, num.hi, num.nz),
+            _ if v == num.hi => Num::without_zero(num.lo, num.hi - 1, num.nz),
+            0 => Num::without_zero(num.lo, num.hi, true),
+            _ => Some(num),
+        };
+        Some((sym, num.meet(&Num::exact(v)), miss))
+    }
+
     /// Where it may have ended sooner, at `unforked` on a fork no path took,
     /// both ends are covered ([`Machine::unforked_end`]); past a fuzzy read
     /// it is unknown text.
@@ -15117,6 +15562,21 @@ will look undefined",
         tokens
     }
 
+    /// Text a run wrote, read as a file's text reads (unknown text and numbers
+    /// in intervals of their class), its tokens at `at`.
+    fn tokenize_written(&mut self, text: &str, at: Span) -> Vec<Token> {
+        let mut mouth = Mouth::new(text, 0);
+        let mut out = Vec::new();
+        while let Some(t) = mouth.next(&self.catcodes, &mut self.out.interner) {
+            out.push(self.read_back(
+                Token::new(t.tok, at),
+                mouth.written.take(),
+                (mouth.digit.take(), mouth.number.take()),
+            ));
+        }
+        out
+    }
+
     /// One line as the engine reads it from a file: the current
     /// `\endlinechar` is appended, and the line starts in state N.
     pub fn tokenize_line_at(&mut self, text: &str, at: Span) -> Vec<Token> {
@@ -15125,7 +15585,7 @@ will look undefined",
         let mut out = Vec::new();
         while let Some(mut t) = mouth.next_with(&self.catcodes, &mut self.out.interner, self.end_line) {
             t.span = at;
-            out.push(self.read_back(t, mouth.written.take(), mouth.digit.take()));
+            out.push(self.read_back(t, mouth.written.take(), (mouth.digit.take(), mouth.number.take())));
         }
         out
     }
@@ -15133,7 +15593,33 @@ will look undefined",
     /// A token the mouth read from a file, a line or a `\scantokens` pseudo
     /// file: text the run wrote of a known class (`written`) reads back as
     /// that class, an unknown digit (`digit`) as [`Machine::written_digit`].
-    fn read_back(&mut self, t: Token, written: Option<(TextClass, bool)>, digit: Option<char>) -> Token {
+    fn read_back(
+        &mut self,
+        t: Token,
+        written: Option<(TextClass, bool)>,
+        (digit, number): (Option<char>, Option<(i64, i64)>),
+    ) -> Token {
+        // A number a run wrote in an interval (a join of runs that wrote 40
+        // and 41): a number of its own in that interval, one per read.
+        match (written, number) {
+            (Some(_), Some((lo, hi))) => {
+                return self.digits_in(crate::engine::value::Num::range(lo, hi), t.span).pop().unwrap_or(t);
+            }
+            // Its digits of other categories now (an active `1`): each spelling
+            // as it reads now, while they are few, else unknown text.
+            (None, Some((lo, hi))) if hi - lo < i64::from(self.cfg.limits.meaning_set) => {
+                let texts = (lo..=hi)
+                    .map(|n| {
+                        self.tokenize(&n.to_string())
+                            .into_iter()
+                            .map(|x| Token::new(x.tok, t.span))
+                            .collect::<Rc<[Token]>>()
+                    })
+                    .collect();
+                return self.one_of(texts, t.span);
+            }
+            _ => {}
+        }
         match (written, digit) {
             // Digits a run wrote of a number it did not know (a page in the `.aux`): a number
             // of its own, one per read. A name built from it (`\csname c@\page\endcsname`)
@@ -15539,7 +16025,7 @@ will look undefined",
         copy material: material;
         copy page_touched: page_touched;
         copy page_grew: page_grew;
-        copy natural: natural;
+        share natural: natural;
         copy main_tail: main_tail;
         copy main_depth: main_depth;
         share wild: wild;
@@ -15675,7 +16161,7 @@ will look undefined",
         self.material = state.material;
         self.page_touched = state.page_touched;
         self.page_grew = state.page_grew;
-        self.natural = state.natural;
+        self.natural.adopt(&state.natural);
         self.main_tail = state.main_tail;
         self.main_depth = state.main_depth;
         self.wild = state.wild;
@@ -15849,6 +16335,21 @@ will look undefined",
             members.push(meaning);
         }
         Some(members)
+    }
+
+    /// A token for one of several texts of characters only, met in a
+    /// paragraph: each text only adds its characters, so it is typeset as
+    /// text of unknown width on one path instead of a path per text
+    /// (`\alphalph`'s letters). In a vertical mode a letter starts a
+    /// paragraph and an empty text does not, so there it still parts.
+    pub(crate) fn characters_in_a_paragraph(&self, t: Token) -> bool {
+        self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
+            && self.one_of_members(t).is_some_and(|texts| {
+                texts
+                    .iter()
+                    .flat_map(|text| text.iter())
+                    .all(|t| matches!(t.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other | Catcode::Space)))
+            })
     }
 
     /// A token for one of several texts ([`Machine::one_of`]), met where a
@@ -16062,7 +16563,7 @@ will look undefined",
         self.skip_spaces();
         let open = self.next_token()?;
         self.unread(open);
-        let par = !self.long_argument && open.cs().is_some_and(|sym| self.name(sym) == "par");
+        let par = !self.long_argument && open.cs() == Some(self.par);
         if open.is_cat(Catcode::End) || par {
             return None;
         }
@@ -16182,6 +16683,7 @@ will look undefined",
             _ => self.line_naming_file(name).unwrap_or(span),
         };
         let follow = match kind {
+            _ if self.building_kernel => true,
             LoadKind::Package | LoadKind::Inherited => self.cfg.load.packages,
             LoadKind::Class => self.cfg.load.classes,
             _ => self.cfg.load.inputs || self.reading_format(),
@@ -18747,12 +19249,26 @@ fn line_key(l: &str) -> &str {
 /// grow) widens its digits to any.
 fn widen_text(old: &str, new: &str, seen: impl Fn(&str) -> bool, ordered: impl Fn(&str) -> bool) -> String {
     let mut texts: Vec<String> = texts_of(old).into_iter().map(str::to_string).collect();
+    // The texts this run's paths already put into each: a second goes in as two
+    // paths' texts join, so the text holds both. Followed, it dropped the first,
+    // and the runs went round between the two (lars: 6 or 7 `\addvspace` lines).
+    let mut taken = vec![false; texts.len()];
     for t in texts_of(new) {
-        match texts.iter_mut().max_by_key(|x| nearness(x, t)) {
-            Some(x) if x == t => {}
-            Some(x) if seen(t) || nearness(x, t).0 || ordered(t) => *x = join_written(x, t, seen(t)),
-            Some(x) => *x = follow_written(x, t),
-            None => texts.push(t.to_string()),
+        match (0..texts.len()).max_by_key(|&i| nearness(&texts[i], t)) {
+            Some(i) if texts[i] == t => taken[i] = true,
+            Some(i) if taken[i] => texts[i] = join_written(&texts[i], t, true),
+            Some(i) => {
+                let x = &texts[i];
+                texts[i] = match seen(t) || nearness(x, t).0 || ordered(t) {
+                    true => join_written(x, t, seen(t)),
+                    false => follow_written(x, t),
+                };
+                taken[i] = true;
+            }
+            None => {
+                texts.push(t.to_string());
+                taken.push(true);
+            }
         }
     }
     texts.join(&format!("{}\n", crate::engine::tex::TEXT_OR))
@@ -18939,9 +19455,12 @@ fn join_written(a: &str, b: &str, digits: bool) -> String {
     out.into_iter().map(|l| l + "\n").collect()
 }
 
-/// Most lines one written line may be ([`crate::engine::tex::LINE_OR`]): each
-/// parts the paths that read it, so past this a choice is an unknown line.
-const LINE_CHOICES: usize = 4;
+thread_local! {
+    /// Most lines one written line may be ([`crate::engine::tex::LINE_OR`]): each
+    /// parts the paths that read it, so past this a choice is an unknown line
+    /// (`limits.line_choices`, set per build).
+    static LINE_CHOICES: std::cell::Cell<usize> = const { std::cell::Cell::new(4) };
+}
 
 /// Whether a written line holds unknown text that may be letters or code (a
 /// name, a macro): a place join there loses what a reader looks up, where
@@ -18979,7 +19498,7 @@ fn choice_of(alts: &[&str], digits: bool) -> Option<String> {
             _ => kept.push(a.to_string()),
         }
     }
-    (kept.len() <= LINE_CHOICES).then(|| kept.join(&crate::engine::tex::LINE_OR.to_string()))
+    (kept.len() <= LINE_CHOICES.get()).then(|| kept.join(&crate::engine::tex::LINE_OR.to_string()))
 }
 
 /// Whether two lines hold the same control sequences in the same order.
@@ -18998,11 +19517,18 @@ fn same_names(p: &str, q: &str) -> bool {
 /// of both lines ([`choice_of`]), else (past the bound) the place join.
 fn pair_lines(p: &str, q: &str, digits: bool) -> String {
     let or = crate::engine::tex::LINE_OR;
+    // One that holds the other is their join: a rerun that wrote a text the file
+    // holds leaves it as it is.
+    if covers(p, q) {
+        return p.to_string();
+    }
+    if covers(q, p) {
+        return q.to_string();
+    }
     let joined = (!p.contains(or) && !q.contains(or)).then(|| join_line(p, q, digits));
     // Two lines that set the same thing join place by place, also where that makes a letter
-    // unknown: as a choice, `\gdef\foo{A}` or `\gdef\foo{B}` of two paths kept only one
-    // (latex::the_aux_of_two_paths_holds_what_either_wrote). Only lines apart in their
-    // control sequences become a choice.
+    // unknown: a reader takes it on one path. Only lines apart in their control sequences
+    // become a choice, a path each.
     if let Some(j) = &joined
         && (!wide(j) || wide(p) || wide(q) || same_names(p, q))
     {
@@ -19020,7 +19546,7 @@ fn pair_lines(p: &str, q: &str, digits: bool) -> String {
 /// either text is all of its lines and none of the other's. `None` past
 /// [`LINE_CHOICES`] lines.
 fn optional_lines(p: &[&str], q: &[&str]) -> Option<Vec<String>> {
-    if p.len() + q.len() > LINE_CHOICES {
+    if p.len() + q.len() > LINE_CHOICES.get() {
         return None;
     }
     // An empty line is a `\par`: no choice of it and none.
@@ -19053,9 +19579,16 @@ fn written_char(class: u8, one: bool) -> char {
 /// class. A control word cut into, unknown text next to the place and
 /// unbalanced braces become part of it.
 fn join_line(p: &str, q: &str, digits: bool) -> String {
-    if p == q {
+    if p == q || covers(p, q) {
         return p.to_string();
     }
+    if covers(q, p) {
+        return q.to_string();
+    }
+    if let Some(joined) = join_numbers(p, q, digits) {
+        return joined;
+    }
+    let (p, q) = (&*plain_numbers(p), &*plain_numbers(q));
     let (x, y): (Vec<char>, Vec<char>) = (p.chars().collect(), q.chars().collect());
     let letter = |c: &char| c.is_ascii_alphabetic() || *c == '@';
     let open = |c: &char| *c == crate::engine::tex::UNKNOWN_ANY || crate::engine::tex::written_class(*c).is_some();
@@ -19094,20 +19627,6 @@ fn join_line(p: &str, q: &str, digits: bool) -> String {
         tail -= x[x.len() - tail..].iter().take_while(|c| letter(c)).count();
     }
     let parts = part(head, tail);
-    // Digits apart in as many places: one digit each, so a page number
-    // keeps its length (and its width) rather than becoming any digits.
-    let digit = |c: &char| c.is_ascii_digit() || crate::engine::tex::is_unknown_digit(*c);
-    if digits && parts[0].len() == parts[1].len() && parts.iter().all(|s| s.iter().all(digit)) {
-        let one = |a: char, b: char| match (a, b) {
-            _ if a == b => a,
-            ('0' | crate::engine::tex::UNKNOWN_DIGIT, _) | (_, '0' | crate::engine::tex::UNKNOWN_DIGIT) => {
-                crate::engine::tex::UNKNOWN_DIGIT
-            }
-            _ => crate::engine::tex::UNKNOWN_NONZERO,
-        };
-        let mid = parts[0].iter().zip(parts[1]).map(|(&a, &b)| one(a, b));
-        return x[..head].iter().copied().chain(mid).chain(x[x.len() - tail..].iter().copied()).collect();
-    }
     let class = parts.iter().flat_map(|s| s.iter()).fold(0, |c, &ch| c | char_class(ch));
     // Surely one character: each part holds one that is not unknown text
     // that may be empty.
@@ -19115,6 +19634,194 @@ fn join_line(p: &str, q: &str, digits: bool) -> String {
         .iter()
         .all(|s| s.iter().any(|c| !open(c) || crate::engine::tex::written_class(*c).is_some_and(|(_, one)| one)));
     x[..head].iter().copied().chain([written_char(class, one)]).chain(x[x.len() - tail..].iter().copied()).collect()
+}
+
+/// A written line in parts: whole numbers (digits, or a number in an
+/// interval) and the characters between.
+#[derive(PartialEq)]
+enum Part {
+    Char(char),
+    Number(i64, i64),
+}
+
+/// The parts of `line`, unknown digits as the interval they span where
+/// `spans`. A run of digits is a whole number only where it is
+/// one as `\number` prints it: no leading zero, and no digit, point, comma,
+/// escape or radix sign next to it (`1.5`, `\1`, `"1F`).
+fn number_parts(line: &str, spans: bool) -> Option<Vec<Part>> {
+    use crate::engine::tex::{UNKNOWN_DIGIT, UNKNOWN_NONZERO, WRITTEN_NUMBER, read_written_number};
+    let chars: Vec<char> = line.chars().collect();
+    let digit = |c: &char| c.is_ascii_digit() || crate::engine::tex::is_unknown_digit(*c);
+    let digitlike = |c: Option<&char>| {
+        c.is_some_and(|&c| {
+            c.is_ascii_digit()
+                || matches!(c, '.' | ',' | WRITTEN_NUMBER)
+                || crate::engine::tex::is_unknown_char(c)
+                || crate::engine::tex::written_class(c).is_some()
+        })
+    };
+    let (mut parts, mut i) = (Vec::new(), 0);
+    while i < chars.len() {
+        let before = i.checked_sub(1).and_then(|b| chars.get(b));
+        let bounded = |end: usize| {
+            !digitlike(before) && !matches!(before, Some('\\' | '"' | '\'' | '`')) && !digitlike(chars.get(end))
+        };
+        if chars[i] == WRITTEN_NUMBER {
+            let ((lo, hi), n) = read_written_number(&chars[i + 1..])?;
+            bounded(i + 1 + n).then_some(())?;
+            parts.push(Part::Number(lo, hi));
+            i += 1 + n;
+        } else if digit(&chars[i]) {
+            // Unknown digits (`4?`) span an interval. One that may be a leading `0` is no whole number.
+            let n = chars[i..].iter().take_while(|c| digit(c)).count();
+            let run = &chars[i..i + n];
+            let bound = |any: char, nonzero: char| -> Option<i64> {
+                let text: String = run
+                    .iter()
+                    .map(|&c| {
+                        if c == UNKNOWN_DIGIT {
+                            any
+                        } else if c == UNKNOWN_NONZERO {
+                            nonzero
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                text.parse().ok().filter(|v| *v <= crate::engine::value::MAX_INT)
+            };
+            let whole = n == 1 || !matches!(run[0], '0' | UNKNOWN_DIGIT);
+            match (bound('0', '1'), bound('9', '9')) {
+                (Some(lo), Some(hi)) if whole && bounded(i + n) && (spans || lo == hi) => {
+                    parts.push(Part::Number(lo, hi))
+                }
+                _ => parts.extend(run.iter().map(|&c| Part::Char(c))),
+            }
+            i += n;
+        } else {
+            parts.push(Part::Char(chars[i]));
+            i += 1;
+        }
+    }
+    Some(parts)
+}
+
+/// Whether every line written line `q` may be is one `p` may be: each choice
+/// of `q` ([`crate::engine::tex::LINE_OR`]) is one of `p`'s, or lies in one
+/// part by part. A number lies in an interval that holds it. Unknown text of
+/// a class ([`crate::engine::tex::written_class`]) holds any run of text of
+/// that class (at least one part where it is surely there), any text
+/// ([`crate::engine::tex::UNKNOWN_ANY`]) holds every run.
+fn covers(p: &str, q: &str) -> bool {
+    use crate::engine::tex::{LINE_OR, TextClass, UNKNOWN_ANY, written_class};
+    let line = |p: &str, q: &str| {
+        // Unknown digits of `p` hold only what they spell (`?0` holds no 15), those of `q` lie in their span.
+        let (Some(x), Some(y)) = (number_parts(p, false), number_parts(q, true)) else { return false };
+        // The class of text a part of `p` holds and whether it holds at least one part.
+        let holder = |a: &Part| match a {
+            Part::Char(UNKNOWN_ANY) => Some((TextClass::ANY.0, false)),
+            // A class kept to hex digits holds only what it equals.
+            &Part::Char(c) => {
+                written_class(c).filter(|(class, _)| class.0 & TextClass::HEX.0 == 0).map(|(class, one)| (class.0, one))
+            }
+            Part::Number(..) => None,
+        };
+        let class_of = |b: &Part| match *b {
+            Part::Char(c) => char_class(c),
+            Part::Number(lo, _) => TextClass::DIGIT.0 | if lo < 0 { TextClass::SIGN.0 } else { 0 },
+        };
+        let held = |a: &Part, b: &Part| match (a, b) {
+            (Part::Char(a), Part::Char(b)) => a == b,
+            (&Part::Number(al, ah), &Part::Number(bl, bh)) => al <= bl && bh <= ah,
+            _ => false,
+        };
+        // fits[i][j]: parts `i..` of `p` hold parts `j..` of `q`.
+        let mut fits = vec![vec![false; y.len() + 1]; x.len() + 1];
+        fits[x.len()][y.len()] = true;
+        for i in (0..x.len()).rev() {
+            for j in (0..=y.len()).rev() {
+                fits[i][j] = match holder(&x[i]) {
+                    Some((class, one)) => {
+                        // Parts of `q` it holds, one of them surely there where `one`.
+                        let (mut k, mut sure, mut fit) = (j, false, !one && fits[i + 1][j]);
+                        while !fit && k < y.len() && class_of(&y[k]) & !class == 0 {
+                            sure |= holder(&y[k]).is_none_or(|(_, one)| one);
+                            k += 1;
+                            fit = (sure || !one) && fits[i + 1][k];
+                        }
+                        fit
+                    }
+                    None => j < y.len() && held(&x[i], &y[j]) && fits[i + 1][j + 1],
+                };
+            }
+        }
+        fits[0][0]
+    };
+    let choices: Vec<&str> = p.split(LINE_OR).collect();
+    q.split(LINE_OR).all(|b| choices.iter().any(|a| *a == b || !a.is_empty() && !b.is_empty() && line(a, b)))
+}
+
+/// Two lines apart only in whole numbers ([`number_parts`]), joined number by
+/// number: an exact number or an interval (40 and 41 are 40..41), so a reader
+/// takes the numbers they may be, not any digits. An interval that holds the
+/// other stays. Else the numbers join to their hull where both are exact, or
+/// where `digits` (paths, or runs that cycle) and the hull spans at most
+/// [`LINE_CHOICES`] numbers; past that to any number of their sign (a
+/// widening, so the joins settle).
+fn join_numbers(p: &str, q: &str, digits: bool) -> Option<String> {
+    let (x, y) = (number_parts(p, true)?, number_parts(q, true)?);
+    if x.len() != y.len() {
+        return None;
+    }
+    let mut out = String::with_capacity(p.len());
+    for (a, b) in x.iter().zip(&y) {
+        match (a, b) {
+            (Part::Char(a), Part::Char(b)) if a == b => out.push(*a),
+            (&Part::Number(al, ah), &Part::Number(bl, bh)) => {
+                let (lo, hi) = match () {
+                    _ if al <= bl && bh <= ah => (al, ah),
+                    _ if bl <= al && ah <= bh => (bl, bh),
+                    _ if al == ah && bl == bh
+                        || digits && al.min(bl).abs_diff(ah.max(bh)) < LINE_CHOICES.get() as u64 =>
+                    {
+                        (al.min(bl), ah.max(bh))
+                    }
+                    _ => (
+                        if al.min(bl) >= 0 { 0 } else { -crate::engine::value::MAX_INT },
+                        crate::engine::value::MAX_INT,
+                    ),
+                };
+                out.push_str(&crate::engine::tex::written_number(lo, hi));
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// `line` with each number in an interval as one unknown digit run of its
+/// class, for a join place by place.
+fn plain_numbers(line: &str) -> std::borrow::Cow<'_, str> {
+    use crate::engine::tex::{TextClass as T, WRITTEN_NUMBER, read_written_number};
+    if !line.contains(WRITTEN_NUMBER) {
+        return line.into();
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let (mut out, mut i) = (String::new(), 0);
+    while i < chars.len() {
+        match (chars[i] == WRITTEN_NUMBER).then(|| read_written_number(&chars[i + 1..])).flatten() {
+            Some(((lo, _), n)) => {
+                let class = if lo < 0 { T::DIGIT.0 | T::SIGN.0 } else { T::DIGIT.0 };
+                out.push(crate::engine::tex::written_unknown(T(class), true));
+                i += 1 + n;
+            }
+            None => {
+                out.push(chars[i]);
+                i += 1;
+            }
+        }
+    }
+    out.into()
 }
 
 /// The class of what a written character reads back as.
@@ -19125,6 +19832,9 @@ fn char_class(c: char) -> u8 {
     }
     if crate::engine::tex::is_unknown_digit(c) {
         return T::DIGIT.0;
+    }
+    if c == crate::engine::tex::WRITTEN_NUMBER {
+        return T::DIGIT.0 | T::SIGN.0;
     }
     let cat = match c {
         '@' => return T::LETTER.0 | T::OTHER.0,
@@ -19174,31 +19884,99 @@ mod written {
         assert!(!joined.contains(LINE_OR) && joined.contains(UNKNOWN_ANY), "{joined:?}");
     }
 
-    /// Pages apart in digits of one length join digit by digit: the page
-    /// keeps its length, so its width stays bounded. Lengths apart do not.
+    /// Pages two paths wrote apart join to the numbers they may be, of any
+    /// length: 1 and 2 are 1..2, 9 and 10 are 9..10 (a written interval), so a
+    /// reader takes those numbers, its width bounded by them. Unknown digits
+    /// (`4?`) are the interval they span.
     #[test]
-    fn pages_of_one_length_join_digit_by_digit() {
-        use crate::engine::tex::{UNKNOWN_DIGIT as D, UNKNOWN_NONZERO as N};
+    fn pages_two_paths_wrote_join_to_their_interval() {
+        use crate::engine::tex::{UNKNOWN_DIGIT as D, UNKNOWN_NONZERO as N, written_number};
         let line = |page: &str| format!("\\newlabel{{x}}{{{{}}{{{page}}}{{}}{{}}{{}}}}");
-        assert_eq!(join_line(&line("1"), &line("2"), true), line(&N.to_string()));
-        assert_eq!(join_line(&line("10"), &line("20"), true), line(&format!("{N}0")));
-        assert_eq!(join_line(&line("12"), &line("30"), true), line(&format!("{N}{D}")));
-        let apart = join_line(&line("9"), &line("10"), true);
-        assert!(!apart.contains(N) && !apart.contains(D), "{apart:?}");
+        assert_eq!(join_line(&line("1"), &line("2"), true), line(&written_number(1, 2)));
+        assert_eq!(join_line(&line("9"), &line("10"), true), line(&written_number(9, 10)));
+        // Unknown digits join as the interval they span: `?0` and 15 are 10..90.
+        assert_eq!(join_line(&line(&format!("{N}0")), &line("15"), true), line(&written_number(10, 90)));
+        assert_eq!(join_line(&line(&format!("{N}{D}")), &line("30"), true), line(&written_number(10, 99)));
+        // A digit that may be a leading `0` is no whole number: it joins as unknown digits.
+        assert!(!join_line(&line(&format!("{D}5")), &line("15"), true).contains(crate::engine::tex::WRITTEN_NUMBER));
     }
 
-    /// A rerun widens a page a run wrote before (the runs cycle: 1, 2, 1)
-    /// digit by digit, and a page no run wrote (they grow: 1, 2, 3) to any
-    /// digits, so a counter written back settles a run sooner.
+    /// The user's case: runs that wrote a page 40 and 41 leave 40..41, not `4`
+    /// and any digit (40..49), so `\alphalph` of it is one of two letters.
+    /// The interval takes a number it holds as it is, and grows to the hull
+    /// of a few more numbers where paths or cycling runs wrote them. A number
+    /// that keeps moving past it widens it to any number, so the joins settle. Text that is no whole number (a
+    /// leading zero, a decimal, an escaped digit) joins as before.
     #[test]
-    fn a_rerun_keeps_digits_only_where_the_runs_cycle() {
-        use crate::engine::tex::{UNKNOWN_DIGIT as D, UNKNOWN_NONZERO as N};
+    fn numbers_a_run_wrote_apart_join_to_an_interval_that_settles() {
+        use crate::engine::tex::written_number;
+        use crate::engine::value::MAX_INT;
+        let line = |n: &str| format!("\\gdef\\pg{{{n}}}");
+        let both = join_line(&line("40"), &line("41"), false);
+        assert_eq!(both, line(&written_number(40, 41)));
+        assert_eq!(join_line(&both, &line("41"), false), both);
+        assert_eq!(join_line(&line("40"), &both, false), both);
+        // Paths and cycles: the hull of up to `limits.line_choices` numbers.
+        assert_eq!(join_line(&both, &line("42"), true), line(&written_number(40, 42)));
+        // A run past it: any number.
+        assert_eq!(join_line(&both, &line("42"), false), line(&written_number(0, MAX_INT)));
+        assert_eq!(join_line(&both, &line("90"), true), line(&written_number(0, MAX_INT)));
+        // Not whole numbers: no interval.
+        for (a, b) in [("05", "06"), ("1.5", "1.7"), ("\\1", "\\2")] {
+            let joined = join_line(&line(a), &line(b), true);
+            assert!(!joined.contains(crate::engine::tex::WRITTEN_NUMBER), "{joined:?}");
+        }
+    }
+
+    /// A rerun whose paths wrote two texts (a chapter's 7 or 6 `\\addvspace`
+    /// lines), one of them the file's: the widened file holds both, and the next
+    /// such run leaves it as it is. It held only the second, so the runs went
+    /// round between the two texts until the run limit (lars `.tcc0`).
+    #[test]
+    fn a_rerun_of_two_texts_keeps_both() {
+        use crate::engine::tex::{LINE_OR, TEXT_OR};
+        let text = |n: usize| format!("\\a{{1}}\n{}\\end\n", "\\addvspace {10\\p@ }\n".repeat(n));
+        let both = format!("{}{TEXT_OR}\n{}", text(7), text(6));
+        let widened = widen_text(&text(7), &both, |_| false, |_| false);
+        assert!(widened.contains(LINE_OR), "{widened:?}");
+        assert_eq!(widen_text(&widened, &both, |_| false, |_| false), widened);
+    }
+
+    /// A rerun that wrote a line the joined file holds (the page in the interval,
+    /// the anchor's digits in the unknown digits) leaves the file as it is: the
+    /// build ends there. Before, the join took both apart again and lost the
+    /// interval, so the line changed on every run (lars: the glossary's `.toc` line).
+    #[test]
+    fn a_line_the_file_holds_leaves_it_as_it_is() {
+        use crate::engine::tex::{TextClass, written_number, written_unknown};
+        let digits = written_unknown(TextClass::DIGIT, true);
+        let held = format!("\\contentsline{{chapter}}{{G}}{{{}}}{{chapter*.{digits}}}%", written_number(9, 10));
+        let run = "\\contentsline{chapter}{G}{10}{chapter*.40}%";
+        assert_eq!(join_line(&held, run, false), held);
+        assert_eq!(join_line(run, &held, false), held);
+        // Not held: a page past the interval, a letter where digits are.
+        assert!(!super::covers(&held, "\\contentsline{chapter}{G}{11}{chapter*.40}%"));
+        assert!(!super::covers(&held, "\\contentsline{chapter}{G}{10}{chapter*.x}%"));
+        // Unknown digits are not asked what they hold: `?0` spans 15 but never spells it.
+        let n = crate::engine::tex::UNKNOWN_NONZERO;
+        assert!(!super::covers(&format!("p{{{n}0}}"), "p{15}"));
+        // Unknown text that is surely there holds no empty text.
+        assert!(!super::covers(&held, "\\contentsline{chapter}{G}{10}{chapter*.}%"));
+    }
+
+    /// Two runs that wrote a page 1 and 2 (they cycle: 1, 2, 1) leave 1..2.
+    /// A third run's 3 that no run wrote before widens it (the runs grow):
+    /// a counter written back settles.
+    #[test]
+    fn a_rerun_keeps_an_interval_while_the_runs_cycle() {
+        use crate::engine::tex::written_number;
+        use crate::engine::value::MAX_INT;
         let line = |page: &str| format!("\\newlabel{{x}}{{{{}}{{{page}}}{{}}{{}}{{}}}}\n");
         let earlier = [line("1"), line("2")];
         let seen = |t: &str| earlier.iter().any(|e| e == t);
-        assert_eq!(widen_text(&line("2"), &line("1"), seen, |_| true), line(&N.to_string()));
-        let grown = widen_text(&line("2"), &line("3"), seen, |_| true);
-        assert!(!grown.contains(N) && !grown.contains(D), "{grown:?}");
+        let cycled = widen_text(&line("2"), &line("1"), seen, |_| true);
+        assert_eq!(cycled, line(&written_number(1, 2)));
+        assert_eq!(widen_text(&cycled, &line("3"), seen, |_| true), line(&written_number(0, MAX_INT)));
     }
 
     /// A rerun that wrote its lines in a new order (a page break moved, so a
@@ -19215,8 +19993,9 @@ mod written {
         let lines: Vec<&str> = widened.lines().collect();
         assert!(!widened.contains(LINE_OR) && !widened.contains(UNKNOWN_ANY), "{widened:?}");
         assert_eq!((lines.len(), lines[0], lines[2], lines[3]), (4, "\\cite{0}{a}", "\\cite{0}{c}", "\\entry{id=1}"));
-        // The page is a number still, no longer 5 or 6 alone.
-        assert!(lines[1].starts_with("\\newlabel{x}{{1}{") && !lines[1].contains(['5', '6']), "{widened:?}");
+        // The page is a number still: 5 or 6, no longer one of them alone.
+        let page = crate::engine::tex::written_number(5, 6);
+        assert_eq!(lines[1], format!("\\newlabel{{x}}{{{{1}}{{{page}}}}}"), "{widened:?}");
         // What it widened to holds the run's text: the same text again changes nothing.
         assert_eq!(widen_text(&widened, new, |_| false, |_| false), widened);
     }
@@ -19302,6 +20081,52 @@ mod shape {
             m.call_shape_hash(&[vec![rest]], 0)
         };
         assert_eq!(shape(true), shape(false));
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::Refresh;
+    use crate::engine::mode::Looked;
+
+    /// Intuition: a command's start state takes the list's size only when someone looked
+    /// at it since the state last took it: every read and write counts a look, and a
+    /// value put back ([`Looked::adopt`]) counts above both. So equal counts mean the
+    /// saved value is the live one. A random walk of writes, reads, saves into two reused
+    /// start states, and restores from them and from older copies: after each save the
+    /// state holds the live value, and so does the pointer [`Looked::shared`] hands to
+    /// the records of where a call began. Pins the count as a version: were a restore to keep
+    /// the older count, a later save would skip a value that changed, and a rerun of a
+    /// command would start with the list size of its first try.
+    #[test]
+    fn a_start_state_holds_the_live_value_after_every_save() {
+        const STEPS: u64 = 10_000;
+        let mut live = Looked::new(0u64);
+        let mut starts = [live.clone(), live.clone()];
+        let mut old = live.clone();
+        let (mut seed, mut skipped) = (1u64, 0);
+        for step in 1..=STEPS {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let which = (seed >> 40) as usize % starts.len();
+            match (seed >> 33) % 8 {
+                0 => *live = step,
+                1 => _ = *live,
+                2 => old = live.clone(),
+                3 => live.adopt(&old),
+                4 => live.adopt(&starts[which]),
+                _ => {
+                    skipped += u32::from(starts[which].looks() == live.looks());
+                    starts[which].refresh(&live);
+                    assert_eq!(starts[which].peek(), live.peek(), "step {step}");
+                }
+            }
+            // The shared pointer holds the live value, and is one pointer while nobody looks.
+            let shared = live.shared();
+            assert_eq!((*shared, live.shares(&shared)), (*live.peek(), true), "step {step}");
+            assert!(std::rc::Rc::ptr_eq(&shared, &live.shared()));
+            assert_eq!(*starts[which].shared(), *starts[which].peek());
+        }
+        assert!(skipped > 0, "the walk saved twice with no look between");
     }
 }
 
@@ -19516,5 +20341,145 @@ mod log_bound_tests {
         assert!(whole.0 > 4 * LOG && whole.2 as u64 >= whole.0, "every write was logged: {whole:?}");
         assert_eq!((folded.0, folded.1), (whole.0, whole.1), "the same run");
         assert!(folded.2 as u64 <= 2 * LOG, "{} writes kept of {}", folded.2, folded.0);
+    }
+}
+
+/// [`Shapes`]: the level hashes [`Machine::call_shape_hash`] keeps with the input.
+#[cfg(test)]
+mod shape_tests {
+    use super::{Frame, Machine};
+    use crate::engine::tex::{Catcode, Tok, Token};
+    use crate::project::config::Config;
+
+    /// Intuition: a call's shape is a function of the input as it stands, however much of
+    /// it an earlier call hashed. After each kind of change (a list pushed, a read on top,
+    /// a token put back, a list ended, a frame changed below the top) the shape is that of
+    /// a copy of the input, which starts without kept hashes. And the hash under the top
+    /// level is the shape the call had before that level was pushed: what the nesting
+    /// check compares. Pins the kept prefix: a change that [`Shapes::keep`] missed would
+    /// give the hash of the input before it, so a loop would look like progress or a
+    /// progressing call like a loop.
+    #[test]
+    fn a_call_shape_is_the_one_of_a_fresh_copy() {
+        let cfg = Config {
+            load: crate::project::config::Load { format: false, ..Default::default() },
+            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
+            ..Config::default()
+        };
+        let mut m = Machine::new(&cfg, std::path::PathBuf::new());
+        let list = |from: char| -> std::rc::Rc<[Token]> {
+            (from..).take(4).map(|c| Token::new(Tok::Chr(c, Catcode::Letter), Default::default())).collect()
+        };
+        let shape = |m: &mut Machine, below: usize| {
+            let kept = m.call_shape_hash(&[], below);
+            m.input = m.input.clone();
+            assert_eq!(kept, m.call_shape_hash(&[], below), "kept hashes against a fresh copy's");
+            kept
+        };
+        m.push_tokens(list('a'));
+        m.push_tokens(list('e'));
+        let two = shape(&mut m, 0);
+        m.push_tokens(list('i'));
+        let three = shape(&mut m, two.1);
+        assert_eq!((three.1, three.2), (two.1 + 1, Some(two.0)), "the levels under the new list are the old shape");
+        let read = m.next_token().expect("a token of the top list");
+        assert_ne!(shape(&mut m, 0).0, three.0, "a read changes the shape");
+        m.unread(read);
+        shape(&mut m, 0);
+        while m.input.len() > 2 {
+            m.input.pop();
+        }
+        assert_eq!(shape(&mut m, 0), two, "the lists above gone, the shape is the old one");
+        if let Some(Frame::Tokens { pos, .. }) = m.input.get_mut(0) {
+            *pos += 1;
+        }
+        assert_ne!(shape(&mut m, 0).0, two.0, "a change below the top changes the shape");
+    }
+}
+
+#[cfg(test)]
+mod undo_tests {
+    use super::{Machine, Site, UNDO_ALL, Undo};
+    use crate::analysis::facts::MeaningKind;
+    use crate::engine::tex::{Span, Sym};
+    use crate::project::config::Config;
+
+    /// Intuition: a rerun of a command puts every call site back to what it was when the
+    /// command began, and that is the site's first save since then. So a site already
+    /// saved since the innermost running command began need not be saved again
+    /// ([`Site::save`]). Two machines run the same random walk over the ways the log is
+    /// used: a command begins inside another, ends, is run again, the outermost one ends
+    /// (the log is dropped), a site is expanded, a call changes the rest of a site, and
+    /// the table is rewritten without the log (the end of a package load). One saves every
+    /// time, and the whole site, as the log once did. After each step both hold the same
+    /// table. Pins the mark of the innermost command, the check of the saved place and
+    /// the save of the first fields alone: with a stale place taken
+    /// as a save, the mark of an outer command, or a rest written without the log and not
+    /// kept first ([`Machine::keep_site_rests`]), a rerun would start from counts of its
+    /// own first try and a loop would be cut a round early.
+    #[test]
+    fn a_site_saved_once_per_command_reruns_as_one_saved_every_time() {
+        const SITES: u32 = 5;
+        const STEPS: u32 = 20_000;
+        let cfg = Config {
+            load: crate::project::config::Load { format: false, ..Default::default() },
+            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
+            ..Config::default()
+        };
+        let mut machines = [
+            (Machine::new(&cfg, Default::default()), Vec::new()),
+            (Machine::new(&cfg, Default::default()), Vec::new()),
+        ];
+        let key = |k: u32| (Span { line: k + 1, ..Span::default() }, Sym(k));
+        let table = |m: &Machine| -> Vec<Option<Site>> {
+            (0..SITES).map(|k| m.expansion_sites.get(&key(k)).map(|s| Site { saved: 0, ..*s })).collect()
+        };
+        let mut seed = 1u64;
+        let mut shorter = false;
+        for step in 0..STEPS {
+            // Knuth's MMIX generator: the high bits pick the step.
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let (op, k) = ((seed >> 33) % 16, ((seed >> 40) % u64::from(SITES)) as u32);
+            for (every, (m, marks)) in machines.iter_mut().enumerate() {
+                UNDO_ALL.set(every == 1);
+                match op {
+                    0 | 1 => {
+                        marks.push(m.undo.len());
+                        m.undo_mark = m.undo.len();
+                    }
+                    2 | 3 => {
+                        marks.pop();
+                        m.undo_mark = marks.last().copied().unwrap_or(0);
+                        if marks.is_empty() {
+                            m.undo.clear();
+                            m.undo_kept = 0;
+                        }
+                    }
+                    4 => {
+                        let mark = marks.last().copied().unwrap_or(0);
+                        m.undo_counters((mark, m.env.assignments, m.gaps_raised, m.gap_depth, m.tex_errors));
+                    }
+                    5 => m.forget_site_rounds(),
+                    6..=8 => {
+                        if let Some(site) = m.expansion_sites.get_mut(&key(k)) {
+                            site.save(key(k), &mut m.undo, m.undo_mark, true);
+                            site.shape = u64::from(step);
+                        }
+                    }
+                    _ => {
+                        m.source_progress = u64::from(step % 3);
+                        let (span, name) = key(k);
+                        m.count_expansion(name, span, MeaningKind::Primitive, None, Vec::new());
+                    }
+                }
+            }
+            UNDO_ALL.set(false);
+            let [(once, _), (every, _)] = &machines;
+            assert_eq!(table(once), table(every), "after step {step} ({op} on site {k})");
+            let sites = |m: &Machine| m.undo.iter().filter(|u| matches!(u, Undo::Site(..) | Undo::Head(..))).count();
+            assert!(sites(once) <= sites(every));
+            shorter |= sites(once) < sites(every);
+        }
+        assert!(shorter, "the walk saved a site twice in one command");
     }
 }

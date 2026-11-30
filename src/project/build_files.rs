@@ -207,9 +207,9 @@ fn latexmk_settings(path: &Path) -> Vec<(String, String)> {
         if !LATEXMK_KEYS.contains(&key) {
             continue;
         }
-        let value = value.trim().trim_end_matches(';').trim();
-        let value = value.trim_matches(['"', '\'']).trim();
-        out.push((key.to_string(), value.to_string()));
+        // a literal ends at its quote, a bare value at the statement's `;` or a `#` comment
+        let bare = || value.split([';', '#']).next().unwrap_or_default().trim().to_string();
+        out.push((key.to_string(), quoted_literal(value).unwrap_or_else(bare)));
     }
     out
 }
@@ -340,6 +340,19 @@ mod tests {
         assert_eq!(project.files.len(), 1);
         assert_eq!(project.files[0].tool, "latexmk");
         assert_eq!(project.engine(), Some(Engine::LuaTeX));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: Perl ends a statement at `;` and a comment runs to the line's end. Pins a
+    /// `$out_dir = 'build'; # comment` read as the directory `build'; # comment`.
+    #[test]
+    fn a_latexmkrc_value_ends_before_its_comment() {
+        let dir = std::env::temp_dir().join(format!("satex-latexmkrc-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let rc = dir.join(".latexmkrc");
+        std::fs::write(&rc, "$out_dir = 'build'; # where the PDF goes\n$pdf_mode = 1; # pdflatex\n").unwrap();
+        let pairs = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        assert_eq!(latexmk_settings(&rc), pairs(&[("out_dir", "build"), ("pdf_mode", "1")]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Machine};
-use satex::project::config::{Cache, Config};
+use satex::project::config::{Cache, Config, Stub, StubKind, StubResult};
+
+/// A named change to the configuration.
+type Edit<'a> = (&'a str, &'a dyn Fn(&mut Config));
 
 /// A project directory with its own empty cache: nothing this test reads
 /// was built by another.
@@ -452,6 +455,168 @@ fn a_global_then_local_write_in_a_group_load_leaves_the_global_value() {
                          \\def\\mixG{G}\\ifx\\mixname\\mixG\\else\\errmessage{global lost}\\fi\n\
                          \\begin{document}\nx\n\\end{document}\n";
     in_group_runs("mix-group", "mix", STY, GROUP, &[GROUP]);
+}
+
+/// Intuition: the key of a kernel or package cache holds what changes the interpretation and
+/// nothing else, or a setting of a tool around the run costs a kernel build (a minute). The
+/// update check, the editor's plugins and probes, the edge worker and which checkpoints are
+/// kept are such tools; a limit of the run is not. Pins the fast tier building 79 kernels,
+/// 20 of them for these settings, five more in every run for the update tests' folders.
+#[test]
+fn a_tool_setting_is_no_part_of_a_cache_key() {
+    let key = |edit: &dyn Fn(&mut Config)| {
+        let mut cfg = crate::support::config();
+        edit(&mut cfg);
+        serde_json::to_string(&cfg.interpretation(&|p| p.clone(), Default::default())).expect("encodes")
+    };
+    let plain = key(&|_| {});
+    let tools: [Edit; 7] = [
+        ("updates.index", &|c| c.updates.index = "file:///elsewhere/{name}.json".into()),
+        ("type_plugins.units", &|c| c.type_plugins.units.enabled = !c.type_plugins.units.enabled),
+        ("edge_worker", &|c| c.edge_worker = !c.edge_worker),
+        ("limits.probe_seconds", &|c| c.limits.probe_seconds += 1),
+        ("limits.checkpoints", &|c| c.limits.checkpoints += 1),
+        ("limits.checkpoint_steps", &|c| c.limits.checkpoint_steps += 1),
+        ("limits.checkpoint_memory", &|c| c.limits.checkpoint_memory = bytesize::ByteSize::b(1)),
+    ];
+    for (name, edit) in tools {
+        assert_eq!(key(edit), plain, "{name} keys the caches");
+    }
+    assert_ne!(key(&|c| c.limits.choices += 1), plain, "a limit of the run keys the caches");
+}
+
+/// Intuition: the kernel is read before the document, so what only the document's run reads
+/// cannot change it, and one kernel serves every such setting: stubs, opaque switches, the
+/// load switches, `pretex`, what a file expects, the build's runs. Where files are searched is
+/// left out only where the cache checks the kernel's lookups itself. A limit, `at_letter` and
+/// `load.skip` still key it. Pins the fast tier building 55 kernels, about 30 of them for such
+/// settings, a minute each.
+#[test]
+fn a_document_setting_is_no_part_of_the_kernel_s_key() {
+    let key = |lookups: bool, edit: &dyn Fn(&mut Config)| {
+        let mut cfg = crate::support::config();
+        edit(&mut cfg);
+        serde_json::to_string(&cfg.interpretation(&|p| p.clone(), Default::default()).kernel(lookups)).expect("encodes")
+    };
+    let plain = key(true, &|_| {});
+    let stub =
+        || Stub { args: None, until: None, result: StubResult::Plain(StubKind::Nothing), sets: Default::default() };
+    let document: [Edit; 12] = [
+        ("stubs", &|c| drop(c.stubs.insert("\\x".into(), stub()))),
+        ("opaque_conditionals", &|c| c.opaque_conditionals.push("draft".into())),
+        ("load.classes", &|c| c.load.classes = !c.load.classes),
+        ("load.packages", &|c| c.load.packages = !c.load.packages),
+        ("load.inputs", &|c| c.load.inputs = !c.load.inputs),
+        ("load.expect", &|c| c.load.expect.push("beamer".into())),
+        ("load.expect_detect", &|c| c.load.expect_detect = !c.load.expect_detect),
+        ("load.alone", &|c| c.load.alone.push('x')),
+        ("pretex", &|c| c.pretex.push_str("\\relax")),
+        ("bib.early", &|c| c.bib.early = !c.bib.early),
+        ("limits.build_runs", &|c| c.limits.build_runs += 1),
+        ("the three at once", &|c| (c.load.classes, c.load.packages, c.load.inputs) = (false, false, false)),
+    ];
+    for (name, edit) in document {
+        assert_eq!(key(true, edit), plain, "{name} keys the kernel");
+        assert_eq!(key(false, edit), key(false, &|_| {}), "{name} keys the kernel of an engine that runs Lua");
+    }
+    let searched: [Edit; 3] = [
+        ("search_paths", &|c| c.search_paths.push("lib".into())),
+        ("paths.output_directory", &|c| c.paths.output_directory.push_str("build")),
+        ("load.build_files", &|c| c.load.build_files = !c.load.build_files),
+    ];
+    for (name, edit) in searched {
+        assert_eq!(key(true, edit), plain, "{name} keys a kernel that checks its lookups");
+        assert_ne!(key(false, edit), key(false, &|_| {}), "{name} does not key a kernel that checks no lookup");
+    }
+    let read: [Edit; 4] = [
+        ("limits.choices", &|c| c.limits.choices += 1),
+        ("at_letter", &|c| c.at_letter = !c.at_letter),
+        ("load.skip", &|c| c.load.skip.push("x".into())),
+        ("load.format", &|c| c.load.format = !c.load.format),
+    ];
+    for (name, edit) in read {
+        assert_ne!(key(true, edit), plain, "{name} does not key the kernel");
+    }
+}
+
+/// Intuition: a kernel cache is what the kernel's files made, and a run may install it only
+/// where it would read the same files. First a run whose every document setting would bite
+/// the kernel if its build read it (a stub for `\@gobble`, `\if@tempswa` opaque, no loads,
+/// `pretex`, a search folder) builds the kernel: byte for byte the suite's default one, and a
+/// default run installs it. Then a project with its own `fonttext.cfg`, which `latex.ltx`
+/// inputs: it reads a kernel of its own, stored apart, and the first project still gets the
+/// shared one. Pins two things: a kernel per document setting, and a kernel cache handed to a
+/// project whose own file the kernel reads (`\shadowed` was undefined there, and a kernel
+/// built there was every other project's kernel).
+#[test]
+fn a_kernel_cache_serves_every_document_setting_and_only_where_its_files_are_found() {
+    if !installed() {
+        return;
+    }
+    const DOC: &str = "\\documentclass{article}\n\\begin{document}\n\\shadowed x\n\\end{document}\n";
+    let (stock, shadow, suite) = (project("kernel-stock"), project("kernel-shadow"), seeded("kernel-suite"));
+    let on = |cache: &Path| Config {
+        cache: Cache { dir: Some(cache.join("cache")), document: false, ..Default::default() },
+        ..crate::support::config()
+    };
+    let mut bites = on(&stock);
+    let stub = Stub {
+        args: Some("m".into()),
+        until: None,
+        result: StubResult::Plain(StubKind::Nothing),
+        sets: Default::default(),
+    };
+    bites.stubs.insert("\\@gobble".into(), stub);
+    bites.opaque_conditionals = vec!["@tempswa".into()];
+    (bites.load.classes, bites.load.packages, bites.load.inputs) = (false, false, false);
+    (bites.pretex, bites.search_paths) = ("\\def\\pre{}".into(), vec![stock.join("lib")]);
+    let kernel = |a: &Analysis| a.format.as_ref().and_then(|f| f.cache.clone()).expect("a kernel cache");
+    let built = |a: &Analysis| a.format.as_ref().is_some_and(|f| !f.cached);
+    let codes = |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code, d.span, d.count)).collect::<Vec<_>>();
+    let undefined = |a: &Analysis| crate::support::undefined(a, "shadowed");
+    let first = analyze(&stock, "\\relax\n", &bites);
+    assert!(built(&first), "the test's own cache held a kernel");
+    let default = analyze(&suite, "\\relax\n", &on(&suite));
+    let bytes = |a: &Analysis| std::fs::read(kernel(a)).expect("the kernel cache");
+    assert!(bytes(&first) == bytes(&default), "document settings changed the kernel");
+    let plain = analyze(&stock, DOC, &on(&stock));
+    assert!(!built(&plain) && kernel(&plain) == kernel(&first), "a default run built its own kernel");
+    assert!(undefined(&plain), "\\shadowed is defined without the project's file");
+    // the kernel inputs `fonttext.cfg` where there is one
+    std::fs::write(shadow.join("fonttext.cfg"), "\\input fonttext.ltx\n\\def\\shadowed{}\n").expect("fonttext.cfg");
+    let own = analyze(&shadow, DOC, &on(&stock));
+    assert!(
+        built(&own) && kernel(&own) != kernel(&first),
+        "the shared kernel served a project with its own kernel file"
+    );
+    assert!(!undefined(&own), "the project's fonttext.cfg was not read: {:?}", codes(&own));
+    let warm = analyze(&shadow, DOC, &on(&stock));
+    assert!(!built(&warm) && kernel(&warm) == kernel(&own), "the project's kernel was built again");
+    assert_eq!(codes(&warm), codes(&own));
+    let again = analyze(&stock, DOC, &on(&stock));
+    assert!(!built(&again) && kernel(&again) == kernel(&first), "the project's kernel became the shared one");
+    assert_eq!(codes(&again), codes(&plain));
+    let _ = (std::fs::remove_dir_all(stock), std::fs::remove_dir_all(shadow), std::fs::remove_dir_all(suite));
+}
+
+/// Intuition: the fast path is TeX on concrete input, which is what the full machine does
+/// there, so the kernel is the same kernel whichever read it: byte for byte the same cache
+/// file. It counts the tokens TeX reads, never more than the full machine, which reads a
+/// token it put back a second time. Pins a fast path that binds an argument or leaves a
+/// name otherwise than the full machine.
+#[test]
+fn the_fast_path_builds_the_kernel_the_full_machine_builds() {
+    if !installed() {
+        return;
+    }
+    let (fast, full) = (project("kernel-fast"), project("kernel-full"));
+    let off = Config { fast: false, ..config(&full) };
+    let (a, b) = (analyze(&fast, "\\relax\n", &config(&fast)), analyze(&full, "\\relax\n", &off));
+    let format = |a: &Analysis| a.format.clone().filter(|f| !f.cached).expect("a kernel built here");
+    let bytes = |a: &Analysis| std::fs::read(format(a).cache.expect("a kernel cache")).expect("the kernel cache");
+    assert!(format(&a).steps < format(&b).steps, "the fast path expanded nothing");
+    assert!(bytes(&a) == bytes(&b), "the fast path built another kernel");
+    let _ = (std::fs::remove_dir_all(fast), std::fs::remove_dir_all(full));
 }
 
 /// Intuition: a kernel cache holds what the kernel's code did under the

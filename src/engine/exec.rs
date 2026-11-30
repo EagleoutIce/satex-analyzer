@@ -122,7 +122,7 @@ impl Machine<'_> {
         self.scoped(p, span, |m| m.execute_command(p, by, span));
         if p == Primitive::IntegerParameter && self.env.identity(by) == self.intern("spacefactor") {
             let sf = self.env.value(self.env.identity(by)).as_int();
-            if let Some(n) = &mut self.natural {
+            if let Some(n) = &mut *self.natural {
                 n.space_factor = sf;
             }
         }
@@ -133,7 +133,7 @@ impl Machine<'_> {
         if p == Primitive::DimenParameter {
             let which = self.env.identity(by);
             let (prevdepth, boxmaxdepth) = (self.intern("prevdepth"), self.intern("boxmaxdepth"));
-            if let Some(n) = &mut self.natural {
+            if let Some(n) = &mut *self.natural {
                 n.prior |= which == prevdepth;
                 n.capped |= which == boxmaxdepth;
             }
@@ -485,7 +485,7 @@ impl Machine<'_> {
                 self.env.set_value(by, value.map_or(Value::Unknown, Value::Dimen), global);
                 // tex.web § 1243: the vertical list's own, for its next box.
                 if self.name(by) == "prevdepth"
-                    && let Some(n) = &mut self.natural
+                    && let Some(n) = &mut *self.natural
                 {
                     n.prev_depth = match value {
                         Some(d) if d <= crate::engine::builtins::IGNORE_DEPTH => None,
@@ -974,7 +974,7 @@ impl Machine<'_> {
             }
             // One of several texts: what its first token expands to, on a
             // path per text.
-            _ if self.split_one_of(token) => self.expand_once(),
+            _ if !self.characters_in_a_paragraph(token) && self.split_one_of(token) => self.expand_once(),
             // Typed text that may hold a name that expands: its first token
             // may expand to anything, as in a full expansion.
             Some(sym)
@@ -2058,7 +2058,7 @@ impl Machine<'_> {
         self.command_level = false;
         // `satex controls` asks what a switch governs, which only has an
         // answer if the switch is left undecided.
-        let opaque = self.cfg.opaque_conditionals.iter().any(|wanted| {
+        let opaque = !self.building_kernel && self.cfg.opaque_conditionals.iter().any(|wanted| {
             crate::analysis::facts::switches_named(&self.out.interner, &self.out.facts.defs, wanted).iter().any(|(n, _)| n == self.name(by))
                 // Only the document's own switches. The kernel's and packages' drive
                 // code never meant to run both ways.
@@ -2501,6 +2501,61 @@ impl Machine<'_> {
             }
             values
         });
+        // Arms of one character each (`\alphalph`'s letters) are one path: the
+        // arm is one token, one of the characters the selector may pick, and
+        // the conditional stays open behind it until its `\fi`, as TeX leaves
+        // it (l3int's `\exp_after:wN \exp_after:wN \if_case:w` expands the
+        // closer next). Other arms (commands, an empty arm, several
+        // characters) stay paths: a token for them would take one place where
+        // TeX has none or several.
+        let ors_of = |values: &[i64]| ors.map_or(i64::MAX, |o| o as i64).min(values.iter().copied().max().unwrap_or(0));
+        let mut selectors = selectors;
+        if let Some(values) = &selectors
+            && let Some((read, arms)) = self.character_arms(values)
+        {
+            let (text, rest): (Vec<_>, Vec<_>) =
+                arms.into_iter().partition(|(_, t)| t.as_ref().is_some_and(|t| t.len() == 1));
+            if rest.is_empty() || text.len() > 1 {
+                let joined = self.branch(by, 1 + rest.len(), span);
+                match joined {
+                    Some(0) => {
+                        if let (Some(range), false) = (range, self.scratch.assumed_arm) {
+                            // the hull of the values whose arm is text: past the
+                            // last `\or` a value stands for all values there
+                            let lo = text.iter().map(|(v, _)| *v).min().unwrap_or(range.lo);
+                            let hi = text.iter().map(|(v, _)| *v).max().unwrap_or(range.hi);
+                            let lo = if lo < 0 { range.lo } else { lo };
+                            let hi = if hi > ors_of(values) { range.hi } else { hi };
+                            self.refine_from(from, Num::range(lo.max(range.lo), hi.min(range.hi)));
+                        }
+                        let mut texts: Vec<Rc<[Token]>> = Vec::new();
+                        for t in text.into_iter().filter_map(|(_, t)| t) {
+                            if !texts.contains(&t) {
+                                texts.push(t);
+                            }
+                        }
+                        let token = self.one_of(texts, span);
+                        let fi = *read.last().expect("read through `\\fi`");
+                        let frame = CondFrame { limit: CondLimit::Fi, dep: false, at: span, kind, many: false };
+                        let at = base.min(self.conds.len());
+                        Rc::make_mut(&mut self.conds).insert(at, frame);
+                        self.unread(fi);
+                        return self.unread(token);
+                    }
+                    Some(_) | None => {
+                        self.unread_all(&read);
+                        if joined.is_none() {
+                            return self.widen_conditional(by, span, base);
+                        }
+                    }
+                }
+                // a path for an arm of commands: its value alone
+                let arm = joined.expect("taken") - 1;
+                selectors = Some(vec![rest[arm].0]);
+            } else {
+                self.unread_all(&read);
+            }
+        }
         let arms = selectors.as_ref().map_or(usize::MAX, Vec::len);
         let Some(arm) = self.branch(by, arms, span) else {
             return self.widen_conditional(by, span, base);
@@ -2549,6 +2604,68 @@ impl Machine<'_> {
         };
         self.unread_all(&read);
         found.then_some(ors)
+    }
+
+    /// Per value of `values` the text of the `\ifcase` arm it selects (-1 or
+    /// past the last `\or`: the `\else` arm, empty without one), `None` for
+    /// an arm holding more than letters, other characters and spaces: an arm
+    /// of text only can assign, define or test nothing, its whole effect is
+    /// its text. Read through `\fi` and returned with the tokens read, which
+    /// the caller puts back where it does not join. `None` when a name of
+    /// unknown meaning (which may be a conditional) or no `\fi` is met.
+    #[allow(clippy::type_complexity)]
+    fn character_arms(&mut self, values: &[i64]) -> Option<(Vec<Token>, Vec<(i64, Option<Rc<[Token]>>)>)> {
+        let (mut read, mut arms) = (Vec::new(), vec![Some(Vec::new())]);
+        let (mut nesting, mut other) = (crate::analysis::machine::CondDepth::default(), None::<usize>);
+        let found = loop {
+            if read.len() >= self.cfg.limits.conditional_tokens {
+                break false;
+            }
+            let Some(t) = self.next_token() else { break false };
+            read.push(t);
+            let arm = arms.last_mut().expect("one arm");
+            let sym = match t.tok {
+                Tok::Chr(_, Catcode::Letter | Catcode::Other | Catcode::Space) => {
+                    if let Some(text) = arm {
+                        text.push(t);
+                    }
+                    continue;
+                }
+                Tok::Cs(sym) => Some(sym),
+                _ => self.active_cs(t),
+            };
+            let meaning = sym.map_or(Meaning::Unknown, |sym| self.env.meaning(sym));
+            if sym.is_some() && matches!(meaning, Meaning::Unknown) {
+                break false;
+            }
+            match nesting.feed(meaning.prim()) {
+                Some(Primitive::Fi) => break true,
+                Some(Primitive::Or) if other.is_none() => arms.push(Some(Vec::new())),
+                Some(Primitive::Else) if other.is_none() => {
+                    other = Some(arms.len());
+                    arms.push(Some(Vec::new()));
+                }
+                Some(_) => break false,
+                None => *arm = None,
+            }
+        };
+        if !found {
+            self.unread_all(&read);
+            return None;
+        }
+        let ors = other.unwrap_or(arms.len());
+        let texts = values
+            .iter()
+            .map(|&v| {
+                let at = usize::try_from(v).ok().filter(|&v| v < ors).or(other);
+                let text = match at {
+                    Some(at) => arms[at].as_ref().map(|t| Rc::<[Token]>::from(t.as_slice())),
+                    None => Some(Rc::from([])),
+                };
+                (v, text)
+            })
+            .collect();
+        Some((read, texts))
     }
 
     /// When a skip crosses into another file (SEMANTICS.md § 14): one path
@@ -3825,9 +3942,8 @@ impl Machine<'_> {
     pub(crate) fn internal_quantity(&mut self, sym: Sym, span: Span) -> Option<Value> {
         // A quantity that scans a quantity (`\numexpr` in `\numexpr`) nests on
         // the Rust stack without a step: past the bound of nested steps its
-        // value is unknown. By depth too: wasm's call stack has no address.
-        if self.quantity_depth >= self.cfg.limits.nesting || self.stack_spent() {
-            self.abandon_nesting();
+        // value is unknown.
+        if self.nested_out(self.quantity_depth) {
             return Some(Value::Unknown);
         }
         self.amb = None;
@@ -5249,8 +5365,18 @@ impl Machine<'_> {
     fn as_written(&mut self, text: &[Token]) -> Vec<Token> {
         let syms = self.typed_syms();
         let typed = crate::engine::env::typed!(self, syms);
+        // A whole number of typed digits (no slice of one): its interval, so a
+        // rerun reads the number it may be, not any digits.
+        let number = |t: &Token| {
+            let sym = t.cs()?;
+            let name = self.name(sym).strip_prefix(crate::engine::scan::TYPED_DIGITS)?;
+            (!name.contains('@')).then(|| self.typed_digits_of(sym)).flatten()
+        };
         text.iter()
-            .map(|t| match t.cs().is_some_and(|s| self.name(s).starts_with(crate::engine::tex::UNKNOWN_PREFIX)) {
+            .flat_map(|t| match t.cs().is_some_and(|s| self.name(s).starts_with(crate::engine::tex::UNKNOWN_PREFIX)) {
+                true if let Some(num) = number(t) => (crate::engine::tex::written_number(num.lo, num.hi).chars())
+                    .map(|c| Token::new(Tok::Chr(c, Catcode::Other), t.span))
+                    .collect(),
                 true => {
                     // One of several texts: the class they share.
                     let c = typed
@@ -5259,9 +5385,9 @@ impl Machine<'_> {
                         .map_or(crate::engine::tex::UNKNOWN_ANY, |(c, one)| {
                             crate::engine::tex::written_unknown(c, one)
                         });
-                    Token::new(Tok::Chr(c, Catcode::Other), t.span)
+                    vec![Token::new(Tok::Chr(c, Catcode::Other), t.span)]
                 }
-                false => *t,
+                false => vec![*t],
             })
             .collect()
     }

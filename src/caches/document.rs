@@ -222,9 +222,8 @@ impl Recording {
         let pending = analysis.build_pending.take().map(|p| *p);
         // A run `limits.memory` stopped is not encoded: that holds it twice, past the limit.
         if analysis.stopped() && pending.is_none() && analysis.caches_built() > 0
-            || analysis.limits.iter().any(|l| l.key == "memory")
-            // What a run reads past a stack cut depends on its thread, not on its key.
-            || analysis.facts.diagnostics.iter().any(|d| d.code == "nesting-widened")
+            // What a run reads past a stack cut depends on the build's frames, not on its key.
+            || analysis.limits.iter().any(|l| l.key == "memory" || l.key == "stack")
         {
             return;
         }

@@ -191,8 +191,7 @@ fn a_let_copy_of_a_cached_definition_replays_kept_calls_built_and_served() {
     if !installed() {
         return;
     }
-    let dir = crate::support::tmp_root().join("coldwarm-let-memo");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::support::stable_dir("coldwarm-let-memo");
     // Packages outside the document's folder: a kept effect of the user's own code is never kept.
     let (doc, lib) = (dir.join("doc"), dir.join("lib"));
     std::fs::create_dir_all(&doc).unwrap();
@@ -769,4 +768,118 @@ fn a_graph_does_not_depend_on_what_the_cache_holds() {
         assert!(runs[0].0 == run.0, "run {i}: edges differ from the run that built the caches");
         assert!(runs[0].1 == run.1, "run {i}: stored bytes differ from the run that built the caches");
     }
+}
+
+/// A document whose body reads `files` (`cache.files` on), analyzed twice with one cache: what
+/// the run that read the files said and found, what the run served from the cache did, and how
+/// the caches of the files did in the second run.
+fn files_read_and_served(tag: &str, files: &[(&str, &str)], main: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let dir = crate::support::tmp_root().join(format!("coldwarm-files-{tag}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let path = dir.join("main.tex");
+    std::fs::write(&path, main).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.cache.dir = Some(dir.join("cache"));
+    crate::support::seed_kernel(&cfg);
+    cfg.cache.document = false;
+    cfg.cache.files = true;
+    let all = |a: &Analysis| -> Vec<String> {
+        said(a).into_iter().chain(satex::linter::lint(a).iter().map(|f| format!("{f:?}"))).collect()
+    };
+    let read = all(&Machine::analyze(main, Some(&path), &cfg));
+    let second = Machine::analyze(main, Some(&path), &cfg);
+    let states = second
+        .package_caches
+        .iter()
+        .filter(|(name, ..)| files.iter().any(|(file, _)| name.ends_with(file)))
+        .map(|(name, _, state)| format!("{name}: {state}"))
+        .collect();
+    let served = all(&second);
+    let _ = std::fs::remove_dir_all(&dir);
+    (read, served, states)
+}
+
+/// A file the body reads between paragraphs, with text, a list, definitions, a counter and
+/// references in it.
+const PART: &str = "First paragraph with \\shared{emphasis} and math $x^2$.\n\n\\newcommand\\partmade{made in the part}\n\\stepcounter{mine}\nSecond paragraph, \\undefinedmacro{} and \\ref{sec:before} and \\ref{nowhere}.\n\n\\begin{itemize}\n\\item One item.\n\\item Another with \\textbf{bold}.\n\\end{itemize}\n\n\\def\\unusedhere{never used}\nLast paragraph \\themine.\n\n";
+
+/// With `cache.files`, a file the body `\input`s is kept as a package is: its reads and its
+/// effect in segments. The run served from them must say and find what the run that read the
+/// file did, row for row, lints included.
+/// Pins: a served definition lost what only a document's own file gives it (spelled there,
+/// stated on the file's path, the environments open), so `unused-definition` for a `\def` in
+/// the file was gone in the served run. Served occurrences lost their call and site alike.
+#[test]
+fn a_file_the_body_inputs_says_the_same_read_and_served() {
+    if !installed() {
+        return;
+    }
+    let main = "\\documentclass{article}\n\\newcommand\\shared[1]{\\emph{#1}}\n\\newcounter{mine}\n\\begin{document}\nBefore.\\label{sec:before}\n\n\\input{part}\n\nAfter \\partmade{} and \\themine, see \\ref{sec:before}.\n\\end{document}\n";
+    let (read, served, states) = files_read_and_served("input", &[("part.tex", PART)], main);
+    assert_eq!(difference(&read, &served), "", "read against served");
+    assert!(read.iter().any(|row| row.contains("unused-definition") && row.contains("unusedhere")), "{read:#?}");
+    assert!(
+        states.iter().any(|s| satex::analysis::machine::cache_served(s.rsplit(": ").next().unwrap())),
+        "{states:?}"
+    );
+}
+
+/// Chapters read by `\include` write their headings and labels to their own `.aux` files,
+/// which the next build run reads back. Served or read, the document says the same.
+/// Pins: the `.aux` files a run wrote were taken for files of the document and kept as loads.
+/// Their text is the run's, not the file's on disk, and a served `.aux` lost the labels it
+/// declares (`unused-label` was gone). A file the run writes is never kept.
+#[test]
+fn chapters_that_write_labels_say_the_same_read_and_served() {
+    if !installed() {
+        return;
+    }
+    let a = "\\chapter{First}\\label{ch:a}\nText with \\shared{emphasis}, see \\ref{ch:b} on page \\pageref{ch:b}.\n\\stepcounter{mine}\n\n\\section{Inner}\\label{sec:a}\n\\begin{figure}\n  \\caption{A figure}\\label{fig:a}\n\\end{figure}\nMore text. \\undefinedmacro\n";
+    let b = "\\chapter{Second}\\label{ch:b}\nSee \\ref{ch:a} and \\ref{fig:a}. Counter mine is \\themine.\n\\renewcommand\\shared[1]{\\textbf{#1}}\n\\begin{equation}\n  a = b \\label{eq:b}\n\\end{equation}\n";
+    let c = "\\chapter{Third}\\label{ch:c}\nUses \\shared{bold now}, \\ref{eq:b} and \\ref{nowhere}.\n\\stepcounter{mine}\\themine\n\n\\section{Last}\nText $x^2$ and the end.\n";
+    let main = "\\documentclass{report}\n\\newcommand\\shared[1]{\\emph{#1}}\n\\newcounter{mine}\n\\begin{document}\n\\tableofcontents\n\\include{a}\n\\include{b}\n\\include{c}\n\\end{document}\n";
+    let (read, served, states) = files_read_and_served("include", &[("a.tex", a), ("b.tex", b), ("c.tex", c)], main);
+    assert_eq!(difference(&read, &served), "", "read against served");
+    assert!(read.iter().any(|row| row.contains("unused-label") && row.contains("sec:a")), "{read:#?}");
+    assert!(states.iter().all(|s| !s.contains(".aux")), "{states:?}");
+}
+
+/// A served file's effect holds only for the state it read. Here the preamble of the second
+/// document defines `\shared` otherwise, and the file calls it: the stored segment that read
+/// `\shared` must not be served, and the run says what a run without any cache says.
+#[test]
+fn a_file_is_read_again_where_the_state_it_read_differs() {
+    if !installed() {
+        return;
+    }
+    let main = |shared: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\newcommand\\shared[1]{{{shared}}}\n\\newcounter{{mine}}\n\\begin{{document}}\nBefore.\\label{{sec:before}}\n\n\\input{{part}}\n\nAfter \\partmade.\n\\end{{document}}\n"
+        )
+    };
+    let dir = crate::support::tmp_root().join("coldwarm-files-state");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("part.tex"), PART).unwrap();
+    let path = dir.join("main.tex");
+    let mut cfg = crate::support::config();
+    cfg.cache.dir = Some(dir.join("cache"));
+    crate::support::seed_kernel(&cfg);
+    cfg.cache.document = false;
+    let mut run = |files: bool, shared: &str| {
+        cfg.cache.files = files;
+        let text = main(shared);
+        std::fs::write(&path, &text).unwrap();
+        said(&Machine::analyze(&text, Some(&path), &cfg))
+    };
+    run(true, "\\emph{#1}");
+    let served = run(true, "\\undefinedinshared #1");
+    let alone = run(false, "\\undefinedinshared #1");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(difference(&alone, &served), "", "no cache against a cache recorded in another state");
+    assert!(served.iter().any(|row| row.contains("undefinedinshared")), "{served:#?}");
 }

@@ -65,12 +65,15 @@ fn format_stamp(command: &[String]) -> String {
     meta.map(|m| format!("{} {:?}", m.len(), m.modified().ok())).unwrap_or_default()
 }
 
+/// Whether process `pid` waits in a pipe's open.
+fn in_open(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/wchan")).is_ok_and(|w| w.trim() == WAITING)
+}
+
 /// Whether process `pid` waits in a pipe's open, with `dir` as its directory.
 fn waiting(pid: u32, dir: &Path) -> bool {
-    let proc = PathBuf::from(format!("/proc/{pid}"));
-    let wchan = std::fs::read_to_string(proc.join("wchan")).unwrap_or_default();
-    let cwd = std::fs::read_link(proc.join("cwd")).ok();
-    wchan.trim() == WAITING && cwd.is_some_and(|c| dir.canonicalize().is_ok_and(|d| d == c))
+    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+    in_open(pid) && cwd.is_some_and(|c| dir.canonicalize().is_ok_and(|d| d == c))
 }
 
 fn alive(pid: u32) -> bool {
@@ -114,11 +117,16 @@ pub fn reap(keep: &Path) {
     let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // a second past the minute: a build that found it usable has claimed it by then
     let over = (r.minute + 1) * 60 + 1;
-    while now() < over && read(keep).is_some_and(|e| e.pid == r.pid) {
+    // a build takes it within its minute and feeds it at once: one still in its open after that
+    // has no build to feed it, also when its record went with a removed keep
+    while now() < over {
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
+    std::thread::sleep(LOADING);
     if read(keep).is_some_and(|e| e.pid == r.pid) {
         stop(keep);
+    } else if in_open(r.pid) {
+        end(&r);
     }
 }
 

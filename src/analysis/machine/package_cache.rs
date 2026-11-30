@@ -321,6 +321,11 @@ struct CachedDefinition {
     redefines: bool,
     certain: bool,
     cds: Vec<(VRef, bool)>,
+    /// [`Definition::context`], [`Definition::via`], [`Definition::spelled`] and
+    /// [`Definition::stated`]: what a document's own file leaves there.
+    context: Vec<Sym>,
+    via: Option<Sym>,
+    own: (bool, bool),
 }
 
 /// A call site the segment reached: the fact it makes and the calls there.
@@ -345,6 +350,7 @@ struct CachedFact {
     within: Option<Sym>,
     arguments: Vec<Box<[Token]>>,
     cds: Vec<(VRef, bool)>,
+    depth: u16,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -373,6 +379,10 @@ struct CachedOccurrence {
     node: VRef,
     section: Option<String>,
     certain: bool,
+    /// [`Occurrence::expanded`], [`Occurrence::call`] and [`Occurrence::site`].
+    expanded: Option<Span>,
+    call: Option<(Sym, Span)>,
+    site: Option<(Sym, Span)>,
 }
 
 /// What one segment read from the initial state.
@@ -428,6 +438,9 @@ struct Scalars {
     /// tex.web § 82 `error_count` at the segment's end: the hundredth error ends the job, so
     /// a replay leaves the count a read leaves (the root keys the count at the load's start).
     errors: u32,
+    /// Pages shipped and lines of the document's files read since the load began, and the
+    /// assignments made up to the last of its own text read, where the load read any.
+    page: (u64, u64, Option<u64>),
 }
 
 /// What a load did to the counters names are made of: how many lines of the user's files it
@@ -646,6 +659,9 @@ struct Effect {
     csnames: Vec<(Span, u8, bool, bool)>,
     /// Names the document's call read through the load ([`crate::analysis::observe::read_name`]).
     name_reads: Vec<Sym>,
+    /// A document's own file: what it leaves for `observe::relate` in place of `name_reads`,
+    /// and the vertices its contexts name by number.
+    left: Option<(crate::analysis::observe::Left, Vec<VRef>)>,
     shapes: Vec<(Sym, String)>,
     gaps: Vec<(String, Sym)>,
     scalars: Scalars,
@@ -894,6 +910,8 @@ struct Before {
     forks: u64,
     progress: u64,
     assignments: u64,
+    /// Pages shipped and lines of the document's files read.
+    page: (u64, u64),
     /// [`Machine::line_seq`] and [`Machine::digits_made`].
     names: (super::LineSeq, super::DigitsMade),
     recent_file_spans: Vec<Span>,
@@ -916,6 +934,10 @@ struct FactMaps {
     slots: HashMap<Span, String>,
     length_fonts: HashMap<Span, Vec<u16>>,
     lines: HashMap<(FileId, u32), crate::engine::tex::LineRead>,
+    spaces: HashMap<Span, crate::engine::mode::Modes>,
+    kept_spaces: HashSet<Span>,
+    paragraph_enders: HashSet<Sym>,
+    overfull: HashMap<(Span, crate::analysis::facts::Wide), crate::analysis::facts::Overfull>,
 }
 
 /// Facts a segment recorded, most of the user's own files (an own package):
@@ -933,6 +955,12 @@ struct FactsAdded {
     vars: Vec<crate::analysis::facts::VarUse>,
     letters: Vec<(Span, char, bool)>,
     groups: Vec<(Span, Span)>,
+    /// What the text of a document's own file leaves: the spaces it set and kept, the commands
+    /// that ended its paragraphs and its overfull boxes.
+    spaces: Vec<(Span, Option<crate::engine::mode::Modes>)>,
+    kept_spaces: Vec<(Span, bool)>,
+    paragraph_enders: Vec<(Sym, bool)>,
+    overfull: Vec<((Span, crate::analysis::facts::Wide), Option<crate::analysis::facts::Overfull>)>,
 }
 
 impl Before {
@@ -965,6 +993,8 @@ struct Marks {
     gaps_new: usize,
     csnames: usize,
     name_reads: usize,
+    /// [`crate::analysis::observe::Left::mark`].
+    left: [usize; 3],
     origins: usize,
     identifications: usize,
     opened: usize,
@@ -1022,6 +1052,9 @@ struct Rest {
     /// without the group's save stack, so a checkpoint there needs them as at
     /// the load's start (local or global, the group's end must not see a change).
     local: Option<(Vec<(char, u8)>, i32)>,
+    /// A document's own file: what it leaves for `observe::relate` is part of its effect
+    /// ([`Effect::left`]), so a line it wrote or a name it read ends no stretch at rest.
+    own: bool,
 }
 
 /// A package being recorded.
@@ -1396,31 +1429,42 @@ impl Machine<'_> {
         self.cfg.trace_lines.is_none() || self.cfg.trace_steps.is_some() || self.in_trace_range(inside)
     }
 
+    /// Whether an `\\input` file is kept as a package is (`cache.files`): one of the document's
+    /// own files read in the body, with the text its file holds (no file a run writes).
+    fn cacheable_text(&self, file: FileId) -> bool {
+        self.cfg.cache.files
+            && self.out.document_depth.is_some()
+            && self.project_file(file)
+            && !self.out.file_path(file).is_some_and(|p| self.out.build_file(p))
+    }
+
     /// Whether the file can be served from or recorded into cache: a package/class read at rest, at
     /// any input depth. Below it the input stays as it is: a replay reads only the file, and a
     /// suspended outer load resumes only once its own file is on top again at rest.
-    fn cacheable_at_push(&self, kind: LoadKind, name: &str) -> bool {
-        let reason =
-            if !matches!(kind, LoadKind::Package | LoadKind::Class) || !self.cfg.cache.enabled || self.budget.is_some()
-            {
-                return false;
-            } else if self.cfg.trace && self.traced_load() {
-                "the run traces"
-            } else if self.on_paths() || !self.cds.is_empty() || self.conds.iter().any(|c| c.dep) {
-                "it is loaded under a conditional"
-            } else if self.mode != crate::engine::mode::Modes::VERTICAL {
-                "it is loaded inside a paragraph or a box"
-            } else if !self.held.is_empty() || self.edef_depth != 0 || self.scanning != 0 {
-                "it is loaded from inside an expansion"
-            } else if !self.testing.is_empty() || self.pdf_string {
-                "it is loaded while a test is read"
-            } else if self.halted || self.out.exhausted {
-                "the analysis ran out of budget"
-            } else if self.pressure > 0 {
-                DEGRADED
-            } else {
-                return true;
-            };
+    fn cacheable_at_push(&self, kind: LoadKind, name: &str, file: FileId) -> bool {
+        let reason = if !(matches!(kind, LoadKind::Package | LoadKind::Class)
+            || kind == LoadKind::Input && self.cacheable_text(file))
+            || !self.cfg.cache.enabled
+            || self.budget.is_some()
+        {
+            return false;
+        } else if self.cfg.trace && self.traced_load() {
+            "the run traces"
+        } else if self.on_paths() || !self.cds.is_empty() || self.conds.iter().any(|c| c.dep) {
+            "it is loaded under a conditional"
+        } else if self.mode != crate::engine::mode::Modes::VERTICAL {
+            "it is loaded inside a paragraph or a box"
+        } else if !self.held.is_empty() || self.edef_depth != 0 || self.scanning != 0 {
+            "it is loaded from inside an expansion"
+        } else if !self.testing.is_empty() || self.pdf_string {
+            "it is loaded while a test is read"
+        } else if self.halted || self.out.exhausted {
+            "the analysis ran out of budget"
+        } else if self.pressure > 0 {
+            DEGRADED
+        } else {
+            return true;
+        };
         // memory pressure turning caches off is said always: the runs after it are slower for it
         if self.cfg.verbose >= 1 || reason == DEGRADED {
             crate::util::progress::note!(
@@ -1516,7 +1560,7 @@ impl Machine<'_> {
     }
 
     /// Tree selector: state every segment assumes (beyond read checks).
-    fn root_state(&self, site: Span, path: &str) -> Vec<(String, u64)> {
+    fn root_state(&self, site: Span, path: &str, own: bool) -> Vec<(String, u64)> {
         let mut parts = self.fixed_state(site);
         let mut hash = Fnv::new();
         hash.put(&(
@@ -1535,6 +1579,15 @@ impl Machine<'_> {
         let mut hash = Fnv::new();
         hash.put(&(roots.canonical(path), crate::caches::format::content_hash(Path::new(path))));
         parts.push(("the package file".into(), hash.0));
+        // A document's own file is kept with places in the files it is read from (a call's,
+        // a context's): it is served only under the text they held.
+        let mut hash = Fnv::new();
+        for frame in self.input.iter().filter(|_| own) {
+            if let Frame::File { mouth, .. } = frame {
+                hash.put(&crate::caches::format::content_hash(Path::new(&self.out.files[mouth.file as usize].path)));
+            }
+        }
+        parts.push(("the files it is read from".into(), hash.0));
         let mut hash = Fnv::new();
         let lua: Vec<String> = self.lua.files().iter().map(|f| roots.canonical(&f.display().to_string())).collect();
         hash.put(&lua);
@@ -1588,6 +1641,7 @@ impl Machine<'_> {
             forks: self.out.forks,
             progress: self.source_progress,
             assignments: self.env.assignments,
+            page: (self.pages, self.lines_read),
             names: (self.line_seq, self.digits_made),
             recent_file_spans: self.recent_file_spans.clone(),
             carried: self.carried.clone(),
@@ -1599,6 +1653,10 @@ impl Machine<'_> {
                 slots: self.out.facts.slots.clone(),
                 length_fonts: self.out.facts.length_fonts.clone(),
                 lines: self.out.facts.lines.clone(),
+                spaces: self.out.facts.spaces.clone(),
+                kept_spaces: self.out.facts.kept_spaces.clone(),
+                paragraph_enders: self.out.facts.paragraph_enders.clone(),
+                overfull: self.out.facts.overfull.clone(),
             },
         }
     }
@@ -1626,6 +1684,10 @@ impl Machine<'_> {
                 .collect(),
             letters: f.letters[m.letters.min(f.letters.len())..].iter().map(|&(s, c, l)| (out(s), c, l)).collect(),
             groups: f.groups[m.groups.min(f.groups.len())..].iter().map(|&(a, b)| (out(a), out(b))).collect(),
+            spaces: f.spaces.delta(&before.spaces),
+            kept_spaces: f.kept_spaces.delta(&before.kept_spaces),
+            paragraph_enders: f.paragraph_enders.delta(&before.paragraph_enders),
+            overfull: f.overfull.delta(&before.overfull),
         }
     }
 
@@ -1647,10 +1709,14 @@ impl Machine<'_> {
         f.vars.extend(added.vars.iter().map(|v| crate::analysis::facts::VarUse { span: at(v.span), ..v.clone() }));
         f.letters.extend(added.letters.iter().map(|&(s, c, l)| (at(s), c, l)));
         f.groups.extend(added.groups.iter().map(|&(a, b)| (at(a), at(b))));
+        f.spaces.apply(&added.spaces);
+        f.kept_spaces.apply(&added.kept_spaces);
+        f.paragraph_enders.apply(&added.paragraph_enders);
+        f.overfull.apply(&added.overfull);
     }
 
     /// Interpreter state that must match for checkpoints. Every machine field is listed with its cache role.
-    fn rest_state(&self, input: usize) -> Rest {
+    fn rest_state(&self, input: usize, own: bool) -> Rest {
         let Machine {
             // Their own roles: [`Carried`] in the effect, [`Scratch`] forgotten at the end.
             carried: _,
@@ -1675,12 +1741,15 @@ impl Machine<'_> {
             base: _,
             resolver: _,
             dont_expand: _,
+            par: _,
             end_template: _,
             unknown: _,
             call_runs: _,
             memos: _,
             memo_codes: _,
             memo_seen: _,
+            memo_carry: _,
+            memo_misses: _,
             memo_bytes: _,
             memo_verify: _,
             memo_said: _,
@@ -1834,8 +1903,11 @@ impl Machine<'_> {
             absent: _,
             ended_run: _,
             undo: _,
+            undo_mark: _,
+            undo_kept: _,
             waiting: _,
             loop_cut: _,
+            fast_loop: _,
             apart: _,
             parted: _,
             abs: _,
@@ -1968,7 +2040,7 @@ impl Machine<'_> {
             aux: (
                 line_defined.is_some(),
                 // name reads are replayed (`Effect::name_reads`)
-                written_lines.len() + stream_files.len() + key_names.len(),
+                stream_files.len() + if own { 0 } else { written_lines.len() + key_names.len() },
             ),
             pinned: pinned.len(),
             docstrip: *docstrip,
@@ -1980,6 +2052,7 @@ impl Machine<'_> {
             reader: self.out.graph.reader.is_some(),
             after: env.after_len(),
             local: (env.depth() != 0).then(|| (self.catcodes.diff(&CatcodeTable::latex()), self.end_line.0)),
+            own,
         }
     }
 
@@ -2006,7 +2079,7 @@ impl Machine<'_> {
     }
 
     pub(super) fn open_package(&mut self, source: &str, id: FileId, name: &str, kind: LoadKind, span: Span) -> Mouth {
-        if !self.cacheable_at_push(kind, name) {
+        if !self.cacheable_at_push(kind, name, id) {
             return Mouth::file(source, id);
         }
         // Only an outermost load waits for another process building its cache: it holds no lock
@@ -2056,8 +2129,8 @@ impl Machine<'_> {
                 cache
             },
             site: span,
-            root: self.root_state(span, &path),
-            rest: self.rest_state(frame + 1),
+            root: self.root_state(span, &path, kind == LoadKind::Input),
+            rest: self.rest_state(frame + 1, kind == LoadKind::Input),
             parent: None,
             parent_id: None,
         };
@@ -2190,7 +2263,11 @@ impl Machine<'_> {
     /// charged then that a command read from a file since cleared: the
     /// segment's [`Scalars::reader`] clears it on replay too.
     fn at_rest(&self, frame: usize, rest: &Rest) -> bool {
-        let now = self.rest_state(frame);
+        // A paragraph's recorded list is named by this run's arena: no segment ends inside one.
+        if self.natural.peek().is_some_and(|n| n.para.items.is_some_and(|list| list > 0)) {
+            return false;
+        }
+        let now = self.rest_state(frame, rest.own);
         now == *rest || (rest.reader && Rest { reader: true, ..now } == *rest)
     }
 
@@ -2207,7 +2284,7 @@ impl Machine<'_> {
             return;
         }
         let Some(load) = self.suspended.pop() else { return };
-        if !self.cacheable_at_push(load.kind, &load.name) {
+        if !self.cacheable_at_push(load.kind, &load.name, load.file) {
             self.suspended.push(load);
             return;
         }
@@ -2723,7 +2800,7 @@ impl Machine<'_> {
         }
         // Segment's files registered above (in order read); unread files stay unread.
         let files = self.lookup_files(&node.paths);
-        let st = decode_effect(&node.effect, &syms, &files, moved).ok_or(("a segment cannot be decoded", false))?;
+        let mut st = decode_effect(&node.effect, &syms, &files, moved).ok_or(("a segment cannot be decoded", false))?;
         // A segment over nested loads served whole ends them as their reads did.
         if !st.children.is_empty() {
             self.leave_load();
@@ -3007,7 +3084,9 @@ impl Machine<'_> {
                 continue;
             };
             let (span, key) = (span_in(d.span, site), span_in(d.key, site));
-            if let Some(&i) = self.definition_sites.get(&(key, d.name, d.package)) {
+            let existing = self.definition_sites.get(&(key, d.name, d.package)).copied();
+            let fresh = existing.is_some_and(|i| self.context_is_new(i, d.name, span, d.package, &d.context));
+            if let Some(i) = existing.filter(|_| !fresh) {
                 crate::analysis::facts::Definition::rerun(&mut self.out.facts.defs, i, d.certain, mac);
                 let fact = self.out.facts.defs[i].clone();
                 if let Some(rec) = self.package_capture.as_mut() {
@@ -3016,7 +3095,9 @@ impl Machine<'_> {
                 continue;
             }
             let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &d.cds);
-            self.definition_sites.insert_mut((key, d.name, d.package), self.out.facts.defs.len());
+            if existing.is_none() {
+                self.definition_sites.insert_mut((key, d.name, d.package), self.out.facts.defs.len());
+            }
             self.out.facts.defs.push(Definition {
                 key,
                 name: d.name,
@@ -3040,12 +3121,11 @@ impl Machine<'_> {
                     d.redefines
                 },
                 certain: d.certain,
-                spelled: false,
-                stated: false,
+                spelled: d.own.0,
+                stated: d.own.1,
                 cds,
-                // Outside environment (not persisted; replay matches).
-                context: Rc::from(Vec::new()),
-                via: None,
+                context: Rc::from(d.context.clone()),
+                via: d.via,
             });
             if self.package_capture.is_some() {
                 let fact = self.out.facts.defs.last().cloned().expect("pushed");
@@ -3099,7 +3179,7 @@ impl Machine<'_> {
                 cds,
                 count: e.count,
                 mode: e.mode,
-                depth: 0,
+                depth: f.depth,
             });
             self.expansion_sites.insert_mut(
                 key,
@@ -3161,9 +3241,9 @@ impl Machine<'_> {
                 key: relocate_text(&o.key, &relocate),
                 detail: o.detail.as_deref().map(|d| relocate_text(d, &relocate)),
                 span: span_in(o.span, site),
-                expanded: None,
-                call: None,
-                site: None,
+                expanded: o.expanded.map(|s| span_in(s, site)),
+                call: o.call.map(|(c, s)| (c, span_in(s, site))),
+                site: o.site.map(|(c, s)| (c, span_in(s, site))),
                 package: o.package,
                 node: node_id,
                 section: o.section.as_deref().map(Rc::from),
@@ -3252,6 +3332,13 @@ impl Machine<'_> {
             let name = self.out.interner.name(name).to_string();
             crate::analysis::observe::read_name(self, &name);
         }
+        if let Some((mut left, refs)) = st.left.take() {
+            let nodes: Vec<Option<NodeId>> = (refs.iter())
+                .map(|r| self.resolve_vertex(&st, &mut ids, &reached, before, site, *r, 0).first().copied())
+                .collect();
+            left.map_nodes(|i| nodes.get(i as usize).copied().flatten());
+            left.give(self);
+        }
         for (span, kind, global, expand) in &st.csnames {
             self.note_csname(span_in(*span, site), role_in(*kind, *global, *expand));
         }
@@ -3338,8 +3425,13 @@ impl Machine<'_> {
         self.source_progress = before.progress + s.progress;
         self.tex_errors = s.errors;
         self.env.assignments = before.assignments + s.assignments;
+        (self.pages, self.lines_read) = (before.page.0 + s.page.0, before.page.1 + s.page.1);
+        if let Some(read) = s.page.2 {
+            self.doc_mark = before.assignments + read;
+        }
         self.env.set_recent(s.recent.clone());
         let now = self.site_progress();
+        self.keep_site_rests();
         for (key, fact, repeats, current) in sites {
             let progress = if current { now } else { !now };
             self.expansion_sites.insert_mut(
@@ -3486,6 +3578,7 @@ impl Machine<'_> {
             gaps_new: rec.log.gaps_new.len(),
             csnames: rec.log.csnames.len(),
             name_reads: self.name_reads.list.len(),
+            left: crate::analysis::observe::Left::mark(self),
             origins: rec.log.origins.len(),
             identifications: rec.log.identifications.len(),
             opened: rec.log.opened.len(),
@@ -4229,6 +4322,9 @@ impl Machine<'_> {
                 redefines: d.redefines,
                 certain: d.certain,
                 cds: cds(&d.cds),
+                context: d.context.to_vec(),
+                via: d.via,
+                own: (d.spelled, d.stated),
             })
             .collect();
         let definitions = merge_sites(definitions);
@@ -4258,6 +4354,7 @@ impl Machine<'_> {
                 within: template.within,
                 arguments: template.arguments.clone(),
                 cds: cds(&template.cds),
+                depth: template.depth,
             });
             expansions.push(CachedExpansion {
                 name: key.1,
@@ -4283,6 +4380,9 @@ impl Machine<'_> {
                 node: vref(o.node),
                 section: o.section.as_deref().map(str::to_string),
                 certain: o.certain,
+                expanded: o.expanded.map(|s| span_out(s, site)),
+                call: o.call.map(|(c, s)| (c, span_out(s, site))),
+                site: o.site.map(|(c, s)| (c, span_out(s, site))),
             })
             .collect();
         let colors: Vec<CachedColorDef> = self
@@ -4419,6 +4519,11 @@ impl Machine<'_> {
             builder: (rec.before.builder, self.lists_state()),
             names: self.names_out(&rec.before, site),
             errors: self.tex_errors,
+            page: (
+                self.pages - before.page.0,
+                self.lines_read - before.page.1,
+                self.doc_mark.checked_sub(before.assignments),
+            ),
             recent_file_spans: {
                 let before = &rec.before.recent_file_spans;
                 let kept = (0..=before.len())
@@ -4483,7 +4588,18 @@ impl Machine<'_> {
                 .iter()
                 .map(|x| (x.field.to_string(), x.text.clone(), x.source.clone()))
                 .collect(),
-            name_reads: self.name_reads.list.iter_from(m.name_reads).map(|r| r.name()).collect(),
+            name_reads: match rec.kind {
+                LoadKind::Input => Vec::new(),
+                _ => self.name_reads.list.iter_from(m.name_reads).map(|r| r.name()).collect(),
+            },
+            left: (rec.kind == LoadKind::Input).then(|| {
+                let (mut left, mut refs) = (crate::analysis::observe::Left::since(self, m.left), Vec::new());
+                left.map_nodes(|node| {
+                    refs.push(vref(node));
+                    Some(refs.len() as NodeId - 1)
+                });
+                (left, refs)
+            }),
             csnames: rec.log.csnames[m.csnames..]
                 .iter()
                 .map(|(span, role)| {
@@ -4666,12 +4782,16 @@ fn cut(text: &[Token], at: usize, len: usize, orig: &[Token]) -> Option<Rc<[Toke
 }
 
 /// One definition per site, as a replay leaves them: a site met again keeps
-/// its first fact, certain only if every one was, with the last text.
+/// its first fact, certain only if every one was, with the last text. The first one
+/// made there in other environments stays a fact of its own, as a read gives it one
+/// ([`Machine::context_is_new`]).
 fn merge_sites(definitions: Vec<CachedDefinition>) -> Vec<CachedDefinition> {
     let mut at: HashMap<(Span, Sym, Option<Sym>), usize> = HashMap::default();
+    let mut contexts: HashSet<(usize, Vec<Sym>)> = HashSet::default();
     let mut out: Vec<CachedDefinition> = Vec::with_capacity(definitions.len());
     for d in definitions {
         match at.get(&(d.key, d.name, d.package)) {
+            Some(&i) if out[i].context != d.context && contexts.insert((i, d.context.clone())) => out.push(d),
             Some(&i) => {
                 let first = &mut out[i];
                 first.certain &= d.certain;

@@ -111,6 +111,7 @@ pub fn doubt(analysis: &Analysis, index: usize) -> Option<Unsure> {
 /// What that code wrote out is not known.
 const SKIPS: &[&str] = &[
     "undecided-condition",
+    "undecided-number",
     "paths-budget",
     "site-forks-widened",
     "recursion-widened",
@@ -1049,8 +1050,27 @@ mod probe_tests {
     /// call, under any load. Pins the probe's wall-clock budget
     /// (`probe_seconds`) deciding, so a loaded machine changed the answer and
     /// the memo kept it for the process.
+    ///
+    /// Intuition: a library user's thread has what it has, 2 MiB for one spawned plainly. The
+    /// run brings its own stack (`limits.stack`), so the probe and the kernel build under it
+    /// take what they take on the command line. Pins the kernel build on a 2 MiB thread: the
+    /// stack's end cut its nesting, and it ran 13 minutes into 10 GB.
     #[test]
     fn a_probe_is_bounded_by_steps_not_the_clock() {
+        /// What a spawned thread has by default.
+        const STACK: usize = 2 << 20;
+        /// A cold kernel build and two probes many times over, far below a hang.
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
+        let (done, ended) = std::sync::mpsc::channel();
+        let run = move || {
+            probes();
+            done.send(()).expect("a waiting test");
+        };
+        std::thread::Builder::new().stack_size(STACK).spawn(run).expect("a thread");
+        ended.recv_timeout(LIMIT).expect("the probes end in time, without a panic");
+    }
+
+    fn probes() {
         if crate::project::paths::which("kpsewhich").is_err() {
             return;
         }

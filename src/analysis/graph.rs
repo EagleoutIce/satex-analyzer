@@ -152,6 +152,44 @@ pub struct DependencyGraph {
     /// kernel whose graph is dropped once it is cached, which reads none of them.
     #[serde(skip)]
     pub vertices_only: bool,
+    #[serde(skip)]
+    rows: CallRows,
+}
+
+/// What a macro call did to the graph when it was last met at a site ([`DependencyGraph::call`]):
+/// the site, the call being read for, the definitions read, the count of maker changes, and
+/// the call's vertex.
+type CallRow = ((Span, Sym, Option<NodeId>, [NodeId; 2], usize, u64), NodeId);
+
+/// One [`CallRow`] per site, found by the site in one probe, and the count of maker changes
+/// ([`DependencyGraph::made_by`]). No part of what a graph is: every two are equal, a copy
+/// starts empty, none is stored.
+#[derive(Default)]
+struct CallRows(Vec<Option<CallRow>>, u64);
+
+/// Rows a graph keeps: a power of two.
+const CALL_ROWS: usize = 1 << 12;
+
+impl Clone for CallRows {
+    fn clone(&self) -> CallRows {
+        CallRows::default()
+    }
+}
+
+impl PartialEq for CallRows {
+    fn eq(&self, _: &CallRows) -> bool {
+        true
+    }
+}
+
+thread_local! {
+    /// Whether graphs written on this thread keep call rows (`call_rows` in `satex.yaml`).
+    static ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Graphs written on this thread from now on keep call rows, or not.
+pub(crate) fn use_call_rows(on: bool) {
+    ROWS.set(on);
 }
 
 #[derive(PartialEq, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -455,7 +493,54 @@ impl DependencyGraph {
         if let Some(v) = self.vertices.get(def as usize) {
             *self.defs_of.entry(v.name).or_default() += 1;
         }
-        self.made_by.insert(def, call);
+        if self.made_by.insert(def, call) != Some(call) {
+            self.rows.1 += 1;
+        }
+    }
+
+    /// The vertex of a macro call of `name` at `span` that reads the definitions `defs`:
+    /// [`DependencyGraph::push`] and a read edge to each.
+    ///
+    /// A call met again does nothing new when the site, the call being read for, the
+    /// definitions and their makers are the ones of its last time: the vertex is there,
+    /// its edges are there, and an edge is added once. Then the site's row answers, one
+    /// probe in place of one per table. Not while edges or vertices are logged (a log
+    /// keeps every repeat), nor under a control dependency (the vertex keeps their
+    /// intersection).
+    pub fn call(
+        &mut self,
+        name: Sym,
+        span: Span,
+        within: Option<NodeId>,
+        cds: &[ControlDep],
+        defs: &[NodeId],
+    ) -> NodeId {
+        let rows = ROWS.get() && cds.is_empty() && defs.len() <= 2 && !self.vertices_only;
+        let rows = rows && self.log.is_none() && self.touched.is_none();
+        let mut read = [0; 2];
+        if rows {
+            read[..defs.len()].copy_from_slice(defs);
+        }
+        let key = (span, name, self.reader, read, defs.len(), self.rows.1);
+        let at = (span.line.wrapping_mul(0x9e37) ^ span.col.wrapping_mul(0x85eb) ^ name.0.wrapping_mul(0xc2b3))
+            as usize
+            ^ usize::from(span.file);
+        let at = at & (CALL_ROWS - 1);
+        if rows
+            && let Some(Some((row, node))) = self.rows.0.get(at)
+            && *row == key
+        {
+            return *node;
+        }
+        let node = self.push(VertexTag::MacroCall, name, span, within, cds);
+        for def in defs {
+            self.edge(node, *def, EdgeKind::READS);
+        }
+        if rows {
+            self.rows.0.resize(CALL_ROWS, None);
+            self.rows.0[at] = Some((key, node));
+        }
+        node
     }
 
     pub fn edge(&mut self, from: NodeId, to: NodeId, kind: EdgeKind) {

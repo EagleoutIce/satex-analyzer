@@ -3647,6 +3647,13 @@ pub fn findings_keeping(
     (of_document(records), kept)
 }
 
+/// [`findings`] of a run's prefix, on the lines it read ([`crate::linter::lint_prefix`]), and
+/// its records the rest of the document may still change ([`crate::linter::decided`]).
+pub fn prefix_findings(prefix: &Analysis) -> (Vec<Record>, Vec<Record>) {
+    let (found, open) = crate::linter::lint_prefix(prefix).into_iter().partition(crate::linter::decided);
+    (of_document(found), open)
+}
+
 /// [`findings`] that no later pass and no more precision changes.
 pub fn settled_findings(analysis: &Analysis) -> Vec<Record> {
     of_document(crate::linter::lint_settled(analysis))

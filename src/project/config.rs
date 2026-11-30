@@ -146,6 +146,10 @@ pub struct Limits {
     /// How often a macro that peels unknown text may split one rest it put
     /// back at a delimiter before the rest counts as holding no more.
     pub rest_splits: u16,
+    /// How many undecided choices one number scan may meet, replays and the
+    /// scans inside it counted, before the expansion around it is cut
+    /// (`\romannumeral` around a computation on unknown digits). 0 never.
+    pub scan_forks: u32,
     /// How many runs on different arguments teach what a definition's
     /// calls leave, with `analysis.assume_call_learned_effect`. 0 never.
     pub call_learn_after: u16,
@@ -171,9 +175,15 @@ pub struct Limits {
     pub call_memo_entries: u32,
     /// What the kept effects may hold in all: past it they are dropped and kept anew.
     pub call_memo_bytes: bytesize::ByteSize,
+    /// Experimental: a build's rerun takes the run before's kept effects and calls met once; 2: the first
+    /// run also keeps calls met once. 0 off.
+    pub call_memo_carry: u8,
     /// Debug: a hit runs the call for real and reports where its writes
     /// differ from the kept ones. 0 off.
     pub call_memo_verify: u8,
+    /// Most lines one written line of a joined build file may be one of; past it an unknown line.
+    /// Also the most numbers a joined written number spans before it is any number.
+    pub line_choices: u8,
     /// How deep code a join made unknown is followed into the macros it
     /// calls to find what it may assign. Past it the run reports a gap.
     pub may_run_depth: u8,
@@ -245,8 +255,12 @@ pub struct Limits {
     /// not recorded: its lines and size stay unknown.
     pub paragraph_items: usize,
     /// How deeply steps nest inside scans, and quantities inside quantities, before the
-    /// nesting is widened (`nesting-widened`): wasm's stack has no address to ask.
+    /// nesting is widened (`nesting-widened`). It decides how deep a run goes, never the stack.
     pub nesting: u32,
+    /// The Rust stack of a run: the threads satex starts have it, and a run on a thread with
+    /// less than half of it free moves to a fresh one ([`on_stack`]). A run that used a
+    /// quarter is cut there (`limit-reached`): `nesting` is meant to cut first, at any stack.
+    pub stack: bytesize::ByteSize,
     /// Environments a completion's probe tries a command in when alone it raises an error
     /// before reading its arguments (`\caption` outside a float). Editor only.
     pub probe_contexts: usize,
@@ -339,6 +353,7 @@ impl Limits {
             "loop_heads" => self.loop_heads.into(),
             "call_summary_after" => self.call_summary_after.into(),
             "rest_splits" => self.rest_splits.into(),
+            "scan_forks" => self.scan_forks.into(),
             "call_learn_after" => self.call_learn_after.into(),
             "call_learn_forks" => self.call_learn_forks.into(),
             "call_memo_steps" => self.call_memo_steps.into(),
@@ -348,7 +363,9 @@ impl Limits {
             "call_memo_variants" => self.call_memo_variants.into(),
             "call_memo_entries" => self.call_memo_entries.into(),
             "call_memo_bytes" => self.call_memo_bytes.as_u64(),
+            "call_memo_carry" => self.call_memo_carry.into(),
             "call_memo_verify" => self.call_memo_verify.into(),
+            "line_choices" => self.line_choices.into(),
             "may_run_depth" => self.may_run_depth.into(),
             "cycle_after" => self.cycle_after.into(),
             "degrade_at_percent" => self.degrade_at_percent.into(),
@@ -362,6 +379,7 @@ impl Limits {
             "list_items" => self.list_items as u64,
             "paragraph_items" => self.paragraph_items as u64,
             "nesting" => self.nesting.into(),
+            "stack" => self.stack.as_u64(),
             "probe_contexts" => self.probe_contexts as u64,
             "table_reach" => self.table_reach as u64,
             "trace" => self.trace as u64,
@@ -454,6 +472,7 @@ impl Default for Limits {
             loop_heads: 512,
             call_summary_after: 2,
             rest_splits: 8,
+            scan_forks: 64,
             call_learn_after: 2,
             call_learn_forks: 2,
             call_memo_steps: 200,
@@ -463,7 +482,9 @@ impl Default for Limits {
             call_memo_variants: 4,
             call_memo_entries: 100_000,
             call_memo_bytes: bytesize::ByteSize::mib(256),
+            call_memo_carry: 0,
             call_memo_verify: 0,
+            line_choices: 4,
             may_run_depth: 3,
             cycle_after: 2,
             meaning_set: 8,
@@ -486,6 +507,8 @@ impl Default for Limits {
             list_items: 1 << 23,
             paragraph_items: 4_000,
             nesting: 300,
+            // The playground has one stack of 64 MiB and no way to another.
+            stack: bytesize::ByteSize::mib(if cfg!(target_os = "emscripten") { 4 } else { 256 }),
             probe_contexts: 4,
             table_reach: 4_000,
             trace: 200_000,
@@ -811,6 +834,28 @@ impl Default for CompileConfig {
             clock: "minute".into(),
             memoize: true,
         }
+    }
+}
+
+/// `stream:` in `satex.yaml`: a run's findings while it goes on
+/// ([`crate::analysis::machine::streaming`]).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StreamConfig {
+    /// Whether a run hands on what it found so far.
+    pub enabled: bool,
+    /// How long a run goes on before its first findings are handed on.
+    pub after_ms: u64,
+    /// How long it goes on between two hand-ons at least.
+    pub every_ms: u64,
+    /// The share of the run's time the hand-ons may take at most: after one that took
+    /// `t`, the next waits `t * (100 - share) / share`.
+    pub share_percent: u8,
+}
+
+impl Default for StreamConfig {
+    fn default() -> StreamConfig {
+        StreamConfig { enabled: true, after_ms: 1000, every_ms: 2000, share_percent: 5 }
     }
 }
 
@@ -2211,6 +2256,9 @@ pub struct Cache {
     /// Experimental: a build's rerun keeps the saved states of the run before and compares its
     /// own with them between paragraphs. `-vv` says how they differ. Nothing is reused yet.
     pub reruns: bool,
+    /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
+    /// (its reads and its effect, in segments) and served where the state agrees with what it read.
+    pub files: bool,
     /// Whether satex prepares the kernels and installed packages in a
     /// low-priority background process (`satex cache build --background`).
     /// `ask` asks once, at the first interactive start or in the editor, and
@@ -2240,6 +2288,7 @@ impl Default for Cache {
             tail: 256,
             document: true,
             reruns: false,
+            files: false,
             background: Background::Ask,
         }
     }
@@ -2294,6 +2343,10 @@ pub struct AnalysisConfig {
     /// kind: the ends its kind's constants share stay around typed text.
     /// Reported as `variable-kind-shape`. `false` widens it to any text.
     pub assume_variable_kind_shape: bool,
+    /// `\pdffilesize` of a file of the project knows how many digits the size has
+    /// (`\file_if_exist:nTF` then takes one path). `false`: only that it is not empty.
+    /// An edit that changes the number of digits is read again from where the file was looked for.
+    pub file_size_digits: bool,
 }
 
 impl Default for AnalysisConfig {
@@ -2309,6 +2362,7 @@ impl Default for AnalysisConfig {
             assume_unknown_char_catcode: true,
             assume_call_learned_effect: true,
             assume_variable_kind_shape: true,
+            file_size_digits: true,
         }
     }
 }
@@ -2545,6 +2599,14 @@ pub struct Config {
     /// The dependency graph's edges are kept by a thread of their own while the run writes
     /// them ([`crate::analysis::graph::edges`]). Off, the run keeps them.
     pub edge_worker: bool,
+    /// A macro call met again at a site in the state of its last time finds its vertex and
+    /// edges in one row ([`crate::analysis::graph::DependencyGraph::call`]). Off, every call
+    /// looks each of them up.
+    pub call_rows: bool,
+    /// Expand a macro whose arguments lie whole and concrete in a token list by TeX's own
+    /// rules alone, without the full machine's records and termination checks (the kernel's
+    /// build only, for now). Off, every call goes through the full machine.
+    pub fast: bool,
     pub record_arguments: bool,
     /// How the files a run reads map to TeX Live packages, for the
     /// dependency file depp writes.
@@ -2558,6 +2620,9 @@ pub struct Config {
     /// How `satex lsp` listens and re-analyzes.
     #[serde(default)]
     pub lsp: LspConfig,
+    /// A run's findings while it goes on.
+    #[serde(default)]
+    pub stream: StreamConfig,
     /// What `satex compile` runs and shows.
     #[serde(default)]
     pub compile: CompileConfig,
@@ -2629,12 +2694,15 @@ impl Default for Config {
             opaque_conditionals: Vec::new(),
             arm_joins: true,
             edge_worker: true,
+            call_rows: true,
+            fast: true,
             record_arguments: false,
             depp: Default::default(),
             magic: Default::default(),
             bib: Default::default(),
             lua: Default::default(),
             lsp: LspConfig::default(),
+            stream: StreamConfig::default(),
             compile: CompileConfig::default(),
             docs: DocsConfig::default(),
             slice: SliceConfig::default(),
@@ -3548,6 +3616,18 @@ fn read_config_value(path: &Path) -> Result<serde_yaml_ng::Value, String> {
     Ok(value)
 }
 
+/// `run` with at least half of `stack` (`limits.stack`) free: on a fresh stack of that size where
+/// the thread's has less, in place otherwise. The thread stays the caller's, with its thread-locals.
+pub fn on_stack<R>(stack: bytesize::ByteSize, run: impl FnOnce() -> R) -> R {
+    let bytes = stack.as_u64() as usize;
+    #[cfg(not(target_os = "emscripten"))]
+    let run = || stacker::maybe_grow(bytes / 2, bytes, run);
+    // The playground has one stack.
+    #[cfg(target_os = "emscripten")]
+    let _ = bytes;
+    run()
+}
+
 impl Config {
     /// What of the configuration changes the interpretation, the rest at its
     /// default: the key every cache of interpreted code (the kernel, a
@@ -3579,12 +3659,19 @@ impl Config {
         settings.profiles = defaults.profiles.clone();
         settings.depp = defaults.depp.clone();
         settings.lsp = defaults.lsp.clone();
+        settings.stream = defaults.stream.clone();
         // Which files the project takes as given steers reports and fixes only
         // (`linter::Frozen`); its globs are absolute, so they would key a cache by the folder.
         // The build, the documentation shown and slices are tools after the run.
         settings.project = defaults.project.clone();
         (settings.compile, settings.docs, settings.slice) =
             (defaults.compile.clone(), defaults.docs.clone(), defaults.slice.clone());
+        // The update check, the editor's plugins and whether a thread of its own keeps the
+        // graph's edges are tools around the run: none of them is read while it interprets.
+        (settings.updates, settings.type_plugins) = (defaults.updates.clone(), defaults.type_plugins.clone());
+        settings.edge_worker = defaults.edge_worker;
+        // the fast path does what the full machine does on concrete input
+        settings.fast = defaults.fast;
         // kept call arguments are a report (completion reads them), not interpretation
         settings.record_arguments = false;
         settings.engine = None;
@@ -3608,10 +3695,37 @@ impl Config {
         (settings.trace_document_only, settings.trace_state, settings.trace_stop) = (false, false, None);
         let l = &mut settings.limits;
         (l.seconds, l.memory, l.threads, l.cache_size) = (0, Default::default(), 0, Default::default());
+        l.stack = Default::default();
         (l.degrade_at_percent, l.facts, l.vertices, l.trace, l.steps) = (0, 0, 0, 0, 0);
         // the editor's probes only: no part of what a package does
-        l.probe_contexts = 0;
+        (l.probe_contexts, l.probe_seconds, l.provider_steps) = (0, 0, 0);
+        // Which snapshots a run keeps for the next edit: a rerun from any of them says what a
+        // full run says, so they change nothing a cache holds.
+        (l.checkpoints, l.checkpoint_steps, l.checkpoints_after_edit) = (0, 0, 0);
+        l.checkpoint_memory = Default::default();
         settings
+    }
+
+    /// An [`Config::interpretation`] as the kernel's build reads it, so that one kernel serves
+    /// every value of the rest. Left at the default is what only the document's run reads:
+    /// `pretex`, `load.expect`, `load.expect_detect`, `load.alone` and `limits.build_runs` are
+    /// read once the format is in place or by the build's driver, and `stubs`,
+    /// `opaque_conditionals`, `load.classes`, `load.packages`, `load.inputs` and `bib.early`
+    /// have one reader each, which does not ask while the kernel is read. With `lookups`, where
+    /// files are searched is left out too: only the resolver reads it, and a kernel cache is
+    /// installed where every lookup finds what it found (`Format::lookups`).
+    pub fn kernel(mut self, lookups: bool) -> Config {
+        let d = Config::default();
+        (self.pretex, self.stubs, self.opaque_conditionals) = (d.pretex, d.stubs, d.opaque_conditionals);
+        (self.bib.early, self.limits.build_runs) = (d.bib.early, d.limits.build_runs);
+        let load = std::mem::replace(&mut self.load, d.load);
+        (self.load.format, self.load.skip) = (load.format, load.skip);
+        if lookups {
+            (self.search_paths, self.paths) = (d.search_paths, d.paths);
+        } else {
+            (self.load.build_files, self.load.build_extensions) = (load.build_files, load.build_extensions);
+        }
+        self
     }
 
     pub fn distribution_request(&self) -> crate::caches::distribution::Request {

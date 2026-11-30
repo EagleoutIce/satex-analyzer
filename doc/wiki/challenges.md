@@ -916,8 +916,9 @@ The label was on page \pageref{x}.
 ```
 
 <table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>The label was on page 1.</code></td><td><code>The label was on page <b>⟨?⟩</b>.</code></td><td>⊇</td></tr>
+<tr><td><code>The label was on page 1.</code></td><td><code>The la<b>·</b>bel was on page <b>⟨?⟩</b>.</code></td><td>⊇</td></tr>
 <tr><td><code>Here.</code></td><td><code>Here.</code></td><td>✓</td></tr>
+<tr><td><code></code></td><td><code>assumes forced-page-breaks</code></td><td></td></tr>
 </table>
 
 Why:
@@ -928,11 +929,14 @@ Why:
 
 ```sh
 $ satex query typeset -f 11-fixpoint.tex --set limits.seconds=60
-4:2  paragraph  The label was on page ⟨?⟩.
-5:38  page  page 1 → 2 maybe
+4:2  paragraph  The la·bel was on page ⟨?⟩.
+6:11  page  page 1 → 2 maybe by here
+5:38  page  page 1–? → next maybe
 6:11  paragraph  Here.
-7:15  page  page 1–2 → next maybe
-7:15  page  page 1–3 maybe
+6:11  page  page 2–? → next maybe by here
+7:15  page  page 1–? → next maybe
+7:15  page  page 1–? maybe
+5:38  assumption  forced-page-breaks
 assumption  page-one-arm
 assumption  clock-assumed
 ```

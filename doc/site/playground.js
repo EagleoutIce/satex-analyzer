@@ -2881,7 +2881,7 @@
     diagnostics[p.uri] = p.diagnostics.map((d) => ({ ...d, fixes: [] }));
     diagnosticVersions[p.uri] = p.version;
     ranOn('findings', p.uri, p.version);
-    provisionalRun = { run: p.run, runs: p.runs };
+    provisionalRun = { run: p.run, runs: p.runs, partial: !!p.partial };
     render();
     drawTree();
   }
@@ -2910,7 +2910,7 @@
     // the unsafe switch only where there is something to fix
     document.querySelector('.fix-bar').hidden = !$('fix-all').innerHTML;
     const dim = provisionalRun && listed.some((d) => d.data?.provisional);
-    lspStatus.textContent = state.file in state.ro ? 'read-only file' : loadingFor ? `loading ${loadingFor}: the findings show once ${loadingFor.includes(', ') ? 'they are' : 'it is'} in` : dim ? `build run ${provisionalRun.run} of at most ${provisionalRun.runs}: the dimmed findings may change in the next run` : listed.length ? '' : 'none';
+    lspStatus.textContent = state.file in state.ro ? 'read-only file' : loadingFor ? `loading ${loadingFor}: the findings show once ${loadingFor.includes(', ') ? 'they are' : 'it is'} in` : dim ? (provisionalRun.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: the dimmed findings are those of the lines read so far and may change` : `build run ${provisionalRun.run} of at most ${provisionalRun.runs}: the dimmed findings may change in the next run`) : provisionalRun?.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: ${listed.length ? 'the findings so far' : 'no findings on the lines read so far'}` : listed.length ? '' : 'none';
     list.classList.toggle('loading', !!loadingFor);
     markStale();
     if (pdfOverlayOn?.findings) pdfOverlay();
@@ -14293,7 +14293,7 @@
     if (m.method === 'satex/log') { if (DEBUG) for (const l of m.params) console.log(`satex: ${l}`); }
     else if (m.method === 'satex/styleCandidates') for (const c of m.params.candidates ?? []) askStyle(c);
     else if (m.method === 'textDocument/publishDiagnostics' && m.params.uri.startsWith(`file://${state.dir}/`)) { provisionalRun = null; publish(m.params, ended); }
-    else if (m.method === 'satex/settled' && m.params.run && m.params.uri.startsWith(`file://${state.dir}/`)) showProvisional(m.params);
+    else if (m.method === 'satex/settled' && (m.params.run || m.params.partial) && m.params.uri.startsWith(`file://${state.dir}/`)) showProvisional(m.params);
     else if (m.method === 'satex/runInfo' && m.params.uri === uri()) runInfoShow(m.params);
     // `preview`: the edited paragraph's rows, run first; the run's own rows follow
     else if (m.method === 'satex/typesetRows') {

@@ -185,6 +185,13 @@ fn main() {
         let text = |s: &std::ffi::OsString| s.to_string_lossy().into_owned();
         return satex::cli::compile::Dump::aside(Path::new(dir), &text(file), &text(job), Path::new(keep));
     }
+    // On a thread with `limits.stack` at its default, whatever stack the shell gives.
+    #[cfg(not(target_os = "emscripten"))]
+    let run = || {
+        let stack = Config::default().limits.stack.as_u64() as usize;
+        let run = std::thread::Builder::new().stack_size(stack).spawn(run).map_err(|e| e.to_string())?;
+        run.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    };
     if let Err(message) = run() {
         eprintln!("satex: {message}");
         std::process::exit(1);
@@ -595,18 +602,49 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     };
     let links = cli.link_policy(satex::util::progress::terminal(io::stderr()));
     // as the run's findings look, under one line saying they are early
-    let listing = || {
-        let head = render::status("satex: early findings, to be confirmed by the analysis");
-        format!("{head}\n{}", render::lint(&early, links, true))
+    let listing = move |shown: &[satex::queries::query::Record], early: bool| {
+        let which = if early { "early findings" } else { "findings of the lines read so far" };
+        let head = render::status(&format!("satex: {which}, to be confirmed by the analysis"));
+        format!("{head}\n{}", render::lint(shown, links, true))
     };
+    // What shows while the run goes on: the early findings, then those it hands on (`stream:`), and their listing.
+    let shown = std::sync::Arc::new(std::sync::Mutex::new(early.clone()));
+    let listed = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    if !early.is_empty() {
+        *listed.lock().unwrap_or_else(|e| e.into_inner()) = listing(&early, true);
+    }
+    let streams = cli.command().lints_early() && cli.format.is_text() && cfg.stream.enabled;
     // on a terminal one line counts them and `l` lists them
-    let keys = match early.is_empty() {
+    let keys = match early.is_empty() && !streams {
         true => None,
-        false => satex::util::progress::findings(&render::early_line(&early), &listing()),
+        false => {
+            let line = (!early.is_empty()).then(|| render::early_line(&early));
+            satex::util::progress::findings(line.as_deref(), listed.clone())
+        }
     };
     if !early.is_empty() && keys.is_none() {
-        anstream::eprint!("{}", listing());
+        anstream::eprint!("{}", listing(&early, true));
     }
+    let stream: satex::analysis::machine::Stream = {
+        let (shown, listed, keyed) = (shown.clone(), listed.clone(), keys.is_some());
+        Box::new(move |prefix| {
+            let found: Vec<_> =
+                satex::linter::lint_prefix(&prefix).into_iter().filter(satex::linter::decided).collect();
+            let Ok(mut shown) = shown.lock() else { return };
+            let before = shown.len();
+            if !streams || satex::linter::early::add(&mut shown, found) == 0 {
+                return;
+            }
+            match keyed {
+                true => {
+                    *listed.lock().unwrap_or_else(|e| e.into_inner()) = listing(&shown, true);
+                    let line = satex::util::progress::paint(&render::early_line(&shown));
+                    satex::util::progress::headline(Some(line));
+                }
+                false => anstream::eprint!("{}", listing(&shown[before..], false)),
+            }
+        })
+    };
     // A build runs on a sketch, the analysis after it: only where a logged message needs a
     // finding, and no stored explanation of that log has inputs as they are now.
     let mut compiled = None;
@@ -633,7 +671,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             false => sketch,
         }
     } else if cli.command().needs_analysis() {
-        Machine::analyze(&source, cli.file.as_deref(), &cfg)
+        satex::analysis::machine::streaming(stream, || Machine::analyze(&source, cli.file.as_deref(), &cfg))
     } else {
         Analysis::empty()
     };
@@ -711,6 +749,22 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         Output::Lint(records) if cfg.verbose >= 1 => satex::linter::early::verdict(&early, records, &analysis),
         _ => None,
     };
+    // never contradicted silently: what showed while the run went on and its end does not make
+    if let Output::Lint(records) = &output {
+        let streamed = shown.lock().map(|s| s[early.len()..].to_vec()).unwrap_or_default();
+        let back = satex::linter::early::taken_back(&streamed, records, &analysis);
+        if !back.is_empty() {
+            let places: Vec<String> =
+                back.iter().map(|r| satex::linter::early::line(r).replacen("early ", "", 1)).collect();
+            let note = format!(
+                "satex: of {} findings shown while the run went on, its end took back {}: {}",
+                streamed.len(),
+                back.len(),
+                places.join(", ")
+            );
+            anstream::eprintln!("{}", render::status(&note));
+        }
+    }
     // an early finding the run could not check stays in the full list
     if let Output::Lint(records) = &mut output {
         let open: Vec<_> = satex::linter::early::unchecked(&early, records, &analysis).into_iter().cloned().collect();

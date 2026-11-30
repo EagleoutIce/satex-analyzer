@@ -36,3 +36,49 @@ def mixed(pages, cls):
     s.append("\\begin{thebibliography}{99}\n" + "".join(f"\\bibitem{{b{k}}} {words(k, 8)}.\n" for k in range(40)))
     return "".join(s) + "\\end{thebibliography}\n\\end{document}\n"
 
+
+def bigbuild(chapters):
+    """The shape of a big build, as files by name: a book of `chapters` \\include'd chapters with
+    TikZ figures, tables, cross-references by cleveref and varioref, biblatex citations, microtype,
+    hyperref, and the lists that make a build take three and more runs. About five pages a chapter."""
+    main = ("\\documentclass[a4paper,11pt,twoside]{book}\n\\usepackage[T1]{fontenc}\n\\usepackage{lmodern}\n"
+            "\\usepackage[english]{babel}\n\\usepackage{csquotes,amsmath,booktabs,graphicx}\n"
+            "\\usepackage[activate={true,nocompatibility},final]{microtype}\n"
+            "\\usepackage{tikz}\n\\usetikzlibrary{arrows.meta,positioning,calc}\n"
+            "\\usepackage[style=authoryear,backend=biber]{biblatex}\n\\addbibresource{refs.bib}\n"
+            "\\usepackage{varioref}\n\\usepackage{hyperref}\n\\usepackage{cleveref}\n"
+            "\\newcommand{\\term}[1]{\\emph{#1}}\n\\newcounter{claim}[chapter]\n"
+            "\\newcommand{\\claim}[1]{\\refstepcounter{claim}\\par\\noindent\\textbf{Claim \\thechapter.\\theclaim.} #1\\par}\n"
+            "\\begin{document}\n\\frontmatter\n\\tableofcontents\n\\listoffigures\n\\listoftables\n\\mainmatter\n"
+            + "".join(f"\\include{{chap{c}}}\n" for c in range(1, chapters + 1))
+            + "\\backmatter\n\\printbibliography\n\\end{document}\n")
+    keys = ["knuth84", "lamport94", "cousot77", "turing36", "doe20"]
+    bib = "".join(f"@book{{{k},\n  author = {{Author, A{i}}},\n  title = {{Title {words(i, 4)}}},\n  year = {{{1970 + 9 * i}}},\n"
+                  f"  publisher = {{Press}},\n}}\n" for i, k in enumerate(keys))
+    files = {"main.tex": main, "refs.bib": bib}
+    for c in range(1, chapters + 1):
+        s = [f"\\chapter{{{words(c, 3).title()}}}\\label{{ch:{c}}}\n"]
+        for n in range(1, 4):
+            u = c * 10 + n
+            other = (c % chapters + 1) * 10 + n
+            s.append(f"\\section{{{words(u, 4).title()}}}\\label{{sec:{u}}}\n")
+            for i in range(4):
+                s.append(f"{words(u * 5 + i, 120).capitalize()} \\term{{{words(u + i, 2)}}} "
+                         f"\\autocite{{{keys[(u + i) % 5]}}}.\n\n")
+            s.append(f"As \\textcite{{{keys[u % 5]}}} wrote, see \\cref{{sec:{other}}} \\vpageref{{sec:{other}}} "
+                     f"and \\vref{{fig:{u}}}.\n\\claim{{{words(u, 9).capitalize()}.}}\\label{{cl:{u}}}\n")
+            s.append("\\begin{figure}[tb]\\centering\n\\begin{tikzpicture}[node distance=12mm, box/.style={draw, rounded corners, minimum width=14mm}]\n"
+                     f"\\node[box] (a) {{{words(u, 1)}}};\n\\node[box, right=of a] (b) {{{words(u + 1, 1)}}};\n"
+                     "\\node[box, below=of $(a)!0.5!(b)$] (c) {$x_{" + str(u) + "}$};\n"
+                     "\\draw[-Stealth] (a) -- (b);\n\\draw[-Stealth] (b) to[bend left] (c);\n\\draw[-Stealth] (c) to[bend left] (a);\n"
+                     f"\\foreach \\i in {{0,...,{3 + u % 4}}} \\fill[blue!{20 + u % 60}] (\\i*0.4-0.6,-2.6) circle ({1 + u % 3}pt);\n"
+                     f"\\end{{tikzpicture}}\n\\caption{{{words(u, 7).capitalize()}}}\\label{{fig:{u}}}\n\\end{{figure}}\n")
+            if n == 2:
+                s.append("\\begin{table}[tb]\\centering\n\\begin{tabular}{lrr}\\toprule\nName & A & B\\\\\\midrule\n"
+                         + "".join(f"{words(u + k, 1)} & {u * k} & {k}.5\\\\\n" for k in range(1, 6))
+                         + f"\\bottomrule\\end{{tabular}}\n\\caption{{{words(u, 5).capitalize()}}}\\label{{tab:{u}}}\n\\end{{table}}\n"
+                           f"\\Cref{{tab:{u}}} belongs to \\cref{{ch:{c}}}, claim~\\ref{{cl:{u}}} on page~\\pageref{{cl:{u}}}.\n\n")
+            s.append(f"\\begin{{equation}}\\label{{eq:{u}}}\n\\sum_{{k=1}}^{{{u}}} \\frac{{x_k^2}}{{k+1}} = \\int_0^1 f_{{{n}}}(t)\\,dt\n\\end{{equation}}\n"
+                     f"\\Cref{{eq:{u}}} closes \\cref{{sec:{u}}}.\n\n")
+        files[f"chap{c}.tex"] = "".join(s)
+    return files

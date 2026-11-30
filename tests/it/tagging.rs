@@ -341,6 +341,29 @@ fn an_fp_eval_of_an_unknown_integer_forks_only_on_its_length() {
     assert!(a.forks <= SIGN_THEN_LENGTH_FORKS, "{} forks", a.forks);
 }
 
+/// `\fp_eval:n` of a random quotient set in the text. l3fp runs the whole computation inside one
+/// `\romannumeral`, here on unknown digits: every nested number scan parts within its own budget.
+/// Past `limits.scan_forks` choices the expansion around the outermost number scan is cut: what
+/// takes the number would run on text no arm made. The run reads on after it. Bug pinned: 1.68M
+/// forks and 1154 s for this line. An earlier cut of the number scan alone left one unknown token
+/// to l3fp's dispatch, whose runaways in library code refuted every path: the rest of the
+/// document went unread.
+#[test]
+fn an_fp_eval_of_a_random_quotient_ends_as_unknown_text() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\n\\fp_eval:n { round ( \\pdfuniformdeviate 300 / 7 ) }\n\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
+    crate::support::analyze_latex(source);
+    let a = crate::support::analyze_latex(source);
+    assert_eq!(crate::support::body(&a, "after"), "reached");
+    // the cut scan, then what dispatches on its unknown text: a few budgets, never thousands
+    let few = 4 * u64::from(satex::project::config::Config::default().limits.scan_forks);
+    assert!(a.forks <= few, "{} forks", a.forks);
+    assert!(found(&a, "raised-error").is_empty(), "{:?}", found(&a, "raised-error"));
+    assert!(!a.facts.diagnostics.iter().any(|d| d.code == "analysis-ended-early"), "every path was dropped");
+}
+
 /// Soundness of the same document: `\fp_eval:n` of an unknown integer gives that integer's
 /// digits (up to ten, perhaps a sign), so what `\y` ends with must cover them, and the
 /// `\tl_gset:Ne` ends at its own `}`. Bug pinned: past the site's fork budget a widened `\if`

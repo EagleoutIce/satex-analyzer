@@ -2599,6 +2599,26 @@ pub fn math_material(name: &str) -> Option<bool> {
     }
 }
 
+/// Whether some primitive of `p`'s kind has [`math_material`]: one of another kind has none
+/// under any name, so the main loop asks no name for it.
+pub fn math_kind(p: Primitive) -> bool {
+    static KINDS: std::sync::OnceLock<Vec<std::mem::Discriminant<Primitive>>> = std::sync::OnceLock::new();
+    let kinds = KINDS.get_or_init(|| {
+        let mut it = Interner::from_names(Vec::new());
+        let engines = [Engine::Tex, Engine::PdfTeX, Engine::LuaTeX, Engine::XeTeX];
+        let all = engines.into_iter().flat_map(|e| catalog(&mut it, e)).collect::<Vec<_>>();
+        let of = all.iter().filter(|(s, _)| math_material(it.name(*s)).is_some());
+        let mut kinds = Vec::new();
+        for kind in of.filter_map(|(_, m)| m.prim()).map(|p| std::mem::discriminant(&p)) {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        kinds
+    });
+    kinds.contains(&std::mem::discriminant(&p))
+}
+
 pub fn verdict(p: Primitive) -> Judgment {
     use Primitive as P;
     use Verdict as V;

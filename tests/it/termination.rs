@@ -1469,6 +1469,30 @@ fn a_repeated_call_applies_its_kept_effect() {
     assert!(kept.steps * 3 <= ran.steps * 2, "{} steps kept, {} run", kept.steps, ran.steps);
 }
 
+/// Intuition: a replayed call stands for its run, also for what TeX read its arguments' tokens
+/// as. A replay at another call reads that call's tokens: `300` is a number at each of the
+/// three calls, replayed or run. Bug pinned: a replay left the types of its run's tokens only
+/// (the kept call's), so the calls it stood for had untyped arguments, and what the linter
+/// and the editor read of the user's text depended on which calls were replayed.
+#[test]
+fn a_replayed_call_types_the_tokens_of_its_arguments() {
+    let [kept, ran] = memo_runs(
+        "\\countdef\\n=10
+\\def\\upto#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<#1 \\expandafter\\step\\fi}\\step}}
+\\upto{300}\\upto{300}\\upto{300}
+",
+    );
+    assert!(kept.call_memo[1] > 0, "{:?} kept, replayed, saved", kept.call_memo);
+    let types = |a: &satex::analysis::machine::Analysis| {
+        let mut typed: Vec<String> =
+            a.facts.types.iter().map(|(at, ty)| format!("{}:{} {ty:?}", at.line, at.col)).collect();
+        typed.sort();
+        typed
+    };
+    assert!(!types(&ran).is_empty(), "the arguments are typed");
+    assert_eq!(types(&kept), types(&ran));
+}
+
 /// The kept effects are bounded by what they hold, `limits.call_memo_bytes`, not by their
 /// number: 100k effects of any size held a quarter of a thesis run's memory. Past the bound
 /// all go at once and the newest is kept: with room for one, `\a` and `\b` called in turn
@@ -1907,4 +1931,79 @@ fn a_put_into_a_joined_prop_raises_no_error() {
         .map(|d| format!("{} {}", d.code, d.message))
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// Intuition: a kernel is read exactly or not at all. Where `limits.nesting` cuts an expansion
+/// of `latex.ltx`, what that expansion defined is unknown, and every later line of the kernel
+/// meets unknown names. So the format ends at the cut, as at its step budget, and the run
+/// says which limit was too low.
+/// Pins reading on: no budget per line or site holds while a format is read, so the kernel's
+/// error messages recursed on unknown names for 13 minutes and 10 GB. Then it was the stack's
+/// end on a 2 MiB thread that cut. Here the bound is the configured one, far below what the
+/// kernel nests.
+#[test]
+fn a_kernel_build_that_nesting_cuts_ends_at_the_cut() {
+    /// Levels no LaTeX kernel loads within: its first definitions nest deeper.
+    const NESTING: u32 = 3;
+    /// Steps the cut is reached long before, and a kernel read on in spends at once.
+    const STEPS: u64 = 50_000_000;
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("kernel-nesting-cut"));
+    let mut cfg = crate::support::config();
+    cfg.cache.dir = Some(dir.join("cache"));
+    (cfg.limits.nesting, cfg.limits.format_steps) = (NESTING, STEPS);
+    let a = Machine::analyze("\\documentclass{article}\\begin{document}x\\end{document}\n", None, &cfg);
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"nesting-widened") && codes.contains(&"format-truncated"), "{codes:?}");
+    assert!(a.exhausted, "a run without a kernel went on");
+    assert!(!a.limits.iter().any(|l| l.key == "format_steps"), "the kernel was read on past the cut");
+}
+
+/// Intuition: a recursion an undecided test decides is widened after `limits.recursion_depth`
+/// levels, wherever the test reads its arms. Written as expl3 writes every `TF`, the test
+/// returns first and its arm is the caller's next argument: the caller's list has been read
+/// further when the arm calls again, and it is still the same call.
+/// Pins the levels only counting while every list below the test stood where it was: no
+/// level of such a recursion counted, each left a loop head behind, and every new one was
+/// compared with them all. `limits.site_forks` hid it in a document. While a format is read
+/// there is no such budget: a kernel build that a nesting cut had left with unknown names
+/// recursed in `\__msg_use:nnnnnnn` to `limits.expansion_depth`, for 13 minutes and 10 GB.
+#[test]
+fn a_recursion_through_a_test_whose_arms_the_caller_holds_is_widened() {
+    let mut cfg = crate::support::bare();
+    // no budget per site, as while a format is read
+    cfg.limits.site_forks = 0;
+    let source = format!(
+        "{}{}",
+        crate::support::PRELUDE,
+        "\\def\\first#1#2{#1}\\def\\second#1#2{#2}\
+         \\def\\test{\\ifnum\\pdfuniformdeviate2=0 \\expandafter\\first\\else\\expandafter\\second\\fi}\
+         \\def\\rec{\\begingroup\\test{\\rec x}{}\\endgroup}\\rec\\def\\after{1}"
+    );
+    let a = Machine::analyze(&source, None, &cfg);
+    let widened: Vec<&str> =
+        a.facts.diagnostics.iter().filter(|d| d.code == "recursion-widened").map(|d| d.message.as_str()).collect();
+    assert!(matches!(widened[..], [m] if m.contains("decides a recursion")), "{widened:?}");
+    // one head per level, and the one that met them all
+    assert!(a.loop_heads <= usize::from(cfg.limits.recursion_depth) + 1, "{} loop heads", a.loop_heads);
+    assert!(crate::support::definition(&a, "after").is_some(), "the run did not go on past the recursion");
+}
+
+/// Intuition: a nest of `\number` deeper than `limits.nesting` inside an `\edef` is cut at the
+/// bound, and each level above the cut then scans its number from the unknown text the cut
+/// left. Those scans are one nest, so `limits.scan_forks` bounds their choices together and the
+/// `\edef` ends as unknown text. Pins: a choice per level after the cut, 112.7k forks and 3 s
+/// for 350 levels, 240 s for 1500.
+#[test]
+fn a_number_nest_past_the_nesting_bound_forks_within_one_scan_budget() {
+    let cfg = crate::support::bare();
+    let levels = cfg.limits.nesting as usize + 50;
+    let source = format!("{}\\edef\\x{{{}1}}\\def\\after{{1}}", crate::support::PRELUDE, "\\number".repeat(levels));
+    let a = Machine::analyze(&source, None, &cfg);
+    // the cut, then the scans above it charged to one budget (and their replays)
+    let budget = 2 * u64::from(cfg.limits.scan_forks) + 2;
+    assert!(a.forks <= budget, "{} forks", a.forks);
+    assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }

@@ -1,6 +1,6 @@
 name: Bench
 
-# Wall time, memory, steps and forks of the benchmark documents (benches/docs.txt),
+# CPU and wall time, memory, steps and forks of the benchmark documents (benches/docs.txt), each a whole build,
 # one entry per release in doc/site/bench/data.json, shown on the site's
 # Benchmarks page.
 # The release workflow dispatches it for the tag, from main: a tag's copy of this file never changes.

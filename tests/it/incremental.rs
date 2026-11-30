@@ -1636,6 +1636,56 @@ fn the_edge_worker_keeps_the_graph_the_run_keeps() {
     }
 }
 
+/// Call rows (`call_rows`) leave the graph the run makes without them: the same vertices,
+/// edges in the same order, stored bytes and findings. Intuition: a row only says that a
+/// call's vertex and read edges are there already. Covered: a macro called again at one
+/// site (the row answers), redefined between two calls (other definitions read), run by
+/// another call from the file (other reader), re-made by another call (other maker), under
+/// an undecided test (a control dependency: no row), and an edit resumed from a checkpoint
+/// copy (a copy starts without rows). A row that answered after any of these changed
+/// would lose a read edge or a side effect edge here.
+#[test]
+fn call_rows_keep_the_graph_the_run_keeps() {
+    if !installed() {
+        return;
+    }
+    let calls = r"\def\twice#1{#1#1}\def\inner{x}\def\outer{\inner\inner}\def\remake{\def\inner{y}}
+\def\again#1{\ifnum#1>0 \outer\expandafter\again\expandafter{\number\numexpr#1-1\relax}\fi}
+\again{9}\outer\remake\outer\again{3}\def\inner{z}\twice{\outer}\remake\again{2}
+\ifnum\pdfuniformdeviate2=0 \outer\remake\outer\fi\again{2}
+";
+    let doc = PARAGRAPHS.replacen(r"\def\name{first}", &format!("{calls}\\def\\name{{first}}"), 1);
+    assert_ne!(doc, PARAGRAPHS, "the calls are in the document");
+    let graph = |a: &Analysis| {
+        let g = &a.graph;
+        let edges: Vec<_> = (0..g.len() as u32).map(|v| g.outgoing(v).to_vec()).collect();
+        (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"), said(a))
+    };
+    let runs = |on: bool| {
+        // One folder for both: what the runs say names the file.
+        let dir = crate::support::tmp_root().join("incremental-call-rows");
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        let mut cfg = crate::support::config();
+        // No caches, as for the edge worker: a kernel cache another test stores changes the graph.
+        (cfg.call_rows, cfg.cache.enabled) = (on, false);
+        let mut checkpoints = Checkpoints::new(&cfg).every(64);
+        std::fs::write(&main, &doc).unwrap();
+        let mut out = vec![graph(&checkpoints.analyze(&doc, &main))];
+        let text = doc.replacen("that the edits change", "that one edit changed", 1);
+        std::fs::write(&main, &text).unwrap();
+        out.push(graph(&checkpoints.analyze(&text, &main)));
+        let _ = std::fs::remove_dir_all(&dir);
+        out
+    };
+    let (off, on) = (runs(false), runs(true));
+    for (i, (off, on)) in off.iter().zip(&on).enumerate() {
+        assert!(off.0 == on.0, "graph {i}: edges differ");
+        assert!(off.1 == on.1, "graph {i}: stored bytes differ");
+        assert_eq!(first_difference(&off.2, &on.2), None, "graph {i}");
+    }
+}
+
 /// The number the run gave font `name` at its design size.
 fn font_number(analysis: &Analysis, name: &str) -> Option<u32> {
     analysis.fonts.iter().find_map(|(&n, f)| (f.name == name).then_some(n))
@@ -1711,4 +1761,184 @@ fn a_rerun_meets_the_run_before_in_a_file_it_numbered_apart() {
     assert!(err.contains("satex: build run 1 took"), "the build ran once: {err}");
     let met = err.lines().filter(|l| l.starts_with("satex: state at ") && l.contains("chap.tex:")).count();
     assert!(met > 0, "no checkpoint in the chapter compared with the run before");
+}
+
+/// Builds `text` as `main.tex` of a directory of its own, the kept call effects of a run carried
+/// into the rerun (`limits.call_memo_carry`) as `carry` says: each run's analysis.
+fn carried_build(tag: &str, text: &str, carry: u8) -> Vec<Analysis> {
+    let dir = crate::support::tmp_root().join(format!("incremental-carry-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    std::fs::write(&main, text).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.limits.call_memo_carry = carry;
+    let runs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let heard = runs.clone();
+    checkpoints.between_runs = Some(Box::new(move |a: &Analysis| heard.borrow_mut().push(a.clone())));
+    let last = Machine::build(&mut checkpoints, text, &main, &cfg, false);
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut runs = runs.take();
+    runs.push(last);
+    runs
+}
+
+/// What a run says, but how many steps it ran itself ([`said`]): a replay stands for its steps.
+fn said_but_steps(analysis: &Analysis) -> Vec<String> {
+    said(analysis).into_iter().filter(|l| !l.starts_with("steps|")).collect()
+}
+
+/// The final text of macro `name`, detokenized.
+fn text_of(analysis: &Analysis, name: &str) -> String {
+    let sym = analysis.interner.lookup(name);
+    let text = sym.and_then(|s| analysis.env.slot(s)).and_then(|b| b.meaning.as_macro().cloned());
+    text.map(|m| satex::engine::tex::detokenize(&m.replacement_text, &analysis.interner)).unwrap_or_default()
+}
+
+/// A loop of a few hundred steps that only counts: what it leaves is the count in `\m`.
+const COUNTING: &str = "\\newcount\\n \\newcount\\m
+\\def\\upto#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<#1 \\expandafter\\step\\fi}\\step\\global\\m=\\n}}
+";
+
+/// Intuition: a build's rerun meets the calls its first run met. A call the first run kept the
+/// effect of (met twice) is replayed in the rerun at its first meeting: the rerun runs fewer
+/// steps by such calls, takes the same TeX steps, and says what it says without the carry.
+/// Behaviour pinned: each rerun started with no kept effects (they are made after the preamble),
+/// so every pure call of a thesis ran again in every build run.
+#[test]
+fn a_rerun_replays_the_calls_its_first_run_kept() {
+    if !installed() {
+        return;
+    }
+    let text = format!(
+        "\\documentclass{{article}}\n{COUNTING}\\begin{{document}}\n\\section{{One}}\\label{{one}}\n\\upto{{299}}\\upto{{300}}\\upto{{300}}\nSee \\ref{{one}}.\n\\end{{document}}\n"
+    );
+    let (on, off) = (carried_build("pure", &text, 1), carried_build("pure", &text, 0));
+    assert_eq!((on.len(), off.len()), (2, 2), "a label and its reference take two runs");
+    let ([first, rerun], [first_off, rerun_off]) = (&on[..], &off[..]) else { unreachable!() };
+    assert_eq!(first.steps, first_off.steps, "the first run carries nothing in");
+    let [_, replayed, saved] = rerun.call_memo_carried;
+    assert!(replayed > 0, "no kept effect of the first run was replayed: {:?}", rerun.call_memo_carried);
+    // A replay counts the step of its call besides the steps its run took: one per replay.
+    let memo = |a: &Analysis| (a.steps, a.call_memo, a.call_memo_carried);
+    let apart = rerun.tex_steps().abs_diff(rerun_off.tex_steps());
+    assert!(apart <= rerun.call_memo[1], "{:?} {:?}", memo(rerun), memo(rerun_off));
+    assert!(
+        rerun.steps + saved / replayed <= rerun_off.steps,
+        "{} steps carried, {} not",
+        rerun.steps,
+        rerun_off.steps
+    );
+    assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
+}
+
+/// Intuition: a kept effect replays only while every name its run read holds what it held. A
+/// call that reads a label's name reads what the first run's `.aux` did not define and the
+/// rerun's does: its effect of the first run does not stand in the rerun, which runs it.
+/// Bug it guards: a carried effect replayed on what the run before read gives the first run's
+/// result in the rerun (here `\got` without the `x` the label adds).
+#[test]
+fn a_carried_effect_that_read_what_the_aux_changed_runs_again() {
+    if !installed() {
+        return;
+    }
+    let reads = "\\def\\uptoref#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<#1 \\expandafter\\step\\fi}\\step\\xdef\\got{\\the\\n\\ifcsname r@one\\endcsname x\\fi}}}\n";
+    let text = format!(
+        "\\documentclass{{article}}\n{COUNTING}{reads}\\begin{{document}}\n\\upto{{299}}\\upto{{300}}\\upto{{300}}\n\\uptoref{{299}}\\uptoref{{300}}\\uptoref{{300}}\n\\section{{One}}\\label{{one}}\n\\end{{document}}\n"
+    );
+    let (on, off) = (carried_build("aux", &text, 1), carried_build("aux", &text, 0));
+    let (rerun, rerun_off) = (on.last().unwrap(), off.last().unwrap());
+    assert_eq!(on.len(), 2);
+    assert!(rerun.call_memo_carried[1] > 0, "the pure calls replay: {:?}", rerun.call_memo_carried);
+    assert_eq!(text_of(rerun_off, "got"), "300x");
+    assert_eq!(text_of(rerun, "got"), "300x", "the first run's effect replayed");
+    assert!(rerun.tex_steps().abs_diff(rerun_off.tex_steps()) <= rerun.call_memo[1]);
+    assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
+}
+
+/// Intuition: a replayed call makes its definitions as its run made them, at their sites. The
+/// branch a call takes on `300` defines `\gotbig` at a site no call of the rerun ran before the
+/// replay: the definition's vertex is made at its site in the rerun's graph, and go-to-definition
+/// and the definition facts are those of the rerun without the carry.
+/// Bug it guards: a carried definition naming the first run's vertex by its number, which the
+/// rerun gives another site (vertices are numbered as first met, and the `.aux` moves them).
+#[test]
+fn a_carried_definition_keeps_its_site() {
+    if !installed() {
+        return;
+    }
+    let branchy = "\\def\\uptobig#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<#1 \\expandafter\\step\\fi}\\step\\ifnum#1>299 \\gdef\\gotbig{big}\\else\\gdef\\gotsmall{small}\\fi\\global\\m=\\n}}\n";
+    let text = format!(
+        "\\documentclass{{article}}\n{COUNTING}{branchy}\\begin{{document}}\n\\section{{One}}\\label{{one}}\n\\uptobig{{299}}\\uptobig{{300}}\\uptobig{{300}}\nSee \\ref{{one}}.\n\\end{{document}}\n"
+    );
+    let (on, off) = (carried_build("defs", &text, 1), carried_build("defs", &text, 0));
+    let (rerun, rerun_off) = (on.last().unwrap(), off.last().unwrap());
+    assert!(rerun.call_memo_carried[1] > 0, "nothing replayed: {:?}", rerun.call_memo_carried);
+    let sites = |a: &Analysis| -> Vec<String> {
+        let sym = a.interner.lookup("gotbig");
+        let b = sym.and_then(|s| a.env.slot(s)).cloned();
+        let defs = b.map(|b| b.defs.to_vec()).unwrap_or_default();
+        defs.iter().filter_map(|&d| a.graph.vertex(d)).map(|v| at(a, v.span)).collect()
+    };
+    assert!(!sites(rerun_off).is_empty(), "\\gotbig has a definition site");
+    assert_eq!(sites(rerun), sites(rerun_off), "go-to-definition of a carried definition");
+    assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
+}
+
+/// `body` set in one paragraph after the counting loop and `\probe`, which counts and then
+/// keeps in `\got` the space factor of the list being built.
+fn in_a_paragraph(body: &str, memo: bool) -> Analysis {
+    let probe = "\\def\\probe{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step\\xdef\\got{\\the\\spacefactor}}}\n";
+    let text =
+        format!("\\documentclass{{article}}\n{COUNTING}{probe}\\begin{{document}}\nx{body}\n\\end{{document}}\n");
+    let mut cfg = crate::support::config();
+    if !memo {
+        cfg.limits.call_memo_steps = 0;
+    }
+    Machine::analyze(&text, None, &cfg)
+}
+
+/// Intuition: a call that only computes never looks at the list being built, so its kept
+/// effect stands whatever was set since. Words between two such calls are no reason to run
+/// the second.
+/// Bug pinned: a kept effect compared the list's size at its start, so the third `\upto`
+/// after two words ran again, as every pure call between text did (129k refusals in one
+/// sankey diagram).
+#[test]
+fn a_kept_effect_that_never_looked_at_the_list_stands_after_text() {
+    if !installed() {
+        return;
+    }
+    let (apart, close) = (
+        in_a_paragraph("\\upto{300}\\upto{300} two words \\upto{300}", true),
+        in_a_paragraph("\\upto{300}\\upto{300}\\upto{300}", true),
+    );
+    assert!(close.call_memo[1] > 0, "the third call replays the second: {:?}", close.call_memo);
+    assert_eq!(apart.call_memo[1], close.call_memo[1], "words between the calls: {:?}", apart.call_memo);
+    let off = in_a_paragraph("\\upto{300}\\upto{300} two words \\upto{300}", false);
+    // A replay counts the step of its call besides the steps its run took.
+    assert!(apart.tex_steps().abs_diff(off.tex_steps()) <= apart.call_memo[1]);
+}
+
+/// Intuition: a call that asks for the list's space factor looked at the
+/// list, so its kept effect stands only on the list it met. After a full stop and a space
+/// the same call gives another answer and must run. So must one met while a word is being
+/// set: its first command ends the word, which the kept effects of calls between words did not.
+/// Bug it guards: a kept effect that drops the list from what it needs although its run read
+/// it replays the first answer (`\two` equal to `\one`).
+#[test]
+fn a_kept_effect_that_looked_at_the_list_runs_again_after_text() {
+    if !installed() {
+        return;
+    }
+    let body = "\\probe\\probe\\probe\\xdef\\one{\\got}. \\probe\\xdef\\two{\\got}\\probe\\xdef\\three{\\got}y\\probe\\xdef\\four{\\got}";
+    let (on, off) = (in_a_paragraph(body, true), in_a_paragraph(body, false));
+    assert!(on.call_memo[1] > 0, "the probes at one list replay: {:?}", on.call_memo);
+    assert_ne!(text_of(&off, "one"), text_of(&off, "two"), "the list differs");
+    assert_ne!(text_of(&off, "three"), text_of(&off, "four"), "a word being set ends");
+    for name in ["one", "two", "three", "four"] {
+        assert_eq!(text_of(&on, name), text_of(&off, name), "\\{name}");
+    }
+    assert_eq!(first_difference(&said_but_steps(&on), &said_but_steps(&off)), None);
 }

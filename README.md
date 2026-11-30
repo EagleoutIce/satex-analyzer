@@ -89,6 +89,7 @@ Commands:
   cache         The interpreted LaTeX2e kernel and the package caches.  Without a further command, prints their status
   compile       Build the document with its build system (arara directives, a Tectonic.toml, latexmk, or the engine) and explain each error and warning the log reports by what the analysis found there.  The build runs the project's own code and build files, so build only projects you trust
   install       Install the packages the document loads that this machine does not have.  Asks first, never elevates, and is never run by `lint --fix`
+  updates       Whether each package the document loads is its newest release (`updates.index`), and with `updates.changes` what the newest defines differently, from running both
   tokens        The token stream the mouth produces
   completions   Print the shell completion script: bash, zsh, fish, elvish or powershell.  Values complete from the running binary.  `install [bash|zsh|fish]` registers it in that shell's startup file. Without a shell, it does so in every shell installed or in use
   lsp           A Language Server Protocol server: a thin facade over the queries and lints above, driven by `initialize`/`didOpen`/`didChange` instead of one-shot arguments.  Stdio by default, `--port` switches to TCP
@@ -220,7 +221,7 @@ style (10)
          = hint: add `\usepackage{siunitx}`, set column 2 as `S` and brace its header: `{Score}`
 
   ● S040 primitive-tex-command (1)
-… 50 more lines omitted
+… 53 more lines omitted
 ```
 
 <details>
@@ -423,7 +424,7 @@ $ satex lint -f samples/paper.tex --format github
 ::notice file=samples/paper.tex,line=22,col=1,title=S040 primitive-tex-command::`\csname` is plain TeX. Here it uses a control sequence by name
 ::notice file=samples/preamble.tex,line=1,col=1,title=S049 unused-definition::\hello is never used
 ::notice file=samples/paper.tex,line=14,col=1,title=S049 unused-definition::\WeirdMore is never used
-… 5 more lines omitted
+… 6 more lines omitted
 ```
 
 </details>
@@ -461,7 +462,7 @@ $ satex explain -f samples/paper.tex '\usepackage'
   reference      https://texdoc.org/serve/source2e/0
   file           /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx:18619
 
-\usepackage @ latex.ltx:9521:22
+\usepackage @ latex.ltx:18662:15
   tag            alias
   when           document
   context        outside environments
@@ -477,7 +478,7 @@ $ satex explain -f samples/paper.tex '\usepackage'
   may_expand     \@fileswithoptions
   body           \@latex@error {Can be used only in preamble}\@eha 
   reference      https://texdoc.org/serve/source2e/0
-  file           /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx:9521
+  file           /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx:18662
 ```
 </details>
 
@@ -575,7 +576,7 @@ $ satex scope -f samples/paper.tex --at 20:1
 tag          name                           effecti…  does      file                
 macro        \Weird                         \Weird …            paper.tex           @ paper.tex:16:1
 macro        \WeirdMore                     \WeirdM…            paper.tex           @ paper.tex:14:1
-… 10265 more lines omitted
+… 10603 more lines omitted
 ```
 
 </details>
@@ -592,7 +593,7 @@ performance (1)
     paper.tex:26:1  4 packages requested directly, 275 files read, 82% of the tokens the build takes
       26 │ \begin{document}
          │ ^^^^^^
-… 6 more lines omitted
+… 5 more lines omitted
 ```
 
 `--timings` breaks the time down per phase and file, `--stats` sums up counts and wall time. Both measure the run itself and change between runs.
@@ -604,10 +605,10 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 ```text
 $ satex cache
 cache ~/.cache/satex
-  kernel     /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx · 197.8k definitions · cached
-  pruned     63 caches, 72.3 MiB: no build can use them, or past limits.cache_size
-  packages   418 stored, 954.0 MiB
-… 2 more lines omitted
+  kernel     /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx · 197.9k definitions · cached
+  packages   356 stored, 799.9 MiB
+  prepare    `satex cache build` builds 116 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +110
+… 1 more line omitted
 ```
 
 </details>
@@ -628,7 +629,7 @@ macro   \hello                                                       world     p
 macro   \highlight   #1        Standard single-argument macros.      \textbf…  paper.tex     @ paper.tex:11:13
 macro   \norm        #1                                              \left \…  paper.tex     @ paper.tex:12:13
 macro   \WeirdMore   super #…                                         #1       paper.tex     @ paper.tex:14:1
-… 2 more lines omitted
+… 3 more lines omitted
 ```
 
 <details>
@@ -693,7 +694,7 @@ index   step         name                        detail    arguments       file
 8412    open-file    \article                    /usr/lo…                  paper.tex      @ paper.tex:1:1
 10261   expand       \par                                                  paper.tex      @ paper.tex:2:1
 10268   expand       \newif                                \ifdraft        paper.tex      @ paper.tex:3:1
-… 185 more lines omitted
+… 186 more lines omitted
 ```
 
 </details>

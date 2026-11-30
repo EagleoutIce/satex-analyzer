@@ -1035,7 +1035,11 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                     places.mark(analysis, &mut documents, &bodies, site, spot, &piece, &mut line, &mut keys);
                     // a page that broke before the paragraph's first character stands before it
                     if fresh {
-                        breaks(&mut out, i, site);
+                        // characters boxed up to the paragraph's start are its own (a heading's number)
+                        let start = text.par_starts.get(text.par_starts.partition_point(|s| (s.0 as usize) < i));
+                        let own = |s: u32| text.boxed.iter().any(|b| b.0 as usize <= i && b.1 == s);
+                        let upto = start.map(|s| s.0).filter(|&s| s as usize > i && own(s));
+                        breaks(&mut out, upto.map_or(i, |s| s as usize), site);
                     }
                 }
                 // a font set under an undecided conditional shows from the next sure character

@@ -42,6 +42,8 @@ pub(super) struct Taker<'a> {
     /// What gets the preview once the run reaches `stop`, which then goes on: a copy is concluded
     /// there ([`Machine::hand_preview`]). Without it the run halts at `stop`.
     preview: Option<Box<Pending>>,
+    /// The prefixes this run hands on ([`Machine::hand_prefix`]).
+    pub(super) stream: Option<Box<super::stream::Streaming>>,
 }
 
 /// A paragraph preview the run hands on at its end: the hook, the main file and its text, the
@@ -596,7 +598,7 @@ impl Machine<'_> {
             (!Rc::ptr_eq(&self.outputs, &old.outputs) && self.outputs != old.outputs, "files written"),
             (!Rc::ptr_eq(&self.pending, &old.pending) && self.pending != old.pending, "writes held"),
             ((self.mode, self.list) != (old.mode, old.list) || !lax && self.pages != old.pages, "mode or pages"),
-            (!lax && self.natural != old.natural, "page so far"),
+            (!lax && self.natural.peek() != old.natural.peek(), "page so far"),
             (self.out.graph.len() != old.out.graph.len(), "graph"),
             // In one order: the rest's records name files by number.
             (!self.out.files.iter().map(|f| &f.path).eq(old.out.files.iter().map(|f| &f.path)), "files read"),
@@ -685,7 +687,7 @@ fn held(list: &[Checkpoint]) -> usize {
 
 /// The file being read and whether a lookahead put tokens back above it.
 /// Token lists already read to their end are skipped: TeX drops them at the next read.
-fn reading_file(input: &super::Input) -> Option<(&Mouth, bool)> {
+pub(super) fn reading_file(input: &super::Input) -> Option<(&Mouth, bool)> {
     reading_file_after(input, 0)
 }
 
@@ -854,6 +856,9 @@ pub struct Checkpoints<'a> {
     end: Option<Box<Machine<'a>>>,
     /// When the build's first run started. `limits.seconds` counts from here for every run.
     pub build_started: Option<std::time::Instant>,
+    /// The package caching of the build's finished runs ([`Analysis::caching`]): each run starts
+    /// with it, so its own time and `limits.seconds` count no caching twice and none not at all.
+    pub build_caching: std::time::Duration,
     /// Called after each run of a build that is followed by another run.
     pub between_runs: Option<BetweenRuns>,
     /// A build an earlier process left between two runs: the next build goes on from it.
@@ -868,6 +873,8 @@ pub struct Checkpoints<'a> {
     /// later run does not: it reads build files this run read otherwise, and the rest of this
     /// run, kept, is a second run in memory.
     pub meet: bool,
+    /// The last build run's kept effects, for its rerun ([`super::calls::MemoCarry`]).
+    pub(super) memo_carry: Option<super::calls::MemoCarry>,
 }
 
 impl<'a> Checkpoints<'a> {
@@ -949,12 +956,14 @@ impl<'a> Checkpoints<'a> {
             placed: 0,
             end: None,
             build_started: None,
+            build_caching: std::time::Duration::ZERO,
             between_runs: None,
             pending: None,
             hooks: RunHooks::default(),
             defer_drops: false,
             buried: None,
             meet: true,
+            memo_carry: None,
         }
     }
 
@@ -1031,15 +1040,20 @@ impl<'a> Checkpoints<'a> {
             }
         };
         m.started = *self.build_started.get_or_insert(m.started);
+        m.out.caching += self.build_caching;
         // The last run's lists and names keep their numbers in this one, its own new ones come
         // after: what both runs make is numbered alike, whatever the edit made in between. A
         // name is only ever asked for its meaning (tex.web § 259 `id_lookup`: one never seen
         // and one undefined are the same to TeX), so more names change nothing.
         // After an edit only: a rerun of the same text meets nothing, and numbers as a run from the start does.
         // `cache.reruns`: a build's rerun is numbered like the run before too, to be compared with it.
-        let like_last = change.is_some() || self.cfg.cache.reruns && !self.meet;
+        // `limits.call_memo_carry`: a rerun numbered so takes the kept effects of the run before.
+        let carry = self.memo_carry.take().filter(|_| !self.meet);
+        let like_last = change.is_some() || (self.cfg.cache.reruns || carry.is_some()) && !self.meet;
+        let mut alike = false;
         if let Some(end) = self.end.as_ref().filter(|_| self.resumed.is_some() && like_last) {
-            match m.kp.grown(&end.kp, self.cfg.limits.list_items) {
+            let lists = m.kp.grown(&end.kp, self.cfg.limits.list_items);
+            match lists {
                 Some(lists) => m.kp = lists,
                 // This run numbers its lists apart from the last run's: it cannot take that
                 // run's rest and goes on to the document's end. Said, with the setting to raise.
@@ -1049,9 +1063,14 @@ impl<'a> Checkpoints<'a> {
                 ),
                 None => {}
             }
-            if end.out.interner.holds(&m.out.interner) {
+            let names = end.out.interner.holds(&m.out.interner);
+            if names {
                 m.out.interner = end.out.interner.clone();
             }
+            alike = names && m.kp.holds(&end.kp);
+        }
+        if let Some(carry) = carry.filter(|_| alike) {
+            m.import_memos(carry);
         }
         let edit = changed.map(|line| (PathBuf::from(&m.out.files[usize::from(id)].path), line)).or(edit);
         // Known exactly when the last run's text of the edited file is.
@@ -1112,7 +1131,9 @@ impl<'a> Checkpoints<'a> {
         m.checkpoints.on = Some(Box::new(taking));
         m.env.touched.track(std::mem::take(&mut self.used), m.out.steps);
         let (clock, from) = (std::time::Instant::now(), m.out.steps);
+        m.stream(id, source);
         m.run_guarded();
+        m.stream_end();
         self.used = m.env.touched.times();
         let ran = (clock.elapsed(), m.out.steps - from);
         let mut laps = crate::util::progress::Laps::new(self.cfg.verbose >= 2, "after the run");
@@ -1154,6 +1175,20 @@ impl<'a> Checkpoints<'a> {
             self.ran = (m.out.steps, m.out.steps);
         }
         laps.lap("texts");
+        if self.cfg.verbose >= 2 && m.out.call_memo_carried[0] > 0 {
+            let [kept, replayed, steps] = m.out.call_memo_carried;
+            let misses = (super::calls::MISFITS.iter().zip(m.memo_misses))
+                .filter(|(_, n)| *n > 0)
+                .map(|(why, n)| format!("{why} {n}"))
+                .collect::<Vec<_>>();
+            crate::util::progress::note!(
+                "satex: kept effects of the run before: {kept} handed on, {replayed} replayed for {steps} steps. Not standing: {}",
+                misses.join(", ")
+            );
+        }
+        if self.cfg.limits.call_memo_carry > 0 && super::IN_BUILD.get() {
+            self.memo_carry = Some(m.export_memos());
+        }
         self.end = Some(Box::new(m.clone()));
         laps.lap("end kept");
         drop(laps);
@@ -1256,6 +1291,7 @@ impl<'a> Checkpoints<'a> {
         m.input = input;
         m.checkpoints.resume = Some(Box::new(drive));
         m.started = self.build_started.unwrap_or_else(std::time::Instant::now);
+        m.out.caching = self.build_caching;
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
         crate::project::overlay::log(true);
         let from = m.out.steps;
@@ -1350,7 +1386,7 @@ impl<'a> Checkpoints<'a> {
         }
         let change = Change { path, was, lo: at as u32 + 1, hi: (at as u32 + 1, at as u32 + 1) };
         // The time limit is the build's: this run is none of it.
-        self.build_started = None;
+        (self.build_started, self.build_caching) = (None, std::time::Duration::ZERO);
         let before = self.list.len();
         let placed = resumed.is_some() && self.plant(&change, &old, &log);
         if placed {
@@ -1443,6 +1479,7 @@ impl<'a> Checkpoints<'a> {
             // `limits.seconds` bounds the whole build, so a resumed run gets only
             // the time the earlier runs left. The limit only stops a run, it never changes its result.
             m.started = self.build_started.unwrap_or_else(std::time::Instant::now);
+            m.out.caching = self.build_caching;
             m.checkpoints.resume = Some(Box::new(drive));
             crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
             if let Some((mouth, _)) = reading_file_after(&m.input, 1) {

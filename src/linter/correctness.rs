@@ -1395,7 +1395,9 @@ fn catcode_escapes_group(report: &mut Report) {
             continue;
         }
         let at = sites.iter().find(|(_, key)| key.starts_with(character)).map(|(span, _)| *span).unwrap_or_default();
-        report.add(
+        // What a stopped run did not read may restore it.
+        report.add_at_end(
+            "restored",
             at,
             &character.to_string(),
             format!("`{character}` still has category code {code} at the end of the run"),
@@ -1408,7 +1410,8 @@ fn expl_syntax_left_on(report: &mut Report) {
     if report.analysis.catcodes.get('_') != crate::engine::tex::Catcode::Letter {
         return;
     }
-    report.add(
+    report.add_at_end(
+        "switched off",
         Span::default(),
         "\\ExplSyntaxOn",
         "expl3 syntax is still in force at the end of the run".into(),

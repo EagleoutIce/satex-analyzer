@@ -539,6 +539,29 @@ fn stats_hotspots_show_the_loop_line() {
     assert!(steps.contains("loop.tex:3"), "the loop's line is not a hotspot: {steps}");
 }
 
+/// Intuition: a benchmark may only compare the times of runs that did the same, so
+/// `--stats-json` names what "the same" is beyond the steps: the build's runs and the pages
+/// shipped. Pins that
+/// `scripts/bench.py` had only the steps to tell a faster run from one that did less.
+#[test]
+fn stats_json_names_what_a_benchmark_compares() {
+    let dir = fresh("stats-json");
+    let pages = ["a", "b"];
+    let source: String = pages.iter().map(|p| format!("\\shipout\\hbox{{{p}}}\n")).collect();
+    std::fs::write(dir.join("pages.tex"), format!("\\catcode`\\{{=1 \\catcode`\\}}=2\n{source}\\end\n"))
+        .expect("write document");
+    let output = crate::support::satex()
+        .args(["lint", "--no-config", "--stats-json", "-f", "pages.tex", "--set", "load.format=false"])
+        .current_dir(&dir)
+        .output()
+        .expect("satex runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stats = stderr.lines().rev().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+    let stats = stats.unwrap_or_else(|| panic!("no statistics: {stderr}"));
+    assert_eq!(stats["pages"], pages.len(), "{stats}");
+    assert_eq!(stats["runs"], 1, "nothing is read back, so one run: {stats}");
+}
+
 /// `\includegraphics[width=…]` of a PDF: graphics normalizes the scale
 /// factor's unknown digits one digit at a time (`\GPT@Reverse`,
 /// `\GPT@ZapLeadingZeros`), which must meet its fixpoint and not run away.

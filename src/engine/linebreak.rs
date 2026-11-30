@@ -1067,12 +1067,12 @@ impl Machine<'_> {
     /// `item` goes onto the current paragraph's recorded list; `None`
     /// stops following it.
     pub(crate) fn record_item(&mut self, item: Option<Kp>) {
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         match item {
             Some(k) => self.kp_push(&mut n.para.items, k),
             None => n.para.items = None,
         }
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// Arena list `id` as a list of its own, with its marks' texts.

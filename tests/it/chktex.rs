@@ -1914,7 +1914,7 @@ fn a_symbol_named_by_document_text_is_not_the_documents_character() {
     if satex::project::paths::which("kpsewhich").is_err() {
         return;
     }
-    let root = crate::support::tmp_root().join(format!("satex-chktex-symbol-{}", std::process::id()));
+    let root = crate::support::stable_dir("chktex-symbol");
     let (dir, lib) = (root.join("doc"), root.join("lib"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::create_dir_all(&lib).unwrap();

@@ -96,6 +96,16 @@
           ],
           "x-example": "off: an `fp` widened by a cut is any text, and `\\fp_use:N` of it runs away"
         },
+        "file_size_digits": {
+          "default": true,
+          "description": "know how many digits the size of a project file has (`\\pdffilesize`), not only that it is not empty",
+          "type": "boolean",
+          "x-affects": [
+            "precision",
+            "speed"
+          ],
+          "x-example": "off: `\\file_if_exist:nT{chapter.tex}` forks on how long the size is, at every `\\input` and `\\includegraphics`"
+        },
         "join_paths_at": {
           "default": [
             {
@@ -217,6 +227,10 @@
           ],
           "x-example": "off: each run reads `latex.ltx` again, seconds instead of milliseconds"
         },
+        "files": {
+          "default": false,
+          "type": "boolean"
+        },
         "index": {
           "description": "packages `satex cache build` prepares, or, when empty, whatever ordinary runs already found expensive to interpret (measured, not a hand-picked list)",
           "properties": {
@@ -336,6 +350,11 @@
         }
       },
       "type": "object"
+    },
+    "call_rows": {
+      "default": true,
+      "description": "answer a macro call met again at a site, in the state of its last time, from one row of the dependency graph. Off, every call looks its vertex and edges up",
+      "type": "boolean"
     },
     "clock": {
       "default": "now",
@@ -2738,6 +2757,14 @@
       ],
       "x-example": "`expand_in_reports: ['\\today']`"
     },
+    "fast": {
+      "default": true,
+      "description": "expand a macro whose arguments lie whole and concrete in a token list by TeX's own rules alone, without the full machine's records and termination checks (the kernel's build only, for now). Off, every call goes through the full machine",
+      "type": "boolean",
+      "x-affects": [
+        "speed"
+      ]
+    },
     "gaps": {
       "description": "what SaTeX could not follow, and how it reports that",
       "properties": {
@@ -2970,6 +2997,17 @@
             "speed"
           ],
           "x-example": "bounds the memory a long tikz document spends on them"
+        },
+        "call_memo_carry": {
+          "default": 0,
+          "description": "experimental: a build's rerun takes the kept effects and the calls met once of the run before. 2: the first run also keeps calls met once. 0 = off",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed",
+            "memory"
+          ],
+          "x-example": "1 replays a thesis' pure calls its first run kept in the second"
         },
         "call_memo_entries": {
           "default": 100000,
@@ -3287,6 +3325,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "line_choices": {
+          "default": 4,
+          "description": "most lines one written line of a joined build file (.aux, .toc) may be one of, each for the paths that wrote it. Past it the line is unknown. Also the most numbers a joined written number spans (40..43) before it is any number",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "precision",
+            "speed"
+          ],
+          "x-example": "8 keeps more \\@input choices of a chapter aux apart"
+        },
         "line_overruns": {
           "default": 16,
           "description": "overruns of one line's budget before the run stops",
@@ -3404,13 +3453,13 @@
         },
         "nesting": {
           "default": 300,
-          "description": "how deeply steps nest inside scans, and quantities inside quantities (`\\numexpr(\\numexpr(…`), before the nesting is widened. The stack bounds it too",
+          "description": "how deeply steps nest inside scans, and quantities inside quantities (`\\numexpr(\\numexpr(…`), before the nesting is widened. It decides alone, on every machine: limits.stack holds it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
             "output"
           ],
-          "x-example": "`nesting: 1000` follows deeper nesting where the stack allows it"
+          "x-example": "`nesting: 1000` follows deeper nesting"
         },
         "output_forks": {
           "default": 0,
@@ -3563,6 +3612,17 @@
           ],
           "x-example": "a group with millions of `\\def` stops here"
         },
+        "scan_forks": {
+          "default": 64,
+          "description": "how many undecided choices one number scan may meet, replays and the scans inside it counted, before the expansion around it is cut. 0 = never",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "precision",
+            "speed"
+          ],
+          "x-example": "`\\fp_eval:n` of a random number runs in one `\\romannumeral`"
+        },
         "scan_site_factor": {
           "default": 16,
           "description": "site_forks inside a value scan, as a factor: its arms join where the scan ends",
@@ -3605,6 +3665,16 @@
             "speed"
           ],
           "x-example": "lower: a `\\foreach` with unknown bounds finishes faster but knows less"
+        },
+        "stack": {
+          "default": "256.0 MiB",
+          "description": "the stack of a run. The threads satex starts have it, and a run on a thread with less than half of it free moves to a fresh one. A run that used a quarter of it is cut there, which limits.nesting is meant to do first. Only touched pages cost memory",
+          "type": "string",
+          "x-affects": [
+            "memory",
+            "output"
+          ],
+          "x-example": "`stack: 1GiB` with `nesting: 1200`"
         },
         "steps": {
           "default": 4000000000,
@@ -5758,6 +5828,51 @@
             "output"
           ],
           "x-example": "`trim: false`: the slice also keeps every package and what `\\begin{document}` reads"
+        }
+      },
+      "type": "object"
+    },
+    "stream": {
+      "description": "a run's findings while it goes on: the editor, the playground and a terminal show what the lines read so far gave, marked provisional, and the run's end replaces them",
+      "properties": {
+        "after_ms": {
+          "default": 1000,
+          "description": "how long a run goes on before its first findings show",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`5000`: only runs longer than five seconds show findings early"
+        },
+        "enabled": {
+          "default": true,
+          "description": "hand on what a run found so far",
+          "type": "boolean",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`false`: findings show only once a run ended"
+        },
+        "every_ms": {
+          "default": 2000,
+          "description": "how long a run goes on between two updates at least",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`10000`: an update every ten seconds at most"
+        },
+        "share_percent": {
+          "default": 5,
+          "description": "the share of a run's time the updates may take at most: after an update that took t, the next waits t * (100 - share) / share",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`2`: a big document updates rarely, its run takes 2 % longer at most"
         }
       },
       "type": "object"

@@ -1,0 +1,8 @@
+# A/B corpus of scripts/bench.py --ab: public, small enough for nine pairs. Same lines as docs.txt.
+# gen:bigbuild-N has the shape of a big build: N chapters in files, TikZ, biblatex, microtype, four runs.
+benches/docs/thesis/main.tex
+gen:bigbuild-2
+benches/docs/tikz_diagrams.tex
+benches/docs/biblatex_biber.tex
+benches/docs/microtype_doc.tex
+benches/docs/big_refs.tex

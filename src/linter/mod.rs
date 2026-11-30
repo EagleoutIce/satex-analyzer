@@ -617,12 +617,31 @@ impl<'a> Report<'a> {
         }
         // a budget (`limits.seconds`) stopped the run: what it did not reach may hold it
         let hit = self.analysis.exhausted.then(|| self.analysis.limits.last()).flatten()?;
+        if hit.key == crate::analysis::machine::PREFIX {
+            return Some(format!(" (it may be {later} later: the run goes on from {})", self.place(hit.at)));
+        }
         Some(format!(
             " (it may be {later} later: limits.{} = {} stopped the run at {})",
             hit.key,
             hit.value,
             self.place(hit.at)
         ))
+    }
+
+    /// The note for a finding about where the run ended (a mode, a category code, a graphics
+    /// state still open there), when a budget stopped the run before the document's end: what
+    /// it did not read may close it. `None` when the run reached its end.
+    pub fn unended(&self, later: &str) -> Option<String> {
+        self.analysis.stopped().then(|| self.unread(later)).flatten()
+    }
+
+    /// A finding about where the run ended: a `precision` note when the run was stopped
+    /// before the document's end ([`Report::unended`]).
+    pub fn add_at_end(&mut self, later: &str, span: Span, name: &str, message: String, fix: Option<String>) {
+        match self.unended(later) {
+            Some(note) => self.add_imprecision(span, name, format!("{message}{note}")),
+            None => self.add(span, name, message, fix),
+        }
     }
 
     pub fn cs(&self, sym: Sym) -> String {
@@ -726,6 +745,28 @@ pub fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kep
     let lint = || lint_kept(analysis, true, |_| true, prior, &mut kept);
     let records = crate::analysis::probe::within_run(analysis.started, lint);
     (records, kept)
+}
+
+/// [`lint_document`] of a run's prefix ([`crate::analysis::machine::streaming`]): what it says of
+/// the lines the run read. A line not read yet has no finding of the run. Only what [`decided`]
+/// holds for is a finding of the prefix. The files the rules read are not the run's: no
+/// checkpoint and no rerun depends on them ([`crate::project::overlay::aside`]).
+pub fn lint_prefix(prefix: &Analysis) -> Vec<Record> {
+    let read = |r: &Record| {
+        let path = r.get("path").and_then(|v| v.as_str()).unwrap_or_default();
+        let line = r.get("line").and_then(|v| v.as_u64()).unwrap_or_default();
+        prefix.read_line(std::path::Path::new(path), line as u32)
+    };
+    crate::project::overlay::aside(|| lint_document(prefix).into_iter().filter(read).collect())
+}
+
+/// Whether a prefix's record is a finding of it. Not one the rest of the document may still
+/// change: a precision note (a rule that says what the whole document lacks, [`Report::unread`])
+/// and what the build costs (`performance`: shares of a total that still grows). There a
+/// finding an earlier run made stands until the run's end.
+pub fn decided(r: &Record) -> bool {
+    let category = r.get("category").and_then(|v| v.as_str()).unwrap_or_default();
+    ![Category::Precision.as_str(), Category::Performance.as_str()].contains(&category)
 }
 
 /// The rules whose findings stand across an edit that changed only what is typeset. Each
@@ -972,11 +1013,7 @@ fn lint_kept(
     let main = std::path::Path::new(analysis.file_name(analysis.main_file));
     let frozen = Frozen::new(&analysis.settings.project, &crate::project::paths::dir_of(main));
     out.retain(|r| r.get("path").and_then(|v| v.as_str()).is_none_or(|p| !frozen.holds(std::path::Path::new(p))));
-    // Stopped before the body: its undefined/unused findings are meaningless.
-    if analysis.exhausted
-        && analysis.document_depth.is_none()
-        && analysis.plugins.kernel == crate::plugins::Kernel::Latex
-    {
+    if silent(analysis) {
         out.retain(|r| {
             matches!(r.get("code").and_then(|v| v.as_str()), Some("limit-reached" | "analysis-ended-early"))
         });
@@ -985,6 +1022,12 @@ fn lint_kept(
     let out = suppress::apply(analysis, out);
     laps.lap("suppress");
     out
+}
+
+/// Whether `analysis` was stopped before the body: its undefined and unused findings are
+/// meaningless, so it says none, only where it stopped.
+pub fn silent(analysis: &Analysis) -> bool {
+    analysis.exhausted && analysis.document_depth.is_none() && analysis.plugins.kernel == crate::plugins::Kernel::Latex
 }
 
 /// The files a project takes as given, never its own to fix: those its

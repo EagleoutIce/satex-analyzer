@@ -661,6 +661,9 @@ analysis:  # where paths join, and what the run assumes
   assume_variable_kind_shape: true  # assume a widened expl3 variable holds a value of its kind (an fp stays an fp), as the module's functions write
     #! affects: precision, soundness
     #! example: off: an `fp` widened by a cut is any text, and `\fp_use:N` of it runs away
+  file_size_digits: true  # know how many digits the size of a project file has (`\pdffilesize`), not only that it is not empty
+    #! affects: precision, speed
+    #! example: off: `\file_if_exist:nT{chapter.tex}` forks on how long the size is, at every `\input` and `\includegraphics`
 
 # shell_escape: restricted # which programs \write18 may run: none, restricted or full. Unset: what the build files ask for
 #! affects: precision, soundness
@@ -842,6 +845,20 @@ l3build:  # how an l3build bundle's configuration is read (satex query type-plug
     #! affects: output, speed
     #! example: `checks: true`: each .lvt is a root document
     #! plugin: l3build
+
+stream:  # a run's findings while it goes on: the editor, the playground and a terminal show what the lines read so far gave, marked provisional, and the run's end replaces them
+  enabled: true  # hand on what a run found so far
+    #! affects: speed
+    #! example: `false`: findings show only once a run ended
+  after_ms: 1000  # how long a run goes on before its first findings show
+    #! affects: speed
+    #! example: `5000`: only runs longer than five seconds show findings early
+  every_ms: 2000  # how long a run goes on between two updates at least
+    #! affects: speed
+    #! example: `10000`: an update every ten seconds at most
+  share_percent: 5  # the share of a run's time the updates may take at most: after an update that took t, the next waits t * (100 - share) / share
+    #! affects: speed
+    #! example: `2`: a big document updates rarely, its run takes 2 % longer at most
 
 type_plugins:  # editor features by type, grouped by category: widget, hover, completion, lint, incremental (satex query type-plugins)
   color:  # color names and xcolor expressions
@@ -1201,6 +1218,9 @@ arm_joins: true  # inside an \edef or \csname, merge both branches of an undecid
   #! example: `\edef\x{\ifdraft a\else b\fi c}`: on, one run with a or b, off, two runs
 edge_worker: true  # keep the dependency graph's edges on a thread of their own while the run writes them. Off, the run keeps them
   #! affects: speed
+call_rows: true  # answer a macro call met again at a site, in the state of its last time, from one row of the dependency graph. Off, every call looks its vertex and edges up
+fast: true  # expand a macro whose arguments lie whole and concrete in a token list by TeX's own rules alone, without the full machine's records and termination checks (the kernel's build only, for now). Off, every call goes through the full machine
+  #! affects: speed
 
 # Limits: the termination argument. Reaching one stops that part of the run
 # and records a diagnostic. Only choices, site_forks, digit_lengths, paths, meaning_splits, widen_after, recursion_depth,
@@ -1345,6 +1365,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   rest_splits: 8  # how often a macro peeling unknown text may split a rest it put back, before that rest holds no more delimiters
     #! affects: precision, speed
     #! example: kvsetkeys walking a key list of unknown text
+  scan_forks: 64  # how many undecided choices one number scan may meet, replays and the scans inside it counted, before the expansion around it is cut. 0 = never
+    #! affects: precision, speed
+    #! example: `\fp_eval:n` of a random number runs in one `\romannumeral`
   call_learn_after: 2  # after this many runs on different arguments, what a macro leaves is known to its calls that fork on unknown values. 0 = never
     #! affects: precision, speed
     #! example: two `\pgfmathparse` on numbers teach that `\pgfmathresult` holds a number
@@ -1370,9 +1393,15 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   call_memo_bytes: 256MiB  # what the kept effects may hold in all. Past it they are dropped and kept anew
     #! affects: speed
     #! example: bounds the memory a long tikz document spends on them
+  call_memo_carry: 0  # experimental: a build's rerun takes the kept effects and the calls met once of the run before. 2: the first run also keeps calls met once. 0 = off
+    #! affects: speed, memory
+    #! example: 1 replays a thesis' pure calls its first run kept in the second
   call_memo_verify: 0  # debug: a call a kept effect stands for runs for real instead, and where its run differs from the kept effect is printed
     #! affects: speed
     #! example: 1 prints `kept effect of \XC@info differs from its run` with the names that differ
+  line_choices: 4  # most lines one written line of a joined build file (.aux, .toc) may be one of, each for the paths that wrote it. Past it the line is unknown. Also the most numbers a joined written number spans (40..43) before it is any number
+    #! affects: precision, speed
+    #! example: 8 keeps more \@input choices of a chapter aux apart
   may_run_depth: 3  # how many macro levels deep satex follows code a join made unknown to find what it may assign
     #! affects: precision, speed
     #! example: `\def\a{\b}` reached in skipped code: what `\b` assigns is made unknown too
@@ -1429,9 +1458,12 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   paragraph_items: 4000  # most items of one recorded list (a paragraph's characters, glue and boxes, a box, the page's marks). Past it that list is not recorded and its lines and size stay unknown
     #! affects: speed, output
     #! example: a paragraph of 800 words is about 5000 items: with the default its line breaks stay unknown
-  nesting: 300  # how deeply steps nest inside scans, and quantities inside quantities (`\numexpr(\numexpr(…`), before the nesting is widened. The stack bounds it too
+  nesting: 300  # how deeply steps nest inside scans, and quantities inside quantities (`\numexpr(\numexpr(…`), before the nesting is widened. It decides alone, on every machine: limits.stack holds it
     #! affects: output
-    #! example: `nesting: 1000` follows deeper nesting where the stack allows it
+    #! example: `nesting: 1000` follows deeper nesting
+  stack: 256MiB  # the stack of a run. The threads satex starts have it, and a run on a thread with less than half of it free moves to a fresh one. A run that used a quarter of it is cut there, which limits.nesting is meant to do first. Only touched pages cost memory
+    #! affects: memory, output
+    #! example: `stack: 1GiB` with `nesting: 1200`
   probe_contexts: 4  # environments a completion's probe tries a command in when alone it raises an error before reading its arguments (`\caption` outside a float). Editor only
     #! affects: output, speed
     #! example: `probe_contexts: 0` leaves `\caption` without a completion shape

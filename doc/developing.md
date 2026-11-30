@@ -28,6 +28,9 @@ scripts/setup-hooks.sh
 The binary is at `target/fast/satex`. Analysis runs about as fast as `release`, so measurements remain meaningful.
 Use `release` only when a few percent matters.
 
+`scripts/pgo.sh` builds the release binary with a profile of its own runs over `benches/docs.txt` (PGO): about a seventh fewer instructions per lint.
+Its stack frames are larger, so run it with `ulimit -s 262144` until the analysis has a stack of its own.
+
 Give parallel work its own target directory (`--target-dir target/<name>`) so running tests don't block builds and builds don't wait for each other's locks.
 
 ## Tests

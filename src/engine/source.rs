@@ -119,6 +119,7 @@ fn as_bytes(bytes: &[u8]) -> String {
                     || crate::engine::tex::written_class(*c).is_some()
                     || *c == crate::engine::tex::TEXT_OR
                     || *c == crate::engine::tex::LINE_OR
+                    || *c == crate::engine::tex::WRITTEN_NUMBER
             });
         match marker {
             Some(c) => {

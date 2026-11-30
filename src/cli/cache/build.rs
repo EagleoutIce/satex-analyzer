@@ -176,9 +176,6 @@ fn prepare_one(run: &Config, base: &Path, directory: &Path, package: &str) -> Pr
 /// builds a format cache from that file on top of the kernel instead of any
 /// packages, the way `mylatexformat` dumps one.  `progress` hears the plan
 /// and each item as it is done.
-/// The stack of a thread that interprets the kernel: the main thread's.
-const KERNEL_STACK: usize = 8 << 20;
-
 /// What building one engine's kernel came to.
 fn kernel_outcome(kernel: &crate::analysis::machine::Analysis, seconds: f64) -> Prepared {
     let (outcome, reason) = match &kernel.format {
@@ -343,7 +340,7 @@ pub fn prepare(
         for run in &runs {
             let (base, class, send) = (&base, &class, send.clone());
             std::thread::Builder::new()
-                .stack_size(KERNEL_STACK)
+                .stack_size(cfg.limits.stack.as_u64() as usize)
                 .spawn_scoped(scope, move || {
                     // The background builder builds a kernel only when missing or stale.
                     let mut rebuild = run.clone();
@@ -386,7 +383,7 @@ pub fn prepare(
             let send = send.clone();
             let next = &next;
             std::thread::Builder::new()
-                .stack_size(KERNEL_STACK)
+                .stack_size(cfg.limits.stack.as_u64() as usize)
                 .spawn_scoped(scope, move || {
                     while !(background && super::background::should_stop(cfg, directory))
                         && let Some((run, package)) = items.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))

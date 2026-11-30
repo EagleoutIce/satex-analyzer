@@ -166,6 +166,66 @@ fn a_changed_input_is_read_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: l3file takes `\pdffilesize` apart token by token (`\tl_if_blank:nF`), so the run must
+/// know how long the size of a project file is. It knows the number of digits and no more: typing in
+/// the file leaves what looked for it standing, and an edit that changes the digits is read again.
+/// Bug pinned: the size was any number from 1 up, so each look for a project file (`\input`,
+/// `\includegraphics`, `\file_if_exist:nTF`) forked on the number of digits (Lars: 360 of 2k forks a run).
+#[test]
+fn a_project_file_is_looked_for_on_one_path() {
+    if !installed() {
+        return;
+    }
+    let dir = project("size-digits");
+    let cfg = config(&dir);
+    let doc = dir.join("doc.tex");
+    let source = "\\documentclass{article}\\begin{document}\\ExplSyntaxOn\\file_if_exist:nT{part.tex}{\\def\\has{}}\\ExplSyntaxOff\\end{document}\n";
+    let [two, also_two, one] = ["\\def\\one{}", "\\def\\two{}", "\\def\\o{}"];
+    assert!(two.len() == also_two.len() && two.len().ilog10() > one.len().ilog10());
+    std::fs::write(dir.join("part.tex"), two).expect("part.tex");
+    let first = analyze(&doc, source, &cfg);
+    assert_eq!(first.forks, 0);
+    std::fs::write(dir.join("part.tex"), also_two).expect("part.tex");
+    assert!(served(&analyze(&doc, source, &cfg)), "as many digits: the look stands");
+    std::fs::write(dir.join("part.tex"), one).expect("part.tex");
+    assert!(!served(&analyze(&doc, source, &cfg)), "fewer digits: read again");
+    let mut off = cfg.clone();
+    off.analysis.file_size_digits = false;
+    // another configuration, another kernel: seeded like the first, not built here
+    crate::support::seed_kernel(&off);
+    assert!(analyze(&doc, source, &off).forks > 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: `limits.seconds` ends a build between two runs when one more as long as the last
+/// would not fit. How many runs a build takes then hangs on the machine's load, and each count
+/// is another state of the build. `--stats-json` names the limit that stopped it, so a
+/// benchmark does not take such a build for one that reached its end. Bug pinned: Lars built
+/// in 3 runs or in 4 by the load, and `scripts/bench.py` compared both as whole builds.
+#[test]
+fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
+    if !installed() {
+        return;
+    }
+    let dir = project("stopped-stats");
+    let mut cfg = config(&dir);
+    cfg.cache.document = false;
+    // The cut needs a limit to report. An hour never ends a test's run.
+    cfg.limits.seconds = 3600;
+    let doc = dir.join("doc.tex");
+    let source = "\\documentclass{article}\\begin{document}\\tableofcontents\\section{A}\\label{a}\
+        See \\ref{a}.\\end{document}\n";
+    let stats = |a: &Analysis| -> serde_json::Value {
+        serde_json::from_str(&satex::cli::render::stats_json(a, std::time::Duration::ZERO)).expect("statistics")
+    };
+    let whole = stats(&analyze(&doc, source, &cfg));
+    satex::analysis::machine::BUILD_CUT.set(1);
+    let cut = stats(&analyze(&doc, source, &cfg));
+    satex::analysis::machine::BUILD_CUT.set(0);
+    assert!(whole["runs"].as_u64() > Some(1) && whole["stopped"].is_null(), "{whole}");
+    assert_eq!((cut["runs"].as_u64(), cut["stopped"].as_str()), (Some(1), Some("seconds")), "{cut}");
+}
+
 /// A build that `limits.seconds` cut between two runs is kept with the files
 /// its next run reads. The next process goes on with that run instead of run
 /// 1, ends with the facts of a build nothing cut, and the one after is served.
@@ -365,9 +425,10 @@ fn stats_builds_from_the_last_builds_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A run whose Rust stack ran low widens the expansion it was in (`nesting-widened`): how far it
-/// got depends on the thread's stack, not on anything the cache keys on. Such a run is not
-/// stored, so a run on a larger stack reads the document itself.
+/// Intuition: a cache keeps what its key decides. `limits.nesting` is in the key, so a run it
+/// cut is the same run everywhere and is stored. Where the Rust stack ends depends on the
+/// build's frames, so a run `limits.stack` cut is not stored: a build with smaller frames reads
+/// the document itself.
 /// Pins: kernel and document caches kept what a test thread's stack cut, and later tests in the
 /// same process read that widened state (order-dependent reds on TeX Live 2019 and 2022).
 #[test]
@@ -376,12 +437,18 @@ fn a_run_the_stack_cut_is_not_stored() {
         return;
     }
     let dir = project("stack-cut");
-    let cfg = config(&dir);
+    let mut cfg = config(&dir);
     let doc = dir.join("doc.tex");
     // a register number read as a register's value, nested: a quantity inside a quantity
     let deep = format!("\\count0={}0\\relax\n\\bye\n", "\\count".repeat(5000));
     let first = analyze(&doc, &deep, &cfg);
-    assert!(first.facts.diagnostics.iter().any(|d| d.code == "nesting-widened"), "the stack did not run low");
-    assert!(!served(&analyze(&doc, &deep, &cfg)), "a stack-cut run was served from the cache");
+    assert!(first.facts.diagnostics.iter().any(|d| d.code == "nesting-widened"), "limits.nesting did not cut");
+    assert!(served(&analyze(&doc, &deep, &cfg)), "a run limits.nesting cut was not stored");
+    // a stack whose quarter holds a few levels
+    cfg.limits.stack = bytesize::ByteSize::kib(256);
+    let other = dir.join("other.tex");
+    let first = analyze(&other, &deep, &cfg);
+    assert!(first.limits.iter().any(|l| l.key == "stack"), "limits.stack did not cut");
+    assert!(!served(&analyze(&other, &deep, &cfg)), "a stack-cut run was served from the cache");
     let _ = std::fs::remove_dir_all(&dir);
 }

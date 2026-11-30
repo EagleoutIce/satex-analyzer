@@ -1214,6 +1214,8 @@ pub fn stats_json(analysis: &crate::analysis::machine::Analysis, elapsed: std::t
         "files": analysis.files.len(),
         "lines": analysis.lines,
         "steps": analysis.steps,
+        "runs": analysis.build_runs,
+        "pages": facts.text.pages.len(),
         "load_steps": analysis.load_steps,
         "served_steps": analysis.served_steps,
         "definitions": facts.defs.len(),
@@ -1234,6 +1236,8 @@ pub fn stats_json(analysis: &crate::analysis::machine::Analysis, elapsed: std::t
         },
         "exhausted": analysis.exhausted,
         "limits_hit": analysis.limits.len(),
+        // the limit that ended the run or the build early, as the last line of a lint names it
+        "stopped": analysis.limits.iter().find(|h| matches!(h.key, "seconds" | "memory")).map(|h| h.key),
         "rules": crate::linter::rules().len(),
         "cache": {
             "discovery": analysis.distribution.index_cached,

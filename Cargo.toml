@@ -25,6 +25,10 @@ doc = []
 tools = []
 # Samples where allocations come from (SATEX_ALLOC_SITES=<file>): analysis/alloc_sites.rs.
 alloc-sites = []
+default = ["mimalloc"]
+# mimalloc under the allocation count instead of the system allocator: fewer cycles per token list
+# (not in the wasm build). `--no-default-features` keeps the system allocator.
+mimalloc = ["dep:mimalloc"]
 
 [[bin]]
 name = "satex"
@@ -144,4 +148,7 @@ cc = "1.4.7"
 
 # Shell completion; the wasm build has no shell.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
+# A run moves to a stack of `limits.stack` where its thread has less. The playground has one stack.
+stacker = "0.1.25"
+mimalloc = { version = "0.1", default-features = false, optional = true }
 clap_complete = { version = "4", features = ["unstable-dynamic"] }

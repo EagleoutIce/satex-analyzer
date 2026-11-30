@@ -656,7 +656,7 @@ impl Machine<'_> {
             // etex.ch: 0 a character, 7 a ligature, 11 glue, 12 a kern, 13 a
             // penalty, read off the tail of the list.
             L::NodeType => {
-                let n = self.natural?;
+                let n = (*self.natural)?;
                 // A word being set ends in its character (tex.web § 1034).
                 let (tail, ligature) = match n.pending {
                     Some(_) => (crate::engine::mode::Last::Char(None), None),
@@ -2737,13 +2737,17 @@ impl Machine<'_> {
                 // engine cannot find gives the empty string.
                 let name = self.expanded_text().map(|name| name.replace('"', ""));
                 // A file of the project is under edit: of its size the run knows only whether
-                // it is empty (what `\\IfFileExists` asks, l3file's `\\file_full_name:n`), so
-                // an edit there leaves what the run read before the file itself standing.
+                // it is empty and how many digits it has (what `\\IfFileExists` asks, l3file's
+                // `\\file_full_name:n`), so an edit there leaves what the run read before the file itself standing.
                 // One unknown number per file: l3file compares the sizes it finds by a name with
                 // and without `.tex`, which is one file.
                 let own = name.as_deref().filter(|_| matches!(convert, C::FileSize)).and_then(|n| self.own_size(n));
                 if let Some((class, path)) = own {
-                    let size = crate::engine::value::Num::range(1, crate::engine::value::MAX_INT);
+                    // `class - 1` digits: all the run knows of the size, unless switched off
+                    let (max, digits) = (crate::engine::value::MAX_INT, class as u32 - 1);
+                    let known = self.cfg.analysis.file_size_digits && (1..=10).contains(&digits);
+                    let lo = if known { 10i64.pow(digits - 1) } else { 1 };
+                    let size = crate::engine::value::Num::range(lo, if known { (lo * 10 - 1).min(max) } else { max });
                     // Named by the path, in digits and dots as every typed number is.
                     let mut hash = std::hash::DefaultHasher::new();
                     std::hash::Hash::hash(&path, &mut hash);

@@ -173,8 +173,9 @@ struct Mark {
     after: Vec<Token>,
     /// Where the group was opened, so an unbalanced file can name it.
     opened: Span,
-    /// What the group saved of the semantic nest (tex.web § 216).
-    nest: Option<Nest>,
+    /// What the group saved of the semantic nest (tex.web § 216). Shared: a nest is
+    /// some kilobytes, and the stack is copied whenever a path snapshot holds it.
+    nest: Option<Rc<Nest>>,
     /// Which group this is: ids grow with every opening.
     id: u64,
     /// Whether it stands for any number of such groups, including none (a widened stack).
@@ -1927,24 +1928,24 @@ impl Env {
     /// Record what the innermost group saved of the semantic nest.
     pub fn set_nest(&mut self, nest: Nest) {
         if let Some(mark) = Rc::make_mut(&mut self.marks).last_mut() {
-            mark.nest = Some(nest);
+            mark.nest = Some(Rc::new(nest));
         }
     }
 
     /// What the innermost group of the region saved of the semantic nest.
     pub fn nest(&self) -> Option<Nest> {
         self.group_kind()?;
-        self.marks.last().and_then(|m| m.nest)
+        self.marks.last().and_then(|m| m.nest.as_deref().copied())
     }
 
     /// The nests the open groups saved, innermost last.
     pub fn nests(&self) -> impl DoubleEndedIterator<Item = Option<Nest>> + '_ {
-        self.marks.iter().map(|m| m.nest)
+        self.marks.iter().map(|m| m.nest.as_deref().copied())
     }
 
     /// Whether an `\halign` or `\valign` group is open anywhere.
     pub fn in_alignment(&self) -> bool {
-        self.marks.iter().any(|m| m.nest.is_some_and(|n| n.code == Some(crate::engine::mode::group::ALIGN)))
+        self.marks.iter().any(|m| m.nest.as_ref().is_some_and(|n| n.code == Some(crate::engine::mode::group::ALIGN)))
     }
 
     /// Where each group still open was opened, innermost last.
@@ -2825,9 +2826,9 @@ impl Env {
                 mark.after = text.clone();
             }
             // Join what the groups saved of the semantic nest like the bindings.
-            mark.nest = match (mark.nest, other.nest) {
-                (Some(x), Some(y)) => Some(x.join(y)),
-                (x, y) => x.or(y),
+            mark.nest = match (mark.nest.take(), &other.nest) {
+                (Some(x), Some(y)) => Some(Rc::new(x.join(**y))),
+                (x, y) => x.or_else(|| y.clone()),
             };
         }
         let low = a.low.min(b.low);
@@ -4818,6 +4819,50 @@ mod tests {
         }
         assert!(grown > 4 * bound, "the whole log grows with the writes: {grown}");
         assert!(shallower > 0, "the case a fold must keep: a name written again less deep than its first write");
+    }
+
+    /// Intuition: a group's saved nest is shared by every copy of the group stack, and a
+    /// copy is taken at each fork. A nest is only ever replaced whole, so no copy sees
+    /// another's. Pins that: a fork taken, the innermost group's nest set anew and a group
+    /// opened and closed on the running path, then back at the fork the nest is the old
+    /// one, and the copy a clone took reads what the clone had.
+    #[test]
+    fn a_saved_nest_is_the_fork_s_after_the_path_set_another() {
+        use crate::engine::mode::Nest;
+        let mut env = Env::default();
+        let mut cats = CatcodeTable::default();
+        let nest = |part: u8| Nest {
+            mode: Default::default(),
+            list: Default::default(),
+            code: None,
+            level: false,
+            part,
+            target: None,
+            shift: Default::default(),
+            to: crate::engine::mode::Packing::Natural,
+            material: 0,
+            natural: None,
+            placed: false,
+            from: 0,
+            carried: 0,
+            literals: 0,
+            align: None,
+            conds: 0,
+            graf: None,
+        };
+        let (before, after) = (nest(1), nest(2));
+        env.push_group(GroupKind::Simple, Span::default());
+        env.set_nest(before);
+        let (fork, copy) = (env.fork(), env.clone());
+        env.set_nest(after);
+        env.push_group(GroupKind::Simple, Span::default());
+        assert_eq!(env.nests().collect::<Vec<_>>(), [Some(after), None]);
+        env.pop_group(&mut cats);
+        assert_eq!(env.nest(), Some(after));
+        env.rewind(&fork);
+        assert_eq!(env.nest(), Some(before));
+        env.unfork(fork);
+        assert_eq!(copy.nest(), Some(before));
     }
 
     /// Intuition: paths that take turns differ in a few names, so a resume moves

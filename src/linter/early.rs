@@ -275,6 +275,27 @@ fn key(r: &Record) -> Key<'_> {
     (text("code"), path, number("line"), number("col"), text("message"))
 }
 
+/// A rule's finding at one place: what a run says again as it reads on, its message saying more.
+fn place(r: &Record) -> (Option<&str>, Option<&str>, Option<u64>, Option<u64>) {
+    let text = |k: &str| r.get(k).and_then(|v| v.as_str());
+    let number = |k: &str| r.get(k).and_then(|v| v.as_u64());
+    (text("code"), text("path"), number("line"), number("col"))
+}
+
+/// Adds those of `found`, a prefix's findings, that `shown` lacks; how many.
+pub fn add(shown: &mut Vec<Record>, found: Vec<Record>) -> usize {
+    let new: Vec<Record> = found.into_iter().filter(|r| !shown.iter().any(|s| place(s) == place(r))).collect();
+    shown.extend(new.iter().cloned());
+    new.len()
+}
+
+/// The findings a run's prefixes made that its end, with the findings `last`, does not make. A
+/// run cut short takes none back: what it did not read may hold them.
+pub fn taken_back<'a>(streamed: &'a [Record], last: &[Record], run: &Analysis) -> Vec<&'a Record> {
+    let stands = |r: &&Record| !last.iter().any(|l| place(l) == place(r));
+    streamed.iter().filter(|_| !run.stopped()).filter(stands).collect()
+}
+
 /// The early findings the run did not make though it could have: `early` against `last`, the
 /// findings of `run`. A run a budget stopped says nothing about any, and one that left part of
 /// the document unread (as [`super::Report::unread`] tells) nothing about a file it did not

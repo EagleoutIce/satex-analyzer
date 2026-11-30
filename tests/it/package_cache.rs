@@ -867,6 +867,7 @@ fn a_file_that_now_shadows_a_lookup_makes_the_cache_stale() {
     std::fs::rename(dir.join("inner.sty"), other.join("inner.sty")).expect("move");
     let mut cfg = latex(&dir);
     cfg.search_paths = vec![other.clone()];
+    crate::support::seed_kernel_in(&cfg, &dir);
     let first = analyze(&dir, DOCUMENT, &cfg);
     assert_eq!(served(&first, "outer"), Some(false));
     std::fs::write(dir.join("inner.sty"), "\\def\\innermacro#1{}\\def\\shadowed{}\n").expect("inner.sty");
@@ -2170,4 +2171,34 @@ fn request_lines_of_cached_children_replay_with_their_parent() {
     assert!(children.iter().all(|c| served(&third, c) == Some(true)), "{:?}", third.package_caches);
     assert!(third.served_steps * 20 > third.load_steps * 19, "{} of {}", third.served_steps, third.load_steps);
     assert_eq!(differing_facts(&run_cold(&dir, document), &third), Vec::<String>::new());
+}
+
+/// Intuition: package caching is one-time work outside `limits.seconds`, for the whole build. A
+/// rerun starts with the caching its build has done, so the budget and its own time count it
+/// once. Pins a rerun that knew only its own caching (none: run 1 cached all) and so charged run
+/// 1's caching to the budget, and a resumed rerun whose cloned caching made `build run 2 took
+/// 0.0s` (bug 2026-11-25).
+#[test]
+fn a_rerun_counts_the_caching_of_the_runs_before() {
+    if !installed() {
+        return;
+    }
+    let dir =
+        crate::support::scratch_dir(crate::support::tmp_root().join(format!("cache-rerun-{}", std::process::id())));
+    let cfg = latex(&dir);
+    let text =
+        "\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n\\label{a}\\ref{a}\n\\end{document}\n";
+    let main = dir.join("main.tex");
+    std::fs::write(&main, text).unwrap();
+    let first = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mut checkpoints = satex::analysis::machine::Checkpoints::new(&cfg);
+    let heard = first.clone();
+    checkpoints.between_runs = Some(Box::new(move |a: &Analysis| {
+        heard.borrow_mut().get_or_insert(a.caching);
+    }));
+    let last = Machine::build(&mut checkpoints, text, &main, &cfg, false);
+    let _ = std::fs::remove_dir_all(&dir);
+    let first = first.take().expect("a rerun");
+    assert!(first > std::time::Duration::ZERO, "run 1 cached no package");
+    assert!(last.caching >= first, "the rerun counts {:?} of run 1's {first:?}", last.caching);
 }

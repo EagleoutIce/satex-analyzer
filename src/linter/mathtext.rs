@@ -601,7 +601,7 @@ fn math_still_open(report: &mut Report) {
         return;
     }
     // A run stopped by a limit did not reach the end of the text.
-    if analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted") {
+    if analysis.stopped() || analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted") {
         return;
     }
     // `\end{document}` ends a paragraph: an open formula was found above, and

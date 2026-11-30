@@ -41,6 +41,7 @@ mod search;
 pub(crate) mod snapshot;
 pub mod templates;
 pub use plugins::{INTEGRATIONS, plugin_features, works_in};
+mod stream;
 mod tabular;
 mod tblr;
 mod type_at;
@@ -166,9 +167,8 @@ pub fn serve(cfg: Config, root: PathBuf, main: Option<PathBuf>) -> Result<(), St
             hovers.retain(|(_, n), m| !names.contains(n) && !names_one(m));
         }
     }));
-    // The stack the command line's main thread has: deep expansion nests that far.
     let engine = std::thread::Builder::new()
-        .stack_size(8 << 20)
+        .stack_size(cfg.limits.stack.as_u64() as usize)
         .spawn(move || {
             handlers::VIEW.with_borrow_mut(|view| named.iter().for_each(|r| view.add(r)));
             let engine = Engine::new(cfg, root, main, outbox).with_hovers(engine_hovers);
@@ -1049,6 +1049,8 @@ struct Engine {
     /// The diagnostics last published per file, with the run they came from: a run reused for a
     /// newer version of the same texts publishes them again under that version.
     published: HashMap<Uri, (std::rc::Weak<Analysis>, PublishDiagnosticsParams)>,
+    /// What the prefixes of the run going on sent ([`stream`]).
+    streamed: stream::Sent,
     /// When each document was last edited: typing pauses after it.
     edited: HashMap<Uri, std::time::Instant>,
     /// When the engine last took a message: the hovers computed ahead wait for a pause after it.
@@ -1126,6 +1128,7 @@ impl Engine {
             typeset: typeset_stream::TypesetStream::new(part),
             blank: None,
             published: HashMap::default(),
+            streamed: Default::default(),
             edited: HashMap::default(),
             heard: None,
             caret: None,
@@ -1224,6 +1227,7 @@ impl Engine {
                 self.publish_run(&analysis, &path, &versions, None);
             });
             phases.lap("findings");
+            self.streamed_end(&analysis);
             if published.is_none() {
                 crate::util::progress::note!("satex: findings stopped for a newer text");
                 self.cancelled = true;
@@ -1468,7 +1472,7 @@ impl Engine {
     /// all of them, `run` and `runs` said. Every finding of a rule that reads more than the text
     /// is marked provisional: this run read build files the next one reads changed (else no run
     /// follows), and a rule's facts are of the whole run, so none of them is known to stand.
-    fn between_runs(&self, root: &Path) -> crate::analysis::machine::BetweenRuns {
+    fn between_runs(&self, root: &Path, shows: stream::Shows) -> crate::analysis::machine::BetweenRuns {
         let (outbox, silenced, root) = (self.outbox.clone(), self.silenced.clone(), root.to_path_buf());
         let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).collect();
         let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
@@ -1492,6 +1496,12 @@ impl Engine {
             let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
             for mut params in publish(&mut HashMap::default(), analysis, &records, &root, &open) {
                 params.version = version_of(&versions, &params.uri);
+                // what the file shows while the next run reads on ([`stream`])
+                if all && let Some(shown) = shows.borrow_mut().get_mut(&params.uri) {
+                    shown.1 = params.diagnostics.clone();
+                } else if all {
+                    shows.borrow_mut().insert(params.uri.clone(), (true, params.diagnostics.clone()));
+                }
                 let mut params = serde_json::to_value(params).unwrap_or_default();
                 if all {
                     params["run"] = analysis.build_runs.into();
@@ -1700,7 +1710,8 @@ impl Engine {
         let recording = crate::project::overlay::record();
         let source = crate::project::overlay::read_to_string(root).unwrap_or_default();
         let stale = self.newer_text();
-        let between_runs = self.between_runs(root);
+        let shows = self.shows();
+        let (between_runs, stream) = (self.between_runs(root, shows.clone()), self.stream(root, shows));
         let (analysis, cancelled) = crate::analysis::probe::cancellable(stale, || {
             self.serving(|engine| {
                 let cfg = engine.cfg;
@@ -1712,7 +1723,8 @@ impl Engine {
                         checkpoints.between_runs = Some(between_runs);
                         checkpoints.defer_drops = engine.inbox.is_none();
                         checkpoints.hooks = std::mem::take(hooks);
-                        let analysis = Machine::build(checkpoints, &source, root, cfg, true);
+                        let build = || Machine::build(checkpoints, &source, root, cfg, true);
+                        let analysis = crate::analysis::machine::streaming(stream, build);
                         *hooks = std::mem::take(&mut checkpoints.hooks);
                         analysis
                     }

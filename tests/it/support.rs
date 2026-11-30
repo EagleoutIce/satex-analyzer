@@ -338,53 +338,69 @@ pub fn scratch_dir(dir: PathBuf) -> PathBuf {
     dir
 }
 
-/// Puts the kernel cache `cfg` would read into `cfg.cache.dir`, built at most
-/// once per engine and load per test process (and kept across runs, keyed by
-/// the interpreter's digest) in `target/scratch/test-kernel`. Package caches
-/// are not copied: a test that measures them starts with none.
+/// Puts the kernel cache `cfg` reads into `cfg.cache.dir`: the file of its configuration,
+/// built at most once per test process and kept across runs in [`test_cache`] (keyed by the
+/// interpreter's digest), then linked, not copied (a kernel is 20 MB, and a cache file is only
+/// ever replaced by a rename). Package caches are not seeded: a test that measures them starts
+/// with none. Kernels of different configurations are built side by side.
 pub fn seed_kernel(cfg: &Config) {
-    static BUILT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    seed_kernel_in(cfg, &test_cache())
+}
+
+/// [`seed_kernel`] for a configuration that names folders of the project `project`
+/// (`search_paths`): a cache keys them as the project's own, so the seed is built as a
+/// document there.
+pub fn seed_kernel_in(cfg: &Config, project: &Path) {
+    type Built = std::sync::Arc<std::sync::OnceLock<Option<PathBuf>>>;
+    static BUILT: std::sync::Mutex<Vec<(String, Built)>> = std::sync::Mutex::new(Vec::new());
     let dir = cfg.cache.dir.clone().expect("a cache directory to seed");
-    let shared = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/test-kernel");
+    let shared = test_cache();
     // the kernel cache is keyed by all that changes the interpretation, so each such config builds its own
     let interpreted =
         serde_json::to_string(&cfg.interpretation(&|p| p.clone(), Default::default())).unwrap_or_default();
-    let key = format!("{:?}{interpreted}", (cfg.engine, &cfg.kernel, &cfg.texmf));
-    static START: std::sync::OnceLock<std::time::SystemTime> = std::sync::OnceLock::new();
-    let start = *START.get_or_init(|| std::time::SystemTime::now() - std::time::Duration::from_secs(1));
-    let mut used = Vec::new();
-    {
+    let key = format!("{:?}{interpreted}", (cfg.engine, &cfg.kernel, &cfg.texmf, project));
+    let slot = {
         let mut built = BUILT.lock().unwrap_or_else(|e| e.into_inner());
-        if !built.contains(&key) {
-            std::fs::create_dir_all(&shared).expect("the shared kernel directory");
-            let mut warm = cfg.clone();
-            warm.cache.dir = Some(shared.clone());
-            warm.cache.rebuild = false;
-            satex::analysis::machine::Machine::analyze("\\relax\n", Some(&shared.join("kernel.tex")), &warm);
-            built.push(key);
+        match built.iter().find(|(k, _)| *k == key) {
+            Some((_, slot)) => slot.clone(),
+            None => {
+                built.push((key, Built::default()));
+                built.last().expect("just pushed").1.clone()
+            }
         }
-    }
-    let formats: Vec<_> = std::fs::read_dir(&shared)
-        .expect("the shared kernel cache")
-        .flatten()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.starts_with("format-") && name.ends_with(".postcard")
-        })
-        .collect();
-    // Only what this process built or read: files of older interpreters stay behind.
-    for entry in &formats {
-        if entry.metadata().and_then(|m| m.modified()).is_ok_and(|m| m >= start) {
-            used.push(entry);
-        }
-    }
-    if used.is_empty() {
-        used.extend(&formats);
-    }
+    };
+    // The file the run names as its kernel cache: no other configuration's is ever seeded.
+    let file = slot.get_or_init(|| {
+        std::fs::create_dir_all(&shared).expect("the shared cache directory");
+        let mut warm = cfg.clone();
+        warm.cache.dir = Some(shared.clone());
+        (warm.cache.rebuild, warm.cache.document) = (false, false);
+        let run = satex::analysis::machine::Machine::analyze("\\relax\n", Some(&project.join("kernel.tex")), &warm);
+        run.format.and_then(|f| f.cache).map(PathBuf::from).filter(|f| f.exists())
+    });
     std::fs::create_dir_all(&dir).expect("a cache directory");
-    for entry in used {
-        let _ = std::fs::copy(entry.path(), dir.join(entry.file_name()));
+    if dir == shared {
+        return;
     }
+    // With it every kernel the suite has built so far: a test that changes its configuration
+    // after seeding (a limit, a folder of its project) finds that kernel too.
+    let others = std::fs::read_dir(&shared).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        name.starts_with("format-") && name.ends_with(".postcard")
+    });
+    for from in file.iter().cloned().chain(others) {
+        let to = dir.join(from.file_name().expect("a cache file's name"));
+        if !to.exists() && std::fs::hard_link(&from, &to).is_err() {
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+}
+
+/// A folder under `target/scratch` that is the same in every run, emptied. For files a
+/// configuration names by path (`search_paths`): the path is part of the kernel cache's key, so
+/// under [`tmp_root`], which has the process id, every run built a kernel of its own.
+pub fn stable_dir(name: &str) -> PathBuf {
+    scratch_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/stable").join(name))
 }
 
 /// The first definition of `name` in analysis order.

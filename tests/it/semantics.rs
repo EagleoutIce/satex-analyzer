@@ -312,6 +312,75 @@ fn an_unknown_digit_in_a_fraction_is_one_of_its_places() {
     assert!(!text.contains('p') && !text.contains(digit), "stray text {text:?}");
 }
 
+/// `\parshape` between a paragraph and a test of `\lastskip` (every LaTeX list sets it before its
+/// first `\item` runs `\addpenalty` and `\addvspace`): an assignment puts nothing on the list, so the
+/// paragraph's last line is still its end and `\lastskip` is 0pt. Bug pinned: any primitive not
+/// named as quiet forgot the main vertical list's tail, so each list forked 14 times there (lars:
+/// 300 forks a run at latex.ltx `\addvspace`, `\@xaddvskip`, `\addpenalty`).
+#[test]
+fn an_assignment_between_a_paragraph_and_lastskip_keeps_the_list_s_end() {
+    let analysis =
+        analyze("Text.\\par\\parshape 1 0pt 100pt \\ifdim\\lastskip=0pt \\gdef\\zero{}\\else\\gdef\\other{}\\fi");
+    assert!(crate::support::defined(&analysis, "zero"), "the list ends with the paragraph's line");
+    assert!(!crate::support::maybe_defined(&analysis, "other"));
+    assert_eq!(analysis.forks, 0, "forks");
+}
+
+/// A delimiter that is typed digits (`\def\inn##1#1##2##3\stop` over a printed count, as pgfmath's
+/// `\pgfmath@in@{#1}{+-+0-0}` builds it) matches a digit of the text only where the number is that
+/// digit. The arm that passes the first `0` knows the number is not 0, so the second `0` is no
+/// choice, and the arm that matched knows it is 0. `forks` counts each arm a path takes: one choice
+/// of two arms is 2. Bug pinned: a choice per `0`, and a path per length of the number read as `##2`
+/// behind the second one (12 forks, so pgfmath's `int` of an interval was cut at
+/// `limits.call_learn_forks` and lost its bound).
+#[test]
+fn a_delimiter_of_typed_digits_teaches_each_arm_its_number() {
+    let analysis = analyze(
+        r"\count1=\pdfuniformdeviate 1000 \edef\D{\the\count1}
+\def\isin#1#2{\def\inn##1#1##2##3\stop{\ifx\isin##2\gdef\miss{}\else\gdef\hit{##2}\fi}\inn#2#1\isin\stop}
+\expandafter\isin\expandafter{\D}{+-+0-0}",
+    );
+    const ONE_CHOICE_OF_TWO_ARMS: u64 = 2;
+    assert_eq!(analysis.forks, ONE_CHOICE_OF_TWO_ARMS, "forks");
+    assert!(definition(&analysis, "miss").is_some(), "a number from 1 up is not in the text");
+    assert!(definition(&analysis, "hit").is_some(), "0 is");
+}
+
+/// Two arms that set a switch differently and stand before its test stay apart until the test is
+/// read: it is no choice then, each arm takes its side. `forks` counts each arm a path takes.
+/// Bug pinned: the arms joined behind the first `\fi`, so the switch was a second undecided
+/// choice (4 forks), unpaired with what the first test taught each arm (`\ifpgfmath@in@` behind
+/// `\pgfmath@in@`).
+#[test]
+fn arms_that_differ_in_the_command_read_next_join_behind_it() {
+    let analysis = analyze(
+        r"\def\yes{\let\ifhit\iftrue}\def\no{\let\ifhit\iffalse}\no
+\count1=\pdfuniformdeviate 2
+\def\test{\ifnum\count1=0 \yes\else\no\fi\ifhit\gdef\zero{}\else\gdef\one{}\fi}
+\test",
+    );
+    const ONE_CHOICE_OF_TWO_ARMS: u64 = 2;
+    assert_eq!(analysis.forks, ONE_CHOICE_OF_TWO_ARMS, "forks");
+    assert!(definition(&analysis, "zero").is_some() && definition(&analysis, "one").is_some());
+}
+
+/// A printed fraction read digit by digit with zeros behind it as padding (pgfmath's
+/// `\pgfmathreciprocal@@#1.#2#3#4#5#6#7`, l3fp's blocks): each argument is one digit whether the
+/// fraction or the padding gave it, so no path parts on the fraction's length. Bug pinned: a path
+/// per length (10 forks here, 40 for one reciprocal), and two unknown digits scanned as any number.
+#[test]
+fn digits_read_off_a_padded_fraction_part_no_path() {
+    let analysis = analyze(
+        r"{\catcode`p=12 \catcode`t=12 \gdef\rem#1pt{#1}}
+\dimen1=\pdfuniformdeviate 65536000sp \edef\x{\expandafter\rem\the\dimen1}
+\def\take#1.#2#3#4\stop{\count1=#2#3\relax \ifnum\count1<100 \else\gdef\more{}\fi \gdef\rest{#4}}
+\expandafter\take\x 000\stop",
+    );
+    assert!(definition(&analysis, "more").is_none(), "two digits are below 100");
+    assert!(definition(&analysis, "rest").is_some());
+    assert_eq!(analysis.forks, 0, "forks");
+}
+
 /// A `\csname` over one unknown digit asks the same of every name it may build where those names
 /// hold one meaning (a dispatch table, as pgfmath's `pgfmath@token@numeric@0` to `9`): a test of the
 /// built name against `\relax` is decided and no path parts. A digit of ten values parts none, so

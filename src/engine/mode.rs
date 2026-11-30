@@ -451,6 +451,91 @@ impl Packing {
     }
 }
 
+/// Machine state whose every access counts a look: a run that ends at the
+/// count it began with never read nor wrote the value, so what it did holds
+/// whatever the value is. The count only grows: a copy carries it and
+/// [`Looked::adopt`] puts a copy back above both. [`Looked::peek`] is for
+/// snapshots that are compared with each other only: two of one run differ
+/// only after a write, which counted.
+#[derive(Clone, Default)]
+pub struct Looked<T> {
+    value: T,
+    looks: std::cell::Cell<u64>,
+    /// The value at a count of looks, behind one pointer ([`Looked::shared`]).
+    shared: std::cell::RefCell<Option<(u64, std::rc::Rc<T>)>>,
+}
+
+impl<T> Looked<T> {
+    pub fn new(value: T) -> Self {
+        Self { value, looks: Default::default(), shared: Default::default() }
+    }
+
+    /// The value behind a pointer, without counting a look: the same pointer while
+    /// nobody looks. What records where a call began holds a word, not the value,
+    /// and two such records compare by the pointer.
+    pub fn shared(&self) -> std::rc::Rc<T>
+    where
+        T: Clone,
+    {
+        let mut kept = self.shared.borrow_mut();
+        match &*kept {
+            Some((looks, value)) if *looks == self.looks() => value.clone(),
+            _ => kept.insert((self.looks(), std::rc::Rc::new(self.value.clone()))).1.clone(),
+        }
+    }
+
+    /// Whether `other` is the pointer [`Looked::shared`] gives now: then it holds the value.
+    pub fn shares(&self, other: &std::rc::Rc<T>) -> bool {
+        matches!(&*self.shared.borrow(), Some((looks, value)) if *looks == self.looks() && std::rc::Rc::ptr_eq(value, other))
+    }
+
+    /// The value without counting a look.
+    pub fn peek(&self) -> &T {
+        &self.value
+    }
+
+    pub fn looks(&self) -> u64 {
+        self.looks.get()
+    }
+
+    /// Counts a look, as a replay of a run that looked does.
+    pub fn touch(&self) {
+        self.looks.set(self.looks.get() + 1);
+    }
+
+    /// Takes `other`'s value, keeping the larger count: it never goes back,
+    /// so no run that began before misses a look.
+    pub fn adopt(&mut self, other: &Self)
+    where
+        T: Clone,
+    {
+        self.value.clone_from(&other.value);
+        self.looks.set(self.looks().max(other.looks()) + 1);
+    }
+}
+
+/// The value alone: states are compared by what they print (`comparable_path`).
+impl<T: std::fmt::Debug> std::fmt::Debug for Looked<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.value.fmt(f)
+    }
+}
+
+impl<T> std::ops::Deref for Looked<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.touch();
+        &self.value
+    }
+}
+
+impl<T> std::ops::DerefMut for Looked<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.touch();
+        &mut self.value
+    }
+}
+
 /// The natural size of the list being built, as `hpack` (tex.web § 649)
 /// and `vpack` (§ 668) find it, and the tail `\lastskip` and `\unskip`
 /// reach (§ 424, § 1105).
@@ -1529,7 +1614,7 @@ impl Machine<'_> {
         // tex.web § 1091: the indent box is `\parindent` wide.  The list's
         // width, height and depth are those of the one line it may make.
         let indent = if indented { self.dimen_parameter("parindent") } else { Dim::exact(0) };
-        self.natural = Some(Natural {
+        *self.natural = Some(Natural {
             undo: [None; TAIL],
             along: indent,
             height: Dim::exact(0),
@@ -1653,7 +1738,7 @@ impl Machine<'_> {
 
     /// The tail item, where the list is followed.
     pub(crate) fn set_tail(&mut self, last: Last) {
-        if let Some(n) = &mut self.natural {
+        if let Some(n) = &mut *self.natural {
             n.tail[0] = last;
         }
     }
@@ -1926,7 +2011,7 @@ impl Machine<'_> {
         };
         let line = self.line_width().known().filter(|_| self.mode == Modes::HORIZONTAL);
         let over = w.zip(line).and_then(|(w, line)| Some((self.reported(w - line)?, w - line, line)));
-        if let (Some((true, ..)), Some(n)) = (over, &mut self.natural) {
+        if let (Some((true, ..)), Some(n)) = (over, &mut *self.natural) {
             n.para.wide = true;
         }
         self.note_overfull(Wide::Content, over.filter(|o| o.0).map(|(_, e, l)| (1, e, l)), over.is_some());
@@ -2026,7 +2111,7 @@ impl Machine<'_> {
             self.par_inserted = None;
             return false;
         }
-        let par = self.intern("par");
+        let par = self.par;
         // Back at the same command after its `\par`, still horizontal: TeX puts
         // `\par` there again, and a `\par` macro may end the loop after rounds
         // (LaTeX's list `\par` counts `\par@deathcycles`). Past
@@ -2126,7 +2211,7 @@ impl Machine<'_> {
             self.mark_hyphens(false);
             return;
         }
-        let Some(mut n) = self.natural else {
+        let Some(mut n) = *self.natural else {
             self.block_ended();
             self.mark_hyphens(false);
             self.set_prevgraf(Value::Unknown);
@@ -2173,6 +2258,15 @@ impl Machine<'_> {
             let start = text.pars.iter().rev().nth(1).map_or(0, |&c| c as usize);
             let set = text.at.get(start..).unwrap_or_default().iter().filter(|s| s.modes == Modes::HORIZONTAL).count();
             self.out.justified_text += set as u64;
+        }
+        // one line, though the breaker was not followed: it ends with the paragraph
+        if n.para.lines == (1, 1) && !n.para.lost && !self.in_inner_list() {
+            let text = &mut self.out.facts.text;
+            let (at, start) = (text.at.len() as u32, text.par_starts.last().map_or(0, |s| s.0));
+            let k = text.lines.partition_point(|l| l.0 <= start);
+            if text.lines[k..] == [(at, crate::analysis::facts::LineEnd::Unknown)] {
+                text.lines[k].1 = crate::analysis::facts::LineEnd::Line;
+            }
         }
         // § 890: the penalty between two lines may force a break.
         if n.para.lines.1 > 1 && self.line_penalty_may_force() {
@@ -2229,7 +2323,7 @@ impl Machine<'_> {
             after.para.items = self.line_record(&before, &n);
         }
         // Where the mode was in doubt, the vertical list may be as it was.
-        self.natural = Some(if only { after } else { after.join(n) });
+        *self.natural = Some(if only { after } else { after.join(n) });
         // § 669: the main list's depth is its last line's.
         if only && to == Modes::VERTICAL {
             self.main_depth = after.depth;
@@ -2390,7 +2484,7 @@ impl Machine<'_> {
     pub(crate) fn widen_mode(&mut self, breaks: bool) {
         self.material |= MATERIAL | BOXED | if breaks { BREAKS } else { 0 };
         self.set_badness(None);
-        self.natural = None;
+        *self.natural = None;
         let mut mode = self.mode;
         if mode.meets(Modes::ANY_VERTICAL) {
             mode = mode.union(Modes::HORIZONTAL);
@@ -2448,7 +2542,7 @@ impl Machine<'_> {
         // tex.web § 1083: a box's horizontal list starts at 1000. A
         // vertical list's items are recorded for `\vsplit`.
         let para = Para { items: (modes == Modes::INTERNAL_VERTICAL).then_some(0), ..Para::default() };
-        self.natural =
+        *self.natural =
             Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], para, ..Natural::default() });
         self.mode = modes;
         self.list = modes;
@@ -2473,7 +2567,7 @@ impl Machine<'_> {
             shift: Dim::exact(0),
             to: Packing::Natural,
             material: self.material,
-            natural: self.natural,
+            natural: *self.natural,
             placed: false,
             from: self.out.facts.text.at.len() as u32,
             carried: self.carried_chars.len() as u32,
@@ -2506,7 +2600,7 @@ impl Machine<'_> {
             // gets (§ 1176); the nucleus waits in the group's saved list.
             part = SCRIPT_GROUP;
         } else if code.is_some()
-            && let Some(mut n) = self.natural
+            && let Some(mut n) = *self.natural
         {
             n.math_box = None;
             part = self.next_atom(&mut n);
@@ -2514,11 +2608,11 @@ impl Machine<'_> {
             if n.accent.is_some() {
                 part = ACCENT_GROUP;
             }
-            self.natural = Some(n);
+            *self.natural = Some(n);
         }
         self.env.set_nest(self.nest_here(code, false, part));
         if code.is_some()
-            && let Some(n) = &mut self.natural
+            && let Some(n) = &mut *self.natural
         {
             (n.math_class, n.math_bin, n.math_prev, n.math_pending) = (None, None, None, None);
             (n.scripted, n.fraction, n.numerator, n.atoms) = (None, false, None, Atoms::default());
@@ -2581,7 +2675,7 @@ impl Machine<'_> {
                 let outer = nest.natural.unwrap_or_else(Natural::any);
                 self.close_script_group(outer);
             } else if nest.code == Some(group::MATH) && nest.part == ACCENT_GROUP {
-                self.natural =
+                *self.natural =
                     self.natural.zip(nest.natural).and_then(|(inner, outer)| self.close_accent_group(inner, outer));
             } else if nest.code == Some(group::MATH)
                 && let Some(mut n) = self.natural.or(nest.natural.map(|o| Natural {
@@ -2624,7 +2718,7 @@ impl Machine<'_> {
                 // § 749: an operator whose list is one character is centred
                 // on the axis, which this sum does not follow.
                 let op = nest.part == 1;
-                self.natural = (n.script.is_none() && n.math_pending.is_none() && !op).then_some(n);
+                *self.natural = (n.script.is_none() && n.math_pending.is_none() && !op).then_some(n);
             }
             return;
         }
@@ -2636,7 +2730,7 @@ impl Machine<'_> {
         self.list = nest.list;
         let material = std::mem::replace(&mut self.material, nest.material);
         self.end_word();
-        let natural = std::mem::replace(&mut self.natural, nest.natural);
+        let natural = std::mem::replace(&mut *self.natural, nest.natural);
         // tex.web § 1100: what the output routine left on its list goes
         // back onto the page, ahead of what waits.
         if nest.code == Some(group::OUTPUT) {
@@ -2651,7 +2745,7 @@ impl Machine<'_> {
             self.place_chars(Vec::new(), false);
             // etex.ch: the page discards go with the routine; then the
             // break's penalty, now 10000, is discarded (§ 1017).
-            if let Some(n) = &mut self.natural
+            if let Some(n) = &mut *self.natural
                 && material != 0
             {
                 n.para.items = None;
@@ -2861,7 +2955,7 @@ impl Machine<'_> {
             // tex.web § 889: `\vadjust` material follows the line, as wide
             // as it is (§ 668).
             if nest.part == 1
-                && let Some(n) = &mut self.natural
+                && let Some(n) = &mut *self.natural
             {
                 n.wide = n.wide.max(natural.map_or(Dim::ANY, |m| m.wide.at_least_zero()));
                 // § 889: after its line, with no interline glue, the line's
@@ -2886,7 +2980,7 @@ impl Machine<'_> {
                 DISPLAY => {}
                 EQNO | LEQNO => {
                     let size = self.formula_box(natural);
-                    if let Some(n) = &mut self.natural {
+                    if let Some(n) = &mut *self.natural {
                         n.eqno = Some((nest.part == LEQNO, size));
                     }
                 }
@@ -2897,15 +2991,15 @@ impl Machine<'_> {
             // the text without a break follows the node as part of the list.
             // Its items are characters, boxes, rules and kerns (§ 1121).
             if nest.part == 3 {
-                match (natural, self.natural) {
+                match (natural, *self.natural) {
                     (Some(inner), Some(outer)) => {
                         let dims = [inner.along, inner.height.max(Dim::exact(0)), inner.depth.max(Dim::exact(0))];
                         self.append_item(Item::Box(dims));
-                        if let Some(n) = &mut self.natural {
+                        if let Some(n) = &mut *self.natural {
                             (n.space_factor, n.solid) = (outer.space_factor, outer.solid);
                         }
                     }
-                    _ => self.natural = None,
+                    _ => *self.natural = None,
                 }
             }
         } else if nest.code == Some(group::MATH_CHOICE) {
@@ -2913,7 +3007,7 @@ impl Machine<'_> {
             // tex.web § 1174: the choice node is the tail of the list
             // around it.
             if nest.part & 15 == 4
-                && let Some(n) = &mut self.natural
+                && let Some(n) = &mut *self.natural
             {
                 n.pushed(Last::Other);
             }
@@ -2941,12 +3035,12 @@ impl Machine<'_> {
             self.place_chars(own, false);
             self.ship_pending();
             if kind == BoxState::Unknown {
-                self.natural = None;
+                *self.natural = None;
             }
         } else if nest.part == LEADERS {
             self.leader_size(dims.map(Some));
         } else if kind == BoxState::Unknown {
-            self.natural = None;
+            *self.natural = None;
         }
         match nest.code {
             Some(group::DISC) if nest.part < 3 => {
@@ -2961,14 +3055,14 @@ impl Machine<'_> {
     /// high ones the list the style picks, or 0). The picked one goes on
     /// from the list around it: it takes the choice's place (tex.web § 731).
     fn open_choice(&mut self, part: u8, span: Span) {
-        let outer = self.natural;
+        let outer = *self.natural;
         self.open_list(Some(group::MATH_CHOICE), Modes::MATH, part, span);
         if part >> 4 == part & 15
             && let Some(mut n) = outer
         {
             // Its list starts empty (tex.web § 1174).
             n.emptied();
-            self.natural = Some(n);
+            *self.natural = Some(n);
         }
     }
 
@@ -2976,8 +3070,8 @@ impl Machine<'_> {
     /// from here on; the others are dropped.
     fn choice_closed(&mut self, part: u8, inner: Option<Natural>) {
         match part >> 4 {
-            0 => self.natural = None,
-            chosen if chosen == part & 15 => self.natural = inner,
+            0 => *self.natural = None,
+            chosen if chosen == part & 15 => *self.natural = inner,
             _ => {}
         }
     }
@@ -3039,9 +3133,9 @@ impl Machine<'_> {
         } else if display {
             self.natural.map(|n| self.display_begins(n))
         } else {
-            self.natural
+            *self.natural
         };
-        self.natural = None;
+        *self.natural = None;
         self.open_group(GroupKind::Math { display }, span);
         let part = if display { DISPLAY } else { 0 };
         self.env.set_nest(Nest { natural: outer, from: 0, ..self.nest_here(Some(group::MATH_SHIFT), true, part) });
@@ -3053,7 +3147,7 @@ impl Machine<'_> {
         self.env.set_value(fam, Value::Int(-1), false);
         // The math list's size, while it holds only plain characters. It
         // starts empty (tex.web § 1139 `push_math`).
-        self.natural = outer.map(|_| Natural { tail: [Last::Empty; TAIL], display, ..Natural::default() });
+        *self.natural = outer.map(|_| Natural { tail: [Last::Empty; TAIL], display, ..Natural::default() });
         if display {
             // tex.web §§ 1146-1149: the last line's width is not followed; the line's width and
             // indent are those of every line where they are alike.
@@ -3155,7 +3249,7 @@ impl Machine<'_> {
                 // cell it makes the outer list's size unknown (§§ 796, 1076).
                 if vadjust
                     && self.mode != Modes::HORIZONTAL
-                    && let Some(n) = &mut self.natural
+                    && let Some(n) = &mut *self.natural
                 {
                     n.para.lost = true;
                 }
@@ -3175,7 +3269,7 @@ impl Machine<'_> {
                 let mut nest = self.env.nest().expect("the group is open");
                 nest.align = Some(Align::default());
                 self.env.set_nest(nest);
-                self.natural = rows;
+                *self.natural = rows;
                 let sym = self.intern("prevdepth");
                 let depth = match rows.map(|n| n.prev_depth) {
                     Some(None) => Value::Dimen(crate::engine::builtins::IGNORE_DEPTH),
@@ -3201,7 +3295,7 @@ impl Machine<'_> {
                     // In inline math the style here picks the list (tex.web
                     // § 731): the text, script or scriptscript one.
                     let chosen =
-                        match (self.mode, self.natural) {
+                        match (self.mode, *self.natural) {
                             (m, Some(n))
                                 if m.within(Modes::ANY_MATH) && n.script.is_none() && n.math_pending.is_none() =>
                             {
@@ -3219,7 +3313,7 @@ impl Machine<'_> {
                 if !self.mode.meets(Modes::ANY_MATH) {
                     return;
                 }
-                match self.natural {
+                match *self.natural {
                     Some(mut n)
                         if self.mode.within(Modes::ANY_MATH) && n.script.is_none() && n.math_pending.is_none() =>
                     {
@@ -3231,9 +3325,9 @@ impl Machine<'_> {
                         // a fraction does not replay the list in its own style
                         n.atoms.len = u8::MAX;
                         n.pushed(Last::Node(NOAD));
-                        self.natural = Some(n);
+                        *self.natural = Some(n);
                     }
-                    _ => self.natural = None,
+                    _ => *self.natural = None,
                 }
             }
             // tex.web § 1142 `start_eq_no`: only in display math.
@@ -3247,7 +3341,7 @@ impl Machine<'_> {
                     let part = if left { LEQNO } else { EQNO };
                     self.env.set_nest(Nest { from: 0, ..self.nest_here(Some(group::MATH_SHIFT), true, part) });
                     // its own formula, in text style (tex.web § 1194)
-                    self.natural = self.natural.map(|_| Natural { tail: [Last::Empty; TAIL], ..Natural::default() });
+                    *self.natural = self.natural.map(|_| Natural { tail: [Last::Empty; TAIL], ..Natural::default() });
                     self.record_item(None);
                     self.mode = Modes::MATH;
                     self.list = Modes::MATH;
@@ -3282,16 +3376,16 @@ impl Machine<'_> {
                 match kind {
                     Some(GroupKind::MathLeft) if closes => {
                         let outer = self.env.nest().and_then(|n| n.natural);
-                        let list = match (self.natural, outer, opens) {
+                        let list = match (*self.natural, outer, opens) {
                             (Some(inner), Some(outer), false) => self.left_right(inner, outer, code),
                             _ => None,
                         };
                         self.close_group(GroupKind::MathLeft, token);
-                        self.natural = list;
+                        *self.natural = list;
                     }
                     _ if closes => {
                         if math {
-                            self.natural = None;
+                            *self.natural = None;
                         }
                         return;
                     }
@@ -3308,11 +3402,11 @@ impl Machine<'_> {
                         n.pushed(Last::Node(NOAD));
                         n
                     });
-                    self.natural = inner;
+                    *self.natural = inner;
                     self.open_group(GroupKind::MathLeft, span);
                     self.env.set_nest(self.nest_here(Some(group::MATH_LEFT), false, 0));
                     self.mode = Modes::MATH;
-                    self.natural = inner.filter(|_| !closes).map(|n| Natural {
+                    *self.natural = inner.filter(|_| !closes).map(|n| Natural {
                         along: Dim::exact(0),
                         height: Dim::exact(0),
                         depth: Dim::exact(0),
@@ -3394,14 +3488,14 @@ impl Machine<'_> {
                         .natural
                         .is_some_and(|n| n.tail[0] == Last::Empty && n.along == Dim::exact(0) && n.first.is_none());
                 if state != BoxState::Void && self.mode.meets(Modes::ANY_MATH) {
-                    self.natural = None;
+                    *self.natural = None;
                 } else if let (BoxState::VBox, true, Some(line)) = (state, empty, line)
                     && dims.iter().all(|d| d.known().is_some())
                     && dims[0] == Dim::exact(line.map_or(0, |(w, ..)| w.max(0)))
                 {
                     // tex.web § 1110: the line goes onto the empty list as it
                     // is, with no interline glue; nothing, for an empty box.
-                    if let (Some((w, h, d, ..)), Some(n)) = (line, &mut self.natural) {
+                    if let (Some((w, h, d, ..)), Some(n)) = (line, &mut *self.natural) {
                         n.along = Dim::exact(h);
                         n.depth = Dim::exact(d);
                         n.wide = n.wide.max(Dim::exact(w));
@@ -3419,7 +3513,7 @@ impl Machine<'_> {
                 } else if state != BoxState::Void {
                     // A list with no forced break brings none, whatever else it holds.
                     let breaks = self.material & BREAKS;
-                    let base = self.natural;
+                    let base = *self.natural;
                     self.unpackage(state, dims, first, solid, list.clone());
                     if calm {
                         self.material = self.material & !BREAKS | breaks;
@@ -3428,7 +3522,7 @@ impl Machine<'_> {
                     if state == BoxState::VBox
                         && self.list_kind() == Some(false)
                         && !matches!(last, Last::Unknown(_))
-                        && let Some(n) = &mut self.natural
+                        && let Some(n) = &mut *self.natural
                     {
                         n.tail[0] = last;
                     }
@@ -3436,7 +3530,7 @@ impl Machine<'_> {
                     // § 1110: an empty list leaves `tail` where it was.
                     if (state == BoxState::HBox && horizontal || state == BoxState::VBox && !horizontal)
                         && solid != Some(0)
-                        && let Some(n) = &mut self.natural
+                        && let Some(n) = &mut *self.natural
                     {
                         // A list of boxes and rules alone keeps the tail it pushed.
                         match first.zip(solid) {
@@ -3446,16 +3540,16 @@ impl Machine<'_> {
                         n.ligature = ligature.and_then(|l| u32::try_from(l).ok());
                     }
                     // § 1110: the box's items, not the one item it stood for.
-                    if let (Some(n), Some(held)) = (&mut self.natural, held) {
+                    if let (Some(n), Some(held)) = (&mut *self.natural, held) {
                         n.held = held;
                     }
                     if let (BoxState::VBox, false, Some(base), Some((items, _)), Some(n)) =
-                        (state, horizontal, base, &list, &mut self.natural)
+                        (state, horizontal, base, &list, &mut *self.natural)
                     {
                         n.unpacked(&base, items);
                     }
                     // An alignment row onto an empty list: its items are the list.
-                    if let (Some(cols), BoxState::HBox, true, Some(n)) = (row, state, horizontal, &mut self.natural) {
+                    if let (Some(cols), BoxState::HBox, true, Some(n)) = (row, state, horizontal, &mut *self.natural) {
                         n.unpacked_row(cols);
                     }
                 }
@@ -3511,7 +3605,7 @@ impl Machine<'_> {
                 self.append_item(Item::glue(Some(0), Some(glue)))
             }
             Material::NoBoundary => {
-                if let Some(n) = &mut self.natural {
+                if let Some(n) = &mut *self.natural {
                     n.no_boundary = true;
                 }
                 self.end_word();
@@ -3519,7 +3613,7 @@ impl Machine<'_> {
             // tex.web §§ 831, 1117: a discretionary is a legal breakpoint,
             // and the last node; `\-` one with no width before a break.
             Material::Discretionary | Material::Hyphen => {
-                if let Some(n) = &mut self.natural {
+                if let Some(n) = &mut *self.natural {
                     n.para.breakpoints = n.para.breakpoints.saturating_add(1);
                     n.para.items = None;
                     n.pushed(Last::Node(8));
@@ -3608,7 +3702,7 @@ impl Machine<'_> {
         nest.align = nest.align.map(|a| Align { columns: self.tpl_int("n") > 1, ..a });
         self.env.set_nest(nest);
         self.mode = ALIGN_MODES;
-        self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
+        *self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
         self.insert_every("everycr", span);
         self.template_row_start();
     }
@@ -4025,7 +4119,7 @@ impl Machine<'_> {
         let start = self.natural.and_then(|n| n.along.known()).map_or(Value::Unknown, Value::Dimen);
         self.tpl_set("start", start);
         // § 787: each cell is a list of its own.
-        if let Some(n) = &mut self.natural {
+        if let Some(n) = &mut *self.natural {
             n.emptied();
             (n.space_factor, n.ligature) = (Some(1000), None);
         }
@@ -4167,7 +4261,7 @@ impl Machine<'_> {
         }
         nest.align = Some(align);
         self.mode = ALIGN_MODES;
-        self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
+        *self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
     }
 
     /// tex.web §§ 800-812 `fin_align`: every row is as wide as the
@@ -4263,7 +4357,7 @@ impl Machine<'_> {
                     Some(Last::Box) if self.list_kind() == Some(false) => {
                         let mut n = self.natural.expect("tail read");
                         let Some(line @ (w, h, d, _, sum)) = n.line else {
-                            self.natural = None;
+                            *self.natural = None;
                             return self.box_end(context, BoxState::Unknown, [Dim::ANY; 3]);
                         };
                         // tex.web § 1080: the list is empty again;
@@ -4271,7 +4365,7 @@ impl Machine<'_> {
                         (n.along, n.depth, n.wide, n.first, n.line, n.para.items) =
                             (Dim::exact(0), Dim::exact(0), Dim::exact(0), None, None, None);
                         n.emptied();
-                        self.natural = Some(n);
+                        *self.natural = Some(n);
                         self.box_end(context, BoxState::HBox, [w, h, d].map(Dim::exact));
                         if let BoxContext::Set { register, .. } = context {
                             self.set_box_line(register, Some(line));
@@ -4290,7 +4384,7 @@ impl Machine<'_> {
                         n.emptied();
                         // The main vertical list's page is not emptied.
                         n.para.items = n.para.items.and(self.list_kind().map(|_| 0));
-                        self.natural = Some(n);
+                        *self.natural = Some(n);
                         return self.box_end(context, BoxState::HBox, dims);
                     }
                     _ => {
@@ -4319,7 +4413,7 @@ impl Machine<'_> {
                         };
                         // A horizontal list loses a box of some size; the
                         // vertical list a paragraph is in keeps its width.
-                        match (self.list_kind(), &mut self.natural) {
+                        match (self.list_kind(), &mut *self.natural) {
                             (Some(true), Some(n)) => {
                                 n.along = Dim::ANY;
                                 n.height = Dim::ANY;
@@ -4348,10 +4442,10 @@ impl Machine<'_> {
                                 }
                                 n.para.items = kept;
                             }
-                            _ => self.natural = None,
+                            _ => *self.natural = None,
                         }
                         // The box went: what was under it is the tail.
-                        if let (Some((tail, below, row, kind)), Some(n)) = (taken, &mut self.natural) {
+                        if let (Some((tail, below, row, kind)), Some(n)) = (taken, &mut *self.natural) {
                             (n.tail, n.below) = (tail, below);
                             self.box_end(context, kind, [Dim::ANY; 3]);
                             // A row's items, for `\unhbox` (§ 799).
@@ -4544,7 +4638,7 @@ impl Machine<'_> {
         self.open_list(code, modes, 0, span);
         // An hbox's items: its badness sums them (§ 658), `\unhbox` puts them back (§ 1110).
         if modes == Modes::RESTRICTED_HORIZONTAL
-            && let Some(n) = &mut self.natural
+            && let Some(n) = &mut *self.natural
         {
             n.para.items = Some(0);
         }
@@ -4601,7 +4695,7 @@ impl Machine<'_> {
                 self.append_box(state, dims);
                 // `\lastbox` takes the box back with its shift (§ 1081),
                 // not at the size it gave the list.
-                if let Some(n) = &mut self.natural
+                if let Some(n) = &mut *self.natural
                     && n.tail[0] == Last::Box
                 {
                     n.tail[0] = Last::Other;
@@ -4626,7 +4720,7 @@ impl Machine<'_> {
     /// length (`None`) does neither.
     fn leader_size(&mut self, [w, h, d]: [Option<Dim>; 3]) {
         let horizontal = self.list_kind();
-        let Some(n) = &mut self.natural else { return };
+        let Some(n) = &mut *self.natural else { return };
         match horizontal {
             Some(true) => {
                 if let Some(h) = h {
@@ -4684,7 +4778,7 @@ impl Machine<'_> {
         self.note_content(&item);
         self.append_item(item);
         self.box_tail(state);
-        if alone && let Some(n) = &mut self.natural {
+        if alone && let Some(n) = &mut *self.natural {
             n.emptied();
             n.tail[0] = Last::Box;
             n.held = 1;
@@ -4695,7 +4789,7 @@ impl Machine<'_> {
     /// takes back (tex.web § 1080); a box in a formula is a noad.
     fn box_tail(&mut self, kind: BoxState) {
         let math = self.mode.meets(Modes::ANY_MATH);
-        if let Some(n) = &mut self.natural
+        if let Some(n) = &mut *self.natural
             && n.tail[0] == Last::Other
             && !math
         {
@@ -4833,7 +4927,7 @@ impl Machine<'_> {
         self.pages += 1;
         // §§ 1012-1014: the page's marks, those of earlier pages kept apart.
         // A forced break takes the whole list; past any other, it is lost.
-        let page = match &mut self.natural {
+        let page = match &mut *self.natural {
             Some(n) if self.mode == Modes::VERTICAL => {
                 std::mem::replace(&mut n.para.items, (penalty <= -10000).then_some(0))
             }
@@ -4856,7 +4950,7 @@ impl Machine<'_> {
         self.set_list_slot("marks.page", page);
         // § 1017: `\box255` is as wide as the widest item up to the break:
         // all of the page at a forced break, else at most that.
-        let wide = match &mut self.natural {
+        let wide = match &mut *self.natural {
             Some(n) if self.mode == Modes::VERTICAL => std::mem::replace(&mut n.wide, Dim::exact(0)),
             _ => Dim::ANY,
         };
@@ -5040,7 +5134,7 @@ impl Machine<'_> {
                 // The break is at glue before it, somewhere: the page's
                 // last item is not known.
                 // What lies under the list's last item may go with the page.
-                if let Some(n) = &mut m.natural {
+                if let Some(n) = &mut *m.natural {
                     n.tail[1..].fill(Last::UNKNOWN);
                 }
                 m.fire_up(10000, [Last::UNKNOWN; TAIL], span);
@@ -5052,7 +5146,7 @@ impl Machine<'_> {
     /// How much the page holds: the main vertical list's length, kept in
     /// `para` while a paragraph begun on it is open.
     pub(crate) fn page_length(&self) -> Dim {
-        match self.natural {
+        match *self.natural {
             Some(n) if self.mode == Modes::VERTICAL => n.along,
             Some(n) => n.para.along,
             None => Dim::ANY,
@@ -5061,7 +5155,7 @@ impl Machine<'_> {
 
     fn set_page_length(&mut self, length: Dim) {
         let vertical = self.mode == Modes::VERTICAL;
-        if let Some(n) = &mut self.natural {
+        if let Some(n) = &mut *self.natural {
             match vertical {
                 true => n.along = length,
                 false => n.para.along = length,
@@ -5219,7 +5313,7 @@ impl Machine<'_> {
             _ => {}
         }
         self.end_word();
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         n.para.moved |= matches!(item, Item::Zero | Item::Mark(_) | Item::Node(4 | 6) | Item::Unknown)
             && !self.mode.within(Modes::ANY_VERTICAL);
         // A whatsit in inline math has no size (tex.web § 730).
@@ -5229,7 +5323,7 @@ impl Machine<'_> {
                 Item::Node(t) => n.pushed(Last::Node(t)),
                 _ => n.perhaps(Last::Other),
             }
-            self.natural = Some(n);
+            *self.natural = Some(n);
             return;
         }
         n.scripted = None;
@@ -5242,7 +5336,7 @@ impl Machine<'_> {
                 _ => u32::MAX,
             };
             n.pushed(p.map_or(Last::UNKNOWN, Last::Penalty));
-            self.natural = Some(n);
+            *self.natural = Some(n);
             return;
         }
         // A box in inline math is an ordinary atom (tex.web §§ 1076, 736):
@@ -5253,7 +5347,7 @@ impl Machine<'_> {
             self.next_atom(&mut n);
             n.along = n.along.extended_by(*w);
             (n.height, n.depth) = (n.height.max(*h), n.depth.max(*d));
-            self.natural = Some(n);
+            *self.natural = Some(n);
             return;
         }
         // Glue or a kern in inline math is no atom: the spacing between
@@ -5282,7 +5376,7 @@ impl Machine<'_> {
                 (Item::Kern(_), Some(w)) => Last::Kern(w),
                 _ => Last::UNKNOWN,
             });
-            self.natural = Some(n);
+            *self.natural = Some(n);
             return;
         }
         // The main vertical list is the page's: tracked as a vertical list,
@@ -5304,7 +5398,7 @@ impl Machine<'_> {
                 false
             }
             None => {
-                self.natural = None;
+                *self.natural = None;
                 return;
             }
         };
@@ -5438,7 +5532,7 @@ impl Machine<'_> {
                 n.tail = [Last::UNKNOWN; TAIL];
             }
         }
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// The node that ends a formula, `w` wide (tex.web § 1196): a
@@ -5449,19 +5543,19 @@ impl Machine<'_> {
     /// counted, and a penalty that may make a break pay makes the list
     /// awkward.
     fn math_off(&mut self, w: Dim, breaks: u32) {
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         n.advance(true, w);
         let kern = w.known().filter(|_| breaks == 0);
         if let Some(w) = kern {
             self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Kern { w, explicit: true });
         }
-        self.natural = Some(n);
+        *self.natural = Some(n);
         if breaks == 0 && kern.is_none() {
             self.unfollowed_breaks();
         } else if breaks > 0 {
             let pens = ["binoppenalty", "relpenalty"].map(|name| self.int_parameter(name));
             let odd = breaks == u32::MAX || pens.iter().any(|p| p.is_none_or(|p| p < 0));
-            if let Some(n) = &mut self.natural {
+            if let Some(n) = &mut *self.natural {
                 n.para.breakpoints = n.para.breakpoints.saturating_add(breaks).saturating_add(2);
                 n.para.awkward |= odd;
                 n.para.items = None;
@@ -5483,7 +5577,7 @@ impl Machine<'_> {
     /// Material whose breakpoints and penalties are not followed went onto
     /// the line.
     fn unfollowed_breaks(&mut self) {
-        if let Some(n) = &mut self.natural {
+        if let Some(n) = &mut *self.natural {
             n.para.breakpoints = u32::MAX;
             n.para.awkward = true;
             n.para.items = None;
@@ -5508,7 +5602,7 @@ impl Machine<'_> {
         // § 1110 leaves the space factor as it was.
         let sf = self.natural.map(|n| n.space_factor);
         self.unpackage_items(state, dims, first, solid, list);
-        if let (Some(n), Some(sf)) = (&mut self.natural, sf) {
+        if let (Some(n), Some(sf)) = (&mut *self.natural, sf) {
             n.space_factor = sf;
         }
     }
@@ -5528,7 +5622,7 @@ impl Machine<'_> {
                     return;
                 }
                 self.append_item(Item::Box([along, h, d]));
-                if let Some(n) = &mut self.natural {
+                if let Some(n) = &mut *self.natural {
                     for _ in 1..k {
                         n.pushed(Last::Other);
                     }
@@ -5541,7 +5635,7 @@ impl Machine<'_> {
             // that was recorded when it was packed.
             (BoxState::HBox, Some(true)) => {
                 self.end_word();
-                if let Some(n) = &mut self.natural {
+                if let Some(n) = &mut *self.natural {
                     n.para.moved = true;
                 }
                 let mut items = self.natural.and_then(|n| n.para.items);
@@ -5552,7 +5646,7 @@ impl Machine<'_> {
                     Some((list, _)) => list.iter().for_each(|&k| self.kp_push(&mut items, k)),
                     None => items = None,
                 }
-                if let Some(n) = &mut self.natural {
+                if let Some(n) = &mut *self.natural {
                     n.para.items = items;
                 }
             }
@@ -5562,8 +5656,8 @@ impl Machine<'_> {
             // the record takes the list's recorded items.
             (BoxState::VBox, Some(false)) => {
                 let size = if first.is_some() { [w, h, d] } else { [w, Dim::ANY, Dim::ANY] };
-                let Some(before) = self.natural else { return self.append_item(Item::Box(size)) };
-                if let Some(n) = &mut self.natural {
+                let Some(before) = *self.natural else { return self.append_item(Item::Box(size)) };
+                if let Some(n) = &mut *self.natural {
                     n.prev_depth = None;
                 }
                 self.append_item(Item::Box(size));
@@ -5575,7 +5669,7 @@ impl Machine<'_> {
                     }
                     _ => items = None,
                 }
-                if let Some(n) = &mut self.natural {
+                if let Some(n) = &mut *self.natural {
                     if first.is_some() {
                         n.first = before.first.or(first);
                     }
@@ -5588,7 +5682,7 @@ impl Machine<'_> {
             _ => return self.append_item(Item::Unknown),
         }
         // What the list ends in is the box's.
-        if let Some(n) = &mut self.natural {
+        if let Some(n) = &mut *self.natural {
             n.tail = [Last::UNKNOWN; TAIL];
         }
     }
@@ -5757,7 +5851,7 @@ impl Machine<'_> {
             return self.math_char(c);
         }
         if self.list_kind() != Some(true) {
-            self.natural = None;
+            *self.natural = None;
             return;
         }
         let font = self.current_font();
@@ -5783,7 +5877,7 @@ impl Machine<'_> {
             // A word starts: it meets the font's left boundary first.
             _ => {
                 self.end_word();
-                let Some(next) = self.natural else { return };
+                let Some(next) = *self.natural else { return };
                 n = next;
                 match std::mem::take(&mut n.no_boundary) {
                     true => None,
@@ -5824,7 +5918,7 @@ impl Machine<'_> {
             }
             step => {
                 self.settle_char();
-                let Some(next) = self.natural else { return };
+                let Some(next) = *self.natural else { return };
                 n = next;
                 if let Some(crate::engine::tfm::LigKern::Kern(k)) = step {
                     n.along = n.along.extended_by(Dim::exact(k));
@@ -5836,7 +5930,7 @@ impl Machine<'_> {
             }
         }
         n.space_factor = self.space_factor_after(c, n.space_factor);
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// A character in a native font: it pends with the word, and each next one
@@ -5879,7 +5973,7 @@ impl Machine<'_> {
                 Some(c)
             }
         };
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         if let Some(next) = next {
             n.pending = Some((font, next));
             n.pushed(Last::Char(None));
@@ -5887,13 +5981,13 @@ impl Machine<'_> {
         n.ligature = None;
         n.para.items = None;
         n.space_factor = self.space_factor_after(c, n.space_factor);
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// The pending glyph of a native word goes onto the list; where the word ends
     /// (`flush`), XeTeX's width of it too. `false` where the pending font is no native one.
     fn native_settle(&mut self, flush: bool) -> bool {
-        let Some(mut n) = self.natural else { return false };
+        let Some(mut n) = *self.natural else { return false };
         let Some((font, t)) = n.pending else { return false };
         let Some(shaping) = self.native_shaping(font) else { return false };
         n.pending = None;
@@ -5922,7 +6016,7 @@ impl Machine<'_> {
             n.word = (0, false);
         }
         n.para.items = None;
-        self.natural = Some(n);
+        *self.natural = Some(n);
         true
     }
 
@@ -5939,13 +6033,13 @@ impl Machine<'_> {
         let accent = f.zip(a).and_then(|(f, a)| Some((f, a, self.char_metrics(f, a)?)));
         let x = f.and_then(|f| self.font_dimen(f, 5)?.as_dimen());
         if self.mode != Modes::RESTRICTED_HORIZONTAL && self.mode != Modes::HORIZONTAL {
-            self.natural = None;
+            *self.natural = None;
         }
         let Some((f, a, ab)) = accent else {
             // Whether there is an accent to set, or a character it takes,
             // is not known: the rest is read as ordinary material.
             if f.zip(a).is_none_or(|(f, a)| self.font_metrics(f).is_none_or(|m| m.has_char(a))) {
-                self.natural = None;
+                *self.natural = None;
             }
             return;
         };
@@ -5967,7 +6061,7 @@ impl Machine<'_> {
             _ => None,
         };
         let Some(mut n) = self.natural.filter(|_| base.is_some()) else {
-            self.natural = None;
+            *self.natural = None;
             return;
         };
         n.para.items = None;
@@ -5977,7 +6071,7 @@ impl Machine<'_> {
                 // § 1125: an accent not at the character's height is boxed
                 // and shifted, which packs it. The two kerns cancel.
                 let Some(x) = x else {
-                    self.natural = None;
+                    *self.natural = None;
                     return;
                 };
                 let shift = x - b.height;
@@ -5990,7 +6084,7 @@ impl Machine<'_> {
         n.character([w, h, d].map(Dim::exact));
         n.pushed(tail);
         (n.pending, n.ligature, n.space_factor) = (None, Some(0), Some(1000));
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// A character's box in font `f`.
@@ -6185,14 +6279,14 @@ impl Machine<'_> {
     fn finish_display(&mut self) {
         let Some(mut nest) = self.env.nest().filter(|n| n.part == DISPLAY) else { return };
         if let Some(p) = nest.natural {
-            nest.natural = Some(self.close_display(p, self.natural));
+            nest.natural = Some(self.close_display(p, *self.natural));
             self.env.set_nest(nest);
         }
     }
 
     fn close_math(&mut self, math: Option<Natural>) {
         if self.natural.is_none() || self.list_kind() != Some(true) {
-            self.natural = None;
+            *self.natural = None;
             return;
         }
         match math.filter(|m| m.script.is_none() && m.accent.is_none()) {
@@ -6256,7 +6350,7 @@ impl Machine<'_> {
             return;
         }
         let Some((class, fam, ch)) = self.math_class(c) else {
-            self.natural = None;
+            *self.natural = None;
             return;
         };
         self.math_atom(class, fam, ch);
@@ -6284,7 +6378,7 @@ impl Machine<'_> {
             return;
         }
         let Some(code) = code.filter(|&v| (0..0x8000).contains(&v)) else {
-            self.natural = None;
+            *self.natural = None;
             return;
         };
         let (class, fam, ch) = (code >> 12, (code >> 8) & 0xf, (code & 0xff) as u32);
@@ -6295,7 +6389,7 @@ impl Machine<'_> {
                     Value::Int(f) if (0..16).contains(&f) => f,
                     Value::Int(_) => fam,
                     _ => {
-                        self.natural = None;
+                        *self.natural = None;
                         return;
                     }
                 }
@@ -6436,7 +6530,7 @@ impl Machine<'_> {
 
     /// `\mathord` … `\mathinner` in inline math: the next atom's type.
     pub(crate) fn math_comp(&mut self, t: u8) {
-        if let Some(n) = &mut self.natural {
+        if let Some(n) = &mut *self.natural {
             n.math_pending = Some(t);
         }
     }
@@ -6462,9 +6556,9 @@ impl Machine<'_> {
         });
         // § 744: a fraction in display style takes `num1`, `denom1`, `delim1`: not modelled.
         if self.natural.is_some_and(|n| n.display) {
-            self.natural = None;
+            *self.natural = None;
         }
-        let Some(n) = &mut self.natural else { return };
+        let Some(n) = &mut *self.natural else { return };
         if let Some((size, rule, base)) = numerator {
             // The denominator starts afresh in its style; the group's start comes back at its end.
             let style = Self::script_style(n.style, false);
@@ -6511,7 +6605,7 @@ impl Machine<'_> {
         for &c in codes {
             self.math_atom(i64::from(c >> 12), i64::from(c >> 8 & 0xf), u32::from(c & 0xff));
         }
-        let n = std::mem::replace(&mut self.natural, saved)?;
+        let n = std::mem::replace(&mut *self.natural, saved)?;
         Some([n.along, n.height, n.depth])
     }
 
@@ -6524,7 +6618,7 @@ impl Machine<'_> {
         for &c in codes {
             self.math_atom(i64::from(c >> 12), i64::from(c >> 8 & 0xf), u32::from(c & 0xff));
         }
-        let n = std::mem::replace(&mut self.natural, saved)?;
+        let n = std::mem::replace(&mut *self.natural, saved)?;
         let italic = self.prev_italic(n.math_prev);
         let mut n = n;
         Self::end_atoms(&mut n);
@@ -6577,7 +6671,7 @@ impl Machine<'_> {
     /// One atom of class `class` from family `fam`, while the list holds
     /// only characters (tex.web §§ 752-755, 764).
     fn math_atom(&mut self, class: i64, fam: i64, ch: u32) {
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         if let Some(sup) = n.script {
             return self.math_script_char(n, sup, class, fam, ch);
         }
@@ -6588,7 +6682,7 @@ impl Machine<'_> {
         let accent = n.accent.take();
         if accent.is_some() {
             if n.math_pending.is_some() {
-                self.natural = None;
+                *self.natural = None;
                 return;
             }
             n.atoms.len = u8::MAX;
@@ -6602,7 +6696,7 @@ impl Machine<'_> {
         let font = self.family_font(by, fam);
         let known = font.and_then(|f| Some((f, self.font_metrics(f)?, self.font_size(f)?)));
         let Some((font, m, z, b)) = known.and_then(|(f, m, z)| Some((f, m.clone(), z, m.char_box(ch, z)?))) else {
-            self.natural = None;
+            *self.natural = None;
             return;
         };
         // tex.web § 752: a character before one of the same family is text:
@@ -6617,7 +6711,7 @@ impl Machine<'_> {
                     match m.lig_kern(left, ch, z) {
                         Some(crate::engine::tfm::LigKern::Kern(k)) => n.along = n.along.extended_by(Dim::exact(k)),
                         Some(crate::engine::tfm::LigKern::Lig { .. }) => {
-                            self.natural = None;
+                            *self.natural = None;
                             return;
                         }
                         None => {}
@@ -6631,7 +6725,7 @@ impl Machine<'_> {
         n.along = n.along.extended_by(space);
         if t == 1 {
             n.atoms.push(t, fam, ch);
-            self.natural = self.math_op(n, &m, z, ch, by);
+            *self.natural = self.math_op(n, &m, z, ch, by);
             return;
         }
         n.along = n.along.extended_by(Dim::exact(b.width));
@@ -6642,19 +6736,19 @@ impl Machine<'_> {
         if let Some(a) = accent {
             let italic = self.math_italic(font, ch, false).known();
             let Some(top) = italic.and_then(|i| self.accent_top(n.style, a, b.width + i, b.height.max(0))) else {
-                self.natural = None;
+                *self.natural = None;
                 return;
             };
             n.height = n.height.max(Dim::exact(top));
             n.math_prev = Some(Some((ACCENTED, font, ch)));
         }
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// `\mathaccent` (tex.web § 1165): its character, from `\fam` for class 7, waits for
     /// its nucleus.
     pub(crate) fn math_accent(&mut self, code: Option<i64>) {
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         let fam = self.intern("fam");
         let fam = match (code, self.env.value(fam)) {
             (Some(c), Value::Int(f)) if c >> 12 == 7 && (0..16).contains(&f) => Some(f),
@@ -6665,9 +6759,9 @@ impl Machine<'_> {
         match (code.filter(|c| (0..0x8000).contains(c)), fam) {
             (Some(c), Some(f)) if n.script.is_none() && n.accent.is_none() && n.math_pending.is_none() => {
                 n.accent = Some((f as u32) << 8 | (c & 0xff) as u32);
-                self.natural = Some(n);
+                *self.natural = Some(n);
             }
-            _ => self.natural = None,
+            _ => *self.natural = None,
         }
     }
 
@@ -6898,13 +6992,13 @@ impl Machine<'_> {
     /// tex.web § 1159: `\limits`, `\nolimits` or `\displaylimits` (`None`) on the operator
     /// just set; on anything else an error, whose size satex does not follow.
     pub(crate) fn math_limits(&mut self, limits: Option<bool>) {
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         match n.math_box.as_mut().and_then(|b| b.op.as_mut()) {
             Some(op) if n.script.is_none() && n.scripted.is_none() => {
                 op.limits = limits.unwrap_or(n.display);
-                self.natural = Some(n);
+                *self.natural = Some(n);
             }
-            _ => self.natural = None,
+            _ => *self.natural = None,
         }
     }
 
@@ -6938,10 +7032,10 @@ impl Machine<'_> {
         if let Some(mut n) = self.natural.filter(|_| double) {
             self.next_atom(&mut n);
             (n.math_box, n.script, n.scripted) = (Some(Nucleus::plain(0, 0)), Some(sup), None);
-            self.natural = Some(n);
+            *self.natural = Some(n);
             return true;
         }
-        match self.natural {
+        match *self.natural {
             Some(mut n)
                 if (matches!(n.math_prev, Some(Some(_)))
                     || (n.math_prev.is_none() && n.math_box.is_some())
@@ -6949,7 +7043,7 @@ impl Machine<'_> {
                     && n.script.is_none() =>
             {
                 n.script = Some(sup);
-                self.natural = Some(n);
+                *self.natural = Some(n);
             }
             // § 1176: no noad to take it: a new one, its nucleus empty, an
             // empty box for the script's shifts (§ 756). A noad whose nucleus is not followed
@@ -6964,9 +7058,9 @@ impl Machine<'_> {
                 self.next_atom(&mut n);
                 n.math_box = Some(Nucleus::plain(0, 0));
                 n.script = Some(sup);
-                self.natural = Some(n);
+                *self.natural = Some(n);
             }
-            _ => self.natural = None,
+            _ => *self.natural = None,
         }
         false
     }
@@ -6998,7 +7092,7 @@ impl Machine<'_> {
         let font = self.family_font(by, fam).filter(|_| matches!(class, 0 | 7));
         let script = font.and_then(|f| self.font_metrics(f)?.char_box(c, self.font_size(f)?));
         let Some(b) = script else {
-            self.natural = None;
+            *self.natural = None;
             return;
         };
         let (w, h, d) = (b.width + b.italic, b.height.max(0), b.depth.max(0));
@@ -7008,7 +7102,7 @@ impl Machine<'_> {
     /// The end of a `{…}` script: the list it held, boxed.
     fn close_script_group(&mut self, outer: Natural) {
         let Some(mut n) = self.natural.filter(|n| n.script.is_none()) else {
-            self.natural = None;
+            *self.natural = None;
             return;
         };
         let italic = self.prev_italic(n.math_prev);
@@ -7016,7 +7110,7 @@ impl Machine<'_> {
         let size = n.along.extended_by(italic).known().zip(n.height.known()).zip(n.depth.known());
         match (size, outer.script) {
             (Some(((w, h), d)), Some(sup)) => self.place_script(outer, sup, w, h, d),
-            _ => self.natural = None,
+            _ => *self.natural = None,
         }
     }
 
@@ -7048,7 +7142,7 @@ impl Machine<'_> {
             (Some(Some((_, nucleus, left))), _) => Some((nucleus, left)),
             (None, Some(_)) => None,
             _ => {
-                self.natural = None;
+                *self.natural = None;
                 return;
             }
         };
@@ -7065,7 +7159,7 @@ impl Machine<'_> {
                 let ss = self.family_font(below, 2);
                 let mut sparam = |k| ss.and_then(|f| self.font_dimen(f, k)).and_then(|v| v.as_dimen());
                 let (Some(sup_drop), Some(sub_drop)) = (sparam(18), sparam(19)) else {
-                    self.natural = None;
+                    *self.natural = None;
                     return;
                 };
                 (bh - sup_drop, bd + sub_drop)
@@ -7080,7 +7174,7 @@ impl Machine<'_> {
         let k = if n.display && n.style & 1 == 0 { 13 } else { 14 + usize::from(n.style & 1) };
         let (up, down) = (param(k), param(16 + usize::from(both)));
         let (Some(x_height), Some(up), Some(down)) = (param(5), up, down) else {
-            self.natural = None;
+            *self.natural = None;
             return;
         };
         let (sup_box, sub_box) = (size[1], size[0]);
@@ -7095,7 +7189,7 @@ impl Machine<'_> {
         let mut cols = Dim::exact(w);
         if both {
             let Some(thick) = ex.and_then(|f| self.font_dimen(f, 8)?.as_dimen()) else {
-                self.natural = None;
+                *self.natural = None;
                 return;
             };
             let gap = (shift_up - sup_box[2]) - (sub_box[1] - shift_down);
@@ -7128,7 +7222,7 @@ impl Machine<'_> {
         n.depth = n.depth.max(Dim::exact(d));
         (n.math_prev, n.script, n.math_box) = (None, None, None);
         n.scripted = (!both).then_some(Scripted { after: n.along, ..record });
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// tex.web §§ 750-751: an operator's limits, the superscript above it and the subscript
@@ -7149,7 +7243,7 @@ impl Machine<'_> {
         let spacing: Option<Vec<Scaled>> =
             (9..=13).map(|k| ex.and_then(|f| self.font_dimen(f, k)?.as_dimen())).collect();
         let Some(&[s1, s2, s3, s4, s5]) = spacing.as_deref() else {
-            self.natural = None;
+            *self.natural = None;
             return;
         };
         let ([zw, zh, zd], [xw, xh, xd]) = (size[0], size[1]);
@@ -7169,7 +7263,7 @@ impl Machine<'_> {
         (n.math_prev, n.script, n.math_box) = (None, None, None);
         let both = present[0] && present[1];
         n.scripted = (!both).then_some(Scripted { after, ..record });
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// A character that is one of `chars` (an unknown digit): a box as wide
@@ -7189,7 +7283,7 @@ impl Machine<'_> {
             boxes.push(b);
         }
         self.end_word();
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         let span = |f: fn(&crate::engine::tfm::CharBox) -> Scaled| {
             (boxes.iter().map(f).min().unwrap_or(0), boxes.iter().map(f).max().unwrap_or(0))
         };
@@ -7199,7 +7293,7 @@ impl Machine<'_> {
         n.para.breakpoints = n.para.breakpoints.saturating_add(1);
         n.pushed(Last::Char(None));
         n.space_factor = self.space_factor_after(c, sf);
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// `n`'s pending character settled as if any character, or none, came
@@ -7230,12 +7324,12 @@ impl Machine<'_> {
     /// for `\lastskip` and it still sets the space factor (tex.web § 1034).
     fn unmetered_char(&mut self, c: u32) {
         self.end_word();
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         let sf = n.space_factor;
         n.widen(true);
         n.space_factor = self.space_factor_after(c, sf);
         n.pushed(Last::Char(None));
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// tex.web § 1034 `adjust_space_factor`.
@@ -7265,7 +7359,7 @@ impl Machine<'_> {
         crate::analysis::observe::close_overhang(self);
         self.material = MATERIAL | BOXED;
         self.end_word();
-        let Some(n) = self.natural else { return };
+        let Some(n) = *self.natural else { return };
         match n.tail[0] {
             Last::Char(Some((font, c))) => {
                 let bx = self.font_size(font).zip(self.font_metrics(font)).and_then(|(z, m)| m.char_box(c, z));
@@ -7283,11 +7377,12 @@ impl Machine<'_> {
     /// right boundary character (tex.web § 1038 `wrapup`), unless a
     /// `\noboundary` came.
     pub(crate) fn end_word(&mut self) {
-        let Some((font, c)) = self.natural.and_then(|n| n.pending) else { return };
+        // No look: whether a word waits is what a kept effect always needs (its stand's `word`).
+        let Some((font, c)) = self.natural.peek().and_then(|n| n.pending) else { return };
         self.settle_char();
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         if std::mem::take(&mut n.no_boundary) {
-            self.natural = Some(n);
+            *self.natural = Some(n);
             return;
         }
         let size = self.font_size(font);
@@ -7314,7 +7409,7 @@ impl Machine<'_> {
             }
             None => {}
         }
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// The character not yet counted goes onto the list: its box is added
@@ -7323,7 +7418,7 @@ impl Machine<'_> {
         if self.native_settle(true) {
             return;
         }
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         let Some((font, c)) = n.pending.take() else { return };
         let size = self.font_size(font);
         match self.font_metrics(font).zip(size).and_then(|(m, z)| m.char_box(c, z)) {
@@ -7357,7 +7452,7 @@ impl Machine<'_> {
                 n.para.items = None;
             }
         }
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// `\unskip`, `\unkern` or `\unpenalty` (tex.web § 1105): each takes
@@ -7414,6 +7509,8 @@ impl Machine<'_> {
                 | P::Allocate(_)
                 | P::Register(K::Count | K::Dimen | K::Skip | K::MuSkip | K::Toks)
                 | P::RegisterDef(_)
+                // `\parshape`, box dimensions, penalty arrays and code tables are assignments (§§ 1242-1248)
+                | P::Special(_)
                 | P::FontDef
                 | P::Arith(_)
                 | P::IntegerParameter
@@ -7450,7 +7547,7 @@ impl Machine<'_> {
             self.taken_space = self.open_spaces.pop();
         }
         self.end_word();
-        let Some(mut n) = self.natural else { return };
+        let Some(mut n) = *self.natural else { return };
         // tex.web § 1105 in inline math: an item of that kind last in the
         // math list goes, which loses the list's size here; any other tail
         // stays.
@@ -7463,7 +7560,7 @@ impl Machine<'_> {
                     | (Removed::Penalty, Last::Penalty(_))
             );
             if goes {
-                self.natural = None;
+                *self.natural = None;
             }
             return;
         }
@@ -7488,13 +7585,13 @@ impl Machine<'_> {
                         n.para.lost |= removed == Removed::Penalty;
                     }
                     None => {
-                        self.natural = None;
+                        *self.natural = None;
                         return;
                     }
                 }
                 n.tail = [Last::UNKNOWN; TAIL];
                 n.held = n.held.saturating_sub(1);
-                self.natural = Some(n);
+                *self.natural = Some(n);
                 return;
             }
             (Removed::Glue, Last::Glue(w, ..)) => w,
@@ -7537,7 +7634,7 @@ impl Machine<'_> {
         if horizontal == Some(true) && matches!(n.tail[0], Last::Empty | Last::Unknown(_)) {
             n.prior = true;
         }
-        self.natural = Some(n);
+        *self.natural = Some(n);
     }
 
     /// `\lastskip`, `\lastkern` or `\lastpenalty` of a list whose last item
@@ -7552,7 +7649,7 @@ impl Machine<'_> {
                 (_, tail) => tail.reads().value(removed),
             };
         }
-        let n = self.natural?;
+        let n = (*self.natural)?;
         // tex.web §§ 1034-1036: the word being set is on the list already
         // and goes on after the expansion that asks, kerning with its next
         // character.

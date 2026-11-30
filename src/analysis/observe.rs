@@ -13,6 +13,7 @@ pub fn arg_type(m: &mut Machine, span: Span, ty: Ty) {
     if !m.own_file(span.file) || m.out.facts.types.len() >= m.cfg.limits.facts {
         return;
     }
+    m.memo_type(span, ty);
     // The token a `\csname` formed stands at the name's first character:
     // what reads that token as a name (`\def`) reads it, not this text.
     if ty == Ty::Cs && m.out.facts.slots.contains_key(&span) {
@@ -368,7 +369,7 @@ pub fn color_stack(m: &mut Machine, stack: Option<i64>, op: crate::analysis::fac
 }
 
 /// Where an occurrence recorded once the run has ended belongs.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OccContext {
     pub package: Option<crate::engine::tex::Sym>,
     pub expanded: Option<Span>,
@@ -386,7 +387,7 @@ const DATASOURCE: &str = "bcf:datasource";
 /// A line a `\write` handed a file: the command it starts with (empty for
 /// text such as a `.bcf`'s XML), the text of its arguments, and the names
 /// running it where the file is read back defined.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WrittenLine {
     head: String,
     /// The XML element each of `args` is the content of.
@@ -445,6 +446,15 @@ impl NameReads {
         }
     }
 
+    /// Adds `read` unless the same call read the name alike before.
+    fn push(&mut self, read: NameRead) {
+        let key = (read.name, read.span);
+        if !self.at.get(&key).is_some_and(|same| same.iter().any(|&i| self.list[i as usize] == read)) {
+            self.push_at(key, self.list.len() as u32);
+            self.list.push(read);
+        }
+    }
+
     /// `list`, indexed anew.
     pub(crate) fn of(list: crate::fixed::Chunked<NameRead>) -> NameReads {
         let mut reads = NameReads::default();
@@ -464,7 +474,7 @@ impl NameRead {
 }
 
 /// A name a call in the document body read.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NameRead {
     name: crate::engine::tex::Sym,
     /// The contents of the call's braced arguments.
@@ -479,6 +489,56 @@ pub struct NameRead {
 impl NameRead {
     pub fn name(&self) -> crate::engine::tex::Sym {
         self.name
+    }
+}
+
+/// What a stretch of a document's own file leaves for [`relate`]: the names its calls read,
+/// the lines it wrote and the names it built of keys. A package cache keeps it with the
+/// stretch's effect (`cache.files`), the vertices numbered by [`Left::map_nodes`].
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Left {
+    reads: Vec<NameRead>,
+    lines: Vec<WrittenLine>,
+    keys: Vec<KeyName>,
+}
+
+/// A name a document call built of its own arguments: the name, the key in it, the call,
+/// its place and where an occurrence of it belongs ([`defined_name`]).
+pub type KeyName = (String, String, crate::engine::tex::Sym, Span, OccContext);
+
+impl Left {
+    /// What the run left since it held `at` name reads, written lines and key names.
+    pub(crate) fn since(m: &Machine, at: [usize; 3]) -> Left {
+        Left {
+            reads: m.name_reads.list.iter_from(at[0]).cloned().collect(),
+            lines: m.written_lines[at[1]..].to_vec(),
+            keys: m.key_names[at[2]..].to_vec(),
+        }
+    }
+
+    /// How many of each the run holds: where the next [`Left::since`] begins.
+    pub(crate) fn mark(m: &Machine) -> [usize; 3] {
+        [m.name_reads.list.len(), m.written_lines.len(), m.key_names.len()]
+    }
+
+    /// Every vertex a context names becomes `f` of it. A context drops one `f` has none for.
+    pub(crate) fn map_nodes(
+        &mut self,
+        mut f: impl FnMut(crate::engine::env::NodeId) -> Option<crate::engine::env::NodeId>,
+    ) {
+        let reads = self.reads.iter_mut().map(|r| &mut r.context);
+        let lines = self.lines.iter_mut().map(|l| &mut l.context);
+        for context in reads.chain(lines).chain(self.keys.iter_mut().map(|k| &mut k.4)) {
+            context.within = context.within.and_then(&mut f);
+            context.cds.retain_mut(|cd| f(cd.on).map(|on| cd.on = on).is_some());
+        }
+    }
+
+    /// The run goes on as one that read the stretch.
+    pub(crate) fn give(self, m: &mut Machine) {
+        self.reads.into_iter().for_each(|read| m.name_reads.push(read));
+        m.written_lines.extend(self.lines);
+        m.key_names.extend(self.keys);
     }
 }
 
@@ -578,13 +638,7 @@ pub fn read_name(m: &mut Machine, name: &str) {
         let context = m.occurrence_context();
         let site = m.own_site(span);
         let read = NameRead { name, parts: call_parts(m, span), call, span, site, context };
-        let reads = &mut m.name_reads;
-        let same = reads.at.get(&(name, span));
-        if !same.is_some_and(|same| same.iter().any(|&i| reads.list[i as usize] == read)) {
-            let next = reads.list.len() as u32;
-            reads.push_at((name, span), next);
-            reads.list.push(read);
-        }
+        m.name_reads.push(read);
     }
 }
 
@@ -1704,19 +1758,37 @@ pub fn page_fill(m: &mut Machine) {
         _ => {}
     }
     let mut have = text.fills.iter().filter(|f| f.2 == shipped).count() as i64;
-    let at = text.at.len() as u32;
     // a break that may have come before is sure by here: it moves here, sure
     let mut sure_have = text.fills.iter().filter(|f| f.2 == shipped && f.1).count() as i64;
     while sure_have < sure.min(have) {
         let Some(k) = text.fills.iter().position(|f| f.2 == shipped && !f.1) else { break };
         text.fills.remove(k);
-        text.fills.push((at, true, shipped));
+        text.fills.push((last_break(text), true, shipped));
         sure_have += 1;
     }
     while have < may && text.fills.len() < m.cfg.limits.facts {
-        text.fills.push((at, have < sure, shipped));
+        text.fills.push((last_break(text), have < sure, shipped));
         have += 1;
     }
+}
+
+/// The last place a page may break by now (tex.web § 1005 breaks at the best legal breakpoint, not
+/// where the page passes its goal): no page breaks after a paragraph a `\nobreak` follows
+/// ([`crate::analysis::facts::Text::kept`]), so one of a single line goes to the next page whole.
+fn last_break(text: &crate::analysis::facts::Text) -> u32 {
+    use crate::analysis::facts::LineEnd;
+    let floor = text.fills.last().map(|f| f.0).max(text.pages.last().map(|p| p.0));
+    let mut at = text.at.len() as u32;
+    while text.kept.binary_search(&at).is_ok() {
+        let Some(start) = text.par_starts.iter().rev().map(|s| s.0).find(|&s| s < at) else { break };
+        // more lines, or lines not known: it may break inside
+        let k = text.lines.partition_point(|l| l.0 <= start);
+        if text.lines[k..] != [(at, LineEnd::Line)] || floor.is_some_and(|f| start <= f) {
+            break;
+        }
+        at = start;
+    }
+    at
 }
 
 /// `\shipout` sends a page out.

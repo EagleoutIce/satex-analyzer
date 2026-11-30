@@ -858,7 +858,14 @@ impl Machine<'_> {
                     (Some((lead, None)), Some(sym)) => Some((lead, Some(sym))),
                     _ => None,
                 };
-                hull = match (hull, typed) {
+                // one unknown digit character is a place of its own
+                let place = match token.tok {
+                    Tok::Chr(c, _) if radix == 10 && digits => {
+                        Some(Num::range((c == crate::engine::tex::UNKNOWN_NONZERO).into(), 9))
+                    }
+                    _ => typed,
+                };
+                hull = match (hull, place) {
                     (Some((lo, hi)), Some(n)) if n.lo >= 0 => {
                         let append =
                             |v: i64, d: i64| Some(v.saturating_mul(10i64.saturating_pow(width(d)?)).saturating_add(d));

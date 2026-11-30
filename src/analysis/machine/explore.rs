@@ -388,6 +388,9 @@ impl Machine<'_> {
         {
             return None;
         }
+        if self.scan_spent(scripted) {
+            return None;
+        }
         // Replays count toward the site's work too. Only new choices are
         // refused, so a replay still follows the run it repeats.
         if !needed && self.hot_site(span) && !scripted {
@@ -526,10 +529,14 @@ impl Machine<'_> {
                 let (outer, paths) = (outer.clone(), paths.clone());
                 self.hand_preview(Drive { outer, outer_unit, nested, paths, keep_errors, mark, commands });
             }
+            if !ended && paths.top && self.prefix_due() {
+                self.hand_prefix();
+            }
             self.halted |= spliced || (!ended && paths.top && (self.preview_done() || self.planted()));
             self.charge(&mut mark);
             if !nested {
                 self.undo.clear();
+                (self.undo_mark, self.undo_kept) = (0, 0);
             }
             let finished = ended || self.halted || done(self);
             // Once no path compiles, the dropped paths continue right away. They
@@ -948,6 +955,14 @@ impl Machine<'_> {
     /// arms its choices allow. Without `head` it is not checked against the
     /// loop heads, because it starts from one.
     fn explore(&mut self, paths: &mut Paths, head: bool) -> Next {
+        // A site saves itself once per command ([`Site::save`]): this one begins here.
+        let outer = std::mem::replace(&mut self.undo_mark, self.undo.len());
+        let next = self.explore_command(paths, head);
+        self.undo_mark = outer;
+        next
+    }
+
+    fn explore_command(&mut self, paths: &mut Paths, head: bool) -> Next {
         let start = self.save_start();
         let file = self.file_level();
         let mut fork = self.env.fork();
@@ -1479,14 +1494,15 @@ impl Machine<'_> {
             return self.summarize(paths, &fork, here, id, span, by, cut);
         }
         if h == usize::MAX {
-            // Met again inside its own input, it is a recursion: every frame
-            // below the one it ran from is still there.
+            // Met again above its own input, it is a recursion: every frame below the one
+            // it ran from is still there, as it was or read further (a test whose arms are
+            // its caller's next arguments, as expl3's `TF`, returns before the arm calls again).
             let deeper = |h: &Head| {
                 let below = &h.config.key.places[..h.config.key.places.len().saturating_sub(1)];
                 same(h)
                     && !shrunk(h)
                     && h.config.key.places.len() < here.key.places.len()
-                    && here.key.places.starts_with(below)
+                    && below.iter().zip(&here.key.places).all(|(x, y)| x == y || further(x, y))
             };
             if let Some(level) = paths
                 .heads
@@ -2278,6 +2294,19 @@ impl Machine<'_> {
     /// pgfmath's operation stack) differs in depth stay apart too: a join
     /// would pop one of both tops, a top neither path holds with its rest.
     fn digits_apart(&self, a: &Config, b: &Config) -> usize {
+        // Both run next a switch each set to another test (`\let\ifx\iftrue` on one, `\iffalse` on the
+        // other): joined, the test parts them again.
+        let test = |c: &Config, s| {
+            c.env
+                .changed(s)
+                .is_some_and(|b| matches!(b.meaning, Meaning::Primitive(crate::engine::builtins::Primitive::If(_))))
+        };
+        if next_token(&a.state.input)
+            .and_then(|t| t.cs())
+            .is_some_and(|s| test(a, s) && test(b, s) && !a.env.binds_alike(&b.env, s))
+        {
+            return usize::MAX;
+        }
         let differing = a.env.differing(&b.env, &self.env.walked);
         let depth = |c: &Config, sym: Sym| c.env.changed(sym).and_then(stack_depth);
         if differing.iter().any(|&sym| matches!((depth(a, sym), depth(b, sym)), (Some(x), Some(y)) if x != y)) {
@@ -2678,15 +2707,23 @@ impl Machine<'_> {
 
     /// Restores the counters that decide when the run gives up to their
     /// values at the start of the running command.
-    fn undo_counters(&mut self, (mark, assignments, gaps, gap_depth, errors): (usize, u64, u64, Option<usize>, u32)) {
+    pub(super) fn undo_counters(
+        &mut self,
+        (mark, assignments, gaps, gap_depth, errors): (usize, u64, u64, Option<usize>, u32),
+    ) {
         while self.undo.len() > mark {
             match self.undo.pop().expect("length checked") {
                 Undo::Site(key, site) => {
                     self.expansion_sites.insert_mut(key, site);
                 }
+                Undo::Head(key, head) => match self.expansion_sites.get_mut(&key) {
+                    Some(site) => *site = site.with_head(head),
+                    None => self.expansion_sites.insert_mut(key, Site::fresh(head.fact).with_head(head)),
+                },
                 Undo::Count(i, count) => self.out.facts.diagnostics[i].count = count,
             }
         }
+        self.undo_kept = self.undo_kept.min(self.undo.len());
         (self.env.assignments, self.gaps_raised, self.gap_depth, self.tex_errors, self.scratch.repeat_cut) =
             (assignments, gaps, gap_depth, errors, None);
     }
@@ -3349,13 +3386,15 @@ impl Machine<'_> {
         x.pending = super::join_pending(&x.pending, &y.pending, usize::from(self.limits.meaning_set));
         // A word still being set on one path and finished on the other: settle
         // the pending characters on both, so the sizes join instead of widening.
-        let (p, q) = match (x.natural, y.natural) {
+        let (p, q) = match (*x.natural.peek(), *y.natural.peek()) {
             (Some(p), Some(q)) if p.pending != q.pending => {
                 (Some(self.settled_for_join(p)), Some(self.settled_for_join(q)))
             }
             pair => pair,
         };
-        x.natural = crate::engine::mode::join_natural(p, q);
+        // The join looks at both paths' lists.
+        x.natural.adopt(&y.natural);
+        *x.natural = crate::engine::mode::join_natural(p, q);
         // A pass that changed the list's length may run any number of times.
         if widen && let (Some(p), Some(q), Some(n)) = (p, q, x.natural.as_mut()) {
             if p.along != q.along {
@@ -3372,7 +3411,7 @@ impl Machine<'_> {
         // that grew it (a page with one more rule) runs another pass, so the
         // skipped passes are covered by the widened one.
         let length = |n: Option<crate::engine::mode::Natural>| n.map(|n| (n.along, n.para.along));
-        if length(x.natural) != length(a.state.natural) {
+        if length(*x.natural.peek()) != length(*a.state.natural.peek()) {
             growth.parts.push("list");
         }
         // A new family of names defined by a pass is growth, since the join's
@@ -3650,6 +3689,15 @@ fn live_frames(input: &Input) -> Vec<&Frame> {
     input.iter().filter(|frame| place(frame).is_some()).collect()
 }
 
+/// The token an expansion reads next, `None` at a file.
+fn next_token(input: &Input) -> Option<Token> {
+    match live_frames(input).last()? {
+        Frame::Tokens { toks, pos, .. } => toks.get(*pos).copied(),
+        Frame::Returned(tokens) => tokens.last().copied(),
+        _ => None,
+    }
+}
+
 /// The tokens the token lists of `frames` still have to read.
 fn frames_text<'f>(frames: &'f [&Frame]) -> impl Iterator<Item = &'f Token> {
     frames.iter().flat_map(|f| match f {
@@ -3772,7 +3820,7 @@ fn fi_frames_dropped(input: &Input, places: usize, is_fi: &dyn Fn(Tok) -> bool) 
         }
         out.push(frame.clone());
     }
-    Input(out)
+    Input(out, Default::default())
 }
 
 /// The text a token-list level still has to read.
@@ -3800,9 +3848,11 @@ fn same_place(x: &Place, y: &Place, typed: &crate::engine::env::Typed) -> bool {
 /// `\unspace`'s loop) may bring the head back, so it stays.
 fn left(head: &Key, key: &Key, typed: &crate::engine::env::Typed) -> bool {
     let below = &head.places[..head.places.len().saturating_sub(1)];
-    let Some((x, y)) = below.iter().zip(&key.places).find(|(x, y)| !same_place(x, y, typed)) else {
-        return false;
-    };
+    below.iter().zip(&key.places).find(|(x, y)| !same_place(x, y, typed)).is_some_and(|(x, y)| further(x, y))
+}
+
+/// Whether `y` is `x` read further: the same file or token list, further on.
+fn further(x: &Place, y: &Place) -> bool {
     match (x, y) {
         (Place::File(f, i, ..), Place::File(g, j, ..)) => f == g && j > i,
         (Place::Tokens(a, i), Place::Tokens(b, j)) => Rc::ptr_eq(a, b) && j > i,

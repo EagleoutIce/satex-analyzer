@@ -2444,7 +2444,7 @@ x\label{after}
         None,
         &cfg,
     );
-    assert_eq!(keys(&analysis, OccKind::Label), vec!["after"]);
+    assert_eq!(keys(&analysis, OccKind::Label), vec!["after"], "{:?}", broken_gaps(&analysis));
     let year = body(&analysis, "year@");
     assert_eq!(year.chars().count(), 4, "{year:?}");
     assert!(year.chars().all(|c| c == satex::engine::tex::UNKNOWN_DIGIT), "{year:?}");
@@ -4162,12 +4162,13 @@ fn the_build_reruns_only_for_what_it_read() {
     assert_eq!(run("unseen.tex", &lof("Unseen")).build_runs, 1);
     // A line whose value every run changes (a counter written back, a page
     // that moves) is widened when it changes again after the second run:
-    // four runs, not the limit.
+    // first to the interval of its two numbers (a page that moved once
+    // settles there), then, past it, to any number. Five runs, not the limit.
     let counting = run(
         "count.tex",
         "\\def\\N{0}\\openin2=\\jobname.lof \\ifeof2 \\else\\closein2 \\input\\jobname.lof \\fi\\immediate\\openout1=\\jobname.lof \\immediate\\write1{\\string\\gdef\\string\\N{\\number\\numexpr\\N+1\\relax}}\\edef\\X{\\N}\n",
     );
-    assert_eq!(counting.build_runs, 4);
+    assert_eq!(counting.build_runs, 5);
     // `limits.build_widen_after` names that run. Widened a run earlier, the third run reads the
     // join of what the first two wrote and writes a number it covers: one run fewer, and `\N`
     // is no longer one exact number.
@@ -4189,6 +4190,32 @@ fn the_build_reruns_only_for_what_it_read() {
     std::fs::write(dir.join("entries.gls"), "\\gdef\\G{}\n").unwrap();
     assert!(defined(&run("source.tex", "\\input{entries.gls}\n"), "G"));
     std::fs::remove_dir_all(dir).ok();
+}
+
+/// Runs that wrote a value 40 and then 41 (a page that moved) leave 40..41 in
+/// the widened `.aux`, not `4` and any digits: the next run's `\ifcase` over it
+/// reaches two arms, never its `\else` (`\alphalph`'s error arm, which forked
+/// every widened Lars run). That run writes 41, which the interval holds, so
+/// the build ends there.
+#[test]
+fn a_number_two_runs_wrote_is_read_back_as_their_interval() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-number-interval-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("pages.tex");
+    let source = "\\documentclass{article}\\makeatletter\n\\begin{document}\n\
+        \\ifdefined\\pg \\ifcase\\numexpr\\pg-40\\relax\\gdef\\GotA{}\\or\\gdef\\GotB{}\\else\\gdef\\GotC{}\\fi\\fi\n\
+        \\immediate\\write\\@auxout{\\string\\gdef\\string\\pg{\\ifdefined\\pg 41\\else 40\\fi}}\n\\end{document}\n";
+    std::fs::write(&path, source).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.limits.build_widen_after = 1;
+    let analysis = Machine::analyze(source, Some(&path), &cfg);
+    std::fs::remove_dir_all(dir).ok();
+    assert!(maybe_defined(&analysis, "GotA") && maybe_defined(&analysis, "GotB"));
+    assert!(undefined(&analysis, "GotC"), "the else arm is out of the interval");
+    assert_eq!(analysis.build_runs, 3);
 }
 
 /// A build file named only in another (a part `.aux` the main `.aux`
@@ -4305,6 +4332,29 @@ fn the_aux_of_two_paths_holds_what_either_wrote() {
         \\if A\\foo\\gdef\\GotA{}\\fi \\if B\\foo\\gdef\\GotB{}\\fi\n\
         \\ifodd\\pdfuniformdeviate9 \\immediate\\write\\@auxout{\\string\\gdef\\string\\foo{A}}\\else\
         \\immediate\\write\\@auxout{\\string\\gdef\\string\\foo{B}}\\fi\n\\end{document}\n";
+    std::fs::write(&path, source).unwrap();
+    let analysis = Machine::analyze(source, Some(&path), &crate::support::config());
+    std::fs::remove_dir_all(dir).ok();
+    assert!(maybe_defined(&analysis, "GotA") && maybe_defined(&analysis, "GotB"));
+}
+
+/// A line of choices (paths wrote `\\gdef\\foo{\\A}` and `\\gdef\\foo{\\B}`) after a
+/// line ending in a control word (the `.aux`'s `\\relax`): one read skipped that
+/// line end and ran into the choices, so both lines ran in a row with an unknown
+/// token between, and the rerun saw `\\foo` as `\\B` alone. Now the read stops
+/// at the line, and its choices part the paths.
+#[test]
+fn a_line_of_choices_after_a_skipped_line_end_is_taken_apart() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-choice-line-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("choice.tex");
+    let source = "\\documentclass{article}\\makeatletter\\def\\A{}\\def\\B{}\\def\\Aa{\\A}\\def\\Bb{\\B}\\providecommand\\foo{}\n\
+        \\begin{document}\n\\ifx\\foo\\Aa\\gdef\\GotA{}\\fi \\ifx\\foo\\Bb\\gdef\\GotB{}\\fi\n\
+        \\ifodd\\pdfuniformdeviate9 \\immediate\\write\\@auxout{\\string\\gdef\\string\\foo{\\string\\A}}\\else\
+        \\immediate\\write\\@auxout{\\string\\gdef\\string\\foo{\\string\\B}}\\fi\n\\end{document}\n";
     std::fs::write(&path, source).unwrap();
     let analysis = Machine::analyze(source, Some(&path), &crate::support::config());
     std::fs::remove_dir_all(dir).ok();

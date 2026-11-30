@@ -215,16 +215,21 @@ fn microtype_available(report: &mut Report) {
         return;
     }
     let Some(span) = document_start(analysis) else { return };
+    let message = format!(
+        "microtype is not loaded. Under {} it evens out the spacing and line breaks of the {} characters \
+         the body sets justified",
+        plugins.engine.as_str(),
+        analysis.justified_text
+    );
+    // What a stopped run did not read may switch either on, and sets more text.
+    if let Some(note) = report.unended("switched on") {
+        return report.add_imprecision(span, "microtype", format!("{message}{note}"));
+    }
     let edits = report.edits().ensure_package("microtype");
     report.add_fix(
         span,
         "microtype",
-        format!(
-            "microtype is not loaded. Under {} it evens out the spacing and line breaks of the {} characters \
-             the body sets justified",
-            plugins.engine.as_str(),
-            analysis.justified_text
-        ),
+        message,
         Fix::new("load `\\usepackage{microtype}`", Applicability::Unsafe, edits),
     );
 }

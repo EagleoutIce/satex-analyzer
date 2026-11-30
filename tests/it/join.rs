@@ -1647,3 +1647,98 @@ fn tokens_tex_ignores_before_a_date_comparison_do_not_change_the_rows() {
         assert_eq!(plain, rows(relaxes), "{relaxes} `\\relax` before each command change the rows");
     }
 }
+
+/// `\alphalph` prints a counter of unknown value through an `\ifcase` whose
+/// arms are single letters. No arm can assign, define or test, so the whole
+/// effect of the conditional is its text: one token standing for every
+/// letter the selector may pick, typeset once, with no path per arm (each
+/// path ran the rest of the paragraph alone, 960 forks on one `.lof` line).
+#[test]
+fn an_ifcase_of_letters_on_an_unknown_number_takes_no_path() {
+    let analysis = analyze(r"\count1=\pdfuniformdeviate 3 \ifcase\count1 a\or b\or c\fi xyz\par");
+    assert_eq!(analysis.forks, 0, "{:?}", broken_gaps(&analysis));
+    let analysis = analyze(r"\edef\t{\ifcase\pdfuniformdeviate 3 a\or b\or c\fi}");
+    assert_eq!(body(&analysis, "t").matches("one of:").count(), 1, "{}", body(&analysis, "t"));
+}
+
+/// Which letters a test on the printed text may meet: `may<x>` is defined
+/// where `\t` may be `x`.
+fn letters_met(analysis_of: impl Fn(&str) -> Analysis, ifcase: &str) -> Vec<String> {
+    let tests: String = "abcz".chars().map(|c| format!(r"\def\l{{{c}}}\ifx\t\l \def\may{c}{{}}\fi ")).collect();
+    let analysis = analysis_of(&format!(r"\edef\t{{{ifcase}}}{tests}"));
+    let defined = names(&analysis);
+    "abcz".chars().map(|c| format!("may{c}")).filter(|n| defined.contains(n)).collect()
+}
+
+/// Values past the last `\or` take the `\else` arm, also when it is the only
+/// arm of characters left: every value of [0, 4) is one of `a`, `b`, `z`.
+#[test]
+fn an_ifcase_of_letters_past_its_last_or_takes_the_else_text() {
+    let met = letters_met(analyze, r"\ifcase\pdfuniformdeviate 4 a\or b\else z\fi");
+    assert_eq!(met, ["maya", "mayb", "mayz"]);
+    let met = letters_met(analyze, r"\ifcase\pdfuniformdeviate 3 a\or b\or c\fi");
+    assert_eq!(met, ["maya", "mayb", "mayc"]);
+}
+
+/// Guard: an arm holding a command (here one that defines a name) is no
+/// text, so the arms are still paths and each arm's definition is kept.
+#[test]
+fn an_ifcase_with_a_command_in_an_arm_still_runs_each_arm() {
+    let analysis = analyze(r"\ifcase\pdfuniformdeviate 2 \def\gotA{}\or b\fi \par");
+    assert!(names(&analysis).contains(&"gotA".to_string()), "{:?}", names(&analysis));
+    assert!(analysis.forks > 0);
+}
+
+/// A later test on the printed letter is decided per member, as for any
+/// one-of text: the letter `b` may be printed, `q` never.
+#[test]
+fn a_test_on_an_ifcase_letter_is_decided_per_member() {
+    let analysis = analyze(
+        r"\edef\t{\ifcase\pdfuniformdeviate 3 a\or b\or c\fi}
+          \def\b{b}\def\q{q}
+          \ifx\t\b \def\mayB{}\fi \ifx\t\q \def\neverQ{}\fi",
+    );
+    let defined = names(&analysis);
+    assert!(defined.contains(&"mayB".to_string()) && !defined.contains(&"neverQ".to_string()), "{defined:?}");
+}
+
+/// In a paragraph the joined letters are typeset as text of their class on
+/// one path. Typesetting the one-of token used to part once per letter, and
+/// each path ran the rest of the paragraph alone.
+#[test]
+fn letters_of_an_ifcase_are_typeset_in_a_paragraph_on_one_path() {
+    let doc = r"\documentclass{article}\begin{document}\count1=\pdfuniformdeviate 3
+C \ifcase\count1 a\or b\or c\fi D
+\end{document}";
+    assert_eq!(analyze_latex(doc).forks, 0);
+}
+
+/// One expansion of an `\ifcase` of one letter per arm leaves the letter and the conditional
+/// still open, as TeX leaves the arm with its closer behind it (tex.web § 509). l3int's
+/// `\exp_after:wN \exp_after:wN \if_case:w` relies on it: the next expansion is the closer.
+/// Here `\unexpanded\expandafter` keeps what one expansion left, and the `\fi` behind the
+/// definition closes the conditional.
+/// Bug pinned: the joined letters were one token with the `\fi` already read, so an
+/// `\expandafter` over them expanded what came after the conditional, and l3str's conversion
+/// of `\int_to_Hex:n` of a random number broke its braces (`expl3_hex_h4`, `h6`).
+#[test]
+fn one_expansion_of_an_ifcase_of_letters_leaves_its_closer() {
+    let analysis =
+        analyze(r"\count1=\pdfuniformdeviate 2 \edef\x{\unexpanded\expandafter{\ifcase\count1 A\or B\fi}}\fi");
+    let x = body(&analysis, "x");
+    assert!(x.matches("one of:").count() == 1 && x.trim_end().ends_with("\\fi"), "{x}");
+    assert_eq!(analysis.forks, 0, "{:?}", broken_gaps(&analysis));
+}
+
+/// An `\ifcase` whose `\else` holds a command (`\alphalph`'s error) parts two
+/// paths: the letters, as one character of unknown code, and the command arm.
+/// The letter path stays in its paragraph. Typed as text that may be code,
+/// the letters could have ended it, so the next letter parted the joined paths
+/// by mode and the paragraph's end tested its last node on each (6 forks).
+#[test]
+fn letters_of_an_ifcase_with_a_command_arm_keep_the_paragraph() {
+    let doc = r"\documentclass{article}\begin{document}\count1=\pdfuniformdeviate 30
+C \ifcase\count1 @\or a\or b\else \relax\fi D
+\end{document}";
+    assert_eq!(analyze_latex(doc).forks, 2);
+}

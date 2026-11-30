@@ -61,6 +61,15 @@ pub fn recorded() -> Vec<Read> {
     OUTSIDE.with_borrow_mut(Option::take).unwrap_or_default()
 }
 
+/// `f`, whose reads no log keeps: work beside a run, which what the run depends on leaves out.
+pub fn aside<T>(f: impl FnOnce() -> T) -> T {
+    let logs = (LOG.take(), OUTSIDE.take());
+    let out = f();
+    LOG.set(logs.0);
+    OUTSIDE.set(logs.1);
+    out
+}
+
 fn push(path: &Path, probe: bool, own: bool, print: impl FnOnce() -> u64) {
     let print = std::cell::LazyCell::new(print);
     let read = || Read { path: path.to_path_buf(), probe, own, print: *print };
@@ -97,20 +106,21 @@ pub fn probed(path: &Path) {
     push(path, true, false, || presence(path));
 }
 
-/// Notes that a run looked for `path` and at whether it holds anything, and says which:
-/// 0 not there, 1 empty, 2 with content.
+/// Notes that a run looked for `path` and at how much it holds, and says which:
+/// 0 not there, 1 empty, else 1 + the number of decimal digits of its size in bytes.
 pub fn sized(path: &Path) -> u64 {
     probed(path);
     presence(path)
 }
 
-/// What a run that only looks for `path` sees: 0 not there, 1 empty, 2 with content.
+/// What a run that only looks for `path` sees: 0 not there, 1 empty, else 1 + the digits of its size.
+/// The digits stand through nearly every edit, and with them a macro that takes the size apart
+/// character by character (l3file's `\tl_if_blank:nF`) reads one known length.
 fn presence(path: &Path) -> u64 {
+    let class = |len: u64| 1 + u64::from(len.checked_ilog10().map_or(0, |d| d + 1));
     match text(path) {
-        Some(text) => 1 + u64::from(!text.is_empty()),
-        None => {
-            std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).map_or(0, |m| 1 + u64::from(m.len() > 0))
-        }
+        Some(text) => class(text.len() as u64),
+        None => std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).map_or(0, |m| class(m.len())),
     }
 }
 

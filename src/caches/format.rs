@@ -63,6 +63,9 @@ pub struct Format {
     definers: Vec<String>,
     /// LuaTeX's `lua.bytecode` registers at `\dump` ([`crate::plugins::lua::fresh`]).
     lua: Vec<(i64, Vec<u8>)>,
+    /// Every file name the kernel's build looked up and what it found, as `files` are written:
+    /// a run installs the cache only where each still finds the same.
+    lookups: Vec<(String, LoadKind, Option<String>)>,
 }
 
 /// The run's diagnostic codes, fact tags and metadata fields are
@@ -751,6 +754,7 @@ impl Format {
             gaps: Vec::new(),
             definers: Vec::new(),
             lua: Vec::new(),
+            lookups: Vec::new(),
         })
     }
 
@@ -877,6 +881,36 @@ impl Format {
     }
 
     /// The codes the kernel run set, against [`crate::engine::tex::CatcodeTable::latex`].
+    pub(crate) fn with_lookups<'l>(
+        mut self,
+        lookups: impl Iterator<Item = (&'l (String, LoadKind), &'l Option<PathBuf>)>,
+        roots: &Roots,
+    ) -> Format {
+        let found = |p: &PathBuf| roots.encode(&p.display().to_string());
+        self.lookups = lookups.map(|((name, kind), hit)| (name.clone(), *kind, hit.as_ref().map(found))).collect();
+        // Sorted: a cache file must not depend on hash order.
+        self.lookups.sort_by(|a, b| (&a.0, a.1 as u8).cmp(&(&b.0, b.1 as u8)));
+        self
+    }
+
+    /// [`Format::lookups`] as this run's `roots` name the files.
+    pub(crate) fn lookups<'f>(
+        &'f self,
+        roots: &'f Roots,
+    ) -> impl Iterator<Item = (&'f str, LoadKind, Option<PathBuf>)> {
+        self.lookups
+            .iter()
+            .map(|(name, kind, hit)| (name.as_str(), *kind, hit.as_ref().map(|p| roots.decode(p).into())))
+    }
+
+    /// Whether every project may install the capture: all it read and found lies in a TeX tree.
+    /// A file without a hash is none on disk: the kernel wrote it itself (`texsys.aux`).
+    pub(crate) fn shared(&self) -> bool {
+        let tree = |p: &String| p.starts_with('$') && !p.starts_with("$PROJECT/");
+        let read = self.files.iter().zip(&self.hashes).filter(|(_, hash)| hash.is_some()).map(|(file, _)| &file.0);
+        read.chain(self.lookups.iter().filter_map(|l| l.2.as_ref())).all(tree)
+    }
+
     pub(crate) fn with_catcodes(mut self, catcodes: Vec<(char, u8)>) -> Format {
         self.catcodes = catcodes;
         self
@@ -1014,6 +1048,7 @@ mod tests {
             gaps: vec![("unsupported-primitive".into(), 0)],
             definers: vec!["def".into()],
             lua: vec![(1, b"return {}".to_vec())],
+            lookups: vec![("texsys.cfg".into(), LoadKind::Input, None)],
             wild: {
                 let mut wild = crate::analysis::machine::Wild::default();
                 wild.add("MT@inh@".into(), String::new(), false, Some(crate::engine::tex::Meaning::Unknown));

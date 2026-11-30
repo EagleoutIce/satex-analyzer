@@ -789,3 +789,19 @@ fn a_texinfo_manual_runs_on_plain_tex() {
     let analysis = satex::analysis::machine::Machine::analyze(source, None, &crate::support::config());
     assert_eq!(analysis.plugins.kernel, satex::plugins::Kernel::Plain);
 }
+
+/// The main loop asks a primitive's name for math or vertical material (tex.web § 1046) only
+/// where `math_kind` accepts its kind. So every primitive with such a name must be of an accepted
+/// kind in every engine, and `\relax`, the cheapest command, of none: it is never asked.
+#[test]
+fn every_math_material_is_of_a_math_kind() {
+    use satex::engine::builtins::{Primitive, catalog, math_kind, math_material};
+    for engine in [Engine::Tex, Engine::PdfTeX, Engine::LuaTeX, Engine::XeTeX] {
+        let mut it = satex::engine::tex::Interner::from_names(Vec::new());
+        for (sym, meaning) in catalog(&mut it, engine) {
+            let (name, p) = (it.name(sym), meaning.prim().expect("a primitive"));
+            assert!(math_material(name).is_none() || math_kind(p), "\\{name} is asked for no name");
+        }
+    }
+    assert!(!math_kind(Primitive::Relax));
+}

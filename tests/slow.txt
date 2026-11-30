@@ -12,6 +12,7 @@ cache_concurrency::processes_racing_on_one_cache_agree_with_a_serial_run
 cache_semantics::a_replay_from_the_caches_keeps_every_fact
 classes::beamer
 colors::beamers_color_lookups_are_no_undefined_colours
+compile::a_warm_engine_whose_build_directory_is_removed_still_ends
 compile::the_satex_build_equals_latexmk_across_edits
 compliance_matrix::error_recoveries_match_the_engine
 corpus::documented_sources
@@ -113,3 +114,13 @@ tagging::the_run_says_what_tagging_it_set_up
 templates::each_site_example_reaches_its_end
 templates::each_template_reaches_its_end_without_an_error
 warm::the_suite_s_kernels_build
+# Build a LaTeX kernel inside the test, on purpose (about a minute each time, also with warm
+# caches): what they pin is the run that builds it, so none can be seeded.
+cache_agreement::a_kernel_cache_serves_every_document_setting_and_only_where_its_files_are_found
+cache_agreement::a_kernel_built_under_another_configuration_is_never_loaded
+cache_agreement::the_fast_path_builds_the_kernel_the_full_machine_builds
+coldwarm::a_graph_does_not_depend_on_what_the_cache_holds
+coldwarm::a_limit_a_served_load_reached_is_named_once
+coldwarm::a_load_that_was_cut_leaves_the_same_doubt_built_and_served
+coldwarm::a_run_that_builds_the_kernel_keeps_the_vertex_cap
+incremental::the_edge_worker_keeps_the_graph_the_run_keeps

@@ -295,6 +295,94 @@ fn mutants_of_kernel_documents_end_in_order() {
     runs_in_process("kernel", cfg, sources);
 }
 
+/// A stack far above what any run here uses: what `limits.stack` gives the threads satex starts.
+const ROOMY: usize = 256 << 20;
+
+/// `levels` steps, each inside the scan of the one before, then as many quantities each
+/// inside the one before: `\number\number…1` and `\count\count…0` (every register read is
+/// `\count0`, which is 0). `\x` and `\y` hold what they gave.
+fn nested(levels: u32) -> String {
+    let (steps, quantities) = ("\\number".repeat(levels as usize), "\\count".repeat(levels as usize));
+    format!("{PRELUDE}\\edef\\x{{{steps}1}}\\count1=7 \\count1={quantities}0 \\edef\\y{{\\the\\count1}}")
+}
+
+/// What a run of `source` on a thread with `stack` bytes made of `\x` and `\y`, and all it reported.
+fn on_thread(stack: usize, cfg: &Config, source: &str) -> (String, String, Vec<String>) {
+    let (cfg, source) = (cfg.clone(), source.to_string());
+    let run = move || {
+        let a = Machine::analyze(&source, None, &cfg);
+        let reported = a.facts.diagnostics.iter().map(|d| format!("{d:?}")).collect();
+        (crate::support::body(&a, "x"), crate::support::body(&a, "y"), reported)
+    };
+    std::thread::Builder::new().stack_size(stack).spawn(run).expect("a thread").join().expect("no panic")
+}
+
+/// Intuition: how deep a run follows nested expansion is `limits.nesting`, a number in the
+/// configuration, so every thread, shell and build reads the same document the same way. The
+/// run brings its own stack (`limits.stack`) where the thread's is small.
+/// Pins the stack's end deciding: a 2 MiB thread (a test's, a library user's) gave up after about
+/// 80 levels with `nesting-widened` where the command line followed 300, and a build with
+/// larger frames (PGO) followed a quarter of a document's tokens.
+#[test]
+fn a_run_nests_as_deep_on_a_small_stack_as_on_a_large_one() {
+    let cfg = bare();
+    let nesting = cfg.limits.nesting;
+    // inside the bound by a margin for the scans around the nest, and one level past it
+    for (levels, cut) in [(nesting - nesting / 10, false), (nesting + 1, true)] {
+        let source = nested(levels);
+        let (small, roomy) = (on_thread(STACK, &cfg, &source), on_thread(ROOMY, &cfg, &source));
+        assert_eq!(small, roomy, "{levels} levels read otherwise on a 2 MiB stack");
+        let widened = small.2.iter().any(|d| d.contains("nesting-widened"));
+        assert_eq!(widened, cut, "{levels} levels with limits.nesting {nesting}: {:?}", small.2);
+        assert!(!small.2.iter().any(|d| d.contains("limit-reached")), "the stack cut first: {:?}", small.2);
+        if !cut {
+            assert_eq!((small.0.as_str(), small.1.as_str()), ("1", "0"), "an uncut nest has its value");
+        }
+    }
+}
+
+/// Intuition: the stack is the backstop behind `limits.nesting`, and says so under its own
+/// name: a run that used a quarter of `limits.stack` is cut with `limit-reached` on
+/// `limits.stack`, which tells the user what to raise. Pins the backstop passing as
+/// `nesting-widened`, which named a bound that was not the one reached.
+#[test]
+fn the_stack_cuts_under_its_own_name() {
+    let mut cfg = bare();
+    // no depth bound, and a stack a nest of `DEEP` levels cannot fit a quarter of
+    (cfg.limits.nesting, cfg.limits.stack) = (u32::MAX, bytesize::ByteSize::kib(256));
+    let (_, _, reported) = on_thread(ROOMY, &cfg, &nested(DEEP as u32));
+    assert!(reported.iter().any(|d| d.contains("limit-reached") && d.contains("limits.stack")), "{reported:?}");
+    assert!(!reported.iter().any(|d| d.contains("nesting-widened")), "{reported:?}");
+}
+
+/// Intuition: the same from the shell: `ulimit -s` is no setting of satex's, so a run reports
+/// the same bytes under 2 MiB and 256 MiB of it, for a nest inside `limits.nesting` and for one
+/// that it cuts. Pins the command line's main thread running on the shell's stack: under
+/// `ulimit -s 2048` a nest of 270 levels took 9 GiB and was killed.
+#[test]
+fn a_run_reports_the_same_under_any_ulimit() {
+    if !installed() || !cfg!(unix) {
+        return;
+    }
+    let nesting = config().limits.nesting;
+    for levels in [nesting - nesting / 10, nesting + 1] {
+        let dir = folder(&format!("ulimit-{levels}"), None);
+        let nest = "\\number".repeat(levels as usize);
+        let text =
+            format!("\\documentclass{{article}}\n\\begin{{document}}\n\\edef\\x{{{nest}1}}\\x\n\\end{{document}}\n");
+        std::fs::write(dir.join("main.tex"), text).expect("the document");
+        let report = |stack: usize| {
+            // each run reads the document itself, on a fixed day: the report names the date
+            let own = ["--set", "cache.document=false", "--set", "clock=2026-01-01", "--set", CHILD_SECONDS];
+            let args = [&["query", "diagnostics", "-f", "main.tex", "--format", "json"][..], &own].concat();
+            child(&dir, &args, "", Some(stack)).unwrap_or_else(|e| panic!("{e}")).0
+        };
+        let (small, roomy) = (report(STACK), report(ROOMY));
+        assert_eq!(small, roomy, "{levels} levels read otherwise under `ulimit -s 2048`");
+        assert_eq!(small.contains("nesting-widened"), levels > nesting, "{levels} levels: {small}");
+    }
+}
+
 /// What a child process must not say: each is a crash satex did not contain.
 const DEATHS: [&str; 5] =
     ["panicked at", "has overflowed its stack", "memory allocation of", "internal-error", "satex hit a bug"];

@@ -5,7 +5,13 @@
 //! (parallel tests, the language server) never see each other's memory.
 //! A run alone in the process answers for all of it ([`charged`]).
 
-use std::alloc::{GlobalAlloc, Layout, System};
+#[cfg(any(not(feature = "mimalloc"), target_os = "emscripten"))]
+use std::alloc::System;
+use std::alloc::{GlobalAlloc, Layout};
+
+/// The allocator the count wraps (feature `mimalloc`).
+#[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+use mimalloc::MiMalloc as System;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 

@@ -188,22 +188,28 @@ fn unbalanced_pdf_content(report: &mut Report) {
             }
         }
     }
-    // What the run lost after an opener may hold its closer.
+    // What the run lost after an opener may hold its closer, and so may what a stopped run did not read.
+    let unread = report.unended("closed");
     for (operator, span, emitter, index) in open {
         if skipped_between(analysis, index, usize::MAX) {
+            continue;
+        }
+        let message = format!(
+            "{emitter} opens {} (`{}`) and never closes it (`{}`): {}",
+            holds(&operator),
+            operator.name(),
+            operator.closer(),
+            leaks(&operator)
+        );
+        if let Some(note) = &unread {
+            report.add_imprecision(span, operator.name(), format!("{message}{note}"));
             continue;
         }
         findings.push((
             crate::linter::shared::gap_between(analysis, index, usize::MAX),
             span,
             operator.name(),
-            format!(
-                "{emitter} opens {} (`{}`) and never closes it (`{}`): {}",
-                holds(&operator),
-                operator.name(),
-                operator.closer(),
-                leaks(&operator)
-            ),
+            message,
             format!("add the matching `{}` in the same group before it ends", operator.closer()),
         ));
     }

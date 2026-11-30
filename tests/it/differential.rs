@@ -673,6 +673,22 @@ fn the_sample_paper_breaks_its_pages_where_pdflatex_does() {
     assert_eq!(seq, expected, "{rows:?}");
 }
 
+/// A page a heading fills breaks before the heading, as pdflatex sets it: TeX breaks at the best
+/// legal breakpoint (tex.web § 1005), and none follows a heading (`\\nobreak`). Bug pinned: the
+/// break was reported where the page's length passed `\\vsize`, after the heading.
+#[test]
+fn a_page_a_heading_fills_breaks_before_the_heading() {
+    let body = "\\noindent\\rule{1pt}{0.97\\textheight}\\par\nFirst.\\par\n\\section{Next}\nText after.";
+    let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let rows = typeset_doc("heading-fills", &source, &["analysis.assume_page_one_arm=false"]);
+    let seq: Vec<&str> = rows
+        .iter()
+        .filter(|r| r["kind"] == "page" || r["kind"] == "paragraph")
+        .filter_map(|r| r["detail"].as_str())
+        .collect();
+    assert_eq!(seq[1..], ["page 1 → 2 by here", "1 Next", "Text after.", "page 2"], "{seq:?}");
+}
+
 /// The page rows of a document, with page breaks the point: no assumed float placement.
 fn float_pages(tag: &str, body: &str) -> Vec<String> {
     let rows = typeset_doc(
@@ -1652,7 +1668,8 @@ fn a_page_that_flips_every_run_keeps_the_text_before_it() {
         "\\usepackage{refcount}",
         "The label was on page \\pageref{x}.\n\\ifnum\\getpagerefnumber{x}=1 \\newpage\\fi\n\\label{x}Here.",
     );
-    let texts: Vec<&str> = rows.iter().filter_map(|r| r["detail"].as_str()).collect();
+    // `·` marks a place the line may be hyphenated (the page is an interval)
+    let texts: Vec<String> = rows.iter().filter_map(|r| r["detail"].as_str()).map(|t| t.replace('·', "")).collect();
     assert!(texts.iter().any(|t| t.contains("The label was on page")), "{texts:?}");
 }
 
