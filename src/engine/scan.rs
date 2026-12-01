@@ -249,7 +249,7 @@ impl Machine<'_> {
 
     /// `cur_cmd = spacer`: a space token, or a control sequence or active
     /// character `\let` to one (tex.web § 344).
-    fn is_spacer(&self, token: Token) -> bool {
+    pub(crate) fn is_spacer(&self, token: Token) -> bool {
         let sym = match token.tok {
             Tok::Chr(_, Catcode::Space) => return true,
             Tok::Cs(sym) => Some(sym),

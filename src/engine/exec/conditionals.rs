@@ -136,7 +136,7 @@ impl Machine<'_> {
 
     /// tex.web § 507 for one member meaning of each `\ifx` operand:
     /// `None` where unknown text leaves it open.
-    pub(super) fn ifx_pair(&self, x: &Meaning, y: &Meaning) -> Option<bool> {
+    pub(crate) fn ifx_pair(&self, x: &Meaning, y: &Meaning) -> Option<bool> {
         match (x, y) {
             (Meaning::Unknown, _) | (_, Meaning::Unknown) => None,
             // tex.web § 507: undefined equals undefined only.

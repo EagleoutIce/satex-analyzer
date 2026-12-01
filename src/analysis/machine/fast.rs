@@ -52,6 +52,22 @@ pub(crate) struct Lists {
     /// An operation gave itself back, perhaps after it expanded what followed it: the run commits
     /// what it has and reports no step, so the full machine expands the operation in this one.
     gave_back: bool,
+    /// How many lists at the bottom of `stack` are still the machine's own input frames.
+    base: usize,
+    /// The last bodies expanded with nothing read, with the assignment count then, and how often
+    /// in a row one of them came round again: a cycle of calls (`\a` calls `\b` calls `\a`).
+    ring: [(usize, u64); 4],
+    rounds: u32,
+    /// `align_state`'s change from the braces the run read (tex.web §§ 347, 357): applied when it commits.
+    align: i64,
+}
+
+impl Lists {
+    /// Everything before `end` is read: lists read out go, as before TeX pushes a list (tex.web § 325).
+    fn cut(&mut self, end: Cur) {
+        cut(&mut self.stack, end);
+        self.base = self.base.min(self.stack.len());
+    }
 }
 
 /// A place in the stack: list and position in it.
@@ -70,6 +86,8 @@ enum Kind {
     Text(TextOf),
     /// `\csname`.
     Csname,
+    /// `\the`.
+    The,
     /// Concrete and not expandable: where an expansion run stops.
     Plain,
     /// Unknown, or a meaning the tier leaves to the full machine.
@@ -79,6 +97,17 @@ enum Kind {
 /// Lists past this many tokens of steps or depth end a run: the full machine's budgets check there.
 const RUN_STEPS: u64 = 4096;
 const RUN_DEPTH: usize = 2048;
+/// Input frames a run reads through at most.
+const BASE_FRAMES: usize = 32;
+
+/// What reading `t` does to `align_state`; putting it back undoes it (tex.web § 325).
+fn brace(t: &Token) -> i64 {
+    match t.tok {
+        Tok::Chr(_, Catcode::Begin) => 1,
+        Tok::Chr(_, Catcode::End) => -1,
+        _ => 0,
+    }
+}
 
 /// The token at `cur` and the place behind it, through the ends of lists.
 fn get(stack: &[List], mut cur: Cur) -> Option<(Token, Cur)> {
@@ -103,13 +132,25 @@ fn cut(stack: &mut Vec<List>, end: Cur) {
 }
 
 impl Machine<'_> {
+    /// The name a token stands for: a control sequence, or an active character whose name the
+    /// full machine has made (only it makes names, so the interner's order stays its own).
+    fn fast_sym(&self, t: Token) -> Option<crate::engine::tex::Sym> {
+        match t.tok {
+            Tok::Cs(s) => Some(s),
+            Tok::Chr(c, Catcode::Active) => self.out.interner.lookup(&format!("{}{c}", crate::engine::tex::ACTIVE)),
+            _ => None,
+        }
+    }
+
     fn fast_kind(&self, t: Token) -> Kind {
         let s = match t.tok {
-            Tok::Cs(s) => s,
             Tok::Chr(c, cat) if cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c) => {
                 return Kind::Plain;
             }
-            _ => return Kind::No,
+            _ => match self.fast_sym(t) {
+                Some(s) => s,
+                None => return Kind::No,
+            },
         };
         let Some(b) = self.env.peek(s.0) else { return Kind::No };
         if !b.certain || b.may.is_some() || self.out.interner.own(s) {
@@ -123,6 +164,7 @@ impl Machine<'_> {
             ) => Kind::Cond(*p),
             Meaning::Primitive(P::Text(k @ (TextOf::Number | TextOf::Roman))) => Kind::Text(*k),
             Meaning::Primitive(P::Csname) => Kind::Csname,
+            Meaning::Primitive(P::Text(TextOf::The)) => Kind::The,
             Meaning::Primitive(p) if !crate::engine::builtins::expandable(*p) => Kind::Plain,
             Meaning::Register(..) | Meaning::Char(..) => Kind::Plain,
             _ => Kind::No,
@@ -145,6 +187,7 @@ impl Machine<'_> {
             self.halted || self.scan_stop.is_some() || self.scan_cut || self.guard_seen.cut || self.loop_cut.is_some();
         if observed
             || cut_now
+            || self.scanner != crate::analysis::machine::Scanner::Normal
             || self.approximated
             || self.runaway != Runaway::No
             || self.cell_base.is_some()
@@ -175,17 +218,33 @@ impl Machine<'_> {
         }
         let mut lists = std::mem::take(&mut self.fast);
         lists.stack.clear();
-        let base = if returned { n.checked_sub(2) } else { Some(n - 1) };
-        let base_real = match base.and_then(|i| self.input.get(i)) {
-            Some(Frame::Tokens { toks, pos, .. }) => {
-                lists.stack.push(List { toks: Toks::Shared(toks.clone()), pos: *pos });
-                true
+        lists.align = 0;
+        // The token lists on top of the input, down to the first frame that is not one: the run
+        // reads through them as TeX would. The text of a pseudo file or of the running output
+        // routine ends where it ends, for the full machine.
+        let (pseudo, output, in_output) = (self.pseudo_file, self.output_sym, self.output_active());
+        let mut real = 0;
+        if let Some(top) = if returned { n.checked_sub(2) } else { n.checked_sub(1) } {
+            for i in (0..=top).rev().take(BASE_FRAMES) {
+                match self.input.get(i) {
+                    Some(Frame::Tokens { expanding, upper, .. })
+                        if *expanding != Some(pseudo) && !(*expanding == Some(output) && !*upper && in_output) =>
+                    {
+                        real += 1
+                    }
+                    _ => break,
+                }
             }
-            _ => {
-                lists.stack.push(List { toks: Toks::Own(Vec::new()), pos: 0 });
-                false
+            for i in (top + 1 - real)..=top {
+                if let Some(Frame::Tokens { toks, pos, .. }) = self.input.get(i) {
+                    lists.stack.push(List { toks: Toks::Shared(toks.clone()), pos: *pos });
+                }
             }
-        };
+        }
+        if real == 0 {
+            lists.stack.push(List { toks: Toks::Own(Vec::new()), pos: 0 });
+        }
+        lists.base = real.max(1);
         let (mut ops, mut steps) = (0u64, 0u64);
         let mut first = returned.then_some(t);
         loop {
@@ -196,6 +255,7 @@ impl Machine<'_> {
                         lists.pool.push(v);
                     }
                 }
+                lists.base = lists.base.min(lists.stack.len());
             }
             let top = lists.stack.len() - 1;
             let (t, cur) = match first.take() {
@@ -211,6 +271,8 @@ impl Machine<'_> {
                 }
                 match self.fast_kind(t) {
                     Kind::Macro(m) if head || !m.protected => {}
+                    // `\the` read straight from an `\edef` body leaves its text unexpanded (tex.web
+                    // § 478): the body's scan takes it, so a run goes on only up to it.
                     Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname => {}
                     _ => break,
                 }
@@ -240,12 +302,20 @@ impl Machine<'_> {
             self.held_tokens = self.held_tokens.saturating_sub(1);
             self.pop_frame();
         }
-        if base_real && let Some(Frame::Tokens { pos, .. }) = self.input.last_mut() {
-            *pos = lists.stack[0].pos;
+        self.align_state += std::mem::take(&mut lists.align);
+        // The input frames read through are used up; the lowest one read stands further on.
+        let keep = lists.base.min(real);
+        for _ in keep..real {
+            self.pop_frame();
+        }
+        if keep > 0
+            && let Some(Frame::Tokens { pos, .. }) = self.input.last_mut()
+        {
+            *pos = lists.stack[keep - 1].pos;
         }
         self.end_used_up_lists();
         let at = (self.conds.len(), self.env.group_id(), self.env.assignments);
-        for list in lists.stack.drain(1..) {
+        for list in lists.stack.drain(lists.base.max(1)..) {
             if list.pos >= list.all().len() {
                 continue;
             }
@@ -303,7 +373,7 @@ impl Machine<'_> {
                         self.fast_commit(lists, c1, pre);
                         true
                     }
-                    Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname => {
+                    Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname | Kind::The => {
                         pre.push(a);
                         let done = self.fast_expand(lists, b, c2, pre, steps, level + 1);
                         if done {
@@ -322,6 +392,7 @@ impl Machine<'_> {
             }
             Kind::Text(k) => self.fast_text(lists, k, t, cur, pre, steps),
             Kind::Csname => self.fast_csname(lists, t, cur, pre, steps),
+            Kind::The => self.fast_the(lists, t, cur, pre, steps),
             Kind::Cond(p) => self.fast_conditional(lists, p, t, cur, pre, steps),
             Kind::Macro(m) => self.fast_macro(lists, &m, t, cur, pre, steps),
             Kind::Plain | Kind::No => false,
@@ -344,6 +415,11 @@ impl Machine<'_> {
         {
             return false;
         }
+        // tex.web § 510: an `\else` or `\fi` met while a test reads its operands is the full
+        // machine's (it inserts `\relax` there).
+        if matches!(p, P::Fi | P::Else) && self.testing.last() == Some(&self.conds.len()) {
+            return false;
+        }
         match p {
             P::Fi => {
                 if self.conds.is_empty() {
@@ -358,8 +434,9 @@ impl Machine<'_> {
                 if !self.conds.last().is_some_and(|c| c.limit == CondLimit::Else) {
                     return false;
                 }
-                let Some((_, end, n, _)) = self.fast_skip(&lists.stack, cur, true) else { return false };
+                let Some((_, end, n, _, align)) = self.fast_skip(&lists.stack, cur, true) else { return false };
                 *steps += n + 1;
+                lists.align += align;
                 self.pop_conditional();
                 self.fast_commit(lists, end, pre);
                 true
@@ -386,12 +463,14 @@ impl Machine<'_> {
                                 _ => return false,
                             }
                         }
-                        self.noexpanded = None;
+                        let noexpanded = self.noexpanded.take();
                         let (ma, mb) = (self.ifx_meaning(a), self.ifx_meaning(b));
-                        if matches!(ma, Meaning::Unknown) || matches!(mb, Meaning::Unknown) {
+                        let Some(same) = (a.tok == b.tok).then_some(true).or_else(|| self.ifx_pair(&ma, &mb)) else {
+                            self.noexpanded = noexpanded;
                             return false;
-                        }
-                        (a.tok == b.tok || ma == mb, c2, 13, 2)
+                        };
+                        lists.align += brace(&a) + brace(&b);
+                        (same, c2, 13, 2)
                     }
                 };
                 let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(kind), many: false };
@@ -401,8 +480,11 @@ impl Machine<'_> {
                     self.fast_commit(lists, after, pre);
                     return true;
                 }
-                let Some((found_else, end, n, _)) = self.fast_skip(&lists.stack, after, false) else { return false };
+                let Some((found_else, end, n, _, align)) = self.fast_skip(&lists.stack, after, false) else {
+                    return false;
+                };
                 *steps += read + n + 1;
+                lists.align += align;
                 if found_else {
                     Rc::make_mut(&mut self.conds).push(frame(CondLimit::Fi));
                 } else {
@@ -424,7 +506,7 @@ impl Machine<'_> {
         pre: &[Token],
         steps: &mut u64,
     ) -> bool {
-        let Tok::Cs(sym) = t.tok else { return false };
+        let Some(sym) = self.fast_sym(t) else { return false };
         let text = &m.parameter_text;
         if m.arg_spec.is_some() || text.brace_end {
             return false;
@@ -494,15 +576,21 @@ impl Machine<'_> {
         }
         // The same body with nothing read and nothing assigned, again and again: TeX would go on
         // for ever. The full machine takes it and cuts it.
+        // The same few bodies again and again, with nothing read and nothing assigned: TeX would go
+        // on for ever. The full machine takes it and cuts it.
         let round = (Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, self.env.assignments);
-        self.fast_loop = match self.fast_loop {
-            (body, at, rounds) if (body, at) == round && read == 0 => (body, at, rounds + 1),
-            _ => (round.0, round.1, 0),
-        };
-        if self.fast_loop.2 > self.limits.site_expansions {
+        if read == 0 && lists.ring.contains(&round) {
+            lists.rounds += 1;
+        } else if read > 0 || lists.ring.iter().all(|r| r.1 != round.1) {
+            lists.rounds = 0;
+        }
+        lists.ring.rotate_right(1);
+        lists.ring[0] = round;
+        if lists.rounds > self.limits.site_expansions {
             return false;
         }
         *steps += read as u64 + 1;
+        lists.align += rest[..read].iter().map(brace).sum::<i64>();
         let end = if flattened {
             let (mut f, mut i, mut left) = (cur.f, cur.i, read);
             loop {
@@ -518,7 +606,7 @@ impl Machine<'_> {
         };
         if params == 0 && pre.is_empty() {
             drop(arguments);
-            cut(&mut lists.stack, end);
+            lists.cut(end);
             if !m.replacement_text.is_empty() {
                 lists.stack.push(List { toks: Toks::Shared(m.replacement_text.clone()), pos: 0 });
             }
@@ -536,7 +624,7 @@ impl Machine<'_> {
             }
         }
         drop(arguments);
-        cut(&mut lists.stack, end);
+        lists.cut(end);
         if !out.is_empty() {
             lists.stack.push(List { toks: Toks::Own(out), pos: 0 });
         }
@@ -545,11 +633,11 @@ impl Machine<'_> {
 
     /// The text skipped from `cur` to the `\fi` of this level (tex.web § 494), or to its `\else`
     /// unless `fi_only`: whether it was an `\else`, the place behind it, the tokens passed, where it stood.
-    fn fast_skip(&self, stack: &[List], mut cur: Cur, fi_only: bool) -> Option<(bool, Cur, u64, Span)> {
-        let (mut depth, mut n) = (0u32, 0u64);
+    fn fast_skip(&self, stack: &[List], mut cur: Cur, fi_only: bool) -> Option<(bool, Cur, u64, Span, i64)> {
+        let (mut depth, mut n, mut align) = (0u32, 0u64, 0i64);
         loop {
             let (t, next) = get(stack, cur)?;
-            (cur, n) = (next, n + 1);
+            (cur, n, align) = (next, n + 1, align + brace(&t));
             match t.tok {
                 Tok::Cs(s) => {
                     if self.out.interner.own(s) {
@@ -561,9 +649,11 @@ impl Machine<'_> {
                     }
                     match &b.meaning {
                         Meaning::Primitive(P::If(_)) => depth += 1,
-                        Meaning::Primitive(P::Fi) if depth == 0 => return Some((false, cur, n, t.span)),
+                        Meaning::Primitive(P::Fi) if depth == 0 => return Some((false, cur, n, t.span, align)),
                         Meaning::Primitive(P::Fi) => depth -= 1,
-                        Meaning::Primitive(P::Else) if depth == 0 && !fi_only => return Some((true, cur, n, t.span)),
+                        Meaning::Primitive(P::Else) if depth == 0 && !fi_only => {
+                            return Some((true, cur, n, t.span, align));
+                        }
                         Meaning::Primitive(P::Or) if depth == 0 => return None,
                         Meaning::Primitive(P::SkipCrossing { .. }) | Meaning::Unknown => return None,
                         Meaning::Macro(m) if m.outer => return None,
@@ -579,7 +669,7 @@ impl Machine<'_> {
 
     /// Everything before `end` is read; `pre` is what stands there now.
     fn fast_commit(&mut self, lists: &mut Lists, end: Cur, pre: &[Token]) {
-        cut(&mut lists.stack, end);
+        lists.cut(end);
         if !pre.is_empty() {
             let mut out = lists.pool.pop().unwrap_or_default();
             out.extend_from_slice(pre);
@@ -589,7 +679,7 @@ impl Machine<'_> {
 
     /// `\number` or `\romannumeral` at `t`: their digits, as the full machine spells them (tex.web § 470).
     fn fast_text(&mut self, lists: &mut Lists, k: TextOf, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
-        cut(&mut lists.stack, cur);
+        lists.cut(cur);
         *steps += 1;
         let mut taken = Vec::new();
         let Some(n) = self.fast_int(lists, steps, &mut taken) else {
@@ -607,7 +697,7 @@ impl Machine<'_> {
     /// `\csname` at `t` (tex.web § 372): characters up to `\endcsname`, read with expansion; what it
     /// leaves is the full machine's ([`Machine::finish_csname`]).
     fn fast_csname(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
-        cut(&mut lists.stack, cur);
+        lists.cut(cur);
         *steps += 1;
         let mut taken = Vec::new();
         let (mut name, mut files, mut at, mut at_written, mut written_from) =
@@ -652,7 +742,7 @@ impl Machine<'_> {
 
     /// `\ifnum` or `\ifodd` at `t`: whether it holds, its operands read. `None`: given back whole.
     fn fast_number_test(&mut self, lists: &mut Lists, cond: Cond, t: Token, cur: Cur, steps: &mut u64) -> Option<bool> {
-        cut(&mut lists.stack, cur);
+        lists.cut(cur);
         *steps += 1;
         let mut taken = Vec::new();
         lists.testing += 1;
@@ -677,6 +767,11 @@ impl Machine<'_> {
             })
         })();
         lists.testing -= 1;
+        // A false test skips its text: what the tier cannot skip leaves the whole test to the full
+        // machine, operands and all (they are read already).
+        let top = lists.stack.len() - 1;
+        let holds = holds
+            .filter(|&h| h || self.fast_skip(&lists.stack, Cur { f: top, i: lists.stack[top].pos }, false).is_some());
         if holds.is_none() {
             self.fast_give_back(lists, t, taken, steps);
         }
@@ -687,6 +782,7 @@ impl Machine<'_> {
     /// reads them again. What the scan expanded stays expanded, as TeX had it.
     fn fast_give_back(&mut self, lists: &mut Lists, op: Token, mut taken: Vec<Token>, steps: &mut u64) -> bool {
         *steps -= 1 + taken.len() as u64;
+        lists.align -= taken.iter().map(brace).sum::<i64>();
         taken.insert(0, op);
         lists.stack.push(List { toks: Toks::Own(taken), pos: 0 });
         lists.gave_back = true;
@@ -694,7 +790,7 @@ impl Machine<'_> {
     }
 
     fn fast_space(&self, t: Token) -> bool {
-        matches!(t.tok, Tok::Chr(_, Catcode::Space))
+        self.is_spacer(t)
     }
 
     /// The next token as `get_x_token` reads it: the tier expands what it handles, and gives up
@@ -705,13 +801,16 @@ impl Machine<'_> {
             let (t, cur) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })?;
             match self.fast_kind(t) {
                 Kind::Plain => {
-                    cut(&mut lists.stack, cur);
+                    lists.cut(cur);
                     *steps += 1;
+                    lists.align += brace(&t);
                     taken.push(t);
                     return Some(t);
                 }
-                Kind::Cond(P::Fi | P::Else) if lists.testing > 0 => return None,
-                Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname => {
+                // TeX pushed the test's conditional before its operands (§ 498): one opened or closed
+                // while they are read is the full machine's to place.
+                Kind::Cond(_) if lists.testing > 0 => return None,
+                Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname | Kind::The => {
                     let mut pre = Vec::new();
                     if !self.fast_expand(lists, t, cur, &mut pre, steps, 0) {
                         return None;
@@ -719,7 +818,7 @@ impl Machine<'_> {
                 }
                 // `\numexpr` is read where a number is: the caller looks at it.
                 Kind::No if matches!(self.fast_meaning(t), Some(Meaning::Primitive(P::Expr(RegKind::Count)))) => {
-                    cut(&mut lists.stack, cur);
+                    lists.cut(cur);
                     *steps += 1;
                     taken.push(t);
                     return Some(t);
@@ -730,12 +829,13 @@ impl Machine<'_> {
     }
 
     fn fast_meaning(&self, t: Token) -> Option<&Meaning> {
-        t.cs().and_then(|s| self.env.peek(s.0)).filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
+        self.fast_sym(t).and_then(|s| self.env.peek(s.0)).filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
     }
 
     /// Gives the token just read back: it is read again, so its step stands, as the full machine counts it.
     fn fast_unread(&mut self, lists: &mut Lists, t: Token, taken: &mut Vec<Token>) {
         taken.pop();
+        lists.align -= brace(&t);
         lists.stack.push(List { toks: Toks::Own(vec![t]), pos: 0 });
     }
 
@@ -752,6 +852,41 @@ impl Machine<'_> {
                 t => break t,
             }
         };
+        // § 442: `'` octal, `"` hexadecimal digits (`A`-`F` of category 11 or 12).
+        let radix = match t.tok {
+            Tok::Chr('\'', Catcode::Other) => Some(8),
+            Tok::Chr('"', Catcode::Other) => Some(16),
+            _ => None,
+        };
+        if let Some(radix) = radix {
+            let digit = |x: &Token| match x.tok {
+                Tok::Chr(d, Catcode::Other) if d.is_ascii_digit() => d.to_digit(10).filter(|&v| v < radix),
+                Tok::Chr(d @ 'A'..='F', Catcode::Other | Catcode::Letter) if radix == 16 => d.to_digit(16),
+                _ => None,
+            };
+            let mut n: Option<i64> = None;
+            loop {
+                let x = self.fast_read(lists, steps, taken)?;
+                match digit(&x) {
+                    Some(v) => {
+                        let m = n.unwrap_or(0) * i64::from(radix) + i64::from(v);
+                        if m > WORD {
+                            return None;
+                        }
+                        n = Some(m);
+                    }
+                    // § 443: one space after the digits is theirs; no digit at all is "Missing number".
+                    None if n.is_some() && self.fast_space(x) => break,
+                    None if n.is_some() => {
+                        self.fast_unread(lists, x, taken);
+                        break;
+                    }
+                    None => return None,
+                }
+            }
+            let n = n?;
+            return Some(if negative { -n } else { n });
+        }
         let n = match t.tok {
             Tok::Chr(d @ '0'..='9', Catcode::Other) => {
                 let mut n = i64::from(d as u8 - b'0');
@@ -778,7 +913,9 @@ impl Machine<'_> {
                 let top = lists.stack.len() - 1;
                 let (c, cur) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })?;
                 let code = match c.tok {
-                    Tok::Chr(ch, cat) if cat != Catcode::Active && !crate::engine::tex::is_unknown_char(ch) => ch,
+                    // § 442: a brace here leaves `align_state` as it was (read, then compensated)
+                    // any character token gives its code, an active one too (§ 442)
+                    Tok::Chr(ch, _) if !crate::engine::tex::is_unknown_char(ch) => ch,
                     Tok::Cs(s) if !self.out.interner.own(s) => {
                         let mut chars = self.out.interner.name(s).chars();
                         match (chars.next(), chars.next()) {
@@ -788,7 +925,7 @@ impl Machine<'_> {
                     }
                     _ => return None,
                 };
-                cut(&mut lists.stack, cur);
+                lists.cut(cur);
                 *steps += 1;
                 taken.push(c);
                 match self.fast_read(lists, steps, taken)? {
@@ -797,9 +934,9 @@ impl Machine<'_> {
                 }
                 i64::from(u32::from(code))
             }
-            Tok::Cs(s) => match self.fast_meaning(t)?.clone() {
+            _ if self.fast_sym(t).is_some() => match self.fast_meaning(t)?.clone() {
                 Meaning::Register(RegKind::Count | RegKind::Char | RegKind::MathChar, _) => {
-                    let storage = self.storage(s);
+                    let storage = self.storage(self.fast_sym(t)?);
                     self.env.peek(storage.0).filter(|b| b.certain && b.may.is_none())?.value.as_int()?
                 }
                 Meaning::Primitive(P::Expr(RegKind::Count)) => self.fast_numexpr(lists, steps, taken)?,
@@ -872,13 +1009,15 @@ impl Machine<'_> {
 
     /// A factor: a number, or an expression in parentheses (signs before either).
     fn fast_factor(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>, depth: u32) -> Option<i64> {
-        let mut negative = false;
+        let (mut negative, mut signed) = (false, false);
         loop {
             let t = self.fast_read(lists, steps, taken)?;
             match t.tok {
                 _ if self.fast_space(t) => {}
-                Tok::Chr('-', Catcode::Other) => negative = !negative,
-                Tok::Chr('+', Catcode::Other) => {}
+                Tok::Chr('-', Catcode::Other) => (negative, signed) = (!negative, true),
+                Tok::Chr('+', Catcode::Other) => signed = true,
+                // e-TeX: a sign belongs to a number, so `-(` is "Missing number", the full machine's.
+                Tok::Chr('(', Catcode::Other) if signed => return None,
                 Tok::Chr('(', Catcode::Other) => {
                     let n = self.fast_expr(lists, steps, taken, depth + 1)?;
                     loop {
@@ -897,5 +1036,43 @@ impl Machine<'_> {
                 }
             }
         }
+    }
+
+    /// `\the` at `t` (tex.web § 465): the digits of a count register, a `\chardef` constant or
+    /// `\numexpr`, or a token register's tokens. Anything else is the full machine's.
+    fn fast_the(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
+        lists.cut(cur);
+        *steps += 1;
+        let mut taken = Vec::new();
+        let made = (|| {
+            let operand = self.fast_read(lists, steps, &mut taken)?;
+            let sym = self.fast_sym(operand)?;
+            match self.fast_meaning(operand)?.clone() {
+                Meaning::Register(RegKind::Count | RegKind::Char | RegKind::MathChar, _) => {
+                    let storage = self.storage(sym);
+                    let n = self.env.peek(storage.0).filter(|b| b.certain && b.may.is_none())?.value.as_int()?;
+                    Some(self.text_tokens(&n.to_string(), t.span))
+                }
+                Meaning::Register(RegKind::Toks, _) => {
+                    let storage = self.storage(sym);
+                    match &self.env.peek(storage.0).filter(|b| b.certain && b.may.is_none())?.value {
+                        crate::engine::value::Value::Toks(toks) => Some(toks.to_vec()),
+                        _ => None,
+                    }
+                }
+                Meaning::Primitive(P::Expr(RegKind::Count)) => {
+                    let n = self.fast_numexpr(lists, steps, &mut taken)?;
+                    Some(self.text_tokens(&n.to_string(), t.span))
+                }
+                _ => None,
+            }
+        })();
+        let Some(made) = made else { return self.fast_give_back(lists, t, taken, steps) };
+        let mut out = pre.to_vec();
+        out.extend(made);
+        if !out.is_empty() {
+            lists.stack.push(List { toks: Toks::Own(out), pos: 0 });
+        }
+        true
     }
 }
