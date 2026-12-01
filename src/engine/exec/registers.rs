@@ -1,0 +1,901 @@
+//! Registers: reading, allocating, assigning, arithmetic.
+
+use super::*;
+
+impl Machine<'_> {
+    /// The largest register number: 32767 (etex.ch `max_reg_num`), 65535
+    /// under LuaTeX (LuaTeX manual § 2.4, "the register ranges").
+    pub(super) fn max_register(&self) -> i64 {
+        if self.out.plugins.engine.has_luatex() { 65535 } else { MAX_REGISTER }
+    }
+
+    /// tex.web § 433 (`scan_register_num`): an out-of-range number is "Bad
+    /// register code" and names register zero.
+    pub(super) fn register_indices(&self, index: i64) -> Vec<i64> {
+        if (0..=self.max_register()).contains(&index) { vec![index] } else { vec![0] }
+    }
+
+    /// The one register a scanned number names, when it names only one.
+    pub(super) fn one_register(&mut self, kind: RegKind, index: i64) -> Option<Sym> {
+        (0..=self.max_register()).contains(&index).then(|| self.register_sym(kind, index))
+    }
+
+    /// The name for every register of `kind` satex has not seen written.
+    /// `i64::MIN` is past what `scan_int` gives (tex.web § 445 stops at 2^31-1).
+    pub(super) fn any_register_sym(&mut self, kind: RegKind) -> Sym {
+        self.register_sym(kind, i64::MIN)
+    }
+
+    /// The number of register slot `sym` of `kind`, `None` for a name of its own.
+    pub(crate) fn register_index(&mut self, kind: RegKind, sym: Sym) -> Option<i64> {
+        let zero = self.register_sym(kind, 0);
+        let prefix = self.name(zero).strip_suffix('0').map(str::to_string)?;
+        self.name(sym).strip_prefix(prefix.as_str())?.parse().ok()
+    }
+
+    /// Whether an unpinned write may have reached register `index` of
+    /// `kind` (`None`: some register).
+    pub(crate) fn any_register_written(&mut self, kind: RegKind, index: Option<i64>) -> bool {
+        let sym = self.any_register_sym(kind);
+        self.family_reaches(sym, index)
+    }
+
+    /// An unpinned write reached the family `any` stands for: its slot holds
+    /// the hull of the indices it may have named, unknown for any index.
+    /// Joins and loop widening act on that hull like on any number.
+    pub(crate) fn reach_family(&mut self, any: Sym, index: Option<&Num>, value: &Value, global: bool) {
+        let written = self.written_sym(any);
+        let joined = match self.env.slot(written) {
+            Some(b) => b.value.clone().join(value, self.env.sets),
+            None => value.clone(),
+        };
+        self.env.set_value(written, joined, global);
+        // Bound once on every path to the empty hull, so a path that never
+        // reached the family joins as reaching nothing.
+        if self.env.slot(any).is_none() {
+            let empty = Value::Num { quantity: Quantity::Int, num: Num { lo: i64::MAX, hi: i64::MIN, nz: false } };
+            self.env.constant(
+                any,
+                crate::engine::env::Binding {
+                    value: empty,
+                    ..crate::engine::env::Binding::builtin(Meaning::Undefined)
+                },
+            );
+        }
+        let hull = match (self.env.get(any).map(|b| b.value.num()), index) {
+            (None, Some(n)) => Some(*n),
+            (Some(Some((_, num))), Some(n)) => Some(num.join(n)),
+            _ => None,
+        };
+        let value = hull.map_or(Value::Unknown, |num| Value::Num { quantity: Quantity::Int, num });
+        self.env.set_value(any, value, global);
+    }
+
+    /// The slot the values written through family `any` are joined in.
+    pub(super) fn written_sym(&mut self, any: Sym) -> Sym {
+        let name = format!("{}=", self.name(any));
+        self.intern(&name)
+    }
+
+    /// What an entry of family `any` at `index` holds given its own value
+    /// `own`: that, or anything an unpinned write that may have named it stored.
+    pub(crate) fn family_value(&mut self, any: Sym, index: Option<i64>, own: Value) -> Value {
+        if !self.family_reaches(any, index) {
+            return own;
+        }
+        let written = self.written_sym(any);
+        match self.env.slot(written) {
+            Some(b) => own.join(&b.value.clone(), self.env.sets),
+            None => Value::Unknown,
+        }
+    }
+
+    /// Whether such a write may have named `index` (`None`: some index).
+    pub(crate) fn family_reaches(&mut self, any: Sym, index: Option<i64>) -> bool {
+        match (self.env.get(any).map(|b| b.value.num()), index) {
+            (None, _) => false,
+            (Some(Some((_, num))), Some(k)) => num.lo <= k && k <= num.hi,
+            _ => true,
+        }
+    }
+
+    /// Value of any register when the index is unpinned.
+    pub(super) fn any_register_value(&mut self, kind: RegKind) -> Value {
+        self.abs = register_top(kind);
+        self.abs_exact = None;
+        // Nothing to narrow: the read names no one slot.
+        self.abs_from = None;
+        Value::Unknown
+    }
+
+    /// What an unassigned register holds: zero (tex.web § 232), or anything
+    /// of its kind if an unpinned write may have reached it.
+    pub(super) fn unseen_register(&mut self, kind: RegKind, sym: Sym) -> Value {
+        let index = self.register_index(kind, sym);
+        let any = self.any_register_sym(kind);
+        let value = self.family_value(any, index, zero_of(kind));
+        if matches!(value, Value::Unknown) {
+            return self.any_register_value(kind);
+        }
+        self.abs = value.num().map(|(_, n)| n);
+        self.abs_exact = value.exact_ints();
+        self.abs_from = None;
+        value
+    }
+
+    /// What a register numbered by an interval (`\newcount` while the counter is one) holds:
+    /// it is one of the registers in that interval, so the join of what they hold. Unseen ones
+    /// hold zero unless an unpinned write may have reached them (tex.web § 232).
+    pub(super) fn interval_register_value(&mut self, kind: RegKind, num: Num) -> Value {
+        let sets = self.env.sets;
+        let any = self.any_register_sym(kind);
+        let mut joined = zero_of(kind);
+        let reached = match self.env.get(any).map(|b| b.value.num()) {
+            None => false,
+            Some(Some((_, r))) => r.lo <= num.hi && num.lo <= r.hi,
+            Some(None) => true,
+        };
+        if reached {
+            let written = self.written_sym(any);
+            joined = match self.env.slot(written) {
+                Some(b) => joined.join(&b.value.clone(), sets),
+                None => return Value::Unknown,
+            };
+        }
+        let zero = self.register_sym(kind, 0);
+        let name = self.name(zero).to_string();
+        let prefix = name[..name.len() - 1].to_string();
+        for sym in self.bound_shaped(&prefix, "") {
+            let at = self.name(sym).strip_prefix(&prefix).and_then(|n| n.parse::<i64>().ok());
+            if sym != any && at.is_some_and(|n| num.lo <= n && n <= num.hi) {
+                joined = joined.join(&self.env.value(sym), sets);
+            }
+        }
+        joined
+    }
+
+    /// The registers a scanned index may name, if its interval is narrow
+    /// enough to list. `None` means every register of the kind.
+    pub(super) fn index_targets(&mut self, kind: RegKind, index: Option<&Num>) -> Option<Vec<Sym>> {
+        let limit = self.env.sets.values.max(1) as i64;
+        let num = index?;
+        let width = num.hi.checked_sub(num.lo)?;
+        if !(0..limit).contains(&width) {
+            return None;
+        }
+        let mut out: Vec<Sym> = Vec::new();
+        let indices: Vec<i64> = (num.lo..=num.hi).flat_map(|n| self.register_indices(n)).collect();
+        for n in indices {
+            let sym = self.register_sym(kind, n);
+            if !out.contains(&sym) {
+                out.push(sym);
+            }
+        }
+        Some(out)
+    }
+
+    /// A write through an unpinned register number, which may lie in any of
+    /// `index`'s intervals (any register at all for `None`): each is
+    /// weakened in turn.
+    pub(crate) fn weaken_registers(&mut self, kind: RegKind, index: Option<&[Num]>, value: Value, global: bool) {
+        match index {
+            Some(parts) => {
+                parts.iter().for_each(|part| self.weaken_register_range(kind, Some(part), value.clone(), global))
+            }
+            None => self.weaken_register_range(kind, None, value, global),
+        }
+    }
+
+    /// A write through a register number in `index`. Every register it may
+    /// name is joined with the value, and unseen ones are no longer known to
+    /// be zero (tex.web §§ 232, 1224).
+    pub(super) fn weaken_register_range(&mut self, kind: RegKind, index: Option<&Num>, value: Value, global: bool) {
+        let members = self.env.sets;
+        let weaken = |m: &mut Self, sym: Sym, base: Value| {
+            let bound = m.env.slot(sym).is_some();
+            let old = m.env.slot(sym).map_or(base, |b| b.value.clone());
+            let joined = old.clone().join(&value, members);
+            // A slot the join does not move is left alone, so a repeat sweep is free.
+            let same = joined == old || matches!((&joined, &old), (Value::Unknown, Value::Unknown));
+            if !same || !bound {
+                m.env.set_value(sym, joined, global);
+            }
+        };
+        if let Some(targets) = self.index_targets(kind, index) {
+            for sym in targets {
+                weaken(self, sym, zero_of(kind));
+            }
+            return;
+        }
+        let all = self.any_register_sym(kind);
+        self.reach_family(all, index, &value, global);
+        // Seen registers in reach keep their slots, so a later known-number
+        // write is precise again.
+        let prefix = {
+            let zero = self.register_sym(kind, 0);
+            let name = self.name(zero).to_string();
+            name[..name.len() - 1].to_string()
+        };
+        for sym in self.bound_shaped(&prefix, "") {
+            let at = self.name(sym).strip_prefix(&prefix).and_then(|n| n.parse::<i64>().ok());
+            if sym != all && at.is_some_and(|n| index.is_none_or(|r| r.lo <= n && n <= r.hi)) {
+                weaken(self, sym, zero_of(kind));
+            }
+        }
+    }
+
+    /// A register's value. Sets [`Machine::abs`] for interval reads, and,
+    /// while a join left it one of a few exact values, [`Machine::abs_exact`]
+    /// for those (the set lift).
+    pub(super) fn register_value(&mut self, sym: Sym, kind: RegKind) -> Value {
+        let scanning = match self.amb_base.take() {
+            Some((slot, scanning)) if slot == sym => Some(scanning),
+            _ => (kind == RegKind::Count).then(|| self.env.scanning(sym)).flatten(),
+        };
+        let value = self.register_value_read(sym, kind);
+        self.amb = scanning.zip(value.as_int()).map(|(scanning, n)| self.env.scanned(scanning, sym, n));
+        value
+    }
+
+    pub(super) fn register_value_read(&mut self, sym: Sym, kind: RegKind) -> Value {
+        let raw = self.env.get(sym).map(|b| &b.value);
+        // A join's token lists stay what they are: `\the` reads them one by one.
+        if kind == RegKind::Toks
+            && let Some(set @ Value::OneOf(_)) = raw
+        {
+            (self.abs, self.abs_exact, self.abs_from) = (None, None, None);
+            return set.clone();
+        }
+        let value = self.env.value(sym);
+        (self.abs, self.abs_exact, self.abs_from) = match (&value, self.env.num(sym), kind) {
+            (Value::Unknown, Some((quantity, num)), _) => {
+                (Some(num), raw.and_then(Value::exact_ints), Some((sym, quantity, 0)))
+            }
+            (Value::Unknown, None, RegKind::Count | RegKind::Dimen) => {
+                let quantity = if kind == RegKind::Dimen { Quantity::Dimen } else { Quantity::Int };
+                (register_top(kind), None, Some((sym, quantity, 0)))
+            }
+            _ => (None, None, None),
+        };
+        value
+    }
+
+    /// What a count or dimension scan left when it read no known number: the
+    /// interval of the register it read, or, while a join left it one of a
+    /// few exact values, those (the set lift), or unknown.
+    pub(crate) fn scanned_abs(&mut self, dimen: bool) -> Value {
+        self.abs_from = None;
+        let quantity = if dimen { Quantity::Dimen } else { Quantity::Int };
+        let exact = self.abs_exact.take();
+        match (self.abs.take(), exact) {
+            (_, Some(members)) if !members.is_empty() => match members[..] {
+                [n] => Value::from_num(quantity, Num::exact(n)),
+                _ => Value::OneOf(members.into_iter().map(|n| Value::from_num(quantity, Num::exact(n))).collect()),
+            },
+            (Some(num), _) => Value::from_num(quantity, num),
+            (None, _) => Value::Unknown,
+        }
+    }
+
+    /// The index a number scan read without pinning it, as the intervals it
+    /// may lie in: its exact members while a join left few, the parts an
+    /// expression left ([`Machine::abs_parts`]), else its one interval.
+    /// `None` when it may be any number. What the scan left is cleared.
+    pub(crate) fn take_index(&mut self) -> Option<Vec<Num>> {
+        let (abs, exact, parts) = (self.abs.take(), self.abs_exact.take(), self.abs_parts.take());
+        self.abs_from = None;
+        let abs = abs?;
+        Some(match (exact, parts) {
+            (Some(xs), _) if !xs.is_empty() => xs.into_iter().map(Num::exact).collect(),
+            (_, Some(parts)) if hull(&parts) == Some(abs) => parts,
+            _ => vec![abs],
+        })
+    }
+
+    pub(super) fn allocate(&mut self, by: Sym, span: Span, kind: RegKind) {
+        let Some(name) = self.read_cs() else { return };
+        // A package cache replays an allocation by allocating again. The
+        // counters it advances are its effect, not something the package read.
+        let index = self.untracked(|m| m.allocation_number(kind));
+        self.define(name, Meaning::Register(kind, index), by, DefMode::New, span);
+        let storage = self.storage(name);
+        self.untracked(|m| m.env.set_value(storage, zero_of(kind), true));
+        // `\newbox`, `\newread` and `\newwrite` are `\chardef`s of the number
+        // they allocate (The TeXbook, appendix B).
+        if matches!(kind, RegKind::Box | RegKind::Read | RegKind::Write) && index != crate::engine::tex::UNNUMBERED {
+            self.env.set_value(name, Value::Int(i64::from(index)), true);
+        }
+    }
+
+    /// Where the number of an unnumbered register `name` is kept, as the interval its
+    /// `\countdef` scanned: a name of its own, so the register's contents stay in `name`.
+    pub(crate) fn register_number_sym(&mut self, name: Sym) -> Sym {
+        let text = format!("\u{2}register number:{}", self.name(name));
+        self.intern(&text)
+    }
+
+    /// The number `\newcount` and relatives hand out: one past the last, kept
+    /// per kind in `\count10` to `\count17` (The TeXbook, appendix B,
+    /// `\alloc@`). An unknown counter leaves the register unnumbered.
+    pub(crate) fn allocation_number(&mut self, kind: RegKind) -> u16 {
+        /// plain.tex: `\count10=22`, and 9 for other kinds, so the scratch
+        /// registers below are never handed out.
+        const FIRST_COUNT_FLOOR: i64 = 22;
+        const FIRST_OTHER_FLOOR: i64 = 9;
+        /// `\count10` allocates counts, `\count11` dimens, and so on.
+        const ALLOCATION_COUNTERS: i64 = 10;
+        let (offset, floor) = match kind {
+            RegKind::Count => (0, FIRST_COUNT_FLOOR),
+            RegKind::Dimen => (1, FIRST_OTHER_FLOOR),
+            RegKind::Skip => (2, FIRST_OTHER_FLOOR),
+            RegKind::MuSkip => (3, FIRST_OTHER_FLOOR),
+            RegKind::Box => (4, FIRST_OTHER_FLOOR),
+            RegKind::Toks => (5, FIRST_OTHER_FLOOR),
+            RegKind::Read | RegKind::Write | RegKind::Char | RegKind::MathChar | RegKind::UMathChar => {
+                return crate::engine::tex::UNNUMBERED;
+            }
+        };
+        let counter = self.register_sym(RegKind::Count, ALLOCATION_COUNTERS + offset);
+        let Some(last) = self.env.value(counter).as_int() else { return crate::engine::tex::UNNUMBERED };
+        let next = last.max(floor) + 1;
+        let Ok(index) = u16::try_from(next) else { return crate::engine::tex::UNNUMBERED };
+        if index == crate::engine::tex::UNNUMBERED {
+            return index;
+        }
+        self.env.set_value(counter, Value::Int(next), true);
+        index
+    }
+
+    /// The largest number a `\countdef` and relatives accept, and its name.
+    /// A unicode engine takes a character code past 255.
+    pub(super) fn register_def_bound(&self, kind: RegKind) -> (i64, &'static str) {
+        let unicode = self.out.plugins.engine.has_unicode_math() || self.out.plugins.engine.has_luatex();
+        match kind {
+            // xetex.web, luatex: `biggest_usv` = 0x10FFFF.
+            RegKind::Char if unicode => (0x10FFFF, "character code"),
+            RegKind::Char => (255, "character code"),
+            RegKind::MathChar => (0x7fff, "mathchar"),
+            RegKind::UMathChar => (crate::engine::value::WORD_MAX, "Umathchar"),
+            _ => (self.max_register(), "register code"),
+        }
+    }
+
+    /// The number a `\countdef` and relatives accept. tex.web § 433
+    /// `scan_eight_bit_int`, § 434 `scan_char_num` and § 1224's
+    /// `scan_fifteen_bit_int` report a bad number and go on with zero.
+    pub(super) fn register_def_number(&mut self, kind: RegKind, index: i64, span: Span) -> i64 {
+        let (most, what) = self.register_def_bound(kind);
+        if (0..=most).contains(&index) {
+            return index;
+        }
+        self.diagnose(
+            Severity::Warning,
+            "bad-register-code",
+            span,
+            format!("bad {what} ({index}), which must be between 0 and {most}. 0 is used"),
+        );
+        0
+    }
+
+    pub(super) fn register_def(&mut self, by: Sym, span: Span, kind: RegKind) {
+        // `\newcount\x` reaches `\countdef` inside the kernel's `\alloc@`. The
+        // definition is placed where the file wrote the name.
+        let span = self.definition_site(span);
+        let Some(name) = self.read_r_token() else { return };
+        // tex.web § 1224: the name means \relax while the number is scanned.
+        // Only a macro or an undefined name reads differently; an unknown
+        // meaning already covers \relax.
+        self.redefines_hint = Some((name, self.redefines(name)));
+        if matches!(self.env.meaning(name), Meaning::Macro(_) | Meaning::Undefined) {
+            let relax = crate::engine::env::Binding::builtin(Meaning::Primitive(Primitive::Relax));
+            self.env.set(name, relax, self.prefixes.global);
+        }
+        self.read_equals();
+        // An unknown number names a register all the same: one satex
+        // cannot reach by number, with its own storage, as an allocation
+        // whose counter is unknown hands out ([`Machine::allocation_number`]).
+        // A `\chardef` of an unknown number is a name of unknown meaning.
+        let Some(index) = self.scan_number() else {
+            let range = self.abs.take();
+            let constant = matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar);
+            let meaning =
+                if constant { Meaning::Unknown } else { Meaning::Register(kind, crate::engine::tex::UNNUMBERED) };
+            self.define(name, meaning, by, DefMode::Declare, span);
+            // A constant holds its number, which `\the` prints (tex.web § 1224 allows 0..=most).
+            if constant {
+                let most = Num::range(0, self.register_def_bound(kind).0);
+                let num = range.and_then(|n| n.meet(&most)).unwrap_or(most);
+                self.env.set_value_in_place(name, Value::Num { quantity: crate::engine::value::Quantity::Int, num });
+            }
+            // The register holds what the registers it may be hold; `define` saved the binding.
+            if !matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar)
+                && let Some(num) = range
+            {
+                let value = self.interval_register_value(kind, num);
+                self.env.set_value_in_place(name, value);
+            }
+            // the interval the number lies in, for `\meaning` (tex.web § 1224 prints it)
+            let at = self.register_number_sym(name);
+            let value =
+                range.map_or(Value::Unknown, |num| Value::Num { quantity: crate::engine::value::Quantity::Int, num });
+            self.env.set_value(at, value, self.prefixes.global);
+            return;
+        };
+        let index = self.register_def_number(kind, index, span);
+        let global = self.prefixes.global;
+        self.define(name, Meaning::Register(kind, index as u16), by, DefMode::Declare, span);
+        if matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar) {
+            // Part of the same assignment, at the level `define` wrote: a
+            // kept effect replays it as one.
+            self.env.set_value(name, Value::Int(index), global);
+        }
+    }
+
+    /// `\m@ne=-1`: a register control sequence followed by `=` is an
+    /// assignment. Anything else uses its value.
+    pub fn assign_register(&mut self, name: Sym, kind: RegKind, span: Span) {
+        // tex.web § 1224: a register in the stomach is always assigned. The
+        // `=` is optional (§ 405).
+        crate::analysis::observe::arg_type(self, span, crate::analysis::roles::Ty::Reg(kind));
+        self.read_equals();
+        let value = self.scan_register_value(kind);
+        let kept = self.scanned_kept(kind, &value);
+        let global = self.take_global();
+        let target = self.storage(name);
+        self.assign_through(name, target, value, global, span);
+        self.keep_expr(kept.map(|a| (a.expr, a.value)), target);
+    }
+
+    /// The count just scanned as an expression over the recorded load's leaves, its exact
+    /// reads taken back: the caller keeps it with the value ([`Machine::keep_expr`]).
+    pub(super) fn scanned_kept(&mut self, kind: RegKind, value: &Value) -> Option<crate::engine::env::Scanned> {
+        let scanned = self.amb.take()?;
+        (kind == RegKind::Count && value.as_int() == Some(scanned.value) && self.env.retract(&scanned))
+            .then_some(scanned)
+    }
+
+    /// `target` was just assigned `value`, which is `expr` over the recorded load's leaves:
+    /// its slot keeps the expression. Where the write did not leave that value there, the
+    /// leaves are read exactly after all.
+    pub(super) fn keep_expr(&mut self, kept: Option<(Rc<crate::engine::env::Expr>, i64)>, target: Sym) {
+        let Some((expr, value)) = kept else { return };
+        let amb = crate::engine::env::Amb::Int(expr);
+        let holds = self.env.peek(target.0).is_some_and(|b| b.value.as_int() == Some(value));
+        self.env.set_amb(target, amb, holds);
+    }
+
+    /// The value a register of `kind` is set to, read after its optional `=`.
+    pub(super) fn scan_register_value(&mut self, kind: RegKind) -> Value {
+        let value = match kind {
+            RegKind::Dimen => self.scan_dimen().map_or_else(|| self.scanned_abs(true), Value::Dimen),
+            RegKind::Skip | RegKind::MuSkip => {
+                self.scan_glue_hull(kind == RegKind::MuSkip).value(kind == RegKind::MuSkip)
+            }
+            RegKind::Toks => Value::Toks(Rc::from(self.read_general_text())),
+            _ => self.scan_number().map_or_else(|| self.scanned_abs(false), Value::Int),
+        };
+        value::trap_zero_glue(value)
+    }
+
+    /// tex.web § 477: a ⟨general text⟩ is a braced list reached through filler.
+    /// tex.web § 403 `scan_left_brace`: the next non-blank non-`\relax` token
+    /// expansion leaves must be a `{`, which is consumed.
+    pub fn scan_left_brace(&mut self) -> bool {
+        loop {
+            let Some(token) = self.next_x_token() else { return false };
+            match token.tok {
+                Tok::Chr(_, Catcode::Space) => {}
+                Tok::Chr(_, Catcode::Begin) => return true,
+                Tok::Cs(sym) if matches!(self.env.meaning(sym), Meaning::Primitive(Primitive::Relax)) => {}
+                Tok::Cs(sym) if matches!(self.env.meaning(sym), Meaning::Char(_, Catcode::Begin)) => return true,
+                _ => {
+                    self.unread(token);
+                    return false;
+                }
+            }
+        }
+    }
+
+    pub fn read_general_text(&mut self) -> Vec<Token> {
+        let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Absorbing);
+        let id = self.scan_begin();
+        let mut text = self.read_general_text_absorbing();
+        if self.scan_end(id) {
+            text.push(self.unknown_text(Unk::Any, self.position_span()));
+        }
+        self.scanner = outer;
+        text
+    }
+
+    pub(super) fn read_general_text_absorbing(&mut self) -> Vec<Token> {
+        loop {
+            let Some(token) = self.next_token() else { return Vec::new() };
+            match token.tok {
+                Tok::Chr(_, Catcode::Space) => continue,
+                Tok::Chr(_, Catcode::Begin) => {
+                    self.unread(token);
+                    let body = self.read_undelimited();
+                    // Token list overflow ends run (tex.web § 120).
+                    if body.len() >= self.cfg.limits.held_tokens {
+                        self.halt_capacity("main memory");
+                    }
+                    return body;
+                }
+                Tok::Cs(sym) => match self.env.meaning(sym) {
+                    Meaning::Primitive(Primitive::Relax) => continue,
+                    // tex.web §§ 473, 403: `scan_left_brace` takes an implicit `{`.
+                    Meaning::Char(c, Catcode::Begin) => {
+                        self.unread(Token::new(Tok::Chr(c, Catcode::Begin), token.span));
+                        continue;
+                    }
+                    // `\toks1=\toks0` copies the other register, by number or `\toksdef` name.
+                    Meaning::Primitive(Primitive::Register(RegKind::Toks)) => {
+                        // An unpinned number names any token register. It holds unknown, not
+                        // nothing.
+                        let Some(index) = self.scan_number() else {
+                            return vec![self.unknown_text(Unk::Any, token.span)];
+                        };
+                        let source = self.register_sym(RegKind::Toks, index);
+                        return self.toks_of(source, token.span);
+                    }
+                    Meaning::Register(RegKind::Toks, _) => {
+                        let storage = self.storage(sym);
+                        return self.toks_of(storage, token.span);
+                    }
+                    meaning if self.expandable_meaning(&meaning) => {
+                        self.unread(token);
+                        if !self.step() {
+                            return Vec::new();
+                        }
+                    }
+                    _ => {
+                        self.unread(token);
+                        return Vec::new();
+                    }
+                },
+                _ => {
+                    self.unread(token);
+                    return Vec::new();
+                }
+            }
+        }
+    }
+
+    /// One of the lists a join left a token register: a path for each
+    /// when `sym` names the register, so later reads agree, else one
+    /// token standing for them all ([`Machine::one_of`]), still exact.
+    pub(super) fn toks_member(&mut self, sym: Sym, set: Rc<[Value]>, span: Span) -> Vec<Token> {
+        let Some(lists) = Value::OneOf(set.clone()).token_lists() else {
+            return vec![self.unknown_text(Unk::Any, span)];
+        };
+        let storage = self.storage(sym);
+        let named = self.env.slot(storage).is_some_and(|b| matches!(&b.value, Value::OneOf(s) if Rc::ptr_eq(s, &set)));
+        let mut chosen = None;
+        if named
+            && self.split(storage, span, lists.len(), |m, arm| {
+                m.refine_value(storage, Value::Toks(lists[arm].clone()));
+                chosen = Some(lists[arm].to_vec());
+                true
+            })
+            && let Some(list) = chosen
+        {
+            return list;
+        }
+        vec![self.one_of(lists, span)]
+    }
+
+    /// The tokens a token register holds. One never assigned holds none
+    /// (tex.web § 232), as `\the` reads it.
+    pub(super) fn toks_of(&mut self, sym: Sym, span: Span) -> Vec<Token> {
+        let value = match self.env.get(sym) {
+            Some(b) if matches!(b.value, Value::OneOf(_)) => b.value.clone(),
+            Some(_) => self.env.value(sym),
+            None => self.unseen_register(RegKind::Toks, sym),
+        };
+        match value {
+            Value::Toks(toks) => toks.to_vec(),
+            Value::OneOf(set) => self.toks_member(sym, set, span),
+            _ => vec![self.unknown_text(Unk::Any, span)],
+        }
+    }
+
+    /// `\count0=1`, `\toks@{…}`: a register named by number (tex.web § 1224).
+    pub(super) fn assign_numbered_register(&mut self, kind: RegKind, span: Span) {
+        let index = self.scan_number();
+        // An unpinned number names any register. The value is still read before
+        // it is spread over them.
+        let spread = index.is_none().then(|| self.take_index());
+        self.abs = None;
+        self.abs_exact = None;
+        self.abs_from = None;
+        let target = match index {
+            Some(n) if self.one_register(kind, n).is_none() => {
+                // tex.web § 433: "Bad register code", register zero is used.
+                let most = self.max_register();
+                self.diagnose(
+                    Severity::Warning,
+                    "bad-register-code",
+                    span,
+                    format!("bad register code ({n}), which must be between 0 and {most}. 0 is used"),
+                );
+                Some(self.register_sym(kind, 0))
+            }
+            Some(n) => self.one_register(kind, n),
+            None => None,
+        };
+        let spread = spread.flatten();
+        self.read_equals();
+        let value = self.scan_register_value(kind);
+        let kept = self.scanned_kept(kind, &value).map(|a| (a.expr, a.value));
+        let global = self.take_global();
+        // Kept only by the one register the number names.
+        if let (None, Some((expr, _))) = (target, &kept) {
+            self.env.settle_amb(&crate::engine::env::Amb::Int(expr.clone()));
+        }
+        match target {
+            Some(target) => {
+                self.assign(target, value, global, span);
+                self.keep_expr(kept, target);
+            }
+            // A cut dropped the number: the write is part of the skipped rest.
+            None if self.cutting() => {}
+            None => self.weaken_registers(kind, spread.as_deref(), value, global),
+        }
+    }
+
+    pub(super) fn arithmetic(&mut self, op: Arith, span: Span) {
+        let Some((via, target, kind, spread)) = self.read_register() else { return };
+        // `\advance\count\x` with unknown `\x` may reach any register it names.
+        // None keeps a value satex can name.
+        let Some((via, target)) = via.zip(target) else {
+            self.scan_keyword("by");
+            match kind {
+                RegKind::Toks => {}
+                RegKind::Skip | RegKind::MuSkip if matches!(op, Arith::Advance) => {
+                    self.scan_glue(kind == RegKind::MuSkip);
+                }
+                RegKind::Dimen if matches!(op, Arith::Advance) => {
+                    self.scan_dimen();
+                }
+                _ => {
+                    self.scan_number();
+                }
+            }
+            let global = self.take_global();
+            // A cut dropped the number: the write is part of the skipped rest.
+            if self.cutting() {
+                return;
+            }
+            return self.weaken_registers(kind, spread.as_deref(), Value::Unknown, global);
+        };
+        // tex.web § 1236: the `by` is an optional keyword.
+        self.scan_keyword("by");
+        // A count the recorded load holds as an expression over its leaves is read as that.
+        let old = match self.env.amb(target).filter(|_| kind == RegKind::Count && self.env.symbolic()) {
+            Some(crate::engine::env::Amb::Int(expr)) => Some(expr),
+            _ => None,
+        };
+        self.env.quiet(old.is_some());
+        // Unassigned register holds zero (tex.web § 222).
+        let current = match self.env.get(target) {
+            Some(_) => self.env.value(target),
+            None => self.unseen_register(kind, target),
+        };
+        let mut kept = None;
+        let value = match kind {
+            // tex.web § 1240: `\advance` on glue takes a ⟨glue⟩. `\multiply` and
+            // `\divide` take an integer and scale all three components.
+            RegKind::Skip | RegKind::MuSkip => {
+                let mu = kind == RegKind::MuSkip;
+                let result = match op {
+                    // Glue known within a hull advances within one (the sum of two exact
+                    // glues is exact).
+                    Arith::Advance => {
+                        let by = self.scan_glue_hull(mu);
+                        let hull = match &current {
+                            Value::Glue(g) | Value::MuGlue(g) => Some(value::GlueHull::exact(g)),
+                            Value::GlueNum { hull, .. } => Some(**hull),
+                            _ => None,
+                        };
+                        match (glue_of(&current), by.glue()) {
+                            (Some(a), Some(b)) => Some(add_glue(a, b)),
+                            _ => {
+                                let value = hull.map_or(Value::Unknown, |h| h.add(&by).value(mu));
+                                let global = self.take_global();
+                                return self.assign_from_old(via, target, value::trap_zero_glue(value), global, span);
+                            }
+                        }
+                    }
+                    _ => match (glue_of(&current), self.scan_number()) {
+                        (Some(a), Some(n)) => scale_glue(a, n, op).or(Some(a)),
+                        _ => None,
+                    },
+                };
+                match result {
+                    Some(g) if mu => Value::MuGlue(g),
+                    Some(g) => Value::Glue(g),
+                    None => Value::Unknown,
+                }
+            }
+            RegKind::Dimen => {
+                let (cur, cur_x) = self.current_abs(target, &current);
+                let n = match op {
+                    Arith::Advance => self.scan_dimen(),
+                    _ => self.scan_number(),
+                };
+                let (operand, operand_x) = self.scanned_abs_num(n);
+                self.abs_arith(Quantity::Dimen, cur, cur_x, operand, operand_x, op, span)
+            }
+            _ => {
+                let (cur, cur_x) = self.current_abs(target, &current);
+                self.env.quiet(false);
+                let n = self.scan_number();
+                let by = n.and_then(|n| self.scanned_kept(kind, &Value::Int(n)));
+                let (operand, operand_x) = self.scanned_abs_num(n);
+                let value = self.abs_arith(Quantity::Int, cur, cur_x, operand, operand_x, op, span);
+                // The result as an expression, where either side is one and all is known.
+                if old.is_some() || by.is_some() {
+                    use crate::engine::env::Expr;
+                    let side = |e: Option<Rc<Expr>>, n: Option<i64>| e.or_else(|| n.map(|n| Rc::new(Expr::Const(n))));
+                    let sides = side(old.clone(), current.as_int()).zip(side(by.as_ref().map(|a| a.expr.clone()), n));
+                    kept = match (sides, value.as_int()) {
+                        (Some((a, b)), Some(v)) => Some((Rc::new(Expr::Op(op, a, b)), v)),
+                        // Unknown after all: what either side was is read exactly.
+                        _ => {
+                            for e in old.iter().chain(by.as_ref().map(|a| &a.expr)) {
+                                self.env.settle_amb(&crate::engine::env::Amb::Int(e.clone()));
+                            }
+                            None
+                        }
+                    };
+                }
+                value
+            }
+        };
+        self.env.quiet(false);
+        let value = value::trap_zero_glue(value);
+        let global = self.take_global();
+        self.assign_from_old(via, target, value, global, span);
+        self.keep_expr(kept, target);
+    }
+
+    /// The abstract number a register named `target` holds before
+    /// `\advance`/`\multiply`/`\divide` overwrites it: the interval, and,
+    /// while a join left it few exact values, those (the set lift, for
+    /// [`Machine::abs_arith`] to apply the operation member by member).
+    /// Never assigned holds zero; unknown is any number of its kind.
+    pub(super) fn current_abs(&mut self, target: Sym, current: &Value) -> (Option<Num>, Option<Vec<i64>>) {
+        let (num, exact) = match self.env.get(target) {
+            Some(_) => (self.env.num(target).map(|(_, n)| n), self.env.get(target).and_then(|b| b.value.exact_ints())),
+            None => (current.num().map(|(_, n)| n), current.exact_ints()),
+        };
+        let num =
+            num.or_else(|| matches!(current, Value::Unknown).then(|| Num::range(value::WORD_MIN, value::WORD_MAX)));
+        (num, exact)
+    }
+
+    /// A scanned `\advance`/`\multiply`/`\divide` operand: a literal number
+    /// exactly, or the interval (and, while it is a register a join left
+    /// few exact values, those) [`Machine::scanned_abs`] read.
+    pub(super) fn scanned_abs_num(&mut self, n: Option<i64>) -> (Option<Num>, Option<Vec<i64>>) {
+        match n {
+            Some(n) => (Some(Num::exact(n)), Some(vec![n])),
+            None => (self.abs.take(), self.abs_exact.take()),
+        }
+    }
+
+    /// The register an arithmetic command names: the source's name, the
+    /// storage it stands for, and its kind.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn read_register(&mut self) -> Option<(Option<Sym>, Option<Sym>, RegKind, Option<Vec<Num>>)> {
+        // tex.web § 1237 reads the register with `get_x_token`, so
+        // `\advance\csname c@page\endcsname` reaches the register.
+        let token = loop {
+            self.skip_spaces();
+            let token = self.peek()?;
+            match token.cs().or_else(|| self.active_cs(token)) {
+                Some(sym) if self.expandable(sym) => {
+                    if !self.step() {
+                        return None;
+                    }
+                }
+                _ => break token,
+            }
+        };
+        if let Tok::Cs(sym) = token.tok
+            && let Some(Primitive::Register(kind)) = self.env.meaning(sym).prim()
+        {
+            self.next_token();
+            let index = self.scan_number();
+            let spread = index.is_none().then(|| self.take_index()).flatten();
+            self.abs = None;
+            self.abs_exact = None;
+            self.abs_from = None;
+            let target = index.and_then(|n| self.one_register(kind, n));
+            let spread = match index {
+                Some(n) if target.is_none() => Some(vec![Num::range(n.min(0), n.max(0))]),
+                _ => spread,
+            };
+            return Some((target, target, kind, spread));
+        }
+        let sym = self.read_cs()?;
+        // `\advance\tex_escapechar:D` changes `\escapechar` itself.
+        let sym = self.env.identity(sym);
+        let kind = match self.env.meaning(sym) {
+            Meaning::Register(kind, _) => return Some((Some(sym), Some(self.storage(sym)), kind, None)),
+            _ => match self.env.value(sym) {
+                Value::Dimen(_) => RegKind::Dimen,
+                Value::Glue(_) => RegKind::Skip,
+                Value::MuGlue(_) => RegKind::MuSkip,
+                _ => RegKind::Count,
+            },
+        };
+        Some((Some(sym), Some(sym), kind, None))
+    }
+
+    /// A parameter or code the engine range-checks (tex.web §§ 1232, 1244;
+    /// LuaTeX manual, "Math"): what to store, or `None` when refused and the old
+    /// value stays. `named` is the source's primitive, `target` its storage.
+    pub(crate) fn limited(
+        &mut self,
+        named: Sym,
+        target: Sym,
+        limit: Limit,
+        value: Option<i64>,
+        span: Span,
+    ) -> Option<Value> {
+        let Some(value) = value else {
+            // A read-only parameter takes no value, so even an unknown one changes
+            // nothing.
+            if matches!(limit, Limit::Fixed(_)) {
+                return None;
+            }
+            // Either the old value stayed or the engine took one: both.
+            let old = match self.env.get(target) {
+                Some(_) => {
+                    self.env.num(target).map(|(_, n)| n).unwrap_or_else(|| Num::range(value::WORD_MIN, value::WORD_MAX))
+                }
+                None => Num::exact(limit.start().unwrap_or(0)),
+            };
+            let (lo, hi) = limit.reach();
+            let num = old.join(&Num::range(lo, hi));
+            return Some(if num.lo == num.hi {
+                Value::Int(num.lo)
+            } else {
+                Value::Num { quantity: Quantity::Int, num }
+            });
+        };
+        let taken = limit.take(value);
+        match taken {
+            Taken::Yes => return Some(Value::Int(value)),
+            // Taken, so no error, but not stored as written.
+            Taken::Recomposed(stored) => return Some(Value::Int(stored)),
+            _ => {}
+        }
+        let name = self.name(named).to_string();
+        let (severity, code) = match limit {
+            Limit::Fixed(_) => (Severity::Info, "read-only-parameter"),
+            _ => (Severity::Warning, "invalid-code"),
+        };
+        self.diagnose(severity, code, span, limit.refusal(&name, value));
+        match taken {
+            Taken::Instead(stored) => Some(Value::Int(stored)),
+            _ => None,
+        }
+    }
+
+    /// The codes tex.web § 1232 takes, and whether a negative is one. Anything
+    /// else is "Invalid code" and stores 0. Only `\delcode` takes `-1`. A
+    /// Unicode engine takes a case code up to 0x10FFFF (XeTeX reference
+    /// guide, "Character codes"; LuaTeX manual § 2.2, "Unicode text").
+    pub(super) fn code_limit(&self, table: CodeTable) -> (i64, bool) {
+        let unicode = self.out.plugins.engine.has_unicode_math();
+        match table {
+            CodeTable::Lower | CodeTable::Upper if unicode => (0x10_ffff, false),
+            CodeTable::Lower | CodeTable::Upper => (255, false),
+            CodeTable::Space => (0x7fff, false),
+            CodeTable::Math => (MATH_CODE_MAX, false),
+            CodeTable::Delimiter => (0xff_ffff, true),
+        }
+    }
+}

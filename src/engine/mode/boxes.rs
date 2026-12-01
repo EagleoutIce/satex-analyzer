@@ -1,0 +1,563 @@
+//! Boxes, leaders and the page builder.
+
+use super::*;
+
+impl Machine<'_> {
+    /// tex.web § 1075 `box_end` for a box that is already made: it goes
+    /// into a register, onto the current list, or somewhere satex does not
+    /// follow.
+    pub(super) fn box_end(&mut self, context: BoxContext, state: BoxState, dims: [Dim; 3]) {
+        crate::analysis::observe::box_break(self);
+        match context {
+            BoxContext::Set { register, global, within } => {
+                let ranges = std::mem::take(&mut self.fetched);
+                self.set_box_chars(register, ranges, global);
+                self.set_box(register, state, global, within);
+                if state != BoxState::Unknown {
+                    self.set_box_dims(register, dims);
+                }
+            }
+            BoxContext::Direct => self.append_box(state, dims),
+            BoxContext::Shift(shift) => {
+                let dims = self.shifted(dims, shift);
+                self.append_box(state, dims);
+                // `\lastbox` takes the box back with its shift (§ 1081),
+                // not at the size it gave the list.
+                if let Some(n) = &mut *self.natural
+                    && n.tail[0] == Last::Box
+                {
+                    n.tail[0] = Last::Other;
+                }
+            }
+            BoxContext::Ship => {
+                let ranges = std::mem::take(&mut self.fetched);
+                self.place_chars(ranges, false);
+                self.ship_pending();
+            }
+            BoxContext::Leaders => {
+                self.fetched.clear();
+                if state != BoxState::Void {
+                    self.leader_size(dims.map(Some));
+                }
+            }
+        }
+    }
+
+    /// tex.web §§ 656, 671: the box or rule of leaders makes a horizontal
+    /// list as high and deep as it is, a vertical one as wide; a running
+    /// length (`None`) does neither.
+    pub(super) fn leader_size(&mut self, [w, h, d]: [Option<Dim>; 3]) {
+        let horizontal = self.list_kind();
+        let Some(n) = &mut *self.natural else { return };
+        match horizontal {
+            Some(true) => {
+                if let Some(h) = h {
+                    n.height = n.height.max(h);
+                }
+                if let Some(d) = d {
+                    n.depth = n.depth.max(d);
+                }
+            }
+            Some(false) => {
+                if let Some(w) = w {
+                    n.wide = n.wide.max(w);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// tex.web § 653 and § 670: a shifted box raises the height and lowers
+    /// the depth of a horizontal list, and widens a vertical one. In a
+    /// formula it is packed alone (§ 720 `clean_box`, § 653).
+    pub(super) fn shifted(&self, [w, h, d]: [Dim; 3], shift: Dim) -> [Dim; 3] {
+        let (hs, ds) = (h.reduced_by(shift), d.extended_by(shift));
+        match self.list_kind() {
+            Some(true) => [w, hs, ds],
+            _ if !self.mode.is_empty() && self.mode.within(Modes::ANY_MATH) => {
+                [w, hs.at_least_zero(), ds.at_least_zero()]
+            }
+            _ => [w.extended_by(shift), h, d],
+        }
+    }
+
+    /// A box register's contents appended to the current list. A void
+    /// register appends nothing (tex.web § 1076).
+    pub(crate) fn append_box(&mut self, state: BoxState, dims: [Dim; 3]) {
+        let ranges = std::mem::take(&mut self.fetched);
+        crate::analysis::observe::background(self, &ranges, dims[0]);
+        self.place_chars(ranges, self.mode.within(Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL)));
+        crate::analysis::observe::box_break(self);
+        // An hbox of known size, none of it above or below what an empty
+        // horizontal list starts at, onto an empty horizontal list: the
+        // list is that box, as `\lastbox` takes it back (§ 1080).
+        let alone = state == BoxState::HBox
+            && self.list_kind() == Some(true)
+            && self.natural.is_some_and(|n| {
+                n.tail[0] == Last::Empty && [n.along, n.height, n.depth].iter().all(|d| *d == Dim::exact(0))
+            })
+            && dims[0].known().is_some()
+            && dims[1..].iter().all(|d| d.known().is_some_and(|v| v >= 0));
+        let item = match state {
+            BoxState::Void => return,
+            BoxState::Unknown => Item::Unknown,
+            _ => Item::Box(dims),
+        };
+        self.note_content(&item);
+        self.append_item(item);
+        self.box_tail(state);
+        if alone && let Some(n) = &mut *self.natural {
+            n.emptied();
+            n.tail[0] = Last::Box;
+            n.held = 1;
+        }
+    }
+
+    /// The box just appended is the tail by its kind, which `\lastbox`
+    /// takes back (tex.web § 1080); a box in a formula is a noad.
+    pub(super) fn box_tail(&mut self, kind: BoxState) {
+        let math = self.mode.meets(Modes::ANY_MATH);
+        if let Some(n) = &mut *self.natural
+            && n.tail[0] == Last::Other
+            && !math
+        {
+            n.tail[0] = match kind {
+                BoxState::HBox => Last::HBox(None),
+                BoxState::VBox => Last::VBox,
+                _ => Last::Other,
+            };
+        }
+    }
+
+    /// A box or rule may have reached the main vertical list, unless the
+    /// mode says it certainly went into a box of its own (tex.web § 1000).
+    /// Past this point the page dimensions are the page builder's, not read
+    /// as an empty page's, since satex does not run the page builder.
+    /// §§ 987, 1000: material on the page freezes its goal; an output
+    /// routine's list is not the page.
+    pub(super) fn freeze_page(&mut self) {
+        if !self.output_active() {
+            self.set_engine("page.built", Value::Int(1), true);
+        }
+    }
+
+    pub(crate) fn touch_page(&mut self) {
+        // A paragraph's material goes to the list the paragraph is on
+        // (tex.web § 1096): in a vbox, never to the page.
+        let outer = Modes::HORIZONTAL.union(Modes::DISPLAY_MATH);
+        if self.mode.meets(Modes::VERTICAL) || self.mode.meets(outer) && self.list.meets(Modes::VERTICAL) {
+            self.page_so_far_moved(!self.page_touched);
+            // §§ 987, 1076: a box certainly on the main vertical list goes
+            // to the page, which freezes its dimensions.
+            if self.mode == Modes::VERTICAL {
+                self.freeze_page();
+                self.set_engine("page.rule", Value::Int(0), true);
+            }
+            self.page_touched = true;
+            self.page_grew = true;
+            self.set_badness(None);
+        }
+    }
+
+    /// tex.web § 1245 `alter_page_so_far`: what was assigned to a page
+    /// dimension since the page builder last set it; global, as the array is.
+    pub(crate) fn page_assigned(&mut self, named: Sym) -> Option<Value> {
+        let sym = self.engine_sym(&format!("page.set.{}", self.name(named)));
+        self.env.get(sym).map(|_| self.env.value(sym))
+    }
+
+    /// tex.web §§ 987, 994: the page builder sets the page dimensions: anew
+    /// where it starts a page (`fresh`), else by what it moves.
+    pub(super) fn page_so_far_moved(&mut self, fresh: bool) {
+        if self.engine_slot_int("page", "page.set") == Some(0) {
+            return;
+        }
+        for name in crate::engine::builtins::PAGE_SO_FAR.split_whitespace() {
+            let sym = self.engine_sym_fmt(format_args!("page.set.{name}"));
+            match self.env.value(sym) {
+                _ if fresh => self.env.set_value(sym, Value::Int(0), true),
+                Value::Int(_) => {}
+                _ => self.env.set_value(sym, Value::Unknown, true),
+            }
+        }
+        if fresh {
+            self.set_engine("page.set", Value::Int(0), true);
+        }
+    }
+
+    /// etex.ch `\savingvdiscards`: an item the page builder discards
+    /// (`None`: not known which) is kept for `\pagediscards`.
+    pub(super) fn save_discard(&mut self, k: Option<crate::engine::linebreak::Kp>) {
+        let saved = match self.int_parameter("savingvdiscards") {
+            Some(..=0) => return,
+            Some(_) => self
+                .list_slot("disc.page")
+                .zip(k)
+                .map(|((items, texts), k)| ([&items[..], &[k]].concat().into(), texts)),
+            None => None,
+        };
+        self.set_list_slot("disc.page", saved);
+    }
+
+    /// tex.web §§ 994, 1000, 1056: glue, kerns and rules wait on the
+    /// contribution list until the page builder runs, which it does right
+    /// after a box or a penalty: `page.wait` keeps the page's length before
+    /// the first that waits (`0`: none waits).
+    pub(super) fn contribute(&mut self, item: &Item) {
+        let waits = matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Rule { .. });
+        let wait = match (self.mode == Modes::VERTICAL, item) {
+            (_, Item::Penalty(_) | Item::Zero | Item::Mark(_) | Item::Node(_)) | (false, Item::Rule { .. }) => return,
+            (true, _) if waits && (self.page_empty() || self.page_wait() != Some(None)) => return,
+            (true, _) if waits => self.page_length().value(),
+            (true, _) => Value::Int(0),
+            (false, _) => Value::Unknown,
+        };
+        self.set_engine("page.wait", wait, true);
+    }
+
+    /// The page's length before the glue and kerns that wait (`Some(None)`:
+    /// none waits, `None`: not known).
+    pub(crate) fn page_wait(&mut self) -> Option<Option<Dim>> {
+        let sym = self.engine_sym("page.wait");
+        match self.env.get(sym).map(|_| self.env.value(sym)) {
+            None | Some(Value::Int(0)) => Some(None),
+            Some(v) => match v.num() {
+                Some((crate::engine::value::Quantity::Dimen, n)) => Some(Some(Dim::range(n.lo, n.hi))),
+                _ => None,
+            },
+        }
+    }
+
+    /// tex.web §§ 994, 1056: a rule on the main vertical list waits on the
+    /// contribution list, which the page builder empties at its next run
+    /// (after a box, a penalty, `\par`, a paragraph begun): only then are
+    /// the page's dimensions frozen.
+    pub(crate) fn take_contributions(&mut self) {
+        if self.engine_slot_int("page", "page.rule") != Some(0) {
+            self.touch_page();
+        }
+    }
+
+    /// tex.web §§ 1005, 1012-1025: a forced break on the main vertical list
+    /// ejects a page that holds a box: `\box255` gets the page (its size
+    /// unknown here), `\outputpenalty` the penalty, and `\output` runs in
+    /// a group of its own in internal vertical mode. Without an output
+    /// routine the page is shipped out (§ 1023).
+    pub(crate) fn fire_up(&mut self, penalty: i64, before: [Last; TAIL], span: Span) {
+        if !self.page_touched || self.output_active() {
+            return;
+        }
+        // what filled before this break, while pages break only where forced
+        if self.cfg.analysis.assume_forced_page_breaks {
+            crate::analysis::observe::page_fill(self);
+        }
+        self.page_touched = false;
+        self.pages += 1;
+        // §§ 1012-1014: the page's marks, those of earlier pages kept apart.
+        // A forced break takes the whole list; past any other, it is lost.
+        let page = match &mut *self.natural {
+            Some(n) if self.mode == Modes::VERTICAL => {
+                std::mem::replace(&mut n.para.items, (penalty <= -10000).then_some(0))
+            }
+            _ => None,
+        };
+        let hist = match (self.list_slot("marks.hist"), self.list_slot("marks.page")) {
+            (Some((h, ht)), Some((p, pt))) if h.len() < self.cfg.limits.paragraph_items => {
+                use crate::engine::linebreak::Kp;
+                let marks = p.iter().filter_map(|k| match *k {
+                    Kp::Mark(c, t) => Some(Kp::Mark(c, t + ht.len() as u32)),
+                    _ => None,
+                });
+                Some((h.iter().copied().chain(marks).collect(), ht.iter().chain(pt.iter()).cloned().collect()))
+            }
+            _ => None,
+        };
+        self.set_list_slot("marks.hist", hist);
+        let page = page.filter(|_| penalty <= -10000).map(|id| self.vlist_of(id));
+        let page_list = page.clone();
+        self.set_list_slot("marks.page", page);
+        // § 1017: `\box255` is as wide as the widest item up to the break:
+        // all of the page at a forced break, else at most that.
+        let wide = match &mut *self.natural {
+            Some(n) if self.mode == Modes::VERTICAL => std::mem::replace(&mut n.wide, Dim::exact(0)),
+            _ => Dim::ANY,
+        };
+        let width = if penalty <= -10000 { wide } else { Dim::exact(0).join(wide) };
+        // At a forced break the page holds all of the list (its top
+        // discards are not counted, § 1000) and `\topskip` glue (§ 1001),
+        // which the length holds once its first box is followed.
+        let main = self.natural.filter(|_| self.mode == Modes::VERTICAL);
+        let top = match main.and_then(|n| n.first) {
+            Some(_) => Dim::exact(0),
+            None => self.glue_parameter("topskip").map_or(Dim::ANY, |g| Dim::range(0, g.width.max(0))),
+        };
+        let along = self.page_length();
+        let natural = along.extended_by(top);
+        // The next page starts empty. Past a break at glue, what followed
+        // it is not followed.
+        self.set_page_length(Dim::exact(0));
+        if let Some(n) = self.natural.as_mut().filter(|_| main.is_some()) {
+            n.first = None;
+        }
+        self.set_engine("page.wait", Value::Int(0), true);
+        self.set_engine("page.built", Value::Int(0), true);
+        self.set_engine("page.inserts", Value::Int(0), true);
+        let sym = self.intern("outputpenalty");
+        self.env.set_value(sym, Value::Int(penalty), true);
+        self.set_box(Some(255), BoxState::VBox, true, None);
+        // § 1017: packed to the page goal, its depth at most `\maxdepth`.
+        let dimen = |m: &mut Self, name: &str| {
+            let sym = m.intern(name);
+            match m.env.value(sym) {
+                Value::Dimen(d) => Some(d),
+                _ => None,
+            }
+        };
+        let height = dimen(self, "vsize").map_or(Dim::ANY, Dim::exact);
+        // § 669: the page's depth, at most `\maxdepth`.
+        let depth = match dimen(self, "maxdepth") {
+            Some(max) if !self.main_depth.is_any() => {
+                Dim::range(self.main_depth.lo.min(max), self.main_depth.hi.min(max))
+            }
+            Some(max) => Dim::range(0, max.max(0)),
+            None => Dim::ANY,
+        };
+        self.set_box_dims(Some(255), [width.at_least_zero(), height, depth]);
+        if penalty <= -10000 {
+            self.set_box_natural(Some(255), Dim::range(0, natural.hi.max(0)), [natural, self.main_depth]);
+            let list = page_list.and_then(|list| self.page_box_list(list, penalty, [natural, self.main_depth]));
+            self.set_box_slot(Some(255), "vl", crate::engine::linebreak::list_value(list));
+        }
+        // § 1005: the page ends at its first forced break.
+        self.set_box_calm(Some(255));
+        // § 1017: the page runs up to the break, which stays behind: its
+        // last item is what preceded the penalty.
+        self.set_box_last(Some(255), before[0]);
+        // What lies under an earlier forced break went with that break's page (§ 1005).
+        let mut tail = before;
+        let cut = tail.iter().position(|l| matches!(l, Last::Penalty(p) if *p <= -10000)).unwrap_or(TAIL);
+        tail[cut..].fill(Last::UNKNOWN);
+        self.set_box_under(Some(255), tail);
+        let lead = self.engine_sym("page.lead");
+        let lead = self.env.value(lead);
+        self.set_box_slot(Some(255), "lead", lead);
+        self.set_engine("page.lead", Value::Int(0), true);
+        self.set_engine("page.mark", Value::Int(0), true);
+        match self.every("output") {
+            Some(tokens) if !tokens.is_empty() => {
+                // § 1024: one more output since the last `\shipout`, not counted: under
+                // `\maxdeadcycles`, past which TeX stops ("Output loop").
+                let most = self.int_parameter("maxdeadcycles").map_or(crate::engine::value::WORD_MAX, |m| m.max(1));
+                let dead =
+                    Value::from_num(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(1, most));
+                let sym = self.intern("deadcycles");
+                self.env.set_value(sym, dead, true);
+                let output = self.intern("output");
+                self.push_inserted(output, tokens, span);
+                self.open_list(Some(group::OUTPUT), Modes::INTERNAL_VERTICAL, 0, span);
+            }
+            // § 1023: no output routine ships the page.
+            Some(_) => {
+                self.ship_pending();
+                self.set_box(Some(255), BoxState::Void, true, None);
+                self.set_list_slot("disc.page", None);
+            }
+            None => {
+                self.ship_pending();
+                self.diagnose(
+                    Severity::Imprecision,
+                    "unknown-token-list",
+                    span,
+                    "\\output is unknown here, and what it holds was not run".into(),
+                )
+            }
+        }
+    }
+
+    /// tex.web § 1026: the list an output routine leaves goes before the contributions, and
+    /// the page builder goes on over it (§§ 1000, 1005): glue, kerns and penalties on an
+    /// empty page are dropped, and a forced penalty on a page that holds a box fires the
+    /// routine again. What follows that penalty waits in `output.back` for the routine's end.
+    pub(super) fn page_resumes(&mut self, (items, texts): crate::engine::linebreak::VList, span: Span) {
+        use crate::engine::linebreak::{Kp, vpack};
+        let holds = |m: &mut Self, part: &mut Vec<Kp>| {
+            let [_, x, d] = vpack(part, crate::engine::value::MAX_DIMEN);
+            // the depth of its last box counts once something follows
+            m.set_page_length(m.page_length().extended_by(Dim::range(x.min(x + d), x.max(x + d))));
+            part.clear();
+        };
+        let mut part = Vec::new();
+        for (i, k) in items.iter().enumerate() {
+            match *k {
+                Kp::Glue { .. } | Kp::Kern { .. } | Kp::Penalty(_) if !self.page_touched => {}
+                Kp::Penalty(p @ ..=-10000) => {
+                    holds(self, &mut part);
+                    self.fire_up(p, [Last::UNKNOWN; TAIL], span);
+                    if self.output_active() {
+                        return self.set_list_slot("output.back", Some((items[i + 1..].into(), texts)));
+                    }
+                }
+                k => {
+                    self.page_touched |= matches!(k, Kp::Box { .. });
+                    part.push(k);
+                }
+            }
+        }
+        holds(self, &mut part);
+        self.set_list_slot("output.back", Some(Default::default()));
+    }
+
+    /// The list of `\box255` at a forced break (tex.web § 1017), from the page's record: without
+    /// the break's penalty, which stays behind, and with the `\topskip` glue § 1001 puts
+    /// before the first box or rule. `None` where it does not add up to the page's `size`.
+    pub(super) fn page_box_list(
+        &mut self,
+        (items, texts): crate::engine::linebreak::VList,
+        penalty: i64,
+        size: [Dim; 2],
+    ) -> Option<crate::engine::linebreak::VList> {
+        use crate::engine::linebreak::{Kp, vpack};
+        let (&Kp::Penalty(p), items) = items.split_last()? else { return None };
+        let top = self.glue_parameter("topskip")?;
+        let mut list = items.to_vec();
+        if let Some((at, h)) = items.iter().enumerate().find_map(|(i, k)| match k {
+            Kp::Box { h, .. } => Some((i, *h)),
+            _ => None,
+        }) {
+            list.insert(at, Kp::glue(crate::engine::value::Glue { width: (top.width - h).max(0), ..top }));
+        }
+        let [_, x, d] = vpack(&list, crate::engine::value::MAX_DIMEN);
+        (p == penalty && size.map(|v| v.known()) == [Some(x), Some(d)]).then(|| (list.into(), texts))
+    }
+
+    /// tex.web § 994 `build_page` where the page may have filled: material
+    /// reached it since the last look, and its height against `\vsize` is
+    /// not known. One path fires the output routine (§ 1005, a break at
+    /// glue: `\outputpenalty` 10000), the other goes on; they join where
+    /// they meet again.
+    pub(crate) fn build_page(&mut self, span: Span) {
+        self.set_engine("page.wait", Value::Int(0), true);
+        self.take_contributions();
+        self.page_so_far_moved(false);
+        if self.cfg.analysis.assume_forced_page_breaks {
+            crate::analysis::observe::page_fill(self);
+            return;
+        }
+        if !std::mem::take(&mut self.page_grew) || self.output_active() || !self.page_touched {
+            return;
+        }
+        // § 1008: the page fills only past its goal, `\vsize` without inserts.
+        let vsize = self.intern("vsize");
+        if let Value::Dimen(goal) = self.env.value(vsize)
+            && self.page_length().hi <= goal
+        {
+            return;
+        }
+        if !self.every("output").is_some_and(|t| !t.is_empty()) {
+            return;
+        }
+        let by = self.intern("output");
+        self.split(by, span, 2, |m, arm| {
+            if arm == 0 {
+                // The break is at glue before it, somewhere: the page's
+                // last item is not known.
+                // What lies under the list's last item may go with the page.
+                if let Some(n) = &mut *m.natural {
+                    n.tail[1..].fill(Last::UNKNOWN);
+                }
+                m.fire_up(10000, [Last::UNKNOWN; TAIL], span);
+            }
+            true
+        });
+    }
+
+    /// How much the page holds: the main vertical list's length, kept in
+    /// `para` while a paragraph begun on it is open.
+    pub(crate) fn page_length(&self) -> Dim {
+        match *self.natural {
+            Some(n) if self.mode == Modes::VERTICAL => n.along,
+            Some(n) => n.para.along,
+            None => Dim::ANY,
+        }
+    }
+
+    pub(super) fn set_page_length(&mut self, length: Dim) {
+        let vertical = self.mode == Modes::VERTICAL;
+        if let Some(n) = &mut *self.natural {
+            match vertical {
+                true => n.along = length,
+                false => n.para.along = length,
+            }
+        }
+    }
+
+    /// Whether the page builder has certainly not frozen the page
+    /// dimensions yet (tex.web § 986).
+    pub(crate) fn page_empty(&self) -> bool {
+        !self.page_touched
+    }
+
+    /// The `\topskip` width (tex.web § 1001).
+    pub(super) fn topskip(&mut self) -> Dim {
+        self.glue_parameter("topskip").map_or(Dim::ANY, |g| Dim::exact(g.width))
+    }
+
+    /// Which list is being built: `Some(true)` horizontal, `Some(false)` a
+    /// vertical list of its own. `None` for the main vertical list (whose
+    /// tail the page builder may take away, tex.web § 1000), for math, and
+    /// where the mode is not known.
+    pub(crate) fn list_kind(&self) -> Option<bool> {
+        if self.mode.is_empty() {
+            None
+        } else if self.mode.within(Modes::ANY_HORIZONTAL) {
+            Some(true)
+        } else if self.mode == Modes::INTERNAL_VERTICAL {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// What item `item` is to the recorded list (`None`: not recorded,
+    /// `Some(None)`: not known).
+    pub(super) fn kp_of(&self, item: &Item, horizontal: bool) -> Option<Option<crate::engine::linebreak::Kp>> {
+        use crate::engine::linebreak::Kp;
+        let known = |d: Option<Option<Scaled>>| d.flatten();
+        match *item {
+            Item::Penalty(Some(..=-10000)) if self.mode == Modes::HORIZONTAL => None,
+            Item::Penalty(Some(p)) => Some(Some(Kp::Penalty(p))),
+            Item::Glue(_, Some(g)) => Some(g.glue().map(Kp::glue)),
+            Item::Kern(Some(w)) => Some(Some(Kp::Kern { w, explicit: true })),
+            // § 866: a math node breaks as an explicit kern does.
+            Item::Node(10) => Some(Some(Kp::Kern { w: 0, explicit: true })),
+            Item::Node(_) => Some(Some(Kp::Whatsit)),
+            Item::Mark(k) if !horizontal => Some(k),
+            Item::Box(b) => Some(b.map(|x| x.known()).iter().copied().collect::<Option<Vec<_>>>().map(|b| Kp::Box {
+                w: b[0],
+                h: b[1],
+                d: b[2],
+                chr: None,
+                lig: 0,
+            })),
+            // § 668: a running width adds nothing to a vertical list.
+            Item::Rule { width, height, depth } => {
+                let width = if horizontal { known(width) } else { width.unwrap_or(Some(0)) };
+                Some(width.zip(known(height)).zip(known(depth)).map(|((w, h), d)| Kp::Box {
+                    w,
+                    h,
+                    d,
+                    chr: None,
+                    lig: 0,
+                }))
+            }
+            _ => Some(None),
+        }
+    }
+
+    /// Material follows the open spaces' glue: they show.
+    pub(super) fn spaces_followed(&mut self) {
+        let spans = std::mem::take(&mut self.open_spaces);
+        self.out.facts.kept_spaces.extend(spans);
+        self.taken_space = None;
+    }
+}

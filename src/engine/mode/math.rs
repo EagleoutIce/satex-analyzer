@@ -1,0 +1,1141 @@
+//! Display and inline math: atoms, fractions, delimiters, scripts.
+
+use super::*;
+
+impl Machine<'_> {
+    /// tex.web §§ 1194-1196: inline math ends. A list of plain characters
+    /// adds its size and two `\mathsurround` kerns; anything else widens.
+    /// The box a formula's list packs into at its natural size (tex.web §§ 1194, 1199): its
+    /// last character's italic correction added; any size where the list is not followed.
+    pub(super) fn formula_box(&mut self, math: Option<Natural>) -> [Dim; 3] {
+        let Some(mut m) = math.filter(|m| m.script.is_none() && m.accent.is_none()) else { return [Dim::ANY; 3] };
+        Self::end_atoms(&mut m);
+        let italic = self.prev_italic(m.math_prev);
+        [m.along.extended_by(italic), m.height.at_least_zero(), m.depth.at_least_zero()]
+    }
+
+    /// tex.web § 1145: at `$$` the paragraph so far is broken into lines, as at `\par` but for
+    /// `\displaywidowpenalty`; after the display a new list starts empty (§ 1200).
+    pub(super) fn display_begins(&mut self, mut n: Natural) -> Natural {
+        let before = n;
+        if n.tail[0] != Last::Empty {
+            self.set_line(&mut n, true);
+            let lined = self.line_shape()[1];
+            n.wide = if n.prior { n.wide.join(lined) } else { n.wide.max(lined) };
+            // A list that may hold nothing may make no line.
+            if n.prior {
+                n.para = Para { along: n.para.along.join(before.para.along), ..n.para };
+                n.para.depth = n.para.depth.join(before.para.depth);
+                n.first = join_first(n.first, before.first);
+                n.prev_depth = join_prev(n.prev_depth, before.prev_depth);
+                n.para.lines.0 = before.para.lines.0;
+            }
+        }
+        // the lines after the display are not followed from its end
+        self.note_line_ends(None);
+        self.set_prevgraf(Value::Unknown);
+        let para = Para {
+            breakpoints: 0,
+            glued: false,
+            awkward: false,
+            fresh: false,
+            rough: false,
+            items: Some(0),
+            fit: 2,
+            vlist: None,
+            ..n.para
+        };
+        Natural {
+            wide: n.wide,
+            first: n.first,
+            capped: n.capped,
+            tail: [Last::Empty; TAIL],
+            space_factor: Some(1000),
+            forced: n.forced,
+            para,
+            prev_depth: n.prev_depth,
+            ..Natural::default()
+        }
+    }
+
+    /// tex.web §§ 1199-1205: the display goes onto the paragraph's vertical list: the penalty
+    /// before it, the glue above it, its box and the number's, the penalty and glue below.
+    /// `\predisplaysize` is not followed, so each skip is the normal or the short one; a number
+    /// that may not fit beside the formula may go on a line of its own.
+    pub(super) fn close_display(&mut self, mut n: Natural, math: Option<Natural>) -> Natural {
+        let eqno = math.and_then(|m| m.eqno);
+        let [w, h, d] = self.formula_box(math);
+        let skips = self.interline();
+        let [above, short_above, below, short_below] =
+            ["abovedisplayskip", "abovedisplayshortskip", "belowdisplayskip", "belowdisplayshortskip"]
+                .map(|g| self.glue_natural(g));
+        let penalties = ["predisplaypenalty", "postdisplaypenalty"].map(|p| self.int_parameter(p));
+        if penalties.iter().any(|p| p.is_none_or(|p| p <= -10000)) {
+            self.material |= BREAKS;
+        }
+        let (z, s) = (self.dimen_parameter("displaywidth"), self.dimen_parameter("displayindent"));
+        // § 1199: `e`, the number's width, and `q`, with a quad of space.
+        let quad = self.size_font(0);
+        let quad = self.family_font(quad, 2).and_then(|f| self.font_dimen(f, 6)?.as_dimen());
+        // Each way the display may go, as the items it appends: a box, or glue (`None`).
+        let mut ways: Vec<Vec<Option<[Dim; 2]>>> = Vec::new();
+        let (g1, g2) = (above.join(short_above), below.join(short_below));
+        match eqno {
+            None => ways.push(vec![None, Some([h, d]), None]),
+            Some((left, [ew, eh, ed])) => {
+                let beside = [h.max(eh), d.max(ed)];
+                ways.push(vec![None, Some(beside), None]);
+                // §§ 1201-1202: it is set beside unless the formula is too wide for it.
+                let fits = quad.is_some_and(|q| ew.lo > 0 && w.hi.saturating_add(ew.hi).saturating_add(q) <= z.lo);
+                if !fits {
+                    ways.push(if left {
+                        vec![Some([eh, ed]), Some([h, d]), None]
+                    } else {
+                        vec![None, Some([h, d]), Some([eh, ed])]
+                    });
+                }
+            }
+        }
+        let left = matches!(eqno, Some((true, _)));
+        let (g1, g2) = if left { (above, below) } else { (g1, g2) };
+        let hull = |m: &mut Self, name: &str| m.glue_parameter(name).map(|g| GlueHull::exact(&g));
+        let hull = match (hull(self, "belowdisplayskip"), hull(self, "belowdisplayshortskip")) {
+            (Some(a), _) if left => Some(a),
+            (Some(a), Some(b)) => Some(a.join(&b)),
+            _ => None,
+        };
+        let Some(skips) = skips.filter(|_| n.first.is_some() || n.para.top.is_none()) else {
+            // A display first on an empty page loses its glue there (§ 1000): not followed.
+            n.para.lost = true;
+            return n;
+        };
+        n.first.get_or_insert(Dim::exact(0));
+        let mut joined: Option<Natural> = None;
+        for way in ways {
+            let mut m = n;
+            let last = way.len() - 1;
+            for (k, item) in way.into_iter().enumerate() {
+                match item {
+                    Some([h, d]) => m.stack_lines((0, 0), h, d, skips),
+                    None => {
+                        let g = if k == 0 { g1 } else { g2 };
+                        m.para.along = m.para.along.extended_by(m.para.depth).extended_by(g);
+                        m.para.depth = Dim::exact(0);
+                    }
+                }
+                // § 1205: the list ends with the glue below, or with the penalty after a number.
+                if k == last {
+                    m.para.below = match (item, penalties[1]) {
+                        (None, _) => Last::Glue(g2, hull, false),
+                        (Some(_), Some(p)) => Last::Penalty(p),
+                        _ => Last::UNKNOWN,
+                    };
+                }
+            }
+            joined = Some(joined.map_or(m, |j| j.join(m)));
+        }
+        let mut n = joined.unwrap_or(n);
+        // § 1200: `\prevgraf` counts the display as three lines.
+        n.para.lines = (n.para.lines.0.saturating_add(3), n.para.lines.1.saturating_add(3));
+        // Every box of it ends by the line's end (§§ 1202-1205).
+        n.wide = Dim::range(n.wide.lo, n.wide.hi.max(s.extended_by(z).hi));
+        n
+    }
+
+    /// tex.web §§ 1199-1200: the display's parameters are read before `unsave`, so its
+    /// vertical part goes onto the paragraph its group keeps while the group is open.
+    pub(super) fn finish_display(&mut self) {
+        let Some(mut nest) = self.env.nest().filter(|n| n.part == DISPLAY) else { return };
+        if let Some(p) = nest.natural {
+            nest.natural = Some(self.close_display(p, *self.natural));
+            self.env.set_nest(nest);
+        }
+    }
+
+    pub(super) fn close_math(&mut self, math: Option<Natural>) {
+        if self.natural.is_none() || self.list_kind() != Some(true) {
+            *self.natural = None;
+            return;
+        }
+        match math.filter(|m| m.script.is_none() && m.accent.is_none()) {
+            Some(mut m) => {
+                Self::end_atoms(&mut m);
+                let surround = self.dimen_parameter("mathsurround");
+                let last = self.prev_italic(m.math_prev);
+                let width = m.along.extended_by(last).extended_by(surround);
+                self.append_item(Item::Box([width, m.height, m.depth]));
+                self.math_off(surround, m.math_breaks);
+                if let Some(n) = self.natural.as_mut() {
+                    n.space_factor = Some(1000);
+                }
+            }
+            // Its size is not known, but tex.web § 1196 ends the formula
+            // with a math node and sets the space factor to 1000 whatever
+            // it holds: `\lastskip`, `\lastkern` and `\lastpenalty` are
+            // zero after it, and `\unskip` takes nothing away (§§ 424, 1105).
+            None => {
+                self.append_item(Item::Unknown);
+                if let Some(n) = self.natural.as_mut() {
+                    n.pushed(Last::Other);
+                    n.space_factor = Some(1000);
+                }
+            }
+        }
+    }
+
+    /// The italic correction of the character an atom follows, as text
+    /// does not take it (tex.web § 755): none after no character, unknown
+    /// after an unknown one.
+    pub(super) fn prev_italic(&mut self, prev: Option<Option<(i64, u32, u32)>>) -> Dim {
+        match prev {
+            Some(Some((_, font, c))) => self.math_italic(font, c, false),
+            Some(None) => Dim::ANY,
+            None => Dim::exact(0),
+        }
+    }
+
+    /// tex.web § 755: the italic correction a math character adds, none for
+    /// a text character in a font with interword space.
+    pub(super) fn math_italic(&mut self, font: u32, c: u32, text: bool) -> Dim {
+        let known = self.font_metrics(font).zip(self.font_size(font));
+        let Some((m, z)) = known else { return Dim::ANY };
+        let Some(b) = m.char_box(c, z) else { return Dim::ANY };
+        match self.font_dimen(font, 2).and_then(|v| v.as_dimen()) {
+            Some(space) if text && space != 0 => Dim::exact(0),
+            Some(_) => Dim::exact(b.italic),
+            None if text => Dim::range(b.italic.min(0), b.italic.max(0)),
+            None => Dim::exact(b.italic),
+        }
+    }
+
+    /// tex.web §§ 1151-1155, 752-755: a character in inline math, while the
+    /// list holds only characters. A plain Ord adds its box, its italic
+    /// correction and its kern with the one before it. Other
+    /// classes add math spacing, so the width is lost. An operator is
+    /// shifted, so the whole size is.
+    pub(super) fn math_char(&mut self, c: u32) {
+        if self.natural.is_none() {
+            return;
+        }
+        let Some((class, fam, ch)) = self.math_class(c) else {
+            *self.natural = None;
+            return;
+        };
+        self.math_atom(class, fam, ch);
+    }
+
+    /// In inline math, `\mathchar` and `\delimiter` are atoms of the math
+    /// code their number gives: the number itself, and a delimiter's small
+    /// variant (tex.web §§ 1151, 1160). The shift that takes the code from
+    /// the number.
+    pub(crate) fn math_char_command(&self, by: Sym) -> Option<u32> {
+        if !self.mode.within(Modes::ANY_MATH) {
+            return None;
+        }
+        match self.name(self.env.identity(by)) {
+            "mathchar" => Some(0),
+            "delimiter" => Some(12),
+            _ => None,
+        }
+    }
+
+    /// tex.web § 1155: `\mathchar` and a `\mathchardef` constant, in inline
+    /// math: the atom of math code `code`, its family from `\fam` for class 7.
+    pub(crate) fn math_code_char(&mut self, code: Option<i64>) {
+        if self.natural.is_none() {
+            return;
+        }
+        let Some(code) = code.filter(|&v| (0..0x8000).contains(&v)) else {
+            *self.natural = None;
+            return;
+        };
+        let (class, fam, ch) = (code >> 12, (code >> 8) & 0xf, (code & 0xff) as u32);
+        let fam = match class {
+            7 => {
+                let sym = self.intern("fam");
+                match self.env.value(sym) {
+                    Value::Int(f) if (0..16).contains(&f) => f,
+                    Value::Int(_) => fam,
+                    _ => {
+                        *self.natural = None;
+                        return;
+                    }
+                }
+            }
+            _ => fam,
+        };
+        self.math_atom(class, fam, ch);
+    }
+
+    /// tex.web §§ 764-766: the space between atoms of type `left` and
+    /// `right` in text style (0 ord … 7 inner): none, or `\thinmuskip`,
+    /// `\medmuskip` or `\thickmuskip` at their natural width.
+    pub(super) fn math_space(&mut self, left: Option<i8>, right: u8, size: u8) -> Dim {
+        let Some(left) = left else { return Dim::exact(0) };
+        // The spaces of the table that hold in text style only.
+        if matches!(Self::space_code(left, right), Some(b'0'))
+            || (size > 0 && matches!(Self::space_code(left, right), Some(b'2'..=b'4')))
+        {
+            return Dim::exact(0);
+        }
+        let Some(name) = Self::space_name(Some(left), right) else { return Dim::ANY };
+        let sym = self.intern(name);
+        let Value::MuGlue(g) = self.env.value(sym) else { return Dim::ANY };
+        self.mu_width(g.width, size).map_or(Dim::ANY, Dim::exact)
+    }
+
+    /// tex.web § 764: the entry of the spacing table between atoms of
+    /// types `left` and `right`.
+    pub(super) fn space_code(left: i8, right: u8) -> Option<u8> {
+        const TABLE: [&[u8; 8]; 8] =
+            [b"02340001", b"22*40001", b"33**3**3", b"44*04004", b"00*00000", b"02340001", b"11*11111", b"12341011"];
+        let row = usize::try_from(left).ok().and_then(|l| TABLE.get(l))?;
+        row.get(usize::from(right)).copied()
+    }
+
+    /// The muskip that spaces atoms of types `left` and `right` in text
+    /// style, where one does.
+    pub(super) fn space_name(left: Option<i8>, right: u8) -> Option<&'static str> {
+        match Self::space_code(left?, right)? {
+            b'1' | b'2' => Some("thinmuskip"),
+            b'3' => Some("medmuskip"),
+            b'4' => Some("thickmuskip"),
+            _ => None,
+        }
+    }
+
+    /// The stretch and shrink of the muskip `name`, where known.
+    pub(super) fn muskip_stretch(&mut self, name: &str) -> Option<(Scaled, Scaled)> {
+        let sym = self.intern(name);
+        match self.env.value(sym) {
+            Value::MuGlue(g) => Some((g.stretch.amount, g.shrink.amount)),
+            _ => None,
+        }
+    }
+
+    /// A width in math units in math size `size` (tex.web §§ 716-717, 732):
+    /// `cur_mu` is the math quad over 18, applied as `n.f`.
+    pub(crate) fn mu_width(&mut self, width: Scaled, size: u8) -> Option<Scaled> {
+        const UNIT: i64 = 1 << 16;
+        let by = self.size_font(size);
+        let quad = self.family_font(by, 2).and_then(|f| self.font_dimen(f, 6)).and_then(|v| v.as_dimen());
+        let m = quad.and_then(|q| crate::engine::value::x_over_n(q, 18))?;
+        let (n, f) = (m.div_euclid(UNIT), m.rem_euclid(UNIT));
+        let y = crate::engine::scan::xn_over_d(width, f, UNIT).0;
+        n.checked_mul(width).and_then(|v| v.checked_add(y)).filter(|w| w.abs() <= crate::engine::value::MAX_DIMEN)
+    }
+
+    /// The math size of the formula being built: 0 text, 1 script, 2
+    /// scriptscript.
+    pub(crate) fn math_size(&self) -> u8 {
+        self.natural.map_or(0, |n| n.style >> 1)
+    }
+
+    /// Whether the list being built is inline math whose atoms are followed.
+    pub(crate) fn math_followed(&self) -> bool {
+        self.mode.within(Modes::ANY_MATH) && self.natural.is_some_and(|n| n.script.is_none())
+    }
+
+    /// The pending atom follows the character before it: that character's
+    /// italic correction, then the space before the atom. Its type.
+    pub(super) fn next_atom(&mut self, n: &mut Natural) -> u8 {
+        let italic = self.prev_italic(n.math_prev);
+        let t = n.math_pending.take().unwrap_or(0);
+        let space = self.begin_atom(n, t);
+        n.along = n.along.extended_by(italic).extended_by(space);
+        n.math_prev = None;
+        // The noad that holds it is the list's new tail.
+        n.pushed(Last::Node(NOAD));
+        t
+    }
+
+    /// tex.web §§ 728-729, 764: an atom of type `t` follows. A binary atom
+    /// first in the list or after a binary, operator, relation, opening or
+    /// punctuation is ordinary. A binary atom before a relation, closing or
+    /// punctuation was ordinary, so its spacing is taken back. The space
+    /// before the atom.
+    pub(super) fn begin_atom(&mut self, n: &mut Natural, t: u8) -> Dim {
+        let t = if t == 2 && matches!(n.math_class, None | Some(1..=4) | Some(6)) { 0 } else { t };
+        let mut left = n.math_class;
+        if let Some(back) = n.math_bin.take()
+            && matches!(t, 3 | 5 | 6)
+        {
+            n.along = match back {
+                Scaled::MIN => Dim::ANY,
+                b => n.along.reduced_by(Dim::exact(b)),
+            };
+            left = Some(0);
+        }
+        let size = n.style >> 1;
+        let space = self.math_space(left, t, size);
+        if let Some(name) = Self::space_name(left, t) {
+            let spec = self.muskip_stretch(name);
+            n.math_breaks = Self::more_breaks(n.math_breaks, spec);
+        }
+        if t == 2 {
+            let ord = self.math_space(left, 0, size);
+            n.math_bin = Some(match (space.known(), ord.known()) {
+                (Some(a), Some(b)) => a - b,
+                _ => Scaled::MIN,
+            });
+        }
+        n.math_class = Some(t as i8);
+        if matches!(t, 2 | 3) {
+            n.math_breaks = n.math_breaks.saturating_add(1);
+        }
+        space
+    }
+
+    /// tex.web § 729: a binary atom last in its list is ordinary.
+    pub(super) fn end_atoms(n: &mut Natural) {
+        if let Some(back) = n.math_bin.take() {
+            n.along = match back {
+                Scaled::MIN => Dim::ANY,
+                b => n.along.reduced_by(Dim::exact(b)),
+            };
+        }
+    }
+
+    /// `\mathord` … `\mathinner` in inline math: the next atom's type.
+    pub(crate) fn math_comp(&mut self, t: u8) {
+        if let Some(n) = &mut *self.natural {
+            n.math_pending = Some(t);
+        }
+    }
+
+    /// tex.web § 1181 `math_fraction`: the list so far becomes the
+    /// numerator and the list starts afresh, unless it holds a fraction
+    /// already ("Ambiguous"). The fraction's size is not followed.
+    pub(super) fn math_fraction(&mut self, by: Sym) {
+        let rule = match self.name(self.env.identity(by)) {
+            "over" => Some(true),
+            "atop" => Some(false),
+            _ => None,
+        };
+        let numerator = self.natural.zip(self.env.nest()).zip(rule).and_then(|((n, nest), rule)| {
+            // The list a group began, of characters only: it again in the numerator's style.
+            let base = nest.natural.filter(|_| nest.code == Some(group::MATH) && nest.part != SCRIPT_GROUP)?;
+            let start = Self::restart(n, base);
+            let codes = n.atoms.codes()?;
+            (!n.fraction && self.replay(start, codes) == Some([n.along, n.height, n.depth]))
+                .then(|| self.atoms_size(codes, Self::script_style(n.style, true)))
+                .flatten()
+                .map(|size| (size, rule, base))
+        });
+        // § 744: a fraction in display style takes `num1`, `denom1`, `delim1`: not modelled.
+        if self.natural.is_some_and(|n| n.display) {
+            *self.natural = None;
+        }
+        let Some(n) = &mut *self.natural else { return };
+        if let Some((size, rule, base)) = numerator {
+            // The denominator starts afresh in its style; the group's start comes back at its end.
+            let style = Self::script_style(n.style, false);
+            *n = Natural { numerator: Some((size, rule, n.style)), fraction: true, style, ..Self::restart(*n, base) };
+            n.emptied();
+            return;
+        }
+        let (tail, again) = (n.tail, n.fraction);
+        n.emptied();
+        if again {
+            n.tail = std::array::from_fn(|k| tail[k].merge(Last::Empty));
+        }
+        (n.along, n.height, n.depth) = (Dim::ANY, Dim::ANY, Dim::ANY);
+        (n.math_class, n.math_bin, n.math_prev, n.math_box, n.scripted) = (None, None, None, None, None);
+        (n.fraction, n.numerator) = (true, None);
+    }
+
+    /// `n` back at the start of its group's list, which came after `base`: as wide, of no
+    /// height or depth yet.
+    pub(super) fn restart(n: Natural, base: Natural) -> Natural {
+        Natural { along: base.along, height: Dim::exact(0), depth: Dim::exact(0), ..Self::list_start(n) }
+    }
+
+    /// `base` with no atom before the next.
+    pub(super) fn list_start(base: Natural) -> Natural {
+        Natural {
+            math_class: None,
+            math_bin: None,
+            math_prev: None,
+            math_pending: None,
+            scripted: None,
+            script: None,
+            math_box: None,
+            fraction: false,
+            numerator: None,
+            atoms: Atoms::default(),
+            ..base
+        }
+    }
+
+    /// The width, height and depth `start` reaches with the characters `codes`.
+    pub(super) fn replay(&mut self, start: Natural, codes: &[u16]) -> Option<[Dim; 3]> {
+        let saved = self.natural.replace(start);
+        for &c in codes {
+            self.math_atom(i64::from(c >> 12), i64::from(c >> 8 & 0xf), u32::from(c & 0xff));
+        }
+        let n = std::mem::replace(&mut *self.natural, saved)?;
+        Some([n.along, n.height, n.depth])
+    }
+
+    /// tex.web § 720 `clean_box`: the characters `codes` boxed alone in `style`, with the
+    /// italic correction of the last (§ 755; `hpack` counts it before the kern is dropped).
+    pub(super) fn atoms_size(&mut self, codes: &[u16], style: u8) -> Option<[Scaled; 3]> {
+        let start =
+            Natural { style, along: Dim::exact(0), height: Dim::exact(0), depth: Dim::exact(0), ..Natural::default() };
+        let saved = self.natural.replace(Self::list_start(start));
+        for &c in codes {
+            self.math_atom(i64::from(c >> 12), i64::from(c >> 8 & 0xf), u32::from(c & 0xff));
+        }
+        let n = std::mem::replace(&mut *self.natural, saved)?;
+        let italic = self.prev_italic(n.math_prev);
+        let mut n = n;
+        Self::end_atoms(&mut n);
+        Some([n.along.extended_by(italic).known()?, n.height.known()?, n.depth.known()?])
+    }
+
+    /// tex.web §§ 743-748 `make_fraction` in a text or smaller style, without delimiters:
+    /// numerator and denominator centred over each other, shifted by the parameters of the
+    /// style's size, and a null delimiter at each side. The group's list becomes it alone.
+    pub(super) fn close_fraction(&mut self, n: &mut Natural, outer: Option<Natural>) {
+        let size = self.fraction_box(n, outer);
+        let Some(base) = outer.filter(|_| size.is_some()) else {
+            (n.along, n.height, n.depth) = (Dim::ANY, Dim::ANY, Dim::ANY);
+            return;
+        };
+        let [w, h, d] = size.expect("a fraction box");
+        let style = n.numerator.map_or(n.style, |(.., s)| s);
+        *n = Natural { style, ..Self::restart(*n, base) };
+        n.along = base.along.extended_by(Dim::exact(w));
+        (n.height, n.depth) = (Dim::exact(h), Dim::exact(d));
+    }
+
+    pub(super) fn fraction_box(&mut self, n: &Natural, outer: Option<Natural>) -> Option<[Scaled; 3]> {
+        let ((x, rule, style), base) = n.numerator.zip(outer)?;
+        let codes = n.atoms.codes()?;
+        (self.replay(Self::restart(*n, base), codes)? == [n.along, n.height, n.depth]).then_some(())?;
+        let z = self.atoms_size(codes, n.style)?;
+        let by = self.size_font(style >> 1);
+        let (sy, ex) = (self.family_font(by, 2)?, self.family_font(by, 3)?);
+        let mut param = |f, k| self.font_dimen(f, k).and_then(|v| v.as_dimen());
+        let (axis, drt) = (param(sy, 22)?, param(ex, 8)?);
+        let thickness = if rule { drt } else { 0 };
+        let (mut up, mut down) = (param(sy, if rule { 9 } else { 10 })?, param(sy, 12)?);
+        if rule {
+            let (clr, delta) = (thickness, half(thickness));
+            up += (clr - ((up - x[2]) - (axis + delta))).max(0);
+            down += (clr - ((axis - delta) - (z[1] - down))).max(0);
+        } else {
+            let delta = half(3 * drt - ((up - x[2]) - (z[1] - down)));
+            if delta > 0 {
+                up += delta;
+                down += delta;
+            }
+        }
+        // a null delimiter is an empty box centred on the axis (§ 706)
+        let null = self.dimen_parameter("nulldelimiterspace").known()?;
+        Some([x[0].max(z[0]) + 2 * null, (x[1] + up).max(axis), (z[2] + down).max(-axis)])
+    }
+
+    /// One atom of class `class` from family `fam`, while the list holds
+    /// only characters (tex.web §§ 752-755, 764).
+    pub(super) fn math_atom(&mut self, class: i64, fam: i64, ch: u32) {
+        let Some(mut n) = *self.natural else { return };
+        if let Some(sup) = n.script {
+            return self.math_script_char(n, sup, class, fam, ch);
+        }
+        (n.math_box, n.scripted) = (None, None);
+        // tex.web § 1151: a noad is the list's new tail.
+        n.pushed(Last::Node(NOAD));
+        // An accent's nucleus is the character alone, an ordinary atom (§§ 1151, 1165).
+        let accent = n.accent.take();
+        if accent.is_some() {
+            if n.math_pending.is_some() {
+                *self.natural = None;
+                return;
+            }
+            n.atoms.len = u8::MAX;
+        }
+        let t = if accent.is_some() {
+            0
+        } else {
+            n.math_pending.take().unwrap_or(if class == 7 { 0 } else { class as u8 })
+        };
+        let by = self.size_font(n.style >> 1);
+        let font = self.family_font(by, fam);
+        let known = font.and_then(|f| Some((f, self.font_metrics(f)?, self.font_size(f)?)));
+        let Some((font, m, z, b)) = known.and_then(|(f, m, z)| Some((f, m.clone(), z, m.char_box(ch, z)?))) else {
+            *self.natural = None;
+            return;
+        };
+        // tex.web § 752: a character before one of the same family is text:
+        // it kerns with it, and keeps its italic correction only in a font
+        // without interword space (§ 755).
+        let ord = n.math_class == Some(0);
+        match n.math_prev {
+            Some(Some((f, pf, left))) => {
+                let text = f == fam && ord && t <= 6 && accent.is_none();
+                n.along = n.along.extended_by(self.math_italic(pf, left, text));
+                if text {
+                    match m.lig_kern(left, ch, z) {
+                        Some(crate::engine::tfm::LigKern::Kern(k)) => n.along = n.along.extended_by(Dim::exact(k)),
+                        Some(crate::engine::tfm::LigKern::Lig { .. }) => {
+                            *self.natural = None;
+                            return;
+                        }
+                        None => {}
+                    }
+                }
+            }
+            Some(None) => n.along = Dim::ANY,
+            None => {}
+        }
+        let space = self.begin_atom(&mut n, t);
+        n.along = n.along.extended_by(space);
+        if t == 1 {
+            n.atoms.push(t, fam, ch);
+            *self.natural = self.math_op(n, &m, z, ch, by);
+            return;
+        }
+        n.along = n.along.extended_by(Dim::exact(b.width));
+        n.height = n.height.max(Dim::exact(b.height));
+        n.depth = n.depth.max(Dim::exact(b.depth));
+        n.math_prev = Some(Some((fam, font, ch)));
+        n.atoms.push(t, fam, ch);
+        if let Some(a) = accent {
+            let italic = self.math_italic(font, ch, false).known();
+            let Some(top) = italic.and_then(|i| self.accent_top(n.style, a, b.width + i, b.height.max(0))) else {
+                *self.natural = None;
+                return;
+            };
+            n.height = n.height.max(Dim::exact(top));
+            n.math_prev = Some(Some((ACCENTED, font, ch)));
+        }
+        *self.natural = Some(n);
+    }
+
+    /// `\mathaccent` (tex.web § 1165): its character, from `\fam` for class 7, waits for
+    /// its nucleus.
+    pub(crate) fn math_accent(&mut self, code: Option<i64>) {
+        let Some(mut n) = *self.natural else { return };
+        let fam = self.intern("fam");
+        let fam = match (code, self.env.value(fam)) {
+            (Some(c), Value::Int(f)) if c >> 12 == 7 && (0..16).contains(&f) => Some(f),
+            (Some(c), Value::Int(_)) => Some(c >> 8 & 0xf),
+            (Some(c), _) if c >> 12 != 7 => Some(c >> 8 & 0xf),
+            _ => None,
+        };
+        match (code.filter(|c| (0..0x8000).contains(c)), fam) {
+            (Some(c), Some(f)) if n.script.is_none() && n.accent.is_none() && n.math_pending.is_none() => {
+                n.accent = Some((f as u32) << 8 | (c & 0xff) as u32);
+                *self.natural = Some(n);
+            }
+            _ => *self.natural = None,
+        }
+    }
+
+    /// tex.web § 738 `make_math_accent` over a nucleus `w` wide and `h` high in `style`: the
+    /// accent's largest successor no wider, set on it less the smaller of `h` and the accent
+    /// font's x-height. The box's height is at least this. A character nucleus keeps its
+    /// scripts below the accent (the swap), which this does not depend on; the character
+    /// takes its italic correction before the next atom, as no text (§ 752).
+    pub(super) fn accent_top(&mut self, style: u8, accent: u32, w: Scaled, h: Scaled) -> Option<Scaled> {
+        const CHAIN: usize = 256;
+        let by = self.size_font(style >> 1);
+        let f = self.family_font(by, i64::from(accent >> 8 & 0xf))?;
+        let (m, at) = (self.font_metrics(f)?, self.font_size(f)?);
+        let mut c = Some(accent & 0xff).filter(|&c| m.has_char(c))?;
+        for _ in 0..CHAIN {
+            match m.successor(c).filter(|&y| m.has_char(y)) {
+                Some(y) if m.char_box(y, at)?.width <= w => c = y,
+                _ => break,
+            }
+        }
+        let x_height = self.font_dimen(f, 5)?.as_dimen()?;
+        let b = m.char_box(c, at)?;
+        Some(b.height + b.depth - h.min(x_height) + h)
+    }
+
+    /// The end of an accent's `{…}` nucleus (tex.web § 1186): one character alone is that
+    /// character; any other list is a box, which a script sits on.
+    pub(super) fn close_accent_group(&mut self, mut inner: Natural, mut outer: Natural) -> Option<Natural> {
+        let accent = outer.accent.take()?;
+        let single = inner.tail[0] == Last::Node(NOAD)
+            && inner.tail[1] == Last::Empty
+            && matches!(inner.math_prev, Some(Some(_)))
+            && inner.atoms.codes().is_some_and(|c| c.len() == 1 && c[0] >> 12 == 0);
+        if inner.script.is_some() || inner.fraction {
+            return None;
+        }
+        let italic = self.prev_italic(inner.math_prev);
+        Self::end_atoms(&mut inner);
+        let w = inner.along.extended_by(italic).known()?;
+        let (h, d) = (inner.height.known()?, inner.depth.known()?);
+        let top = self.accent_top(outer.style, accent, w, h)?.max(h);
+        outer.along = outer.along.extended_by(if single { inner.along } else { Dim::exact(w) });
+        outer.depth = outer.depth.max(Dim::exact(d));
+        outer.height = outer.height.max(Dim::exact(top));
+        outer.math_prev = match inner.math_prev {
+            Some(Some((_, font, ch))) if single => Some(Some((ACCENTED, font, ch))),
+            _ => None,
+        };
+        outer.math_box = (!single).then_some(Nucleus::plain(top, d));
+        outer.atoms.len = u8::MAX;
+        Some(outer)
+    }
+
+    /// tex.web §§ 760-762 `make_left_right` at `\right`: the delimiters sized to the list
+    /// `inner` holds, around it, as one inner atom of the list `outer`.
+    pub(super) fn left_right(&mut self, mut inner: Natural, outer: Natural, right: u32) -> Option<Natural> {
+        let (left, size) = inner.left.filter(|_| inner.script.is_none() && inner.math_pending.is_none())?;
+        let italic = self.prev_italic(inner.math_prev);
+        let space = self.begin_atom(&mut inner, 5);
+        let axis = self.axis_height(size)?;
+        let factor = self.int_parameter("delimiterfactor")?;
+        let shortfall = self.dimen_parameter("delimitershortfall").known()?;
+        // § 762: the delimiters reach as far from the axis as the list, `\delimiterfactor`
+        // per mille of it, or that less twice `\delimitershortfall`.
+        let reach = |h: Scaled, d: Scaled| {
+            let delta1 = (h - axis).max(d + axis);
+            (delta1 / 500 * factor).max(2 * delta1 - shortfall)
+        };
+        let (h, d) = (inner.height, inner.depth);
+        let v = [reach(h.lo, d.lo), reach(h.hi, d.hi)];
+        let [l, r] = [left, right].map(|c| self.var_delimiter(c, size, v));
+        let (l, r) = (l?, r?);
+        let mut n = outer;
+        n.along =
+            n.along.extended_by(l[0]).extended_by(inner.along).extended_by(italic).extended_by(space).extended_by(r[0]);
+        let height = h.max(l[1]).max(r[1]);
+        let depth = d.max(l[2]).max(r[2]);
+        (n.height, n.depth) = (n.height.max(height), n.depth.max(depth));
+        n.math_box = height.known().zip(depth.known()).map(|(h, d)| Nucleus::plain(h, d));
+        Some(n)
+    }
+
+    /// tex.web § 703 `axis_height` of math size `size`.
+    pub(super) fn axis_height(&mut self, size: u8) -> Option<Scaled> {
+        let by = self.size_font(size);
+        self.family_font(by, 2).and_then(|f| self.font_dimen(f, 22)?.as_dimen())
+    }
+
+    /// tex.web §§ 706-714 `var_delimiter`: delimiter `code`'s box in math size `size`, centred
+    /// on the axis: its width, height and depth in the list. The box is the first variant at
+    /// least `v` high and deep, its small one then its large one, each from the size's font
+    /// down to the text font along its successors; else an extensible one built to `v`, else
+    /// the largest. `v` an interval: every box a length of it takes, hulled.
+    pub(super) fn var_delimiter(&mut self, code: u32, size: u8, v: [Scaled; 2]) -> Option<[Dim; 3]> {
+        const CHAIN: usize = 256;
+        if code == UNKNOWN_CODE || v[1] > crate::engine::value::MAX_DIMEN {
+            return None;
+        }
+        // the variants, each larger than all before, up to the first extensible one
+        let (mut tried, mut ext) = (Vec::new(), None);
+        'search: for (z, x) in [(code >> 20 & 0xf, code >> 12 & 0xff), (code >> 8 & 0xf, code & 0xff)] {
+            if z == 0 && x == 0 {
+                continue;
+            }
+            for s in (0..=size).rev() {
+                let by = self.size_font(s);
+                let g = self.family_font(by, i64::from(z))?;
+                if g == 0 {
+                    continue;
+                }
+                let (m, at) = (self.font_metrics(g)?, self.font_size(g)?);
+                let mut y = Some(x);
+                for _ in 0..CHAIN {
+                    let Some(c) = y.filter(|&c| m.has_char(c)) else { break };
+                    if let Some(recipe) = m.extensible(c) {
+                        ext = Some((m.clone(), at, recipe));
+                        break 'search;
+                    }
+                    let b = m.char_box(c, at)?;
+                    let u = b.height + b.depth;
+                    if u > tried.last().map_or(0, |t: &(Scaled, _)| t.0) {
+                        tried.push((u, b));
+                        if u >= v[1] {
+                            break 'search;
+                        }
+                    }
+                    y = m.successor(c);
+                }
+            }
+        }
+        let axis = self.axis_height(size)?;
+        let centred = |w: Scaled, h: Scaled, d: Scaled| {
+            let shift = half(h - d) - axis;
+            [w, h - shift, d + shift]
+        };
+        let mut boxes = Vec::new();
+        for (i, &(u, b)) in tried.iter().enumerate() {
+            let below = if i == 0 { Scaled::MIN } else { tried[i - 1].0 };
+            if u >= v[0] && below < v[1] {
+                boxes.push(centred(b.width + b.italic, b.height, b.depth));
+            }
+        }
+        let largest = tried.last().map_or(Scaled::MIN, |t| t.0);
+        if v[1] > largest {
+            match &ext {
+                Some((m, at, recipe)) => {
+                    for v in [v[0].max(largest.saturating_add(1)), v[1]] {
+                        let [w, h, d] = Self::extensible(m, *at, *recipe, v)?;
+                        boxes.push(centred(w, h, d));
+                    }
+                }
+                None => match tried.last() {
+                    Some(&(_, b)) => boxes.push(centred(b.width + b.italic, b.height, b.depth)),
+                    None => {
+                        let null = self.dimen_parameter("nulldelimiterspace").known()?;
+                        boxes.push(centred(null, 0, 0));
+                    }
+                },
+            }
+        }
+        let hull = |k: usize| {
+            let lo = boxes.iter().map(|b| b[k]).min()?;
+            Some(Dim::range(lo, boxes.iter().map(|b| b[k]).max()?))
+        };
+        Some([hull(0)?, hull(1)?, hull(2)?])
+    }
+
+    /// tex.web §§ 713-714: the extensible delimiter of `c` built to at least `v`: its pieces
+    /// bottom to top, the repeated one as often on each side of a middle one. Its width, and the
+    /// height of the top piece with the rest below.
+    pub(super) fn extensible(
+        m: &crate::engine::tfm::Metrics,
+        at: Scaled,
+        recipe: [u8; 4],
+        v: Scaled,
+    ) -> Option<[Scaled; 3]> {
+        let [top, mid, bot, rep] = recipe.map(u32::from);
+        let piece = |c: u32| m.char_box(c, at);
+        let r = piece(rep)?;
+        let width = r.width + r.italic;
+        let u = r.height + r.depth;
+        let mut w = 0;
+        for p in [bot, mid, top].into_iter().filter(|&p| p != 0) {
+            let b = piece(p)?;
+            w += b.height + b.depth;
+        }
+        // § 714: each repetition adds `u`, twice with a middle piece
+        let step = if mid != 0 { 2 * u } else { u };
+        let n = if u > 0 && w < v { (v - w + step - 1) / step } else { 0 };
+        w += n * step;
+        let last = if top != 0 {
+            top
+        } else if mid != 0 && n == 0 {
+            mid
+        } else if n > 0 {
+            rep
+        } else if bot != 0 {
+            bot
+        } else {
+            return Some([width, 0, w]);
+        };
+        let height = piece(last)?.height;
+        Some([width, height, w - height])
+    }
+
+    /// tex.web § 749 `make_op`: an operator character, in display style its successor, boxed
+    /// with its italic correction and centred on the axis. In display style it takes limits
+    /// (§ 750), which its scripts build.
+    pub(super) fn math_op(
+        &mut self,
+        mut n: Natural,
+        m: &crate::engine::tfm::Metrics,
+        z: Scaled,
+        ch: u32,
+        by: Sym,
+    ) -> Option<Natural> {
+        let ch = m.successor(ch).filter(|&c| n.display && m.has_char(c)).unwrap_or(ch);
+        let b = m.char_box(ch, z)?;
+        let axis = self.family_font(by, 2).and_then(|f| self.font_dimen(f, 22)?.as_dimen())?;
+        // `clean_box` hpacks the character and its italic kern from zero (§ 720).
+        let (w, h, d) = (b.width + b.italic, b.height.max(0), b.depth.max(0));
+        let shift = half(h - d) - axis;
+        let before = [n.along, n.height, n.depth];
+        n.along = n.along.extended_by(Dim::exact(w));
+        n.height = n.height.max(Dim::exact(h - shift));
+        n.depth = n.depth.max(Dim::exact(d + shift));
+        n.math_prev = None;
+        let op = Op { italic: b.italic, width: w, limits: n.display, before };
+        n.math_box = Some(Nucleus { height: (h - shift).max(0), depth: (d + shift).max(0), op: Some(op) });
+        Some(n)
+    }
+
+    /// tex.web § 1159: `\limits`, `\nolimits` or `\displaylimits` (`None`) on the operator
+    /// just set; on anything else an error, whose size satex does not follow.
+    pub(crate) fn math_limits(&mut self, limits: Option<bool>) {
+        let Some(mut n) = *self.natural else { return };
+        match n.math_box.as_mut().and_then(|b| b.op.as_mut()) {
+            Some(op) if n.script.is_none() && n.scripted.is_none() => {
+                op.limits = limits.unwrap_or(n.display);
+                *self.natural = Some(n);
+            }
+            _ => *self.natural = None,
+        }
+    }
+
+    /// tex.web §§ 1151-1155: the class, family and position of a math
+    /// character, the family of a variable one from `\fam` where that is one.
+    pub(super) fn math_class(&mut self, c: u32) -> Option<(i64, i64, u32)> {
+        let code = char::from_u32(c).and_then(|ch| self.char_code_known(crate::engine::builtins::CodeTable::Math, ch));
+        let code = code.filter(|&v| (0..0x8000).contains(&v))?;
+        let (class, fam, ch) = (code >> 12, (code >> 8) & 0xf, (code & 0xff) as u32);
+        if class != 7 {
+            return Some((class, fam, ch));
+        }
+        let sym = self.intern("fam");
+        match self.env.value(sym) {
+            Value::Int(f) if (0..16).contains(&f) => Some((class, f, ch)),
+            Value::Int(_) => Some((class, fam, ch)),
+            _ => None,
+        }
+    }
+
+    /// tex.web § 1176: `^` or `_` after a character in inline math. Its
+    /// script is the next character; anything else loses the size.  True
+    /// for a second script of the same kind on the noad just scripted, TeX's
+    /// `Double superscript` (§ 1177), which then starts a new empty noad.
+    pub(crate) fn math_script(&mut self, sup: bool) -> bool {
+        let double = self.natural.is_some_and(|n| {
+            n.tail[0] == Last::Node(NOAD)
+                && (n.math_prev, n.math_box, n.script) == (None, None, None)
+                && n.scripted.is_some_and(|r| r.after == n.along && r.sup == sup)
+        });
+        if let Some(mut n) = self.natural.filter(|_| double) {
+            self.next_atom(&mut n);
+            (n.math_box, n.script, n.scripted) = (Some(Nucleus::plain(0, 0)), Some(sup), None);
+            *self.natural = Some(n);
+            return true;
+        }
+        match *self.natural {
+            Some(mut n)
+                if (matches!(n.math_prev, Some(Some(_)))
+                    || (n.math_prev.is_none() && n.math_box.is_some())
+                    || n.scripted.is_some_and(|r| r.after == n.along && r.sup != sup))
+                    && n.script.is_none() =>
+            {
+                n.script = Some(sup);
+                *self.natural = Some(n);
+            }
+            // § 1176: no noad to take it: a new one, its nucleus empty, an
+            // empty box for the script's shifts (§ 756). A noad whose nucleus is not followed
+            // loses the size.
+            Some(mut n)
+                if n.math_prev.is_none()
+                    && n.math_box.is_none()
+                    && n.scripted.is_none()
+                    && n.script.is_none()
+                    && n.tail[0] != Last::Node(NOAD) =>
+            {
+                self.next_atom(&mut n);
+                n.math_box = Some(Nucleus::plain(0, 0));
+                n.script = Some(sup);
+                *self.natural = Some(n);
+            }
+            _ => *self.natural = None,
+        }
+        false
+    }
+
+    /// A `^` or `_` in math, any style: where its script begins, for a view.
+    pub(crate) fn note_script(&mut self, sup: bool) {
+        if self.package().is_none() && !self.reading_format() {
+            self.script_pending = Some(sup);
+            crate::analysis::observe::align(self, crate::analysis::facts::Align::Script(sup));
+        }
+    }
+
+    /// The style of a script in `style` (tex.web § 702): one size down, to
+    /// scriptscript at most, and cramped for a subscript.
+    pub(super) fn script_style(style: u8, sup: bool) -> u8 {
+        let size = ((style >> 1) + 1).min(2);
+        size * 2 + if sup { style & 1 } else { 1 }
+    }
+
+    /// The name of the font table (`\textfont` …) of math size `size`.
+    pub(crate) fn size_font(&mut self, size: u8) -> Sym {
+        self.intern(["textfont", "scriptfont", "scriptscriptfont"][usize::from(size.min(2))])
+    }
+
+    /// tex.web §§ 755-758: an ordinary character as the one script of a
+    /// nucleus, set in the font of the size below it.
+    pub(super) fn math_script_char(&mut self, n: Natural, sup: bool, class: i64, fam: i64, c: u32) {
+        let by = self.size_font(((n.style >> 1) + 1).min(2));
+        let font = self.family_font(by, fam).filter(|_| matches!(class, 0 | 7));
+        let script = font.and_then(|f| self.font_metrics(f)?.char_box(c, self.font_size(f)?));
+        let Some(b) = script else {
+            *self.natural = None;
+            return;
+        };
+        let (w, h, d) = (b.width + b.italic, b.height.max(0), b.depth.max(0));
+        self.place_script(n, sup, w, h, d);
+    }
+
+    /// The end of a `{…}` script: the list it held, boxed.
+    pub(super) fn close_script_group(&mut self, outer: Natural) {
+        let Some(mut n) = self.natural.filter(|n| n.script.is_none()) else {
+            *self.natural = None;
+            return;
+        };
+        let italic = self.prev_italic(n.math_prev);
+        Self::end_atoms(&mut n);
+        let size = n.along.extended_by(italic).known().zip(n.height.known()).zip(n.depth.known());
+        match (size, outer.script) {
+            (Some(((w, h), d)), Some(sup)) => self.place_script(outer, sup, w, h, d),
+            _ => *self.natural = None,
+        }
+    }
+
+    /// tex.web §§ 756-759: a script box of this size set after the nucleus
+    /// of `n`, a character or a box, with its italic correction (but for a
+    /// subscript alone) and `\scriptspace` (§ 720), shifted by the
+    /// parameters of the math fonts of the nucleus' size. A script of the
+    /// other kind after one sets both in a column.
+    pub(super) fn place_script(&mut self, mut n: Natural, sup: bool, w: Scaled, height: Scaled, depth: Scaled) {
+        let mut size = [[w, height, depth]; 2];
+        let mut flip = None;
+        if let Some(r) = n.scripted.filter(|r| r.after == n.along && r.sup != sup) {
+            (n.along, n.height, n.depth) = (r.before[0], r.before[1], r.before[2]);
+            (n.math_prev, n.math_box) = (r.prev, r.boxed);
+            size[usize::from(r.sup)] = r.size;
+            flip = Some(r.sup);
+        }
+        let record = Scripted {
+            sup,
+            size: size[usize::from(sup)],
+            before: [n.along, n.height, n.depth],
+            after: n.along,
+            prev: n.math_prev,
+            boxed: n.math_box,
+        };
+        // A character nucleus, or a box one sitting the script by the
+        // script font's drops (tex.web § 756).
+        let char_nucleus = match (n.math_prev, n.math_box) {
+            (Some(Some((_, nucleus, left))), _) => Some((nucleus, left)),
+            (None, Some(_)) => None,
+            _ => {
+                *self.natural = None;
+                return;
+            }
+        };
+        let (here, below) = (n.style >> 1, ((n.style >> 1) + 1).min(2));
+        let (here, below) = (self.size_font(here), self.size_font(below));
+        let op = n.math_box.and_then(|b| b.op).filter(|_| char_nucleus.is_none());
+        if let Some(op) = op.filter(|o| o.limits) {
+            let present = [flip.is_some() || !sup, flip.is_some() || sup];
+            let nucleus = n.math_box.expect("an operator nucleus");
+            return self.place_limits(n, nucleus, op, size, present, record);
+        }
+        let drops = match n.math_box {
+            Some(Nucleus { height: bh, depth: bd, .. }) if char_nucleus.is_none() => {
+                let ss = self.family_font(below, 2);
+                let mut sparam = |k| ss.and_then(|f| self.font_dimen(f, k)).and_then(|v| v.as_dimen());
+                let (Some(sup_drop), Some(sub_drop)) = (sparam(18), sparam(19)) else {
+                    *self.natural = None;
+                    return;
+                };
+                (bh - sup_drop, bd + sub_drop)
+            }
+            _ => (0, 0),
+        };
+        let (sy, ex) = (self.family_font(here, 2), self.family_font(here, 3));
+        let mut param = |k| sy.and_then(|f| self.font_dimen(f, k)).and_then(|v| v.as_dimen());
+        // The shift up is `sup1` in display style, `sup2`, `sup3` where cramped; the shift down
+        // `sub1`, `sub2` beside a superscript (§§ 757-759).
+        let both = flip.is_some();
+        let k = if n.display && n.style & 1 == 0 { 13 } else { 14 + usize::from(n.style & 1) };
+        let (up, down) = (param(k), param(16 + usize::from(both)));
+        let (Some(x_height), Some(up), Some(down)) = (param(5), up, down) else {
+            *self.natural = None;
+            return;
+        };
+        let (sup_box, sub_box) = (size[1], size[0]);
+        let delta = match (char_nucleus, op) {
+            (Some((nucleus, left)), _) => self.math_italic(nucleus, left, false),
+            (_, Some(op)) => Dim::exact(op.italic),
+            _ => Dim::exact(0),
+        };
+        let ss = self.dimen_parameter("scriptspace");
+        let mut shift_up = drops.0.max(up).max(sup_box[2] + x_height.abs() / 4);
+        let mut shift_down = drops.1.max(down);
+        let mut cols = Dim::exact(w);
+        if both {
+            let Some(thick) = ex.and_then(|f| self.font_dimen(f, 8)?.as_dimen()) else {
+                *self.natural = None;
+                return;
+            };
+            let gap = (shift_up - sup_box[2]) - (sub_box[1] - shift_down);
+            if gap < 4 * thick {
+                shift_down = 4 * thick - (shift_up - sup_box[2]) + sub_box[1];
+                let psi = (x_height * 4).abs() / 5 - (shift_up - sup_box[2]);
+                if psi > 0 {
+                    shift_up += psi;
+                    shift_down -= psi;
+                }
+            }
+            cols = Dim::exact(sub_box[0]).max(delta.extended_by(Dim::exact(sup_box[0])));
+        } else {
+            shift_down = shift_down.max(height - (x_height * 4).abs() / 5);
+        }
+        let (h, d) = match (both, sup) {
+            (true, _) => (sup_box[1] + shift_up, sub_box[2] + shift_down),
+            (_, true) => (height + shift_up, depth - shift_up),
+            _ => (height - shift_down, depth + shift_down),
+        };
+        // A character's italic correction is a kern only before a superscript alone (§ 755);
+        // an operator's box loses it before a subscript (§ 749).
+        match op {
+            None if sup && !both => n.along = n.along.extended_by(delta),
+            Some(op) if !sup || both => n.along = n.along.reduced_by(Dim::exact(op.italic)),
+            _ => {}
+        }
+        n.along = n.along.extended_by(cols).extended_by(ss);
+        n.height = n.height.max(Dim::exact(h));
+        n.depth = n.depth.max(Dim::exact(d));
+        (n.math_prev, n.script, n.math_box) = (None, None, None);
+        n.scripted = (!both).then_some(Scripted { after: n.along, ..record });
+        *self.natural = Some(n);
+    }
+
+    /// tex.web §§ 750-751: an operator's limits, the superscript above it and the subscript
+    /// below, each `clean_box`ed and centred in a column as wide as the widest, kept apart by
+    /// `big_op_spacing1` … `big_op_spacing5` (family 3's parameters 9-13). The column replaces
+    /// the operator in the list.
+    pub(super) fn place_limits(
+        &mut self,
+        mut n: Natural,
+        y: Nucleus,
+        op: Op,
+        size: [[Scaled; 3]; 2],
+        present: [bool; 2],
+        record: Scripted,
+    ) {
+        let ex = self.size_font(n.style >> 1);
+        let ex = self.family_font(ex, 3);
+        let spacing: Option<Vec<Scaled>> =
+            (9..=13).map(|k| ex.and_then(|f| self.font_dimen(f, k)?.as_dimen())).collect();
+        let Some(&[s1, s2, s3, s4, s5]) = spacing.as_deref() else {
+            *self.natural = None;
+            return;
+        };
+        let ([zw, zh, zd], [xw, xh, xd]) = (size[0], size[1]);
+        let mut width = op.width;
+        let (mut height, mut depth) = (y.height, y.depth);
+        if present[1] {
+            width = width.max(xw);
+            height += s5 + xh + xd + (s3 - xd).max(s1);
+        }
+        if present[0] {
+            width = width.max(zw);
+            depth += s5 + zh + zd + (s4 - zh).max(s2);
+        }
+        let [along, h, d] = op.before;
+        let after = along.extended_by(Dim::exact(width));
+        (n.along, n.height, n.depth) = (after, h.max(Dim::exact(height)), d.max(Dim::exact(depth)));
+        (n.math_prev, n.script, n.math_box) = (None, None, None);
+        let both = present[0] && present[1];
+        n.scripted = (!both).then_some(Scripted { after, ..record });
+        *self.natural = Some(n);
+    }
+}

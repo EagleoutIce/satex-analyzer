@@ -1,0 +1,402 @@
+//! Character settling, italic correction, removing items.
+
+use super::*;
+
+impl Machine<'_> {
+    /// A character that is one of `chars` (an unknown digit): a box as wide
+    /// as the widest and as narrow as the narrowest, each with any kern a
+    /// character of the font may put before or after it. A ligature it may
+    /// form leaves it unmetered.
+    pub(super) fn unknown_number_char(
+        &mut self,
+        c: u32,
+        metrics: &crate::engine::tfm::Metrics,
+        size: Scaled,
+        chars: &str,
+    ) {
+        let mut kern = (0, 0);
+        let mut boxes = Vec::new();
+        for m in chars.chars().map(u32::from) {
+            let hull = metrics
+                .char_box(m, size)
+                .zip(kern_hull(metrics, m, size, true))
+                .zip(kern_hull(metrics, m, size, false));
+            let Some(((b, before), after)) = hull else { return self.unmetered_char(c) };
+            kern = (kern.0.min(before.0 + after.0), kern.1.max(before.1 + after.1));
+            boxes.push(b);
+        }
+        self.end_word();
+        let Some(mut n) = *self.natural else { return };
+        let span = |f: fn(&crate::engine::tfm::CharBox) -> Scaled| {
+            (boxes.iter().map(f).min().unwrap_or(0), boxes.iter().map(f).max().unwrap_or(0))
+        };
+        let (w, h, d) = (span(|b| b.width), span(|b| b.height), span(|b| b.depth));
+        let sf = n.space_factor;
+        n.character([Dim::range(w.0 + kern.0, w.1 + kern.1), Dim::range(h.0, h.1), Dim::range(d.0, d.1)]);
+        n.para.breakpoints = n.para.breakpoints.saturating_add(1);
+        n.pushed(Last::Char(None));
+        n.space_factor = self.space_factor_after(c, sf);
+        *self.natural = Some(n);
+    }
+
+    /// `n`'s pending character settled as if any character, or none, came
+    /// next: its box and every kern it may get, so a path still setting a
+    /// word joins one whose word ended without losing the sizes. `n` as it
+    /// is where the next character may form a ligature with it, or the
+    /// font is not known. A join reads the fork's bindings, where a font
+    /// keeps the name and size it was loaded with (tex.web § 1257); one
+    /// loaded since is not there.
+    pub(crate) fn settled_for_join(&mut self, mut n: Natural) -> Natural {
+        let Some((font, c)) = n.pending else { return n };
+        let Some((metrics, size)) = self.font_metrics(font).zip(self.font_size(font)) else { return n };
+        let Some((b, (lo, hi))) = metrics.char_box(c, size).zip(kern_hull(&metrics, c, size, false)) else { return n };
+        n.pending = None;
+        n.character([Dim::range(b.width + lo, b.width + hi), Dim::exact(b.height), Dim::exact(b.depth)]);
+        n.para.items = None;
+        // A boundary kern may end the word (tex.web § 1040).
+        if n.tail[0] == Last::Char(None) && (lo, hi) == (0, 0) {
+            n.tail[0] = Last::Char(Some((font, c)));
+        } else if (lo, hi) != (0, 0) {
+            n.tail = [Last::UNKNOWN; TAIL];
+        }
+        n
+    }
+
+    /// A character whose font satex has no metrics for, or which the font
+    /// lacks: its box widens the list, but it is still a character node
+    /// for `\lastskip` and it still sets the space factor (tex.web § 1034).
+    pub(super) fn unmetered_char(&mut self, c: u32) {
+        self.end_word();
+        let Some(mut n) = *self.natural else { return };
+        let sf = n.space_factor;
+        n.widen(true);
+        n.space_factor = self.space_factor_after(c, sf);
+        n.pushed(Last::Char(None));
+        *self.natural = Some(n);
+    }
+
+    /// tex.web § 1034 `adjust_space_factor`.
+    pub(super) fn space_factor_after(&mut self, c: u32, sf: Option<i64>) -> Option<i64> {
+        // A `\sfcode` satex could not follow leaves the space factor unknown.
+        let code =
+            self.char_code_known(crate::engine::builtins::CodeTable::Space, char::from_u32(c).unwrap_or('\0'))?;
+        adjust_space_factor(code, sf)
+    }
+
+    /// A dimension parameter as an interval; unset it is zero (tex.web
+    /// § 240: every parameter starts at zero).
+    pub(crate) fn dimen_parameter(&mut self, name: &str) -> Dim {
+        let sym = self.intern(name);
+        match self.env.value(sym) {
+            Value::Dimen(d) => Dim::exact(d),
+            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Dim::range(num.lo, num.hi),
+            Value::Unknown if self.env.get(sym).is_none() => Dim::exact(0),
+            _ => Dim::ANY,
+        }
+    }
+
+    /// tex.web § 1113 `append_italic_correction`: a kern of the last
+    /// character's italic correction, and nothing where the tail is not a
+    /// character or ligature.
+    pub(super) fn italic_correction(&mut self) {
+        crate::analysis::observe::close_overhang(self);
+        self.material = MATERIAL | BOXED;
+        self.end_word();
+        let Some(n) = *self.natural else { return };
+        match n.tail[0] {
+            Last::Char(Some((font, c))) => {
+                let bx = self.font_size(font).zip(self.font_metrics(font)).and_then(|(z, m)| m.char_box(c, z));
+                self.append_item(Item::Kern(bx.map(|b| b.italic)));
+            }
+            // A character whose italic correction is not known, or a tail
+            // that may be one: the kern it adds is not known either.
+            Last::Char(None) | Last::Unknown(_) => self.append_item(Item::Kern(None)),
+            // The tail is no character, so `\/` appends nothing.
+            _ => {}
+        }
+    }
+
+    /// The word ends: its last character is settled and meets the font's
+    /// right boundary character (tex.web § 1038 `wrapup`), unless a
+    /// `\noboundary` came.
+    pub(crate) fn end_word(&mut self) {
+        // No look: whether a word waits is what a kept effect always needs (its stand's `word`).
+        let Some((font, c)) = self.natural.peek().and_then(|n| n.pending) else { return };
+        self.settle_char();
+        let Some(mut n) = *self.natural else { return };
+        if std::mem::take(&mut n.no_boundary) {
+            *self.natural = Some(n);
+            return;
+        }
+        let size = self.font_size(font);
+        let step = self
+            .font_metrics(font)
+            .zip(size)
+            .and_then(|(m, z)| Some((m.boundary_char()?, m, z)))
+            .and_then(|(b, m, z)| m.lig_kern(c, b, z));
+        match step {
+            Some(crate::engine::tfm::LigKern::Kern(k)) => {
+                n.along = n.along.extended_by(Dim::exact(k));
+                n.pushed(Last::Kern(k));
+                self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Kern { w: k, explicit: false });
+            }
+            // A ligature with the boundary changes the word's last node in
+            // a way not followed: its size and tail are not known.
+            Some(crate::engine::tfm::LigKern::Lig { .. }) => {
+                let sf = n.space_factor;
+                n.para.items = None;
+                n.widen(true);
+                n.space_factor = sf;
+                n.tail = [Last::UNKNOWN; TAIL];
+                n.ligature = None;
+            }
+            None => {}
+        }
+        *self.natural = Some(n);
+    }
+
+    /// The character not yet counted goes onto the list: its box is added
+    /// and `\/` can read its italic correction.
+    pub(super) fn settle_char(&mut self) {
+        if self.native_settle(true) {
+            return;
+        }
+        let Some(mut n) = *self.natural else { return };
+        let Some((font, c)) = n.pending.take() else { return };
+        let size = self.font_size(font);
+        match self.font_metrics(font).zip(size).and_then(|(m, z)| m.char_box(c, z)) {
+            Some(b) => {
+                n.character([b.width, b.height, b.depth].map(Dim::exact));
+                let lig = n.ligature.unwrap_or(crate::engine::linebreak::LIG_OPEN);
+                self.kp_push(
+                    &mut n.para.items,
+                    crate::engine::linebreak::Kp::Box {
+                        w: b.width,
+                        h: b.height,
+                        d: b.depth,
+                        chr: Some((font, c)),
+                        lig,
+                    },
+                );
+                // tex.web § 1039: an empty discretionary follows `\hyphenchar`.
+                match self.font_field(font, "hyphenchar") {
+                    Value::Int(h) if h == i64::from(c) => {
+                        self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Disc(None, 0, None))
+                    }
+                    Value::Int(_) => {}
+                    _ => n.para.items = None,
+                }
+                if n.tail[0] == Last::Char(None) {
+                    n.tail[0] = Last::Char(Some((font, c)));
+                }
+            }
+            None => {
+                n.character([Dim::ANY; 3]);
+                n.para.items = None;
+            }
+        }
+        *self.natural = Some(n);
+    }
+
+    /// `\unskip`, `\unkern` or `\unpenalty` (tex.web § 1105): each takes
+    /// away a last item of its own kind. Which kind is not told apart here.
+    /// Before primitive `p`: where it may put items on the main vertical
+    /// list other than through [`Machine::append_item`], or take them away
+    /// (`\unskip` there may find the page builder took the item, tex.web
+    /// § 1105), its last item is no longer known.
+    /// Commands that put nothing on the current list, so its tail stays: `\setbox` (an
+    /// assignment, tex.web § 1241), font and code assignments, messages (§ 1293), the
+    /// document-level PDF objects (pdfTeX manual) and an `\immediate` file operation (§ 1375).
+    pub(crate) fn appends_nothing(&self, p: crate::engine::builtins::Primitive) -> bool {
+        use crate::engine::builtins::{Primitive as P, Syntax as S};
+        match p {
+            P::Write | P::Command(S::OpenOut | S::CloseOut) => self.prefixes.immediate,
+            P::Command(
+                S::SetBox
+                | S::Interaction(_)
+                | S::Token
+                | S::Internal
+                | S::FamilyFont
+                | S::CopyFont { .. }
+                | S::FontExpand
+                | S::ReadLine
+                | S::Font
+                | S::FontText
+                | S::PdfCatalog
+                | S::PdfOutline
+                | S::TwoTexts
+                | S::UMathCharDef { .. }
+                | S::SetFontId,
+            ) => true,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn forget_main_tail(&mut self, p: crate::engine::builtins::Primitive) {
+        use crate::engine::builtins::Primitive as P;
+        if !self.mode.meets(Modes::VERTICAL) || matches!(self.main_tail, Last::Unknown(_)) {
+            return;
+        }
+        use crate::engine::tex::RegKind as K;
+        // Assignments, groups, messages and what expands put nothing on a list.
+        let quiet = crate::engine::builtins::expandable(p)
+            || matches!(
+                p,
+                P::Mode(ModeCmd::Par)
+                | P::Def { .. }
+                | P::Let { .. }
+                | P::Prefix(_)
+                | P::BeginGroup
+                | P::EndGroup
+                | P::Defer(_)
+                | P::Allocate(_)
+                | P::Register(K::Count | K::Dimen | K::Skip | K::MuSkip | K::Toks)
+                | P::RegisterDef(_)
+                // `\parshape`, box dimensions, penalty arrays and code tables are assignments (§§ 1242-1248)
+                | P::Special(_)
+                | P::FontDef
+                | P::Arith(_)
+                | P::IntegerParameter
+                | P::DimenParameter
+                | P::GlueParameter { .. }
+                | P::TokensParameter
+                | P::CatcodeAssign
+                | P::CharCode(_)
+                | P::Message { .. }
+                // streams: `\read` is an assignment (tex.web §§ 1225, 1275)
+                | P::OpenIn
+                | P::CloseIn
+                | P::Read
+                | P::Relax
+                | P::LastItem(_)
+                | P::FontParam(_)
+                | P::FontIdent(_)
+                | P::IgnoreSpaces
+                // `\uppercase` gives tokens back
+                | P::CaseShift(_)
+                // `\penalty`, `\kern` and `\vskip` append their own item, which sets the tail,
+                // and may read the one before it (`\vskip-\lastskip`, § 1017)
+                | P::Typeset(crate::engine::builtins::Typeset::Number | crate::engine::builtins::Typeset::Dimen)
+                | P::Mode(ModeCmd::Vertical(crate::engine::builtins::Material::Glue | crate::engine::builtins::Material::Fil(_)))
+            );
+        if !quiet && !self.appends_nothing(p) {
+            self.main_tail = Last::UNKNOWN;
+            self.main_depth = Dim::ANY;
+        }
+    }
+
+    pub(crate) fn remove_item(&mut self, removed: Removed) {
+        if removed == Removed::Glue {
+            self.taken_space = self.open_spaces.pop();
+        }
+        self.end_word();
+        let Some(mut n) = *self.natural else { return };
+        // tex.web § 1105 in inline math: an item of that kind last in the
+        // math list goes, which loses the list's size here; any other tail
+        // stays.
+        if self.mode.within(Modes::ANY_MATH) {
+            let goes = matches!(
+                (removed, n.tail[0]),
+                (_, Last::Unknown(_))
+                    | (Removed::Glue, Last::Glue(..))
+                    | (Removed::Kern, Last::Kern(_))
+                    | (Removed::Penalty, Last::Penalty(_))
+            );
+            if goes {
+                *self.natural = None;
+            }
+            return;
+        }
+        let horizontal = self.list_kind();
+        self.kp_pop(&mut n.para.items, removed, n.tail[0]);
+        let taken = match (removed, n.tail[0]) {
+            // What the tail is is not known, so neither is what went. The
+            // size widens rather than staying as it was.
+            (_, Last::Unknown(_)) => {
+                match horizontal {
+                    // tex.web § 1105: only glue, a kern or a penalty goes,
+                    // so a horizontal list keeps its height and depth.
+                    Some(true) => {
+                        n.along = Dim::ANY;
+                        n.para.breakpoints = u32::MAX;
+                        n.para.awkward = true;
+                        n.para.lost |= removed == Removed::Penalty;
+                    }
+                    Some(h) => {
+                        n.widen(h);
+                        // A forced break may be what went.
+                        n.para.lost |= removed == Removed::Penalty;
+                    }
+                    None => {
+                        *self.natural = None;
+                        return;
+                    }
+                }
+                n.tail = [Last::UNKNOWN; TAIL];
+                n.held = n.held.saturating_sub(1);
+                *self.natural = Some(n);
+                return;
+            }
+            (Removed::Glue, Last::Glue(w, ..)) => w,
+            (Removed::Kern, Last::Kern(w)) => Dim::exact(w),
+            (Removed::Penalty, Last::Penalty(p)) => {
+                // The paragraph's lines were set as if it broke there.
+                n.para.lost |= p <= -10000;
+                Dim::exact(0)
+            }
+            _ => return,
+        };
+        match horizontal {
+            // Discarded after a forced break, so never counted.
+            Some(true) if n.para.fresh => {}
+            // tex.web § 668: the depth the item before it left is not kept,
+            // so a vertical list only widens.
+            Some(true) => n.along = n.along.reduced_by(taken),
+            // A penalty has no size on a vertical list (tex.web § 668).
+            Some(false) if removed == Removed::Penalty => {}
+            // The glue or kern appended last: the list as it was before.
+            Some(false) if let Some(before) = n.undone() => (n.along, n.depth, n.first) = before,
+            // § 668: over glue or a kern (penalties between have no size) the depth
+            // was zero, so the item added its width alone.
+            Some(false)
+                if (n.tail[1..].iter().find(|l| !matches!(l, Last::Penalty(_))))
+                    .is_some_and(|l| matches!(l, Last::Glue(..) | Last::Kern(_))) =>
+            {
+                n.along = n.along.reduced_by(taken)
+            }
+            _ => {
+                n.along = Dim::ANY;
+                n.depth = Dim::ANY;
+            }
+        }
+        if horizontal == Some(true) {
+            n.drop_break();
+        }
+        n.popped();
+        // tex.web § 1096: what is left may be a null paragraph again.
+        if horizontal == Some(true) && matches!(n.tail[0], Last::Empty | Last::Unknown(_)) {
+            n.prior = true;
+        }
+        *self.natural = Some(n);
+    }
+
+    /// `\lastskip`, `\lastkern` or `\lastpenalty` of a list whose last item
+    /// is known: zero unless it is of that kind (tex.web § 424).
+    pub(crate) fn last_value(&mut self, removed: Removed) -> Option<Value> {
+        // The main vertical list: its last item, whether the page builder
+        // took it or not. A penalty may have been the page break, which
+        // makes it 10000 (tex.web § 1013), so `\lastpenalty` stays unknown.
+        if self.mode == Modes::VERTICAL {
+            return match (removed, self.main_tail) {
+                (Removed::Penalty, Last::Penalty(_) | Last::Unknown(_)) => None,
+                (_, tail) => tail.reads().value(removed),
+            };
+        }
+        let n = (*self.natural)?;
+        // tex.web §§ 1034-1036: the word being set is on the list already
+        // and goes on after the expansion that asks, kerning with its next
+        // character.
+        let tail = if n.pending.is_some() { Last::Char(None) } else { n.tail[0] };
+        tail.reads().value(removed)
+    }
+}

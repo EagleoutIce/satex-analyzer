@@ -1,0 +1,1347 @@
+//! Control sequences, expansion counting and macro calls.
+
+use super::*;
+
+impl<'a> Machine<'a> {
+    pub(super) fn do_control_sequence(&mut self, sym: Sym, span: Span) {
+        let head = std::mem::take(&mut self.head_call);
+        let written = self.written_here(sym, span);
+        if self.own_file(span.file) && written {
+            self.project_site = Some(span);
+        }
+        // A control sequence read straight from a file starts a new call. One
+        // that came out of a macro body is part of the call already running.
+        if self.last_file == Some(span.file) {
+            self.text_site = None;
+            // Text set before the new call is never raised at again ([`Machine::raised_at`]):
+            // a file reads on, and no call before it comes back while the file is open once.
+            let once = self.file_calls.iter().filter(|(f, _)| *f == span.file).count() <= 1;
+            if once && self.typed_at.is_some_and(|t| t.file == span.file && (t.line, t.col) <= (span.line, span.col)) {
+                self.typed_at = None;
+            }
+            self.file_call = Some((sym, span));
+            self.finish_shape();
+            self.call_shape = Some(Rc::new((sym, span, String::new(), self.within.len())));
+        } else if written && self.after_file_call(span) {
+            self.text_site = Some((sym, span));
+        }
+        // Text a join or a gap left: what the path does next is not known exactly.
+        // What it may do is done: the names its text holds, or the macros a
+        // join left it one of (D11); a name of no known shape is reported.
+        let meaning = self.env.meaning(sym);
+        let unknown = matches!(meaning, Meaning::Unknown);
+        if unknown {
+            self.approximated = true;
+            let may = self.env.slot(sym).and_then(|b| b.may.clone());
+            if let Some((_, _, named)) = self.typed_shape(Token::new(Tok::Cs(sym), span))
+                && !named.is_empty()
+            {
+                self.may_run(sym, &named, &[], span);
+            } else if let Some(may) = may {
+                let bodies: Vec<Rc<[Token]>> = may
+                    .iter()
+                    .filter_map(|m| match m {
+                        Meaning::Macro(m) => Some(m.replacement_text.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let texts: Vec<&[Token]> = bodies.iter().map(|b| &b[..]).collect();
+                self.may_run(sym, &[], &texts, span);
+            } else if sym != self.unknown
+                && !self.is_unknown_marker(sym)
+                && self.typed_shape(Token::new(Tok::Cs(sym), span)).is_none()
+                && !self.scratch.summarized.contains(&span)
+            {
+                let message =
+                    format!("\\{} of unknown meaning runs here; it is assumed to change no state", self.name(sym));
+                self.diagnose(Severity::Assumption, "unknown-text-run", span, message);
+            }
+        }
+        // What ran for an unknown meaning may have given it one.
+        let meaning = if unknown { self.env.meaning(sym) } else { meaning };
+        if self.insert_dollar(Token::new(Tok::Cs(sym), span), Some(&meaning)) {
+            return;
+        }
+        match meaning {
+            Meaning::Primitive(p) => {
+                self.record(Step::Execute, sym, span);
+                let node = self.reference(sym, span);
+                self.count_expansion(sym, span, MeaningKind::Primitive, node, Vec::new());
+                // tex.web § 1038: a command that is neither a character nor
+                // expands ends the word being set.
+                if !crate::engine::builtins::expandable(p)
+                    && p != Primitive::Mode(crate::engine::builtins::ModeCmd::Horizontal(
+                        crate::engine::builtins::Material::Char,
+                    ))
+                {
+                    self.end_word();
+                }
+                self.execute(p, sym, span);
+                // A primitive reads everything it takes while it runs.
+                self.finish_shape();
+            }
+            Meaning::Macro(m) => {
+                self.head_call = head;
+                self.expand_macro(sym, m, span)
+            }
+            Meaning::Undefined if self.may_be_defined(sym) => self.widen_mode(true),
+            Meaning::Undefined => {
+                // An expl3 name carries its own arity in its signature, so a
+                // kernel function this build does not model can still be
+                // stepped over correctly instead of reported as undefined.
+                match crate::engine::tex::expl3_arity(self.name(sym)) {
+                    Some(arity) => {
+                        let node = self.reference(sym, span);
+                        self.count_expansion(sym, span, MeaningKind::Unknown, node, Vec::new());
+                        self.read_call_arguments(sym, arity as usize, span);
+                    }
+                    None => self.undefined(sym, span, true),
+                }
+            }
+            Meaning::Register(kind, _) => {
+                let node = self.reference(sym, span);
+                let named = if kind.is_constant() { MeaningKind::Char } else { MeaningKind::Register };
+                self.count_expansion(sym, span, named, node, Vec::new());
+                // A `\chardef` constant in the stomach typesets its character (tex.web
+                // § 1038); only a register takes an assignment. `\newbox` makes a
+                // `\chardef` (plain.tex `\alloc@`), which also typesets its character.
+                if matches!(kind, crate::engine::tex::RegKind::Char | crate::engine::tex::RegKind::Box) {
+                    if !self.horizontal_material(Token::new(Tok::Cs(sym), span)) {
+                        match self.env.value(sym).as_int().and_then(|c| u32::try_from(c).ok()) {
+                            Some(c) => {
+                                if let Some(ch) = char::from_u32(c) {
+                                    // A name code built around the document's text (`\T1\textquotedbl`
+                                    // from the encoding it chose) sets a character of the code's, not
+                                    // one the document wrote: it is no part of the document's text.
+                                    match self.carried.foreign_names.contains(&(sym, span)) {
+                                        true => crate::analysis::observe::word_break(self),
+                                        false => self.note_text(ch, span),
+                                    }
+                                }
+                                self.append_char(c)
+                            }
+                            None => self.append_item(crate::engine::mode::Item::Unknown),
+                        }
+                    }
+                } else if kind == crate::engine::tex::RegKind::MathChar
+                    && self.mode.within(crate::engine::mode::Modes::ANY_MATH)
+                {
+                    let code = self.env.value(sym).as_int();
+                    if let Some(c) = code {
+                        self.note_math(c, span);
+                    }
+                    if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
+                        self.math_code_char(code);
+                    }
+                } else if !matches!(
+                    kind,
+                    crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar
+                ) {
+                    self.end_word();
+                    let scope = self.apply_global_defs();
+                    let recent = scope.then(|| {
+                        let recent = self.env.recent();
+                        self.env.clear_recent();
+                        recent
+                    });
+                    self.assign_register(sym, kind, span);
+                    if let Some(recent) = recent {
+                        self.widen_recent();
+                        self.env.set_recent(recent);
+                    }
+                    // tex.web § 1269: a register assignment is a prefixed
+                    // command too, and hands back the `\afterassignment`
+                    // token once it is done (`\@defaultunits`).
+                    if let Some(token) = self.after_assignment.take() {
+                        self.unread(token);
+                    }
+                }
+            }
+            other => {
+                // tex.web § 1211: whatever the command is, a prefix before it
+                // is spent.
+                self.prefixes = Default::default();
+                let node = self.reference(sym, span);
+                // tex.web § 232: only category 13 runs a meaning, bound to that
+                // character (§ 344). A marker standing for a name has no such bound;
+                // `domains.md` records that as a limit.
+                if let Some(c) = self.unknown_chars.get(&span).copied() {
+                    self.force_reference(sym, span);
+                    let bound = self.active_sym(c);
+                    let runs = !matches!(self.env.meaning(bound), Meaning::Undefined | Meaning::Unknown);
+                    if runs && self.branch(sym, 2, span) == Some(1) {
+                        self.push_tokens(Rc::from(vec![Token::new(Tok::Cs(bound), span)]));
+                        return;
+                    }
+                }
+                let kind = match other {
+                    Meaning::Char(..) => MeaningKind::Char,
+                    _ => MeaningKind::Unknown,
+                };
+                // Unknown text run where no region's summary bounds it: what
+                // it does is not known, and assumed to touch nothing.
+                if sym == self.unknown && !self.scratch.summarized.contains(&span) {
+                    self.diagnose(
+                        Severity::Assumption,
+                        "unknown-text-run",
+                        span,
+                        "unknown text runs here; it is assumed to change no state".into(),
+                    );
+                }
+                self.count_expansion(sym, span, kind, node, Vec::new());
+                // An implicit `{`, `}` or `$` acts like the character it was
+                // `\let` to (tex.web § 1063): `\bgroup` opens a group.
+                self.do_character(Token::new(Tok::Cs(sym), span));
+            }
+        }
+    }
+
+    /// tex.web § 370: expanding an undefined name, in the stomach or in any
+    /// expanding scan, is an error, and the name expands to nothing. `raise`
+    /// where the run's own path ends on it: a scan of text reads on.
+    pub(crate) fn undefined(&mut self, sym: Sym, span: Span, raise: bool) {
+        let node = self.reference(sym, span);
+        let kind = self.undefined_kind();
+        self.count_expansion(sym, span, kind, node, Vec::new());
+        self.record(Step::Undefined, sym, span);
+        if raise {
+            let text = format!("Undefined control sequence \\{}", self.name(sym));
+            self.certain_error(&text, true, span);
+        }
+    }
+
+    /// An undefined name met here: [`MeaningKind::UndefinedApproximated`]
+    /// on a path that approximated since the paths parted, where the
+    /// engine's error is a possible one ([`Machine::certain_error`]). On an
+    /// arm no undecided conditional names (a joined value read apart) it is
+    /// TeX's in some runs.
+    pub(crate) fn undefined_kind(&mut self) -> MeaningKind {
+        match (self.approximated || self.after_cut(), self.cds.is_empty() && self.on_paths()) {
+            (true, _) => MeaningKind::UndefinedApproximated,
+            (false, true) => MeaningKind::UndefinedOnArm,
+            (false, false) => MeaningKind::Undefined,
+        }
+    }
+
+    /// [`Machine::count_expansion`], and the site as it left it.
+    pub(super) fn note_expansion(
+        &mut self,
+        name: Sym,
+        span: Span,
+        meaning: MeaningKind,
+        node: Option<NodeId>,
+        arguments: Vec<Box<[Token]>>,
+    ) -> Site {
+        self.count_expansion(name, span, meaning, node, arguments);
+        *self.expansion_sites.get(&(span, name)).expect("counted above")
+    }
+
+    pub(super) fn count_expansion(
+        &mut self,
+        name: Sym,
+        span: Span,
+        meaning: MeaningKind,
+        node: Option<NodeId>,
+        arguments: Vec<Box<[Token]>>,
+    ) {
+        // A join left the name undefined on some arm (env.rs `join`): it runs
+        // with the meaning it has elsewhere, and where it was undefined TeX
+        // stops here (tex.web § 370), as the conditionals its definitions
+        // hang on decide. A possible error, never a certain one.
+        // Only a new fact asks: a site met again keeps its first.
+        let fact_of = |m: &Self| match m.env.peek(name.0) {
+            Some(b) if b.may.as_ref().is_some_and(|m| m.contains(&Meaning::Undefined)) && !meaning.undefined() => {
+                let graph = &m.out.graph;
+                let mut deps = m.cds.to_vec();
+                deps.extend(b.defs.iter().filter_map(|&d| graph.vertex(d)).flat_map(|v| v.cds.iter().copied()));
+                deps.dedup();
+                (if deps.is_empty() { MeaningKind::UndefinedOnArm } else { MeaningKind::Undefined }, deps)
+            }
+            _ => (meaning, m.cds.to_vec()),
+        };
+        self.note_site(span, name);
+        if self.env.memo_recording() {
+            self.memo_uses.push(calls::Use::Expansion(span, name));
+        }
+        let progress = self.site_progress();
+        // The macro whose text held the call, as its vertex was made: a list
+        // used up by the call's last token has ended since (tex.web § 390).
+        // Only a new fact needs it: a site met again keeps its first.
+        let within = |m: &Self| match node.and_then(|n| m.out.graph.vertex(n)) {
+            Some(v) => v.within.and_then(|w| m.out.graph.vertex(w)).map(|w| w.name),
+            None => m.within.last().map(|(sym, _)| *sym),
+        };
+        let captured = self.package_capture.is_some().then(|| (within(self), fact_of(self)));
+        // A site this run already had before a package being cached reached
+        // it: the package records the fact it would have made, for a run
+        // that does not have the site.
+        if let (Some(capture), Some((within, (meaning, cds)))) = (&mut self.package_capture, captured)
+            && self.expansion_sites.get(&(span, name)).is_some_and(|site| site.fact < capture.expansions_start)
+            && !capture.log.touched.contains_key(&(span, name))
+        {
+            let fact = Expansion {
+                name,
+                span,
+                package: self.packages.last().map(|(sym, _)| *sym),
+                node,
+                meaning,
+                within,
+                arguments: arguments.clone(),
+                cds,
+                count: 0,
+                mode: self.mode,
+                depth: self.env.group_level() as u16,
+            };
+            let count =
+                self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact].count);
+            capture.log.touched.insert((span, name), (fact, count));
+        }
+        let (active, written) = (self.expanding.get(name.0 as usize).is_some_and(|&d| d > 0), self.env.assignments);
+        if let Some(site) = self.expansion_sites.get_mut(&(span, name)) {
+            site.save((span, name), &mut self.undo, self.undo_mark, false);
+            // A loop re-expands one site while the source stands still
+            // (`\loop … \repeat`, expl3's mapping functions). A helper
+            // called again from a later line has made progress, so its
+            // count starts over — the per-site bound only bites a loop.
+            site.repeats = if site.progress == progress { site.repeats.saturating_add(1) } else { 1 };
+            // A recursion begins where no expansion of this name is open
+            // and the site starts a new run of repeats, or where the site
+            // was forgotten ([`Site::fresh`]): a cut never widens what was
+            // written before it was met again.
+            if (!active || site.progress == u64::MAX) && site.repeats == 1 {
+                site.recent = written;
+            }
+            site.progress = progress;
+            let read = self.source_progress;
+            site.unread = if site.source == read { site.unread.saturating_add(1) } else { 1 };
+            site.source = read;
+            let previous = &mut self.out.facts.expansions[site.fact];
+            previous.count = previous.count.saturating_add(1);
+            previous.mode = previous.mode.union(self.mode);
+            return;
+        }
+        let (package, within, (meaning, cds)) = (self.package(), within(self), fact_of(self));
+        let fact = self.out.facts.expansions.len();
+        let site = Site {
+            repeats: 1,
+            progress,
+            source: self.source_progress,
+            unread: 1,
+            recent: self.env.assignments,
+            saved: u32::try_from(self.undo.len()).unwrap_or(u32::MAX),
+            ..Site::fresh(fact)
+        };
+        self.expansion_sites.insert_mut((span, name), site);
+        self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
+        self.out.facts.expansions.push(Expansion {
+            name,
+            span,
+            package,
+            node,
+            meaning,
+            within,
+            arguments,
+            cds,
+            count: 1,
+            mode: self.mode,
+            depth: self.env.group_level() as u16,
+        });
+    }
+
+    /// A conditional at `at` was evaluated: `taken` is the arm its test
+    /// selected, `None` when undecided.  Package code is left out, as a
+    /// cached package's run would not see it.
+    pub(crate) fn note_conditional(&mut self, name: Sym, at: Span, taken: Option<Option<u32>>) {
+        if !self.packages.is_empty() {
+            return;
+        }
+        let facts = &mut self.out.facts.conditionals;
+        let index = *self.cond_sites.entry(at).or_insert_with(|| {
+            facts.push(crate::analysis::facts::Conditional {
+                name,
+                at,
+                arms: Vec::new(),
+                fi: None,
+                taken: Vec::new(),
+                undecided: false,
+                test_end: None,
+            });
+            facts.len() - 1
+        });
+        let fact = &mut facts[index];
+        match taken {
+            Some(arm) if !fact.taken.contains(&arm) => fact.taken.push(arm),
+            Some(_) => {}
+            None => fact.undecided = true,
+        }
+    }
+
+    /// Where the undecided test of the conditional at `at` ended: the top
+    /// frame's next place, looked at without reading. A peek would give
+    /// the token back as a frame of its own, and loop keys see it.
+    pub(crate) fn note_test_end(&mut self, at: Span) {
+        if !self.packages.is_empty() {
+            return;
+        }
+        let Some(&index) = self.cond_sites.get(&at) else { return };
+        let end = match self.input.last() {
+            Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos).map(|t| t.span),
+            Some(Frame::Returned(back)) => back.last().map(|t| t.span),
+            Some(Frame::File { mouth, .. }) => Some(mouth.here()),
+            _ => None,
+        };
+        self.out.facts.conditionals[index].test_end.get_or_insert(end.unwrap_or_default());
+    }
+
+    /// The `\else`, `\or` or (`fi`) `\fi` at `mark` of the conditional at
+    /// `at`. One in another file does not make the two one construct.
+    pub(crate) fn note_cond_mark(&mut self, at: Span, mark: Span, fi: bool) {
+        // As [`Machine::note_conditional`]: what package code meets, a replay of it would not.
+        if !self.packages.is_empty() {
+            return;
+        }
+        let Some(&index) = self.cond_sites.get(&at).filter(|_| mark.file == at.file) else { return };
+        let fact = &mut self.out.facts.conditionals[index];
+        if fi {
+            fact.fi = Some(mark);
+        } else if !fact.arms.contains(&mark) {
+            fact.arms.push(mark);
+        }
+    }
+
+    /// `\pickup@font` over a font name with unknown parts (an unknown size,
+    /// family or shape): the font is some font of unknown metrics. Loading
+    /// `<enc>/<family>/…` would search every file name the unknown text
+    /// could spell, on every path.
+    pub(super) fn unknown_font_pick(&mut self, sym: Sym, span: Span) -> bool {
+        let (pick, name, load) = match self.font_watch.pick {
+            Some(pair) => pair,
+            None => {
+                let pair = (self.intern("pickup@font"), self.intern("font@name"), self.intern("try@load@fontshape"));
+                self.font_watch.pick = Some(pair);
+                pair
+            }
+        };
+        if sym != pick && sym != load {
+            return false;
+        }
+        let of = |this: &Self, name: Sym| match &this.env.slot(name).map(|b| &b.meaning) {
+            Some(Meaning::Macro(m)) => {
+                this.has_unknown(&m.replacement_text)
+                    || m.replacement_text.iter().any(|t| t.cs().is_some_and(|c| this.name(c).starts_with(ONE_OF_NAMES)))
+            }
+            Some(Meaning::Unknown) => true,
+            _ => false,
+        };
+        let unknown = if sym == pick {
+            of(self, name)
+        } else {
+            // the page color, last, picks no font
+            crate::engine::commands::NFSS[..crate::engine::commands::NFSS.len() - 1]
+                .iter()
+                .chain(&["f@encoding"])
+                .any(|n| self.out.interner.lookup(n).is_some_and(|n| of(self, n)))
+        };
+        if !unknown {
+            return false;
+        }
+        let font = self.intern("\u{4}font");
+        self.env.set_value(font, crate::engine::value::Value::Unknown, false);
+        self.diagnose(
+            Severity::Imprecision,
+            "unknown-font",
+            span,
+            "a font selected by an unknown size, family or shape: some font with unknown metrics".to_string(),
+        );
+        true
+    }
+
+    /// A hash of a call's arguments and of the input left after them, the
+    /// number of input levels that input stands on, and the same hash of
+    /// its lowest `below` levels, if it has that many: what a call met a
+    /// level deeper would hash to if the input under it were unchanged.
+    /// A level is a list with tokens left, a file or a boundary; a used-up
+    /// list holds nothing a later read could meet.
+    /// A token list counts by its length and first [`SHAPE_TOKENS`] tokens.
+    /// Last, on an approximated path, the shape as [`Machine::vague_hash`]
+    /// sees it, if the arguments hold rests of unknown text: the call walks it.
+    pub(super) fn call_shape_hash(
+        &self,
+        arguments: &[Vec<Token>],
+        below: usize,
+    ) -> (u64, usize, Option<u64>, Option<u64>) {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let mut h = crate::engine::tex::NameHash.build_hasher();
+        let (vague, mut v, mut walks) = (self.approximated, crate::engine::tex::NameHash.build_hasher(), false);
+        for a in arguments {
+            a.len().hash(&mut h);
+            a.iter().for_each(|t| h.write_u64(t.tok.word()));
+            walks |= vague && self.vague_hash(a, &mut v);
+        }
+        // Each level's hash is chained onto the levels under it and kept with its frame
+        // ([`Shapes`]): only the frames read or pushed since the last call are hashed.
+        // The loose hash reads every level, so an approximated path keeps none.
+        let mut shapes = self.input.1.0.borrow_mut();
+        if vague {
+            shapes.clear();
+        }
+        for (i, frame) in self.input.iter().enumerate().skip(shapes.len()) {
+            let (under, levels) = i.checked_sub(1).map_or((0, 0), |i| shapes[i]);
+            let level = match frame {
+                Frame::Tokens { toks, pos, .. } => *pos < toks.len(),
+                Frame::Returned(t) => !t.is_empty(),
+                _ => true,
+            };
+            if !level {
+                shapes.push((under, levels));
+                continue;
+            }
+            let mut g = crate::engine::tex::NameHash.build_hasher();
+            g.write_u64(under);
+            match frame {
+                // By content, never by address: a freed list's address is
+                // reused, and where depends on allocation order.
+                Frame::Tokens { toks, pos, .. } => {
+                    // The memo holds the list, so its address names this content.
+                    let slot = ((toks.as_ptr() as usize / 8) ^ pos.wrapping_mul(0x9e37)) % SHAPE_MEMO;
+                    let mut memo = self.shape_memo.borrow_mut();
+                    let rest = &toks[*pos..];
+                    let window = &rest[..rest.len().min(SHAPE_TOKENS)];
+                    let entry = match &mut memo[slot] {
+                        Some(e) if e.1 == *pos && Rc::ptr_eq(&e.0, toks) => e,
+                        e => {
+                            let mut g = crate::engine::tex::NameHash.build_hasher();
+                            rest.len().hash(&mut g);
+                            window.iter().for_each(|t| g.write_u64(t.tok.word()));
+                            e.insert((toks.clone(), *pos, g.finish(), None))
+                        }
+                    };
+                    entry.2.hash(&mut g);
+                    // Only an approximated path reads the loose hash. It is a function of the
+                    // window alone, so computing it at the first such read gives what an
+                    // eager one would.
+                    if vague {
+                        let loose = *entry.3.get_or_insert_with(|| {
+                            // Without the length: a pile of rests in front grows every round.
+                            let mut g = crate::engine::tex::NameHash.build_hasher();
+                            self.vague_hash(window, &mut g).then(|| g.finish())
+                        });
+                        loose.unwrap_or(entry.2).hash(&mut v);
+                    }
+                }
+                Frame::Returned(t) => {
+                    t.iter().for_each(|t| g.write_u64(t.tok.word()));
+                    if vague {
+                        self.vague_hash(t, &mut v);
+                    }
+                }
+                Frame::File { mouth, .. } => (mouth.file, mouth.offset()).hash(&mut g),
+                Frame::Pseudo { mouth, at, pos, .. } => (at, mouth.offset() + pos).hash(&mut g),
+                Frame::Boundary => 0u8.hash(&mut g),
+            }
+            if let Frame::File { mouth, .. } | Frame::Pseudo { mouth, .. } = frame {
+                (mouth.file, mouth.offset()).hash(&mut v);
+            }
+            shapes.push((g.finish(), levels + 1));
+        }
+        let (all, levels) = shapes.last().copied().unwrap_or((0, 0));
+        // The arguments with the levels of hash `under`.
+        let arguments = h.finish();
+        let on = |under: u64| {
+            let mut h = crate::engine::tex::NameHash.build_hasher();
+            h.write_u64(arguments);
+            h.write_u64(under);
+            h.finish()
+        };
+        let lowest = |below| if below == 0 { 0 } else { shapes[shapes.partition_point(|s| s.1 < below)].0 };
+        (on(all), levels, (levels > below).then(|| on(lowest(below))), walks.then(|| v.finish()))
+    }
+
+    /// Hashes `toks` into `v` as a loop over unknown text sees them: a rest
+    /// of unknown text by its class, never its serial (each round splits
+    /// off a fresh one), and a run of rests of one class as one. Whether
+    /// `toks` held a rest.
+    pub(super) fn vague_hash(&self, toks: &[Token], v: &mut impl std::hash::Hasher) -> bool {
+        let (mut last, mut any) = (None, false);
+        for t in toks {
+            let word = self.rest_word(t.tok);
+            if word.is_none() || word != last {
+                v.write_u64(word.unwrap_or_else(|| t.tok.word()));
+            }
+            any |= word.is_some();
+            last = word;
+        }
+        any
+    }
+
+    /// A rest of unknown text ([`REST_SERIAL`]) as its name without the serial.
+    pub(super) fn rest_word(&self, tok: Tok) -> Option<u64> {
+        use std::hash::BuildHasher;
+        let Tok::Cs(sym) = tok else { return None };
+        if !self.out.interner.own(sym) {
+            return None;
+        }
+        let (class, tail) = self.out.interner.name(sym).strip_prefix('\u{2}')?.split_once(REST_SERIAL)?;
+        Some(crate::engine::tex::NameHash.hash_one((class, tail.trim_start_matches(|c: char| c.is_ascii_digit()))))
+    }
+
+    /// The one summary of a call: what it would expand to is unknown text,
+    /// and what the rounds before it assigned may hold anything of its
+    /// kind (tex.web § 366: the call is replaced by its expansion, so
+    /// dropping it would claim it expanded to nothing).
+    /// Whether the round since the last expansion at `key`, with the same
+    /// arguments, input and nesting and no file read, wrote the names the
+    /// round before it wrote, back to what they held then, and changed
+    /// nothing else: TeX is in the state it was in, though it assigned
+    /// (tex.web § 366). Notes this round's writes for the next.
+    pub(super) fn rewrites_last_round(
+        &mut self,
+        key: (Span, Sym),
+        site: Site,
+        shape: u64,
+        nest: (usize, usize),
+    ) -> bool {
+        let repeat = site.shape == shape && site.nest == nest && site.unread > 1;
+        if !repeat || site.effective == self.env.effective {
+            return false;
+        }
+        // The count first: the names are every write of the round, gathered for nothing otherwise.
+        let counted = site.other == self.env.effective - self.env.slot_changes;
+        let Some(names) = counted.then(|| self.env.written_since(site.assigned)).flatten() else {
+            self.site_writes.remove(&key);
+            return false;
+        };
+        let now: Rc<[(Sym, Option<Binding>)]> = names.into_iter().map(|s| (s, self.env.slot_at(s.0))).collect();
+        let same = self.site_writes.get(&key).is_some_and(|(at, then)| {
+            *at == site.assigned
+                && then.len() == now.len()
+                && then.iter().zip(now.iter()).all(|((a, x), (b, y))| a == b && crate::engine::env::same_slot(x, y))
+        });
+        self.site_writes.insert(key, (self.env.assignments, now));
+        same
+    }
+
+    pub(super) fn cut_call(&mut self, sym: Sym, span: Span, key: &'static str, nested: bool, reason: String) {
+        self.record_with(Step::Widen, sym, span, || Some("recursion"));
+        if self.cfg.verbose >= 4 {
+            crate::util::progress::note!("satex: call \\{} at {span:?} cut: {reason}", self.name(sym));
+            {
+                // Print the open expansions, innermost first, with repeats counted, to show what a nesting cycles through.
+                let mut chain: Vec<(Sym, usize)> = Vec::new();
+                for f in &self.input {
+                    if let Frame::Tokens { expanding: Some(s), .. } = f {
+                        match chain.last_mut() {
+                            Some((last, n)) if last == s => *n += 1,
+                            _ => chain.push((*s, 1)),
+                        }
+                    }
+                }
+                // Both ends: a deep recursion hides where it was entered.
+                let show = |c: &[(Sym, usize)]| -> String {
+                    c.iter().rev().map(|(s, n)| format!("\\{}×{n}", self.name(*s))).collect::<Vec<_>>().join(" ")
+                };
+                let text = match chain.len() {
+                    n if n > 80 => format!("{} … {}", show(&chain[n - 60..]), show(&chain[..20])),
+                    _ => show(&chain),
+                };
+                crate::util::progress::note!("satex:   open, innermost first: {text}");
+                if let Some(m) = self.env.meaning(sym).as_macro() {
+                    let body = crate::engine::tex::detokenize(&m.replacement_text, &self.out.interner);
+                    let body: String = body.chars().take(300).collect();
+                    crate::util::progress::note!("satex:   its text: {body}");
+                }
+            }
+        }
+        self.diagnose(
+            Severity::Imprecision,
+            "recursion-widened",
+            span,
+            format!("\\{}: {reason}; what it would expand to and what it would assign are not known", self.name(sym)),
+        );
+        // A nesting recursion is cut back to where it began, but never past
+        // the current file. The text its rounds stacked up would only run
+        // after it returned, which it never does. Hitting `expansion_depth`
+        // is also reported as a limit. A call site that repeats without
+        // nesting is summarized like a loop.
+        if key == "expansion_depth" {
+            self.limit_reached(key, span);
+        }
+        if nested {
+            let file = self.input.iter().rposition(|f| matches!(f, Frame::File { .. })).map_or(0, |i| i + 1);
+            let first =
+                self.input.iter().position(|f| matches!(f, Frame::Tokens { expanding: Some(s), .. } if *s == sym));
+            if let Some(i) = first.map(|i| i.max(file)) {
+                let places = self.input.iter().take(i).filter_map(explore::place).count();
+                self.unwind((places, self.conds.len(), self.env.depth()), span);
+            }
+        }
+        self.approximated = true;
+        self.scratch.summarized.insert(span);
+        // The skipped rounds would write the same names as the rounds that ran,
+        // so widen only the names written since the recursion began. Writes
+        // before it, or undone by a closed group, are not the call's.
+        let mark = self.expansion_sites.get(&(span, sym)).map_or(0, |site| site.recent);
+        self.widen_since(mark);
+        self.taint_after_cut();
+        let unknown = self.unknown_text(Unk::Any, span);
+        self.push_tokens(Rc::from(vec![unknown]));
+    }
+
+    pub(super) fn expand_macro(&mut self, sym: Sym, m: Rc<MacroDef>, span: Span) {
+        let head = std::mem::take(&mut self.head_call);
+        if self.out.timings.is_enabled() {
+            self.out.timings.count_call(sym);
+        }
+        if self.join_hooks.contains(&sym)
+            // The analysis's own look, not TeX's: no read is logged.
+            || self.join_commands.iter().any(|&c| {
+                self.env.peek(c.0).and_then(|b| b.meaning.as_macro()).is_some_and(|d| Rc::ptr_eq(d, &m))
+            })
+        {
+            self.at_join = Some(JoinAt::Command);
+        }
+        let (within, defs) = (self.within.last().map(|(_, n)| *n), self.env.link_defs(sym));
+        let definition = defs.first().copied();
+        // A package being cached logs the read by name ([`Machine::link_reads`]).
+        let node = match self.package_capture.is_some() {
+            true => self.out.graph.push(VertexTag::MacroCall, sym, span, within, &self.cds),
+            false => self.out.graph.call(sym, span, within, &self.cds, &defs),
+        };
+        if self.package_capture.is_some() {
+            self.link_reads(node, sym, &defs);
+        }
+        if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.building_kernel) {
+            self.out.calls.add(caller, sym);
+        }
+        self.observe_call(sym, span);
+        if self.unknown_font_pick(sym, span) {
+            return;
+        }
+        if self.stubbed(sym, &defs) {
+            self.expand_stub(sym, node, span);
+            return;
+        }
+        if self.message_output_only(sym, &m, span) {
+            return;
+        }
+        if self.building_kernel && self.cfg.fast && self.expand_concrete(sym, &m, span, node) {
+            return;
+        }
+
+        // Decide on widening before reading the arguments. Otherwise a cut
+        // tail-recursive loop would have already consumed the next round's
+        // tokens, and with them the rest of the file.
+        self.end_used_up_lists();
+        let depth = self.expanding.get(sym.0 as usize).copied().unwrap_or(0);
+        // The repeat count only counts while the source position does not move.
+        // Otherwise a site that tripped once would stay tripped (it once stopped
+        // `\DeclareMathSymbol` after 32 calls).
+        let site = self
+            .expansion_sites
+            .get(&(span, sym))
+            .filter(|site| site.progress == self.site_progress())
+            .map_or(0, |site| site.repeats);
+        // On an approximated path, a call site open more than `recursion_depth`
+        // times at once is a recursion over unknown values that nests instead
+        // of reading on, and no round would end it. With known values it runs
+        // as in TeX.
+        let rounds = usize::from(self.limits.recursion_depth);
+        if usize::from(depth) > rounds && self.approximated {
+            let graph = &self.out.graph;
+            let here =
+                self.within.iter().filter(|(s, n)| *s == sym && graph.vertex(*n).is_some_and(|v| v.span == span));
+            let nested = here.count();
+            if nested > rounds {
+                self.cut_call(sym, span, "recursion_depth", true, format!("open {nested} times at this call"));
+                return;
+            }
+        }
+        if depth >= self.limits.expansion_depth || site > self.limits.site_expansions {
+            let key = if depth >= self.limits.expansion_depth { "expansion_depth" } else { "site_expansions" };
+            let nested = depth >= self.limits.expansion_depth;
+            self.cut_call(
+                sym,
+                span,
+                key,
+                nested,
+                format!("re-entered {depth} times, expanded {site} times at this call"),
+            );
+            return;
+        }
+
+        self.scan_abandoned = false;
+        self.arm_assumed = false;
+        self.call_in_library = !self.own_file(span.file);
+        // The macro, by where its body was defined: call spans of library
+        // code may all be the document command's.
+        let at = m.replacement_text.first().map_or(span, |t| t.span);
+        let site = self.scratch.arg_site.replace(at);
+        let outer_reading = self.reading.replace(span);
+        self.scratch.family_call = self.is_unknown_name(sym);
+        let mut arguments = self.read_arguments(sym, &m);
+        self.mark_one_choice(&m, &mut arguments);
+        self.reading = outer_reading;
+        self.scratch.arg_site = site;
+        crate::analysis::observe::between_angles(self, &m.parameter_text, &arguments);
+        let abandoned = self.scan_abandoned;
+        if let Some(watch) = &mut self.probe {
+            let text = &m.parameter_text;
+            let delimited: Vec<bool> = (1..=arguments.len())
+                .map(|n| {
+                    let at = text.items.iter().position(|i| matches!(i, ParamItem::Param(k, _) if *k as usize == n));
+                    at.is_some_and(|at| match text.items.get(at + 1) {
+                        Some(ParamItem::Lit(_)) => true,
+                        None => text.brace_end,
+                        _ => false,
+                    })
+                })
+                .collect();
+            watch.bound(sym, &arguments, &delimited);
+        }
+        // tex.web §§ 395-396: a runaway after a scan took unknown text to hold
+        // no delimiter refutes that arm, satex's own split: the other arm ended
+        // the argument in that text.
+        if self.runaway != Runaway::No && std::mem::take(&mut self.arm_assumed) && self.may_refute(span) {
+            self.runaway = Runaway::No;
+            self.refute();
+            return;
+        }
+        if self.runaway != Runaway::No {
+            let text = match self.runaway {
+                Runaway::Mismatch => format!("Use of \\{} doesn't match its definition", self.name(sym)),
+                _ => format!("Paragraph ended before \\{} was complete", self.name(sym)),
+            };
+            let unknown_arm = self.blind || self.took_unknown_arm();
+            self.refute_if(unknown_arm, &text, span);
+        }
+        let runaway = std::mem::take(&mut self.runaway);
+        if runaway != Runaway::No {
+            if self.cfg.verbose >= 4 {
+                let read: Vec<String> = arguments
+                    .iter()
+                    .map(|a| crate::engine::tex::detokenize(&a[..a.len().min(48)], &self.out.interner))
+                    .collect();
+                let pending = self.pending_lists();
+                let ahead = crate::engine::tex::detokenize(&pending[..pending.len().min(48)], &self.out.interner);
+                let unk = self.unknown;
+                let from: Vec<String> = arguments
+                    .iter()
+                    .flatten()
+                    .filter(|t| matches!(t.tok, Tok::Cs(c) if c == unk))
+                    .map(|t| {
+                        let f = self.out.file_name(t.span.file);
+                        format!("{}:{}:{}", f.rsplit('/').next().unwrap_or(f), t.span.line, t.span.col)
+                    })
+                    .collect();
+                crate::util::progress::note!(
+                    "satex: runaway in \\{}: arguments {read:?}; unknown from {from:?}; ahead: {ahead}",
+                    self.name(sym)
+                );
+            }
+            // tex.web § 396: the call is dropped. Only a `\par` in a non-`\long`
+            // macro reports it here; `\outer` was reported where it was met.
+            if runaway == Runaway::Cut {
+                // The delimiters of the arguments read before the last one.
+                let last = u8::try_from(arguments.len()).unwrap_or(u8::MAX);
+                let items =
+                    m.parameter_text.items.iter().take_while(|i| !matches!(i, ParamItem::Param(k, _) if *k >= last));
+                let delimiters: Vec<Tok> =
+                    items.filter_map(|i| if let ParamItem::Lit(t) = i { Some(*t) } else { None }).collect();
+                self.loosen_lost_closers(&arguments, &delimiters, span);
+            }
+            let name = self.name(sym).to_string();
+            let message = match runaway {
+                Runaway::Par => format!("Paragraph ended before \\{name} was complete; the call is abandoned"),
+                Runaway::FileEnded => format!("File ended while scanning use of \\{name}: its argument never closes"),
+                Runaway::Mismatch => format!("Use of \\{name} doesn't match its definition; the call is abandoned"),
+                _ => return,
+            };
+            self.diagnose(Severity::Warning, "runaway-argument", span, message);
+            return;
+        }
+        self.record_argument_values(sym, node, &arguments);
+        let recorded = if self.cfg.record_arguments {
+            arguments.iter().map(|a| a.clone().into_boxed_slice()).collect()
+        } else {
+            Vec::new()
+        };
+        let resolved = MeaningKind::Macro(definition.unwrap_or(node));
+        // The site as the rest of this call finds it: nothing before the round's own update
+        // below writes it.
+        let last = self.note_expansion(sym, span, resolved, Some(node), recorded);
+        let visits = last.repeats;
+        self.note_repeated_load(sym, &arguments);
+        let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);
+        if head && self.replay_memo(sym, &m, &arguments) {
+            return;
+        }
+        if self.summarize_call(call_key, &arguments) {
+            return;
+        }
+        let unknown_operands = arguments.iter().any(|a| self.has_unknown(a));
+
+        let depth = self.expanding.get(sym.0 as usize).copied().unwrap_or(0);
+        // Compare this expansion's arguments with the last one at this site. A
+        // recursion that re-enters the same site without reading further only
+        // terminates if its arguments get smaller.
+        let size: usize = arguments.iter().map(Vec::len).sum();
+        let below = last.levels;
+        let (shape, levels, under, vague) = self.call_shape_hash(&arguments, below);
+        let nest = (self.conds.len(), self.env.depth());
+        let effective = self.env.effective;
+        let rewritten = self.rewrites_last_round((span, sym), last, shape, nest);
+        let (other, assigned) = (effective - self.env.slot_changes, self.env.assignments);
+        let (shrinking, unread, deeper, cycled, vagued, since) = match self.expansion_sites.get_mut(&(span, sym)) {
+            Some(site) => {
+                let since = site.assigned;
+                site.save((span, sym), &mut self.undo, self.undo_mark, true);
+                let outside = nest.0 >= site.nest.0 && nest.1 >= site.nest.1;
+                // Deeper on the input stack, with the last round's input still
+                // unread below what that round left on top, and nothing written
+                // since: this round reads what the last one did and stacks the
+                // same again (tex.web § 366).
+                let stacked = under == Some(site.shape) && levels > site.levels && site.effective == effective;
+                // At a shallower scan than the last round: nested scans are
+                // unwinding (l3fp's `\__fp_fixed_div_int_pack:Nw` closes one
+                // `\numexpr` each time), which ends with the scans. The count is
+                // kept, so a recursion that dips between rounds still counts.
+                let unwinding = self.step_depth < site.scans;
+                // Deeper in groups only counts inside the last round's innermost
+                // group: a sibling path met the site in groups of its own.
+                let inside = self.env.group_id_at(site.nest.1) == site.group;
+                let grew = outside && inside && !unwinding && (stacked || site.shape == shape && nest != site.nest);
+                site.deeper = if grew {
+                    site.deeper + 1
+                } else if unwinding {
+                    site.deeper
+                } else {
+                    0
+                };
+                site.stacked = if grew && stacked { site.stacked + 1 } else { 0 };
+                let same = site.shape == shape
+                    && nest == site.nest
+                    && (site.effective == effective || rewritten)
+                    && site.scans == self.step_depth;
+                // Only fresh rests differ: the round split them off the text it walks.
+                let alike = vague.is_some_and(|v| v == site.vague)
+                    && shape != site.shape
+                    && nest == site.nest
+                    && site.scans == self.step_depth;
+                site.vagued = if alike { site.vagued + 1 } else { 0 };
+                site.vague = vague.unwrap_or(0);
+                site.scans = self.step_depth;
+                site.cycled = if same { site.cycled + 1 } else { 0 };
+                (site.shape, site.levels, site.nest, site.effective) = (shape, levels, nest, effective);
+                site.group = self.env.group_id();
+                (site.other, site.assigned) = (other, assigned);
+                let shrank = size < std::mem::replace(&mut site.size, size);
+                (shrank, site.unread, (site.deeper, site.stacked), site.cycled, site.vagued, since)
+            }
+            None => (true, 1, (0, 0), 0, 0, u64::MAX),
+        };
+        if self.loop_cut.take_if(|s| *s == sym).is_some() {
+            self.cut_call(
+                sym,
+                span,
+                "cycle_after",
+                false,
+                "it carries a loop that meets a state it was in before".into(),
+            );
+            return;
+        }
+        // A state seen before repeats forever (tex.web § 366). The path ends if
+        // another one waits; otherwise it is summarized and the run continues.
+        if self.limits.cycle_after > 0 && cycled >= u32::from(self.limits.cycle_after) {
+            let alone = !self.on_paths() || self.waiting == 0;
+            self.diagnose(
+                Severity::Warning,
+                "endless-loop",
+                span,
+                format!("\\{} meets the state it was in before: possible endless loop", self.name(sym)),
+            );
+            // A call in a loop's body (`\null` in `\@whilesw`) repeats with
+            // the loop, and cutting it leaves the loop running. The loop is
+            // the outermost expansion opened since this call's last round. A
+            // carrier that is not called again leaves the cut to the next
+            // round here.
+            let carrier = self.input.iter().find_map(|f| match f {
+                Frame::Tokens { expanding: Some(s), upper: false, at, .. } if at.2 > since => Some(*s),
+                _ => None,
+            });
+            match (alone, carrier) {
+                (true, Some(carrier)) if carrier != sym && cycled == u32::from(self.limits.cycle_after) => {
+                    self.loop_cut = Some(carrier)
+                }
+                (true, _) => {
+                    return self.cut_call(
+                        sym,
+                        span,
+                        "cycle_after",
+                        false,
+                        "it meets the state it was in before".into(),
+                    );
+                }
+                (false, _) => return self.end_path(),
+            }
+        }
+        // The state of the last round but for the rests of unknown text the
+        // call walks, `widen_after` rounds in a row: a loop over unknown text
+        // that need not fork. Cut like a loop (forced convergence), never an
+        // endless loop: TeX may end it.
+        // At least one repeat: `widen_after: 0` must not cut calls that never recurred.
+        if vagued >= u32::from(self.limits.widen_after).max(1) {
+            let reason = "re-entered in the state it was in but for which unknown text it walks".into();
+            return self.cut_call(sym, span, "widen_after", false, reason);
+        }
+        // Same arguments and input, only deeper in conditionals or groups each
+        // time: every round repeats the last, so none ends it.
+        let (deeper, stacked) = deeper;
+        let nesting = deeper > u32::from(self.limits.widen_after);
+        // A re-entry with an abandoned scan and no shrinking argument looks in
+        // the same place again, so widen at `recursion_depth`, not the site bound.
+        let rounds = u32::from(self.limits.recursion_depth);
+        // A quark (`\q_nil`) expands to itself: a fixed point, cut after `rounds`.
+        let self_fixed_point = arguments.is_empty()
+            && m.replacement_text.len() == 1
+            && matches!(m.replacement_text[0].tok, Tok::Cs(s) if s == sym);
+        // `abandoned` cuts even while the arguments shrink: the remainder of a
+        // guessed split can shrink forever (a corrupted `array` column preamble).
+        let stuck = nesting
+            || (abandoned && visits > rounds && visits <= self.limits.site_expansions)
+            || (self_fixed_point && !shrinking && visits > rounds && visits <= self.limits.site_expansions);
+        // A recursion that assigns in every round escapes `repeats`, so also
+        // count rounds that read nothing new (tex.web § 366). The factor 16 was
+        // measured.
+        let never_read = self.limits.site_expansions.saturating_mul(16);
+        let spinning = self.approximated && unread > never_read;
+        if depth >= self.limits.expansion_depth || visits > self.limits.site_expansions || stuck || spinning {
+            // No counts in the message, so the same cut met again is one finding.
+            let reason = if depth >= self.limits.expansion_depth {
+                "re-entered past limits.expansion_depth".to_string()
+            } else if spinning {
+                "expanded again and again without reading on, whatever it assigned".to_string()
+            } else if nesting {
+                "re-entered with the same arguments and input, nested deeper each time".to_string()
+            } else if self_fixed_point {
+                "expanded again and again into itself".to_string()
+            } else if stuck {
+                "expanded again and again without finding the delimiter its argument ends at".to_string()
+            } else {
+                "expanded past limits.site_expansions without reading on".to_string()
+            };
+            let key = match () {
+                _ if depth >= self.limits.expansion_depth => "expansion_depth",
+                _ if stuck => "recursion_depth",
+                _ => "site_expansions",
+            };
+            // Every round the same, in the same state, each on the last one's
+            // input: on a path TeX takes this never returns, and TeX's stacks
+            // overflow (tex.web § 94), a fatal error.
+            if nesting && stacked > u32::from(self.limits.widen_after) {
+                let msg = format!("TeX capacity exceeded, sorry (\\{} never returns)", self.name(sym));
+                self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+            }
+            self.cut_call(sym, span, key, nesting || depth >= self.limits.expansion_depth, reason);
+            return;
+        }
+
+        // The detail is what this exact definition inserts; later definitions
+        // of the same name must not replace it.
+        let interner = &self.out.interner;
+        let inserts = (self.cfg.trace)
+            .then(|| substitute(&m, &arguments, 512).map(|b| crate::engine::tex::detokenize(&b, interner)))
+            .flatten();
+        let traced = self.out.trace.len();
+        self.record_with(Step::Expand, sym, span, || inserts);
+        if let Some(event) = self.out.trace.get_mut(traced) {
+            let interner = &self.out.interner;
+            let text = |t: &[Token]| crate::engine::tex::detokenize(t, interner).into();
+            event.call = Some(Box::new(TracedCall {
+                parameters: m.parameter_text.render(interner).into(),
+                body: text(&m.replacement_text),
+                arguments: arguments.iter().map(|a| text(a)).collect(),
+            }));
+        }
+        // The budget bounds what an expansion adds. Its arguments were already
+        // in the input (a `filecontents` line read from the file is one
+        // argument, however long), and each `#n` copies one.
+        let handed: usize = arguments.iter().map(Vec::len).max().unwrap_or(0);
+        let copies = m.replacement_text.iter().filter(|t| matches!(t.tok, Tok::Param(_))).count();
+        let limit = self.cfg.limits.expansion_tokens.saturating_add(handed.saturating_mul(copies));
+        let Some(body) = substitute_parts(&m, &arguments, limit) else {
+            self.diagnose(
+                Severity::Unsupported,
+                "expansion-too-large",
+                span,
+                format!("\\{} would expand beyond the token limit", self.name(sym)),
+            );
+            self.limit_reached("expansion_tokens", span);
+            return;
+        };
+        self.end_used_up_lists();
+        self.bump_expanding(sym, 1);
+        // Until the file is read again, everything is attributed to the last
+        // call read from the file: what an expansion leaves for the main loop
+        // is still that call's doing.
+        if self.out.graph.reader.is_none() {
+            self.out.graph.set_reader(Some(node));
+        }
+        crate::push_shared(&mut self.within, (sym, node));
+        let before = self.input.len();
+        self.record_call(call_key, &m, unknown_operands, &arguments, head);
+        self.push_parts(body, sym);
+        if self.input.len() == before {
+            Rc::make_mut(&mut self.within).pop();
+        }
+    }
+
+    pub(super) fn record_argument_values(&mut self, sym: Sym, node: NodeId, arguments: &[Vec<Token>]) {
+        let called = self.out.graph.vertex(node).map(|v| v.span.file);
+        if let Some(first) = arguments.first().and_then(|a| a.first())
+            && called.is_some_and(|f| self.own_file(f))
+        {
+            self.project_call = Some((sym, first.span));
+        }
+        if self.cfg.record_arguments {
+            // Only arguments the document wrote. Library calls would fill
+            // `limits.vertices` before the document is read.
+            for argument in arguments.iter().filter(|a| !a.is_empty()) {
+                let first = argument[0];
+                if !self.own_file(first.span.file) {
+                    continue;
+                }
+                let named = argument.iter().find_map(Token::cs).unwrap_or(sym);
+                let value = self.out.graph.push(VertexTag::Value, named, first.span, Some(node), &self.cds);
+                self.out.graph.edge(node, value, EdgeKind::ARGUMENT);
+                // An argument depends on whatever its tokens name.
+                for token in argument.iter() {
+                    let Tok::Cs(referenced) = token.tok else { continue };
+                    let defs = self.env.link_defs(referenced);
+                    self.link_reads(value, referenced, &defs);
+                }
+            }
+        }
+    }
+
+    /// Whether `sym`'s expansion is a configured stub (`stubs:`): only while
+    /// its definition is not the document's own.
+    pub(super) fn stubbed(&mut self, sym: Sym, defs: &[NodeId]) -> bool {
+        if self.cfg.stubs.is_empty() || self.building_kernel {
+            return false;
+        }
+        if self.stubs.is_none() {
+            let stubs = self.cfg.stubs.clone();
+            let table = stubs
+                .into_iter()
+                .map(|(name, stub)| (self.intern(crate::engine::tex::bare_name(&name)), stub))
+                .collect();
+            self.stubs = Some(Rc::new(table));
+        }
+        if !self.stubs.as_ref().is_some_and(|t| t.contains_key(&sym)) {
+            return false;
+        }
+        // Only a stub looks at whether the name has definition sites.
+        self.env.defs(sym);
+        let Some(file) = defs.first().and_then(|d| self.out.graph.vertex(*d)).map(|v| v.span.file) else {
+            return true;
+        };
+        let files = &self.out.files;
+        let own = |kind| matches!(kind, LoadKind::Input | LoadKind::Include | LoadKind::Conditional);
+        let absolute = |p: &std::path::Path| {
+            let p = if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p };
+            std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
+        };
+        let root = files.first().map(|f| std::path::Path::new(&f.path).parent().map(absolute));
+        let info = files.get(file as usize);
+        !info.is_some_and(|f| {
+            own(f.kind)
+                && root
+                    .as_ref()
+                    .is_some_and(|r| r.as_ref().is_none_or(|r| absolute(std::path::Path::new(&f.path)).starts_with(r)))
+        })
+    }
+
+    /// A stub (`stubs:`) in place of the expansion: the arguments are read
+    /// and recorded, the result left, and `sets` made unknown.
+    pub(super) fn expand_stub(&mut self, sym: Sym, node: NodeId, span: Span) {
+        use crate::engine::tex::ArgType;
+        use crate::project::config::{StubKind, StubResult};
+        let Some(stub) = self.stubs.as_ref().and_then(|t| t.get(&sym)).cloned() else { return };
+        let outer = std::mem::replace(&mut self.long_argument, true);
+        let arguments = match (&stub.until, &stub.args) {
+            (Some(until), _) => {
+                let mut delimiter = Vec::new();
+                let mut rest = until.chars().peekable();
+                while let Some(c) = rest.next() {
+                    if c == '\\' {
+                        let mut name = String::new();
+                        while let Some(&l) = rest.peek().filter(|l| l.is_alphabetic() || matches!(l, '@' | '_' | ':')) {
+                            name.push(l);
+                            rest.next();
+                        }
+                        let sym = self.intern(&name);
+                        delimiter.push(Tok::Cs(sym));
+                    } else {
+                        delimiter.push(Tok::Chr(c, if c.is_alphabetic() { Catcode::Letter } else { Catcode::Other }));
+                    }
+                }
+                vec![self.read_delimited(&delimiter, true)]
+            }
+            (None, args) => {
+                let items = args
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .map(|c| match c {
+                        's' => ArgType::Star,
+                        'o' => ArgType::Optional(None),
+                        _ => ArgType::Mandatory,
+                    })
+                    .collect();
+                self.read_signature(&ArgSpec { items, raw: String::new() })
+            }
+        };
+        self.long_argument = outer;
+        self.record_argument_values(sym, node, &arguments);
+        let recorded = if self.cfg.record_arguments {
+            arguments.iter().map(|a| a.clone().into_boxed_slice()).collect()
+        } else {
+            Vec::new()
+        };
+        self.count_expansion(sym, span, MeaningKind::Macro(node), Some(node), recorded);
+        let sets: Vec<(String, Option<crate::project::config::StubResult>)> = match &stub.sets {
+            crate::project::config::StubSets::Names(names) => names.iter().map(|n| (n.clone(), None)).collect(),
+            crate::project::config::StubSets::Typed(map) => map.iter().map(|(n, r)| (n.clone(), r.clone())).collect(),
+        };
+        for (name, typed) in sets {
+            let target = self.intern(crate::engine::tex::bare_name(&name));
+            let text = typed.as_ref().and_then(|r| self.stub_text(r, span));
+            match (self.env.meaning(target), text) {
+                // A register keeps its meaning, only what it holds is lost.
+                (Meaning::Register(kind, n), _) => {
+                    let cell = self.register_sym(kind, i64::from(n));
+                    let value = match typed {
+                        Some(StubResult::Number { number: [lo, hi] }) => crate::engine::value::Value::Num {
+                            quantity: crate::engine::value::Quantity::Int,
+                            num: crate::engine::value::Num::range(lo, hi),
+                        },
+                        _ => crate::engine::value::Value::Unknown,
+                    };
+                    self.env.set_value(cell, value, true);
+                }
+                (_, Some(body)) => {
+                    let meaning = self.make_macro(crate::engine::tex::ParameterText::default(), body);
+                    self.env.set(target, crate::engine::env::Binding::new(meaning, node), true);
+                }
+                _ => self.env.set(target, crate::engine::env::Binding::new(Meaning::Unknown, node), true),
+            }
+        }
+        match &stub.result {
+            StubResult::Plain(StubKind::Box) => {
+                self.append_item(crate::engine::mode::Item::Unknown);
+            }
+            StubResult::Box { bounds } => {
+                let dims = [&bounds.width, &bounds.height, &bounds.depth].map(|b| self.stub_dim(b));
+                self.append_item(crate::engine::mode::Item::Box(dims));
+            }
+            result => {
+                if let Some(text) = self.stub_text(result, span).filter(|t| !t.is_empty()) {
+                    self.push_tokens(Rc::from(text));
+                }
+            }
+        }
+        if self.stub_said.insert(sym) {
+            let name = self.name(sym).to_string();
+            self.diagnose(
+                Severity::Assumption,
+                "stubbed",
+                span,
+                format!("\\{name} was stubbed: its internals were not followed (`stubs:` in satex.yaml)"),
+            );
+        }
+    }
+
+    /// The unknown text a stub result stands for, typed with the narrowest
+    /// class the configuration names. `None` for a box.
+    pub(super) fn stub_text(&mut self, result: &crate::project::config::StubResult, span: Span) -> Option<Vec<Token>> {
+        use crate::project::config::{StubKind, StubResult};
+        let dimension = TextClass::NUMBER.union(TextClass::LETTER);
+        Some(match result {
+            StubResult::Plain(StubKind::Nothing) => Vec::new(),
+            StubResult::Plain(StubKind::Number) => {
+                self.digits_in(crate::engine::value::Num::range(-2_147_483_647, 2_147_483_647), span)
+            }
+            StubResult::Number { number: [lo, hi] } => self.digits_in(crate::engine::value::Num::range(*lo, *hi), span),
+            StubResult::Plain(StubKind::Dimen) => vec![self.unknown_text(Unk::Class(dimension, true, None, &[]), span)],
+            StubResult::Plain(StubKind::Text) => vec![self.unknown_text(Unk::Any, span)],
+            StubResult::Text { text } => {
+                let (class, one) = match text.as_str() {
+                    "digits" => (TextClass::DIGIT, true),
+                    "number" => (TextClass::NUMBER, true),
+                    "dimension" => (dimension, true),
+                    "cs-free" => (TextClass(TextClass::ANY.0 & !TextClass::CS.0), false),
+                    _ => (TextClass::ANY, false),
+                };
+                vec![self.unknown_text(Unk::Class(class, one, None, &[]), span)]
+            }
+            StubResult::Plain(StubKind::Box) | StubResult::Box { .. } => return None,
+        })
+    }
+
+    /// A box side's interval from its two bounds; unbounded when absent.
+    pub(super) fn stub_dim(&mut self, bounds: &Option<[String; 2]>) -> crate::engine::mode::Dim {
+        let Some([lo, hi]) = bounds else { return crate::engine::mode::Dim::ANY };
+        let (lo, hi) = (self.stub_bound(lo, true), self.stub_bound(hi, false));
+        crate::engine::mode::Dim::range(lo, hi)
+    }
+
+    /// One bound: a length register's current interval end, or a dimension
+    /// in `pt`, `bp`, `in`, `cm`, `mm` or `sp` (a bare number is `pt`).
+    pub(super) fn stub_bound(&mut self, text: &str, low: bool) -> i64 {
+        let max = crate::engine::value::MAX_DIMEN;
+        let text = text.trim();
+        if let Some(name) = text.strip_prefix('\\') {
+            let sym = self.intern(name);
+            let cell = match self.env.meaning(sym) {
+                Meaning::Register(kind, n) => self.register_sym(kind, i64::from(n)),
+                _ => sym,
+            };
+            return match self.env.num(cell) {
+                Some((_, num)) => {
+                    if low {
+                        num.lo
+                    } else {
+                        num.hi
+                    }
+                }
+                None => {
+                    if low {
+                        -max
+                    } else {
+                        max
+                    }
+                }
+            };
+        }
+        let split = text.find(|c: char| c.is_alphabetic()).unwrap_or(text.len());
+        let (number, unit) = text.split_at(split);
+        let ratio = crate::engine::value::UNITS.iter().find(|(u, _, _)| *u == unit.trim() && *u != "mu");
+        let per_pt = match (unit.trim(), ratio) {
+            ("", _) => 65536.0,
+            (_, Some(&(_, n, d))) => 65536.0 * n as f64 / d as f64,
+            _ => return if low { -max } else { max },
+        };
+        match number.trim().parse::<f64>() {
+            Ok(n) if low => (n * per_pt).floor() as i64,
+            Ok(n) => (n * per_pt).ceil() as i64,
+            Err(_) => {
+                if low {
+                    -max
+                } else {
+                    max
+                }
+            }
+        }
+    }
+}

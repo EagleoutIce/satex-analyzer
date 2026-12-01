@@ -1,0 +1,276 @@
+//! Assignments and catcode changes.
+
+use super::*;
+
+impl<'a> Machine<'a> {
+    /// `\aftergroup⟨token⟩` (tex.web § 326).
+    pub fn defer_after_group(&mut self) {
+        let Some(token) = self.next_token() else { return };
+        self.env.save_after(token);
+    }
+
+    /// Give a register a value: a definition of that register at this point.
+    /// The value does not depend on the one it held, so a scratch register
+    /// written here does not drag in whatever wrote it last.
+    pub fn assign(&mut self, name: Sym, value: crate::engine::value::Value, global: bool, span: Span) {
+        self.assign_through(name, name, value, global, span);
+    }
+
+    /// An assignment written as `via` that stores into `name`: `\gap=1pt`
+    /// after `\skipdef\gap=44` sets `\skip44`, and the vertex keeps the
+    /// name the source used.
+    pub fn assign_through(
+        &mut self,
+        via: Sym,
+        name: Sym,
+        value: crate::engine::value::Value,
+        global: bool,
+        span: Span,
+    ) {
+        self.assign_with(via, name, value, global, span, false);
+    }
+
+    /// An assignment built out of the old value: `\advance`, `\multiply`,
+    /// `\divide`.  It reads the definitions in force.
+    pub fn assign_from_old(
+        &mut self,
+        via: Sym,
+        name: Sym,
+        value: crate::engine::value::Value,
+        global: bool,
+        span: Span,
+    ) {
+        self.assign_with(via, name, value, global, span, true);
+    }
+
+    pub(super) fn assign_with(
+        &mut self,
+        via: Sym,
+        name: Sym,
+        value: crate::engine::value::Value,
+        global: bool,
+        span: Span,
+        derived: bool,
+    ) {
+        // An assignment a macro makes on behalf of a register the file named
+        // (`\setlength{\gap}` running `\gap#2`) happens at that call.
+        let span = match self.file_call {
+            Some((_, call)) if via != name && call.file != span.file => call,
+            _ => span,
+        };
+        if let Some(line) = self.source_extent(span) {
+            self.out.graph.note_extent(span, line);
+        }
+        let within = self.within.last().map(|(_, node)| *node);
+        let node = self.out.graph.push(VertexTag::VariableDefinition, via, span, within, &self.cds);
+        if via != name {
+            let defs = self.env.link_defs(via);
+            self.link_reads(node, via, &defs);
+        }
+        // Assigning a register reads nothing of the value it held. A package
+        // cache counts it as a read only when the name means something else.
+        let tracking = self.env.track_reads(false);
+        let mut binding = self.env.kept(name).cloned().unwrap_or_else(|| Binding::builtin(Meaning::Unknown));
+        self.env.track_reads(tracking);
+        self.env.note_read(name, crate::engine::env::ReadKind::Kept);
+        if derived {
+            let defs = binding.defs.clone();
+            self.link_reads(node, name, &defs);
+        }
+        // A global assignment made while expanding outlives the expansion.
+        if let (true, Some(caller)) = (global, within) {
+            self.out.graph.edge(node, caller, EdgeKind::SIDE_EFFECT_ON_CALL);
+        }
+        if let Some(call) = self.out.graph.reader {
+            self.out.graph.made_by(node, call);
+        }
+        let shown = self.cfg.trace.then(|| match derived {
+            true => format!("{} → {}", binding.value.render(), value.render()),
+            false => value.render(),
+        });
+        binding.value = value;
+        binding.defs = self.def_sites(name, node).into();
+        binding.certain = self.cds.is_empty();
+        self.env.set(name, binding, global);
+        self.record_with(Step::Assign, name, span, || shown);
+    }
+
+    /// The graph side of an assignment whose value is already in place: a
+    /// definition of `name` here that reads the ones it replaces, as
+    /// [`Machine::assign`] records one.
+    pub fn note_assignment(&mut self, name: Sym, global: bool, span: Span) {
+        let within = self.within.last().map(|(_, node)| *node);
+        let node = self.out.graph.push(VertexTag::VariableDefinition, name, span, within, &self.cds);
+        let defs = self.env.link_defs(name);
+        self.link_reads(node, name, &defs);
+        if let Some(call) = self.out.graph.reader {
+            self.out.graph.made_by(node, call);
+        }
+        let sites = self.def_sites(name, node);
+        if let Some(mut binding) = self.env.get(name).cloned() {
+            binding.defs = sites.into();
+            self.env.set(name, binding, global);
+        }
+    }
+
+    /// `\catcode` is a local assignment, so the old value goes on the save
+    /// stack and the enclosing group restores it.
+    pub fn set_catcode(&mut self, character: char, catcode: Catcode) {
+        self.leak_catcode_recs();
+        self.region_catcode(character);
+        let was = self.catcodes.get(character) == Catcode::Letter;
+        if character.is_ascii_punctuation() && was != (catcode == Catcode::Letter) {
+            let depth = self.env.depth();
+            self.letters_depth = Some(self.letters_depth.map_or(depth, |d| d.min(depth)));
+            self.note_letter(character, !was);
+        }
+        self.env.save_catcode_state(character, self.catcodes.get(character), self.catcodes.may(character));
+        self.catcodes.set(character, catcode);
+    }
+
+    /// The punctuation characters that are letters now: `@` after `\makeatletter`.
+    pub(super) fn letters(&self) -> Vec<char> {
+        (b'!'..=b'~')
+            .map(char::from)
+            .filter(|c| c.is_ascii_punctuation() && self.catcodes.get(*c) == Catcode::Letter)
+            .collect()
+    }
+
+    /// `character` became a letter or stopped being one, at the user's line that caused it.
+    pub(super) fn note_letter(&mut self, character: char, letter: bool) {
+        let site = self.call_site(Span::default());
+        if self.own_file(site.file) && self.out.facts.letters.len() < self.cfg.limits.facts {
+            self.out.facts.letters.push((site, character, letter));
+        }
+    }
+
+    /// `\catcode` through a character number satex could not pin down
+    /// (tex.web § 1232): each character `abs` spans (all for `None`) keeps
+    /// its old category or takes one of `cats`. The save stack cannot put
+    /// back what was never one character's, so the enclosing group does not end it.
+    /// Under `analysis.assume_unknown_char_catcode` a structural character
+    /// (category neither letter nor other) is assumed not to be the one.
+    pub fn set_catcodes_reach(&mut self, abs: Option<crate::engine::value::Num>, cats: u16, span: Span) {
+        let top = i64::from(char::MAX as u32);
+        let (lo, hi) = abs.map_or((0, top), |n| (n.lo.clamp(0, top), n.hi.clamp(0, top)));
+        self.leak_call_recs();
+        self.catcodes.set_reach(lo as u32, hi as u32, cats);
+        if self.cfg.analysis.assume_unknown_char_catcode && self.catcodes.keep_structural(lo as u32, hi as u32) {
+            self.diagnose(
+                Severity::Assumption,
+                "unknown-char-catcode",
+                span,
+                "\\catcode of a character satex could not pin down: structural characters are assumed to keep their categories (`analysis.assume_unknown_char_catcode`)".into(),
+            );
+        }
+    }
+
+    /// A cut unwinds to the main loop: readers find the input ended.
+    pub(crate) fn cutting(&self) -> bool {
+        self.guard_seen.cut
+    }
+
+    /// The reader met `c`, whose category is one of `cats`: a path for
+    /// each, on which `c` has that one. `false` when no more paths may part here.
+    pub(super) fn split_catcode(&mut self, c: char, cats: u16, span: Span) -> bool {
+        let arms: Vec<Catcode> = (0..16).filter(|k| cats & 1 << k != 0).filter_map(Catcode::from_u8).collect();
+        let mut taken = None;
+        if !self.split(self.unknown, span, arms.len(), |_, arm| {
+            taken = Some(arms[arm]);
+            true
+        }) {
+            return false;
+        }
+        if let Some(cat) = taken {
+            self.env.save_catcode_state(c, self.catcodes.get(c), self.catcodes.may(c));
+            self.catcodes.set(c, cat);
+        }
+        true
+    }
+
+    /// The character's category is one of `cats`, one bit each.
+    pub fn set_catcode_may(&mut self, character: char, cats: u16) {
+        if self.catcodes.cats(character) == cats {
+            return;
+        }
+        self.leak_call_recs();
+        self.region_catcode(character);
+        self.env.save_catcode_state(character, self.catcodes.get(character), self.catcodes.may(character));
+        self.catcodes.set_may(character, cats);
+    }
+
+    /// The modes and what the lists hold: everything `\lastskip`,
+    /// `\lastnodetype` and the page builder read.
+    pub(super) fn lists_state(&self) -> ListsState {
+        (
+            self.mode,
+            self.par_inserted,
+            self.list,
+            self.material,
+            self.page_touched,
+            self.page_grew,
+            *self.natural,
+            self.main_tail,
+            self.main_depth,
+        )
+    }
+
+    pub(super) fn set_lists_state(&mut self, state: ListsState) {
+        (
+            self.mode,
+            self.par_inserted,
+            self.list,
+            self.material,
+            self.page_touched,
+            self.page_grew,
+            *self.natural,
+            self.main_tail,
+            self.main_depth,
+        ) = state;
+    }
+
+    /// Steps a cached segment replayed at once are not spent in the region,
+    /// nor on the line that asked for it: they were the segment's own lines.
+    pub(crate) fn skip_replayed_steps(&mut self, steps: u64) {
+        self.guard.step = self.guard.step.saturating_add(steps).min(self.out.steps);
+    }
+
+    pub(super) fn region_catcode(&mut self, c: char) {
+        if !self.region.catcodes.iter().any(|r| r.0 == c) {
+            self.region.catcodes.push((c, self.catcodes.get(c), self.catcodes.may(c)));
+        }
+    }
+
+    /// The group depth at the last source token: groups past it were opened
+    /// by the code that token started.
+    pub(crate) fn source_depth(&self) -> usize {
+        self.region.depth
+    }
+
+    /// A source token was read. The main loop reading a command from a file
+    /// further than any path read before begins a region: paths behind it
+    /// and replays go on in the region it began. A lone path is the furthest.
+    pub(super) fn read_on(&mut self, span: Span, main: bool) {
+        self.region.catcodes.clear();
+        self.region.depth = self.env.depth();
+        let progress = self.source_progress;
+        if main && (progress > self.region.progress || (self.waiting == 0 && progress != self.region.progress)) {
+            self.region = Region { progress: self.source_progress, span, depth: self.env.depth(), ..Region::default() };
+        }
+    }
+
+    pub fn set_end_line(&mut self, value: i32) {
+        self.end_line = EndLineChar(value);
+    }
+
+    /// `\endlinechar` is an integer parameter like any other, so the end of
+    /// a group restores it (tex.web § 236). The mouth follows the table.
+    pub(crate) fn sync_end_line(&mut self) {
+        let sym = self.intern("endlinechar");
+        // A copy kept in step with the parameter, not a use of it: a package
+        // cache keys on the copy itself.
+        if let Some(value) = self.env.slot_value(sym).and_then(|v| i32::try_from(v).ok()) {
+            self.end_line = EndLineChar(value);
+        }
+    }
+}

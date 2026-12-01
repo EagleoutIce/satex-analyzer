@@ -1,0 +1,1016 @@
+//! Mode tests, paragraphs and line breaking.
+
+use super::*;
+
+impl Machine<'_> {
+    /// `\ifvmode`, `\ifhmode`, `\ifmmode`, `\ifinner` (tex.web § 501).
+    pub(crate) fn mode_test(&self, cond: Cond) -> Option<bool> {
+        let class = match cond {
+            Cond::VMode => Modes::ANY_VERTICAL,
+            Cond::HMode => Modes::ANY_HORIZONTAL,
+            Cond::MathMode => Modes::ANY_MATH,
+            _ => Modes::INNER,
+        };
+        self.mode.test(class)
+    }
+
+    /// For a mode test, the modes in which it is true and those in which
+    /// it is false.
+    pub(crate) fn mode_parts(&self, cond: Cond) -> Option<(Modes, Modes)> {
+        let class = match cond {
+            Cond::VMode => Modes::ANY_VERTICAL,
+            Cond::HMode => Modes::ANY_HORIZONTAL,
+            Cond::MathMode => Modes::ANY_MATH,
+            Cond::InnerMode => Modes::INNER,
+            _ => return None,
+        };
+        Some((self.mode.and(class), self.mode.without(class)))
+    }
+
+    /// A token list parameter such as `\everypar`: `None` when unknown.
+    pub(super) fn every(&mut self, name: &str) -> Option<Rc<[Token]>> {
+        let sym = self.intern(name);
+        match self.env.value(sym) {
+            Value::Toks(tokens) => Some(tokens),
+            _ => None,
+        }
+    }
+
+    /// tex.web § 323 `begin_token_list` of `\everypar` and relatives.
+    pub(super) fn insert_every(&mut self, name: &str, span: Span) {
+        // Paths joined with different lists hold them all: a path for each.
+        let sym = self.intern(name);
+        if let Some(lists) = self.env.value(sym).token_lists().filter(|l| l.len() > 1) {
+            self.split(sym, span, lists.len(), |m, arm| {
+                let Some(list) = lists.get(arm) else { return false };
+                m.refine_value(sym, Value::Toks(list.clone()));
+                true
+            });
+        }
+        match self.every(name) {
+            Some(tokens) if !tokens.is_empty() => {
+                let sym = self.intern(name);
+                self.push_inserted(sym, tokens, span);
+            }
+            Some(_) => {}
+            None => self.diagnose(
+                Severity::Imprecision,
+                "unknown-token-list",
+                span,
+                format!("\\{name} is unknown here, and what it holds was not run"),
+            ),
+        }
+    }
+
+    /// Run one path with the modes `part` and one with the rest, each
+    /// reading `token` again: what `token` does depends on which it is.
+    pub(super) fn split_mode(&mut self, token: Token, part: Modes) -> bool {
+        let rest = self.mode.without(part);
+        if part.is_empty() || rest.is_empty() {
+            return false;
+        }
+        let by = token.cs().or_else(|| self.active_cs(token)).unwrap_or_else(|| self.intern("ifvmode"));
+        let parts = [part, rest];
+        // Each path begins with `token` given back, which may join a frame
+        // of tokens already given back: the paths must read it before they
+        // can meet, or they meet at once in the modes they split.
+        self.split(by, token.span, 2, move |m, arm| {
+            let Some(&modes) = parts.get(arm) else { return false };
+            m.mode = modes;
+            // They came through one `\fi`, but meet only once in one mode.
+            m.fi_mark = m.fi_mark.map(|(at, depth, _)| (at, depth, true));
+            m.mode_split = Some((token.span, m.conds.len()));
+            m.unread(token);
+            true
+        })
+    }
+
+    /// Horizontal material in a vertical mode (tex.web § 1090: `back_input;
+    /// new_graf`): the paragraph starts and `token` is read again.  `true`
+    /// when that happened; `false` when `token` is to be obeyed as it is.
+    pub(crate) fn horizontal_material(&mut self, token: Token) -> bool {
+        self.material = MATERIAL | BOXED;
+        // A paragraph the main vertical list gets the lines of.
+        if self.mode.meets(Modes::VERTICAL) {
+            self.main_tail = Last::UNKNOWN;
+            self.main_depth = Dim::ANY;
+        }
+        self.align_cell(false);
+        let vertical = self.mode.and(Modes::ANY_VERTICAL);
+        if vertical.is_empty() {
+            return false;
+        }
+        if vertical != self.mode
+            && self.every("everypar").is_none_or(|t| !t.is_empty())
+            && self.split_mode(token, vertical)
+        {
+            return true;
+        }
+        self.unread(token);
+        self.new_graf(token.span, true);
+        true
+    }
+
+    /// tex.web § 1091 `new_graf`.
+    pub(super) fn new_graf(&mut self, span: Span, indented: bool) {
+        let on_page = self.mode == Modes::VERTICAL;
+        if on_page {
+            // the letter that began it, else the call read from the user's file that set it
+            let call = self.file_call.map(|c| c.1).filter(|c| self.own_file(c.file));
+            let start = if self.own_file(span.file) { Some(span) } else { call };
+            let text = &mut self.out.facts.text;
+            let at = text.at.len() as u32;
+            if let Some(start) = start
+                && text.par_starts.last().is_none_or(|s| s.0 < at)
+                && text.par_starts.len() < self.cfg.limits.facts
+            {
+                text.par_starts.push((at, start));
+            }
+        }
+        self.mode = self.mode.map(|m| if m.meets(Modes::ANY_VERTICAL) { Modes::HORIZONTAL } else { m });
+        // A new horizontal list follows only its tail and space factor; the
+        // vertical list it goes onto parks its fields for `end_graf`.
+        let outer = self.natural.unwrap_or_else(Natural::any);
+        // tex.web § 1091: `\parskip` goes onto a list that is not empty.
+        let parskip = self.glue_parameter("parskip");
+        let skip = parskip.map_or(Dim::ANY, |g| Dim::exact(g.width));
+        let (skip, first, below) = match outer.tail[0] {
+            Last::Empty => (Dim::exact(0), outer.first, Last::Empty),
+            Last::Unknown(_) if outer.first.is_none() => (Dim::exact(0).join(skip), Some(Dim::ANY), Last::UNKNOWN),
+            _ => (
+                skip,
+                outer.first.or(Some(Dim::exact(0))),
+                parskip.map_or(Last::UNKNOWN, |g| Last::Glue(Dim::exact(g.width), Some(GlueHull::exact(&g)), false)),
+            ),
+        };
+        // § 1000: an empty page discards the glue above its first line,
+        // which takes `\topskip` (§ 1001).
+        let top = (on_page && self.page_empty()).then(|| self.topskip());
+        let (skip, first, depth, prev_depth) = match top {
+            Some(_) => (Dim::exact(0), None, Dim::exact(0), None),
+            None => (skip, first, outer.depth, outer.prev_depth),
+        };
+        // The vertical list's record goes on below `\parskip` (§ 1091).
+        let mut vlist = outer.para.items;
+        match (below, parskip) {
+            (Last::Empty, _) => {}
+            (Last::Glue(..), Some(g)) => self.kp_push(&mut vlist, crate::engine::linebreak::Kp::glue(g)),
+            _ => vlist = None,
+        }
+        // tex.web § 1091: the indent box is `\parindent` wide.  The list's
+        // width, height and depth are those of the one line it may make.
+        let indent = if indented { self.dimen_parameter("parindent") } else { Dim::exact(0) };
+        *self.natural = Some(Natural {
+            undo: [None; TAIL],
+            along: indent,
+            height: Dim::exact(0),
+            depth: Dim::exact(0),
+            wide: outer.wide,
+            first,
+            prior: !indented,
+            capped: outer.capped,
+            tail: [if indented { Last::Box } else { Last::Empty }; TAIL],
+            below: None,
+            held: u8::from(indented),
+            pending: None,
+            word: (0, false),
+            space_factor: Some(1000),
+            ligature: None,
+            no_boundary: false,
+            solid: 0,
+            line: None,
+            forced: [None; FORCED],
+            math_prev: None,
+            math_class: None,
+            math_pending: None,
+            math_bin: None,
+            script: None,
+            math_box: None,
+            accent: None,
+            left: None,
+            fraction: false,
+            numerator: None,
+            atoms: Atoms::default(),
+            style: 0,
+            display: false,
+            eqno: None,
+            scripted: None,
+            math_breaks: 0,
+            para: Para {
+                along: outer.along.extended_by(depth).extended_by(skip),
+                below,
+                items: Some(0),
+                fit: 2,
+                top,
+                vlist: vlist.filter(|_| top.is_none()),
+                ..Para::default()
+            },
+            prev_depth,
+        });
+        if indented {
+            self.record_item(indent.known().map(|w| crate::engine::linebreak::Kp::Box {
+                w,
+                h: 0,
+                d: 0,
+                chr: None,
+                lig: 0,
+            }));
+        }
+        // tex.web § 1091.
+        self.set_prevgraf(Value::Int(0));
+        self.insert_every("everypar", span);
+        // § 1091: a paragraph begun on the main vertical list builds the page.
+        if on_page {
+            self.build_page(span);
+        }
+    }
+
+    /// The one line a paragraph `before` set on the empty vertical list
+    /// `after` makes it: its size, and the left margin kern pdfTeX's
+    /// `post_line_break` puts first in it, from the character or ligature
+    /// it starts with (none known where it starts otherwise).
+    pub(super) fn lone_line(&mut self, before: &Natural, n: &Natural, after: &mut Natural) {
+        if before.prior || before.first.is_some() || n.para.below != Last::Empty {
+            return;
+        }
+        let head = before.para.items.and_then(|i| self.kp_list(i).first().copied());
+        let [width, reach] = self.line_shape();
+        let (Some(w), Some(h), Some(d)) = (width.known(), n.first.and_then(|f| f.known()), n.para.depth.known()) else {
+            return;
+        };
+        if reach != width || w < 0 || n.para.lost || n.para.lines != (1, 1) || n.para.along != Dim::exact(h) {
+            return;
+        }
+        // pdfTeX's `char_pw` takes a ligature's own character (`lig_char`),
+        // which is the one a ligature box here holds.
+        let kern = match head {
+            Some(crate::engine::linebreak::Kp::Box { chr: Some((font, c)), .. }) => self.left_margin_kern(font, c),
+            _ => None,
+        };
+        after.emptied();
+        after.tail[0] = Last::Box;
+        after.held = 1;
+        // § 889: its list is the paragraph's with the final glue gone (§ 816)
+        // and the skips around it.
+        let end = match before.tail[0] {
+            Last::Glue(w, ..) => w,
+            _ => Dim::exact(0),
+        };
+        let skips = ["leftskip", "rightskip", "parfillskip"].map(|g| self.glue_natural(g));
+        let sum = skips.into_iter().fold(before.along.reduced_by(end), Dim::extended_by).known();
+        after.line = Some((w, h, d, kern, sum));
+    }
+
+    /// pdfTeX's `char_pw` at the left: `\lpcode` thousandths of the
+    /// font's quad, rounded, taken away at the start of a line where
+    /// `\pdfprotrudechars` is positive.
+    pub(super) fn left_margin_kern(&mut self, font: u32, c: u32) -> Option<Scaled> {
+        if self.int_parameter("pdfprotrudechars")? <= 0 {
+            return Some(0);
+        }
+        let lp = self.lp_code(font, c)?;
+        if lp == 0 {
+            return Some(0);
+        }
+        let quad = self.font_dimen(font, 6)?.as_dimen()?;
+        if lp < 0 || quad < 0 {
+            return None;
+        }
+        // `round_xn_over_d`: a remainder of half or more rounds up.
+        let (x, d) = (i128::from(quad) * i128::from(lp), 1000);
+        let w = x / d + i128::from(2 * (x % d) >= d);
+        Some(-Scaled::try_from(w).ok()?)
+    }
+
+    /// The tail item, where the list is followed.
+    pub(crate) fn set_tail(&mut self, last: Last) {
+        if let Some(n) = &mut *self.natural {
+            n.tail[0] = last;
+        }
+    }
+
+    /// tex.web § 646 `last_badness`, set by every `hpack` and `vpack`;
+    /// `None` where not followed.
+    pub(crate) fn set_badness(&mut self, badness: Option<i64>) {
+        let sym = self.intern("badness");
+        self.env.set_value(sym, badness.map_or(Value::Unknown, Value::Int), true);
+    }
+
+    /// tex.web §§ 658-667 `hpack`: the badness of list `n` packed to `w`,
+    /// from its glue per order; `None` where its items are not followed.
+    pub(super) fn hpack_badness(&self, n: &Natural, w: Dim) -> Option<i64> {
+        Some(self.pack_badness(&self.kp_list(n.para.items?), n.along.known()?, w.known()?))
+    }
+
+    /// tex.web § 664: how far list `n` packed to `w` is too wide, its finite
+    /// shrink used up; zero where infinite shrink takes any excess or the
+    /// list is empty.
+    pub(super) fn hpack_excess(&self, n: &Natural, w: Dim) -> Option<Scaled> {
+        let items = self.kp_list(n.para.items?);
+        let [_, shrink] = Self::kp_glue(&items);
+        let x = n.along.known()? - w.known()? - shrink[0];
+        Some(if items.is_empty() || shrink[1..].iter().any(|&s| s != 0) { 0 } else { x })
+    }
+
+    /// §§ 658-667, 672-678: the badness of recorded list `items` of
+    /// natural size `natural` packed to `to`.
+    pub(super) fn pack_badness(&self, items: &[crate::engine::linebreak::Kp], natural: Scaled, to: Scaled) -> i64 {
+        let x = to - natural;
+        let [stretch, shrink] = Self::kp_glue(items);
+        let total = if x > 0 { stretch } else { shrink };
+        // §§ 659, 665: only finite glue in a list that is not empty counts.
+        if x == 0 || items.is_empty() || total[1..].iter().any(|&t| t != 0) {
+            return 0;
+        }
+        // § 664: a list that cannot shrink enough is overfull.
+        if x < 0 && total[0] < -x { 1_000_000 } else { crate::engine::linebreak::badness(x.abs(), total[0]) }
+    }
+
+    /// `\prevgraf` (tex.web § 1244): not grouped.
+    pub(super) fn set_prevgraf(&mut self, v: Value) {
+        let sym = self.intern("prevgraf");
+        self.env.set_value(sym, v, true);
+    }
+
+    /// tex.web §§ 847-848, 889: without `\parshape` or `\hangindent`, every
+    /// line of a paragraph is packed to exactly `\hsize`.
+    pub(crate) fn line_width(&mut self) -> Dim {
+        self.line_shape()[0]
+    }
+
+    /// The width every line of a paragraph is packed to, and how far its
+    /// box reaches right of the vertical list's reference point: its
+    /// indent added (tex.web § 889 `shift_amount`). A `\parshape` whose
+    /// lines are all alike (§ 848), as `\list` sets, gives both.
+    pub(super) fn line_shape(&mut self) -> [Dim; 2] {
+        let parshape = self.intern("\u{4}parshape");
+        match self.env.value(parshape) {
+            Value::Int(0) => {}
+            Value::Unknown if self.env.get(parshape).is_none() => {}
+            _ => return self.uniform_par_shape().map_or([Dim::ANY; 2], |(i, l)| [Dim::exact(l), Dim::exact(i + l)]),
+        }
+        if self.dimen_parameter("hangindent") != Dim::exact(0) {
+            return [Dim::ANY; 2];
+        }
+        let hsize = self.dimen_parameter("hsize");
+        [hsize, hsize]
+    }
+
+    /// The indent and length of every line of `\parshape`, where all are
+    /// known and alike.
+    pub(super) fn uniform_par_shape(&mut self) -> Option<(Scaled, Scaled)> {
+        let lines = self.engine_slot_int("parshape", "parshape")?;
+        if !(1..=i64::from(self.limits.parshape_lines)).contains(&lines) {
+            return None;
+        }
+        let mut shape = None;
+        for k in 1..=lines {
+            let (i, l) = (
+                self.engine_sym_fmt(format_args!("parshape.i{k}")),
+                self.engine_sym_fmt(format_args!("parshape.l{k}")),
+            );
+            let (i, l) = (self.env.value(i).as_dimen()?, self.env.value(l).as_dimen()?);
+            if shape.is_some_and(|s| s != (i, l)) {
+                return None;
+            }
+            shape = Some((i, l));
+        }
+        shape
+    }
+
+    /// `\baselineskip`, `\lineskip` and `\lineskiplimit` (tex.web § 679).
+    pub(super) fn interline(&mut self) -> Option<Interline> {
+        let skips = Interline {
+            baseline: self.glue_natural("baselineskip"),
+            line: self.glue_natural("lineskip"),
+            limit: self.dimen_parameter("lineskiplimit"),
+        };
+        (!skips.baseline.is_any() && !skips.line.is_any() && !skips.limit.is_any()).then_some(skips)
+    }
+
+    /// An integer parameter, zero where never set (tex.web § 240).
+    /// § 679: the interline glue above a box of height `h` after depth `d`.
+    pub(super) fn interline_spec(&mut self, d: Dim, h: Dim) -> Option<crate::engine::value::Glue> {
+        let (d, h, limit) = (d.known()?, h.known()?, self.dimen_parameter("lineskiplimit").known()?);
+        let mut g = self.glue_parameter("baselineskip")?;
+        g.width -= d + h;
+        if g.width < limit { self.glue_parameter("lineskip") } else { Some(g) }
+    }
+
+    pub(crate) fn int_parameter(&mut self, name: &str) -> Option<i64> {
+        let sym = self.intern(name);
+        match self.env.value(sym) {
+            Value::Int(v) => Some(v),
+            Value::Unknown if self.env.get(sym).is_none() => Some(0),
+            _ => None,
+        }
+    }
+
+    /// A glue parameter, `zero_glue` where never set.
+    pub(crate) fn glue_parameter(&mut self, name: &str) -> Option<crate::engine::value::Glue> {
+        let sym = self.intern(name);
+        match self.env.value(sym) {
+            Value::Glue(g) => Some(g),
+            Value::Unknown if self.env.get(sym).is_none() => Some(Default::default()),
+            _ => None,
+        }
+    }
+
+    /// The line the paragraph has set since its last forced break ends:
+    /// at a penalty of -10000 or less (tex.web § 851), or at `\par`
+    /// (`last`), where `line_break` drops a final glue and appends
+    /// `\penalty10000\parfillskip` (§ 816).  Its lines go into `n.para`.
+    ///
+    /// tex.web §§ 851-859: where the line fits the line width at its
+    /// natural width plus `\leftskip` and `\rightskip`, and infinite
+    /// stretch makes its badness 0, it is one line of demerits
+    /// `\linepenalty`², which no break in it beats: every line costs at
+    /// least that much when penalties, `\adjdemerits` and the hyphen
+    /// demerits are not negative, the line before is `decent_fit` (§ 817)
+    /// and `\looseness` is 0.  Without a legal breakpoint it is one line
+    /// however wide.  Otherwise it is one line up to one per breakpoint,
+    /// each `hpack`ed (§ 889) between zero and the line's height and depth.
+    pub(super) fn set_line(&mut self, n: &mut Natural, last: bool) {
+        use std::hash::{Hash, Hasher};
+        let width = self.line_width();
+        let left = self.glue_natural("leftskip");
+        let right = self.glue_natural("rightskip");
+        let skips = self.interline();
+        let ints = [
+            "looseness",
+            "linepenalty",
+            "adjdemerits",
+            "doublehyphendemerits",
+            "finalhyphendemerits",
+            "hyphenpenalty",
+            "exhyphenpenalty",
+            "tolerance",
+            "lastlinefit",
+        ]
+        .map(|name| self.int_parameter(name));
+        let mut hasher = std::hash::DefaultHasher::new();
+        (width, left, right, skips, ints).hash(&mut hasher);
+        let shape = hasher.finish();
+        let para = &mut n.para;
+        if para.lines.1 > 0 && para.shape != shape {
+            para.lost = true;
+        }
+        para.shape = shape;
+        let Some(skips) = skips else {
+            para.lost = true;
+            self.note_line_ends(None);
+            return self.note_lines(None, false);
+        };
+        let broken = self.break_lines(n, last);
+        if broken.is_none() {
+            self.note_line_ends(None);
+        }
+        self.note_lines(broken.as_ref().map(|b| &b.0[..]), n.para.wide);
+        if let Some((lines, fit)) = broken {
+            for b in lines {
+                n.stack_lines((1, 1), Dim::exact(b.height), Dim::exact(b.depth), skips);
+            }
+            n.para.fit = fit;
+            return;
+        }
+        let [Some(loose), Some(line), Some(adj), Some(double), Some(fin), Some(hyphen), Some(ex), Some(tol), Some(fit)] =
+            ints
+        else {
+            return self.push_line(n, false, skips);
+        };
+        let stretchy =
+            |g: Option<crate::engine::value::Glue>| g.is_some_and(|g| g.stretch.order > 0 && g.stretch.amount > 0);
+        let end = if last {
+            self.glue_parameter("parfillskip")
+        } else {
+            match n.tail[0] {
+                Last::Glue(_, g, _) => g.and_then(|g| g.glue()),
+                _ => None,
+            }
+        };
+        let stretch = stretchy(end) || stretchy(self.glue_parameter("rightskip"));
+        let mut along = n.along;
+        if last && let Last::Glue(w, ..) = n.tail[0] {
+            along = along.reduced_by(w);
+            // § 816 turns it into `\penalty10000`.
+            n.drop_break();
+        }
+        // Finite stretch: the line's badness is at most `b` (§ 108, from
+        // the most it falls short and the least it stretches, its glue
+        // stretching no less than nothing when not `awkward`). One line
+        // costs (l+b)² (§ 859), and no `\adjdemerits` for b ≤ 99 (§ 817);
+        // more lines cost at least 2l², so one line wins below that.
+        let line_box = along.extended_by(left).extended_by(right);
+        let least = [self.glue_parameter("leftskip"), self.glue_parameter("rightskip"), end]
+            .into_iter()
+            .try_fold(0, |s, g| g.map(|g| s + if g.stretch.order == 0 { g.stretch.amount } else { 0 }));
+        let pre = self.int_parameter("pretolerance");
+        let low = match (width.known(), least, pre) {
+            (Some(w), Some(s), Some(pre)) if line_box.hi <= w => {
+                let b = crate::engine::linebreak::badness(w - line_box.lo, s);
+                b <= 99 && (line + b).pow(2) < 2 * line * line && b <= tol && (pre < 0 || b <= pre)
+            }
+            _ => false,
+        };
+        let fits = width.known().is_some()
+            && loose == 0
+            && (1..10000).contains(&line)
+            && [adj, double, fin, hyphen, ex, tol].iter().all(|&v| v >= 0)
+            && fit <= 0
+            && !n.para.awkward
+            && (!n.para.rough || adj == 0)
+            && (stretch || low)
+            && line_box.hi <= width.lo;
+        self.push_line(n, fits, skips);
+    }
+
+    /// The overfull lines a segment broke into (tex.web § 889 packs each to
+    /// the line width), unless margin kerns or expanded fonts change them;
+    /// none where wide content set in it is reported instead (`covered`).
+    pub(super) fn note_lines(&mut self, lines: Option<&[crate::engine::linebreak::Broken]>, covered: bool) {
+        let plain = ["pdfprotrudechars", "pdfadjustspacing", "protrudechars", "adjustspacing", "XeTeXprotrudechars"]
+            .iter()
+            .all(|p| self.int_parameter(p).is_some_and(|v| v <= 0));
+        let width = self.line_width().known().filter(|_| plain);
+        let over = lines.zip(width).and_then(|(lines, w)| {
+            let mut over = (0, 0, w);
+            for b in lines {
+                if self.reported(b.excess)? {
+                    (over.0, over.1) = (over.0 + 1, over.1.max(b.excess));
+                }
+            }
+            Some(over)
+        });
+        self.note_overfull(Wide::Line, over.filter(|o| o.0 > 0 && !covered), over.is_some());
+    }
+
+    /// A box or rule set in a paragraph: wider than its lines, it sticks
+    /// out whatever the line breaker does.
+    pub(crate) fn note_content(&mut self, item: &Item) {
+        if !self.mode.meets(Modes::HORIZONTAL) {
+            return;
+        }
+        let w = match *item {
+            Item::Box([w, ..]) => w.known(),
+            Item::Rule { width: Some(w), .. } => w,
+            _ => None,
+        };
+        let line = self.line_width().known().filter(|_| self.mode == Modes::HORIZONTAL);
+        let over = w.zip(line).and_then(|(w, line)| Some((self.reported(w - line)?, w - line, line)));
+        if let (Some((true, ..)), Some(n)) = (over, &mut *self.natural) {
+            n.para.wide = true;
+        }
+        self.note_overfull(Wide::Content, over.filter(|o| o.0).map(|(_, e, l)| (1, e, l)), over.is_some());
+    }
+
+    /// tex.web §§ 664, 666: whether `hpack` reports a box `excess` too wide:
+    /// overfull at all, then past `\hfuzz` or with `\hbadness` below 100.
+    pub(super) fn reported(&mut self, excess: Scaled) -> Option<bool> {
+        let fuzz = self.dimen_parameter("hfuzz").known()?;
+        Some(excess > 0 && (excess > fuzz || self.int_parameter("hbadness")? < 100))
+    }
+
+    /// One visit to the user's call that ended a line or box: `over` the
+    /// count, largest excess and target width where it is surely overfull,
+    /// `fits` where it surely is not. An exact run's visits all happen, so
+    /// one that fits says nothing of another; one not known undoes all.
+    pub(crate) fn note_overfull(&mut self, kind: Wide, over: Option<(u32, Scaled, Scaled)>, fits: bool) {
+        let Some(at) = self.file_call.map(|c| c.1).filter(|c| self.own_file(c.file)) else { return };
+        let exact = self.exact();
+        let o = self.out.facts.overfull.entry((at, kind)).or_insert(Overfull {
+            count: 0,
+            excess: 0,
+            target: 0,
+            unsure: false,
+        });
+        match over.filter(|_| exact) {
+            _ if o.unsure => {}
+            Some((c, e, t)) if o.count == 0 || o.target == t => {
+                (o.count, o.excess, o.target) = (o.count.max(c), o.excess.max(e), t);
+            }
+            None if fits && exact => {}
+            _ => o.unsure = true,
+        }
+    }
+
+    /// The current line's lines go below the paragraph's: one where `one`
+    /// or there is no breakpoint, else up to one per breakpoint.
+    pub(super) fn push_line(&mut self, n: &mut Natural, one: bool, skips: Interline) {
+        let (h, d) = (n.height.at_least_zero(), n.depth.at_least_zero());
+        if n.para.breakpoints == 0 || one {
+            n.stack_lines((1, 1), h, d, skips);
+            // A line with infinite stretch has badness 0 (tex.web § 852).
+            n.para.fit = if one { 2 } else { crate::engine::linebreak::UNFIT };
+        } else {
+            n.para.fit = crate::engine::linebreak::UNFIT;
+            let zero = Dim::exact(0);
+            // The bound is rounded up to a power of two: a word typed into the line then
+            // leaves it, and the page's length with it, as it was, so the run after the
+            // edit meets the last one past the paragraph, not past the page.
+            let most = n.para.breakpoints.saturating_add(1).checked_next_power_of_two().unwrap_or(u32::MAX);
+            n.stack_lines((1, most), zero.join(h), zero.join(d), skips);
+            n.para.rough = true;
+        }
+    }
+
+    /// A forced break in a paragraph (tex.web § 851): the line so far is
+    /// set and a new one starts.
+    pub(super) fn forced_break(&mut self, n: &mut Natural) {
+        self.set_line(n, false);
+        n.along = Dim::exact(0);
+        n.height = Dim::exact(0);
+        n.depth = Dim::exact(0);
+        let p = &mut n.para;
+        (p.breakpoints, p.glued, p.awkward, p.fresh, p.items) = (0, false, false, true, Some(0));
+    }
+
+    /// The natural width of a glue parameter such as `\parskip`.
+    pub(super) fn glue_natural(&mut self, name: &str) -> Dim {
+        let sym = self.intern(name);
+        match self.env.value(sym) {
+            Value::Glue(g) => Dim::exact(g.width),
+            Value::Unknown if self.env.get(sym).is_none() => Dim::exact(0),
+            _ => Dim::ANY,
+        }
+    }
+
+    /// Vertical material in horizontal mode (tex.web § 1094
+    /// `head_for_vmode`): a `\par` token goes in front of it.  `true` when
+    /// `token` was put back.
+    pub(crate) fn vertical_material(&mut self, token: Token) -> bool {
+        // In a box the open group's closer goes in front (`off_save`,
+        // § 1064); `\hrule` there is an error and is dropped (§ 1095).
+        if self.mode == Modes::RESTRICTED_HORIZONTAL
+            && let Some(kind) = self.env.group_kind()
+        {
+            let hrule = token.cs().is_some_and(|sym| self.name(self.env.identity(sym)) == "hrule");
+            let msg = if hrule { "\\hrule in a box is dropped" } else { "missing } inserted before vertical material" };
+            self.diagnose(Severity::Warning, "mismatched-group", token.span, msg.into());
+            if !hrule {
+                self.unread(token);
+                self.close_group(kind, token);
+            }
+            return true;
+        }
+        let horizontal = self.mode.and(Modes::HORIZONTAL);
+        if horizontal.is_empty() {
+            self.par_inserted = None;
+            return false;
+        }
+        let par = self.par;
+        // Back at the same command after its `\par`, still horizontal: TeX puts
+        // `\par` there again, and a `\par` macro may end the loop after rounds
+        // (LaTeX's list `\par` counts `\par@deathcycles`). Past
+        // `limits.site_expansions` rounds it is TeX's endless loop, and a run that
+        // compiles had it end the paragraph.
+        let rounds = match self.par_inserted {
+            Some((span, n)) if span == token.span => n + 1,
+            _ => 0,
+        };
+        self.par_inserted = Some((token.span, rounds));
+        if rounds > self.cfg.limits.site_expansions {
+            // Without `analysis.assume_compiles` it is TeX's endless loop, and
+            // the path goes on as the one that ends would.
+            let (severity, message) = match self.cfg.compiles() {
+                true => (
+                    Severity::Assumption,
+                    "\\par was put before this command and the paragraph did not end. As in a run that compiles, it is assumed to have ended",
+                ),
+                false => (
+                    Severity::Warning,
+                    "\\par was put before this command and the paragraph did not end: TeX puts it there again forever",
+                ),
+            };
+            self.diagnose(severity, "par-assumed-to-end-paragraph", token.span, message.into());
+            self.par_inserted = None;
+            self.end_graf();
+            self.normal_paragraph(false);
+            return false;
+        }
+        let primitive = self.env.meaning(par) == Meaning::Primitive(Primitive::Mode(ModeCmd::Par));
+        if horizontal != self.mode {
+            if primitive {
+                // The paragraph ends where there is one, as `\par` would.
+                self.end_graf();
+                self.normal_paragraph(false);
+                return false;
+            }
+            if self.split_mode(token, horizontal) {
+                return true;
+            }
+        }
+        self.unread(token);
+        self.unread(Token::new(Tok::Cs(par), token.span));
+        true
+    }
+
+    /// What was set so far ends a block of the page: a paragraph, or an
+    /// alignment's rows. One inside a box or alignment that goes into an
+    /// outer paragraph is part of that one; a `\setbox` box is set apart.
+    pub(super) fn block_ended(&mut self) {
+        let exact = self.exact();
+        if self.in_inner_list() {
+            return;
+        }
+        let text = &mut self.out.facts.text;
+        let at = text.at.len() as u32;
+        if text.pars.last() != Some(&at) {
+            text.pars.push(at);
+            if !exact {
+                text.open.push(at);
+            }
+        } else if exact && text.open.last() == Some(&at) {
+            text.open.pop();
+        }
+    }
+
+    /// Whether the list being built goes into an outer paragraph (a box or alignment in it), not
+    /// set apart by `\setbox`.
+    pub(crate) fn in_inner_list(&self) -> bool {
+        let mut outer = self.env.nests().rev().flatten().take_while(|n| n.target.is_none());
+        outer.any(|n| n.mode.meets(Modes::HORIZONTAL))
+    }
+
+    /// tex.web § 1096 `end_graf`: horizontal mode goes back to the vertical
+    /// list the paragraph belongs to.
+    pub(crate) fn end_graf(&mut self) {
+        self.par_inserted = None;
+        if self.mode.meets(Modes::HORIZONTAL) {
+            // § 816: the last glue goes, and glue before it only widens the last line's end
+            self.open_spaces.clear();
+            self.taken_space = None;
+            self.set_badness(None);
+        }
+        // tex.web § 1096: the error count starts over with each paragraph.
+        self.tex_errors = 0;
+        let list = self.list.and(Modes::ANY_VERTICAL);
+        let to = if list.is_empty() { Modes::VERTICAL } else { list };
+        let graf = self.mode.and(Modes::HORIZONTAL);
+        let only = graf == self.mode;
+        self.mode = self.mode.map(|m| if m == Modes::HORIZONTAL { to } else { m });
+        // tex.web § 1094: a `\par` in vertical mode leaves the list alone,
+        // and on the main vertical list builds the page.
+        if graf.is_empty() {
+            if self.mode == Modes::VERTICAL {
+                self.take_contributions();
+            }
+            self.mark_hyphens(false);
+            return;
+        }
+        let Some(mut n) = *self.natural else {
+            self.block_ended();
+            self.mark_hyphens(false);
+            self.set_prevgraf(Value::Unknown);
+            return;
+        };
+        // §§ 1096, 987: a paragraph that holds something adds its lines to
+        // the main vertical list, and the page builder takes them.
+        if only && to == Modes::VERTICAL && !matches!(n.tail[0], Last::Empty) && n.tail[0] != Last::UNKNOWN {
+            self.freeze_page();
+        }
+        // tex.web § 889: each line is a box of the line width, so the
+        // vertical list is at least that wide.  A paragraph that may hold
+        // nothing may add no line at all (§ 1096).
+        let lined = n.wide.max(self.line_shape()[1]);
+        // The last line's box, or a null paragraph's list as it was.
+        let mut tail = [Last::UNKNOWN; TAIL];
+        tail[0] = match (n.tail[0], n.prior) {
+            (Last::Empty, _) => n.para.below,
+            (_, true) => Last::Other.merge(n.para.below),
+            // Its last line, an hbox (tex.web § 889).
+            _ if !n.para.moved => Last::HBox(None),
+            _ => Last::Other,
+        };
+        // the main vertical list ends as the paragraph's list does: `\lastskip` reads its last line
+        if only && to == Modes::VERTICAL {
+            self.main_tail = tail[0];
+        }
+        // tex.web § 1096: a null paragraph makes no line; else the last
+        // line is set (§ 816) and the lines go onto the vertical list (§ 890).
+        let before = n;
+        if n.tail[0] != Last::Empty {
+            self.set_line(&mut n, true);
+            self.block_ended();
+            self.par_kept = true;
+        }
+        let rigid = |g: Option<crate::engine::value::Glue>| g.is_some_and(|g| g.stretch.amount == 0);
+        if self.out.document_depth.is_some()
+            && before.tail[0] != Last::Empty
+            && rigid(self.glue_parameter("leftskip"))
+            && rigid(self.glue_parameter("rightskip"))
+        {
+            // `pars` ends with this paragraph; the end before is where it began.
+            let text = &self.out.facts.text;
+            let start = text.pars.iter().rev().nth(1).map_or(0, |&c| c as usize);
+            let set = text.at.get(start..).unwrap_or_default().iter().filter(|s| s.modes == Modes::HORIZONTAL).count();
+            self.out.justified_text += set as u64;
+        }
+        // one line, though the breaker was not followed: it ends with the paragraph
+        if n.para.lines == (1, 1) && !n.para.lost && !self.in_inner_list() {
+            let text = &mut self.out.facts.text;
+            let (at, start) = (text.at.len() as u32, text.par_starts.last().map_or(0, |s| s.0));
+            let k = text.lines.partition_point(|l| l.0 <= start);
+            if text.lines[k..] == [(at, crate::analysis::facts::LineEnd::Unknown)] {
+                text.lines[k].1 = crate::analysis::facts::LineEnd::Line;
+            }
+        }
+        // § 890: the penalty between two lines may force a break.
+        if n.para.lines.1 > 1 && self.line_penalty_may_force() {
+            self.material |= BREAKS;
+        }
+        // A hyphen is set only at a line's end (§ 902): one line, none.
+        self.mark_hyphens(n.para.lines.1 <= 1 && !n.para.lost);
+        if n.para.lost {
+            (n.para.along, n.para.depth, n.prev_depth) = (Dim::ANY, Dim::ANY, Some(Dim::ANY));
+            n.first = n.first.or(Some(Dim::ANY));
+        }
+        // tex.web § 890: `\prevgraf` counts the lines.
+        let (lo, hi) = if n.para.lost {
+            (0, crate::engine::value::WORD_MAX)
+        } else {
+            (i64::from(n.para.lines.0), i64::from(n.para.lines.1))
+        };
+        let lo = if n.prior || !only { 0 } else { lo };
+        self.set_prevgraf(Value::from_num(
+            crate::engine::value::Quantity::Int,
+            crate::engine::value::Num::range(lo, hi),
+        ));
+        // A paragraph that may hold nothing may add no line.
+        if n.prior {
+            n.para.along = n.para.along.join(before.para.along);
+            n.para.depth = n.para.depth.join(before.para.depth);
+            n.first = join_first(n.first, before.first);
+            n.prev_depth = join_prev(n.prev_depth, before.prev_depth);
+        }
+        let after = Natural {
+            along: n.para.along,
+            height: Dim::ANY,
+            depth: n.para.depth,
+            // § 1096: a surely null paragraph adds nothing.
+            wide: match (n.tail[0], n.prior) {
+                (Last::Empty, _) => n.wide,
+                (_, true) => n.wide.join(lined),
+                _ => lined,
+            },
+            first: n.first,
+            prior: true,
+            capped: n.capped,
+            tail,
+            prev_depth: n.prev_depth,
+            ..Natural::default()
+        };
+        // A paragraph of one character alone on an empty internal vertical
+        // list makes it one line, packed to the line width with no indent.
+        let mut after = after;
+        if only && to == Modes::INTERNAL_VERTICAL {
+            self.lone_line(&before, &n, &mut after);
+        }
+        if only && to == Modes::INTERNAL_VERTICAL {
+            after.para.items = self.line_record(&before, &n);
+        }
+        // Where the mode was in doubt, the vertical list may be as it was.
+        *self.natural = Some(if only { after } else { after.join(n) });
+        // § 669: the main list's depth is its last line's.
+        if only && to == Modes::VERTICAL {
+            self.main_depth = after.depth;
+        }
+        // tex.web § 889: `\vadjust` material follows the lines on the
+        // vertical list, so its forced breaks (a float's) reach the page
+        // builder there: read as the commands that put them.
+        if self.mode == Modes::VERTICAL && n.forced[0].is_some() {
+            self.replay_forced(n.forced);
+        }
+    }
+
+    /// tex.web §§ 889-890: the recorded vertical list after the paragraph
+    /// `before` set as `n`: a null paragraph adds nothing, one line its
+    /// interline glue and its box. More lines, or ins, mark and adjust
+    /// material that would follow the line (a whatsit may stand for one),
+    /// are not followed.
+    pub(super) fn line_record(&mut self, before: &Natural, n: &Natural) -> Option<u32> {
+        use crate::engine::linebreak::Kp;
+        let mut items = before.para.vlist;
+        if before.tail[0] == Last::Empty {
+            return items;
+        }
+        let hlist = self.kp_list(before.para.items?);
+        let [width, reach] = self.line_shape();
+        let w = width.known().filter(|_| reach == width)?;
+        let (h, d) = (before.height.at_least_zero().known()?, before.depth.at_least_zero().known()?);
+        if before.prior || before.para.lines != (0, 0) || n.para.lost || n.para.lines != (1, 1) || n.forced[0].is_some()
+        {
+            return None;
+        }
+        if hlist.iter().any(|k| matches!(k, Kp::Whatsit | Kp::Mark(..))) {
+            return None;
+        }
+        if let Some(pd) = before.prev_depth {
+            let g = self.interline_spec(pd, Dim::exact(h))?;
+            self.kp_push(&mut items, Kp::glue(g));
+        }
+        self.kp_push(&mut items, Kp::Box { w, h, d, chr: None, lig: 0 });
+        items
+    }
+
+    /// tex.web § 890, etex_man § 3.12: whether the penalty between two lines
+    /// may be -10000 or less: the least interline penalty plus whichever of
+    /// the club, widow and broken penalties are negative.
+    pub(super) fn line_penalty_may_force(&mut self) -> bool {
+        let mut least = 0;
+        for (param, array, add) in [
+            ("interlinepenalty", "interlinepenalties", false),
+            ("clubpenalty", "clubpenalties", true),
+            ("widowpenalty", "widowpenalties", true),
+            ("displaywidowpenalty", "displaywidowpenalties", true),
+            ("brokenpenalty", "", true),
+        ] {
+            let count = match array {
+                "" => Some(0),
+                _ => {
+                    // Looked up, not interned: a name never set is no array.
+                    match self.out.interner.lookup(&format!("\u{4}{array}.count")) {
+                        Some(sym) if self.env.get(sym).is_some() => self.env.value(sym).as_int(),
+                        _ => Some(0),
+                    }
+                }
+            };
+            let values: Vec<_> = match count {
+                Some(0) => vec![self.int_parameter(param)],
+                Some(k) => (1..=k).map(|i| self.engine_int(&format!("{array}.{i}"))).collect(),
+                None => vec![None],
+            };
+            let Some(low) = values.into_iter().try_fold(i64::MAX, |m, v| v.map(|v| m.min(v))) else { return true };
+            least += if add { low.min(0) } else { low };
+        }
+        least <= -10000
+    }
+
+    /// tex.web §§ 1145, 1199-1205: whether a display, which breaks the
+    /// paragraph's lines before it, may put a forced break on the list.
+    pub(crate) fn display_may_force(&mut self) -> bool {
+        self.line_penalty_may_force()
+            || ["predisplaypenalty", "postdisplaypenalty"]
+                .iter()
+                .any(|p| self.int_parameter(p).is_none_or(|v| v <= -10000))
+    }
+
+    /// `\penalty⟨first⟩`, then `\vbox{}\penalty⟨second⟩`, through names of
+    /// their own that no document redefines.
+    pub(super) fn replay_forced(&mut self, forced: [Option<Forced>; FORCED]) {
+        use crate::engine::builtins::{BoxCmd, ModeCmd, Typeset};
+        let span = self.position_span();
+        let own = |m: &mut Self, name: &str, p: Primitive| {
+            let sym = m.intern(name);
+            m.env.set(sym, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);
+            Token::new(Tok::Cs(sym), span)
+        };
+        let penalty = own(self, "\u{2}adjust penalty", Primitive::Typeset(Typeset::Number));
+        let vbox = own(self, "\u{2}adjust vbox", Primitive::Mode(ModeCmd::Box(BoxCmd::VBox)));
+        let chr = |c: char, cat: Catcode| Token::new(Tok::Chr(c, cat), span);
+        let mut text = Vec::new();
+        for (p, boxed) in forced.into_iter().flatten().flat_map(Forced::breaks) {
+            if boxed {
+                text.extend([vbox, chr('{', Catcode::Begin), chr('}', Catcode::End)]);
+            }
+            text.push(penalty);
+            text.extend(p.to_string().chars().map(|c| chr(c, Catcode::Other)));
+            text.push(chr(' ', Catcode::Space));
+        }
+        self.push_tokens(std::rc::Rc::from(text));
+    }
+
+    /// tex.web § 1070 `normal_paragraph`: the paragraph shape parameters go
+    /// back to their defaults.  Not `certain` when only some paths reset
+    /// them.
+    pub(crate) fn normal_paragraph(&mut self, certain: bool) {
+        let engine = |m: &mut Self, key: &str| m.intern(&format!("\u{4}{key}"));
+        let mut resets = Vec::new();
+        for (name, default) in
+            [("looseness", Value::Int(0)), ("hangindent", Value::Dimen(0)), ("hangafter", Value::Int(1))]
+        {
+            resets.push((self.intern(name), default));
+        }
+        for key in ["parshape", "interlinepenalties.count"] {
+            resets.push((engine(self, key), Value::Int(0)));
+        }
+        for (sym, default) in resets {
+            let value = self.env.value(sym);
+            if value != default {
+                let value =
+                    if certain { default } else { value.join(&default, crate::engine::env::SetLimits::default()) };
+                self.env.set_value(sym, value, false);
+            }
+        }
+    }
+
+    /// A `\par` from the code of the document's command now running, not
+    /// from an argument read after it: that command ends a paragraph.
+    pub(super) fn note_paragraph_end(&mut self, at: Span) {
+        let Some(call) = self.out.graph.reader.and_then(|r| self.out.graph.vertex(r)) else { return };
+        let (name, from) = (call.name, call.span);
+        if (at.file == from.file && at >= from) || !self.own_file(from.file) {
+            return;
+        }
+        self.out.facts.paragraph_enders.insert(name);
+    }
+}

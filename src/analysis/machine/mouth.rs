@@ -1,0 +1,1042 @@
+//! Reading tokens: input frames, pushing back, groups.
+
+use super::*;
+
+impl<'a> Machine<'a> {
+    /// Whether the kernel is being read, as an `-ini` run reads it.
+    pub(crate) fn in_format(&self) -> bool {
+        self.budget.is_some()
+    }
+
+    pub fn intern(&mut self, s: &str) -> Sym {
+        if !self.minted.get_mut().is_empty() {
+            self.mint();
+        }
+        self.out.interner.intern(s)
+    }
+
+    /// [`Machine::intern`] of the name `key` stands for ([`crate::engine::tex::Interner::keyed`]).
+    pub(crate) fn intern_keyed(&mut self, key: crate::engine::tex::NameKey, name: impl FnOnce(&mut String)) -> Sym {
+        if !self.minted.get_mut().is_empty() {
+            self.mint();
+        }
+        let cell = crate::engine::commands::name_cell(&key);
+        self.out.interner.keyed(key, cell, name)
+    }
+
+    pub fn name(&self, s: Sym) -> &str {
+        self.out.interner.name(s)
+    }
+
+    pub fn base(&self) -> &Path {
+        &self.base
+    }
+
+    /// The line of the innermost file being read (`\inputlineno`).
+    pub fn input_line(&self) -> Option<u32> {
+        self.input.iter().rev().find_map(|frame| match frame {
+            Frame::File { mouth, .. } => Some(mouth.here().line),
+            Frame::Pseudo { mouth, .. } => Some(mouth.here().line),
+            _ => None,
+        })
+    }
+
+    pub fn resolver_mut(&mut self) -> &mut Resolver {
+        &mut self.resolver
+    }
+
+    pub fn package(&self) -> Option<Sym> {
+        self.packages.last().map(|(name, _)| *name)
+    }
+
+    /// The next token, ending a scan that the end of a file interrupts.
+    ///
+    /// tex.web §§ 336-339: a file ending mid-scan (definition, argument, skipped
+    /// conditional) ends that scan and returns nothing. A read outside a scan
+    /// goes on in the file that opened this one, so `\futurelet` in `\@ifnextchar`
+    /// sees past the end of an `\input` file.
+    pub fn next_token(&mut self) -> Option<Token> {
+        self.read(false)
+    }
+
+    /// Every token read counts against the budget, so that a runaway loop in
+    /// any reader terminates and not just the main one.
+    pub(super) fn read(&mut self, across_files: bool) -> Option<Token> {
+        let token = match self.list_token() {
+            Some(token) => token,
+            None => self.read_token(across_files)?,
+        };
+        self.count_brace(&token, 1);
+        if self.template_end_read(token) {
+            return self.read(across_files);
+        }
+        // tex.web § 336: `check_outer_validity` runs on every token `get_next`
+        // reads, not only where a file ends.
+        if let Some(space) = self.outer_while_scanning(token) {
+            return Some(space);
+        }
+        // tex.web § 780: outside a scan `\endtemplate` only says the cell's
+        // `v` part is over; the `&` or `\cr` behind it ends the cell.
+        if token.tok == Tok::Cs(self.end_template) {
+            return self.read(across_files);
+        }
+        if token.tok != Tok::Cs(self.dont_expand) {
+            self.noexpanded = None;
+            return Some(token);
+        }
+        // tex.web § 358: the marker goes, and the token after it is read as
+        // `\relax` would be, whatever its meaning.
+        let token = self.read_token(across_files)?;
+        self.count_brace(&token, 1);
+        self.noexpanded = Some(token);
+        Some(token)
+    }
+
+    /// Whether the token the last read returned stood behind a `\noexpand`
+    /// marker and would otherwise have been expanded.
+    pub fn read_noexpanded(&self, token: Token) -> bool {
+        self.noexpanded.is_some_and(|t| t.tok == token.tok && t.span == token.span)
+    }
+
+    /// [`Machine::read_token`] where a token list is on top and nothing else decides the read:
+    /// no budget check or pause due, no cut, no recording that ends. `None` leaves
+    /// the read to it, with nothing changed but a top frame no longer shared.
+    #[inline]
+    pub(super) fn list_token(&mut self) -> Option<Token> {
+        let steps = self.out.steps;
+        if self.halted
+            || steps >= self.cfg.limits.steps
+            || steps.wrapping_sub(self.checked_at) >= CHECK_INTERVAL
+            || (steps + 1) & PAUSE_MASK == 0
+            || self.scan_stop.is_some()
+            || self.scan_cut
+            || self.guard_seen.cut
+            || self.call_rec_ends()
+        {
+            return None;
+        }
+        let Some(Frame::Tokens { toks, pos, expanding, .. }) = self.input.last_mut() else { return None };
+        let t = *toks.get(*pos)?;
+        *pos += 1;
+        if expanding.is_some() {
+            self.source = *expanding;
+        }
+        self.out.steps += 1;
+        self.read += 1;
+        if self.out.timings.is_enabled() {
+            self.out.timings.count_token();
+        }
+        self.out.timings.count_main_token();
+        (self.last_file, self.read_at) = (None, t.span);
+        if t.span.file == self.out.main_file {
+            self.out.timings.at_main_line(t.span.line);
+        }
+        Some(t)
+    }
+
+    pub(super) fn read_token(&mut self, across_files: bool) -> Option<Token> {
+        let t = self.take_token(across_files);
+        if let Some(t) = t {
+            self.read_at = t.span;
+        }
+        if self.out.timings.is_enabled()
+            && let Some(t) = t
+            && self.last_file.is_some()
+            && self.own_file(t.span.file)
+        {
+            self.out.timings.at_site(t.span.file, t.span.line);
+        }
+        if let Some(t) = t
+            && t.span.file == self.out.main_file
+        {
+            self.out.timings.at_main_line(t.span.line);
+        }
+        t
+    }
+
+    pub(super) fn take_token(&mut self, across_files: bool) -> Option<Token> {
+        if self.over_budget() || self.scan_stop.is_some_and(|j| self.scans.len() > j) {
+            return None;
+        }
+        self.out.steps += 1;
+        self.read += 1;
+        // a language server answers from its last analysis meanwhile, even inside one long command
+        if self.out.steps & PAUSE_MASK == 0 {
+            crate::util::progress::pause_if_due();
+        }
+        if self.out.timings.is_enabled() {
+            self.out.timings.count_token();
+        }
+        self.out.timings.count_main_token();
+        // A scan that began in text a cut dropped ends there: it never
+        // reads on into the file below ([`Machine::scan_end`]).
+        if self.scan_cut {
+            if !(self.reading_command && self.step_depth == 1) {
+                return None;
+            }
+            self.scan_cut = false;
+            self.scan_starts.clear();
+        }
+        loop {
+            // A skipped region's readers find the input ended, as at the
+            // budget: only the main loop reads on.
+            if self.guard_seen.cut {
+                if !(self.reading_command && self.step_depth == 1) {
+                    return None;
+                }
+                if self.guard_seen.call_cut.take().is_some_and(|at| self.end_learned_call(at)) {
+                    self.guard_seen.budget = false;
+                } else {
+                    self.resync();
+                }
+            }
+            if !self.call_recs.is_empty() {
+                if self.call_rec_ends() {
+                    self.end_call_recs();
+                }
+                if matches!(self.input.last(), Some(Frame::File { .. } | Frame::Pseudo { .. })) {
+                    self.leak_call_recs();
+                }
+            }
+            if let Some(Frame::File { mouth, .. }) = self.input.last()
+                && let Some(choices) = mouth.line_choices()
+            {
+                self.choose_line(&choices);
+            }
+            let Self { input, catcodes, end_line, out, own_files, .. } = self;
+            match input.last_mut() {
+                None => return None,
+                Some(Frame::Boundary) => return None,
+                Some(Frame::Returned(tokens)) => {
+                    if let Some(t) = tokens.pop() {
+                        self.held_tokens = self.held_tokens.saturating_sub(1);
+                        // Given back by a lookahead: it came from the file
+                        // being read when that file is where it stands.
+                        let given = self.recent_file_spans.iter().rposition(|s| *s == t.span);
+                        let from_file = given.map(|i| self.recent_file_spans.swap_remove(i)).is_some();
+                        self.last_file = from_file.then_some(t.span.file);
+                        return Some(t);
+                    }
+                }
+                Some(Frame::Tokens { toks, pos, expanding, .. }) => {
+                    if let Some(t) = toks.get(*pos) {
+                        *pos += 1;
+                        let t = *t;
+                        if expanding.is_some() {
+                            self.source = *expanding;
+                        }
+                        self.last_file = None;
+                        return Some(t);
+                    }
+                    // A `\scantokens` pseudo file ends like a file.
+                    if *expanding == Some(self.pseudo_file) && !across_files && self.scanner != Scanner::Normal {
+                        if self.file_ended_while_scanning(None) {
+                            continue;
+                        }
+                        return None;
+                    }
+                }
+                Some(Frame::Pseudo { mouth, at, eof, pos }) => {
+                    let mut load = false;
+                    let mouth = Rc::make_mut(mouth);
+                    let next = match mouth.next_with(catcodes, &mut out.interner, *end_line) {
+                        Some(t) => Some((
+                            Token::new(t.tok, *at),
+                            mouth.written.take(),
+                            (mouth.digit.take(), mouth.number.take()),
+                        )),
+                        None => {
+                            load = *pos == 0 && eof.is_empty();
+                            eof.get(*pos).copied().inspect(|_| *pos += 1).map(|t| (t, None, (None, None)))
+                        }
+                    };
+                    if let Some((t, written, digit)) = next {
+                        let t = self.read_back(t, written, digit);
+                        self.source = Some(self.pseudo_file);
+                        self.last_file = None;
+                        return Some(t);
+                    }
+                    // etex.ch: `\everyeof` is read as the pseudo file ends, so the
+                    // value its own text set counts.
+                    if load {
+                        let sym = self.intern("everyeof");
+                        if let crate::engine::value::Value::Toks(toks) = self.env.value(sym)
+                            && !toks.is_empty()
+                        {
+                            let toks = toks.clone();
+                            if let Some(Frame::Pseudo { eof, .. }) = self.input.last_mut() {
+                                *eof = toks;
+                            }
+                            continue;
+                        }
+                    }
+                    // A pseudo file ends like a file.
+                    if !across_files && self.scanner != Scanner::Normal {
+                        if self.file_ended_while_scanning(None) {
+                            continue;
+                        }
+                        return None;
+                    }
+                }
+                Some(Frame::File { mouth: rc, eof_seen, .. }) => {
+                    // Kept for a reread only where a category may be undecided.
+                    let mut before = (!catcodes.all_known()).then(|| rc.clone());
+                    let mouth = Rc::make_mut(rc);
+                    mouth.choices = true;
+                    let next = mouth.next_with(catcodes, &mut out.interner, *end_line);
+                    note_lines(out, own_files, mouth);
+                    // A line of choices this read ran into: taken apart at the loop's top.
+                    if !mouth.choices {
+                        continue;
+                    }
+                    if let Some(t) = next {
+                        // A character that may be structural: a path for each
+                        // category, on which it has that one, reads it again.
+                        if let Some(c) = mouth.undecided.take() {
+                            let cats = catcodes.cats(c);
+                            let plain = (1 << Catcode::Letter as u8) | (1 << Catcode::Other as u8);
+                            if cats.count_ones() <= SPLIT_CATS
+                                && cats & !plain != 0
+                                && let Some(before) = before.take()
+                            {
+                                let after = std::mem::replace(mouth, Rc::unwrap_or_clone(before));
+                                if self.split_catcode(c, cats, t.span) {
+                                    continue;
+                                }
+                                if let Some(Frame::File { mouth, .. }) = self.input.last_mut() {
+                                    *mouth = Rc::new(after);
+                                }
+                            }
+                        }
+                        // Unshared again, so the reads below change it in place.
+                        drop(before);
+                        if self.scanner == Scanner::Skipping {
+                            self.skip_directives();
+                        }
+                        let Some(Frame::File { mouth, .. }) = self.input.last_mut() else { return Some(t) };
+                        let mouth = Rc::make_mut(mouth);
+                        let here = mouth.here();
+                        // The character an unknown-text token stood for, so
+                        // that executing it later can be bounded by what
+                        // that character could mean (tex.web §§ 232, 344).
+                        let unknown = mouth.last_unknown.take();
+                        let written = mouth.written.take();
+                        let digit = (mouth.digit.take(), mouth.number.take());
+                        if let Some(c) = unknown {
+                            self.unknown_chars.insert(t.span, c);
+                        }
+                        let t = self.read_back(t, written, digit);
+                        // A letter or an other character either way: one of the two tokens.
+                        let plain = (1 << Catcode::Letter as u8) | (1 << Catcode::Other as u8);
+                        let chars = unknown.filter(|&c| self.catcodes.cats(c) & !plain == 0);
+                        // A path takes the guard's cuts made on its line before it came.
+                        let key = self.guard_key(here);
+                        if self.guard_seen.line != key {
+                            self.guard_seen.line = key;
+                            self.guard_seen.level = self.guard.lines.get(&key).map_or(0, |e| e.1);
+                        }
+                        self.source_progress += 1;
+                        if self.own_file(t.span.file) {
+                            // Of the user's files only: a package served from its cache reads no line.
+                            if self.line_seq.0 != (t.span.file, t.span.line) {
+                                self.line_seq = ((t.span.file, t.span.line), self.line_seq.1 + 1, self.out.tex_steps());
+                            }
+                            self.doc_mark = self.env.assignments;
+                        }
+                        self.env.clear_recent();
+                        let main = self.reading_command && self.step_depth == 1;
+                        self.read_on(t.span, main);
+                        // What an expansion reads from the file itself (an
+                        // argument, verbatim text) is part of its call.
+                        if !self.reading_command
+                            && let Some(call) = self.out.graph.reader.and_then(|r| self.out.graph.vertex(r))
+                            && call.span.file == t.span.file
+                            && t.span.line > call.span.line
+                        {
+                            let at = call.span;
+                            self.out.graph.note_extent(at, t.span.line);
+                        }
+                        self.last_file = Some(t.span.file);
+                        self.source = None;
+                        if let Some(c) = chars {
+                            let texts = [Catcode::Letter, Catcode::Other]
+                                .map(|cat| Rc::from([Token::new(Tok::Chr(c, cat), t.span)]) as Rc<[Token]>);
+                            return Some(self.one_of(texts.into(), t.span));
+                        }
+                        return Some(t);
+                    }
+                    // etex.ch § 362: `\everyeof` is read before the file ends, so a scan may
+                    // find its delimiter there. Only on running out; `\endinput` skips it.
+                    if !mouth.ending() && !std::mem::replace(eof_seen, true) {
+                        let eof = self.intern("everyeof");
+                        if let crate::engine::value::Value::Toks(toks) = self.env.value(eof)
+                            && !toks.is_empty()
+                        {
+                            let toks = toks.clone();
+                            self.push_tokens(toks);
+                            continue;
+                        }
+                    }
+                    let Some(Frame::File { mouth, .. }) = self.input.last() else { continue };
+                    // tex.web §§ 336-339: the file ends only a scan in progress. A read
+                    // outside one goes on in the file that opened this one, so `\usepackage`
+                    // on the last line of an `\input` file still loads.
+                    if !across_files && self.scanner != Scanner::Normal {
+                        self.file_ended_while_scanning(Some(mouth.file));
+                        return None;
+                    }
+                }
+            }
+            // The end of a captured package's file is a checkpoint when the main
+            // loop reads past it. A look-ahead past it (`\@ifnextchar` after a
+            // `\RequirePackage` on the last line) is a command still running,
+            // which a replay to that end would drop.
+            self.end_input_frame();
+        }
+    }
+
+    /// Pops the frame whose input ran out, as a read past its end does.
+    pub(super) fn end_input_frame(&mut self) {
+        if self.package_capture.is_some() && self.reading_command {
+            self.checkpoint_at_end();
+        }
+        let outer = std::mem::replace(&mut self.popping_in_read, true);
+        self.pop_frame();
+        self.popping_in_read = outer;
+    }
+
+    /// tex.web §§ 336-339 `check_outer_validity`: an `\outer` control sequence met while
+    /// scanning a definition, use, conditional text or token list is forbidden there.
+    /// The scan is abandoned with the token that would have ended it, and the control
+    /// sequence is read again as a command. A space takes its place.
+    pub(super) fn outer_while_scanning(&mut self, token: Token) -> Option<Token> {
+        if self.scanner == Scanner::Normal {
+            return None;
+        }
+        let end_template = self.end_template_read(token);
+        let sym = token.cs().filter(|&sym| self.env.is_outer(sym));
+        if sym.is_none() && !end_template {
+            return None;
+        }
+        let (what, recovery) = match self.scanner {
+            Scanner::Normal => return None,
+            Scanner::Skipping => ("conditional text", Tok::Cs(self.intern("fi"))),
+            Scanner::Defining => ("definition", Tok::Chr('}', Catcode::End)),
+            Scanner::Matching(_) => ("use", Tok::Cs(self.par)),
+            Scanner::Absorbing => ("text", Tok::Chr('}', Catcode::End)),
+        };
+        let of = match self.scanner {
+            Scanner::Matching(call) => {
+                self.runaway = Runaway::Outer;
+                format!(" of \\{}", self.name(call))
+            }
+            _ => String::new(),
+        };
+        let name = sym.map_or_else(|| "endtemplate".to_string(), |sym| self.name(sym).to_string());
+        self.diagnose(
+            Severity::Warning,
+            "forbidden-outer",
+            token.span,
+            format!("Forbidden control sequence found while scanning {what}{of}: \\{name} is \\outer, so the scan stops here"),
+        );
+        self.unread(token);
+        self.unread(Token::new(recovery, token.span));
+        Some(Token::new(Tok::Chr(' ', Catcode::Space), token.span))
+    }
+
+    /// tex.web §§ 336-339 `check_outer_validity`: a file ending mid-scan ends it.
+    /// The definition or text gets its `}`, the skipped conditional its `\fi`, and a
+    /// macro call is abandoned, as `\par` with `long_state = outer_call` abandons it.
+    /// `true` when a `\scantokens` pseudo file (`file` `None`) closed and its `}` was
+    /// put back behind it (§ 362: the file closes, then the check inserts): an
+    /// `\ifcat` in an `\xdef` body may take it as its operand. A real file's end
+    /// ends the scan where it stands, as the inserted `}` would.
+    pub(super) fn file_ended_while_scanning(&mut self, file: Option<FileId>) -> bool {
+        let (what, recovery) = match self.scanner {
+            Scanner::Normal => return false,
+            Scanner::Skipping => ("conditional text", "\\fi"),
+            Scanner::Defining => ("definition", "}"),
+            Scanner::Matching(_) => ("use", "\\par"),
+            Scanner::Absorbing => ("text", "}"),
+        };
+        // A macro call reports it at the call, named (tex.web § 338).
+        if matches!(self.scanner, Scanner::Matching(_)) {
+            self.runaway = Runaway::FileEnded;
+            return false;
+        }
+        self.scratch.skip_ended = self.scanner == Scanner::Skipping;
+        let span = file.map_or_else(|| self.position_span(), |f| Span::new(f, 0, 0));
+        // A scan library code opened ran to the end of the document's file:
+        // TeX stops with an error there (§ 338), a fault of library code.
+        // Only the main file's end is the document's: past a chapter's TeX
+        // goes on.
+        let opener = self.scan_starts.last().map(|s| s.2);
+        if let Some(opener) = opener.filter(|o| !self.own_file(o.file))
+            && file.is_some_and(|f| self.own_file(f))
+        {
+            if file == Some(self.out.main_file) {
+                self.ran_off.get_or_insert(opener);
+            }
+            self.library_runaway(&format!("File ended while scanning {what}"), opener);
+        }
+        self.diagnose(
+            Severity::Warning,
+            "file-ended",
+            span,
+            format!("file ended while scanning {what}; {recovery} inserted"),
+        );
+        if recovery != "}" || file.is_some() {
+            return false;
+        }
+        self.end_input_frame();
+        self.unread(Token::new(Tok::Chr('}', Catcode::End), span));
+        true
+    }
+
+    /// How many frames the input stack holds.
+    pub(crate) fn input_depth(&self) -> usize {
+        self.input.len()
+    }
+
+    pub(super) fn pop_frame(&mut self) {
+        let Some(frame) = self.input.pop() else { return };
+        if self.cell_base.is_some() && matches!(&*frame, Frame::Tokens { .. }) {
+            self.u_part_ended(self.input.len() + 1);
+        }
+        match &*frame {
+            Frame::Boundary => {}
+            Frame::Returned(tokens) => {
+                self.held_tokens = self.held_tokens.saturating_sub(tokens.len());
+                if Rc::strong_count(&frame) == 1 && tokens.capacity() <= SPARE_TOKENS {
+                    self.spare_frame = Some(frame);
+                }
+            }
+            &Frame::Tokens { expanding, held, upper, .. } => {
+                self.held_tokens = self.held_tokens.saturating_sub(held);
+                // § 1025: the output routine's text is used up but its group is
+                // still open (a cut dropped the closing brace). End the routine
+                // with its text, before the caller continues.
+                if !self.ending_output && expanding == Some(self.output_sym) && !upper && self.output_active() {
+                    let nests: Vec<_> = self.env.nests().collect();
+                    let output = nests
+                        .iter()
+                        .position(|n| n.is_some_and(|n| n.code == Some(crate::engine::mode::group::OUTPUT)));
+                    if let Some(p) = output {
+                        let conds = nests[p].map_or(0, |n| n.conds as usize);
+                        self.close_since((conds, self.env.group_id_at(p), self.env.assignments), false);
+                    }
+                }
+                if let Some(sym) = expanding.filter(|_| !upper) {
+                    if let Some(n) = self.expanding.get_mut(sym.0 as usize) {
+                        *n = n.saturating_sub(1);
+                    }
+                    Rc::make_mut(&mut self.within).pop();
+                    // The call's expansion is over, so it has read all its input.
+                    if self.call_shape.as_deref().is_some_and(|(.., depth)| self.within.len() < *depth) {
+                        self.finish_shape();
+                    }
+                }
+                self.keep_frame_box(frame);
+            }
+            Frame::Pseudo { .. } => self.bump_expanding(self.pseudo_file, -1),
+            Frame::File { .. } => {
+                let Frame::File { mouth, package, depth, conds, ends_at, .. } = Rc::unwrap_or_clone(frame) else {
+                    unreachable!("matched a file")
+                };
+                let mut mouth = Rc::unwrap_or_clone(mouth);
+                self.pass_directives_on(&mut mouth);
+                self.source_progress = self.source_progress.max(ends_at.unwrap_or_default());
+                self.out.timings.leave_file();
+                self.out.lines += u64::from(mouth.here().line);
+                self.balance_file(mouth.file, depth);
+                self.balance_conditionals(mouth.file, conds);
+                if let Some((_, outer)) = self.alone.as_ref().filter(|_| mouth.file == self.out.main_file) {
+                    self.within = outer.clone();
+                }
+                if package.is_some() {
+                    Rc::make_mut(&mut self.packages).pop();
+                    if self.packages.is_empty()
+                        && let Some(start) = self.load_start.take()
+                    {
+                        self.out.load_steps += self.out.steps.saturating_sub(start);
+                    }
+                }
+                let name = package.unwrap_or(Sym(0));
+                self.record(Step::CloseFile, name, Span::new(mouth.file, 0, 0));
+                if self.file_calls.last().is_some_and(|(file, _)| *file == mouth.file) {
+                    self.file_call = self.file_calls.pop().and_then(|(_, call)| call);
+                }
+                self.file_depth = self.file_depth.saturating_sub(1);
+                if self.package_capture.as_ref().is_some_and(|c| c.file == mouth.file) {
+                    self.finish_recording(false);
+                }
+                if self.suspended.last().is_some_and(|s| s.file == mouth.file) {
+                    self.suspended.pop();
+                }
+                if self.cacheable_load == Some(mouth.file) {
+                    self.end_nested_load(mouth.file);
+                }
+                if self.building.as_ref().is_some_and(|(file, _)| *file == mouth.file) {
+                    self.building = None;
+                }
+            }
+        }
+    }
+
+    /// TeX reports groups still open when a job ends (tex.web § 1335). satex checks
+    /// this at every file boundary: a file returning at deeper nesting than it began
+    /// has lost a `}` or `\endgroup` to an approximation, and leaving the level open
+    /// would make a later unrelated `}` undo definitions made since. The level is
+    /// given up without restoring, so those definitions survive.
+    /// A file ending inside a conditional leaves it open, reported as an incomplete
+    /// `\if` (tex.web § 336). Its levels go with it: what follows is not governed by
+    /// a test the file never finished.
+    pub(super) fn balance_conditionals(&mut self, file: FileId, depth: usize) {
+        if self.conds.len() <= depth {
+            return;
+        }
+        let open = self.conds.len() - depth;
+        let opened = self.conds[depth].at;
+        self.drop_conditionals(depth);
+        let name = self.out.short_name(file).to_string();
+        let at = format!("{}:{}", self.out.short_name(opened.file), opened.line);
+        self.diagnose(
+            Severity::Unsupported,
+            "unbalanced-conditional",
+            Span::new(file, 0, 0),
+            format!("end of {name} occurred inside {open} unfinished conditional(s), the outermost begun at {at}"),
+        );
+    }
+
+    pub(super) fn balance_file(&mut self, file: FileId, depth: usize) {
+        let spans = self.env.open_group_spans();
+        let mut open = 0;
+        while self.env.depth() > depth && self.env.discard_group() {
+            open += 1;
+        }
+        if open == 0 {
+            return;
+        }
+        let name = self.out.short_name(file).to_string();
+        let where_from: Vec<String> = spans
+            .iter()
+            .rev()
+            .take(3)
+            .map(|(kind, span)| format!("{} at {}:{}", opened_by(*kind), self.out.short_name(span.file), span.line))
+            .collect();
+        // Assumption: a finished package closes the groups it opened.
+        self.diagnose(
+            Severity::Assumption,
+            "unbalanced-file",
+            Span::new(file, 0, 0),
+            format!("end of {name} occurred inside a group at level {open}; opened by {}", where_from.join(", ")),
+        );
+    }
+
+    /// tex.web § 325: before anything is pushed back into the input, used-up
+    /// token lists are popped, so a macro whose expansion is over no longer
+    /// counts as expanding. A loop that re-expands its result with
+    /// `\expandafter` therefore does not nest.
+    pub(super) fn end_used_up_lists(&mut self) {
+        // A pseudo file stays until a read reaches its end (tex.web § 362).
+        // The open output routine's text stays too: its `}` may be the token
+        // put back, which closes the group from there (§ 1100).
+        // An emptied put-back frame goes too (§ 325): a call pushed on it
+        // would share it with its caller, who then reads what the call puts back.
+        while match self.input.last() {
+            Some(Frame::Tokens { toks, pos, expanding, upper, .. }) => {
+                *pos >= toks.len()
+                    && *expanding != Some(self.pseudo_file)
+                    && !(*expanding == Some(self.output_sym) && !*upper && self.output_active())
+            }
+            Some(Frame::Returned(t)) => t.is_empty(),
+            _ => false,
+        } {
+            self.pop_frame();
+        }
+    }
+
+    /// `\noexpand`'s put-back (tex.web § 369): `token` goes back behind the
+    /// `dont_expand` marker, so its next read acts as `\relax` (§ 358). A
+    /// lookahead that TeX does not make uses it to leave a marked token as it was.
+    pub fn unread_noexpanded(&mut self, token: Token) {
+        self.unread(token);
+        self.unread(Token::new(Tok::Cs(self.dont_expand), token.span));
+    }
+
+    /// `back_input` (tex.web § 325). A token read from behind `\noexpand`'s
+    /// marker goes back without the marker, since the read consumed it. So
+    /// `\count1=1\noexpand\x` expands `\x` afterwards.
+    pub fn unread(&mut self, token: Token) {
+        self.count_brace(&token, -1);
+        if self.read_noexpanded(token) {
+            self.noexpanded = None;
+        }
+        if self.last_file == Some(token.span.file) {
+            self.note_given_back(token.span);
+        }
+        self.end_used_up_lists();
+        self.held_tokens += 1;
+        self.push_returned(std::slice::from_ref(&token));
+    }
+
+    /// Puts `tokens` back in reverse, into the top frame if it holds
+    /// put-back tokens, else into a new one, reusing the last such frame
+    /// read out: a lookahead's put-back is one token most of the time.
+    pub(super) fn push_returned(&mut self, tokens: &[Token]) {
+        // Only a frame that takes them is unshared.
+        if matches!(self.input.last(), Some(Frame::Returned(_)))
+            && let Some(Frame::Returned(top)) = self.input.last_mut()
+        {
+            return top.extend(tokens.iter().rev().copied());
+        }
+        let mut frame = self.spare_frame.take().filter(|f| Rc::strong_count(f) == 1);
+        match frame.as_mut().and_then(Rc::get_mut) {
+            Some(Frame::Returned(list)) => {
+                list.clear();
+                list.extend(tokens.iter().rev().copied());
+            }
+            _ => frame = Some(Rc::new(Frame::Returned(tokens.iter().rev().copied().collect()))),
+        }
+        self.input.push_shared(frame.expect("set above"));
+    }
+
+    /// Keeps a token list's frame read out, emptied, to hold the next pushed
+    /// frame: a macro call pushes and pops one, and the box is reused.
+    pub(super) fn keep_frame_box(&mut self, mut frame: Rc<Frame>) {
+        if let Some(own) = Rc::get_mut(&mut frame) {
+            *own = Frame::Boundary;
+            self.spare_box = Some(frame);
+        }
+    }
+
+    /// Pushes `frame`, in the box of the last one read out when there is one.
+    pub(super) fn push_frame(&mut self, frame: Frame) {
+        let Some(mut spare) = self.spare_box.take() else { return self.input.push(frame) };
+        match Rc::get_mut(&mut spare) {
+            Some(own) => *own = frame,
+            None => spare = Rc::new(frame),
+        }
+        self.input.push_shared(spare);
+    }
+
+    /// Records where a put-back token came from, one entry per position. Text a
+    /// primitive produces has its operand's span (tex.web § 465, `\string`), so
+    /// `\string` puts back a whole name at one span. Counting each token would
+    /// push out the positions of real peeks.
+    pub(super) fn note_given_back(&mut self, span: Span) {
+        if self.recent_file_spans.contains(&span) {
+            return;
+        }
+        // A file waiting below keeps its peeks: the window is each file's own.
+        let mut own = self.recent_file_spans.iter().enumerate().filter(|(_, s)| s.file == span.file).map(|(i, _)| i);
+        if let Some(oldest) = own.next()
+            && own.count() + 1 >= RECENT_FILE_SPANS
+        {
+            self.recent_file_spans.remove(oldest);
+        }
+        self.recent_file_spans.push(span);
+    }
+
+    pub fn unread_all(&mut self, tokens: &[Token]) {
+        if tokens.is_empty() {
+            return;
+        }
+        for t in tokens {
+            self.count_brace(t, -1);
+        }
+        // Put back by a keyword scan (tex.web § 407): still counts as the file's.
+        let last_file = self.last_file;
+        for t in tokens.iter().filter(|t| last_file == Some(t.span.file)) {
+            self.note_given_back(t.span);
+        }
+        self.end_used_up_lists();
+        self.held_tokens += tokens.len();
+        self.push_returned(tokens);
+    }
+
+    /// The position of the file the next read takes from, when no token list
+    /// is left above it, with `at` tokens of the scan read.
+    pub(super) fn source_mark(&self, at: usize) -> Option<SourceMark> {
+        let level = self.input.iter().rposition(|f| !read_out(f))?;
+        let Frame::File { mouth, eof_seen, .. } = &self.input[level] else { return None };
+        let (mouth, eof_seen) = (mouth.clone(), *eof_seen);
+        Some(SourceMark { at, level, mouth, eof_seen, progress: self.source_progress, lines: self.lines_read })
+    }
+
+    /// Puts back what an abandoned scan read from `out[k]` on. File text read
+    /// since `mark` is reread from the file instead, so the path ends up where
+    /// a path that never read it would be.
+    pub(super) fn give_back(&mut self, out: &mut Vec<Token>, k: usize, mark: Option<&SourceMark>) {
+        let tail = out.split_off(k);
+        let read = mark.map_or(0, |m| (k + tail.len()).saturating_sub(m.at).min(tail.len()));
+        let split = tail.len() - read;
+        let rewinds = mark.is_some_and(|m| {
+            read > 0
+                && self.source_progress - m.progress == read as u64
+                && self.input.iter().rposition(|f| !read_out(f)) == Some(m.level)
+                && matches!(&self.input[m.level], Frame::File { mouth, .. } if mouth.file == m.mouth.file)
+                && tail[split..].iter().all(|t| t.span.file == m.mouth.file)
+        });
+        let Some(m) = mark.filter(|_| rewinds) else { return self.unread_all(&tail) };
+        for t in &tail[split..] {
+            self.count_brace(t, -1);
+        }
+        if let Frame::File { mouth, eof_seen, .. } = &mut self.input[m.level] {
+            (*mouth, *eof_seen) = (m.mouth.clone(), m.eof_seen);
+        }
+        (self.source_progress, self.lines_read) = (m.progress, m.lines);
+        self.unread_all(&tail[..split]);
+    }
+
+    /// tex.web §§ 325, 347, 357: reading an explicit brace adds `by` to
+    /// `align_state`, putting one back adds `-by`.
+    pub(crate) fn count_brace(&mut self, token: &Token, by: i64) {
+        match token.tok {
+            Tok::Chr(_, Catcode::Begin) => self.align_state += by,
+            Tok::Chr(_, Catcode::End) => self.align_state -= by,
+            _ => {}
+        }
+    }
+
+    pub fn peek(&mut self) -> Option<Token> {
+        let t = self.next_token()?;
+        self.unread(t);
+        Some(t)
+    }
+
+    pub fn push_tokens(&mut self, toks: Rc<[Token]>) {
+        if toks.is_empty() || self.held_tokens + toks.len() > self.cfg.limits.held_tokens {
+            if !toks.is_empty() {
+                let at = toks[0].span;
+                self.limit_reached("held_tokens", at);
+            }
+            return;
+        }
+        self.held_tokens += toks.len();
+        self.end_used_up_lists();
+        let held = toks.len();
+        let at = (self.conds.len(), self.env.group_id(), self.env.assignments);
+        self.push_frame(Frame::Tokens { toks, pos: 0, expanding: None, held, upper: false, at });
+    }
+
+    /// Pushes a token list TeX inserts on its own, such as `\everypar`
+    /// (tex.web § 323 `begin_token_list`). What it expands is attributed to
+    /// the list, not to the macro whose text triggered it.
+    pub(crate) fn push_inserted(&mut self, sym: Sym, toks: Rc<[Token]>, span: Span) {
+        let node = self.force_reference(sym, span);
+        // The list is read here, so this place depends on the call that set
+        // it, however often the name is rewritten.
+        for def in self.env.link_defs(sym) {
+            self.out.graph.add_raw_edge(node, def, EdgeKind::READS);
+            if let Some(maker) = self.out.graph.maker(def) {
+                self.out.graph.add_raw_edge(node, maker, EdgeKind::SIDE_EFFECT_ON_CALL);
+            }
+        }
+        self.end_used_up_lists();
+        self.bump_expanding(sym, 1);
+        crate::push_shared(&mut self.within, (sym, node));
+        let before = self.input.len();
+        let held = toks.len();
+        self.push_parts(vec![(toks, held)], sym);
+        if self.input.len() == before {
+            Rc::make_mut(&mut self.within).pop();
+        }
+    }
+
+    /// [`Machine::push_tokens`] for an expansion made of several lists, in
+    /// reading order. Either all are pushed (and held as one) or none.
+    pub(super) fn push_parts(&mut self, mut parts: Vec<(Rc<[Token]>, usize)>, sym: Sym) {
+        parts.retain(|(toks, _)| !toks.is_empty());
+        let held: usize = parts.iter().map(|(_, n)| n).sum();
+        if parts.is_empty() || self.held_tokens + held > self.cfg.limits.held_tokens {
+            self.bump_expanding(sym, -1);
+            if let Some((toks, _)) = parts.first() {
+                self.limit_reached("held_tokens", toks[0].span);
+            }
+            return;
+        }
+        self.held_tokens += held;
+        let last = parts.len() - 1;
+        let at = (self.conds.len(), self.env.group_id(), self.env.assignments);
+        for (i, (toks, held)) in parts.into_iter().enumerate().rev() {
+            self.push_frame(Frame::Tokens { toks, pos: 0, expanding: Some(sym), held, upper: i < last, at });
+        }
+    }
+
+    pub(crate) fn push_pseudo(&mut self, mut mouth: Box<Mouth>, at: Span, eof: Rc<[Token]>) {
+        self.end_used_up_lists();
+        // A pseudo file reads its first line right away, so a pending
+        // `\endinput` removes that line and the pseudo file is empty (etex.ch § 362).
+        if self.take_pending_eof() {
+            mouth.inherit_eof(true);
+        }
+        self.input.push(Frame::Pseudo { mouth: Rc::from(mouth), at, eof, pos: 0 });
+    }
+
+    pub(crate) fn bump_expanding(&mut self, sym: Sym, delta: i32) {
+        let i = sym.0 as usize;
+        if self.expanding.len() <= i {
+            self.expanding.resize(i + 1, 0);
+        }
+        self.expanding[i] = if delta < 0 { self.expanding[i].saturating_sub(1) } else { self.expanding[i] + 1 };
+    }
+
+    pub fn open_group(&mut self, kind: GroupKind, span: Span) {
+        self.env.push_group(kind, span);
+    }
+
+    /// A closer meets a group that stands for any number of groups: a path
+    /// where one of them closes, and one where there are none. Where no
+    /// more paths may part, the group below joins it, so one path covers
+    /// both.
+    pub(super) fn unfold_group(&mut self, token: Token) {
+        let syms = self.typed_syms();
+        let by = token.cs().unwrap_or(self.unknown);
+        if self.split(by, token.span, 2, |m, arm| {
+            let typed = crate::engine::env::typed!(m, syms);
+            m.env.unfold(arm == 0, &mut m.catcodes, &typed);
+            true
+        }) {
+            return;
+        }
+        // The group below joins it, when of its kind: one path covers both.
+        let kinds: Vec<GroupKind> = self.env.groups().iter().rev().take(2).map(|g| g.0).collect();
+        let typed = crate::engine::env::typed!(self, syms);
+        if let [top, below] = kinds[..]
+            && top == below
+        {
+            self.env.unfold(false, &mut self.catcodes, &typed);
+            self.mint();
+            self.env.set_top_many();
+        } else {
+            self.diagnose(
+                Severity::Assumption,
+                "unbalanced-path",
+                token.span,
+                "a closer met any number of open groups and no more paths could part; one of them is assumed to close"
+                    .into(),
+            );
+        }
+        let typed = crate::engine::env::typed!(self, syms);
+        self.env.unfold(true, &mut self.catcodes, &typed);
+        self.mint();
+    }
+
+    /// `}`, `\endgroup` or a closing `$`. Each ends only the kind of group its opener
+    /// made (tex.web § 269). A closer with no group to end, or one that would
+    /// close a group opened outside the analyzed region, is ignored: nothing to restore.
+    pub fn close_group(&mut self, closer: GroupKind, token: Token) {
+        let span = token.span;
+        if self.env.top_many() {
+            self.unfold_group(token);
+        }
+        let Some(kind) = self.env.group_kind() else {
+            // tex.web § 1068: a `}` at the bottom level is deleted.
+            if closer == GroupKind::Simple {
+                // The brace is the document's command: the error is raised at it.
+                if self.own_file(span.file) {
+                    self.project_site = Some(span);
+                }
+                self.diagnose(Severity::Warning, "too-many-braces", span, "`}` closes no group".into());
+            }
+            // § 1066 `off_save`: so is an `\endgroup`, "Extra \endgroup". After
+            // a cut the group it closes may have opened in the text cut.
+            if closer == GroupKind::SemiSimple && !self.after_cut() && !self.approximated {
+                if self.own_file(span.file) {
+                    self.project_site = Some(span);
+                }
+                self.diagnose(Severity::Warning, "mismatched-group", span, "Extra \\endgroup".into());
+            }
+            return;
+        };
+        if !closer.closes(kind) {
+            if closer == GroupKind::Simple {
+                // tex.web § 1069: a `}` that meets `\begingroup` or `$` is deleted.
+                let msg = format!("extra }}, or forgotten {}", name_of(kind));
+                self.diagnose(Severity::Warning, "mismatched-group", span, msg);
+                return;
+            }
+            // tex.web § 1064 `off_save`: the closer the open group waits for is
+            // inserted before this one, which is read again.
+            let msg = format!("missing {} inserted before {}", name_of(kind), name_of(closer));
+            self.diagnose(Severity::Warning, "mismatched-group", span, msg);
+            self.unread(token);
+            return self.close_group(kind, token);
+        }
+        if closer == GroupKind::SemiSimple
+            && self.within.is_empty()
+            && let Some((_, opened)) = self.env.open_group_spans().last().copied()
+            && opened.file == span.file
+            && opened.line < span.line
+            && self.own_file(span.file)
+        {
+            self.out.facts.groups.push((opened, span));
+        }
+        let inner = crate::analysis::observe::current_environment(self);
+        let nest = self.env.nest();
+        if let Some(n) = nest.filter(|n| n.code == Some(crate::engine::mode::group::OUTPUT)) {
+            self.end_output(n, span);
+        }
+        // tex.web §§ 1100, 1133: a box's paragraph ends before `unsave`,
+        // so it is broken with the box's own `\hsize`.
+        if nest.is_some_and(|n| n.level) && self.mode.meets(crate::engine::mode::Modes::HORIZONTAL) {
+            self.end_graf();
+        }
+        let before = self.letters_depth.map(|_| self.letters());
+        let level = self.env.group_level();
+        let popped = self.env.pop_group(&mut self.catcodes);
+        let plain = kind == GroupKind::SemiSimple && nest.is_none() && popped.as_ref().is_some_and(Vec::is_empty);
+        self.restore_box_chars();
+        if let Some(before) = before {
+            let now = self.letters();
+            for c in before.iter().filter(|c| !now.contains(c)) {
+                self.note_letter(*c, false);
+            }
+            for c in now.iter().filter(|c| !before.contains(c)) {
+                self.note_letter(*c, true);
+            }
+            if self.letters_depth.is_some_and(|d| self.env.depth() < d) {
+                self.letters_depth = None;
+            }
+        }
+        if let Some(after) = popped {
+            self.unread_all(&after);
+            self.group_closed(nest, span);
+        }
+        if closer == GroupKind::SemiSimple {
+            crate::analysis::observe::environment_closed(self, inner, span);
+        }
+        if !self.call_recs.is_empty() {
+            self.note_group_closed(level, token, plain);
+        }
+        self.sync_end_line();
+    }
+
+    /// The next token if it is a math shift character, explicit or implicit.
+    /// tex.web § 1138 reads the token after the first `$` and starts display math
+    /// when it is another; § 1197 asks for the second `$` again at the end, so
+    /// `$$ … $$` is one group, not two.
+    pub(crate) fn take_math_shift(&mut self) -> bool {
+        let Some(token) = self.next_token() else { return false };
+        if self.category_of(token) == Some(Catcode::Math) {
+            return true;
+        }
+        self.unread(token);
+        false
+    }
+
+    /// The category a token acts with.  A control sequence `\let` to a
+    /// character carries that character's category and behaves exactly like
+    /// it (tex.web § 1063, The TeXbook ch. 24: `\bgroup` is an implicit `{`).
+    pub fn category_of(&self, token: Token) -> Option<Catcode> {
+        match token.tok {
+            Tok::Chr(_, catcode) => Some(catcode),
+            Tok::Cs(sym) => match self.env.meaning(sym) {
+                Meaning::Char(_, catcode) => Some(catcode),
+                _ => None,
+            },
+            Tok::Param(_) => None,
+        }
+    }
+}

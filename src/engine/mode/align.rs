@@ -1,0 +1,1257 @@
+//! Material scans and alignments.
+
+use super::*;
+
+impl Machine<'_> {
+    /// What a horizontal or vertical command scans once the mode is right.
+    pub(super) fn scan_material(&mut self, material: Material, span: Span) {
+        match material {
+            Material::Char => match self.scan_number().and_then(|c| self.char_num(Some(c), span)) {
+                Some(c) if c >= 0 => {
+                    if let Some(ch) = u32::try_from(c).ok().and_then(char::from_u32) {
+                        self.note_text(ch, span);
+                    }
+                    self.append_char(c as u32)
+                }
+                _ => self.append_item(Item::Unknown),
+            },
+            // tex.web § 1110: `\unhbox` and `\unvbox` empty the register,
+            // the `copy` forms do not.
+            Material::Unpackage { take } => {
+                let n = self.scan_box_number();
+                let mut dims = self.box_dims(n);
+                let first = self.box_dim_slot(n, "first");
+                // A vbox gives back its list at its natural size (§ 1110), whatever it was
+                // packed to: unknown where the list's size was not followed.
+                let natural = ["nh", "nd"].map(|which| self.box_dim_slot(n, which));
+                if natural[0].is_some() || first.is_some() && n.is_some_and(|k| self.box_state(k) == BoxState::VBox) {
+                    dims = [dims[0], natural[0].unwrap_or(Dim::ANY), natural[1].unwrap_or(Dim::ANY)];
+                }
+                let solid = n.map(|n| self.intern(&format!("\u{4}box.solid.{n}")));
+                let solid = match solid.map(|k| self.env.value(k)) {
+                    Some(Value::Int(k)) => u8::try_from(k).ok(),
+                    _ => None,
+                };
+                let tail = self.box_window(n);
+                let last = tail[0];
+                let ligature = n.map(|n| self.intern(&format!("\u{4}box.lig.{n}")));
+                let ligature = ligature.and_then(|key| self.env.value(key).as_int());
+                let line = self.box_line(n);
+                let calm = self.box_calm(n);
+                let list = n.and_then(|k| {
+                    let key = self.intern(&format!("\u{4}box.vl.{k}"));
+                    crate::engine::linebreak::vlist(self.box_slot(key))
+                });
+                let held = self.natural.map(|m| m.held.saturating_add(self.box_held(n)));
+                let row =
+                    n.map(|k| self.intern(&format!("\u{4}box.row.{k}"))).and_then(|key| self.env.value(key).as_int());
+                let row = row
+                    .and_then(|k| u16::try_from(k).ok())
+                    .filter(|_| self.natural.is_some_and(|n| n.tail[0] == Last::Empty));
+                let state = self.fetch_box(n, take);
+                // A vbox's forced breaks come along onto a vertical list.
+                if state != BoxState::Void && !calm && self.list_kind() != Some(true) {
+                    self.material |= BREAKS;
+                }
+                // A void register adds nothing.
+                let ranges = std::mem::take(&mut self.fetched);
+                // A box known to hold no box or rule brings none along.
+                if state != BoxState::Void && line != Some(None) {
+                    self.material |= BOXED;
+                }
+                if state != BoxState::Void {
+                    self.place_chars(
+                        ranges,
+                        self.mode.within(Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL)),
+                    );
+                }
+                let empty = self.list_kind() == Some(false)
+                    && self
+                        .natural
+                        .is_some_and(|n| n.tail[0] == Last::Empty && n.along == Dim::exact(0) && n.first.is_none());
+                if state != BoxState::Void && self.mode.meets(Modes::ANY_MATH) {
+                    *self.natural = None;
+                } else if let (BoxState::VBox, true, Some(line)) = (state, empty, line)
+                    && dims.iter().all(|d| d.known().is_some())
+                    && dims[0] == Dim::exact(line.map_or(0, |(w, ..)| w.max(0)))
+                {
+                    // tex.web § 1110: the line goes onto the empty list as it
+                    // is, with no interline glue; nothing, for an empty box.
+                    if let (Some((w, h, d, ..)), Some(n)) = (line, &mut *self.natural) {
+                        n.along = Dim::exact(h);
+                        n.depth = Dim::exact(d);
+                        n.wide = n.wide.max(Dim::exact(w));
+                        n.first = Some(Dim::exact(h));
+                        n.emptied();
+                        n.tail[0] = Last::Box;
+                        n.held = 1;
+                        n.line = line;
+                        self.material = MATERIAL | BOXED;
+                    }
+                } else if state == BoxState::VBox && line == Some(None) && self.list_kind() != Some(true) {
+                    // § 970: a split-off part ahead of the first box holds
+                    // whatsits and marks, no box.
+                    self.append_item(Item::Zero);
+                } else if state != BoxState::Void {
+                    // A list with no forced break brings none, whatever else it holds.
+                    let breaks = self.material & BREAKS;
+                    let base = *self.natural;
+                    self.unpackage(state, dims, first, solid, list.clone());
+                    if calm {
+                        self.material = self.material & !BREAKS | breaks;
+                    }
+                    // § 1110: the list's tail is the box's last item.
+                    if state == BoxState::VBox
+                        && self.list_kind() == Some(false)
+                        && !matches!(last, Last::Unknown(_))
+                        && let Some(n) = &mut *self.natural
+                    {
+                        n.tail[0] = last;
+                    }
+                    let horizontal = self.list_kind() == Some(true);
+                    // § 1110: an empty list leaves `tail` where it was.
+                    if (state == BoxState::HBox && horizontal || state == BoxState::VBox && !horizontal)
+                        && solid != Some(0)
+                        && let Some(n) = &mut *self.natural
+                    {
+                        // A list of boxes and rules alone keeps the tail it pushed.
+                        match first.zip(solid) {
+                            Some(_) if state == BoxState::HBox => n.tail[0] = last,
+                            _ => (n.tail, n.below, n.undo) = (tail, None, [None; TAIL]),
+                        }
+                        n.ligature = ligature.and_then(|l| u32::try_from(l).ok());
+                    }
+                    // § 1110: the box's items, not the one item it stood for.
+                    if let (Some(n), Some(held)) = (&mut *self.natural, held) {
+                        n.held = held;
+                    }
+                    if let (BoxState::VBox, false, Some(base), Some((items, _)), Some(n)) =
+                        (state, horizontal, base, &list, &mut *self.natural)
+                    {
+                        n.unpacked(&base, items);
+                    }
+                    // An alignment row onto an empty list: its items are the list.
+                    if let (Some(cols), BoxState::HBox, true, Some(n)) = (row, state, horizontal, &mut *self.natural) {
+                        n.unpacked_row(cols);
+                    }
+                }
+            }
+            // tex.web § 463 `scan_rule_spec`: a `\vrule` is 0.4pt wide unless
+            // said otherwise, its height and depth running. An `\hrule` is
+            // 0.4pt high and nothing deep, its width running.
+            Material::Rule => {
+                let [width, height, depth] = self.scan_rule_spec();
+                let item = match self.list_kind() {
+                    Some(true) => Item::Rule { width: Some(width.unwrap_or(Some(DEFAULT_RULE))), height, depth },
+                    // The main vertical list's too (§ 463).
+                    Some(false) | None if self.mode.within(Modes::ANY_VERTICAL) => Item::Rule {
+                        width,
+                        height: Some(height.unwrap_or(Some(DEFAULT_RULE))),
+                        depth: Some(depth.unwrap_or(Some(0))),
+                    },
+                    _ => Item::Unknown,
+                };
+                crate::analysis::observe::rule(
+                    self,
+                    self.mode.meets(Modes::ANY_HORIZONTAL),
+                    [width, height, depth],
+                    span,
+                );
+                self.note_content(&item);
+                self.append_item(item);
+            }
+            Material::Glue => {
+                let glue = self.scan_glue_hull(false);
+                // Positive glue in a line (`\quad` after a section number)
+                // is space on the page, as an interword space is.
+                if self.mode.meets(Modes::ANY_HORIZONTAL) && glue.width.lo > 0 {
+                    self.note_text(' ', span);
+                }
+                if let Some(g) = glue.glue() {
+                    crate::analysis::observe::glue(self, g, self.mode.meets(Modes::ANY_VERTICAL));
+                }
+                self.append_item(Item::Glue(Dim::range(glue.width.lo, glue.width.hi), Some(glue)));
+            }
+            // tex.web § 1060: `fil`, `fill`, `ss` and `fil_neg` glue.
+            Material::Fil(code) => {
+                use crate::engine::value::{Glue, Stretch};
+                let unit = |amount: Scaled, order| Stretch { amount: amount * 65536, order };
+                let (stretch, shrink) = match code {
+                    0 => (unit(1, 1), unit(0, 0)),
+                    1 => (unit(1, 2), unit(0, 0)),
+                    2 => (unit(1, 1), unit(1, 1)),
+                    _ => (unit(-1, 1), unit(0, 0)),
+                };
+                let glue = Glue { width: 0, stretch, shrink };
+                crate::analysis::observe::glue(self, glue, self.mode.meets(Modes::ANY_VERTICAL));
+                self.append_item(Item::glue(Some(0), Some(glue)))
+            }
+            Material::NoBoundary => {
+                if let Some(n) = &mut *self.natural {
+                    n.no_boundary = true;
+                }
+                self.end_word();
+            }
+            // tex.web §§ 831, 1117: a discretionary is a legal breakpoint,
+            // and the last node; `\-` one with no width before a break.
+            Material::Discretionary | Material::Hyphen => {
+                if let Some(n) = &mut *self.natural {
+                    n.para.breakpoints = n.para.breakpoints.saturating_add(1);
+                    n.para.items = None;
+                    n.pushed(Last::Node(8));
+                }
+                if material == Material::Discretionary {
+                    self.open_list(Some(group::DISC), Modes::RESTRICTED_HORIZONTAL, 1, span);
+                }
+            }
+            // tex.web § 774 `init_align`: the preamble and the rows are one
+            // group. satex runs the cells in the alignment's list.
+            Material::Align => {
+                if self.scan_keyword("to") || self.scan_keyword("spread") {
+                    self.scan_dimen();
+                }
+                let modes = Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL);
+                self.open_list(Some(group::ALIGN), modes, 0, span);
+            }
+            // A control space sets interword glue, a space on the page.
+            Material::Space => {
+                self.note_text(' ', span);
+                let (width, spec) = self.space_glue(true);
+                self.append_item(Item::glue(width, spec));
+            }
+            // etex.ch: the saved items go onto the list, and are no longer saved.
+            Material::Discards(split) => {
+                use crate::engine::linebreak::Kp;
+                let key = if split { "disc.split" } else { "disc.page" };
+                let Some((items, _)) = self.list_slot(key) else { return self.append_item(Item::Unknown) };
+                self.set_list_slot(key, Some(Default::default()));
+                for &k in items.iter() {
+                    self.append_item(match k {
+                        Kp::Glue { w, st, sto, sh, sho } => {
+                            let (stretch, shrink) = (
+                                crate::engine::value::Stretch { amount: st, order: sto },
+                                crate::engine::value::Stretch { amount: sh, order: sho },
+                            );
+                            Item::glue(Some(w), Some(crate::engine::value::Glue { width: w, stretch, shrink }))
+                        }
+                        Kp::Kern { w, .. } => Item::Kern(Some(w)),
+                        Kp::Penalty(p) => Item::Penalty(Some(p)),
+                        _ => Item::Unknown,
+                    });
+                }
+            }
+            // etex.ch: `new_math(0, cur_chr)` where TeX--XeT is on (state
+            // above zero); in math it is "Missing $" (tex.web § 1046).
+            Material::LR => {
+                let sym = self.intern("TeXXeTstate");
+                match (self.mode.within(Modes::ANY_HORIZONTAL), self.env.value(sym)) {
+                    (true, Value::Int(s)) if s <= 0 => {}
+                    (true, Value::Int(_)) => self.append_item(Item::Node(10)),
+                    _ => self.append_item(Item::Unknown),
+                }
+            }
+        }
+    }
+
+    /// tex.web § 645 `scan_spec`: `to` or `spread` and a dimension, or neither.
+    pub(super) fn scan_spec(&mut self) -> Packing {
+        let dimen = |m: &mut Self| m.scan_dimen().map_or(Dim::ANY, Dim::exact);
+        if self.scan_keyword("to") {
+            Packing::To(dimen(self))
+        } else if self.scan_keyword("spread") {
+            Packing::Spread(dimen(self))
+        } else {
+            Packing::Natural
+        }
+    }
+
+    /// tex.web § 774 `init_align` for an `\halign`: its cells are
+    /// restricted horizontal lists (§ 785), its rows go onto the enclosing
+    /// vertical list (§ 799). The preamble is read (§ 777), then
+    /// `\everycr` and the first row follow (§ 785).
+    pub(super) fn begin_halign(&mut self, span: Span) {
+        let to = self.scan_spec();
+        self.open_list(Some(group::ALIGN), Modes::RESTRICTED_HORIZONTAL, 0, span);
+        let mut nest = self.env.nest().expect("the alignment's group is open");
+        nest.to = to;
+        nest.align = Some(Align { tabskip: self.glue_natural("tabskip"), ..Align::default() });
+        self.env.set_nest(nest);
+        if !self.capture_templates(span) {
+            return;
+        }
+        crate::analysis::observe::align(self, crate::analysis::facts::Align::Begin);
+        let mut nest = self.env.nest().expect("the alignment's group is open");
+        nest.align = nest.align.map(|a| Align { columns: self.tpl_int("n") > 1, ..a });
+        self.env.set_nest(nest);
+        self.mode = ALIGN_MODES;
+        *self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
+        self.insert_every("everycr", span);
+        self.template_row_start();
+    }
+
+    /// The name of the template state `what` of the innermost alignment.
+    pub(super) fn tpl(&mut self, what: &str) -> Sym {
+        let depth = self.intern("\u{4}tpl.depth");
+        let d = self.env.value(depth).as_int().unwrap_or(0);
+        self.intern(&format!("\u{4}tpl.{what}.{d}"))
+    }
+
+    pub(super) fn tpl_int(&mut self, what: &str) -> i64 {
+        let sym = self.tpl(what);
+        self.env.value(sym).as_int().unwrap_or(0)
+    }
+
+    /// Set at the alignment's level, from within the groups a template
+    /// may have opened in a cell.
+    pub(super) fn tpl_set(&mut self, what: &str, value: Value) {
+        let sym = self.tpl(what);
+        self.env.set_value_in_place(sym, value);
+    }
+
+    /// A `\cr`, `\crcr`, `\span` or `\omit` primitive: its name.
+    pub(super) fn align_primitive(&self, token: Token) -> Option<&str> {
+        let Tok::Cs(sym) = token.tok else { return None };
+        if self.env.meaning(sym) != Meaning::Primitive(Primitive::Command(crate::engine::builtins::Syntax::Nothing)) {
+            return None;
+        }
+        Some(self.name(self.env.identity(sym))).filter(|n| matches!(*n, "cr" | "crcr" | "span" | "omit"))
+    }
+
+    /// tex.web §§ 777-784: the preamble's templates `u_j # v_j`, read as
+    /// TeX reads them: unexpanded but for what `\span` expands, `\tabskip`
+    /// assigned where it stands, `&` and `\cr` only outside braces. The
+    /// preamble is not run; each cell gets its template (§§ 789-791).
+    /// `false` where the input ended first.
+    pub(super) fn capture_templates(&mut self, span: Span) -> bool {
+        let depth = self.intern("\u{4}tpl.depth");
+        let d = self.env.value(depth).as_int().unwrap_or(0) + 1;
+        self.env.set_value(depth, Value::Int(d), false);
+        // Each template with the `\tabskip` glue that follows its column.
+        let mut columns: Vec<(Vec<Token>, Vec<Token>, Dim)> = Vec::new();
+        let (mut u, mut v, mut sharp) = (Vec::new(), Vec::new(), false);
+        // § 779: an `&` that begins a template starts the periodic part.
+        let mut period = None;
+        let outside = self.align_state;
+        let ended = loop {
+            let Some(t) = self.preamble_token() else { break false };
+            let meaning = match t.tok {
+                Tok::Cs(sym) => Some(self.env.meaning(sym)),
+                _ => None,
+            };
+            let tab = matches!(t.tok, Tok::Chr(_, Catcode::Tab))
+                || matches!(meaning, Some(Meaning::Primitive(Primitive::AlignTab) | Meaning::Char(_, Catcode::Tab)));
+            let cr = matches!(self.align_primitive(t), Some("cr" | "crcr"));
+            let param = matches!(t.tok, Tok::Chr(_, Catcode::Param))
+                || matches!(meaning, Some(Meaning::Char(_, Catcode::Param) | Meaning::Primitive(Primitive::AlignMark)));
+            let ends = (tab || cr) && self.align_state == outside;
+            if !sharp {
+                if param {
+                    sharp = true;
+                } else if ends && tab && u.is_empty() && period.is_none() {
+                    period = Some(columns.len());
+                } else if ends {
+                    // § 783: the `#` is taken to stand before this token.
+                    self.diagnose(
+                        Severity::Warning,
+                        "missing-sharp",
+                        t.span,
+                        "a template of the alignment's preamble has no `#`".into(),
+                    );
+                    self.unread(t);
+                    sharp = true;
+                } else if !u.is_empty()
+                    || !(matches!(t.tok, Tok::Chr(_, Catcode::Space))
+                        || matches!(meaning, Some(Meaning::Char(_, Catcode::Space))))
+                {
+                    u.push(t);
+                }
+                continue;
+            }
+            if ends {
+                columns.push((std::mem::take(&mut u), std::mem::take(&mut v), self.glue_natural("tabskip")));
+                sharp = false;
+                if cr {
+                    break true;
+                }
+            } else if param {
+                self.diagnose(Severity::Warning, "extra-sharp", t.span, "a template has a second `#`".into());
+            } else {
+                v.push(t);
+            }
+        };
+        if !ended || columns.is_empty() {
+            self.diagnose(Severity::Warning, "file-ended", span, "the input ended in the alignment's preamble".into());
+            return false;
+        }
+        // The state lives at the alignment's level (`tpl_set`).
+        let local = |m: &mut Self, what: &str, value: Value| {
+            let sym = m.tpl(what);
+            m.env.set_value(sym, value, false);
+        };
+        local(self, "ok", Value::Int(1));
+        local(self, "n", Value::Int(columns.len() as i64));
+        // A `&&` before the `\cr` makes nothing periodic.
+        local(self, "period", Value::Int(period.filter(|p| *p < columns.len()).map_or(-1, |p| p as i64)));
+        local(self, "m", Value::Int(columns.len() as i64));
+        for what in ["col", "incell", "omit", "vdone", "cdepth", "spans", "moved", "udepth"] {
+            local(self, what, Value::Int(0));
+        }
+        local(self, "start", Value::Unknown);
+        for (j, (u, v, skip)) in columns.into_iter().enumerate() {
+            local(self, &format!("u.{j}"), Value::Toks(Rc::from(u)));
+            local(self, &format!("v.{j}"), Value::Toks(Rc::from(v)));
+            local(self, &format!("t.{j}"), skip.known().map_or(Value::Unknown, Value::Dimen));
+            // Not set yet: no cell of the column has ended.
+            local(self, &format!("w.{j}"), Value::Int(-1));
+        }
+        true
+    }
+
+    /// tex.web § 782 `get_preamble_token`: the next token of a preamble,
+    /// past what `\span` expands and the `\tabskip` glue assigned there.
+    pub(super) fn preamble_token(&mut self) -> Option<Token> {
+        loop {
+            let t = self.next_token()?;
+            if self.align_primitive(t) == Some("span") {
+                self.expand_once();
+                continue;
+            }
+            if let Tok::Cs(sym) = t.tok
+                && self.name(self.env.identity(sym)) == "tabskip"
+                && self.env.meaning(sym) == Meaning::Primitive(Primitive::GlueParameter { mu: false })
+            {
+                // § 778: an assignment like any other, `\globaldefs` too.
+                let p = Primitive::GlueParameter { mu: false };
+                self.scoped(p, t.span, |m| m.execute_extra(p, sym, t.span));
+                continue;
+            }
+            return Some(t);
+        }
+    }
+
+    /// Whether the cells of the innermost alignment, past its preamble, are
+    /// set with their templates.
+    pub(super) fn templated(&mut self) -> bool {
+        self.tpl_int("ok") == 1
+    }
+
+    /// An `&` or `\cr` ends a cell (tex.web § 791): its `v` part goes first,
+    /// then the cell's width counts toward its column's (§ 796, 801).
+    /// `true` where `token` was given back behind the `v` part.
+    pub(crate) fn template_cell_end(&mut self, token: Token, spans: bool) -> bool {
+        if !self.templated() || self.between_rows() {
+            return false;
+        }
+        if self.tpl_int("incell") != 1 {
+            self.tpl_fail();
+            return false;
+        }
+        let j = self.tpl_int("col");
+        let back = self.tpl_int("vdone") == 1 || self.tpl_int("omit") == 1;
+        // Past the `v` part the cell's groups are closed (§ 1131).
+        if back && self.env.depth() as i64 != self.tpl_int("cdepth") {
+            self.tpl_fail();
+            return false;
+        }
+        self.cell_base = None;
+        if self.tpl_int("omit") == 0 && self.tpl_int("vdone") == 0 {
+            self.tpl_set("vdone", Value::Int(1));
+            let v = self.template_of(j);
+            let v = self.tpl(&format!("v.{v}"));
+            let Value::Toks(v) = self.env.value(v) else {
+                self.tpl_fail();
+                return false;
+            };
+            self.unread(token);
+            self.unread(Token::new(Tok::Cs(self.end_template), token.span));
+            self.push_tokens(v);
+            return true;
+        }
+        if spans {
+            // § 791: a `\span` packs nothing; the cell goes on in the next
+            // column, and its width counts toward the columns it spans.
+            self.tpl_set("spans", Value::Int(1));
+            self.tpl_set("vdone", Value::Int(0));
+            return false;
+        }
+        self.end_word();
+        let along = self.natural.map_or(Dim::ANY, |n| n.along);
+        let start = self.tpl("start");
+        let start = match self.env.value(start) {
+            Value::Dimen(s) => Dim::exact(s),
+            _ => Dim::ANY,
+        };
+        let width = match (along.known(), start.known()) {
+            (Some(a), Some(s)) => Some(a - s),
+            _ => None,
+        };
+        let key = self.tpl(&format!("w.{j}"));
+        // § 801: a spanned cell widens its last column by what the columns
+        // it spans lack, which is not followed.
+        let width = width.filter(|_| self.tpl_int("spans") == 0);
+        let widest = match (self.env.value(key), width) {
+            (Value::Int(-1), Some(w)) => Value::Dimen(w),
+            (Value::Dimen(b), Some(w)) => Value::Dimen(b.max(w)),
+            _ => Value::Unknown,
+        };
+        self.env.set_value_in_place(key, widest);
+        for what in ["incell", "vdone", "spans"] {
+            self.tpl_set(what, Value::Int(0));
+        }
+        false
+    }
+
+    /// What reading `toks` adds to `align_state` (§§ 347, 357): its explicit
+    /// `{` less its `}`, but a brace after `` ` `` is a code (§ 442).
+    pub(super) fn brace_balance(toks: &[Token]) -> i64 {
+        let mut code = false;
+        toks.iter().fold(0, |sum, t| {
+            let by = match t.tok {
+                _ if code => 0,
+                Tok::Chr(_, Catcode::Begin) => 1,
+                Tok::Chr(_, Catcode::End) => -1,
+                _ => 0,
+            };
+            code = t.tok == Tok::Chr('`', Catcode::Other);
+            sum + by
+        })
+    }
+
+    /// The template of column `j`: past the last, the periodic part's
+    /// again (tex.web § 793).
+    pub(super) fn template_of(&mut self, j: i64) -> i64 {
+        let (n, p) = (self.tpl_int("n"), self.tpl_int("period"));
+        if j < n || p < 0 { j } else { p + (j - p) % (n - p) }
+    }
+
+    /// The cells' templates are no longer followed.
+    pub(super) fn tpl_fail(&mut self) {
+        self.cell_base = None;
+        self.tpl_set("ok", Value::Int(0));
+    }
+
+    /// tex.web § 324: the cell's `u` list just ended (its frame at `depth` popped): the cell's
+    /// text counts its braces from here.
+    pub(crate) fn u_part_ended(&mut self, depth: usize) {
+        if self.cell_base.is_some() && self.tpl_int("udepth") == depth as i64 {
+            self.cell_base = Some(self.align_state);
+            self.tpl_set("udepth", Value::Int(0));
+        }
+    }
+
+    /// tex.web § 342: an `&` or `\cr` (`\crcr`) that `get_next` reads with
+    /// `align_state` zero ends the cell where it is read, whoever reads it:
+    /// a `\futurelet` looking ahead meets the cell's `v` part instead
+    /// (§ 789), as do argument and skipped-text scans. `true` where the
+    /// token was given back behind that `v` part.
+    pub(crate) fn template_end_read(&mut self, token: Token) -> bool {
+        if self.cell_base != Some(self.align_state) {
+            return false;
+        }
+        if !self.cell_ender(token) || !self.templated() || self.between_rows() {
+            return false;
+        }
+        if self.tpl_int("incell") != 1 || self.tpl_int("vdone") != 0 || self.tpl_int("omit") != 0 {
+            return false;
+        }
+        let spans = self.align_primitive(token) == Some("span");
+        self.template_cell_end(token, spans)
+    }
+
+    /// tex.web § 780: the `v` part [`Self::template_end_read`] put back ends
+    /// in `\endtemplate`, a command past `outer_call` (§ 336): whether
+    /// `token` is that one, read while its cell still waits for its end.
+    pub(crate) fn end_template_read(&mut self, token: Token) -> bool {
+        token.tok == Tok::Cs(self.end_template)
+            && self.cell_base.is_none()
+            && self.templated()
+            && !self.between_rows()
+            && self.tpl_int("incell") == 1
+            && self.tpl_int("vdone") == 1
+            && self.tpl_int("omit") == 0
+    }
+
+    /// An `&`, `\cr`, `\crcr` or `\span`: what ends a cell at `align_state` zero.
+    pub(super) fn cell_ender(&self, token: Token) -> bool {
+        match token.tok {
+            Tok::Chr(_, Catcode::Tab) => true,
+            // Engine bookkeeping, as § 336's `\outer` check: not a read of
+            // the meaning.
+            Tok::Cs(sym) => match self.env.slot(sym).map(|b| &b.meaning) {
+                Some(Meaning::Char(_, Catcode::Tab) | Meaning::Primitive(Primitive::AlignTab)) => true,
+                Some(Meaning::Primitive(Primitive::Command(crate::engine::builtins::Syntax::Nothing))) => {
+                    matches!(self.name(self.env.identity(sym)), "cr" | "crcr" | "span")
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// A cell boundary satex does not follow (`\span`, an `&` it does not
+    /// read as one): the cells' templates are no longer followed.
+    pub(crate) fn template_lost(&mut self) {
+        self.tpl_fail();
+    }
+
+    /// After an `&` or a `\span`: the next cell begins, or with `spans`
+    /// the cell goes on in the next column (tex.web § 791).
+    pub(crate) fn template_next_cell(&mut self, spans: bool, span: Span) {
+        if !self.templated() || self.between_rows() {
+            return;
+        }
+        let j = self.tpl_int("col") + 1;
+        if j >= self.tpl_int("n") && self.tpl_int("period") < 0 {
+            // § 792: the row ends as at a `\cr`.
+            self.diagnose(
+                Severity::Warning,
+                "extra-alignment-tab",
+                span,
+                "a row has more cells than the preamble has templates".into(),
+            );
+            if spans {
+                self.tpl_fail();
+            }
+            if self.align_cr(false, span) {
+                self.template_row_start();
+            }
+            return;
+        }
+        crate::analysis::observe::align(self, crate::analysis::facts::Align::Cell);
+        if j >= self.tpl_int("m") {
+            self.tpl_set("m", Value::Int(j + 1));
+            let w = self.tpl(&format!("w.{j}"));
+            self.env.set_value_in_place(w, Value::Int(-1));
+        }
+        self.tpl_set("col", Value::Int(j));
+        let Some(t) = self.next_nonblank_x_token() else { return };
+        self.template_cell_start(j, t, !spans);
+    }
+
+    /// After a `\cr`, a `\crcr` or a `\noalign`: the next row begins
+    /// with its first cell, unless the alignment or the row is something
+    /// else (tex.web § 785 `align_peek`).
+    pub(crate) fn template_row_start(&mut self) {
+        if !self.templated() || !self.between_rows() {
+            return;
+        }
+        let Some(t) = self.next_nonblank_x_token() else { return };
+        let end = match t.tok {
+            Tok::Chr(_, Catcode::End) => true,
+            Tok::Cs(sym) => {
+                matches!(self.env.meaning(sym), Meaning::Char(_, Catcode::End))
+                    || self.env.meaning(sym) == Meaning::Primitive(Primitive::Mode(ModeCmd::NoAlign))
+                    || self.align_primitive(t) == Some("crcr")
+            }
+            _ => false,
+        };
+        if end {
+            self.unread(t);
+            return;
+        }
+        self.tpl_set("col", Value::Int(0));
+        self.tpl_set("moved", Value::Int(0));
+        self.template_cell_start(0, t, true);
+    }
+
+    /// Cell `j` begins at `t`, the first token of it after expansion:
+    /// `\omit` drops the template, else its `u` part goes first (§ 791).
+    pub(super) fn template_cell_start(&mut self, j: i64, t: Token, fresh: bool) {
+        let omit = self.align_primitive(t) == Some("omit");
+        // § 324: `align_state` is zero where the `u` part ends, whatever
+        // braces it opened (LaTeX's `{\hfil…#` cells): the cell's text starts
+        // at the count past reading the `u` part.
+        let mut base = self.align_state;
+        if !omit {
+            self.unread(t);
+            let u = self.template_of(j);
+            let u = self.tpl(&format!("u.{u}"));
+            match self.env.value(u) {
+                Value::Toks(u) => {
+                    base += Self::brace_balance(&u);
+                    let below = self.input_depth();
+                    self.push_tokens(u);
+                    // § 324: where the `u` list ends, `align_state` counts from there, whatever its
+                    // expansion read past it or put back (siunitx's cells peek and skip `{`): the
+                    // frame's depth, so that its end sets the base ([`Machine::u_part_ended`]); an
+                    // empty `u` pushes no frame and the static count stands
+                    let depth = if self.input_depth() > below { self.input_depth() as i64 } else { 0 };
+                    self.tpl_set("udepth", Value::Int(depth));
+                }
+                _ => {
+                    self.tpl_fail();
+                    return;
+                }
+            }
+        }
+        self.tpl_set("omit", Value::Int(i64::from(omit)));
+        // § 791: while the `u` list is read `align_state` is 1000000, so no `&` or `\cr`
+        // its expansion reads ends the cell (siunitx 3.2 defines `\cr` there); the base
+        // is set where the list ends ([`Self::u_part_ended`]).
+        let reading_u = !omit && self.tpl_int("udepth") != 0;
+        self.cell_base = (!omit).then_some(if reading_u { i64::MIN } else { base });
+        self.tpl_set("cdepth", Value::Int(self.env.depth() as i64));
+        self.tpl_set("incell", Value::Int(1));
+        self.tpl_set("vdone", Value::Int(0));
+        // § 791: a spanned cell goes on in the same list.
+        if !fresh {
+            return;
+        }
+        self.end_word();
+        let start = self.natural.and_then(|n| n.along.known()).map_or(Value::Unknown, Value::Dimen);
+        self.tpl_set("start", start);
+        // § 787: each cell is a list of its own.
+        if let Some(n) = &mut *self.natural {
+            n.emptied();
+            (n.space_factor, n.ligature) = (Some(1000), None);
+        }
+    }
+
+    pub(super) fn next_nonblank_x_token(&mut self) -> Option<Token> {
+        loop {
+            let t = self.next_x_or_protected()?;
+            if !matches!(t.tok, Tok::Chr(_, Catcode::Space)) {
+                return Some(t);
+            }
+        }
+    }
+
+    /// The `\halign` whose group is the innermost.
+    pub(super) fn halign(&self) -> Option<Nest> {
+        self.env.nest().filter(|n| n.code == Some(group::ALIGN) && n.align.is_some())
+    }
+
+    /// Between the rows of an `\halign`, where TeX only looks for what
+    /// comes next (tex.web § 785 `align_peek`).
+    pub(crate) fn between_rows(&self) -> bool {
+        self.mode == ALIGN_MODES && self.list == Modes::RESTRICTED_HORIZONTAL && self.halign().is_some()
+    }
+
+    /// Whether the run may be at `align_peek` (tex.web § 785): between the
+    /// rows of the innermost alignment, or in no mode satex knows. A join
+    /// with a path between rows keeps its `\vmode` bit; a `\valign`'s rows
+    /// are not followed.
+    pub(super) fn may_peek(&self) -> bool {
+        let rows = self.env.nest().filter(|n| n.code == Some(group::ALIGN));
+        self.env.in_alignment()
+            && (self.mode.is_empty()
+                || rows.is_some_and(|n| n.align.is_none() || self.mode.meets(Modes::INTERNAL_VERTICAL)))
+    }
+
+    /// tex.web § 785: what a primitive does between rows. Anything but
+    /// `\crcr` or `\noalign` begins a row.
+    pub(crate) fn align_peek(&mut self, p: Primitive, by: Sym) {
+        // § 785 looks past what expands: it begins no row.
+        if p == Primitive::Mode(ModeCmd::NoAlign) || !self.between_rows() || crate::engine::builtins::expandable(p) {
+            return;
+        }
+        if p != Primitive::Command(crate::engine::builtins::Syntax::Nothing)
+            || self.name(self.env.identity(by)) != "crcr"
+        {
+            self.align_cell(false);
+        }
+    }
+
+    /// tex.web § 785: anything but a space, `\crcr` or `\noalign` between
+    /// rows begins a row. `tab`: a `&` or `\span`, so the row has columns.
+    pub(crate) fn align_cell(&mut self, tab: bool) {
+        if self.between_rows() {
+            self.mode = Modes::RESTRICTED_HORIZONTAL;
+        }
+        if tab && let Some(mut nest) = self.halign() {
+            nest.align = nest.align.map(|a| Align { columns: true, ..a });
+            self.env.set_nest(nest);
+        }
+    }
+
+    /// A `\cr` or `\crcr` ends the preamble or a row (tex.web §§ 779,
+    /// 799), and `\everycr` follows. False where no `\halign` of satex's
+    /// takes it.
+    pub(super) fn align_cr(&mut self, crcr: bool, span: Span) -> bool {
+        let Some(mut nest) = self.halign() else { return false };
+        // § 785: a `\crcr` right after a `\cr` does nothing.
+        if !(crcr && self.between_rows()) {
+            self.end_row(&mut nest);
+            self.env.set_nest(nest);
+            self.insert_every("everycr", span);
+        }
+        true
+    }
+
+    /// tex.web §§ 796, 799: each cell and its row are packed naturally, so
+    /// the row's height and depth are maxima from zero.
+    pub(super) fn end_row(&mut self, nest: &mut Nest) {
+        self.end_word();
+        crate::analysis::observe::align(self, crate::analysis::facts::Align::Row);
+        let Some(mut align) = nest.align else { return };
+        let size = self.natural.map_or([Dim::ANY; 3], |n| [n.along, n.height.at_least_zero(), n.depth.at_least_zero()]);
+        match self.templated() {
+            true => {
+                // Each cell holds its template: the row is as high and deep
+                // as its cells (§ 799), the alignment as wide as its
+                // columns and the glue after each used one (§ 801).
+                let [_, h, d] = size;
+                let lost = self.natural.is_some_and(|n| n.para.lost);
+                let mut sum = align.tabskip.known();
+                for j in 0..self.tpl_int("m") {
+                    let (w, t) = (self.tpl(&format!("w.{j}")), self.template_of(j));
+                    let t = self.tpl(&format!("t.{t}"));
+                    sum = match (sum, self.env.value(w), self.env.value(t)) {
+                        (s, Value::Int(-1), _) => s,
+                        (Some(s), Value::Dimen(w), Value::Dimen(t)) => Some(s + w + t),
+                        _ => None,
+                    };
+                }
+                align.exact = sum.map(Dim::exact);
+                align.widest = Some(Dim::ANY);
+                let skips = self.interline();
+                // § 799: a row of the columns its cells reached, unless a
+                // cell's marks or insertions follow it (§ 796).
+                let row = match (self.tpl_int("moved"), u16::try_from(self.tpl_int("col") + 1)) {
+                    (0, Ok(cols)) => Last::HBox(Some(cols)),
+                    _ => Last::Other,
+                };
+                if let Some(n) = &mut nest.natural {
+                    n.boxed(false, [None, Some(h), Some(d)], skips);
+                    n.pushed(row);
+                    n.para.items = None;
+                    if lost {
+                        n.widen(false);
+                    }
+                }
+            }
+            // Cells past a boundary satex lost hold templates it did not
+            // set: they add what they make.
+            false => {
+                align.exact = None;
+                let [w, h, d] = size;
+                let w = w.join(w.extended_by(Dim::ANY));
+                let (h, d) = (h.join(h.max(Dim::ANY)), d.join(d.max(Dim::ANY)));
+                align.widest = Some(align.widest.map_or(w, |m| m.max(w)));
+                let lost = self.natural.is_some_and(|n| n.para.lost);
+                let skips = self.interline();
+                if let Some(n) = &mut nest.natural {
+                    n.boxed(false, [None, Some(h), Some(d)], skips);
+                    n.pushed(Last::Other);
+                    n.para.items = None;
+                    // § 799: a cell's `\vadjust` material follows the row.
+                    if lost {
+                        n.widen(false);
+                    }
+                }
+            }
+        }
+        nest.align = Some(align);
+        self.mode = ALIGN_MODES;
+        *self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
+    }
+
+    /// tex.web §§ 800-812 `fin_align`: every row is as wide as the
+    /// alignment, its columns' widths and `\tabskip` glue or its `to` size.
+    pub(super) fn align_width(nest: &Nest) -> Option<Dim> {
+        let align = nest.align?;
+        let widest = align.widest?;
+        let natural = match align.exact {
+            Some(exact) => exact,
+            _ if align.columns => Dim::ANY,
+            _ => widest.extended_by(align.tabskip),
+        };
+        Some(nest.to.size(natural))
+    }
+
+    /// tex.web § 1084 `scan_box`.
+    pub(crate) fn scan_box(&mut self, context: BoxContext, span: Span) {
+        loop {
+            let Some(token) = self.next_x_token() else { return };
+            let meaning = match token.tok {
+                Tok::Chr(_, Catcode::Space) => continue,
+                Tok::Cs(sym) => self.env.meaning(sym),
+                Tok::Chr(c, Catcode::Active) => {
+                    let sym = self.active_sym(c);
+                    self.env.meaning(sym)
+                }
+                _ => Meaning::Undefined,
+            };
+            match meaning {
+                Meaning::Primitive(Primitive::Relax) | Meaning::Char(_, Catcode::Space) => continue,
+                Meaning::Primitive(Primitive::Mode(ModeCmd::Box(kind))) => {
+                    return self.begin_box(kind, context, token.span);
+                }
+                // `\box⟨n⟩` fetches a register and leaves it void
+                // (tex.web § 1079).
+                Meaning::Primitive(Primitive::Register(crate::engine::tex::RegKind::Box)) => {
+                    let n = self.scan_box_number();
+                    let dims = self.box_dims(n);
+                    let last = self.box_kept(n);
+                    let fetched = self.fetch_box(n, true);
+                    self.box_end(context, fetched, dims);
+                    return self.carry_last(context, last);
+                }
+                // tex.web § 463: a `\vrule` 0.4pt wide, an `\hrule` 0.4pt
+                // high and nothing deep, the rest running.
+                Meaning::Primitive(Primitive::Mode(
+                    rule @ (ModeCmd::Horizontal(Material::Rule) | ModeCmd::Vertical(Material::Rule)),
+                )) if context == BoxContext::Leaders => {
+                    let vrule = matches!(rule, ModeCmd::Horizontal(_));
+                    let [w, h, d] = self.scan_rule_spec();
+                    let size = |given: Option<Option<Scaled>>, default: Option<Scaled>| match given {
+                        Some(Some(v)) => Some(Dim::exact(v)),
+                        Some(None) => Some(Dim::ANY),
+                        None => default.map(Dim::exact),
+                    };
+                    let w = size(w, vrule.then_some(DEFAULT_RULE));
+                    let h = size(h, (!vrule).then_some(DEFAULT_RULE));
+                    let d = size(d, (!vrule).then_some(0));
+                    return self.leader_size([w, h, d]);
+                }
+                _ => {
+                    self.diagnose(Severity::Warning, "missing-box", span, "a <box> was supposed to be here".into());
+                    self.unread(token);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// tex.web § 1079 `begin_box`.
+    pub(crate) fn begin_box(&mut self, kind: BoxCmd, context: BoxContext, span: Span) {
+        let (code, modes) = match kind {
+            BoxCmd::Copy => {
+                let n = self.scan_box_number();
+                let dims = self.box_dims(n);
+                let last = self.box_kept(n);
+                let state = self.fetch_box(n, false);
+                self.box_end(context, state, dims);
+                return self.carry_last(context, last);
+            }
+            // tex.web § 1080: `\lastbox` is the box at the tail of the
+            // current list, and void where the tail is no box. The list
+            // loses what it gives.
+            BoxCmd::LastBox => {
+                let tail = self.natural.map(|n| n.tail[0]);
+                let state = match tail {
+                    Some(Last::Glue(..) | Last::Kern(_) | Last::Penalty(_) | Last::Char(_) | Last::Empty) => {
+                        BoxState::Void
+                    }
+                    // The list's only item is an hbox: the indent box
+                    // (tex.web § 1091) or one appended to an empty list. It
+                    // was the list's size, and the list is empty again.
+                    Some(Last::Box) if self.list_kind() == Some(false) => {
+                        let mut n = self.natural.expect("tail read");
+                        let Some(line @ (w, h, d, _, sum)) = n.line else {
+                            *self.natural = None;
+                            return self.box_end(context, BoxState::Unknown, [Dim::ANY; 3]);
+                        };
+                        // tex.web § 1080: the list is empty again;
+                        // `\prevdepth` stays as it was.
+                        (n.along, n.depth, n.wide, n.first, n.line, n.para.items) =
+                            (Dim::exact(0), Dim::exact(0), Dim::exact(0), None, None, None);
+                        n.emptied();
+                        *self.natural = Some(n);
+                        self.box_end(context, BoxState::HBox, [w, h, d].map(Dim::exact));
+                        if let BoxContext::Set { register, .. } = context {
+                            self.set_box_line(register, Some(line));
+                            self.set_box_first(register, sum.map_or(Dim::ANY, Dim::exact));
+                        }
+                        return;
+                    }
+                    Some(Last::Box) => {
+                        let mut n = self.natural.expect("tail read");
+                        let dims = [n.along, n.height, n.depth];
+                        n.along = Dim::exact(0);
+                        n.height = Dim::exact(0);
+                        n.depth = Dim::exact(0);
+                        n.prior = true;
+                        n.solid = 0;
+                        n.emptied();
+                        // The main vertical list's page is not emptied.
+                        n.para.items = n.para.items.and(self.list_kind().map(|_| 0));
+                        *self.natural = Some(n);
+                        return self.box_end(context, BoxState::HBox, dims);
+                    }
+                    _ => {
+                        // A box known as such, not an unset row in its own
+                        // alignment's `\noalign` (§ 1080 takes no unset node).
+                        let open =
+                            self.env.nests().rev().flatten().next().is_some_and(|n| n.code == Some(group::NO_ALIGN));
+                        let taken = self.natural.filter(|_| !open).and_then(|mut n| match n.tail[0] {
+                            Last::HBox(row) => {
+                                n.popped();
+                                Some((n.tail, n.below, row, BoxState::HBox))
+                            }
+                            Last::VBox => {
+                                n.popped();
+                                Some((n.tail, n.below, None, BoxState::VBox))
+                            }
+                            _ => None,
+                        });
+                        // The recorded list without the box taken.
+                        let kept = match self.natural.map(|n| (n.tail[0], self.kp_last(n.para.items))) {
+                            Some((
+                                Last::HBox(_) | Last::VBox,
+                                Some((crate::engine::linebreak::Kp::Box { chr: None, .. }, prev)),
+                            )) if taken.is_some() => Some(prev),
+                            _ => None,
+                        };
+                        // A horizontal list loses a box of some size; the
+                        // vertical list a paragraph is in keeps its width.
+                        match (self.list_kind(), &mut *self.natural) {
+                            (Some(true), Some(n)) => {
+                                n.along = Dim::ANY;
+                                n.height = Dim::ANY;
+                                n.depth = Dim::ANY;
+                                n.prior = true;
+                                n.tail = [Last::UNKNOWN; TAIL];
+                                n.pending = None;
+                                n.space_factor = None;
+                                n.ligature = None;
+                                n.held = n.held.saturating_sub(1);
+                            }
+                            // At most one item went (§ 1080). A recorded list loses
+                            // its last box, so a later `\vsplit` still reads it.
+                            (Some(false), Some(n)) => {
+                                // The list as it was before the box, where that is followed:
+                                // § 1080 takes the one node off and leaves `\prevdepth` alone.
+                                match n.undone().filter(|_| taken.is_some()) {
+                                    Some(before) => {
+                                        (n.along, n.depth, n.first) = before;
+                                        (n.wide, n.line) = (n.wide.join(Dim::exact(0)), None);
+                                        (n.held, n.solid) = (n.held.saturating_sub(1), n.solid.saturating_sub(1));
+                                        n.undo.copy_within(1.., 0);
+                                        n.undo[TAIL - 1] = None;
+                                    }
+                                    None => *n = Natural { held: n.held.saturating_sub(1), ..Natural::any() },
+                                }
+                                n.para.items = kept;
+                            }
+                            _ => *self.natural = None,
+                        }
+                        // The box went: what was under it is the tail.
+                        if let (Some((tail, below, row, kind)), Some(n)) = (taken, &mut *self.natural) {
+                            (n.tail, n.below) = (tail, below);
+                            self.box_end(context, kind, [Dim::ANY; 3]);
+                            // A row's items, for `\unhbox` (§ 799).
+                            if let (Some(cols), BoxContext::Set { register, .. }) = (row, context) {
+                                self.set_box_slot(register, "row", Value::Int(cols.into()));
+                                self.set_box_slot(register, "held", Value::Int(2 * i64::from(cols) + 1));
+                            }
+                            return;
+                        }
+                        BoxState::Unknown
+                    }
+                };
+                return self.box_end(context, state, [Dim::ANY; 3]);
+            }
+            // tex.web § 977: the split-off part is a vbox, or void when
+            // the register is.
+            BoxCmd::VSplit => {
+                let n = self.scan_number();
+                self.scan_keyword("to");
+                let to = self.scan_dimen();
+                let line = self.box_line(n);
+                let dims = self.box_dims(n);
+                let real = n.map(|k| self.box_state(k));
+                let state = match self.fetch_box(n, false) {
+                    BoxState::Void => BoxState::Void,
+                    _ => BoxState::Unknown,
+                };
+                // tex.web §§ 970-977: a vbox of one line or nothing has no
+                // legal breakpoint but its end, so `vert_break` splits all
+                // of it off, packed to the height asked for, and the
+                // register is void.
+                let max = self.dimen_parameter("splitmaxdepth").known();
+                // § 970: a page whose first box follows a whatsit breaks at
+                // its `\topskip` glue when that box does not fit: only what
+                // came before splits off.
+                let lead = n.map(|k| {
+                    let key = self.intern(&format!("\u{4}box.lead.{k}"));
+                    self.env.value(key)
+                });
+                let calm = self.box_calm(n);
+                // §§ 977-979: a recorded list splits as TeX splits it; etex.ch
+                // sets the split marks and discards anew at each split.
+                let vl = n.map(|k| self.intern(&format!("\u{4}box.vl.{k}")));
+                let list = vl.and_then(|key| crate::engine::linebreak::vlist(self.box_slot(key)));
+                let (top, saving) = (self.glue_parameter("splittopskip"), self.int_parameter("savingvdiscards"));
+                let parts = match (&list, to, max, top, saving) {
+                    // A vbox of one line or nothing splits below, keeping what it knows of the line.
+                    (Some((items, _)), Some(h), Some(m), Some(top), Some(_))
+                        if real == Some(BoxState::VBox) && line.is_none() =>
+                    {
+                        // A page that stands for several of TeX's holds a column's worth on each:
+                        // what is split off for it is all there is.
+                        let reach = if self.page_holds_several() { crate::engine::value::MAX_DIMEN } else { h };
+                        crate::engine::linebreak::vsplit_list(items, reach, m, top).map(|p| (p, h, m))
+                    }
+                    _ => None,
+                };
+                if let (Some(([head, rest, disc], h, m)), Some((_, texts))) = (parts, list) {
+                    let value = |l: &Vec<_>| Some((Rc::from(l.as_slice()), texts.clone()));
+                    self.set_list_slot("marks.split", value(&head));
+                    self.set_list_slot("disc.split", value(&disc).filter(|_| saving > Some(0)).or(value(&vec![])));
+                    self.box_changed(n, BoxState::Void);
+                    // What `\unvbox` of a part gives back (§ 1110): its first box's height and natural size.
+                    let first = |l: &[crate::engine::linebreak::Kp]| {
+                        let h = l.iter().find_map(|k| {
+                            if let crate::engine::linebreak::Kp::Box { h, .. } = k { Some(*h) } else { None }
+                        });
+                        Dim::exact(h.unwrap_or(0))
+                    };
+                    if !rest.is_empty() {
+                        self.box_changed(n, BoxState::VBox);
+                        let dims = crate::engine::linebreak::vpack(&rest, crate::engine::value::MAX_DIMEN);
+                        self.set_box_dims(n, dims.map(Dim::exact));
+                        self.set_box_natural(n, first(&rest), [dims[1], dims[2]].map(Dim::exact));
+                        self.set_box_slot(n, "vl", crate::engine::linebreak::list_value(value(&rest)));
+                    }
+                    self.fetched.clear();
+                    let [w, x, d] = crate::engine::linebreak::vpack(&head, m);
+                    self.set_badness(Some(self.pack_badness(&head, x, h)));
+                    self.box_end(context, BoxState::VBox, [w, h, d].map(Dim::exact));
+                    self.carry_last(context, ([Last::UNKNOWN; TAIL], true, 0));
+                    if let BoxContext::Set { register, .. } = context {
+                        let [_, x, d] = crate::engine::linebreak::vpack(&head, crate::engine::value::MAX_DIMEN);
+                        self.set_box_natural(register, first(&head), [x, d].map(Dim::exact));
+                        self.set_box_slot(register, "vl", crate::engine::linebreak::list_value(value(&head)));
+                        // § 970: a part of whatsits and marks alone holds no box.
+                        if head.iter().all(|k| {
+                            matches!(k, crate::engine::linebreak::Kp::Whatsit | crate::engine::linebreak::Kp::Mark(..))
+                        }) {
+                            self.set_box_line(register, None);
+                        }
+                    }
+                    return;
+                }
+                self.set_list_slot("marks.split", None);
+                self.set_list_slot("disc.split", None);
+                // §§ 972-974: with no forced break, a split to `\maxdimen`
+                // and `\splitmaxdepth` that large finds no prefix too full
+                // (sums stay within `\maxdimen`), so the list's end, at the
+                // eject cost, wins: all of it splits off.
+                let max_dimen = crate::engine::value::MAX_DIMEN;
+                if calm && real == Some(BoxState::VBox) && to.zip(max).is_some_and(|(h, m)| h.min(m) >= max_dimen) {
+                    let last = self.box_kept(n);
+                    self.box_changed(n, BoxState::Void);
+                    self.fetched.clear();
+                    self.set_badness(None);
+                    self.box_end(context, BoxState::VBox, [dims[0], Dim::exact(max_dimen), Dim::ANY]);
+                    return self.carry_last(context, last);
+                }
+                if let (BoxState::Unknown, Some(Value::Dimen(top)), Some(h)) = (state, lead, to)
+                    && real == Some(BoxState::VBox)
+                    && h < top
+                {
+                    self.set_badness(Some(if h > 0 { 10000 } else { 0 }));
+                    self.box_changed(n, BoxState::Unknown);
+                    self.fetched.clear();
+                    self.box_end(context, BoxState::VBox, [Dim::exact(0), Dim::exact(h), Dim::exact(0)]);
+                    if let BoxContext::Set { register, .. } = context {
+                        self.set_box_line(register, None);
+                    }
+                    return;
+                }
+                if let (BoxState::Unknown, Some(line), Some(h), Some(max)) = (state, line, to, max)
+                    && real == Some(BoxState::VBox)
+                    // The list splits, not its packing: a box packed to
+                    // another height (`\box255`) splits alike.
+                    && [dims[0], dims[2]] == line.map_or([Dim::exact(0); 2], |(w, _, d, ..)| [w, d].map(Dim::exact))
+                {
+                    let (w, d) = line.map_or((0, 0), |(w, _, d, ..)| (w, d));
+                    let d = if d > max { max.max(0) } else { d };
+                    // tex.web §§ 674, 676: a line with no glue, packed to `h`,
+                    // is underfull or overfull past any stretch or shrink.
+                    let x = line.map_or(0, |(_, natural, ..)| h - natural);
+                    let badness = match x.signum() {
+                        1 => 10000,
+                        -1 => 1_000_000,
+                        _ => 0,
+                    };
+                    self.set_badness(Some(badness));
+                    self.box_changed(n, BoxState::Void);
+                    self.fetched.clear();
+                    self.box_end(context, BoxState::VBox, [Dim::exact(w.max(0)), Dim::exact(h), Dim::exact(d)]);
+                    if let BoxContext::Set { register, .. } = context {
+                        self.set_box_line(register, line);
+                    }
+                    return;
+                }
+                self.box_changed(n, BoxState::Unknown);
+                if calm {
+                    self.set_box_calm(n);
+                }
+                self.fetched.clear();
+                // A void register splits off nothing and packs nothing (§ 977).
+                if state == BoxState::Void {
+                    return self.box_end(context, state, [Dim::ANY; 3]);
+                }
+                self.set_badness(None);
+                // tex.web § 977: what is left keeps part of the material and
+                // gains `\splittopskip` at its top, packed to its natural size.
+                let top = self.glue_parameter("splittopskip").map_or(Dim::ANY, |g| Dim::exact(g.width.max(0)));
+                let left = dims[1].extended_by(dims[2]).extended_by(top);
+                if !left.is_any() {
+                    self.set_box_dims(n, [Dim::ANY, Dim::range(0, left.hi), Dim::ANY]);
+                }
+                // The part split off is packed to the height asked for, its
+                // depth at most `\splitmaxdepth`.
+                let ht = to.map_or(Dim::ANY, Dim::exact);
+                let dp = max.map_or(Dim::ANY, |m| Dim::range(Dim::ANY.lo, m));
+                let state = if real == Some(BoxState::VBox) { BoxState::VBox } else { state };
+                self.box_end(context, state, [Dim::ANY, ht, dp]);
+                // § 973: `vert_break` stops at the first forced break.
+                return self.carry_last(context, ([Last::UNKNOWN; TAIL], true, 0));
+            }
+            BoxCmd::HBox => {
+                // A box appended to a vertical list may take `\vadjust`
+                // material with it.
+                let code = match context {
+                    BoxContext::Direct | BoxContext::Shift(_) => {
+                        self.mode.test(Modes::ANY_VERTICAL).map(|v| if v { group::ADJUSTED_HBOX } else { group::HBOX })
+                    }
+                    _ => Some(group::HBOX),
+                };
+                (code, Modes::RESTRICTED_HORIZONTAL)
+            }
+            BoxCmd::VBox => (Some(group::VBOX), Modes::INTERNAL_VERTICAL),
+            BoxCmd::VTop => (Some(group::VTOP), Modes::INTERNAL_VERTICAL),
+            BoxCmd::VCenter => (Some(group::VCENTER), Modes::INTERNAL_VERTICAL),
+        };
+        let to = self.scan_spec();
+        self.open_list(code, modes, 0, span);
+        // An hbox's items: its badness sums them (§ 658), `\unhbox` puts them back (§ 1110).
+        if modes == Modes::RESTRICTED_HORIZONTAL
+            && let Some(n) = &mut *self.natural
+        {
+            n.para.items = Some(0);
+        }
+        let mut nest = self.env.nest().expect("the box's group is open");
+        nest.to = to;
+        // a box of a set width in the line: what a view sets as that wide (a `\numberline`)
+        if matches!(context, BoxContext::Direct)
+            && code == Some(group::HBOX)
+            && let Packing::To(width) = to
+            && let Some(width) = width.known()
+        {
+            crate::analysis::observe::align(self, crate::analysis::facts::Align::BoxTo(width));
+        }
+        match context {
+            BoxContext::Set { register, global, within } => nest.target = Some((register, global, within)),
+            BoxContext::Direct => nest.placed = true,
+            BoxContext::Shift(shift) => {
+                nest.placed = true;
+                nest.shift = shift;
+            }
+            // tex.web § 1078: the leader box itself goes on no list, but
+            // the list's packing counts its size (§§ 656, 671).
+            BoxContext::Leaders => nest.part = LEADERS,
+            BoxContext::Ship => nest.part = SHIPPED,
+        }
+        self.env.set_nest(nest);
+        if modes == Modes::INTERNAL_VERTICAL {
+            self.normal_paragraph(true);
+            self.insert_every("everyvbox", span);
+        } else {
+            self.insert_every("everyhbox", span);
+        }
+    }
+}

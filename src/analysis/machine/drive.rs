@@ -1,0 +1,961 @@
+//! The main loop: lines, calls, progress and errors.
+
+use super::*;
+
+impl<'a> Machine<'a> {
+    /// Runs `text` as a file of its own, with `@` a letter as while
+    /// `\document` reads the `.aux` file, and returns the names it defined
+    /// that are still defined. A line stopped by its budget leaves input,
+    /// conditionals and groups behind. They are dropped, or every later line
+    /// would run inside them. Frames go through `pop_frame`, which also
+    /// stops counting their calls as open.
+    pub fn run_line(&mut self, text: &str) -> Vec<String> {
+        self.run_line_budget(text, self.cfg.limits.replay_steps)
+    }
+
+    /// [`Machine::run_line`] with its own step budget.
+    pub fn run_line_budget(&mut self, text: &str, budget: u64) -> Vec<String> {
+        let file = self.register_file("\u{2}line".into(), LoadKind::Input);
+        let (input, conds, groups) = (self.input.len(), self.conds.len(), self.env.group_level());
+        self.catcodes.set('@', Catcode::Letter);
+        self.line_defined = Some(Vec::new());
+        self.input.push(Frame::File {
+            mouth: Rc::new(Mouth::new(text, file)),
+            package: None,
+            depth: 0,
+            conds: 0,
+            eof_seen: false,
+            ends_at: None,
+        });
+        self.halted = false;
+        self.out.exhausted = false;
+        self.out.steps = 0;
+        self.budget = Some(budget);
+        self.run();
+        self.budget = None;
+        let defined = self.line_defined.take().unwrap_or_default();
+        let defined: Vec<_> = defined
+            .into_iter()
+            .filter(|&sym| self.env.is_defined(sym))
+            .map(|sym| self.out.interner.name(sym).to_string())
+            .collect();
+        while self.input.len() > input {
+            self.pop_frame();
+        }
+        self.drop_conditionals(conds);
+        while self.env.group_level() > groups {
+            self.env.pop_group(&mut self.catcodes);
+        }
+        defined
+    }
+
+    /// Run `sym` on `text` read from a file of its own, until the main loop
+    /// takes one of those characters itself or the input or budget ends.
+    pub fn run_probe(&mut self, sym: Sym, text: &str) -> crate::analysis::probe::Watch {
+        self.run_call(sym, &[], text)
+    }
+
+    /// Enters the document body once (a package's run ends in its preamble),
+    /// with a budget a `\begin{document}` needs, and returns the state to
+    /// start each [`Machine::call_from`] in.
+    pub fn document_state(&mut self) -> (crate::engine::env::Env, CatcodeTable) {
+        if self.out.interner.lookup("document").is_some_and(|d| self.env.is_defined(d)) {
+            let budget = self.cfg.limits.replay_steps.max(self.cfg.limits.probe_steps.saturating_mul(20));
+            self.run_line_budget("\\begin{document}", budget);
+        }
+        (self.env.snapshot(), self.catcodes.clone())
+    }
+
+    /// [`Machine::run_call`] from `state`, leaving no input behind for the next call.
+    pub fn call_from(
+        &mut self,
+        state: &(crate::engine::env::Env, CatcodeTable),
+        sym: Sym,
+        args: &[Token],
+    ) -> crate::analysis::probe::Watch {
+        (self.env, self.catcodes) = (state.0.snapshot(), state.1.clone());
+        let (input, conds) = (self.input.len(), self.conds.len());
+        let watch = self.run_call(sym, args, ".");
+        while self.input.len() > input {
+            self.pop_frame();
+        }
+        self.drop_conditionals(conds);
+        watch
+    }
+
+    /// [`Machine::run_probe`] with `args` read right after the name: a call
+    /// whose arguments hold unknown text ([`Machine::braced_unknown`]).
+    pub fn run_call(&mut self, sym: Sym, args: &[Token], text: &str) -> crate::analysis::probe::Watch {
+        let file = self.register_file("\u{2}probe".into(), LoadKind::Input);
+        // the call's own budget: what ran before (`\begin{document}`) is not its
+        (self.out.steps, self.halted, self.out.exhausted) = (0, false, false);
+        self.probe = Some(Box::new(crate::analysis::probe::Watch::new(file, sym)));
+        self.input.push(Frame::File {
+            mouth: Rc::new(Mouth::new(text, file)),
+            package: None,
+            depth: 0,
+            conds: 0,
+            eof_seen: false,
+            ends_at: None,
+        });
+        let call = Token { tok: Tok::Cs(sym), span: Span::default() };
+        self.push_tokens(std::iter::once(call).chain(args.iter().copied()).collect());
+        self.run();
+        let mut watch = *self.probe.take().expect("set above");
+        watch.exhausted = watch.reached.is_none() && (self.halted || self.out.exhausted);
+        watch.steps = self.out.steps;
+        watch.switch = self.out.interner.lookup("ifP").is_some_and(|s| self.is_switch(s));
+        let interner = &self.out.interner;
+        let catcodes = &self.catcodes;
+        let typable = |t: &Token| match t.tok {
+            Tok::Chr(c, cat) => cat == Catcode::Space || catcodes.get(c) == cat,
+            _ => true,
+        };
+        watch.render(|toks| toks.iter().all(typable).then(|| crate::engine::tex::detokenize(toks, interner)));
+        watch
+    }
+
+    /// A probe run reached a prompt: the command read what its file has
+    /// read so far, less what a lookahead gave back (§ 325), and the run
+    /// ends there.
+    pub(crate) fn probe_waits(&mut self) {
+        let Some(file) = self.probe.as_ref().map(|w| w.file) else { return };
+        let given = self.input.iter().filter_map(|f| if let Frame::Returned(ts) = f { Some(ts) } else { None });
+        let given = given.flatten().filter(|t| t.span.file == file && self.recent_file_spans.contains(&t.span));
+        let read = given
+            .map(|t| t.span.col.saturating_sub(1) as usize)
+            .min()
+            .or_else(|| self.reading(file).map(|mouth| mouth.here().col.saturating_sub(1) as usize));
+        if let Some(watch) = &mut self.probe {
+            watch.reached = watch.reached.or(read);
+        }
+        self.halted = true;
+    }
+
+    /// Whether the main loop took a probe character straight from its file:
+    /// the command being probed did not consume it.
+    pub(super) fn probe_reached(&mut self, token: Token) -> bool {
+        let boxed = self.env.nest().is_some_and(|n| n.level);
+        let Some(watch) = &mut self.probe else { return false };
+        if token.span.file != watch.file || self.last_file != Some(watch.file) {
+            return false;
+        }
+        watch.reached = Some(token.span.col.saturating_sub(1) as usize);
+        watch.boxed = boxed;
+        self.halted = true;
+        true
+    }
+
+    /// What the build configuration and the source say about the run: its engine, magic
+    /// comments, shell escape and kernel. One reader for a run and a [`Analysis::sketch`], so a
+    /// build and its analysis choose the same engine.
+    pub(super) fn read_plugins(&mut self, source: &str, path: Option<&Path>) {
+        self.out.plugins.read_build(&self.cfg, &self.out.project, path);
+        if self.cfg.plugins.magic {
+            self.out.plugins.read_magic(source, &self.cfg.magic);
+        }
+        self.out.plugins.read_shell_escape(&self.cfg, &self.out.project);
+        self.out.plugins.read_kernel(&self.cfg, source);
+    }
+
+    /// A format installed from its bindings brings no definitions with it:
+    /// what each kernel macro's replacement text names is read off again.
+    pub(super) fn replay_calls(&mut self) {
+        for i in 0..self.out.interner.len() as u32 {
+            if let Some(m) = self.env.meaning(Sym(i)).as_macro() {
+                let body = m.replacement_text.clone();
+                self.record_calls(Sym(i), &body);
+            }
+        }
+    }
+
+    pub fn run(&mut self) {
+        // Resolved afresh: a sandbox runs once per written line.
+        self.join_commands.clear();
+        self.join_hooks.clear();
+        let points = self.cfg.analysis.join_paths_at.clone();
+        for point in points {
+            if let Some(name) = point.command {
+                let sym = self.intern(name.strip_prefix('\\').unwrap_or(&name));
+                self.join_commands.push(sym);
+            }
+            if let Some(hook) = point.hook {
+                let sym = self.intern(&format!("__hook {hook}"));
+                self.join_hooks.push(sym);
+            }
+        }
+        // Every run starts here, on whatever thread its caller has. The stack's backstop
+        // counts from here ([`Machine::nested_out`]).
+        crate::project::config::on_stack(self.cfg.limits.stack, || {
+            let outer = std::mem::replace(&mut self.stack_base, stack_here());
+            self.drive(Unit::Command, |_| false);
+            self.stack_base = outer;
+        });
+        // Never silent: every path ended while a file was still being read,
+        // with no fatal end and no budget hit.
+        let open = self.input.iter().rev().find_map(|f| match f {
+            Frame::File { mouth, .. } if !mouth.ending() => Some(mouth.here()),
+            _ => None,
+        });
+        if self.cfg.verbose >= 2 && self.budget.is_none() {
+            let mut lines: Vec<_> = self.guard.tally.iter().map(|(k, v)| (*v, *k)).collect();
+            lines.sort_unstable_by(|a, b| b.cmp(a));
+            for (steps, (file, line)) in lines.into_iter().take(20) {
+                crate::util::progress::note!("satex: line steps {steps} at {}:{line}", self.out.short_name(file));
+            }
+            let mut sites: Vec<_> = self.guard.choices.iter().map(|(k, v)| (*v, *k)).collect();
+            sites.sort_unstable_by(|a, b| b.cmp(a));
+            for (choices, (file, line)) in sites.into_iter().take(20) {
+                crate::util::progress::note!("satex: choices {choices} at {}:{line}", self.out.short_name(file));
+            }
+        }
+        if self.cfg.verbose >= 4 {
+            crate::util::progress::note!(
+                "satex: run ended: halted {} exhausted {} levels {} open file {:?}",
+                self.halted,
+                self.out.exhausted,
+                self.input.len(),
+                open.map(|o| (o.file, o.line))
+            );
+        }
+        if let Some(at) = open.filter(|_| !self.halted && !self.out.exhausted) {
+            let span = Span { file: at.file, line: at.line, col: at.col };
+            self.diagnose(
+                Severity::Unsupported,
+                "analysis-ended-early",
+                span,
+                "analysis ended early here: all paths were dropped before the input ended".into(),
+            );
+        }
+    }
+
+    /// Never silent: a project file an `\input`, `\include` or `\subfile`
+    /// of the document's own files names, which exists but was never
+    /// opened, is said where it is named.
+    /// A document whose every path ran off its input without `\end`
+    /// (`\bye`, `\end{document}`): TeX stops with "*** (job aborted, no
+    /// legal \end found)" (tex.web § 360). A file that is no document of its
+    /// own (a chapter, a package) ends that way by design.
+    pub(super) fn report_missing_end(&mut self, source: &str) {
+        // only a kernel satex reads says how a document ends (ConTeXt's `\\stoptext` is not read)
+        let read =
+            self.out.plugins.kernel.source().is_some() || self.out.plugins.kernel == crate::plugins::Kernel::None;
+        if self.job_ended
+            || self.halted
+            || self.out.exhausted
+            || !read
+            || !crate::plugins::discovery::is_document(source)
+        {
+            return;
+        }
+        let latex = self.out.plugins.kernel == crate::plugins::Kernel::Latex;
+        let end = if latex { "`\\end{document}`" } else { "`\\bye`" };
+        // A scan library code opened ran on past the end: the document's end
+        // was read as its text, not run. That is the analysis' end. Never silent.
+        if let Some(opener) = self.ran_off {
+            let name = self.out.short_name(opener.file).to_string();
+            self.diagnose(
+                Severity::Unsupported,
+                "analysis-ended-early",
+                opener,
+                format!(
+                    "analysis ended early: a scan begun at {name}:{} read on to the end of the document, past its {end}",
+                    opener.line
+                ),
+            );
+            return;
+        }
+        // Text the guard skipped may have held the closers the end needed:
+        // the analysis' end, not the document's.
+        if let Some(skip) = self.out.facts.diagnostics.iter().find(|d| d.code == "stalled-line-skipped") {
+            let (span, name) = (skip.span, self.out.short_name(skip.span.file).to_string());
+            self.diagnose(
+                Severity::Unsupported,
+                "analysis-ended-early",
+                span,
+                format!(
+                    "analysis ended early: text skipped at {name}:{} may have held what reaches the {end}",
+                    span.line
+                ),
+            );
+            return;
+        }
+        // Said already (all paths dropped): no second finding. Any other row
+        // the run rests on (an approximated scan, unknown text run as a no-op,
+        // which may be the end itself) leaves the missing end a possible one:
+        // the linter's one rule says so ([`Diagnostic::rest`]).
+        if self.out.facts.diagnostics.iter().any(|d| d.code == "analysis-ended-early") {
+            return;
+        }
+        let (lines, last) = (source.lines().count().max(1) as u32, source.lines().last().unwrap_or_default());
+        let span = Span { file: self.out.main_file, line: lines, col: last.chars().count() as u32 + 1 };
+        self.diagnose(
+            Severity::Warning,
+            "missing-end",
+            span,
+            format!("the document ends without {end}: TeX stops with \"*** (job aborted, no legal \\end found)\""),
+        );
+    }
+
+    pub(super) fn report_unread_inputs(&mut self) {
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        // Read as input: a file `\openin` only tested (an older `\IfFileExists`) was not.
+        let read: HashSet<PathBuf> = (self.out.facts.loads.iter())
+            .filter(|l| l.status == LoadStatus::Read)
+            .filter_map(|l| l.file)
+            .chain([self.out.main_file])
+            .filter_map(|f| self.out.files.get(usize::from(f)))
+            .map(|f| real(Path::new(&f.path)))
+            .collect();
+        let main = self
+            .out
+            .files
+            .get(usize::from(self.out.main_file))
+            .map(|f| crate::project::paths::dir_of(Path::new(&f.path)));
+        let Some(main) = main else { return };
+        let mut unread = Vec::new();
+        let mut only = false;
+        for id in 0..self.out.files.len() {
+            let Ok(file) = FileId::try_from(id) else { break };
+            if !self.project_file(file) {
+                continue;
+            }
+            let path = PathBuf::from(&self.out.files[id].path);
+            let Some(text) = crate::project::overlay::peek(&path) else { continue };
+            only |= text.lines().any(|l| l.split('%').next().is_some_and(|c| c.contains("\\includeonly")));
+            let dirs = [crate::project::paths::dir_of(&path), main.clone()];
+            for (n, line) in text.lines().enumerate() {
+                let code = line
+                    .char_indices()
+                    .find(|&(i, c)| c == '%' && !line[..i].ends_with('\\'))
+                    .map_or(line, |(i, _)| &line[..i]);
+                for cmd in ["\\input{", "\\include{", "\\subfile{"] {
+                    for (at, _) in code.match_indices(cmd) {
+                        let Some(name) = code[at + cmd.len()..].split('}').next().map(str::trim) else { continue };
+                        // `\\includeonly` leaves the others out on purpose.
+                        if name.is_empty() || name.contains(['#', '\\']) || (cmd == "\\include{" && only) {
+                            continue;
+                        }
+                        let names = [format!("{name}.tex"), name.to_string()];
+                        let found =
+                            dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file());
+                        let Some(found) = found else { continue };
+                        if !read.contains(&real(&found)) {
+                            let span = Span { file, line: n as u32 + 1, col: at as u32 + 1 };
+                            unread.push((span, name.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+        if self.cfg.verbose >= 4 {
+            crate::util::progress::note!("satex: {} project inputs never read", unread.len());
+        }
+        for (span, name) in unread {
+            self.diagnose(
+                Severity::Unsupported,
+                "file-not-read",
+                span,
+                format!("{name} exists but the analysis never read it: what it defines and typesets is missing"),
+            );
+        }
+    }
+
+    /// Whether the kernel format is being read: what it observes is not
+    /// kept (only its meanings are), so per-token records can be skipped.
+    pub(crate) fn reading_format(&self) -> bool {
+        self.budget.is_some()
+    }
+
+    /// What a call site's repeat count is measured against: input read,
+    /// or any assignment.  Only reading on is progress (tex.web § 366),
+    /// but an assignment is what tells apart the many calls one site sees
+    /// between two tokens of a file, which are not one loop.
+    pub(in crate::analysis) fn site_progress(&self) -> u64 {
+        self.source_progress ^ self.env.assignments.rotate_left(32)
+    }
+
+    /// `-vv` and `-vvv`: say where the run is, so a long one does not look
+    /// like a hang.
+    pub(super) fn report_progress(&mut self) {
+        // Progress shows regardless of `--verbose`: of the one-time caching
+        // work, or else of the document. A written line replayed for what
+        // it names is no part of that.
+        if self.line_defined.is_some() {
+            return;
+        }
+        // Steps jump by more than one (a replay, a summary): every 2048th
+        // step on, not on its exact multiple, or the bar stands still.
+        let steps = self.out.steps;
+        let due = steps >= self.progress_next || self.progress_next > steps + 4096;
+        if due {
+            self.progress_next = steps + 2048;
+            let probing = self.probe.as_ref().map(|w| w.sym);
+            let (label, frame, phase) = match (self.format_progress, self.recording_package()) {
+                (Some(frame), _) => (format!("caching {} kernel", self.out.plugins.engine.as_str()), frame, "format"),
+                (None, Some((name, frame))) => (format!("caching {name}"), frame, "package"),
+                (None, None) => {
+                    let Some(frame) = self.input.iter().position(|f| matches!(f, Frame::File { .. })) else { return };
+                    let phase = match probing {
+                        Some(_) => "probe",
+                        None if self.out.document_depth.is_some() => "document",
+                        None => "preamble",
+                    };
+                    (String::new(), frame, phase)
+                }
+            };
+            let caching = !label.is_empty();
+            // The file read now, when it is another one than the bar's.
+            let (file, line) = self.position();
+            // A package's frame may be gone while its recording ends.
+            let own = match self.input.get(frame) {
+                Some(Frame::File { mouth, .. }) => self.out.short_name(mouth.here().file).to_string(),
+                _ => String::new(),
+            };
+            let label = match (label.is_empty(), probing) {
+                (false, _) => label,
+                // A hover tries the command out on typed arguments to learn what it does.
+                (true, Some(sym)) => format!("learning what \\{} does", self.name(sym)),
+                (true, None) => format!("analyzing {own} ({})", self.phase()),
+            };
+            // A trial run reads no file of the document: no share of it is done.
+            let (read, all) = match probing {
+                Some(_) => (0, 0),
+                // A cache build reads files inside files and data by `\read`: the progress layer sums them.
+                None if caching => {
+                    let mut open: Vec<_> = (self.input.iter().skip(frame))
+                        .filter_map(|f| match f {
+                            Frame::File { mouth, .. } => {
+                                let (read, all) = mouth.read();
+                                Some((self.out.files.get(mouth.file as usize)?.path.clone(), read, all))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    if let Some((stream, at, lines, _)) = self.carried.stream_read
+                        && let Some(path) = self.carried.stream_paths.get(&stream)
+                    {
+                        open.push((path.clone(), at, lines));
+                    }
+                    crate::util::progress::share(&open)
+                }
+                None => self.frame_read(frame).unwrap_or((1, 1)),
+            };
+            // Past the last line there is no share left to show: the steps show it moving.
+            let past = all > 0 && read >= all && probing.is_none();
+            let (read, all) = if past { (0, 0) } else { (read, all) };
+            let label = if past { format!("{label} · {} steps", compact_count(self.out.steps)) } else { label };
+            let limit = self.cfg.limits.seconds;
+            let clock = (limit > 0).then(|| (self.started.elapsed().saturating_sub(self.out.caching).as_secs(), limit));
+            // Lines read so far: the furthest line seen in every file.
+            for f in &self.input {
+                if let Frame::File { mouth, .. } = f {
+                    let here = mouth.here();
+                    let seen = self.lines_seen.entry(here.file).or_default();
+                    *seen = (*seen).max(here.line);
+                }
+            }
+            // Data files read with `\read` count as read lines too.
+            if let Some((stream, at, _, _)) = self.carried.stream_read
+                && let Some(path) = self.carried.stream_paths.get(&stream)
+            {
+                let seen = self.stream_lines.entry(path.clone()).or_default();
+                *seen = (*seen).max(at as u64);
+            }
+            let lines: u64 = self.lines_seen.values().map(|&l| u64::from(l)).sum::<u64>()
+                + self.stream_lines.values().sum::<u64>()
+                + self.cached_lines;
+            let lines = (lines, self.cached_lines);
+            // The innermost file, when it is another than the job's own.
+            let inner = self.input.iter().rposition(|f| matches!(f, Frame::File { .. }));
+            let elsewhere = !(file == own || file.is_empty()) && inner.is_some_and(|i| i != frame);
+            let path = match inner.and_then(|i| self.input.get(i)) {
+                Some(Frame::File { mouth, .. }) => {
+                    self.out.files.get(mouth.here().file as usize).map(|f| f.path.clone())
+                }
+                _ => None,
+            }
+            .unwrap_or_default();
+            let mut subs = Vec::new();
+            if let Some((reached, total)) = inner.filter(|_| elsewhere).and_then(|i| self.frame_read(i)) {
+                subs.push(crate::util::progress::Sub { file: file.clone(), path: path.clone(), line, reached, total });
+            }
+            // A data file read line by line with `\read`, while it is being read.
+            if let Some((stream, at, total, step)) = self.carried.stream_read
+                && self.out.steps.saturating_sub(step) < 1_000_000
+                && let Some(full) = self.carried.stream_paths.get(&stream)
+            {
+                let name =
+                    std::path::Path::new(full).file_name().map_or(full.clone(), |n| n.to_string_lossy().into_owned());
+                subs.push(crate::util::progress::Sub {
+                    file: name,
+                    path: full.clone(),
+                    line: at as u32,
+                    reached: at,
+                    total,
+                });
+            }
+            crate::util::progress::tell(crate::util::progress::Status {
+                text: label.clone(),
+                phase: phase.into(),
+                file: if file.starts_with('\u{2}') { String::new() } else { file.clone() },
+                line: line.into(),
+                files: (self.lines_seen.len() + self.stream_lines.len()) as u64,
+                lines: lines.0,
+                cached: lines.1,
+                reached: read as u64,
+                total: all as u64,
+                ms: self.started.elapsed().as_millis() as u64,
+                paths: self.waiting as u64 + 1,
+                probe: probing.map(|sym| format!("\\{}", self.name(sym))).unwrap_or_default(),
+                why: if probing.is_some() { crate::util::progress::why() } else { String::new() },
+                ..Default::default()
+            });
+            let label = if subs.is_empty() && !file.is_empty() { format!("{label}:{line}") } else { label };
+            let at = self.guard_key(self.position_span());
+            let here = self.guard.lines.get(&at).map_or(0, |e| e.0);
+            crate::util::progress::bar(&label, read, all, lines, (self.out.steps, here), clock, &subs);
+        }
+        let every = match self.cfg.verbose {
+            0 | 1 => return,
+            2 => 100_000,
+            _ => 1_000,
+        };
+        if !self.out.steps.is_multiple_of(every) {
+            return;
+        }
+        let (file, line) = self.position();
+        let within: Vec<&str> = self.within.iter().rev().take(4).map(|(sym, _)| self.name(*sym)).collect();
+        let paths = if self.waiting > 0 { format!(", {} paths waiting", self.waiting) } else { String::new() };
+        crate::util::progress::note!(
+            "satex: {} tokens, {} MB ({} MB live), at {file}:{line} in {}{paths}",
+            self.out.steps,
+            crate::analysis::budget::charged() >> 20,
+            crate::analysis::budget::live() >> 20,
+            within.join(" < ")
+        );
+    }
+
+    /// How far into the file a construct that began at `span` has read.
+    /// Only meaningful when the tokens really came from that file: arguments
+    /// taken from an expansion say nothing about the source.
+    pub(crate) fn source_extent(&self, span: Span) -> Option<u32> {
+        if self.last_file != Some(span.file) {
+            return None;
+        }
+        self.input
+            .iter()
+            .rev()
+            .find_map(|frame| match frame {
+                Frame::File { mouth, .. } => Some(mouth.here()),
+                _ => None,
+            })
+            .filter(|here| here.file == span.file && here.line > span.line)
+            .map(|here| here.line)
+    }
+
+    /// Whether a definition at the site of fact `i` is made in environments no recent fact
+    /// of the name there is on record with: it then gets a fact of its own, read or served.
+    pub(super) fn context_is_new(
+        &self,
+        i: usize,
+        name: Sym,
+        span: Span,
+        package: Option<Sym>,
+        context: &[Sym],
+    ) -> bool {
+        let defs = &self.out.facts.defs;
+        defs[i].context.as_ref() != context
+            && !defs
+                .iter()
+                .rev()
+                .take(256)
+                .any(|d| d.name == name && d.span == span && d.package == package && d.context.as_ref() == context)
+    }
+
+    /// Whether `file` is the document's own: the main file, or one beside
+    /// it or below its directory.
+    pub fn project_file(&self, file: FileId) -> bool {
+        // What the run writes is listed in `written` only once it ends.
+        let path = self.out.file_path(file);
+        self.out.project_file(file) && !path.is_some_and(|p| self.outputs.keys().any(|name| p.ends_with(name)))
+    }
+
+    /// Notes the lines every file being read has read to their end so far.
+    pub(crate) fn note_pending_lines(&mut self) {
+        for i in 0..self.input.len() {
+            if matches!(self.input.get(i), Some(Frame::File { mouth, .. }) if !mouth.lines.is_empty())
+                && let Some(Frame::File { mouth, .. }) = self.input.get_mut(i)
+            {
+                note_lines(&mut self.out, &self.own_files, Rc::make_mut(mouth));
+            }
+        }
+    }
+
+    /// [`Machine::project_file`], asked once per file.
+    pub(crate) fn own_file(&mut self, file: FileId) -> bool {
+        let i = usize::from(file);
+        if self.own_files.len() <= i {
+            self.own_files.resize(i + 1, 0);
+        }
+        if self.own_files[i] == 0 {
+            self.own_files[i] = if self.project_file(file) { 2 } else { 1 };
+        }
+        self.own_files[i] == 2
+    }
+
+    /// Where the file of `span` is being read, and the text from `span` to
+    /// there: what the call at `span` has read of it so far.
+    pub fn call_extent(&self, span: Span) -> Option<(Span, String)> {
+        self.reading(span.file).map(|mouth| (mouth.here(), mouth.since(span.line, span.col)))
+    }
+
+    /// The innermost input level reading `file`.
+    pub(crate) fn reading(&self, file: FileId) -> Option<&Mouth> {
+        self.input.iter().rev().find_map(|frame| match frame {
+            Frame::File { mouth, .. } if mouth.here().file == file => Some(&**mouth),
+            _ => None,
+        })
+    }
+
+    /// Where in the document the run is, for the progress bar: the preamble,
+    /// the begin- or end-document hooks, or the body, and the environment
+    /// it is in (`document · tikzpicture`).
+    pub(super) fn phase(&mut self) -> String {
+        let hook = self.within.iter().rev().find_map(|(sym, _)| {
+            let name = self.name(*sym);
+            if name.contains("begindocument") || name == "@begindocumenthook" {
+                Some("begin-document hooks")
+            } else if name.contains("enddocument") || name == "@enddocumenthook" {
+                Some("end-document hooks")
+            } else {
+                None
+            }
+        });
+        let part = hook.unwrap_or(if self.out.document_depth.is_some() { "document" } else { "preamble" });
+        // Peeked: what the progress bar shows is no read of the run. Logged, it entered kept
+        // call effects and segments at whichever step the bar was drawn.
+        let environment = self.out.interner.lookup("@currenvir").and_then(|sym| self.env.peek(sym.0));
+        let environment = environment.and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
+        match environment.map(|text| self.text_of(&text)).filter(|e| e != "document" && !e.is_empty()) {
+            Some(env) => format!("{part} · {env}"),
+            None => part.to_string(),
+        }
+    }
+
+    /// How much of its file input frame `i` has read, if it reads one.
+    pub(super) fn frame_read(&self, i: usize) -> Option<(usize, usize)> {
+        match self.input.get(i)? {
+            Frame::File { mouth, .. } => Some(mouth.read()),
+            _ => None,
+        }
+    }
+
+    /// The file and line the run is reading.
+    pub(super) fn position(&self) -> (String, u32) {
+        for frame in self.input.iter().rev() {
+            if let Frame::File { mouth, .. } = frame {
+                let span = mouth.here();
+                return (self.out.short_name(span.file).to_string(), span.line);
+            }
+        }
+        (String::new(), 0)
+    }
+
+    /// One token as the main loop reads it, where a conditional may split the
+    /// run into paths.
+    pub fn command(&mut self) -> bool {
+        self.command_level = true;
+        self.scratch.approximations_at_command = self.scratch.approximations;
+        self.step()
+    }
+
+    /// One token from the input.  Returns `false` at end of input or budget.
+    pub fn step(&mut self) -> bool {
+        // A scan that expands what makes it scan again (`\def\a{\number\a}`)
+        // nests without end. TeX runs out of input stack there (tex.web § 321,
+        // "TeX capacity exceeded"), and so does the run, at `limits.nesting`.
+        if self.nested_out(self.step_depth) {
+            // This is satex's own nesting bound, not the document's. The
+            // expansion that nests too deeply is given up like a stalled loop,
+            // and the run continues. Returning `false` ends this nested step,
+            // so the caller one level up continues; staying at this depth
+            // would give up again on every step.
+            return false;
+        }
+        self.step_depth += 1;
+        let stepped = self.step_once();
+        self.step_depth -= 1;
+        stepped
+    }
+
+    /// Where the innermost file being read stands.
+    pub(crate) fn position_span(&self) -> Span {
+        self.input
+            .iter()
+            .rev()
+            .find_map(|frame| match frame {
+                Frame::File { mouth, .. } => Some(mouth.here()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Records that limit `limits.<key>` cut the run at `at`. Once per key,
+    /// with a count, so the run can say which limit to raise.
+    pub(crate) fn limit_reached(&mut self, key: &'static str, at: Span) {
+        if let Some(hit) = self.out.limits.iter_mut().find(|h| h.key == key) {
+            hit.count += 1;
+            return;
+        }
+        let value = self.cfg.limits.value(key).unwrap_or_default();
+        self.out.limits.push(LimitHit { key, value, at, count: 1 });
+        self.diagnose(
+            Severity::Unsupported,
+            "limit-reached",
+            at,
+            format!("limits.{key} ({value}) was reached; what it cut is not in this analysis"),
+        );
+    }
+
+    /// Called before a cut pushes its `\unknown` over the token lists it kept.
+    /// Those lists stay tainted until the file below them is read again.
+    pub(crate) fn taint_after_cut(&mut self) {
+        self.soften_call_recs();
+        let file = self
+            .input
+            .iter()
+            .rposition(|f| matches!(f, Frame::File { .. } | Frame::Pseudo { .. }))
+            .map_or(0, |i| i + 1);
+        self.cut_taint = Some(self.cut_taint.map_or(file, |t| t.min(file)));
+    }
+
+    /// Whether the input still holds token lists a cut left after its
+    /// `\unknown` (see [`Machine::cut_taint`]).
+    pub(crate) fn after_cut(&mut self) -> bool {
+        match self.cut_taint {
+            Some(floor)
+                if self.input.len() > floor
+                    && !matches!(self.input.last(), Some(Frame::File { .. } | Frame::Pseudo { .. })) =>
+            {
+                true
+            }
+            Some(_) => {
+                self.cut_taint = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// A TeX error on a path that approximated nothing, or with a cause that
+    /// is exact regardless (a name certainly undefined). Under
+    /// `analysis.assume_compiles` the path is infeasible and dropped
+    /// ([`Machine::explore`]).
+    ///
+    /// An error reached only after an approximation may not be real. It is a
+    /// possible error, and its path is dropped the same way if another path is
+    /// exact ([`Machine::explore`]). So what it left open (a group, a
+    /// conditional, an argument scan that ran to its file's end) does not
+    /// affect the paths without the error. If no path continues without an
+    /// error, the dropped ones continue with TeX's recovery ([`Machine::settle`]).
+    pub(crate) fn certain_error(&mut self, text: &str, exact: bool, span: Span) {
+        if let Some(watch) = &mut self.probe {
+            let certain =
+                exact || (self.scratch.approximations == self.scratch.approximations_at_command && !self.approximated);
+            watch.raised.push((text.to_string(), certain && !text.contains('\u{2}')));
+        }
+        if !self.halted
+            && self.scan_stop.is_none()
+            && !self.reading_format()
+            && self.dropping.is_none()
+            && self.may_refute(span)
+        {
+            let certain = exact
+                || (self.scratch.approximations == self.scratch.approximations_at_command
+                    && !self.approximated
+                    && !self.read_outside
+                    && !self.after_cut());
+            // A message that prints unknown text was built from approximated state.
+            let certain = certain && !text.contains('\u{2}');
+            // Keep errors from the document's own text, possible or certain:
+            // they are the ones to report and fix. Also keep certain errors
+            // that library code raises while the document is read. Only
+            // library code is assumed to compile.
+            if certain && !self.reading_library() {
+                return;
+            }
+            self.dropping_possible = !certain;
+            self.dropping = Some(match certain {
+                true => text.to_string(),
+                false => {
+                    format!("{} (the analysis approximated on the way: may not be TeX's)", shown_unknowns(text))
+                }
+            });
+        }
+    }
+
+    /// The place an error or message is reported at: the command in the
+    /// document's text that led to it, which may be inside the argument of
+    /// the file call (a frame's body), else that call.
+    pub(crate) fn raised_at(&self, span: Span) -> Span {
+        let Some((_, call)) = self.file_call else { return span };
+        // The latest of: the call, the document command it ran, and the document text it set.
+        [self.project_site, self.typed_at]
+            .into_iter()
+            .flatten()
+            .filter(|s| s.file == call.file && (s.line, s.col) > (call.line, call.col))
+            .max_by_key(|s| (s.line, s.col))
+            .unwrap_or(call)
+    }
+
+    /// Raises one of the engine's own errors, `text` as TeX prints it, at the
+    /// document command that led to it, like `\errmessage`.
+    pub(super) fn tex_error(&mut self, text: &str, span: Span) {
+        if let Some(watch) = &mut self.probe {
+            let certain = self.scratch.approximations == self.scratch.approximations_at_command && !self.approximated;
+            watch.raised.push((text.to_string(), certain && !text.contains('\u{2}')));
+        }
+        if self.probe.is_some() || self.halted {
+            return;
+        }
+        let at = self.raised_at(span);
+        self.note_raised(text, at);
+        // Reported like `\errmessage` errors (`raised-error`).
+        self.occurrence(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at);
+        self.count_error(at);
+    }
+
+    /// An engine error some concrete runs of this path raise and others do
+    /// not (an interval whose members err only in part): a possible error.
+    /// The path stays exact, its value covers both outcomes. Only for the
+    /// document's own code on a path that did not approximate: library code
+    /// over an approximated or decorrelated value would only say satex's gap.
+    /// `span` is the erring command's token, so whose code it is: the file
+    /// being read is the document's while any library macro runs from it.
+    pub(crate) fn possible_tex_error(&mut self, text: &str, span: Span) {
+        let tex_path = !self.approximated && self.scratch.approximations == self.scratch.approximations_at_command;
+        if self.probe.is_some() || self.halted || self.scan_stop.is_some() || !tex_path || !self.own_file(span.file) {
+            return;
+        }
+        let at = self.raised_at(span);
+        if self.said_before(OccKind::Message, text, at).is_none() {
+            let mut context = self.occurrence_context();
+            context.certain = false;
+            self.occurrence_in(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at, &context);
+        }
+    }
+
+    /// tex.web § 82 `error`: counts one more error. The count is per paragraph
+    /// (§ 1096 clears it), and TeX ends the run at the hundredth. satex ends
+    /// only the current expansion, like a stalled loop, and continues from the
+    /// file. Errors caused by its own approximations must not end the analysis
+    /// of a document TeX compiles, and a loop of real errors still ends.
+    pub(crate) fn count_error(&mut self, at: Span) {
+        if self.probe.is_some() || self.halted {
+            return;
+        }
+        self.tex_errors += 1;
+        if self.tex_errors == MAX_ERRORS {
+            let text = "That makes 100 errors; please try again";
+            self.note_raised(text, at);
+            self.occurrence(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at);
+            self.diagnose(
+                Severity::Warning,
+                "too-many-errors",
+                at,
+                "That makes 100 errors; please try again: TeX would stop here (tex.web § 82); satex gives up the expansion and reads on".into(),
+            );
+            self.tex_errors = 0;
+            // The give-up is no segment's effect: a load recorded to here is stored up to its
+            // last checkpoint, and every run reads on to the hundredth error itself.
+            self.spoil_recording("the hundredth error gave up the text");
+            // The document's command keeps its closing code (`\\include`).
+            self.give_up_lists(false, true, false);
+        }
+    }
+
+    /// tex.web § 395: an argument ran into a `}` that closes a group it did
+    /// not open. TeX reports "Argument of \x has an extra }", puts the
+    /// brace back and inserts `\par` before it, and makes the call not
+    /// `\long` (`long_state:=call`), so the `\par` ends it as a runaway
+    /// (§ 396): the call is dropped, and `\par }` is read next.
+    pub(super) fn extra_right_brace(&mut self, t: Token) {
+        self.unread(t);
+        self.unread(Token::new(Tok::Cs(self.par), t.span));
+        self.long_argument = false;
+        let of = match self.scanner {
+            Scanner::Matching(call) => format!(" of \\{}", self.name(call)),
+            _ => String::new(),
+        };
+        self.diagnose(Severity::Warning, "extra-right-brace", t.span, format!("Argument{of} has an extra }}"));
+    }
+
+    /// An argument scan meets an unmatched `}` in text a cut left after its
+    /// `\unknown` ([`Machine::after_cut`]). The summarized code may have taken
+    /// the matching `{` as an argument, so this is not an engine error. As in
+    /// TeX's recovery (§ 395), the call is dropped and `\par }` is read next,
+    /// but no error is raised. The `}` is put back. What the scan read is
+    /// returned as the argument, for [`Machine::loosen_lost_closers`].
+    pub(super) fn cut_right_brace(&mut self, at: Span, read: Vec<Token>) -> Vec<Token> {
+        self.unread(Token::new(Tok::Cs(self.par), at));
+        self.runaway = Runaway::Cut;
+        self.diagnose(
+            Severity::Imprecision,
+            "argument-ends-in-unknown",
+            at,
+            "an argument ran into a `}` of text a cut left, which the code cut may have taken; the call is dropped"
+                .into(),
+        );
+        read
+    }
+
+    /// A call dropped in text a cut left ([`Machine::cut_right_brace`]) took
+    /// `dropped` with it. A `\fi` in it that closes a conditional opened below
+    /// may be TeX's or the cut code's, so each such level may be closed or
+    /// still open, and stands for any number (`many`).
+    pub(super) fn loosen_lost_closers(&mut self, arguments: &[Vec<Token>], delimiters: &[Tok], at: Span) {
+        let (mut depth, mut lost) = (0usize, 0usize);
+        for &tok in arguments.iter().flatten().map(|t| &t.tok).chain(delimiters) {
+            match CondDepth::role(self.cond_prim(Token::new(tok, at))) {
+                1 => depth += 1,
+                2 if depth > 0 => depth -= 1,
+                2 => lost += 1,
+                _ => {}
+            }
+        }
+        let n = self.conds.len();
+        if lost == 0 || n == 0 {
+            return;
+        }
+        let from = n - lost.min(n);
+        for frame in &mut Rc::make_mut(&mut self.conds)[from..] {
+            frame.many = true;
+        }
+        let opened = self.conds[from].at;
+        let name = self.out.short_name(opened.file).to_string();
+        self.diagnose(
+            Severity::Assumption,
+            "unbalanced-conditional",
+            at,
+            format!(
+                "a call a cut dropped took {lost} `\\fi` of conditionals open around it, the outermost begun at {name}:{}; each may be closed or still open",
+                opened.line
+            ),
+        );
+    }
+
+    /// tex.web § 94 `overflow`: "TeX capacity exceeded", which ends the run.
+    pub(crate) fn halt_capacity(&mut self, what: &str) {
+        if !self.halted {
+            self.halted = true;
+            self.out.exhausted = true;
+            self.diagnose(
+                Severity::Unsupported,
+                "budget-exhausted",
+                Span::default(),
+                format!("analysis stopped: TeX capacity exceeded ({what})"),
+            );
+        }
+    }
+}

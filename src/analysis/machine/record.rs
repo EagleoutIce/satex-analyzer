@@ -1,0 +1,765 @@
+//! Recording facts, diagnostics, occurrences and references.
+
+use super::*;
+
+impl<'a> Machine<'a> {
+    /// Appends to the execution trace when `trace` is on.  The kernel is not
+    /// traced: a cached one brings no events, so the trace is the document's
+    /// whatever state the cache was in.
+    pub fn record(&mut self, kind: Step, name: Sym, span: Span) {
+        self.record_with(kind, name, span, || None::<&str>);
+    }
+
+    /// Whether the innermost file being read lies outside the main file's
+    /// directory: a package or kernel file.
+    pub(super) fn reading_library(&self) -> bool {
+        let file = self.input.iter().rev().find_map(|f| match f {
+            Frame::File { mouth, .. } => Some(mouth.here().file),
+            _ => None,
+        });
+        let path = |id: FileId| self.out.files.get(id as usize).map(|f| std::path::Path::new(&f.path));
+        file.is_some_and(|file| {
+            file != self.out.main_file
+                && !matches!((path(file), path(self.out.main_file)),
+                    (Some(f), Some(main)) if crate::project::paths::within(&crate::project::paths::dir_of(main), f))
+        })
+    }
+
+    /// The file a trace's line and position range refers to.
+    pub(super) fn is_trace_file(&self, file: FileId) -> bool {
+        match &self.cfg.trace_file {
+            None => file == self.out.main_file,
+            Some(name) => {
+                self.out.files.get(file as usize).is_some_and(|f| crate::project::config::names_file(&f.path, name))
+            }
+        }
+    }
+
+    /// Whether `--lines`/`--steps` keep an event at `span`: a line range
+    /// keeps the main file's tokens on those lines and everything the calls
+    /// there do, in macro bodies and in the files they read.
+    pub(in crate::analysis) fn in_trace_range(&self, span: Span) -> bool {
+        let steps = self.cfg.trace_steps.is_none_or(|(a, b)| (a..=b).contains(&self.read.saturating_sub(1)));
+        let lines = self.cfg.trace_lines.is_none_or(|(a, b)| {
+            let main = |s: &Span| self.is_trace_file(s.file);
+            let anchor = match self.last_file == Some(span.file) && main(&span) {
+                true => Some(span),
+                false => self
+                    .file_calls
+                    .iter()
+                    .filter_map(|(_, call)| *call)
+                    .chain(self.file_call)
+                    .map(|(_, s)| s)
+                    .find(main),
+            };
+            anchor.is_some_and(|s| {
+                (a..=b).contains(&s.line)
+                    && (s.line > a || s.col >= self.cfg.trace_col)
+                    && (s.line < b || s.col <= self.cfg.trace_end_col)
+            })
+        });
+        steps && lines
+    }
+
+    /// A math atom of math code `code` set at `span` ([`crate::analysis::observe::math_atom`]).
+    pub(crate) fn note_math(&mut self, code: i64, span: Span) {
+        if !self.output_active() {
+            crate::analysis::observe::math_atom(self, code, span);
+        }
+    }
+
+    /// A character typeset at `span`, kept when a trace range asks what its
+    /// lines produce.
+    pub(crate) fn note_text(&mut self, c: char, span: Span) {
+        const LIMIT: usize = 1 << 16;
+        // Heads and feet the output routine sets are no text of the document.
+        if self.output_active() {
+            return;
+        }
+        let before = self.out.facts.text.at.len();
+        crate::analysis::observe::typeset(self, c, span);
+        if self.command_text.is_some() {
+            self.command_char(c, before);
+        }
+        if self.cfg.trace
+            && self.cfg.trace_lines.is_some()
+            && self.out.typeset.len() < LIMIT
+            && !self.reading_format()
+            && self.in_trace_range(span)
+        {
+            self.out.typeset.push(c);
+        }
+    }
+
+    /// The files the macro bodies now being read live in.
+    pub(crate) fn within_files(&self) -> Rc<[FileId]> {
+        /// Macro bodies looked through for them.
+        const DEPTH: usize = 16;
+        let mut files: Vec<FileId> = Vec::new();
+        for (sym, _) in self.within.iter().rev().take(DEPTH) {
+            let Meaning::Macro(m) = self.env.meaning(*sym) else { continue };
+            if let Some(file) = m.replacement_text.first().map(|t| t.span.file)
+                && !files.contains(&file)
+            {
+                files.push(file);
+            }
+        }
+        files.into()
+    }
+
+    /// [`Machine::record`] with a detail, only built when the trace is kept so
+    /// a run without one does not pay for its text.
+    pub fn record_with<D: Into<Box<str>>>(
+        &mut self,
+        kind: Step,
+        name: Sym,
+        span: Span,
+        detail: impl FnOnce() -> Option<D>,
+    ) {
+        if !self.cfg.trace || self.trace_full || self.reading_format() || !self.in_trace_range(span) {
+            return;
+        }
+        if self.cfg.trace_document_only && self.reading_library() {
+            return;
+        }
+        if self.out.trace.len() >= self.cfg.limits.trace {
+            self.trace_full = true;
+            self.diagnose(
+                Severity::Unsupported,
+                "trace-truncated",
+                span,
+                format!("trace stopped after {} events (limits.trace)", self.cfg.limits.trace),
+            );
+            self.limit_reached("trace", span);
+            return;
+        }
+        let index = self.out.trace.len() as u32;
+        let (queued, text) = self.ahead(24, 80);
+        let ahead = Some(format!("{}{text}", crate::engine::tex::detokenize(&queued, &self.out.interner)).into());
+        let mut names: Vec<Sym> = Vec::new();
+        for t in &queued {
+            if let Tok::Cs(sym) = t.tok
+                && !names.contains(&sym)
+                && names.len() < 12
+            {
+                names.push(sym);
+            }
+        }
+        let state = self.cfg.trace_state.then(|| Box::new(self.snapshot(&[&[name][..], &names[..]].concat(), &text)));
+        let meanings =
+            names.into_iter().map(|sym| (sym, self.meaning_text(sym).chars().take(inspect::TEXT).collect())).collect();
+        let queued = queued
+            .iter()
+            .map(|t| match t.tok {
+                Tok::Chr(_, cat) => {
+                    (crate::engine::tex::detokenize(std::slice::from_ref(t), &self.out.interner).into(), cat as u8)
+                }
+                _ => {
+                    (crate::engine::tex::detokenize(std::slice::from_ref(t), &self.out.interner).trim_end().into(), 16)
+                }
+            })
+            .collect();
+        let fork = self.choices.iter().map(|c| c.arm.to_string()).collect::<Vec<_>>().join(".").into();
+        self.out.trace.push(Event {
+            index,
+            depth: self.within.len() as u16,
+            kind,
+            name,
+            span,
+            detail: detail().map(Into::into),
+            ahead,
+            fork,
+            queued,
+            meanings,
+            state,
+            set: self.out.facts.text.at.len() as u32,
+            call: None,
+        });
+        if self.cfg.trace_stop == Some(index) {
+            self.halted = true;
+        }
+    }
+
+    /// The input still to be read: up to `tokens` queued tokens, top of
+    /// the input stack first, then up to `chars` of the file being read.
+    pub(super) fn ahead(&self, tokens: usize, chars: usize) -> (Vec<Token>, String) {
+        let mut queued: Vec<Token> = Vec::new();
+        for frame in self.input.iter().rev() {
+            if queued.len() >= tokens {
+                break;
+            }
+            match frame {
+                Frame::Returned(toks) => queued.extend(toks.iter().rev().take(tokens - queued.len())),
+                Frame::Tokens { toks, pos, .. } => {
+                    queued.extend(toks.get(*pos..).unwrap_or_default().iter().take(tokens - queued.len()))
+                }
+                Frame::File { mouth, .. } => {
+                    return (queued, mouth.source().iter().skip(mouth.offset()).take(chars).collect());
+                }
+                _ => {}
+            }
+        }
+        (queued, String::new())
+    }
+
+    /// Record a construct satex cannot follow yet, once per name and code:
+    /// the run reports what it could not do instead of quietly doing nothing.
+    pub fn note_gap(&mut self, code: &'static str, name: Sym, span: Span) {
+        let cs = self.out.interner.cs(name).to_string();
+        let message = format!("{cs} is not interpreted here, so its effect is not in this analysis");
+        self.note_gap_with(code, name, span, Severity::Imprecision, message);
+    }
+
+    /// A gap whose subject is not a control sequence, so it brings its own
+    /// message and severity.  `name` still keys it, so one subject is
+    /// recorded once.
+    pub fn note_gap_with(&mut self, code: &'static str, name: Sym, span: Span, severity: Severity, message: String) {
+        if !self.gaps.insert((code, name)) {
+            self.raise_gap(severity, code);
+            if let Some(capture) = &mut self.package_capture {
+                capture.log.gaps_seen.push((code, name));
+            }
+            return;
+        }
+        self.diagnose(severity, code, span, message);
+        let row = self.last_raised;
+        if let Some(capture) = &mut self.package_capture {
+            capture.log.gaps_new.push((code, name, row));
+        }
+    }
+
+    /// A gap the constructs around it widen for, whether or not it was
+    /// reported before.
+    pub(super) fn raise_gap(&mut self, severity: Severity, code: &'static str) {
+        if matches!(severity, Severity::Unsupported | Severity::Assumption) && WIDEN_ON.contains(&code) {
+            self.gaps_raised = self.gaps_raised.saturating_add(1);
+            let depth = self.edef_depth;
+            self.gap_depth = Some(self.gap_depth.map_or(depth, |at| at.min(depth)));
+        }
+    }
+
+    pub fn diagnose(&mut self, mut severity: Severity, code: &'static str, span: Span, message: String) {
+        // Text a refused choice gave up ([`Machine::scan_stop`]) is not read.
+        if self.scan_stop.is_some() {
+            return;
+        }
+        // Said again, a finding only counts up: a kept effect does not replay that.
+        self.env.memo_odd();
+        // What TeX would say about text a cut left after its `\unknown` is
+        // not known: that text may have been taken as arguments.
+        if severity == Severity::Warning && self.after_cut() {
+            severity = Severity::Imprecision;
+        }
+        // The engine's errors satex reports itself, met on a path that
+        // approximated since the paths parted: the approximation may be
+        // what led there, so they are not TeX's for certain.
+        if severity == Severity::Warning && self.approximated && ENGINE_WARNINGS.contains(&code) {
+            severity = Severity::Imprecision;
+        }
+        self.raise_gap(severity, code);
+        match TEX_ERRORS.iter().find(|(c, _)| *c == code) {
+            // An engine error on a command satex approximated: the run may
+            // not be TeX's there, so it is satex's gap, cut when it repeats.
+            // On a path that approximated since the paths parted the error
+            // may be the approximation's, as [`Machine::certain_error`]
+            // judges it: a possible error, not TeX's.
+            Some((_, text))
+                if self.scratch.approximations != self.scratch.approximations_at_command
+                    || self.after_cut()
+                    || self.approximated =>
+            {
+                severity = Severity::Unsupported;
+                let text = text.map_or_else(|| message.clone(), str::to_string);
+                self.certain_error(&text, false, span);
+                self.dropping_breaks |= self.dropping_possible && BREAKING.contains(&code);
+            }
+            Some((_, text)) => {
+                let text = text.map_or_else(|| message.clone(), str::to_string);
+                self.certain_error(&text, false, span);
+                self.tex_error(&text, span);
+            }
+            // The engine's other errors, on a path TeX takes: raised as TeX prints them.
+            None if severity == Severity::Warning
+                && ENGINE_ERRORS.contains(&code)
+                && self.scratch.approximations == self.scratch.approximations_at_command
+                && !self.approximated =>
+            {
+                let mut text = message.clone();
+                if let Some(first) = text.get(..1) {
+                    text.replace_range(..1, &first.to_uppercase());
+                }
+                self.tex_error(&text, span);
+            }
+            // An assumption that is no premise marks its path like a gap.
+            None if crate::analysis::facts::approximates(severity, code) => {
+                self.scratch.approximations += 1;
+                self.approximated = true;
+            }
+            None => {}
+        }
+        // What TeX does on an arm (raised above as it may be) it does not do
+        // in every run ([`Machine::exact`]): its row is no certain one.
+        if severity == Severity::Warning && !self.exact() {
+            severity = Severity::Imprecision;
+        }
+        // A runaway has read its file to where it gave up: the command in
+        // the user's files that started it is the place, not that end.
+        let origin = match code {
+            "runaway-argument" if !self.own_file(span.file) => self.project_site.or_else(|| self.user_origin(span)),
+            _ => self.user_origin(span),
+        };
+        let key = diag_key(code, span, &message, origin);
+        if let Some(i) = self.diag_row(key, severity, &message) {
+            self.note_row(i);
+            self.log_raise(i);
+            let d = &mut self.out.facts.diagnostics[i];
+            // The same gap at the same place over and over is one path
+            // repeating itself, not new information: it is counted up to
+            // `limits.repeat_failures`, and then the path is given up.
+            let bound = self.cfg.limits.repeat_failures;
+            let cuts =
+                matches!(severity, Severity::Unsupported | Severity::Assumption) || CUT_IMPRECISE.contains(&code);
+            self.undo.push(Undo::Count(i, d.count));
+            if cuts && bound > 0 && !CUT_EXEMPT.contains(&code) {
+                if d.count >= bound {
+                    return;
+                }
+                d.count += 1;
+                // A named assumption met again is as sound as the first time
+                // (TeX's own error cascade repeats one): only a gap is said.
+                if d.count == bound && severity != Severity::Assumption {
+                    self.scratch.repeat_cut = Some((code, span));
+                }
+                return;
+            }
+            d.count = d.count.saturating_add(1);
+            return;
+        }
+        let n = self.out.facts.diagnostics.len();
+        self.log_raise(n);
+        let after = self.out.facts.occurrences.len();
+        self.push_row(key, Diagnostic { severity, code, message, span, count: 1, origin, after });
+    }
+
+    /// A new row, counted into from now on. Rows made before without a
+    /// raise (a cached package's) stay.
+    pub(crate) fn push_row(&mut self, key: (&'static str, Span, u64), row: Diagnostic) {
+        let n = self.out.facts.diagnostics.len();
+        self.diag_seen.insert(key, n);
+        self.diag_live.resize(n + 1, 1);
+        self.out.facts.diagnostics.push(row);
+    }
+
+    /// The row a diagnostic with `key` counts into, if there is one.
+    pub(crate) fn diag_row(&self, key: (&'static str, Span, u64), severity: Severity, message: &str) -> Option<usize> {
+        let i = *self.diag_seen.get(&key)?;
+        let d = self.out.facts.diagnostics.get(i)?;
+        (d.severity == severity && d.message == message).then_some(i)
+    }
+
+    /// The raises of `rows` ([`Machine::raised_rows`]) were made on a
+    /// path refuted as no run of the document: a row only such raises
+    /// made is not reported. Rows still count, so repeats are cut as before.
+    pub(crate) fn retract(&mut self, rows: &[usize]) {
+        for &i in rows {
+            self.diag_live[i] = self.diag_live[i].saturating_sub(1);
+        }
+    }
+
+    /// The rows of the raises `raised` ([`Machine::raised_mark`] on), kept by a
+    /// path that is shelved, so the log need not keep them.
+    pub(crate) fn raised_rows(&self, raised: std::ops::Range<usize>) -> Vec<usize> {
+        let base = self.diag_raised_base;
+        self.diag_raised[raised.start - base..raised.end - base].to_vec()
+    }
+
+    /// The row just pushed is reported only if a raise later makes it live.
+    pub(crate) fn retract_row(&mut self) {
+        if let Some(n) = self.diag_live.last_mut() {
+            *n = 0;
+        }
+    }
+
+    /// Where the next raise goes in the log [`Machine::retract`] reads.
+    pub(crate) fn raised_mark(&self) -> usize {
+        self.diag_raised_base + self.diag_raised.len()
+    }
+
+    /// Logs a raise of row `i` for [`Machine::retract`]. Only whether a row has
+    /// a raise left counts, so a row the innermost run in flight already
+    /// logged is not logged or counted again: a run's log holds each row once,
+    /// however often its code repeats the raise.
+    pub(super) fn log_raise(&mut self, i: usize) {
+        self.last_raised = i;
+        if self.row_logged_at.len() <= i {
+            self.row_logged_at.resize(i + 1, usize::MAX);
+        }
+        let mark = self.raise_marks.last().copied();
+        if mark.is_some_and(|m| self.row_logged_at[i] != usize::MAX && self.row_logged_at[i] >= m) {
+            return;
+        }
+        self.row_logged_at[i] = self.raised_mark();
+        self.diag_raised.push(i);
+        if let Some(n) = self.diag_live.get_mut(i) {
+            *n += 1;
+        }
+    }
+
+    /// A run begins (`true`) or ends: its raises are a range of the log.
+    pub(crate) fn raise_run(&mut self, begins: bool) {
+        match begins {
+            true => self.raise_marks.push(self.raised_mark()),
+            false => {
+                self.raise_marks.pop();
+            }
+        }
+    }
+
+    /// Drops the raises before mark `floor`, which no range to retract
+    /// reaches any more. The last raise stays: it names the row just raised.
+    pub(crate) fn trim_raised(&mut self, floor: usize) {
+        let drop = floor.saturating_sub(self.diag_raised_base).min(self.diag_raised.len().saturating_sub(1));
+        if drop > 0 {
+            self.diag_raised.drain(..drop);
+            self.diag_raised_base += drop;
+        }
+    }
+
+    /// The innermost place in the user's own files on the input stack:
+    /// `span` itself when it is one. A package being loaded ends the
+    /// search, as its errors are its own.
+    pub(super) fn user_origin(&mut self, span: Span) -> Option<Span> {
+        /// Frames looked through.
+        const DEPTH: usize = 64;
+        if self.own_file(span.file) {
+            return Some(span);
+        }
+        let mut places: Vec<(Span, bool)> = Vec::new();
+        for frame in self.input.iter().rev().take(DEPTH) {
+            match frame {
+                Frame::Tokens { toks, pos, .. } => {
+                    if let Some(t) = toks.get(pos.saturating_sub(1)) {
+                        places.push((t.span, false));
+                    }
+                }
+                Frame::File { mouth, package, .. } => places.push((mouth.tex_here(), package.is_some())),
+                Frame::Pseudo { at, .. } => places.push((*at, false)),
+                _ => {}
+            }
+        }
+        for (place, package) in places {
+            if self.own_file(place.file) {
+                return Some(place);
+            }
+            if package {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// The place in the user's own files being read right now, the
+    /// innermost such file frame: where the call that led to `span` stands.
+    /// `span` itself where no such frame is open.
+    pub(crate) fn call_site(&mut self, span: Span) -> Span {
+        /// Frames looked through.
+        const DEPTH: usize = 256;
+        let mut places: Vec<Span> = Vec::new();
+        for frame in self.input.iter().rev().take(DEPTH) {
+            if let Frame::File { mouth, .. } = frame {
+                places.push(mouth.here());
+            }
+        }
+        places.into_iter().find(|p| self.own_file(p.file)).unwrap_or(span)
+    }
+
+    /// Named things get a vertex too, so that a label, a citation or a
+    /// section heading can be a slicing criterion.  The vertex is returned so
+    /// that the caller can wire it to what the name stands for.
+    pub fn occurrence(&mut self, kind: OccKind, key: String, detail: Option<String>, span: Span) -> Option<NodeId> {
+        // A command that has acted has read its arguments.
+        self.finish_shape();
+        // A call that records the same key twice made one occurrence, but
+        // every literal a call hands the PDF writer is content of its own:
+        // `q … q … Q … Q` from one `\tcolorbox` must stay balanced.
+        let seen = self.said_before(kind, &key, span);
+        if seen.is_some() {
+            // A kept effect says it again where it is replayed ([`calls`]).
+            if self.call_recs.iter().any(|r| r.memo_mark().is_some()) {
+                self.memo_said.push((kind, key, span));
+            }
+            return seen;
+        }
+        let context = self.occurrence_context();
+        let node = self.occurrence_in(kind, key, detail, span, &context);
+        Some(node)
+    }
+
+    /// The occurrence a call recording `kind` and `key` at `span` again makes no new one for.
+    pub(crate) fn said_before(&self, kind: OccKind, key: &str, span: Span) -> Option<NodeId> {
+        let mut recent = self.out.facts.occurrences.iter().rev().take(32).filter(|_| kind != OccKind::Pdf);
+        recent.find(|o| o.span == span && o.kind == kind && o.key == key && o.call == self.file_call).map(|o| o.node)
+    }
+
+    /// Where what the running call does stands: the innermost command the
+    /// file call's own text wrote (`\ref` in `\footnote{see \ref{a}}`),
+    /// else the file call, else `span`.
+    pub fn own_site(&self, span: Span) -> Span {
+        self.text_site.or(self.file_call).map_or(span, |(_, at)| at)
+    }
+
+    /// What an occurrence recorded now would be attributed to. Kept for one
+    /// recorded once the run has ended.
+    pub fn occurrence_context(&self) -> crate::analysis::observe::OccContext {
+        crate::analysis::observe::OccContext {
+            package: self.package(),
+            expanded: self.project_site,
+            call: self.file_call,
+            site: self.text_site,
+            within: self.within.last().map(|(_, node)| *node),
+            cds: self.cds.to_vec(),
+            section: self.section.clone(),
+            certain: self.exact(),
+        }
+    }
+
+    /// An occurrence in `context`.
+    pub fn occurrence_in(
+        &mut self,
+        kind: OccKind,
+        key: String,
+        detail: Option<String>,
+        span: Span,
+        context: &crate::analysis::observe::OccContext,
+    ) -> NodeId {
+        // a key an 8-bit engine read byte by byte is the one the file wrote (`\\cite{Härer2020}`)
+        let key = match crate::engine::source::as_written(&key) {
+            std::borrow::Cow::Owned(written) => written,
+            std::borrow::Cow::Borrowed(_) => key,
+        };
+        let name = self.intern(&key);
+        // A `\label` declares a key. A `\ref` or `\cite` uses one.
+        let tag = match kind {
+            OccKind::Label | OccKind::BibItem => VertexTag::VariableDefinition,
+            _ => VertexTag::Use,
+        };
+        let node = self.out.graph.push_key(tag, name, span, context.within, &context.cds);
+        if kind == OccKind::Section {
+            self.section = Some(Rc::from(key.as_str()));
+        }
+        self.out.facts.occurrences.push(Occurrence {
+            kind,
+            key,
+            detail,
+            span,
+            expanded: context.expanded.filter(|e| *e != span),
+            call: context.call,
+            site: context.site.filter(|s| s.1 != span),
+            package: context.package,
+            node,
+            section: context.section.clone(),
+            certain: context.certain,
+        });
+        node
+    }
+
+    /// Whether what happens now happens in every run: no undecided
+    /// conditional or split path encloses it, and the mode is one mode.
+    pub(crate) fn exact(&self) -> bool {
+        self.cds.is_empty() && !self.on_paths() && self.mode.is_known() && !self.after_maybe_end() && !self.read_outside
+    }
+
+    /// The file being read may have ended before here ([`Machine::may_run`]).
+    pub(super) fn after_maybe_end(&self) -> bool {
+        !self.may_have_ended.is_empty() && self.innermost_file().is_some_and(|f| self.may_have_ended.contains(&f))
+    }
+
+    pub(super) fn innermost_file(&self) -> Option<FileId> {
+        self.input.iter().rev().find_map(|f| match f {
+            Frame::File { mouth, .. } => Some(mouth.here().file),
+            _ => None,
+        })
+    }
+
+    /// The macros currently expanding, outermost first: what `\errmessage`
+    /// reached during any of these ran while they were on the way.
+    pub(crate) fn call_stack(&self) -> impl Iterator<Item = Sym> + '_ {
+        self.within.iter().map(|(sym, _)| *sym)
+    }
+
+    /// A `use` vertex for `sym`, wired to whatever currently defines it.
+    ///
+    /// Names that carry no definition site (the primitives the format
+    /// provides, and undefined names) get no vertex: they would dominate the
+    /// graph without adding an edge to it.
+    pub fn reference(&mut self, sym: Sym, span: Span) -> Option<NodeId> {
+        let defs = self.env.defs(sym);
+        if defs.is_empty() {
+            return None;
+        }
+        let node = self.force_reference(sym, span);
+        self.link_reads(node, sym, &defs);
+        Some(node)
+    }
+
+    /// Make `node` depend on whatever currently defines `sym`.
+    pub fn reads_definition_of(&mut self, node: NodeId, sym: Sym) {
+        let defs = self.env.link_defs(sym);
+        self.link_reads(node, sym, &defs);
+    }
+
+    /// A `use` vertex even for a name with no definition site, for the places
+    /// that need something to hang a control dependency on.
+    pub fn force_reference(&mut self, sym: Sym, span: Span) -> NodeId {
+        let within = self.within.last().map(|(_, n)| *n);
+        self.out.graph.push(VertexTag::Use, sym, span, within, &self.cds)
+    }
+
+    pub(super) fn take_prefixes(&mut self) -> Prefixes {
+        std::mem::take(&mut self.prefixes)
+    }
+
+    /// The definition sites a binding carries once `node` has defined `name`:
+    /// just `node`, or `node` added to the sites already there when the
+    /// definition is made under an undecided condition and the analysis has
+    /// to keep the arms it has already walked as possible.
+    pub(super) fn def_sites(&self, name: Sym, node: NodeId) -> Vec<NodeId> {
+        if self.cds.is_empty() {
+            return vec![node];
+        }
+        let mut defs = self.env.link_defs(name);
+        if !defs.contains(&node) {
+            defs.push(node);
+        }
+        defs.into_vec()
+    }
+
+    /// `\⟨x⟩` and `\end⟨x⟩` defined at one place are an environment
+    /// (ltdefns, `\newenvironment`): the half defined first is retagged
+    /// when the second arrives.
+    pub(super) fn environment_half(&mut self, spelled: &str, span: Span) -> Option<Sym> {
+        let (base, partner) = match spelled.strip_prefix("end") {
+            Some(base) if !base.is_empty() => (base.to_string(), base.to_string()),
+            _ => (spelled.to_string(), format!("end{spelled}")),
+        };
+        let partner = self.out.interner.lookup(&partner)?;
+        /// How far back the half defined first may stand.
+        const WINDOW: usize = 64;
+        let defs = &mut self.out.facts.defs;
+        let from = defs.len().saturating_sub(WINDOW);
+        let mut found = false;
+        for def in defs.iter_mut_from(from).filter(|d| d.name == partner && d.span == span) {
+            if matches!(def.tag, "macro" | "alias" | "environment") {
+                def.tag = "environment";
+                found = true;
+            }
+        }
+        // A capture logs a definition as it is made, so the retag above
+        // would not reach it: a run that loaded the cache would call the
+        // half the macro it was first taken for.
+        if let Some(capture) = &mut self.package_capture {
+            let log = &mut capture.log.definitions;
+            let from = log.len().saturating_sub(WINDOW);
+            for (def, _) in log[from..].iter_mut().filter(|(d, _)| d.name == partner && d.span == span) {
+                if matches!(def.tag, "macro" | "alias" | "environment") {
+                    def.tag = "environment";
+                }
+            }
+        }
+        found.then(|| self.intern(&base))
+    }
+
+    /// What `\newif\if⟨x⟩` makes (ltdefns): `\if⟨x⟩`, a name `\let` to
+    /// `\iftrue` or `\iffalse`, and `\⟨x⟩true` and `\⟨x⟩false`, macros
+    /// whose whole body is such a `\let`.  The switch is named by `⟨x⟩`.
+    pub(super) fn switch_of(&mut self, meaning: &Meaning, spelled: &str) -> Option<Sym> {
+        use crate::engine::builtins::Cond;
+        let base = match meaning {
+            Meaning::Primitive(Primitive::If(Cond::True | Cond::False)) => {
+                spelled.strip_prefix("if").filter(|b| !matches!(*b, "true" | "false"))?.to_string()
+            }
+            Meaning::Macro(m) if m.parameter_text.items.is_empty() => {
+                let [a, b, c] = &m.replacement_text[..] else { return None };
+                let (Tok::Cs(a), Tok::Cs(b), Tok::Cs(c)) = (a.tok, b.tok, c.tok) else { return None };
+                let target = self.name(b).strip_prefix("if")?.to_string();
+                let value = self.name(c);
+                let ok = self.name(a) == "let"
+                    && matches!(value, "iftrue" | "iffalse")
+                    && spelled == format!("{target}{}", &value[2..]);
+                ok.then_some(target)?
+            }
+            _ => return None,
+        };
+        Some(self.intern(&base))
+    }
+
+    /// The names the kernel keeps counters under, learnt by running its
+    /// own `\value{⟨counter⟩}` (ltcounts: `\csname c@#1\endcsname`) on a
+    /// probe. None while `\value` is not a macro.
+    pub(super) fn counter_namespace(&mut self) -> Option<String> {
+        const PROBE: &str = "satex@probe";
+        let value = self.out.interner.lookup("value")?;
+        self.env.meaning(value).as_macro()?;
+        if let Some(known) = &self.counter_namespace {
+            return Some(known.clone());
+        }
+        let span = Span::default();
+        let mut tokens = vec![Token::new(Tok::Cs(value), span), Token::new(Tok::Chr('{', Catcode::Begin), span)];
+        tokens.extend(PROBE.chars().map(|c| Token::new(Tok::Chr(c, Catcode::Letter), span)));
+        tokens.push(Token::new(Tok::Chr('}', Catcode::End), span));
+        let expanded = self.expand_tokens(Rc::from(tokens));
+        let [only] = expanded.as_slice() else { return None };
+        let name = self.name(only.cs()?).to_string();
+        let prefix = name.strip_suffix(PROBE)?.to_string();
+        self.counter_namespace = Some(prefix.clone());
+        Some(prefix)
+    }
+
+    /// The texts `body` spells when each one-of token in it is one of its
+    /// texts, at most `limits.meaning_set` of them; `None` without such a
+    /// token or past the bound.
+    pub(super) fn spelled_bodies(&self, body: &[Token]) -> Option<Vec<Rc<[Token]>>> {
+        let limit = usize::from(self.limits.meaning_set);
+        let mut bodies: Vec<Vec<Token>> = vec![Vec::new()];
+        let mut split = false;
+        for t in body {
+            match self.one_of_members(*t) {
+                Some(texts) => {
+                    split = true;
+                    if bodies.len() * texts.len() > limit {
+                        return None;
+                    }
+                    bodies = bodies
+                        .iter()
+                        .flat_map(|b| texts.iter().map(move |x| b.iter().chain(x.iter()).copied().collect()))
+                        .collect();
+                }
+                None => bodies.iter_mut().for_each(|b| b.push(*t)),
+            }
+        }
+        if !split {
+            return None;
+        }
+        bodies.dedup();
+        Some(bodies.into_iter().map(Rc::from).collect())
+    }
+
+    /// A macro whose body holds texts a join left is one of the bodies
+    /// they spell where a test asks whether it is empty (`\ifx` with an
+    /// empty macro, tex.web § 507, as LaTeX's list loops do): the test
+    /// then splits per body, and each arm keeps its own.
+    pub(crate) fn spread_joined_body(&mut self, t: Token) {
+        let Some(sym) = t.cs() else { return };
+        let Meaning::Macro(m) = self.env.meaning(sym) else { return };
+        let Some(bodies) = self.spelled_bodies(&m.replacement_text) else { return };
+        let may: Vec<Meaning> = bodies
+            .into_iter()
+            .map(|text| {
+                Meaning::Macro(Rc::new(crate::engine::tex::MacroDef { replacement_text: text, ..(*m).clone() }))
+            })
+            .collect();
+        if may.len() > 1 {
+            self.refine_to(sym, &may);
+        }
+    }
+}
