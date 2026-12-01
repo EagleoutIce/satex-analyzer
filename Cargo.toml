@@ -64,6 +64,9 @@ doctest = false
 anstream = "1"
 anstyle = "1"
 clap = { version = "4", features = ["derive"] }
+# Not used directly: criterion (dev) turns on use_std, which made `cargo build` and
+# `cargo test` compile the library twice. Same features in both keeps one build.
+either = { version = "1", features = ["use_std"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 regex = "1"
