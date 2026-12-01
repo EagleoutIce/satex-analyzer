@@ -160,7 +160,9 @@ impl Machine<'_> {
             Meaning::Macro(m) => Kind::Macro(m.clone()),
             Meaning::Primitive(P::ExpandAfter) => Kind::After,
             Meaning::Primitive(
-                p @ (P::Fi | P::Else | P::If(Cond::True | Cond::False | Cond::IfX | Cond::Num | Cond::Odd)),
+                p @ (P::Fi
+                | P::Else
+                | P::If(Cond::True | Cond::False | Cond::IfX | Cond::Num | Cond::Odd | Cond::Chars | Cond::Catcodes)),
             ) => Kind::Cond(*p),
             Meaning::Primitive(P::Text(k @ (TextOf::Number | TextOf::Roman))) => Kind::Text(*k),
             Meaning::Primitive(P::Csname) => Kind::Csname,
@@ -445,10 +447,16 @@ impl Machine<'_> {
                 let (holds, after, kind, read) = match cond {
                     Cond::True => (true, cur, 15, 0),
                     Cond::False => (false, cur, 16, 0),
-                    Cond::Num | Cond::Odd => {
-                        let Some(holds) = self.fast_number_test(lists, cond, t, cur, steps) else { return false };
+                    Cond::Num | Cond::Odd | Cond::Chars | Cond::Catcodes => {
+                        let Some(holds) = self.fast_operand_test(lists, cond, t, cur, steps) else { return false };
                         let top = lists.stack.len() - 1;
-                        (holds, Cur { f: top, i: lists.stack[top].pos }, if cond == Cond::Num { 3 } else { 5 }, 0)
+                        let kind = match cond {
+                            Cond::Chars => 1,
+                            Cond::Catcodes => 2,
+                            Cond::Num => 3,
+                            _ => 5,
+                        };
+                        (holds, Cur { f: top, i: lists.stack[top].pos }, kind, 0)
                     }
                     _ => {
                         let Some((a, c1)) = get(&lists.stack, cur) else { return false };
@@ -741,12 +749,38 @@ impl Machine<'_> {
     }
 
     /// `\ifnum` or `\ifodd` at `t`: whether it holds, its operands read. `None`: given back whole.
-    fn fast_number_test(&mut self, lists: &mut Lists, cond: Cond, t: Token, cur: Cur, steps: &mut u64) -> Option<bool> {
+    /// A test that reads operands at `t`: `\ifnum`, `\ifodd`, `\if`, `\ifcat`. `None`: given back whole.
+    fn fast_operand_test(
+        &mut self,
+        lists: &mut Lists,
+        cond: Cond,
+        t: Token,
+        cur: Cur,
+        steps: &mut u64,
+    ) -> Option<bool> {
         lists.cut(cur);
         *steps += 1;
         let mut taken = Vec::new();
         lists.testing += 1;
         let holds = (|| {
+            if matches!(cond, Cond::Chars | Cond::Catcodes) {
+                // § 506: each operand a character (code, category), or a control sequence: `\let` to a
+                // character is that character, any other is (256, relax).
+                let mut operand = || -> Option<(u32, u8)> {
+                    let x = self.fast_read(lists, steps, &mut taken)?;
+                    match x.tok {
+                        Tok::Chr(c, cat) if cat != Catcode::Active => Some((u32::from(c), cat as u8)),
+                        Tok::Cs(_) => match self.fast_meaning(x)? {
+                            Meaning::Char(c, cat) if *cat != Catcode::Active => Some((u32::from(*c), *cat as u8)),
+                            Meaning::Char(..) => None,
+                            _ => Some((256, u8::MAX)),
+                        },
+                        _ => None,
+                    }
+                };
+                let (a, b) = (operand()?, operand()?);
+                return Some(if cond == Cond::Chars { a.0 == b.0 } else { a.1 == b.1 });
+            }
             let a = self.fast_int(lists, steps, &mut taken)?;
             if cond == Cond::Odd {
                 return Some(a % 2 != 0);
