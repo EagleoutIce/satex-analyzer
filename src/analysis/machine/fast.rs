@@ -68,6 +68,8 @@ enum Kind {
     Cond(P),
     /// `\number`, `\romannumeral`.
     Text(TextOf),
+    /// `\csname`.
+    Csname,
     /// Concrete and not expandable: where an expansion run stops.
     Plain,
     /// Unknown, or a meaning the tier leaves to the full machine.
@@ -120,6 +122,7 @@ impl Machine<'_> {
                 p @ (P::Fi | P::Else | P::If(Cond::True | Cond::False | Cond::IfX | Cond::Num | Cond::Odd)),
             ) => Kind::Cond(*p),
             Meaning::Primitive(P::Text(k @ (TextOf::Number | TextOf::Roman))) => Kind::Text(*k),
+            Meaning::Primitive(P::Csname) => Kind::Csname,
             Meaning::Primitive(p) if !crate::engine::builtins::expandable(*p) => Kind::Plain,
             Meaning::Register(..) | Meaning::Char(..) => Kind::Plain,
             _ => Kind::No,
@@ -208,7 +211,7 @@ impl Machine<'_> {
                 }
                 match self.fast_kind(t) {
                     Kind::Macro(m) if head || !m.protected => {}
-                    Kind::After | Kind::Cond(_) | Kind::Text(_) => {}
+                    Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname => {}
                     _ => break,
                 }
             }
@@ -300,23 +303,25 @@ impl Machine<'_> {
                         self.fast_commit(lists, c1, pre);
                         true
                     }
-                    Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) => {
+                    Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname => {
                         pre.push(a);
                         let done = self.fast_expand(lists, b, c2, pre, steps, level + 1);
                         if done {
                             *steps += 2;
                         } else {
                             pre.pop();
+                            // What gave itself back read past this `\expandafter`: it goes back in front.
+                            if lists.gave_back {
+                                lists.stack.push(List { toks: Toks::Own(vec![t, a]), pos: 0 });
+                            }
                         }
                         done
                     }
                     Kind::No => false,
                 }
             }
-            // A number scan may expand before it finds what it cannot read; given back whole, it
-            // stands in front of what it expanded. Under `\expandafter` that front is not one list.
-            Kind::Cond(P::If(Cond::Num | Cond::Odd)) | Kind::Text(_) if level > 0 || !pre.is_empty() => false,
-            Kind::Text(k) => self.fast_text(lists, k, t, cur, steps),
+            Kind::Text(k) => self.fast_text(lists, k, t, cur, pre, steps),
+            Kind::Csname => self.fast_csname(lists, t, cur, pre, steps),
             Kind::Cond(p) => self.fast_conditional(lists, p, t, cur, pre, steps),
             Kind::Macro(m) => self.fast_macro(lists, &m, t, cur, pre, steps),
             Kind::Plain | Kind::No => false,
@@ -583,7 +588,7 @@ impl Machine<'_> {
     }
 
     /// `\number` or `\romannumeral` at `t`: their digits, as the full machine spells them (tex.web § 470).
-    fn fast_text(&mut self, lists: &mut Lists, k: TextOf, t: Token, cur: Cur, steps: &mut u64) -> bool {
+    fn fast_text(&mut self, lists: &mut Lists, k: TextOf, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
         cut(&mut lists.stack, cur);
         *steps += 1;
         let mut taken = Vec::new();
@@ -591,10 +596,57 @@ impl Machine<'_> {
             return self.fast_give_back(lists, t, taken, steps);
         };
         let text = if k == TextOf::Roman { crate::engine::exec::roman(n) } else { n.to_string() };
-        if !text.is_empty() {
-            let out = self.text_tokens(&text, t.span);
+        let mut out = pre.to_vec();
+        out.extend(self.text_tokens(&text, t.span));
+        if !out.is_empty() {
             lists.stack.push(List { toks: Toks::Own(out), pos: 0 });
         }
+        true
+    }
+
+    /// `\csname` at `t` (tex.web § 372): characters up to `\endcsname`, read with expansion; what it
+    /// leaves is the full machine's ([`Machine::finish_csname`]).
+    fn fast_csname(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
+        cut(&mut lists.stack, cur);
+        *steps += 1;
+        let mut taken = Vec::new();
+        let (mut name, mut files, mut at, mut at_written, mut written_from) =
+            (String::new(), Vec::new(), None, false, None);
+        let depth = crate::engine::commands::enter_csname();
+        let ended = loop {
+            let Some(x) = self.fast_read(lists, steps, &mut taken) else { break false };
+            match x.tok {
+                Tok::Chr(c, cat) if cat != Catcode::Active => {
+                    name.push(c);
+                    if !files.contains(&x.span.file) {
+                        files.push(x.span.file);
+                    }
+                    // A character the calling file wrote in this call names the place.
+                    let written = self.file_call.is_some_and(|(_, call)| {
+                        call.file == x.span.file && (x.span.line, x.span.col) >= (call.line, call.col)
+                    });
+                    if x.span.line > 0 && (at.is_none() || written && !at_written) {
+                        (at, at_written) = (Some(x.span), written);
+                        if written {
+                            written_from = Some(name.chars().count() - 1);
+                        }
+                    }
+                }
+                Tok::Cs(_) if matches!(self.fast_meaning(x), Some(Meaning::Primitive(P::Endcsname))) => break true,
+                _ => break false,
+            }
+        };
+        crate::engine::commands::leave_csname(depth);
+        if !ended {
+            return self.fast_give_back(lists, t, taken, steps);
+        }
+        self.name_slot = written_from.zip(at);
+        let Some(made) = self.finish_csname(Ok(name), at.unwrap_or(t.span), files, None, t.span) else {
+            unreachable!("a whole name leaves its token")
+        };
+        let mut out = pre.to_vec();
+        out.push(made);
+        lists.stack.push(List { toks: Toks::Own(out), pos: 0 });
         true
     }
 
@@ -659,7 +711,7 @@ impl Machine<'_> {
                     return Some(t);
                 }
                 Kind::Cond(P::Fi | P::Else) if lists.testing > 0 => return None,
-                Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) => {
+                Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname => {
                     let mut pre = Vec::new();
                     if !self.fast_expand(lists, t, cur, &mut pre, steps, 0) {
                         return None;

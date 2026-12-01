@@ -727,17 +727,38 @@ impl Machine<'_> {
     /// expansion produces (tex.web § 372). This keeps `\expandafter\endcsname`.
     pub(super) fn build_csname(&mut self, span: Span) {
         let (name, at, files, spelled) = self.scan_csname_at(span);
+        if let Some(token) = self.finish_csname(name, at, files, spelled, span) {
+            self.unread(token);
+        }
+    }
+
+    /// What `\csname` leaves once its name is read (tex.web § 372): the name's token, an
+    /// undefined name made `\relax`. `None`: it put back what it leaves itself.
+    pub(crate) fn finish_csname(
+        &mut self,
+        name: Result<String, crate::analysis::machine::Gapped>,
+        at: Span,
+        files: Vec<crate::engine::tex::FileId>,
+        spelled: Option<Vec<String>>,
+        span: Span,
+    ) -> Option<Token> {
         if let Some(names) = spelled {
             names.iter().for_each(|name| crate::analysis::observe::csname(self, name, span));
             let token = self.one_of_spelled(&names, &crate::analysis::machine::one_of_names_text(&names), at);
-            return self.unread(token);
+            {
+                self.unread(token);
+                return None;
+            }
         }
         // A name built from unknown text is known by the text around it.
         let name = match name {
             Ok(name) => name,
             Err((prefix, suffix, class, number)) => {
                 let token = self.unknown_name_token(&prefix, &suffix, class, number, at);
-                return self.unread(token);
+                {
+                    self.unread(token);
+                    return None;
+                }
             }
         };
         // One unknown digit makes one of ten names, an unknown character
@@ -745,7 +766,10 @@ impl Machine<'_> {
         // meanings (an undefined one made `\relax`, tex.web § 372).
         if name.contains(|c| crate::engine::tex::unknown_number_chars(c).is_some()) {
             let token = self.one_of_names(&name, at);
-            return self.unread(token);
+            {
+                self.unread(token);
+                return None;
+            }
         }
         let sym = self.intern(&name);
         self.last_named_cs = Some(sym);
@@ -793,7 +817,7 @@ impl Machine<'_> {
         if !register {
             self.env.moot_reads(sym, before);
         }
-        self.unread(Token::new(Tok::Cs(sym), at));
+        Some(Token::new(Tok::Cs(sym), at))
     }
 
     /// An undefined name a family write may have reached
