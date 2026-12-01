@@ -1630,6 +1630,8 @@ pub struct Mouth {
     pub lines: Vec<LineRead>,
     /// The line being read: where its comment began, the spaces it skipped.
     reading: LineRead,
+    /// Where each line of `src` starts, found once: asked per definition and load.
+    starts: std::cell::OnceCell<std::rc::Rc<[usize]>>,
 }
 
 /// How one read of a line went, as `satex lsp`'s incremental plugins ask:
@@ -1657,6 +1659,7 @@ impl std::fmt::Debug for Mouth {
             directives,
             lines,
             reading,
+            starts: _,
         } = self;
         let all: (&dyn std::fmt::Debug, &dyn std::fmt::Debug, &dyn std::fmt::Debug) = (
             &(src.len().saturating_sub(*pos), line, col, state, force_eof, line_end),
@@ -1758,6 +1761,7 @@ impl Mouth {
             directives: Vec::new(),
             lines: Vec::new(),
             reading: LineRead::default(),
+            starts: Default::default(),
         }
     }
 
@@ -1787,27 +1791,29 @@ impl Mouth {
         chars.extend(text.chars());
         chars.extend_from_slice(&self.src[to..]);
         self.src = chars.into();
+        self.starts = Default::default();
     }
 
     /// Where the mouth stands, when that is the start of a line or the end
     /// of the file: a mouth [`Mouth::resumed`] there reads on the same.
     /// The source text from `line`:`col` up to where the mouth stands.
     pub fn text_since(&self, line: u32, col: u32) -> String {
-        let (mut l, mut c) = (1u32, 1u32);
-        let mut start = None;
-        for (i, ch) in self.src[..self.pos.min(self.src.len())].iter().enumerate() {
-            if (l, c) >= (line, col) {
-                start = Some(i);
-                break;
-            }
-            if *ch == '\n' {
-                l += 1;
-                c = 1;
-            } else {
-                c += 1;
-            }
-        }
-        start.map_or_else(String::new, |i| self.src[i..self.pos.min(self.src.len())].iter().collect())
+        let end = self.pos.min(self.src.len());
+        let starts = self.starts.get_or_init(|| {
+            std::iter::once(0).chain(self.src.iter().enumerate().filter(|c| *c.1 == '\n').map(|(i, _)| i + 1)).collect()
+        });
+        // The first character at or past `line`:`col`: a column past the line's end is the next line's start.
+        let start = match line.checked_sub(1).map(|i| i as usize) {
+            None => 0,
+            Some(i) => match starts.get(i) {
+                None => return String::new(),
+                Some(&first) => {
+                    let next = starts.get(i + 1).copied().unwrap_or(self.src.len());
+                    (first + col.saturating_sub(1) as usize).min(next.max(first))
+                }
+            },
+        };
+        if start >= end { String::new() } else { self.src[start..end].iter().collect() }
     }
 
     /// Where the mouth stands: its line, and the column it has read to.
@@ -1976,7 +1982,9 @@ impl Mouth {
             false => self.pos,
         };
         match self.src[..held].iter().zip(fresh.src.iter()).position(|(a, b)| a != b) {
-            None if fresh.src.len() >= held => Ok(Mouth { src: fresh.src.clone(), ..self.clone() }),
+            None if fresh.src.len() >= held => {
+                Ok(Mouth { src: fresh.src.clone(), starts: Default::default(), ..self.clone() })
+            }
             at => {
                 let at = at.unwrap_or(fresh.src.len());
                 Err(1 + self.src[..at].iter().filter(|&&c| c == '\n').count() as u32)
@@ -2942,5 +2950,38 @@ mod keyed_tests {
         let mut c = Interner::default();
         c.keyed(key(1), None, name(1));
         assert!(c == Interner::from_names(vec!["font1.size".into()]));
+    }
+}
+
+#[cfg(test)]
+mod text_since_tests {
+    use super::Mouth;
+
+    /// The text from a line and column to where the mouth stands, looked up by
+    /// line start, agrees with a scan from the file's start for every place,
+    /// columns past a line's end included. Pins the scan per call that made a
+    /// file of definitions quadratic.
+    #[test]
+    fn text_since_agrees_with_a_scan() {
+        let text = "ab\n\ncde\nf";
+        let mut mouth = Mouth::new(text, 0);
+        let chars: Vec<char> = text.chars().collect();
+        for pos in 0..=chars.len() {
+            mouth.pos = pos;
+            for line in 0..6 {
+                for col in 0..6 {
+                    let (mut l, mut c, mut start) = (1u32, 1u32, None);
+                    for (i, ch) in chars[..pos].iter().enumerate() {
+                        if (l, c) >= (line, col) {
+                            start = Some(i);
+                            break;
+                        }
+                        if *ch == '\n' { (l, c) = (l + 1, 1) } else { c += 1 }
+                    }
+                    let want: String = start.map_or_else(String::new, |i| chars[i..pos].iter().collect());
+                    assert_eq!(mouth.text_since(line, col), want, "pos {pos} at {line}:{col}");
+                }
+            }
+        }
     }
 }
