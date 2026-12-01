@@ -29,6 +29,9 @@ RUNGS = {
     "loop": (True, 20_000, lambda n: INI + "\\def\\loop#1\\repeat{\\def\\body{#1}\\iterate}\n"
              "\\def\\iterate{\\body \\let\\next\\iterate \\else\\let\\next\\relax\\fi \\next}\n\\let\\repeat=\\fi\n"
              f"\\countdef\\n=10 \\n=0\n\\loop \\advance\\n by 1 \\ifnum\\n<{n} \\repeat\n\\end\n"),
+    # The same ops read from a file outside the project: library code, which records less.
+    "librelax": (True, 100_000, lambda n: ("lib", INI + lines("\\relax", n))),
+    "libmacro": (True, 100_000, lambda n: ("lib", INI + "\\def\\m{}\n" + lines("\\m", n))),
     "alphalph": (False, 2_000, lambda n: "\\documentclass{article}\n\\usepackage{alphalph}\n\\newcounter{c}\n"
                  "\\begin{document}\n" + lines("\\stepcounter{c}\\edef\\x{\\alphalph{\\value{c}}}", n, 5)
                  + "\\end{document}\n"),
@@ -61,9 +64,18 @@ for name, (ini, n, doc) in RUNGS.items():
         continue
     t = {}
     for k in (n, 4 * n):
+        text = doc(k)
         path = os.path.join(out, f"{name}-{k}.tex")
+        if isinstance(text, tuple):
+            # library rung: the ops in a file one folder up, the document in a project folder of its own
+            lib = os.path.join(out, f"{name}-{k}-lib.tex")
+            with open(lib, "w") as f:
+                f.write(text[1])
+            os.makedirs(os.path.join(out, "doc"), exist_ok=True)
+            path = os.path.join(out, "doc", f"{name}-{k}.tex")
+            text = f"\\input {lib} \\end\n"
         with open(path, "w") as f:
-            f.write(doc(k))
+            f.write(text)
         t[k] = (cpu(tex_cmd(ini, path)), cpu(sat_cmd(ini, path)))
     per = [(t[4 * n][i] - t[n][i]) / (3 * n) * 1e9 for i in (0, 1)]
     ratio = per[1] / per[0] if per[0] > 0 else float("inf")
