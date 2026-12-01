@@ -1279,7 +1279,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   line_steps: 500000000  # how long one source line may run before what it does is approximated and reading goes on. 0 = no limit
     #! affects: precision, speed
     #! example: a line whose `\foreach` runs forever is cut, and the next line is read
-  text_line_steps: 0  # the same once the document's body has begun, where a line typesets rather than loads. 0 = as line_steps
+  text_line_steps: 128000000  # the same once the document's body has begun, where a line typesets rather than loads: a loop in a figure stops here, long before line_steps. 0 = as line_steps
     #! affects: precision, speed
     #! example: a `\clearpage` whose output routine forks without end is cut, and the next line is read
   output_forks: 0  # how many choices in output routines may part paths in a run before analysis.assume_page_one_arm applies

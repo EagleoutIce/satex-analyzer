@@ -3697,8 +3697,8 @@
           "x-example": "`table_reach: 0` offers the table dialog on array tables only"
         },
         "text_line_steps": {
-          "default": 0,
-          "description": "the same once the document's body has begun, where a line typesets rather than loads. 0 = as line_steps",
+          "default": 128000000,
+          "description": "the same once the document's body has begun, where a line typesets rather than loads: a loop in a figure stops here, long before line_steps. 0 = as line_steps",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
