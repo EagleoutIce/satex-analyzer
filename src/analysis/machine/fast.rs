@@ -174,6 +174,8 @@ impl Machine<'_> {
             return Kind::No;
         }
         match &b.meaning {
+            // tex.web § 336: an `\outer` macro met while a definition is read is an error, the full machine's.
+            Meaning::Macro(m) if m.outer && self.scanner != crate::analysis::machine::Scanner::Normal => Kind::No,
             Meaning::Macro(m) => Kind::Macro(m.clone()),
             Meaning::Primitive(P::ExpandAfter) => Kind::After,
             Meaning::Primitive(
@@ -218,7 +220,10 @@ impl Machine<'_> {
             self.halted || self.scan_stop.is_some() || self.scan_cut || self.guard_seen.cut || self.loop_cut.is_some();
         if observed
             || cut_now
-            || self.scanner != crate::analysis::machine::Scanner::Normal
+            || !matches!(
+                self.scanner,
+                crate::analysis::machine::Scanner::Normal | crate::analysis::machine::Scanner::Defining
+            )
             || self.approximated
             || self.runaway != Runaway::No
             || self.cell_base.is_some()
