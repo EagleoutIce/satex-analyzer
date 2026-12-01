@@ -52,6 +52,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `perf` **`satex lint` on long lines and many definitions is no longer quadratic.** A line of 1000 commands linted 4x faster, a file of 32000 `\def`s reads 11x faster, and `unused-package` stopped asking the system for the working directory per command.
 - `fix` **Argument reads count against `limits.nesting`.** A chain of arguments that each read the next could recurse until the stack ran out; past the limit the argument is unknown (`argument-nesting-widened`).
 - `perf` **`\fp_eval:n` on a random number ends in a second.** `round(\pdfuniformdeviate 300/7)` took 19 minutes. A number scan that meets more than `limits.scan_forks` undecided choices cuts the expansion around it.
 - `fix` **pgfmath's `int` and `round` of an interval keep their bound.** A digit compared with a number teaches each arm what the number is.
