@@ -200,7 +200,7 @@ fn zero_of(kind: RegKind) -> Value {
 }
 
 /// Lower-case roman numerals, as `\romannumeral` writes them.
-fn roman(value: i64) -> String {
+pub(crate) fn roman(value: i64) -> String {
     const NUMERALS: [(i64, &str); 13] = [
         (1000, "m"),
         (900, "cm"),

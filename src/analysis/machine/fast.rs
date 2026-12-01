@@ -10,7 +10,8 @@
 
 use super::gullet::matched;
 use super::{Frame, Machine, Runaway, SHARED_ARGUMENT};
-use crate::engine::builtins::{Cond, Primitive as P};
+use crate::engine::builtins::{Cond, Primitive as P, TextOf};
+use crate::engine::tex::RegKind;
 use crate::engine::tex::{Catcode, MacroDef, Meaning, ParamItem, Span, Tok, Token};
 use std::rc::Rc;
 
@@ -45,6 +46,12 @@ pub(crate) struct Lists {
     /// Set where a scan hands its next expandable token over: the tier may then run on
     /// past it, as long as it only expands.
     pub(crate) many: bool,
+    /// Operands of `\ifnum` or `\ifodd` being read: TeX has pushed their conditional already
+    /// (tex.web § 498), so an `\else` or `\fi` met then is the full machine's to take.
+    testing: u32,
+    /// An operation gave itself back, perhaps after it expanded what followed it: the run commits
+    /// what it has and reports no step, so the full machine expands the operation in this one.
+    gave_back: bool,
 }
 
 /// A place in the stack: list and position in it.
@@ -59,6 +66,8 @@ enum Kind {
     Macro(Rc<MacroDef>),
     After,
     Cond(P),
+    /// `\number`, `\romannumeral`.
+    Text(TextOf),
     /// Concrete and not expandable: where an expansion run stops.
     Plain,
     /// Unknown, or a meaning the tier leaves to the full machine.
@@ -107,7 +116,10 @@ impl Machine<'_> {
         match &b.meaning {
             Meaning::Macro(m) => Kind::Macro(m.clone()),
             Meaning::Primitive(P::ExpandAfter) => Kind::After,
-            Meaning::Primitive(p @ (P::Fi | P::Else | P::If(Cond::True | Cond::False | Cond::IfX))) => Kind::Cond(*p),
+            Meaning::Primitive(
+                p @ (P::Fi | P::Else | P::If(Cond::True | Cond::False | Cond::IfX | Cond::Num | Cond::Odd)),
+            ) => Kind::Cond(*p),
+            Meaning::Primitive(P::Text(k @ (TextOf::Number | TextOf::Roman))) => Kind::Text(*k),
             Meaning::Primitive(p) if !crate::engine::builtins::expandable(*p) => Kind::Plain,
             Meaning::Register(..) | Meaning::Char(..) => Kind::Plain,
             _ => Kind::No,
@@ -196,7 +208,7 @@ impl Machine<'_> {
                 }
                 match self.fast_kind(t) {
                     Kind::Macro(m) if head || !m.protected => {}
-                    Kind::After | Kind::Cond(_) => {}
+                    Kind::After | Kind::Cond(_) | Kind::Text(_) => {}
                     _ => break,
                 }
             }
@@ -212,7 +224,7 @@ impl Machine<'_> {
                 break;
             }
         }
-        if ops == 0 {
+        if ops == 0 && !lists.gave_back {
             self.fast = lists;
             return false;
         }
@@ -245,6 +257,12 @@ impl Machine<'_> {
         self.read += steps;
         (self.read_at, self.last_file, self.noexpanded) = (t.span, None, None);
         (self.scan_abandoned, self.arm_assumed) = (false, false);
+        // An operation only given back is not expanded: the caller's step does it in full
+        // (`\expandafter` counts on one expansion), and it is still the command read next.
+        if std::mem::take(&mut self.fast.gave_back) && ops == 0 {
+            return false;
+        }
+        self.fast.gave_back = false;
         if head {
             (self.command_level, self.head_call) = (false, false);
         }
@@ -282,7 +300,7 @@ impl Machine<'_> {
                         self.fast_commit(lists, c1, pre);
                         true
                     }
-                    Kind::Macro(_) | Kind::After | Kind::Cond(_) => {
+                    Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) => {
                         pre.push(a);
                         let done = self.fast_expand(lists, b, c2, pre, steps, level + 1);
                         if done {
@@ -295,6 +313,10 @@ impl Machine<'_> {
                     Kind::No => false,
                 }
             }
+            // A number scan may expand before it finds what it cannot read; given back whole, it
+            // stands in front of what it expanded. Under `\expandafter` that front is not one list.
+            Kind::Cond(P::If(Cond::Num | Cond::Odd)) | Kind::Text(_) if level > 0 || !pre.is_empty() => false,
+            Kind::Text(k) => self.fast_text(lists, k, t, cur, steps),
             Kind::Cond(p) => self.fast_conditional(lists, p, t, cur, pre, steps),
             Kind::Macro(m) => self.fast_macro(lists, &m, t, cur, pre, steps),
             Kind::Plain | Kind::No => false,
@@ -341,6 +363,11 @@ impl Machine<'_> {
                 let (holds, after, kind, read) = match cond {
                     Cond::True => (true, cur, 15, 0),
                     Cond::False => (false, cur, 16, 0),
+                    Cond::Num | Cond::Odd => {
+                        let Some(holds) = self.fast_number_test(lists, cond, t, cur, steps) else { return false };
+                        let top = lists.stack.len() - 1;
+                        (holds, Cur { f: top, i: lists.stack[top].pos }, if cond == Cond::Num { 3 } else { 5 }, 0)
+                    }
                     _ => {
                         let Some((a, c1)) = get(&lists.stack, cur) else { return false };
                         let Some((b, c2)) = get(&lists.stack, c1) else { return false };
@@ -552,6 +579,271 @@ impl Machine<'_> {
             let mut out = lists.pool.pop().unwrap_or_default();
             out.extend_from_slice(pre);
             lists.stack.push(List { toks: Toks::Own(out), pos: 0 });
+        }
+    }
+
+    /// `\number` or `\romannumeral` at `t`: their digits, as the full machine spells them (tex.web § 470).
+    fn fast_text(&mut self, lists: &mut Lists, k: TextOf, t: Token, cur: Cur, steps: &mut u64) -> bool {
+        cut(&mut lists.stack, cur);
+        *steps += 1;
+        let mut taken = Vec::new();
+        let Some(n) = self.fast_int(lists, steps, &mut taken) else {
+            return self.fast_give_back(lists, t, taken, steps);
+        };
+        let text = if k == TextOf::Roman { crate::engine::exec::roman(n) } else { n.to_string() };
+        if !text.is_empty() {
+            let out = self.text_tokens(&text, t.span);
+            lists.stack.push(List { toks: Toks::Own(out), pos: 0 });
+        }
+        true
+    }
+
+    /// `\ifnum` or `\ifodd` at `t`: whether it holds, its operands read. `None`: given back whole.
+    fn fast_number_test(&mut self, lists: &mut Lists, cond: Cond, t: Token, cur: Cur, steps: &mut u64) -> Option<bool> {
+        cut(&mut lists.stack, cur);
+        *steps += 1;
+        let mut taken = Vec::new();
+        lists.testing += 1;
+        let holds = (|| {
+            let a = self.fast_int(lists, steps, &mut taken)?;
+            if cond == Cond::Odd {
+                return Some(a % 2 != 0);
+            }
+            // tex.web § 503: the relation after spaces.
+            let rel = loop {
+                match self.fast_read(lists, steps, &mut taken)? {
+                    x if self.fast_space(x) => continue,
+                    Token { tok: Tok::Chr(c @ ('<' | '=' | '>'), Catcode::Other), .. } => break c,
+                    _ => return None,
+                }
+            };
+            let b = self.fast_int(lists, steps, &mut taken)?;
+            Some(match rel {
+                '<' => a < b,
+                '=' => a == b,
+                _ => a > b,
+            })
+        })();
+        lists.testing -= 1;
+        if holds.is_none() {
+            self.fast_give_back(lists, t, taken, steps);
+        }
+        holds
+    }
+
+    /// Puts `op` and what its scan read back in front, and takes back their steps: the full machine
+    /// reads them again. What the scan expanded stays expanded, as TeX had it.
+    fn fast_give_back(&mut self, lists: &mut Lists, op: Token, mut taken: Vec<Token>, steps: &mut u64) -> bool {
+        *steps -= 1 + taken.len() as u64;
+        taken.insert(0, op);
+        lists.stack.push(List { toks: Toks::Own(taken), pos: 0 });
+        lists.gave_back = true;
+        false
+    }
+
+    fn fast_space(&self, t: Token) -> bool {
+        matches!(t.tok, Tok::Chr(_, Catcode::Space))
+    }
+
+    /// The next token as `get_x_token` reads it: the tier expands what it handles, and gives up
+    /// (`None`) at anything else that expands or is unknown. The token is taken.
+    fn fast_read(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>) -> Option<Token> {
+        loop {
+            let top = lists.stack.len() - 1;
+            let (t, cur) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })?;
+            match self.fast_kind(t) {
+                Kind::Plain => {
+                    cut(&mut lists.stack, cur);
+                    *steps += 1;
+                    taken.push(t);
+                    return Some(t);
+                }
+                Kind::Cond(P::Fi | P::Else) if lists.testing > 0 => return None,
+                Kind::Macro(_) | Kind::After | Kind::Cond(_) | Kind::Text(_) => {
+                    let mut pre = Vec::new();
+                    if !self.fast_expand(lists, t, cur, &mut pre, steps, 0) {
+                        return None;
+                    }
+                }
+                // `\numexpr` is read where a number is: the caller looks at it.
+                Kind::No if matches!(self.fast_meaning(t), Some(Meaning::Primitive(P::Expr(RegKind::Count)))) => {
+                    cut(&mut lists.stack, cur);
+                    *steps += 1;
+                    taken.push(t);
+                    return Some(t);
+                }
+                Kind::No => return None,
+            }
+        }
+    }
+
+    fn fast_meaning(&self, t: Token) -> Option<&Meaning> {
+        t.cs().and_then(|s| self.env.peek(s.0)).filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
+    }
+
+    /// Gives the token just read back: it is read again, so its step stands, as the full machine counts it.
+    fn fast_unread(&mut self, lists: &mut Lists, t: Token, taken: &mut Vec<Token>) {
+        taken.pop();
+        lists.stack.push(List { toks: Toks::Own(vec![t]), pos: 0 });
+    }
+
+    /// ⟨number⟩ (tex.web §§ 440-445): signs, then decimal digits, a `` ` `` character code, a count
+    /// register, a `\chardef` constant or `\numexpr`. `None` where any part is something else.
+    fn fast_int(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>) -> Option<i64> {
+        const WORD: i64 = (1 << 31) - 1;
+        let mut negative = false;
+        let t = loop {
+            match self.fast_read(lists, steps, taken)? {
+                t if self.fast_space(t) => continue,
+                Token { tok: Tok::Chr('+', Catcode::Other), .. } => continue,
+                Token { tok: Tok::Chr('-', Catcode::Other), .. } => negative = !negative,
+                t => break t,
+            }
+        };
+        let n = match t.tok {
+            Tok::Chr(d @ '0'..='9', Catcode::Other) => {
+                let mut n = i64::from(d as u8 - b'0');
+                loop {
+                    match self.fast_read(lists, steps, taken)? {
+                        Token { tok: Tok::Chr(d @ '0'..='9', Catcode::Other), .. } => {
+                            n = n * 10 + i64::from(d as u8 - b'0');
+                            if n > WORD {
+                                return None;
+                            }
+                        }
+                        // § 443: one space after the digits is theirs.
+                        x if self.fast_space(x) => break,
+                        x => {
+                            self.fast_unread(lists, x, taken);
+                            break;
+                        }
+                    }
+                }
+                n
+            }
+            Tok::Chr('`', Catcode::Other) => {
+                // § 442: the next token unexpanded, then one optional space.
+                let top = lists.stack.len() - 1;
+                let (c, cur) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })?;
+                let code = match c.tok {
+                    Tok::Chr(ch, cat) if cat != Catcode::Active && !crate::engine::tex::is_unknown_char(ch) => ch,
+                    Tok::Cs(s) if !self.out.interner.own(s) => {
+                        let mut chars = self.out.interner.name(s).chars();
+                        match (chars.next(), chars.next()) {
+                            (Some(ch), None) => ch,
+                            _ => return None,
+                        }
+                    }
+                    _ => return None,
+                };
+                cut(&mut lists.stack, cur);
+                *steps += 1;
+                taken.push(c);
+                match self.fast_read(lists, steps, taken)? {
+                    x if self.fast_space(x) => {}
+                    x => self.fast_unread(lists, x, taken),
+                }
+                i64::from(u32::from(code))
+            }
+            Tok::Cs(s) => match self.fast_meaning(t)?.clone() {
+                Meaning::Register(RegKind::Count | RegKind::Char | RegKind::MathChar, _) => {
+                    let storage = self.storage(s);
+                    self.env.peek(storage.0).filter(|b| b.certain && b.may.is_none())?.value.as_int()?
+                }
+                Meaning::Primitive(P::Expr(RegKind::Count)) => self.fast_numexpr(lists, steps, taken)?,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(if negative { -n } else { n })
+    }
+
+    /// `\numexpr` (e-TeX § 3.5): terms of factors, `*` and `/` rounding, ended by an optional `\relax`.
+    fn fast_numexpr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>) -> Option<i64> {
+        let n = self.fast_expr(lists, steps, taken, 0)?;
+        match self.fast_read(lists, steps, taken) {
+            Some(x) if matches!(self.fast_meaning(x), Some(Meaning::Primitive(P::Relax))) => {}
+            Some(x) => self.fast_unread(lists, x, taken),
+            None => return None,
+        }
+        Some(n)
+    }
+
+    fn fast_expr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>, depth: u32) -> Option<i64> {
+        const WORD: i128 = (1 << 31) - 1;
+        if depth > 64 {
+            return None;
+        }
+        let mut sum: i128 = 0;
+        let mut add = 1i128;
+        loop {
+            // A term: factors joined by `*` and `/`, each step within a word.
+            let mut term = i128::from(self.fast_factor(lists, steps, taken, depth)?);
+            let op = loop {
+                let op = loop {
+                    match self.fast_read(lists, steps, taken)? {
+                        x if self.fast_space(x) => continue,
+                        x => break x,
+                    }
+                };
+                match op.tok {
+                    Tok::Chr('*', Catcode::Other) => term *= i128::from(self.fast_factor(lists, steps, taken, depth)?),
+                    Tok::Chr('/', Catcode::Other) => {
+                        let d = i128::from(self.fast_factor(lists, steps, taken, depth)?);
+                        if d == 0 {
+                            return None;
+                        }
+                        // rounded, halves away from zero
+                        let q = (2 * term.abs() + d.abs()) / (2 * d.abs());
+                        term = if (term < 0) != (d < 0) { -q } else { q };
+                    }
+                    _ => break op,
+                }
+                if term.abs() > WORD {
+                    return None;
+                }
+            };
+            sum += add * term;
+            if sum.abs() > WORD {
+                return None;
+            }
+            match op.tok {
+                Tok::Chr('+', Catcode::Other) => add = 1,
+                Tok::Chr('-', Catcode::Other) => add = -1,
+                _ => {
+                    self.fast_unread(lists, op, taken);
+                    return Some(sum as i64);
+                }
+            }
+        }
+    }
+
+    /// A factor: a number, or an expression in parentheses (signs before either).
+    fn fast_factor(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>, depth: u32) -> Option<i64> {
+        let mut negative = false;
+        loop {
+            let t = self.fast_read(lists, steps, taken)?;
+            match t.tok {
+                _ if self.fast_space(t) => {}
+                Tok::Chr('-', Catcode::Other) => negative = !negative,
+                Tok::Chr('+', Catcode::Other) => {}
+                Tok::Chr('(', Catcode::Other) => {
+                    let n = self.fast_expr(lists, steps, taken, depth + 1)?;
+                    loop {
+                        match self.fast_read(lists, steps, taken)? {
+                            x if self.fast_space(x) => {}
+                            Token { tok: Tok::Chr(')', Catcode::Other), .. } => break,
+                            _ => return None,
+                        }
+                    }
+                    return Some(if negative { -n } else { n });
+                }
+                _ => {
+                    self.fast_unread(lists, t, taken);
+                    let n = self.fast_int(lists, steps, taken)?;
+                    return Some(if negative { -n } else { n });
+                }
+            }
         }
     }
 }
