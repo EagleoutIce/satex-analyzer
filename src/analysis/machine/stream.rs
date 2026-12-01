@@ -99,10 +99,7 @@ impl Machine<'_> {
         // Taken while it runs: a run the reader starts itself hands on nothing.
         let Some(mut then) = STREAM.take() else { return };
         let clock = Instant::now();
-        // The copy shares the site tables whole.
-        self.expansion_sites.settle();
-        self.call_runs.settle();
-        self.out.graph.settle();
+        self.settle_sites();
         let mut prefix = self.clone();
         (prefix.halted, prefix.out.exhausted) = (true, true);
         prefix.out.limits.push(LimitHit { key: PREFIX, value: 0, at: self.position_span(), count: 1 });

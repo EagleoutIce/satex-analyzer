@@ -392,10 +392,7 @@ fn learned_key(code: &Rc<crate::engine::tex::MacroDef>) -> CallKey {
 impl Machine<'_> {
     /// The mutable run record of `key`, created when new.
     fn runs_entry(&mut self, key: CallKey) -> &mut CallRuns {
-        if self.call_runs.get(&key).is_none() {
-            self.call_runs.insert_mut(key, Default::default());
-        }
-        self.runs_of(key)
+        Rc::make_mut(self.call_runs.get_or_insert_with(&key, Default::default))
     }
 
     /// The mutable run record of `key`, which recording made.

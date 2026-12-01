@@ -83,23 +83,24 @@ pub mod fixed {
     /// A map a clone shares: one place to pick the pointer kind.
     pub type SharedMap<K, V> = rpds::HashTrieMap<K, V, archery::RcK, crate::engine::tex::NameHash>;
 
-    /// A [`SharedMap`] with a plain hash table in front for what was written or
-    /// updated lately. A trie lookup chases about five pointers, a table probe
-    /// one: the per-call site tables are looked up several times per macro
-    /// call. `hot` overrides `base`. It moves into `base` when it is full and
-    /// before a checkpoint copies the map ([`HotMap::settle`]), so a copy still
-    /// shares nearly everything.
+    /// A map a clone shares, for tables written once per site: a plain hash table
+    /// in front takes the writes, and when it is full or a checkpoint is about to
+    /// copy the map ([`HotMap::settle`]) it is frozen whole into a shared layer.
+    /// Layers of like size merge, so a map of n entries has about log2(n / HOT)
+    /// of them and an entry is copied that often in all, with no allocation of its
+    /// own (a trie allocated a node per entry). A clone copies the front table and
+    /// a pointer per layer. Newer layers override older ones.
     pub struct HotMap<K, V> {
-        base: SharedMap<K, V>,
+        layers: Vec<std::rc::Rc<LookupMap<K, V>>>,
         hot: LookupMap<K, V>,
     }
 
-    /// Entries [`HotMap::hot`] holds before they move to the trie.
+    /// Entries [`HotMap::hot`] holds before they are frozen into a layer.
     const HOT: usize = 1 << 16;
 
     impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         pub fn get(&self, key: &K) -> Option<&V> {
-            self.hot.get(key).or_else(|| self.base.get(key))
+            self.hot.get(key).or_else(|| self.layers.iter().rev().find_map(|l| l.get(key)))
         }
 
         /// The entry, moved to the front table: the next lookup is one probe.
@@ -107,10 +108,19 @@ pub mod fixed {
             if self.hot.len() >= HOT {
                 self.settle();
             }
-            match self.hot.entry(key.clone()) {
-                std::collections::hash_map::Entry::Occupied(e) => Some(e.into_mut()),
-                std::collections::hash_map::Entry::Vacant(e) => Some(e.insert(self.base.get(key)?.clone())),
+            if !self.hot.contains_key(key) {
+                let old = self.layers.iter().rev().find_map(|l| l.get(key))?.clone();
+                self.hot.insert(key.clone(), old);
             }
+            self.hot.get_mut(key)
+        }
+
+        /// The entry, made by `make` where the map has none.
+        pub fn get_or_insert_with(&mut self, key: &K, make: impl FnOnce() -> V) -> &mut V {
+            if !self.hot.contains_key(key) && self.get_mut(key).is_none() {
+                self.hot.insert(key.clone(), make());
+            }
+            self.hot.get_mut(key).expect("in the front table")
         }
 
         pub fn insert_mut(&mut self, key: K, value: V) {
@@ -120,63 +130,77 @@ pub mod fixed {
             self.hot.insert(key, value);
         }
 
+        /// Rare (an edit moves vertices): a layer that holds the key is copied if shared.
         pub fn remove(&mut self, key: &K) {
             self.hot.remove(key);
-            self.base.remove_mut(key);
+            for layer in &mut self.layers {
+                if layer.contains_key(key) {
+                    std::rc::Rc::make_mut(layer).remove(key);
+                }
+            }
         }
 
-        /// Moves the front table into the trie.
+        /// Freezes the front table into a layer and merges layers of like size.
         pub fn settle(&mut self) {
-            for (k, v) in self.hot.drain() {
-                self.base.insert_mut(k, v);
+            if self.hot.is_empty() {
+                return;
+            }
+            self.layers.push(std::rc::Rc::new(std::mem::take(&mut self.hot)));
+            while let [.., older, newer] = self.layers.as_slice()
+                && older.len() <= 2 * newer.len()
+            {
+                let newer = self.layers.pop().expect("two layers");
+                let older = self.layers.pop().expect("two layers");
+                let mut merged = std::rc::Rc::unwrap_or_clone(older);
+                merged.reserve(newer.len());
+                match std::rc::Rc::try_unwrap(newer) {
+                    Ok(newer) => merged.extend(newer),
+                    Err(newer) => merged.extend(newer.iter().map(|(k, v)| (k.clone(), v.clone()))),
+                }
+                self.layers.push(std::rc::Rc::new(merged));
             }
         }
 
         pub fn size(&self) -> usize {
-            self.base.size() + self.hot.keys().filter(|k| !self.base.contains_key(k)).count()
+            self.iter().count()
         }
 
-        /// Every entry once, in no fixed order.
+        /// Every entry once, newest first, in no fixed order.
         pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-            self.hot.iter().chain(self.base.iter().filter(|(k, _)| !self.hot.contains_key(k)))
-        }
-
-        /// The trie with the front table in it: what the map was before it had one.
-        fn whole(&self) -> std::borrow::Cow<'_, SharedMap<K, V>> {
-            if self.hot.is_empty() {
-                return std::borrow::Cow::Borrowed(&self.base);
-            }
-            let mut all = self.base.clone();
-            for (k, v) in &self.hot {
-                all.insert_mut(k.clone(), v.clone());
-            }
-            std::borrow::Cow::Owned(all)
+            let tables = std::iter::once(&self.hot).chain(self.layers.iter().rev().map(|l| &**l));
+            tables.enumerate().flat_map(move |(i, table)| {
+                table.iter().filter(move |(k, _)| {
+                    !(i > 0 && self.hot.contains_key(k))
+                        && !self.layers.iter().rev().take(i.saturating_sub(1)).any(|l| l.contains_key(k))
+                })
+            })
         }
     }
 
     impl<K: Eq + std::hash::Hash + Clone, V: Clone> Clone for HotMap<K, V> {
         fn clone(&self) -> Self {
-            HotMap { base: self.base.clone(), hot: self.hot.clone() }
+            HotMap { layers: self.layers.clone(), hot: self.hot.clone() }
         }
     }
 
     impl<K: Eq + std::hash::Hash, V> Default for HotMap<K, V> {
         fn default() -> Self {
-            HotMap { base: SharedMap::default(), hot: Default::default() }
+            HotMap { layers: Vec::new(), hot: Default::default() }
         }
     }
 
     impl<K: Eq + std::hash::Hash + Clone, V: Clone> FromIterator<(K, V)> for HotMap<K, V> {
         fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
-            HotMap { base: entries.into_iter().collect(), hot: Default::default() }
+            let layer: LookupMap<K, V> = entries.into_iter().collect();
+            HotMap {
+                layers: if layer.is_empty() { Vec::new() } else { vec![std::rc::Rc::new(layer)] },
+                hot: Default::default(),
+            }
         }
     }
 
     impl<K: Eq + std::hash::Hash + Clone, V: Clone + PartialEq> PartialEq for HotMap<K, V> {
         fn eq(&self, other: &Self) -> bool {
-            if self.hot.is_empty() && other.hot.is_empty() {
-                return self.base == other.base;
-            }
             self.size() == other.size() && self.iter().all(|(k, v)| other.get(k) == Some(v))
         }
     }
@@ -184,8 +208,11 @@ pub mod fixed {
     impl<K: Eq + std::hash::Hash + Clone + serde::Serialize, V: Clone + serde::Serialize> serde::Serialize
         for HotMap<K, V>
     {
+        /// Through a trie, whose order is its keys' hashes: one content, one encoding,
+        /// whatever layers it had (cache files are compared by their bytes).
         fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            self.whole().serialize(s)
+            let all: SharedMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            all.serialize(s)
         }
     }
 
@@ -193,7 +220,56 @@ pub mod fixed {
         serde::Deserialize<'de> for HotMap<K, V>
     {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            Ok(HotMap { base: serde::Deserialize::deserialize(d)?, hot: Default::default() })
+            let layer: LookupMap<K, V> = serde::Deserialize::deserialize(d)?;
+            Ok(std::iter::empty().chain(layer).collect())
+        }
+    }
+
+    #[cfg(test)]
+    mod hot_map_tests {
+        use super::HotMap;
+
+        /// The layered map reads as a plain map through any mix of inserts,
+        /// updates, removes, settles (layer merges) and clones, and a clone
+        /// taken earlier keeps what it had. Pins the trie replaced by layers.
+        #[test]
+        fn layers_read_as_one_map() {
+            let mut map: HotMap<u32, u32> = HotMap::default();
+            let mut model = std::collections::HashMap::new();
+            let mut saved: Vec<(HotMap<u32, u32>, std::collections::HashMap<u32, u32>)> = Vec::new();
+            let mut x: u64 = 7;
+            for step in 0..60_000u32 {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let key = ((x >> 33) % 5_000) as u32;
+                match (x >> 20) % 16 {
+                    0 => map.settle(),
+                    1 => {
+                        map.remove(&key);
+                        model.remove(&key);
+                    }
+                    2 => {
+                        if let Some(v) = map.get_mut(&key) {
+                            *v += 1;
+                            *model.get_mut(&key).expect("model has it") += 1;
+                        }
+                    }
+                    3 if step % 997 == 0 => saved.push((map.clone(), model.clone())),
+                    4 => {
+                        *map.get_or_insert_with(&key, || step) += 1;
+                        *model.entry(key).or_insert(step) += 1;
+                    }
+                    _ => {
+                        map.insert_mut(key, step);
+                        model.insert(key, step);
+                    }
+                }
+                assert_eq!(map.get(&key), model.get(&key), "step {step}");
+            }
+            for (old, want) in saved.iter().chain([&(map, model)]) {
+                assert_eq!(old.size(), want.len());
+                assert!(want.iter().all(|(k, v)| old.get(k) == Some(v)));
+                assert!(old.iter().all(|(k, v)| want.get(k) == Some(v)));
+            }
         }
     }
 

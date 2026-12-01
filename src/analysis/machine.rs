@@ -2478,7 +2478,7 @@ pub struct Machine<'a> {
     /// Fact index by source site and package, so that re-analyzing a file
     /// does not duplicate what it observed. Packages running one kernel site
     /// (`\DeclareOption*`'s `\edef\default@ds`) each keep their own fact.
-    definition_sites: crate::fixed::SharedMap<(Span, Sym, Option<Sym>), usize>,
+    definition_sites: crate::fixed::HotMap<(Span, Sym, Option<Sym>), usize>,
     /// The one-of tokens of joined definition facts, with their texts: bound only
     /// when the run ends ([`Machine::conclude`]), so no path meets them.
     site_one_ofs: crate::fixed::SharedMap<Sym, Rc<[Rc<MacroDef>]>>,

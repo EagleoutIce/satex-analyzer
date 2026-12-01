@@ -194,6 +194,14 @@ impl Taker<'_> {
 }
 
 impl Machine<'_> {
+    /// Freezes the per-site tables' front parts, so a copy of the machine shares them whole.
+    pub(super) fn settle_sites(&mut self) {
+        self.expansion_sites.settle();
+        self.definition_sites.settle();
+        self.call_runs.settle();
+        self.out.graph.settle();
+    }
+
     /// Whether to take a checkpoint now. Only at a line start in a user's file,
     /// outside any scan, and when enough steps passed or the document just began.
     pub(super) fn checkpoint_due(&self) -> bool {
@@ -317,10 +325,7 @@ impl Machine<'_> {
             eprintln!("PROBE step {} {:?}", self.out.steps, &v[..v.len().min(30)]);
         }
         if !again {
-            // The copy shares the site tables whole.
-            self.expansion_sites.settle();
-            self.call_runs.settle();
-            self.out.graph.settle();
+            self.settle_sites();
         }
         let (before, clock) = (crate::analysis::budget::in_use(), std::time::Instant::now());
         let machine = (!again).then(|| self.clone());
