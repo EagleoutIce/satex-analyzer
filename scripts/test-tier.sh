@@ -38,7 +38,7 @@ export LC_ALL=C
 source scripts/texlive.sh
 texlive_use
 tier=${1:?usage: $0 smoke|quick|changed|fast|slow|reds|measure [filter...] [-- libtest args]}; shift
-case $tier in smoke|changed) export LOCK_CLASS=${LOCK_CLASS:-short} PROFILE=${PROFILE:-edit} ;; esac
+case $tier in smoke|changed) export LOCK_CLASS=${LOCK_CLASS:-short} PROFILE=${PROFILE:-edit} ;; *) export PROFILE=${PROFILE:-fast} ;; esac
 [ "$tier" != smoke ] || { tier=quick; QUICK_SECONDS=${QUICK_SECONDS:-0.3} QUICK_MIN=${QUICK_MIN:-0} QUICK_NEW=${QUICK_NEW:-0}; }
 filters=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do filters+=("$1"); shift; done
 [ "${1:-}" != -- ] || shift

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Edit-compile-test loop: builds under the build lock, runs the tests without it.
 #   scripts/t.sh [libtest args: filter, --skip x, --exact, ...]
-# PROFILE=edit rebuilds an edit in a sixth of the CPU time; its tests run half as long again.
-# Env: PROFILE (fast), THREADS (12), JOBS (12), BUILD_LOCK ($CARGO_TARGET_DIR/.build.lock),
+# PROFILE=edit: an edit rebuilds in a sixth of the CPU time, tests run half as long again.
+# Whole tiers (scripts/test-tier.sh) use fast. SATEX_REQUIRE_TEX=0 lets tests skip without TeX.
+# Env: PROFILE (edit), THREADS (12), JOBS (12), BUILD_LOCK ($CARGO_TARGET_DIR/.build.lock),
 #      CARGO_TARGET_DIR, CAP=0 to skip the systemd-run memory/CPU cap,
 #      BUILD_ONLY=1 to only build and print the test binaries (BUILD_ONLY=it: the integration one only),
 #      TIMES=1 to print every test's seconds (libtest --report-time),
@@ -11,6 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/texlive.sh
 texlive_use
+# A missing TeX fails the tests that need it rather than skipping them green.
+export SATEX_REQUIRE_TEX=${SATEX_REQUIRE_TEX:-1}
 # The binary runs without cargo, so it takes cargo's [env] itself: test threads
 # with less stack give up deep nesting (xint) that the CLI follows.
 export RUST_MIN_STACK=${RUST_MIN_STACK:-$(sed -n 's/^RUST_MIN_STACK *= *"\([0-9]*\)"/\1/p' .cargo/config.toml)}
@@ -24,7 +27,7 @@ mkdir -p "$(dirname "$lock")"
 # Only the build holds the lock: it is gone when this pipeline ends.
 # BUILD_ONLY=1 builds the unit tests too and prints both binaries' paths.
 lib=(); [ "${BUILD_ONLY:-}" != 1 ] || lib=(--lib)
-bins=$(flock "$lock" "${cap[@]}" cargo test --profile "${PROFILE:-fast}" --test it "${lib[@]}" --no-run --message-format=json |
+bins=$(flock "$lock" "${cap[@]}" cargo test --profile "${PROFILE:-edit}" --test it "${lib[@]}" --no-run --message-format=json |
     sed -n '/"kind":\["\(lib\|test\)"\]/s/.*"executable":"\([^"]*\)".*/\1/p')
 bin=$(grep '/it-' <<<"$bins" | tail -1)
 [ -n "$bin" ] || { echo "no test binary built" >&2; exit 1; }
