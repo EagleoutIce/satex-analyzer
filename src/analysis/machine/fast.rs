@@ -94,6 +94,23 @@ enum Kind {
     No,
 }
 
+/// What a skip passes over (tex.web § 494): to `\fi` (`\or`s too after a case's arm), to the
+/// `\else` or `\fi` of a false test, or to the arm a case's number picks.
+#[derive(Clone, Copy)]
+enum Skip {
+    Fi { ors: bool },
+    Else,
+    Case(i64),
+}
+
+/// Where a skip stopped.
+#[derive(PartialEq)]
+enum Found {
+    Fi,
+    Else,
+    Or,
+}
+
 /// Lists past this many tokens of steps or depth end a run: the full machine's budgets check there.
 const RUN_STEPS: u64 = 4096;
 const RUN_DEPTH: usize = 2048;
@@ -171,8 +188,10 @@ impl Machine<'_> {
                     | Cond::Chars
                     | Cond::Catcodes
                     | Cond::Defined
-                    | Cond::Csname,
-                )),
+                    | Cond::Csname
+                    | Cond::Case,
+                )
+                | P::Or),
             ) => Kind::Cond(*p),
             Meaning::Primitive(P::Text(k @ (TextOf::Number | TextOf::Roman))) => Kind::Text(*k),
             Meaning::Primitive(P::Csname) => Kind::Csname,
@@ -429,7 +448,7 @@ impl Machine<'_> {
         }
         // tex.web § 510: an `\else` or `\fi` met while a test reads its operands is the full
         // machine's (it inserts `\relax` there).
-        if matches!(p, P::Fi | P::Else) && self.testing.last() == Some(&self.conds.len()) {
+        if matches!(p, P::Fi | P::Else | P::Or) && self.testing.last() == Some(&self.conds.len()) {
             return false;
         }
         match p {
@@ -442,17 +461,24 @@ impl Machine<'_> {
                 self.fast_commit(lists, cur, pre);
                 true
             }
-            P::Else => {
-                if !self.conds.last().is_some_and(|c| c.limit == CondLimit::Else) {
+            // An `\else` after a test's true arm, or an `\else` or `\or` after a case's arm: the rest
+            // up to `\fi` is passed (§ 500).
+            P::Else | P::Or => {
+                let ors = match self.conds.last().map(|c| c.limit) {
+                    Some(CondLimit::Else) if p == P::Else => false,
+                    Some(CondLimit::Or) => true,
+                    _ => return false,
+                };
+                let Some((_, end, n, _, align)) = self.fast_skip(&lists.stack, cur, Skip::Fi { ors }) else {
                     return false;
-                }
-                let Some((_, end, n, _, align)) = self.fast_skip(&lists.stack, cur, true) else { return false };
+                };
                 *steps += n + 1;
                 lists.align += align;
                 self.pop_conditional();
                 self.fast_commit(lists, end, pre);
                 true
             }
+            P::If(Cond::Case) => self.fast_case(lists, t, cur, pre, steps),
             P::If(cond) => {
                 let (holds, after, kind, read) = match cond {
                     Cond::True => (true, cur, 15, 0),
@@ -500,12 +526,12 @@ impl Machine<'_> {
                     self.fast_commit(lists, after, pre);
                     return true;
                 }
-                let Some((found_else, end, n, _, align)) = self.fast_skip(&lists.stack, after, false) else {
+                let Some((found, end, n, _, align)) = self.fast_skip(&lists.stack, after, Skip::Else) else {
                     return false;
                 };
                 *steps += read + n + 1;
                 lists.align += align;
-                if found_else {
+                if found == Found::Else {
                     Rc::make_mut(&mut self.conds).push(frame(CondLimit::Fi));
                 } else {
                     self.close_conditional(t.span);
@@ -653,8 +679,12 @@ impl Machine<'_> {
 
     /// The text skipped from `cur` to the `\fi` of this level (tex.web § 494), or to its `\else`
     /// unless `fi_only`: whether it was an `\else`, the place behind it, the tokens passed, where it stood.
-    fn fast_skip(&self, stack: &[List], mut cur: Cur, fi_only: bool) -> Option<(bool, Cur, u64, Span, i64)> {
+    fn fast_skip(&self, stack: &[List], mut cur: Cur, mode: Skip) -> Option<(Found, Cur, u64, Span, i64)> {
         let (mut depth, mut n, mut align) = (0u32, 0u64, 0i64);
+        let mut ors = match mode {
+            Skip::Case(k) => k,
+            _ => 0,
+        };
         loop {
             let (t, next) = get(stack, cur)?;
             (cur, n, align) = (next, n + 1, align + brace(&t));
@@ -669,12 +699,18 @@ impl Machine<'_> {
                     }
                     match &b.meaning {
                         Meaning::Primitive(P::If(_)) => depth += 1,
-                        Meaning::Primitive(P::Fi) if depth == 0 => return Some((false, cur, n, t.span, align)),
+                        Meaning::Primitive(P::Fi) if depth == 0 => return Some((Found::Fi, cur, n, t.span, align)),
                         Meaning::Primitive(P::Fi) => depth -= 1,
-                        Meaning::Primitive(P::Else) if depth == 0 && !fi_only => {
-                            return Some((true, cur, n, t.span, align));
+                        Meaning::Primitive(P::Else) if depth == 0 && !matches!(mode, Skip::Fi { .. }) => {
+                            return Some((Found::Else, cur, n, t.span, align));
                         }
-                        Meaning::Primitive(P::Or) if depth == 0 => return None,
+                        // § 509: the case's arms are counted by `\or`; after an arm is taken they are passed.
+                        Meaning::Primitive(P::Or) if depth == 0 => match mode {
+                            Skip::Case(_) if ors > 1 => ors -= 1,
+                            Skip::Case(_) => return Some((Found::Or, cur, n, t.span, align)),
+                            Skip::Fi { ors: true } => {}
+                            _ => return None,
+                        },
                         Meaning::Primitive(P::SkipCrossing { .. }) | Meaning::Unknown => return None,
                         Meaning::Macro(m) if m.outer => return None,
                         _ => {}
@@ -813,8 +849,9 @@ impl Machine<'_> {
         // A false test skips its text: what the tier cannot skip leaves the whole test to the full
         // machine, operands and all (they are read already).
         let top = lists.stack.len() - 1;
-        let holds = holds
-            .filter(|&h| h || self.fast_skip(&lists.stack, Cur { f: top, i: lists.stack[top].pos }, false).is_some());
+        let holds = holds.filter(|&h| {
+            h || self.fast_skip(&lists.stack, Cur { f: top, i: lists.stack[top].pos }, Skip::Else).is_some()
+        });
         if holds.is_none() {
             self.fast_give_back(lists, t, taken, steps);
         }
@@ -1166,5 +1203,35 @@ impl Machine<'_> {
             return None;
         }
         Some(self.env.is_defined(sym)).filter(|defined| *defined || !self.may_be_defined(sym))
+    }
+
+    /// `\ifcase` at `t` (tex.web § 509): the number, then the arm it picks among those `\or`
+    /// separates, the `\else` arm, or none. Given back whole where the tier cannot read or skip.
+    fn fast_case(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
+        use crate::analysis::machine::{CondFrame, CondLimit};
+        lists.cut(cur);
+        *steps += 1;
+        let mut taken = Vec::new();
+        lists.testing += 1;
+        let n = self.fast_int(lists, steps, &mut taken);
+        lists.testing -= 1;
+        let top = lists.stack.len() - 1;
+        let after = Cur { f: top, i: lists.stack[top].pos };
+        let skipped = match n {
+            Some(0) => Some((Found::Or, after, 0, t.span, 0)),
+            Some(k) => self.fast_skip(&lists.stack, after, Skip::Case(if k < 0 { i64::MAX } else { k })),
+            None => None,
+        };
+        let Some((found, end, passed, _, align)) = skipped else { return self.fast_give_back(lists, t, taken, steps) };
+        *steps += passed;
+        lists.align += align;
+        let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(17), many: false };
+        match found {
+            Found::Or => Rc::make_mut(&mut self.conds).push(frame(CondLimit::Or)),
+            Found::Else => Rc::make_mut(&mut self.conds).push(frame(CondLimit::Fi)),
+            Found::Fi => self.close_conditional(t.span),
+        }
+        self.fast_commit(lists, end, pre);
+        true
     }
 }
