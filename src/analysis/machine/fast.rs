@@ -162,7 +162,17 @@ impl Machine<'_> {
             Meaning::Primitive(
                 p @ (P::Fi
                 | P::Else
-                | P::If(Cond::True | Cond::False | Cond::IfX | Cond::Num | Cond::Odd | Cond::Chars | Cond::Catcodes)),
+                | P::If(
+                    Cond::True
+                    | Cond::False
+                    | Cond::IfX
+                    | Cond::Num
+                    | Cond::Odd
+                    | Cond::Chars
+                    | Cond::Catcodes
+                    | Cond::Defined
+                    | Cond::Csname,
+                )),
             ) => Kind::Cond(*p),
             Meaning::Primitive(P::Text(k @ (TextOf::Number | TextOf::Roman))) => Kind::Text(*k),
             Meaning::Primitive(P::Csname) => Kind::Csname,
@@ -447,10 +457,12 @@ impl Machine<'_> {
                 let (holds, after, kind, read) = match cond {
                     Cond::True => (true, cur, 15, 0),
                     Cond::False => (false, cur, 16, 0),
-                    Cond::Num | Cond::Odd | Cond::Chars | Cond::Catcodes => {
+                    Cond::Num | Cond::Odd | Cond::Chars | Cond::Catcodes | Cond::Defined | Cond::Csname => {
                         let Some(holds) = self.fast_operand_test(lists, cond, t, cur, steps) else { return false };
                         let top = lists.stack.len() - 1;
                         let kind = match cond {
+                            Cond::Defined => 18,
+                            Cond::Csname => 19,
                             Cond::Chars => 1,
                             Cond::Catcodes => 2,
                             Cond::Num => 3,
@@ -708,36 +720,9 @@ impl Machine<'_> {
         lists.cut(cur);
         *steps += 1;
         let mut taken = Vec::new();
-        let (mut name, mut files, mut at, mut at_written, mut written_from) =
-            (String::new(), Vec::new(), None, false, None);
-        let depth = crate::engine::commands::enter_csname();
-        let ended = loop {
-            let Some(x) = self.fast_read(lists, steps, &mut taken) else { break false };
-            match x.tok {
-                Tok::Chr(c, cat) if cat != Catcode::Active => {
-                    name.push(c);
-                    if !files.contains(&x.span.file) {
-                        files.push(x.span.file);
-                    }
-                    // A character the calling file wrote in this call names the place.
-                    let written = self.file_call.is_some_and(|(_, call)| {
-                        call.file == x.span.file && (x.span.line, x.span.col) >= (call.line, call.col)
-                    });
-                    if x.span.line > 0 && (at.is_none() || written && !at_written) {
-                        (at, at_written) = (Some(x.span), written);
-                        if written {
-                            written_from = Some(name.chars().count() - 1);
-                        }
-                    }
-                }
-                Tok::Cs(_) if matches!(self.fast_meaning(x), Some(Meaning::Primitive(P::Endcsname))) => break true,
-                _ => break false,
-            }
-        };
-        crate::engine::commands::leave_csname(depth);
-        if !ended {
+        let Some((name, at, files, written_from)) = self.fast_name(lists, steps, &mut taken) else {
             return self.fast_give_back(lists, t, taken, steps);
-        }
+        };
         self.name_slot = written_from.zip(at);
         let Some(made) = self.finish_csname(Ok(name), at.unwrap_or(t.span), files, None, t.span) else {
             unreachable!("a whole name leaves its token")
@@ -763,6 +748,30 @@ impl Machine<'_> {
         let mut taken = Vec::new();
         lists.testing += 1;
         let holds = (|| {
+            match cond {
+                // e-TeX: the next token unexpanded, defined unless its meaning is undefined.
+                Cond::Defined => {
+                    let top = lists.stack.len() - 1;
+                    let (x, at) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })?;
+                    let sym = self.fast_sym(x)?;
+                    if sym == self.unknown || self.is_unknown_name(sym) {
+                        return None;
+                    }
+                    lists.cut(at);
+                    *steps += 1;
+                    taken.push(x);
+                    return self.fast_defined(sym);
+                }
+                // e-TeX: a name read as `\csname` reads it, looked up (the full machine interns it too).
+                Cond::Csname => {
+                    let (name, ..) = self.fast_name(lists, steps, &mut taken)?;
+                    crate::analysis::observe::read_name(self, &name);
+                    let sym = self.intern(&name);
+                    self.last_named_cs = Some(sym);
+                    return self.fast_defined(sym);
+                }
+                _ => {}
+            }
             if matches!(cond, Cond::Chars | Cond::Catcodes) {
                 // § 506: each operand a character (code, category), or a control sequence: `\let` to a
                 // character is that character, any other is (256, relax).
@@ -1108,5 +1117,54 @@ impl Machine<'_> {
             lists.stack.push(List { toks: Toks::Own(out), pos: 0 });
         }
         true
+    }
+
+    /// The characters up to `\endcsname`, read with expansion (tex.web § 372): the name, where its
+    /// first character was written (one the calling file wrote preferred), the files they came
+    /// from, and where the calling file's part began. `None`: something else came first.
+    #[allow(clippy::type_complexity)]
+    fn fast_name(
+        &mut self,
+        lists: &mut Lists,
+        steps: &mut u64,
+        taken: &mut Vec<Token>,
+    ) -> Option<(String, Option<Span>, Vec<crate::engine::tex::FileId>, Option<usize>)> {
+        let (mut name, mut files, mut at, mut at_written, mut written_from) =
+            (String::new(), Vec::new(), None, false, None);
+        let depth = crate::engine::commands::enter_csname();
+        let ended = loop {
+            let Some(x) = self.fast_read(lists, steps, taken) else { break false };
+            match x.tok {
+                Tok::Chr(c, cat) if cat != Catcode::Active => {
+                    name.push(c);
+                    if !files.contains(&x.span.file) {
+                        files.push(x.span.file);
+                    }
+                    // A character the calling file wrote in this call names the place.
+                    let written = self.file_call.is_some_and(|(_, call)| {
+                        call.file == x.span.file && (x.span.line, x.span.col) >= (call.line, call.col)
+                    });
+                    if x.span.line > 0 && (at.is_none() || written && !at_written) {
+                        (at, at_written) = (Some(x.span), written);
+                        if written {
+                            written_from = Some(name.chars().count() - 1);
+                        }
+                    }
+                }
+                Tok::Cs(_) if matches!(self.fast_meaning(x), Some(Meaning::Primitive(P::Endcsname))) => break true,
+                _ => break false,
+            }
+        };
+        crate::engine::commands::leave_csname(depth);
+        ended.then_some((name, at, files, written_from))
+    }
+
+    /// `\ifdefined` on `sym` as the full machine decides it: `None` where a join or a family write
+    /// leaves it open.
+    fn fast_defined(&mut self, sym: crate::engine::tex::Sym) -> Option<bool> {
+        if self.env.slot(sym).is_some_and(|b| b.may.is_some()) {
+            return None;
+        }
+        Some(self.env.is_defined(sym)).filter(|defined| *defined || !self.may_be_defined(sym))
     }
 }
