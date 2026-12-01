@@ -2216,6 +2216,8 @@ pub struct Machine<'a> {
     /// The body the fast path expanded last, the assignment count then, and how often in a
     /// row it met both again without reading a token ([`Machine::expand_concrete`]).
     fast_loop: (usize, u64, u32),
+    /// The fast tier's own list stack, buffers and lists to reuse ([`fast`]).
+    pub(crate) fast: fast::Lists,
     /// Dev mode: the waiting paths it was taken at, and why they stay apart.
     apart: Option<(usize, Rc<str>)>,
     /// A path ended while others went on: what the run does from then on
@@ -6670,6 +6672,7 @@ mod define;
 mod delimited;
 mod drive;
 mod expand;
+mod fast;
 mod install;
 mod load;
 mod mouth;

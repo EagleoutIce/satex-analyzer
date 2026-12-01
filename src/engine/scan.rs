@@ -199,6 +199,7 @@ impl Machine<'_> {
                 return Some(token);
             }
             self.unread(token);
+            self.fast.many = true;
             if !self.step() {
                 return None;
             }

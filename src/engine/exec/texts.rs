@@ -1099,7 +1099,10 @@ impl Machine<'_> {
             return false;
         }
         self.unread(t);
-        if !self.expandable(sym) || !self.step() {
+        if !self.expandable(sym) || {
+            self.fast.many = true;
+            !self.step()
+        } {
             self.scans.last_mut().and_then(|a| a.name.as_deref_mut()).expect("the name scan").stopped = Some(sym);
             return true;
         }

@@ -683,6 +683,9 @@ impl<'a> Machine<'a> {
             // would give up again on every step.
             return false;
         }
+        if self.fast_run() {
+            return true;
+        }
         self.step_depth += 1;
         let stepped = self.step_once();
         self.step_depth -= 1;

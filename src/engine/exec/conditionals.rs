@@ -1081,7 +1081,7 @@ impl Machine<'_> {
 
     /// A conditional over several lines of a file is one construct, from
     /// the `\if…` to its `\fi`.
-    pub(super) fn close_conditional(&mut self, at: Span) {
+    pub(crate) fn close_conditional(&mut self, at: Span) {
         self.scratch.cond_gaps.remove(&(self.conds.len(), at));
         self.fi_mark = Some((at, self.conds.len(), false));
         if let Some(line) = self.source_extent(at) {

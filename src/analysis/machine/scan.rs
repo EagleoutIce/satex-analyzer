@@ -937,6 +937,7 @@ impl<'a> Machine<'a> {
                     }
                 }
                 self.unread(token);
+                self.fast.many = true;
                 return self.step();
             }
             _ => out.push(token),

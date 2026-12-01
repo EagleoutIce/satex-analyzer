@@ -373,7 +373,7 @@ impl Machine<'_> {
     /// The meaning `\ifx` compares: tex.web § 358 reads a token behind a
     /// `\noexpand` marker as `relax` with `no_expand_flag` when it is
     /// expandable, a meaning no other token has.
-    pub(super) fn ifx_meaning(&mut self, token: Token) -> Meaning {
+    pub(crate) fn ifx_meaning(&mut self, token: Token) -> Meaning {
         let meaning = match self.meaning_of(token) {
             Meaning::Macro(m) => match self.settled(&m.replacement_text) {
                 std::borrow::Cow::Owned(text) => Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {

@@ -1908,6 +1908,7 @@ impl Machine<'_> {
             waiting: _,
             loop_cut: _,
             fast_loop: _,
+            fast: _,
             apart: _,
             parted: _,
             abs: _,

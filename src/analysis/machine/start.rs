@@ -189,6 +189,7 @@ impl<'a> Machine<'a> {
             waiting: 0,
             loop_cut: None,
             fast_loop: (0, 0, 0),
+            fast: Default::default(),
             apart: None,
             parted: false,
             abs: None,

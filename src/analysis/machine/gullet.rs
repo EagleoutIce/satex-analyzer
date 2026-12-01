@@ -127,7 +127,7 @@ impl Machine<'_> {
 /// (tex.web §§ 391-399), `None` where `rest` ends first or does not match: an undelimited
 /// parameter takes one token or group after spaces, a delimited one the text up to its
 /// delimiter outside braces, and a group that is the whole argument loses its braces.
-fn matched<'t>(items: &[ParamItem], rest: &'t [Token]) -> Option<(Vec<&'t [Token]>, usize)> {
+pub(super) fn matched<'t>(items: &[ParamItem], rest: &'t [Token]) -> Option<(Vec<&'t [Token]>, usize)> {
     let group_end = |from: usize| {
         let mut depth = 0usize;
         rest[from..].iter().position(|t| match t.tok {
