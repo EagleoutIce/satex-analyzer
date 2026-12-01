@@ -8,7 +8,6 @@ license = "MIT"
 authors = ["Florian Sihler <florian.sihler@uni-ulm.de>"]
 repository = "https://github.com/EagleoutIce/satex-analyzer"
 homepage = "https://eagleoutice.github.io/satex-analyzer/"
-documentation = "https://eagleoutice.github.io/satex-analyzer/"
 readme = "README.md"
 keywords = ["latex", "tex", "linter", "static-analysis", "lsp"]
 categories = ["command-line-utilities", "development-tools", "text-processing"]
