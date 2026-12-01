@@ -52,6 +52,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `perf` **The first run builds the LaTeX kernel cache in about 33 s instead of 57 s**, and keeps exactly the same kernel: a fast tier runs TeX's expansion directly on known values and hands everything else to the full analysis.
+- `perf` **Macro call sites cost less memory and time**: about half the cost per command on long files, and 6 % less peak memory on a large thesis.
 - `perf` **`satex lint` on long lines and many definitions is no longer quadratic.** A line of 1000 commands linted 4x faster, a file of 32000 `\def`s reads 11x faster, and `unused-package` stopped asking the system for the working directory per command.
 - `fix` **Argument reads count against `limits.nesting`.** A chain of arguments that each read the next could recurse until the stack ran out; past the limit the argument is unknown (`argument-nesting-widened`).
 - `perf` **`\fp_eval:n` on a random number ends in a second.** `round(\pdfuniformdeviate 300/7)` took 19 minutes. A number scan that meets more than `limits.scan_forks` undecided choices cuts the expansion around it.
