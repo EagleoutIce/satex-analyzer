@@ -45,7 +45,7 @@ fn gated() -> Vec<(String, usize)> {
 /// the kernel: `kpsewhich` on an empty tree would let every gate pass.
 #[test]
 fn the_promised_distribution_is_there() {
-    if std::env::var_os("SATEX_REQUIRE_TEX").is_none() {
+    if !std::env::var("SATEX_REQUIRE_TEX").is_ok_and(|v| v != "0") {
         return;
     }
     assert!(satex::project::paths::which("kpsewhich").is_ok(), "SATEX_REQUIRE_TEX is set, but no kpsewhich is on PATH");

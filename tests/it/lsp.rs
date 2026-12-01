@@ -671,7 +671,7 @@ mod goto_definition_on_loads {
         let intro_uri = fixture_uri(&intro);
 
         let mut server = Server::start_with(
-            &dir,
+            &crate::support::test_cache(),
             &dir,
             &["--set", "load.packages=true", "--set", "load.classes=true", "--set", "limits.seconds=0"],
         );
@@ -2316,7 +2316,7 @@ fn typeset_after_edit(tag: &str, edit: Option<&str>, until: &str) -> Vec<Value> 
     std::fs::write(dir.join("refs.bib"), "@book{a, author={Doe, J.}, title={A Title}, year={2020}, publisher={P}}\n")
         .unwrap();
     let uri = fixture_uri(&main);
-    let mut server = Server::start_with(&dir, &dir, &["--set", "limits.seconds=0"]);
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &["--set", "limits.seconds=0"]);
     let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
     server.response(id);
     server.notify("initialized", json!({}));
@@ -3015,7 +3015,7 @@ fn document_colors_cover_named_and_defined_colors() {
     let main = dir.join("main.tex");
     std::fs::write(&main, text).unwrap();
     let uri = fixture_uri(&main);
-    let mut server = Server::start_with(&dir, &dir, &["--set", "limits.seconds=0"]);
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &["--set", "limits.seconds=0"]);
     let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
     server.response(id);
     server.notify("initialized", json!({}));
@@ -3065,7 +3065,7 @@ fn document_colors_cover_specs_and_expressions() {
     let main = dir.join("main.tex");
     std::fs::write(&main, &text).unwrap();
     let uri = fixture_uri(&main);
-    let mut server = Server::start_with(&dir, &dir, &["--set", "limits.seconds=0"]);
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &["--set", "limits.seconds=0"]);
     let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
     server.response(id);
     server.notify("initialized", json!({}));
@@ -3115,7 +3115,7 @@ fn document_colors_skip_words_only_tested() {
     let main = dir.join("main.tex");
     std::fs::write(&main, text).unwrap();
     let uri = fixture_uri(&main);
-    let mut server = Server::start_with(&dir, &dir, &["--set", "limits.seconds=0"]);
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &["--set", "limits.seconds=0"]);
     let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
     server.response(id);
     server.notify("initialized", json!({}));

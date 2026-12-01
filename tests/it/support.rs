@@ -43,6 +43,9 @@ fn bounded(mut cfg: Config) -> Config {
     // test cgroup never has to kill it.
     cfg.limits.memory = bytesize::ByteSize::gib(4);
     satex::analysis::budget::set_limit(cfg.limits.memory.as_u64());
+    // No size bound on the suite's cache: at 2 GiB, pruning evicted the package
+    // caches the next test needs, so one test cost a rebuild of minutes.
+    cfg.limits.cache_size = bytesize::ByteSize::b(0);
     cfg.limits.facts = 1_000_000;
     cfg.limits.vertices = 400_000;
     cfg
