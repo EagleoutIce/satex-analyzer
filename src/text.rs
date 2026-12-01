@@ -78,6 +78,20 @@ pub enum Encoding {
 
 type Recoded = (Encoding, std::rc::Rc<[char]>, Vec<usize>);
 
+/// One line's columns ([`Text::columns`]): a view into the recoded body, so
+/// asking for a line costs no copy of it.
+pub struct Columns {
+    chars: std::rc::Rc<[char]>,
+    range: std::ops::Range<usize>,
+}
+
+impl std::ops::Deref for Columns {
+    type Target = [char];
+    fn deref(&self) -> &[char] {
+        &self.chars[self.range.clone()]
+    }
+}
+
 impl Text {
     pub fn new(body: String) -> Text {
         let mut starts = vec![0];
@@ -108,8 +122,27 @@ impl Text {
     /// The line as the engine reads it, one `char` per column: under an
     /// 8-bit engine each byte ([`crate::engine::source`]).  Index it with
     /// a [`Pos`]'s column, never [`Self::line`]'s characters.
-    pub fn columns(&self, line: u32) -> Vec<char> {
-        crate::engine::source::recode(self.line(line)).chars().collect()
+    pub fn columns(&self, line: u32) -> Columns {
+        let (chars, firsts) = self.recoded();
+        let range = match line.checked_sub(1).and_then(|i| firsts.get(i as usize)) {
+            Some(&first) => first..firsts.get(line as usize).map_or(chars.len(), |next| next - 1),
+            None => 0..0,
+        };
+        Columns { chars, range }
+    }
+
+    /// The body recoded once per encoding, and each line's first character in it.
+    fn recoded(&self) -> (std::rc::Rc<[char]>, std::cell::Ref<'_, [usize]>) {
+        let encoding = crate::engine::source::encoding();
+        if self.chars.borrow().as_ref().is_none_or(|c| c.0 != encoding) {
+            let chars: std::rc::Rc<[char]> = crate::engine::source::recode(&self.body).chars().collect();
+            let mut firsts = vec![0];
+            firsts.extend(chars.iter().enumerate().filter(|c| *c.1 == '\n').map(|(i, _)| i + 1));
+            *self.chars.borrow_mut() = Some((encoding, chars, firsts));
+        }
+        let cache = self.chars.borrow();
+        let chars = cache.as_ref().expect("recoded above").1.clone();
+        (chars, std::cell::Ref::map(cache, |c| c.as_ref().expect("recoded above").2.as_slice()))
     }
 
     /// The byte offset of a position.  One column past the last character
@@ -137,17 +170,10 @@ impl Text {
         if bytes && self.line(pos.line).as_bytes().contains(&0xF4) {
             return None;
         }
-        let mut cache = self.chars.borrow_mut();
-        if cache.as_ref().is_none_or(|c| c.0 != encoding) {
-            let chars: std::rc::Rc<[char]> = crate::engine::source::recode(&self.body).chars().collect();
-            let mut firsts = vec![0];
-            firsts.extend(chars.iter().enumerate().filter(|c| *c.1 == '\n').map(|(i, _)| i + 1));
-            *cache = Some((encoding, chars, firsts));
-        }
-        let (_, chars, firsts) = cache.as_ref()?;
+        let (chars, firsts) = self.recoded();
         let into = &self.body[start..offset];
         let at = firsts[pos.line as usize - 1] + if bytes { into.len() } else { into.chars().count() };
-        Some((chars.clone(), at))
+        Some((chars, at))
     }
 
     pub fn pos(&self, offset: usize) -> Pos {
@@ -193,5 +219,22 @@ impl Text {
             units += c.len_utf16() as u32;
         }
         crate::engine::source::col_of_byte(text, text.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Text;
+
+    /// `columns` is a view into the body recoded once: every line, the empty
+    /// ones and a last one without its newline, reads as the line itself.
+    /// Pins the copy per call that made a lint quadratic in the line length.
+    #[test]
+    fn columns_view_each_line() {
+        let text = Text::new("a\\relax b\n\nü x\nlast".to_string());
+        for line in 1..=5 {
+            let want: Vec<char> = crate::engine::source::recode(text.line(line)).chars().collect();
+            assert_eq!(&*text.columns(line), want.as_slice(), "line {line}");
+        }
     }
 }
