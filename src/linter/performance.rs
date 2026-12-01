@@ -185,6 +185,10 @@ fn duplicate_package(report: &mut Report) {
 fn unused_package(report: &mut Report) {
     let analysis = report.analysis();
     let files = package_files(analysis);
+    // No package loaded, none unused.
+    if files.is_empty() {
+        return;
+    }
     let consumed = consumed_names(analysis, &files);
     let mut bound: BTreeMap<Sym, BTreeSet<Sym>> = BTreeMap::new();
     let mut acts: BTreeSet<Sym> = BTreeSet::new();
@@ -292,9 +296,12 @@ fn consumed_names(
 ) -> crate::fixed::HashSet<Sym> {
     // the calls the document writes itself, not those its macros and environments make
     let loads: crate::fixed::HashSet<Span> = analysis.facts.loads.iter().map(|l| l.span).collect();
+    // per file, not per call: the origin compares paths
+    let in_document: Vec<bool> =
+        (0..analysis.files.len()).map(|f| crate::queries::query::origin(analysis, f as _) == "document").collect();
     let own = |e: &&crate::analysis::facts::Expansion| {
         e.within.is_none()
-            && crate::queries::query::origin(analysis, e.span.file) == "document"
+            && in_document.get(e.span.file as usize).copied().unwrap_or(false)
             && e.span.line > 0
             && !loads.contains(&e.span)
     };

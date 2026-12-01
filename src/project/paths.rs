@@ -244,7 +244,13 @@ pub fn within(dir: &Path, file: &Path) -> bool {
     }
     // `..` resolved by name: `doc/../lib/x.sty` is not in `doc`.
     let absolute = |p: &Path| {
-        let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        // satex never changes its working directory, so it is asked once: this runs per
+        // command occurrence, and `std::path::absolute` is a `getcwd` system call each time.
+        static CWD: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+        let p = match (p.is_absolute(), CWD.get_or_init(|| std::env::current_dir().ok())) {
+            (false, Some(cwd)) => cwd.join(p),
+            _ => p.to_path_buf(),
+        };
         let mut out = std::path::PathBuf::new();
         for c in p.components() {
             match c {
