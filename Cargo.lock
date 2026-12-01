@@ -893,6 +893,7 @@ dependencies = [
  "clap_complete",
  "criterion",
  "crossbeam-channel",
+ "either",
  "globset",
  "ignore",
  "libc",
