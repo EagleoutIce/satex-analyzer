@@ -3937,8 +3937,9 @@ fn same_code(a: &Tag, b: &Tag) -> bool {
 /// The parked path that `config` joins at its place: one with the same tag,
 /// or one that will run the same code and either closed the same conditional
 /// last (both arms of an `\if…` meet after its `\fi`), or is the first there
-/// once [`PARTITIONS`] tags are at the place or the paths are between two lines
-/// of a file (the statement is over). Paths that took different arms of a
+/// once [`PARTITIONS`] tags in its mode are at the place, or the paths are between
+/// two lines of a file (the statement is over). Paths in other modes stay apart
+/// there: the join would pair either mode with either path's next code. Paths that took different arms of a
 /// digit split join only once as many paths wait as the split made (`apart`),
 /// or the statement is over. Joined earlier, a 1-digit arm would pair with a
 /// 2-digit arm that is a pass behind.
@@ -3984,7 +3985,10 @@ fn partner(parked: &[Config], config: &Config, apart: &dyn Fn(&Config, &Config) 
     // Arms of a digit split wait for as many paths as the split made.
     let own = |i: usize| file || here.len() >= apart(&parked[i], config);
     here.iter().copied().find(|&i| parked[i].tag == *tag && own(i)).or_else(|| {
-        here.iter().copied().find(|&i| same_code(&parked[i].tag, tag) && own(i) && (merge || fi(i) || arms(i)))
+        here.iter().copied().find(|&i| {
+            let modes = file || parked[i].tag.mode == tag.mode;
+            same_code(&parked[i].tag, tag) && own(i) && ((merge && modes) || fi(i) || arms(i))
+        })
     })
 }
 

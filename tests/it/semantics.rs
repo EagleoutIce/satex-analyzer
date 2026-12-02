@@ -1954,6 +1954,32 @@ fn a_printed_dimension_narrows_like_its_register() {
     assert!(defined.contains(&"yes".to_string()) && !defined.contains(&"no".to_string()), "{defined:?}");
 }
 
+/// Two printed dimensions, both unknown and not negative: a test of one against the other
+/// teaches each arm their difference, so the same test, or one it implies,
+/// is decided there (tcolorbox's `\tcb@check@for@final@box` tests
+/// `\tcb@h@total>\tcb@h@page`, then `>\dimexpr\tcb@h@page+0pt`). Bug pinned:
+/// the second test parted again and its impossible arm called
+/// `\enlargethispage` with any height ("dangerously large").
+#[test]
+fn a_test_of_two_unknown_dimensions_decides_what_it_implies() {
+    let analysis = analyze(
+        r"\setbox0\hbox{x}\setbox2\hbox{y}\dimen1=\wd0 \dimen2=\wd2
+          \ifdim\dimen1<0pt \else \ifdim\dimen2<0pt \else \edef\x{\the\dimen1}\edef\y{\the\dimen2}
+          \ifdim\x>\y \ifdim\x>\dimexpr\y+0pt\relax\else\def\badA{}\fi \ifdim\x<\y \def\badB{}\fi \fi
+          \ifdim\x>\dimexpr\y+5pt\relax \ifdim\x>\dimexpr\y+3pt\relax\else\def\badC{}\fi\fi
+          \ifdim\x>\y \else \ifdim\x<\y \def\lt{}\fi \ifdim\x=\y \def\eq{}\fi \fi
+          \ifdim\x>\dimexpr\y+3pt\relax \ifdim\x>\dimexpr\y+5pt\relax\def\far{}\else\def\near{}\fi\fi
+          \fi\fi",
+    );
+    let defined = names(&analysis);
+    for bad in ["badA", "badB", "badC"] {
+        assert!(!defined.contains(&bad.to_string()), "{bad} defined: {defined:?}");
+    }
+    for ok in ["lt", "eq", "far", "near"] {
+        assert!(defined.contains(&ok.to_string()), "{ok} lost: {defined:?}");
+    }
+}
+
 /// A macro two arms defined as two dimensions, read where no path may part
 /// (inside `\edef`), is a dimension in their hull, not any text. Bug
 /// pinned: the sum over it was any dimension, also a negative one.

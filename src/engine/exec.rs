@@ -26,7 +26,7 @@ use crate::engine::value::{self, Glue, Num, Quantity, Value};
 /// undecided whether the test is negated (each arm learns which it is).
 type Learn = (
     Option<(crate::engine::mode::Modes, crate::engine::mode::Modes)>,
-    Option<(Sym, Option<Value>, Option<Value>)>,
+    Vec<(Sym, Option<Value>, Option<Value>)>,
     Option<bool>,
 );
 
@@ -367,6 +367,13 @@ impl Machine<'_> {
         {
             return Num::exact(cx).compare(relation, &Num::exact(cy));
         }
+        // Two typed numbers, each plus a constant: each fixed on the path, so
+        // what a test taught of their difference decides it again.
+        if let (Some(x), Some(y), Some(fa), Some(fb)) = (xs, ys, from_a, from_b)
+            && let Some(answer) = self.relate_typed(x, fa, relation, y, fb)
+        {
+            return Some(answer);
+        }
         // A register a join left a set of values or intervals is decided
         // member by member: every pair of members gives the same answer.
         let members = |exact: &Option<Vec<i64>>, from: Option<From>, whole: Option<Num>| {
@@ -417,6 +424,44 @@ impl Machine<'_> {
             }
             _ => None,
         };
+        None
+    }
+}
+
+impl Machine<'_> {
+    /// `x+cx R y+cy` for typed numbers `x` and `y` is `x-y R cy-cx`: decided by
+    /// what the path holds of `x-y`, a slot of its own, else the test teaches
+    /// that slot ([`Machine::relating`]). Registers change, so only typed numbers.
+    fn relate_typed(&mut self, a: Num, (x, qx, cx): From, relation: char, b: Num, (y, qy, cy): From) -> Option<bool> {
+        let typed =
+            |m: &Self, s: Sym| m.is_unknown_marker(s) && m.name(s).starts_with(crate::engine::scan::TYPED_DIGITS);
+        if qx != qy || x == y || !typed(self, x) || !typed(self, y) {
+            return None;
+        }
+        // One slot per pair: the operands in the order of their names.
+        let flip = |r: char| match r {
+            '<' => '>',
+            '>' => '<',
+            r => r,
+        };
+        let swap = self.name(x) > self.name(y);
+        let ((x, cx, a), (y, cy, b), relation) =
+            if swap { ((y, cy, b), (x, cx, a), flip(relation)) } else { ((x, cx, a), (y, cy, b), relation) };
+        let key = format!("difference {} {}", self.name(x), self.name(y));
+        let sym = self.engine_sym(&key);
+        let (lo, hi) = (a.lo.saturating_sub(cx), a.hi.saturating_sub(cx));
+        let (ylo, yhi) = (b.lo.saturating_sub(cy), b.hi.saturating_sub(cy));
+        let hull = Num::range(lo.saturating_sub(yhi), hi.saturating_sub(ylo));
+        let held = self.env.slot(sym).and_then(|b| b.value.num()).and_then(|(_, n)| n.meet(&hull));
+        let d = held.unwrap_or(hull);
+        let k = cy.saturating_sub(cx);
+        if let Some(answer) = d.compare(relation, &Num::exact(k)) {
+            return Some(answer);
+        }
+        if held.is_none() {
+            self.env.set_value(sym, Value::from_num(Quantity::Int, d), true);
+        }
+        self.relating = Some((sym, Quantity::Int, d, None, relation, (k, k)));
         None
     }
 }

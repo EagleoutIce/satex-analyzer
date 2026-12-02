@@ -1953,6 +1953,7 @@ impl Machine<'_> {
             read_whole: _,
             ranged: _,
             narrowing: _,
+            relating: _,
             halted,
             budget,
             format_progress: _,

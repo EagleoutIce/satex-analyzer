@@ -2286,6 +2286,8 @@ pub struct Machine<'a> {
     /// the bound, from which each arm learns.
     #[allow(clippy::type_complexity)]
     pub(crate) narrowing: Option<crate::engine::exec::Narrowing>,
+    /// What an undecided test of two typed numbers teaches their difference ([`Machine::decide_numbers`]).
+    pub(crate) relating: Option<crate::engine::exec::Narrowing>,
     /// Where each diagnostic was first raised, by code, place and message
     /// hash, so that a repeat is counted and not stored again.
     pub(crate) diag_seen: crate::fixed::LookupMap<(&'static str, Span, u64), usize>,

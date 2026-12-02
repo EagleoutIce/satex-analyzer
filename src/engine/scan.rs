@@ -2133,7 +2133,13 @@ impl Machine<'_> {
 
                 // One unknown read twice is one value: `x - (x/d)*d`.
                 let mut ff = match self.abs_from {
-                    Some((sym, _, c)) if f.is_none() && o_level == RegKind::Count => Form::Lin(sym, c),
+                    Some((sym, q, c))
+                        if f.is_none()
+                            && (o_level == RegKind::Count
+                                || (o_level == RegKind::Dimen && q == crate::engine::value::Quantity::Dimen)) =>
+                    {
+                        Form::Lin(sym, c)
+                    }
                     _ => Form::None,
                 };
                 self.abs = None;
@@ -2348,6 +2354,7 @@ impl Machine<'_> {
         // The whole expression one unknown plus a constant: a test of it narrows that unknown.
         self.abs_from = match ef {
             Form::Lin(x, c) if kind == RegKind::Count => Some((x, crate::engine::value::Quantity::Int, c)),
+            Form::Lin(x, c) if kind == RegKind::Dimen => Some((x, crate::engine::value::Quantity::Dimen, c)),
             _ => None,
         };
         // `err.1`: every concrete run of an interval operand overflows; `err.0`: some may.

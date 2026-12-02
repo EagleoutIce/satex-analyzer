@@ -207,6 +207,7 @@ impl<'a> Machine<'a> {
             read_whole: Default::default(),
             ranged: None,
             narrowing: None,
+            relating: None,
             diag_seen: Default::default(),
             diag_raised: Vec::new(),
             diag_raised_base: 0,

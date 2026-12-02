@@ -62,9 +62,10 @@ impl Machine<'_> {
         let base = self.conds.len();
         self.testing.push(base);
         self.testing_kind.push(kind);
-        self.narrowing = None;
+        (self.narrowing, self.relating) = (None, None);
         let decided = self.eval_condition(cond, &mut operands);
         let narrowing = self.narrowing.take();
+        let relating = self.relating.take();
         self.testing_kind.pop();
         self.testing.pop();
         // A test read straight from a file depends on what it compares.
@@ -83,7 +84,7 @@ impl Machine<'_> {
         // testing it. A mode test splits the modes between its arms.
         let refine = self.mode_parts(cond).map(|(yes, no)| if negate { (no, yes) } else { (yes, no) });
         // What the test teaches each arm of the register it read.
-        let narrow = narrowing.map(|n| self.narrowed(n, negate));
+        let narrow: Vec<_> = narrowing.into_iter().chain(relating).map(|n| self.narrowed(n, negate)).collect();
         match taken {
             Some(holds) => self.enter_arm(holds, by, span, base, kind, None),
             None => {
@@ -675,10 +676,11 @@ impl Machine<'_> {
                 self.mode = if holds { yes } else { no };
             }
             // An arm taken by assumption learns no value from the test: no path took the other.
-            if let Some((sym, yes, no)) = narrow.filter(|_| !self.scratch.assumed_arm)
-                && let Some(value) = if holds { yes } else { no }
-            {
-                self.refine_value(sym, value);
+            let narrow = if self.scratch.assumed_arm { Vec::new() } else { narrow };
+            for (sym, yes, no) in narrow {
+                if let Some(value) = if holds { yes } else { no } {
+                    self.refine_value(sym, value);
+                }
             }
         }
         self.enter_arm(holds, by, span, base, kind, Some(on));
