@@ -4,6 +4,7 @@
   python3 scripts/bench.py [--build] [--satex target/release/satex] [--version V] [--data doc/site/bench/data.json]
   python3 scripts/bench.py --ab OLD NEW [--pairs 9] [--scenario build|edit|cold] [--allow steps,runs] [DOC...]
   python3 scripts/bench.py --merge NEW.json [--data doc/site/bench/data.json]
+  python3 scripts/bench.py --latency [--edits 30] [--warmup 5] [--growth 2] [DOC...]
 
 Documents: the DOCs given, else `--docs` (benches/docs.txt, with --ab benches/ab.txt), and with --local also
 benches/local.txt (git-ignored, for documents that must not be published). A line is a document, then
@@ -29,6 +30,13 @@ Scenarios:
   build  the whole build from nothing with warm package caches (`cache.document=false`). The default.
   edit   the rebuild after a comment line changed, from the build files the last build left.
   cold   the whole build with an empty cache folder, emptied before every run.
+--latency: the wait after a keystroke in `satex lsp`, per document at three places (5 %, 50 % and 95 % of its
+prose lines, in reading order). A sample is one word typed into a line (a new word each time, so no kept run
+answers it) after --warmup unmeasured ones: the seconds to the first findings of the new text and to the last
+before the server rests, and the steps the run took itself, which no load moves. Median, P5 and P95 per place.
+A wait must not grow with the document: `growth` is the median at the end over the one at the start, and
+between two sizes of one generated document (`gen:mixed-10 gen:mixed-100 gen:mixed-300`, the default) the
+largest over the smallest. --growth F fails the run (exit 1) where the steps grow by more than that factor.
 --ab: every pair starts both binaries together (--serial: one after the other, order swapped each pair), so
 both see the same load. Per document: the median of the paired CPU ratios, its 95 % bootstrap interval and a
 sign test. "no significant change" unless the interval excludes 0 and the sign test has p < 0.05. A change
@@ -421,9 +429,176 @@ def release(a, docs, guard):
         sys.exit("REGRESSION against the last benchmarked version:\n  " + "\n  ".join(lost))
 
 
+class Server:
+    """`satex lsp` on pipes in a document's folder: framed JSON-RPC out, each message in with its arrival time."""
+
+    def __init__(self, slot, doc, args):
+        import queue, threading
+        env = {**os.environ, "SATEX_NO_SETUP": "1", "SATEX_CACHE": str(slot.cache), "LC_ALL": "C"}
+        self.root, self.got, self.versions, self.texts = doc.parent, queue.Queue(), {}, {}
+        self.child = subprocess.Popen([str(slot.satex), *args, *slot.extra, "lsp"], cwd=doc.parent, env=env,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self.read, daemon=True).start()
+        self.send("initialize", {"processId": os.getpid(), "rootUri": doc.parent.as_uri(), "capabilities": {}}, 0)
+        self.send("initialized", {})
+
+    def read(self):
+        out = self.child.stdout
+        while True:
+            length = None
+            while (line := out.readline()) not in (b"\r\n", b""):
+                if line.lower().startswith(b"content-length:"):
+                    length = int(line.split(b":")[1])
+            if length is None:
+                return self.got.put(None)
+            self.got.put((time.perf_counter(), json.loads(out.read(length))))
+
+    def send(self, method, params, request=None):
+        body = json.dumps({"jsonrpc": "2.0", "method": method, "params": params, **({} if request is None else {"id": request})}).encode()
+        self.child.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.child.stdin.flush()
+        return time.perf_counter()
+
+    def open(self, file):
+        self.texts[file], self.versions[file] = (self.root / file).read_text(errors="replace"), 1
+        doc = {"uri": (self.root / file).as_uri(), "languageId": "latex", "version": 1, "text": self.texts[file]}
+        return self.send("textDocument/didOpen", {"textDocument": doc})
+
+    def insert(self, file, line, column, text):
+        self.versions[file] += 1
+        at = {"line": line, "character": column}
+        return self.send("textDocument/didChange", {"textDocument": {"uri": (self.root / file).as_uri(), "version": self.versions[file]},
+                                                    "contentChanges": [{"range": {"start": at, "end": at}, "text": text}]})
+
+    def rest(self, since, timeout, quiet=1.0):
+        """Waits until the server rests (its status empty, or hovers computed ahead) and `quiet` seconds pass.
+        Returns the seconds from `since` to the first and the last findings, and the steps its runs took."""
+        import queue
+        first = last = None
+        idle, heard, steps = False, time.perf_counter(), 0
+        while time.perf_counter() - since < timeout:
+            try:
+                message = self.got.get(timeout=0.05)
+            except queue.Empty:
+                if idle and first is not None and time.perf_counter() - heard >= quiet:
+                    return first, last, steps
+                continue
+            if message is None:
+                break
+            at, m = message
+            method, params = m.get("method"), m.get("params") or {}
+            if "id" in m and method:
+                self.send_answer(m["id"])
+            elif method == "satex/status":
+                ahead = params.get("phase") == "probe"
+                if ahead and idle:
+                    continue
+                idle = ahead or not params.get("text")
+            elif method == "textDocument/publishDiagnostics":
+                first, last = first if first is not None else at - since, at - since
+            elif method == "satex/runInfo":
+                steps += params.get("ranSteps") or 0
+            heard = time.perf_counter()
+        return first, last, steps
+
+    def send_answer(self, request):
+        body = json.dumps({"jsonrpc": "2.0", "id": request, "result": None}).encode()
+        self.child.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.child.stdin.flush()
+
+    def end(self):
+        self.child.kill()
+        self.child.wait()
+
+
+def prose(doc):
+    """The prose lines of the document in reading order, as (file, line from 0, column of a space between words):
+    lines of 200 characters and more that begin with a letter, in the main file and the files it names."""
+    found, seen = [], set()
+
+    def walk(file):
+        path = doc.parent / file
+        if file in seen or not path.exists():
+            return
+        seen.add(file)
+        for n, line in enumerate(path.read_text(errors="replace").split("\n")):
+            for name in re.findall(r"\\(?:include|input)\{([^}]+)\}", line):
+                walk(name if name.endswith(".tex") else name + ".tex")
+            if len(line) >= 200 and line[:1].isalpha() and " " in line and line.isascii():
+                found.append((file, n, line.index(", ") + 1 if ", " in line else line.index(" ")))
+
+    walk(doc.name)
+    return found
+
+
+def percentile(values, q):
+    values = sorted(values)
+    k = (len(values) - 1) * q
+    return values[int(k)] + (values[min(int(k) + 1, len(values) - 1)] - values[int(k)]) * (k - int(k))
+
+
+def latency(a, docs, guard):
+    """The --latency table: per document and place the waits after a typed word, and whether they grow."""
+    slot = Slot("latency", a.satex, Path(a.work))
+    slot.cache.mkdir(parents=True, exist_ok=True)
+    rows, failed = [], []
+    for doc, _ in docs:
+        name, lines = a.names.get(doc, str(doc)), prose(doc)
+        if not lines:
+            print(f"skipped, no prose line: {name}", file=sys.stderr)
+            continue
+        guard.quiet()
+        server = Server(slot, slot.copy(doc), [*CLOCK, *a.args])
+        opened = server.rest(server.open(doc.name), a.timeout * 8)
+        entry = {"doc": name, "open": opened[1], "places": {}}
+        for place, share in (("start", 0.05), ("middle", 0.5), ("end", 0.95)):
+            file, line, column = lines[int(len(lines) * share)]
+            if file not in server.texts:
+                server.rest(server.open(file), a.timeout * 8)
+            samples = []
+            for n in range(a.warmup + a.edits):
+                word = f" w{place[0]}{n}"
+                first, last, steps = server.rest(server.insert(file, line, column, word), a.timeout)
+                if first is None:
+                    failed.append(f"{name}: no findings {a.timeout} s after an edit at the {place}")
+                    break
+                if n >= a.warmup:
+                    samples.append((first, last, steps))
+            if samples:
+                of = lambda i: [s[i] for s in samples]
+                entry["places"][place] = {key: {"median": round(statistics.median(of(i)), 4), "p5": round(percentile(of(i), 0.05), 4), "p95": round(percentile(of(i), 0.95), 4)}
+                                          for i, key in enumerate(("first", "final", "steps"))}
+        server.end()
+        places = entry["places"]
+        if "start" in places and "end" in places:
+            entry["growth"] = {key: round(places["end"][key]["median"] / max(places["start"][key]["median"], 1e-9), 2) for key in ("final", "steps")}
+        rows.append(entry)
+        for place, p in places.items():
+            shown = "  ".join(f"{key} {p[key]['median']:.3f} ({p[key]['p5']:.3f}..{p[key]['p95']:.3f}) s" for key in ("first", "final"))
+            print(f"{name:28} {place:6}  {shown}  steps {p['steps']['median']:.0f}")
+        if "growth" in entry:
+            print(f"{name:28} end/start  final x{entry['growth']['final']}  steps x{entry['growth']['steps']}")
+    # the same generated document in several sizes: the middle of the largest against the middle of the smallest
+    sized = sorted((int(r["doc"].rpartition("-")[2]), r) for r in rows if r["doc"].startswith("gen:") and "middle" in r["places"])
+    if len(sized) > 1:
+        (small, least), (big, most) = sized[0], sized[-1]
+        by = {key: round(most["places"]["middle"][key]["median"] / max(least["places"]["middle"][key]["median"], 1e-9), 2) for key in ("final", "steps")}
+        print(f"{big} pages against {small}: final x{by['final']}  steps x{by['steps']}")
+        rows.append({"doc": f"sizes {small}..{big}", "growth": by})
+    out = Path(a.json or Path(a.work) / f"latency-{time.strftime('%Y%m%d-%H%M%S')}.json")
+    out.write_text(json.dumps({"date": a.date, "satex": slot.digest, "load": guard.seen, "edits": a.edits, "rows": rows}, indent=1))
+    print(f"written: {out}")
+    if a.growth:
+        failed += [f"{r['doc']}: steps grow x{r['growth']['steps']}, over --growth {a.growth:g}" for r in rows if r.get("growth", {}).get("steps", 0) > a.growth]
+    if failed:
+        sys.exit("LATENCY:\n  " + "\n  ".join(failed))
+
+
 def documents(a):
     """The documents with the kernels each skips; a generated one is written under --work first."""
     lists = [a.docs or ("benches/ab.txt" if a.ab else "benches/docs.txt")] + (["benches/local.txt"] if a.local else [])
+    if a.latency and not a.doc and not a.docs:
+        a.doc = ["gen:mixed-10", "gen:mixed-100", "gen:mixed-300"]
     lines = [[d] for d in a.doc] or [l.split() for f in lists if Path(f).exists() for l in Path(f).read_text().splitlines() if l.strip() and not l.startswith("#")]
     docs, a.names = [], {}
     for name, *flags in lines:
@@ -434,7 +609,8 @@ def documents(a):
             kind, _, size = name[4:].partition("-")
             doc = Path(a.work) / "gen" / name[4:] / "main.tex"
             doc.parent.mkdir(parents=True, exist_ok=True)
-            for file, text in getattr(gen, kind)(int(size)).items():
+            made = getattr(gen, kind)(int(size), "report") if kind == "mixed" else getattr(gen, kind)(int(size))
+            for file, text in (made if isinstance(made, dict) else {"main.tex": made}).items():
                 (doc.parent / file).write_text(text)
         if doc.exists():
             a.names[doc.resolve()] = name
@@ -451,6 +627,10 @@ def main():
     ap.add_argument("--build", action="store_true", help="cargo build --release --bin satex first")
     ap.add_argument("--merge", help="fold the entries of this file into --data and stop")
     ap.add_argument("--ab", nargs=2, metavar=("OLD", "NEW"), help="compare two binaries")
+    ap.add_argument("--latency", action="store_true", help="the wait after a keystroke in satex lsp")
+    ap.add_argument("--edits", type=int, default=30, help="--latency: measured edits per place")
+    ap.add_argument("--warmup", type=int, default=5, help="--latency: unmeasured edits per place first")
+    ap.add_argument("--growth", type=float, default=0, help="--latency: fail where the steps of an edit grow by more than this factor. 0: only shown")
     ap.add_argument("--pairs", type=int, default=9, help="--ab: measured pairs per document")
     ap.add_argument("--reps", type=int, default=1, help="release: measured runs per document, the least CPU time counts")
     ap.add_argument("--scenario", choices=list(SCENARIOS), default="build")
@@ -485,7 +665,7 @@ def main():
     a.work = str(Path(a.work).resolve())
     guard = Guard(a)
     guard.quiet()
-    (ab if a.ab else release)(a, documents(a), guard)
+    (latency if a.latency else ab if a.ab else release)(a, documents(a), guard)
 
 
 if __name__ == "__main__":
