@@ -70,7 +70,7 @@ impl Machine<'_> {
 
     /// The texts of the parameterless macros a join left `sym`; `None`
     /// where it may mean anything else.
-    pub(super) fn joined_texts(&self, sym: Sym) -> Option<Vec<Rc<[Token]>>> {
+    pub(crate) fn joined_texts(&self, sym: Sym) -> Option<Vec<Rc<[Token]>>> {
         let may = self.env.slot(sym)?.may.as_ref()?;
         may.iter()
             .map(|m| m.as_macro().filter(|m| m.parameter_text.items.is_empty() && !m.parameter_text.brace_end))

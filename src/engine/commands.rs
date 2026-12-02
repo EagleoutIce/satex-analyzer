@@ -965,7 +965,13 @@ impl Machine<'_> {
             Special::BoxDimen => {
                 let n = self.scan_int();
                 let which = self.name(self.env.identity(by)).to_string();
-                self.box_dimen(&which, n)
+                use crate::engine::value::{MAX_DIMEN, Num, Quantity};
+                // The box's own length, some dimension: a test that reads it narrows it on each arm.
+                let any = Value::Num { quantity: Quantity::Dimen, num: Num::range(-MAX_DIMEN, MAX_DIMEN) };
+                let value = self.box_dimen(&which, n).or(n.map(|_| any));
+                let slot = n.map(|n| self.intern(&format!("\u{4}box.{which}.{n}")));
+                self.abs_from = slot.map(|slot| (slot, Quantity::Dimen, 0));
+                value
             }
             // tex.web § 1248: `\parshape` reads back the number of lines it
             // was given, 0 until it is given one.

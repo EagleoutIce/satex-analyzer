@@ -624,7 +624,8 @@ impl Machine<'_> {
                 Some(value @ Value::Num { .. }) => {
                     self.abs = value.num().map(|(_, n)| n);
                     self.abs_exact = None;
-                    self.abs_from = None;
+                    let own = matches!(p, Primitive::Special(crate::engine::builtins::Special::BoxDimen));
+                    self.abs_from = self.abs_from.take().filter(|_| own);
                     Some(Value::Unknown)
                 }
                 // An operand's bound is not the quantity's.

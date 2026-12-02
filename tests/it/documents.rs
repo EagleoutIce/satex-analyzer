@@ -30,6 +30,10 @@ const FOREST_NAMES_STEPS: u64 = 28_658_778;
 /// ten times xint 1.4, as pdflatex also takes about nine times as long.
 const XINT_CALX_STEPS: u64 = 80_000_000;
 
+/// Paths a breakable box of unknown height may hold at once: 12 on the
+/// fixture (the arms of tcolorbox's split tests, each inside pgf's node code), with room.
+const SPLIT_BOX_PATHS: usize = 16;
+
 /// Diagnostics that mean the run was cut short.
 const CUT_CODES: [&str; 3] = ["limit-reached", "budget-exhausted", "analysis-ended-early"];
 
@@ -63,24 +67,7 @@ fn check_with(
     budget: u64,
     edit: impl Fn(&mut satex::project::config::Config),
 ) -> Option<Analysis> {
-    if !installed() {
-        return None;
-    }
-    let root = dir(id);
-    let path = root.join(main);
-    let source = std::fs::read_to_string(&path).expect("fixture source");
-    if !crate::support::ships_what_it_loads(&root, &source) {
-        return None;
-    }
-    let mut cfg = crate::support::discover(&root);
-    cfg.cache.dir = Some(crate::support::scratch_dir(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch").join(format!("documents-{id}")),
-    ));
-    edit(&mut cfg);
-    crate::support::seed_kernel(&cfg);
-    // A cut fails the fixture: an open one must not hold up the suite.
-    cfg.limits.seconds = satex::project::config::Limits::default().seconds;
-    let analysis = Machine::analyze(&source, Some(&path), &cfg);
+    let (analysis, source, root) = analyzed(id, main, edit)?;
     let mut failures = Vec::new();
     // every path reaches the end: one that ended early leaves the marker only maybe defined
     if !defined(&analysis, "SatexReachedEnd") {
@@ -142,6 +129,34 @@ fn check_with(
     }
     assert!(failures.is_empty(), "{id}:\n{}", failures.join("\n"));
     Some(analysis)
+}
+
+/// The analysis of `<id>/<main>` with its source and folder, unchecked.
+/// `None` where TeX or a package it loads is missing.
+fn analyzed(
+    id: &str,
+    main: &str,
+    edit: impl Fn(&mut satex::project::config::Config),
+) -> Option<(Analysis, String, PathBuf)> {
+    if !installed() {
+        return None;
+    }
+    let root = dir(id);
+    let path = root.join(main);
+    let source = std::fs::read_to_string(&path).expect("fixture source");
+    if !crate::support::ships_what_it_loads(&root, &source) {
+        return None;
+    }
+    let mut cfg = crate::support::discover(&root);
+    cfg.cache.dir = Some(crate::support::scratch_dir(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch").join(format!("documents-{id}")),
+    ));
+    edit(&mut cfg);
+    crate::support::seed_kernel(&cfg);
+    // A cut fails the fixture: an open one must not hold up the suite.
+    cfg.limits.seconds = satex::project::config::Limits::default().seconds;
+    let analysis = Machine::analyze(&source, Some(&path), &cfg);
+    Some((analysis, source, root))
 }
 
 /// How often `code` was diagnosed.
@@ -1126,6 +1141,21 @@ fn one_pgfmath_reciprocal_of_an_interval_stays_on_few_forks() {
 #[test]
 fn a_breakable_blanker_box_around_a_rule_of_unknown_height_ends() {
     check("tcolorbox_unknown_height_hang", "main.tex", &[]);
+}
+
+/// The same box, for termination alone. Its drawing forks at tcolorbox's own
+/// tests, and every such sibling path meets the conditionals of pgf's node
+/// code once. Bug pinned: each arrival counted as a pass of a loop there, so
+/// node code was summarized mid-picture: 229 paths, `limits.line_steps` at
+/// `\end{sbx}`, then an endless `\clearpage` at the end. A pass is now
+/// counted along the path that made it.
+#[test]
+fn a_breakable_blanker_box_of_unknown_height_is_no_loop_of_its_sibling_paths() {
+    let Some((a, ..)) = analyzed("tcolorbox_unknown_height_hang", "main.tex", |_| {}) else { return };
+    let cuts: Vec<_> = a.facts.diagnostics.iter().filter(|d| CUT_CODES.contains(&d.code)).map(|d| &d.message).collect();
+    assert!(cuts.is_empty(), "{cuts:?}");
+    assert!(a.steps - a.load_steps < STEP_BUDGET, "{} steps", a.steps - a.load_steps);
+    assert!(a.peak_paths <= SPLIT_BOX_PATHS, "{} paths", a.peak_paths);
 }
 
 /// Capabilities: typesetting feedback, global state, termination.

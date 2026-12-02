@@ -1937,6 +1937,58 @@ fn expressions_keep_the_interval_of_a_register() {
     assert!(defined.contains(&"yes".to_string()) && !defined.contains(&"no".to_string()), "{defined:?}");
 }
 
+/// A dimension `\the` printed into a macro is still one dimension on the
+/// path: a test of the macro narrows it, so the same test again is decided
+/// (tcolorbox's `\tcb@check@for@final@box` tests one total twice). Bug
+/// pinned: only registers were narrowed, the second test parted again and
+/// its impossible arm raised an error.
+#[test]
+fn a_printed_dimension_narrows_like_its_register() {
+    let analysis = analyze(
+        r"\setbox0\hbox{x}\dimen1=\wd0
+          \ifdim\dimen1<0pt \else \edef\a{\the\dimen1}
+            \ifdim\a>5pt \ifdim\a>\dimexpr5pt+0pt\relax \def\yes{1}\else\def\no{1}\fi\fi
+          \fi",
+    );
+    let defined = names(&analysis);
+    assert!(defined.contains(&"yes".to_string()) && !defined.contains(&"no".to_string()), "{defined:?}");
+}
+
+/// A macro two arms defined as two dimensions, read where no path may part
+/// (inside `\edef`), is a dimension in their hull, not any text. Bug
+/// pinned: the sum over it was any dimension, also a negative one.
+#[test]
+fn a_dimension_of_two_arms_reads_as_their_hull() {
+    let analysis = analyze(
+        r"\setbox0\hbox{x}\dimen1=\wd0
+          \ifdim\dimen1<0pt \else
+            \ifdim\dimen1<3pt \edef\a{\the\dimen1}\else\edef\a{3pt}\fi
+            \edef\b{\the\dimexpr\a+1pt\relax}
+            \ifdim\b<0pt \def\neg{1}\fi \ifdim\b>4pt \def\big{1}\fi \ifdim\b>2pt \def\some{1}\fi
+          \fi",
+    );
+    let defined = names(&analysis);
+    assert!(!defined.contains(&"neg".to_string()) && !defined.contains(&"big".to_string()), "{defined:?}");
+    assert!(defined.contains(&"some".to_string()), "{defined:?}");
+}
+
+/// A box's length is one length on the path: `\ifnum` reads its interval,
+/// and a test of it narrows what `\the` prints in the arm (tcolorbox's
+/// `\tcb@defToTotalHeightBreakable`). Bug pinned: `\ifnum` took the width
+/// for any number, and no arm kept what its test said of it.
+#[test]
+fn a_test_narrows_the_length_of_a_box() {
+    let analysis = analyze(
+        r"\setbox0\hbox{x}
+          \ifnum\wd0<0 \else \ifnum\wd0<0 \def\neg{1}\fi
+            \ifdim\wd0<3pt \edef\a{\the\wd0}\ifdim\a>4pt \def\far{1}\else\def\near{1}\fi\fi
+          \fi",
+    );
+    let defined = names(&analysis);
+    assert!(!defined.contains(&"neg".to_string()) && !defined.contains(&"far".to_string()), "{defined:?}");
+    assert!(defined.contains(&"near".to_string()), "{defined:?}");
+}
+
 /// Unknown digits taken as one token are one digit, 0 to 9: a name built
 /// from it is one of ten names, and `\ifx` against `\relax` is decided
 /// when all ten are defined (pgfmath's number check). The test leaves

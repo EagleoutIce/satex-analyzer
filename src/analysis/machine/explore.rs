@@ -176,7 +176,10 @@ struct Head {
 struct Loop {
     id: LoopId,
     depth: (usize, usize, usize),
+    /// The deepest pass a path made along itself ([`crate::analysis::machine::PassOf`]).
     passes: u32,
+    /// Arrivals called again from the entry's own text, on any path.
+    arrivals: u32,
     /// Number of output routines fired when last met ([`Machine::pages`]).
     pages: u64,
     /// [`crate::engine::env::Env::assignments`] at the entry.
@@ -1325,26 +1328,38 @@ impl Machine<'_> {
         };
         // The bound this pass starts with, passed on to its arms.
         let bound = self.pass_bound(&here.state.input, &here.state.streams);
-        for c in outcomes.iter_mut() {
-            let bounds = Rc::make_mut(&mut c.state.loop_bounds);
-            bounds.retain(|(l, _)| *l != id);
-            bounds.push((id, Some(bound)));
-        }
         let entry = paths.loops.iter().find(|l| l.id == id).map(|l| (l.depth.0, l.depth.1, l.passes));
+        let mine = here.state.loop_bounds.iter().find(|b| b.0 == id).copied();
+        // Passes are counted along the path: one that descends from an arm of
+        // this entry made a pass, a sibling that only arrives here made none.
+        let mut of = (self.env.assignments, 0);
         let forced = match paths.loops.iter().position(|l| l.id == id) {
             Some(l) => {
                 let (joined, _) = self.join_passes(&fork, &paths.loops[l].joined, &here, None, true);
                 // A pass with strictly less left to read (stream lines, then
                 // bounded text) is not counted: such loops end by construction,
                 // with every state exact.
-                let before = here.state.loop_bounds.iter().find(|(l, _)| *l == id).and_then(|(_, b)| *b);
+                let before = mine.and_then(|b| b.1);
                 self.compare_bounds(before, bound);
                 let shrinks = before.is_some_and(|a| bound < a);
                 let l = &mut paths.loops[l];
+                let own = mine.filter(|b| b.2.0 == l.recent).map(|b| b.2.1 + u32::from(!shrinks));
+                of = (l.recent, own.unwrap_or(0));
                 l.pages = pages;
-                l.passes += u32::from(!shrinks);
+                // The deepest pass any path made: once one made `k`, every later
+                // pass of the loop is past it, however few its own path made.
+                l.passes = l.passes.max(of.1);
+                // An arrival whose input is the entry's but for its last level or two
+                // was called again from the entry's own text: a pass, also on a path
+                // that parted before the head was first met. One at the very place is
+                // a twin, one that came through other calls is another call.
+                let n = l.places.len();
+                let same = l.places.iter().zip(&here.key.places).take_while(|(a, b)| a == b).count();
+                let twin = same == n && l.top.as_ref().is_some_and(|(_, at)| here.key.places.get(n) == Some(at));
+                let near = here.key.places.len() == n + 1 && same + 1 >= n && !twin;
+                l.arrivals += u32::from(near && !shrinks);
                 l.joined = joined;
-                l.passes >= k
+                !shrinks && ((own.is_some() && l.passes >= k) || (near && l.arrivals >= k))
             }
             None => {
                 let below = levels.len().saturating_sub(1);
@@ -1356,8 +1371,9 @@ impl Machine<'_> {
                     id,
                     depth,
                     passes: 0,
+                    arrivals: 0,
                     pages,
-                    recent: self.env.assignments,
+                    recent: of.0,
                     levels,
                     places,
                     top,
@@ -1371,6 +1387,13 @@ impl Machine<'_> {
                 capped
             }
         };
+        // The arms carry the pass on, and so does a join made here, run again from the head.
+        let mut here = here;
+        for state in outcomes.iter_mut().map(|c| &mut c.state).chain([&mut here.state]) {
+            let bounds = Rc::make_mut(&mut state.loop_bounds);
+            bounds.retain(|b| b.0 != id);
+            bounds.push((id, Some(bound), of));
+        }
         let syms = self.typed_syms();
         // A path that differs from a head in code it will still run (pgfmath
         // with or without a unary minus on its stack) is a separate head.
@@ -1399,7 +1422,6 @@ impl Machine<'_> {
         // When forced and a head here differs only in being fewer groups of one
         // kind deep, widen both to "any number of them" from where they differ
         // (stacks as intervals), so the passes meet.
-        let mut here = here;
         for (h, _) in paths.heads.iter_mut().zip(&fits).filter(|(h, f)| forced && **f && same(h)) {
             if let Some((head, widened)) = self.widen_stacks(&fork, &h.config, &here) {
                 (h.config, here) = (head, widened);
@@ -3364,13 +3386,14 @@ impl Machine<'_> {
         if y.loop_bounds != x.loop_bounds {
             let bounds = Rc::make_mut(&mut x.loop_bounds);
             let mut at: crate::fixed::LookupMap<_, usize> =
-                bounds.iter().enumerate().map(|(i, (l, _))| (*l, i)).collect();
-            for &(id, b) in y.loop_bounds.iter() {
+                bounds.iter().enumerate().map(|(i, (l, ..))| (*l, i)).collect();
+            for &(id, b, of) in y.loop_bounds.iter() {
                 match at.get(&id) {
-                    Some(&i) => bounds[i].1 = bounds[i].1.max(b),
+                    // The join made as many passes as either: the newer entry's.
+                    Some(&i) => (bounds[i].1, bounds[i].2) = (bounds[i].1.max(b), bounds[i].2.max(of)),
                     None => {
                         at.insert(id, bounds.len());
-                        bounds.push((id, b));
+                        bounds.push((id, b, of));
                     }
                 }
             }

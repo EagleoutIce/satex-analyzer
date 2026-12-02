@@ -70,7 +70,7 @@ pub(super) fn comparable_state(m: &Machine, lax: bool, since: Parted) -> super::
         true => (at, by, 1 << 63 | m.source_progress.saturating_sub(read)),
         false => (at, by, read),
     };
-    p.loop_bounds = Rc::new(p.loop_bounds.iter().map(|&(id, bound)| (ago(id), bound)).collect());
+    p.loop_bounds = Rc::new(p.loop_bounds.iter().map(|&(id, bound, (_, n))| (ago(id), bound, (0, n))).collect());
     p.summary_of = Rc::new(p.summary_of.iter().map(|&id| ago(id)).collect());
     // A token list holds the group and the assignment count it was pushed at: likewise.
     let (groups, assigned) = (m.env.group_ids().0, m.env.assignments);

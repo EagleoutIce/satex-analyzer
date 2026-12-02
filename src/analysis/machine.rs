@@ -1078,6 +1078,11 @@ fn set_primitive_aliases(env: &mut Env, interner: &mut Interner, engine: crate::
 /// progress.
 pub(crate) type LoopId = (Span, Sym, u64);
 
+/// The loop entry a path descends from (its assignment stamp) and how many
+/// passes of it the path itself made. A sibling path that only arrives at
+/// the same head made none.
+pub(crate) type PassOf = (u64, u32);
+
 #[derive(Debug, Clone)]
 pub(crate) enum Frame {
     /// A file being read. `depth` is the group nesting the file started
@@ -1971,8 +1976,8 @@ pub(crate) struct Scratch {
     /// their re-entry.
     pub(crate) summary_of: Rc<Vec<LoopId>>,
     /// Per loop, what this path's last pass began with
-    /// ([`Machine::pass_bound`]).
-    pub(crate) loop_bounds: Rc<Vec<(LoopId, Option<u64>)>>,
+    /// ([`Machine::pass_bound`]), and its lineage ([`PassOf`]).
+    pub(crate) loop_bounds: Rc<Vec<(LoopId, Option<u64>, PassOf)>>,
     /// Loops cut with no path waiting since source was last read: the source
     /// progress, each head with the text left to read there, and how often
     /// one was met again ([`Machine::end_covered`]).
@@ -2931,8 +2936,8 @@ struct PathState {
     /// their re-entry.
     pub(crate) summary_of: Rc<Vec<LoopId>>,
     /// Per loop, what this path's last pass began with
-    /// ([`Machine::pass_bound`]).
-    pub(crate) loop_bounds: Rc<Vec<(LoopId, Option<u64>)>>,
+    /// ([`Machine::pass_bound`]), and its lineage ([`PassOf`]).
+    pub(crate) loop_bounds: Rc<Vec<(LoopId, Option<u64>, PassOf)>>,
     edef_depth: usize,
     pdf_string: bool,
     last_file: Option<FileId>,

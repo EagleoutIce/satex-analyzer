@@ -440,6 +440,7 @@ impl Machine<'_> {
                                 | Primitive::IntegerParameter
                                 | Primitive::DimenParameter
                                 | Primitive::Expr(_)
+                                | Primitive::Special(crate::engine::builtins::Special::BoxDimen)
                         )
                     )
             })
@@ -1027,6 +1028,8 @@ impl Machine<'_> {
         // whether the digits after the point are unknown.
         let mut range: Option<crate::engine::value::Num>;
         let (mut fractions, mut paired) = ((0, 0), false);
+        // A dimension `\the` printed, read back whole: its fraction's name and magnitude.
+        let mut print: Option<(Sym, Num)> = None;
         let integer = match shortcut {
             // A count of unknown value left its interval, signed.
             Some(integer) => {
@@ -1039,6 +1042,19 @@ impl Machine<'_> {
                 self.abs_exact = None;
                 self.probe_scans(token, if mu { "mudimen" } else { "dimen" });
                 negative = signs;
+                // One of several dimensions a join left, where no path parts: their hull.
+                let joined = token.cs().and_then(|sym| self.joined_texts(sym));
+                let texts = joined.or_else(|| self.one_of_members(token)).unwrap_or_default();
+                let hull = texts.iter().map(|t| self.dimen_text(t)).reduce(|a, b| Some(a?.join(&b?))).flatten();
+                if let Some(num) = hull {
+                    let num = clamp_dimen(&if negative { num.neg() } else { num });
+                    // tex.web § 455: one space after the unit.
+                    if let Some(t) = self.next_x_token().filter(|&t| !self.is_spacer(t)) {
+                        self.unread(t);
+                    }
+                    (self.abs, self.abs_exact, self.abs_from, self.abs_whole) = (Some(num), None, None, true);
+                    return ((num.lo == num.hi).then_some(num.lo), 0);
+                }
                 match self.scan_internal(token) {
                     Some((RegKind::Count, value)) => {
                         let integer = value.and_then(|v| v.as_int());
@@ -1105,7 +1121,10 @@ impl Machine<'_> {
                                         r.lo.saturating_mul(UNIT),
                                         r.hi.saturating_mul(UNIT).saturating_add(UNIT - 1),
                                     ))
+                                    // What a test left of this print on the path.
+                                    && let Some(mag) = self.printed_left(printed, mag)
                                 {
+                                    print = printed.map(|f| (f, mag));
                                     range = Some(Num::range(mag.lo / UNIT, mag.hi / UNIT));
                                     fractions = (mag.lo % UNIT, mag.hi % UNIT);
                                     paired = true;
@@ -1128,11 +1147,81 @@ impl Machine<'_> {
         self.abs = None;
         let range = range.filter(|_| integer.is_none()).map(|r| (r, fractions, paired));
         let (value, order) = self.scan_units(mu, inf, integer, fraction, range);
+        // Read in `pt` and unsigned, the print is the value: one number on
+        // the path, which a test of it narrows ([`Machine::decide_numbers`]).
+        if let Some((f, _)) = print.filter(|p| !negative && self.abs == Some(p.1)) {
+            self.abs_from = Some((f, crate::engine::value::Quantity::Dimen, 0));
+        }
         if negative {
             self.abs = self.abs.take().map(|num| num.neg());
             self.abs_exact = None;
         }
         (value.map(|v| self.attach_sign(v, negative)), order)
+    }
+
+    /// The dimension `text` spells in points, as `\the` prints one (tex.web
+    /// § 103): digits or a typed number, a point and a fraction, `pt`.
+    /// `None` for any other text.
+    fn dimen_text(&self, text: &[Token]) -> Option<Num> {
+        let chr = |t: &Token, c: char| matches!(t.tok, Tok::Chr(x, Catcode::Letter | Catcode::Other) if x == c);
+        let digit = |t: &Token| match t.tok {
+            Tok::Chr(c @ '0'..='9', Catcode::Other) => Some(i64::from(c as u8 - b'0')),
+            _ => None,
+        };
+        let (negative, text) = match text.split_first() {
+            Some((t, rest)) if chr(t, '-') => (true, rest),
+            _ => (false, text),
+        };
+        let [body @ .., p, t] = text else { return None };
+        if !chr(p, 'p') || !chr(t, 't') {
+            return None;
+        }
+        let mut parts = body.split(|t| chr(t, '.'));
+        let (whole, fraction) = (parts.next()?, parts.next().unwrap_or_default());
+        if parts.next().is_some() {
+            return None;
+        }
+        // The integer part: digits, or one typed number that is not negative.
+        let typed = match whole {
+            [t] => t.cs().and_then(|sym| Some((sym, self.typed_digits_of(sym).filter(|n| n.lo >= 0)?))),
+            _ => None,
+        };
+        let int = match typed {
+            Some((_, n)) => n,
+            None if !whole.is_empty() && whole.len() <= 5 => {
+                Num::exact(whole.iter().try_fold(0, |n, t| Some(n * 10 + digit(t)?))?)
+            }
+            None => return None,
+        };
+        let mag = match fraction {
+            // The fraction `\the` printed with that number: the print's magnitude.
+            [f] if f.cs().is_some_and(|s| self.printed_fraction(s).is_some())
+                || self.typed_shape(*f).is_some_and(|(class, ..)| class == crate::engine::tex::TextClass::DIGIT) =>
+            {
+                let all = Num::range(int.lo.saturating_mul(UNIT), int.hi.saturating_mul(UNIT).saturating_add(UNIT - 1));
+                match f.cs().and_then(|f| Some((f, self.printed_fraction(f)?))) {
+                    Some((f, (of, mag))) if Some(of) == typed.map(|t| t.0) => {
+                        self.printed_left(Some(f), mag.meet(&all)?)?
+                    }
+                    _ => all,
+                }
+            }
+            digits => {
+                let digits: Vec<i64> = digits.iter().map(digit).collect::<Option<_>>()?;
+                let f = round_decimals(&digits[..digits.len().min(MAX_FRACTION_DIGITS)]);
+                Num::range(int.lo.saturating_mul(UNIT) + f, int.hi.saturating_mul(UNIT).saturating_add(f))
+            }
+        };
+        Some(if negative { mag.neg() } else { mag })
+    }
+
+    /// `mag` less what a test on this path excluded for the dimension whose
+    /// printed fraction is `f` ([`Machine::refine_value`]). `None`: nothing is left.
+    fn printed_left(&self, f: Option<Sym>, mag: Num) -> Option<Num> {
+        match f.and_then(|f| self.env.slot(f)).and_then(|b| b.value.num()) {
+            Some((crate::engine::value::Quantity::Dimen, left)) => mag.meet(&left),
+            _ => Some(mag),
+        }
     }
 
     /// tex.web § 452: the digits after a decimal point, as a fraction in
