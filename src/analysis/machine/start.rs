@@ -221,6 +221,8 @@ impl<'a> Machine<'a> {
             section: None,
             streams: Rc::default(),
             streams_used: Default::default(),
+            outer_calls_used: Default::default(),
+            recent_sites_used: Default::default(),
             stream_writes: 0,
             streams_written: Rc::default(),
             outputs: Rc::default(),
@@ -1103,6 +1105,7 @@ impl<'a> Machine<'a> {
             conds: 0,
             eof_seen: false,
             ends_at: None,
+            calls: 0,
         });
         if around.is_none() {
             m.push_expected(kind);

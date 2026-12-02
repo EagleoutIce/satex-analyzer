@@ -512,6 +512,39 @@ fn a_package_read_ahead_by_a_lookahead_is_stored_and_replays_the_same() {
     same_facts(&read, &replayed);
 }
 
+/// A package's cache is a summary of the package, not of where it was loaded from: a
+/// document that loads it from a file it `\\input`s is served the cache another document
+/// stored loading it directly, with the definitions a cold read gives. Pins three keys
+/// that held the loader's state whole: the expansions open around the load (`\\input`'s
+/// tokens wait below the file), the calls enclosing it, and the call sites recently
+/// expanded; each now counts only where the package looks at it. Also pins the lines a
+/// package read: keyed by bare file numbers, they were served onto whatever file the
+/// serving run numbered so (`pre.tex` took `plainy.sty`'s lines).
+#[test]
+fn a_package_loaded_from_an_input_file_is_served_the_direct_load_cache() {
+    if !installed() {
+        return;
+    }
+    let dir = project("input-served");
+    std::fs::write(
+        dir.join("plainy.sty"),
+        "\\ProvidesPackage{plainy}[2020/01/01 v1]\n\\newcount\\plainycount \\plainycount=3\n\\def\\plainymacro#1{(#1)}\n",
+    )
+    .expect("plainy.sty");
+    std::fs::write(dir.join("pre.tex"), "\\usepackage{plainy}\n").expect("pre.tex");
+    let direct = "\\documentclass{article}\n\\usepackage{plainy}\n\\begin{document}\\plainymacro{x}\\end{document}\n";
+    let via = "\\documentclass{article}\n\\input{pre}\n\\begin{document}\\plainymacro{x}\\end{document}\n";
+    let stored = run(&dir, direct);
+    assert_eq!(served(&stored, "plainy"), Some(false), "{:?}", stored.package_caches);
+    let warm = run(&dir, via);
+    assert_eq!(served(&warm, "plainy"), Some(true), "{:?}", warm.package_caches);
+    let _ = std::fs::remove_dir_all(dir.join("cache"));
+    let cold = run(&dir, via);
+    assert_eq!(served(&cold, "plainy"), Some(false), "{:?}", cold.package_caches);
+    assert_eq!(definitions(&warm), definitions(&cold));
+    assert_eq!(differing_facts(&cold, &warm), Vec::<String>::new());
+}
+
 #[test]
 fn tikz_rebuilds_nothing_warm() {
     rebuilds_nothing_warm(

@@ -125,6 +125,13 @@ const ANY: u64 = 0;
 /// The root part of the `\read` streams. Most packages never touch a stream,
 /// yet one left open by the document keys every package loaded after it.
 const STREAMS: &str = "open read streams";
+/// The root part of the calls below the innermost enclosing one.
+const OUTER_CALLS: &str = "outer enclosing expansions";
+/// The root part of the call sites whose repeats still count.
+const RECENT_SITES: &str = "recent call sites";
+/// Root parts a recording that never looked at them leaves open, in the order of
+/// [`Machine::open_counts`].
+const OPENABLE: [&str; 3] = [STREAMS, OUTER_CALLS, RECENT_SITES];
 
 /// Whether a tree keyed `stored` serves a load whose state is `root`: every
 /// part equal, or left open.
@@ -161,37 +168,29 @@ fn append_target(
 ) -> Option<(usize, Option<u32>)> {
     let keyed: Vec<(String, u64)> =
         root.iter().map(|(n, v)| (n.clone(), if open.contains(&n.as_str()) { ANY } else { *v })).collect();
-    let (nodes, root) = match tree_for(file, root, parent, parent_id) {
-        // A chain from the root starts in the tree keyed as it depended, else its own.
-        None | Some(_) if parent.is_none() => match file.trees.iter().position(|t| t.root == keyed) {
-            Some(t) => return Some((t, None)),
-            None => (Vec::new(), keyed),
-        },
-        None => return None,
+    let found = tree_for(file, root, parent, parent_id);
+    // A chain from the root starts in the tree keyed as it depended.
+    if parent.is_none()
+        && let Some(t) = file.trees.iter().position(|t| t.root == keyed)
+    {
+        return Some((t, None));
+    }
+    // Whether the chain read a part the tree leaves open.
+    let reads_open = |t: usize| file.trees[t].root.iter().zip(&keyed).any(|(s, k)| s.1 == ANY && k.1 != ANY);
+    let (nodes, root) = match found {
+        None if parent.is_some() => return None,
         // The tree leaves open only what the chain did not read: it goes on there.
-        Some(t) if file.trees[t].root.iter().zip(&keyed).all(|(s, k)| s.1 != ANY || k.1 == ANY) => {
-            return Some((t, parent));
-        }
-        // The chain read a part its tree leaves open: a tree keyed by it, the
-        // nodes it hangs from copied (they serve any value of the part).
-        Some(t) => {
+        Some(t) if parent.is_some() && !reads_open(t) => return Some((t, parent)),
+        // A tree keyed by what the chain read, with every node of the open one copied (they
+        // serve any value of the part), so the branches beside the chain stay served where
+        // the keyed tree is found first.
+        Some(t) if reads_open(t) => {
             let tree = &file.trees[t];
-            let mut path = Vec::new();
-            let mut at = parent;
-            while let Some(k) = at {
-                let node = tree.nodes[k as usize].clone();
-                at = node.parent;
-                path.push(node);
-            }
-            path.reverse();
-            for (i, node) in path.iter_mut().enumerate() {
-                node.parent = i.checked_sub(1).map(|p| p as u32);
-            }
             let root = tree.root.iter().zip(&keyed).map(|(s, k)| (k.0.clone(), if s.1 == ANY { k.1 } else { s.1 }));
-            (path, root.collect())
+            (tree.nodes.clone(), root.collect())
         }
+        _ => (Vec::new(), keyed),
     };
-    let parent = nodes.len().checked_sub(1).map(|p| p as u32);
     file.trees.insert(0, Tree { root, nodes });
     file.trees.truncate(MAX_TREES);
     Some((0, parent))
@@ -837,6 +836,8 @@ struct Node<'a> {
     lookups: Vec<(String, LoadKind, Option<PathBuf>)>,
     names: Vec<String>,
     paths: Vec<String>,
+    /// The `\scantokens` levels open around the load: they count to TeX's input limit.
+    pseudo: u16,
     /// Via `serde_bytes` for bulk copy (postcard's derived visit is per-byte).
     #[serde(borrow, with = "serde_bytes")]
     reads: Cow<'a, [u8]>,
@@ -951,7 +952,9 @@ struct FactsAdded {
     types: Vec<(Span, Option<crate::analysis::roles::Ty>)>,
     slots: Vec<(Span, Option<String>)>,
     length_fonts: Vec<(Span, Option<Vec<crate::analysis::facts::FontState>>)>,
-    lines: Vec<((FileId, u32), Option<crate::engine::tex::LineRead>)>,
+    /// Keyed by a span of the line's start: a bare file number would name another file where
+    /// served ([`crate::engine::tex::codec`] renumbers spans only).
+    lines: Vec<(Span, Option<crate::engine::tex::LineRead>)>,
     vars: Vec<crate::analysis::facts::VarUse>,
     letters: Vec<(Span, char, bool)>,
     groups: Vec<(Span, Span)>,
@@ -1102,8 +1105,10 @@ pub(super) struct Recorder {
     kind: LoadKind,
     /// The line the first segment resumes on after a nested load.
     resume: Option<u32>,
-    /// [`Machine::streams_used`] when the recording began.
-    streams_from: u64,
+    /// [`Machine::open_counts`] when the recording began.
+    open_from: [u64; 3],
+    /// [`Machine::site_progress`] when the recording began: a site at it counts repeats from before.
+    progress: u64,
     /// [`Machine::stream_writes`] when the recording began.
     pub(super) stream_writes_from: u64,
 }
@@ -1477,6 +1482,20 @@ impl Machine<'_> {
         false
     }
 
+    /// How often the state each of [`OPENABLE`] keys on was looked at.
+    fn open_counters(&self) -> [&std::cell::Cell<u64>; 3] {
+        [&self.streams_used, &self.outer_calls_used, &self.recent_sites_used]
+    }
+
+    fn open_counts(&self) -> [u64; 3] {
+        self.open_counters().map(|c| c.get())
+    }
+
+    /// The `\scantokens` levels open now.
+    fn pseudo_levels(&self) -> u16 {
+        self.expanding.get(self.pseudo_file.0 as usize).copied().unwrap_or(0)
+    }
+
     /// State every package sees, no read set tracks: config, engine, prefixes, first expansion repeats.
     fn fixed_state(&self, site: Span) -> Vec<(String, u64)> {
         let (digest, _) = codec::with(hash_mode(self, false), || {
@@ -1522,15 +1541,15 @@ impl Machine<'_> {
             pinned.sort_by_key(name);
             hash.put(&pinned);
             parts.push(("pinned names".into(), std::mem::replace(&mut hash, Fnv::new()).0));
-            let mut open: Vec<(Sym, u16)> =
-                self.expanding.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| (Sym(i as u32), *n)).collect();
-            open.sort_by_key(|(sym, _)| name(sym));
-            hash.put(&open);
-            parts.push(("open expansions".into(), std::mem::replace(&mut hash, Fnv::new()).0));
-            // Enclosing expansions the package's vertices hang from.
-            let within: Vec<Sym> = self.within.iter().map(|(sym, _)| *sym).collect();
-            hash.put(&within);
-            parts.push(("enclosing expansions".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            // Open expansions are no root part: a file's lines count only their own
+            // ([`Machine::open_depth`]), and each segment keys on the `\scantokens` levels.
+            // The enclosing expansion the package's vertices hang from, and the ones below it,
+            // which a recording that never looks at them leaves open ([`Machine::outer_calls`]).
+            let (outer, last) = self.within.split_at(self.within.len().saturating_sub(1));
+            hash.put(&last.iter().map(|(sym, _)| *sym).collect::<Vec<Sym>>());
+            parts.push(("enclosing expansion".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            hash.put(&outer.iter().map(|(sym, _)| *sym).collect::<Vec<Sym>>());
+            parts.push((OUTER_CALLS.into(), std::mem::replace(&mut hash, Fnv::new()).0));
             let mut recent: Vec<_> = self
                 .expansion_sites
                 .iter()
@@ -1540,7 +1559,7 @@ impl Machine<'_> {
             let file = |f: FileId| self.out.files.get(f as usize).map(|f| f.path.to_string());
             recent.sort_by_cached_key(|(span, sym, _)| (file(span.file), span.line, span.col, name(sym).to_string()));
             hash.put(&recent);
-            parts.push(("recent call sites".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push((RECENT_SITES.into(), std::mem::replace(&mut hash, Fnv::new()).0));
             // Decided conditionals the load stands in (latex.ltx reads from `\IfFileExists` arm).
             let conds: Vec<(u8, Option<i8>, Span)> =
                 self.conds.iter().map(|c| (c.limit as u8, c.kind, span_out(c.at, site))).collect();
@@ -1677,7 +1696,12 @@ impl Machine<'_> {
                 .into_iter()
                 .map(|(k, v)| (out(k), v.map(fonts)))
                 .collect(),
-            lines: f.lines.delta(&before.lines),
+            lines: f
+                .lines
+                .delta(&before.lines)
+                .into_iter()
+                .map(|((file, line), r)| (Span::new(file, line, 0), r))
+                .collect(),
             vars: f.vars[m.vars.min(f.vars.len())..]
                 .iter()
                 .map(|v| crate::analysis::facts::VarUse { span: out(v.span), ..v.clone() })
@@ -1705,7 +1729,8 @@ impl Machine<'_> {
         f.types.apply(&moved_keys(added.types.clone(), at));
         f.slots.apply(&moved_keys(added.slots.clone(), at));
         f.length_fonts.apply(&fonts);
-        f.lines.apply(&added.lines);
+        let lines: Vec<_> = added.lines.iter().map(|(at, r)| ((at.file, at.line), *r)).collect();
+        f.lines.apply(&lines);
         f.vars.extend(added.vars.iter().map(|v| crate::analysis::facts::VarUse { span: at(v.span), ..v.clone() }));
         f.letters.extend(added.letters.iter().map(|&(s, c, l)| (at(s), c, l)));
         f.groups.extend(added.groups.iter().map(|&(a, b)| (at(a), at(b))));
@@ -1722,6 +1747,8 @@ impl Machine<'_> {
             carried: _,
             // A count of uses: the store reads it, a replay keeps the run's.
             streams_used: _,
+            outer_calls_used: _,
+            recent_sites_used: _,
             stream_writes: _,
             streams_written: _,
             scratch: _,
@@ -2363,8 +2390,12 @@ impl Machine<'_> {
                     let mut want = resume;
                     // A recording around this load takes on what the served segments read.
                     let adopting = self.package_capture.is_some();
-                    if adopting && tree.root.iter().any(|(part, v)| part == STREAMS && *v != ANY) {
-                        self.streams_used.set(self.streams_used.get() + 1);
+                    if adopting {
+                        for (part, used) in OPENABLE.iter().zip(self.open_counters()) {
+                            if tree.root.iter().any(|(p, v)| p == part && *v != ANY) {
+                                used.set(used.get() + 1);
+                            }
+                        }
                     }
                     'chain: loop {
                         // The first child that fits and applies: one that fails before it changed
@@ -2531,7 +2562,9 @@ impl Machine<'_> {
             served,
             kind,
             resume: resume.filter(|_| at == parent),
-            streams_from: self.streams_used.get(),
+            open_from: self.open_counts(),
+            // A chain resumed after a nested load starts past the state its root keys.
+            progress: if resume.is_some() { u64::MAX } else { self.site_progress() },
             stream_writes_from: self.stream_writes,
         };
         recorder.log.origins = origins;
@@ -2564,6 +2597,9 @@ impl Machine<'_> {
             if crate::caches::format::content_hash(Path::new(&path)) != Some(*hash) {
                 return Err(format!("content changed: {path}"));
             }
+        }
+        if node.pseudo != self.pseudo_levels() {
+            return Err("the \\scantokens levels open differ".into());
         }
         for (looked, kind, found) in &node.lookups {
             let found = found.as_ref().map(|f| PathBuf::from(roots.decode(&f.display().to_string())));
@@ -3410,8 +3446,9 @@ impl Machine<'_> {
         self.identifying = s.identifying.and_then(|i| usize::try_from(base_loads + i).ok());
         // Unfinished pending call remains this run's own.
         if s.call_shape.is_some() || st.scalars.finished_call || pending.is_none() {
-            self.call_shape =
-                s.call_shape.clone().map(|(sym, span, shape, depth)| Rc::new((sym, span_in(span, site), shape, depth)));
+            self.call_shape = s.call_shape.clone().map(|(sym, span, shape, depth)| {
+                Rc::new((sym, span_in(span, site), shape, depth.wrapping_add(self.within.len())))
+            });
         }
         self.last_named_cs = s.last_named_cs;
         self.set_lists_state(s.builder.1);
@@ -3843,6 +3880,16 @@ impl Machine<'_> {
         }
     }
 
+    /// A recording reads on the repeats of a site from before it, at the progress the load
+    /// began with: its cache keys on [`RECENT_SITES`] ([`Machine::recent_sites_used`]).
+    pub(super) fn note_recent_site(&self, key: (Span, Sym), progress: u64) {
+        let Some(rec) = self.package_capture.as_ref() else { return };
+        let begun = progress == rec.progress && self.expansion_sites.get(&key).is_some_and(|s| s.progress == progress);
+        if begun {
+            self.recent_sites_used.set(self.recent_sites_used.get() + 1);
+        }
+    }
+
     /// Call site about to expand: note it and call count on first segment reach.
     pub(super) fn note_site(&mut self, span: Span, name: Sym) {
         self.note_site_in(span, name, self.mode);
@@ -4024,8 +4071,10 @@ impl Machine<'_> {
         let bytes = std::fs::read(&rec.cache).unwrap_or_default();
         let mut file = decode(&rec.cache, &bytes).unwrap_or(CacheFile { trees: Vec::new() });
         // Streams the chain never read or wrote: any stream state replays it.
-        let open: &[&str] = if self.streams_used.get() == rec.streams_from { &[STREAMS] } else { &[] };
-        let target = append_target(&mut file, &rec.root, open, rec.parent, rec.parent_id);
+        let counts = self.open_counts();
+        let open: Vec<&str> =
+            (0..OPENABLE.len()).filter(|&i| counts[i] == rec.open_from[i]).map(|i| OPENABLE[i]).collect();
+        let target = append_target(&mut file, &rec.root, &open, rec.parent, rec.parent_id);
         note_append(&rec.name, rec.parent, target.map(|t| t.0), rec.chain.len());
         let Some((tree, mut parent)) = target else {
             self.out.package_caches.push((rec.name.clone(), rec.cache.display().to_string(), REWRITTEN.into()));
@@ -4501,7 +4550,9 @@ impl Machine<'_> {
                 .as_deref()
                 .cloned()
                 .filter(|(sym, span, ..)| rec.seg_call != Some((*sym, *span)))
-                .map(|(sym, span, shape, depth)| (sym, span_out(span, site), shape, depth)),
+                .map(|(sym, span, shape, depth)| {
+                    (sym, span_out(span, site), shape, depth.wrapping_sub(self.within.len()))
+                }),
             finished_call: rec.seg_call_finished,
             reader: self.out.graph.reader.is_some(),
             limits: self
@@ -4730,6 +4781,7 @@ impl Machine<'_> {
             steps,
             stamps,
             lookups: lookups.clone(),
+            pseudo: self.pseudo_levels(),
             names,
             paths,
             reads: Cow::Owned(reads.ok()?),
@@ -4884,6 +4936,7 @@ mod tests {
             lookups: Vec::new(),
             names: Vec::new(),
             paths: Vec::new(),
+            pseudo: 0,
             reads: Cow::Owned(Vec::new()),
             effect: Cow::Owned(vec![steps as u8]),
         }
@@ -4974,7 +5027,7 @@ mod tests {
 
     /// The soundness side: a chain that read a stream never lands in a tree
     /// that leaves the streams open. Continuing one, it gets a tree keyed by
-    /// its streams, with the nodes it hangs from copied (they read none).
+    /// its streams, with the open tree's nodes copied (they read none).
     #[test]
     fn a_chain_that_read_a_stream_is_keyed_by_the_streams() {
         let mut first = node(1);

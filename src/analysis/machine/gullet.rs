@@ -37,7 +37,7 @@ impl Machine<'_> {
         if self.call_rec_ends() {
             return false;
         }
-        let depth = self.expanding.get(sym.0 as usize).copied().unwrap_or(0);
+        let depth = self.open_depth(sym);
         let Some(Frame::Tokens { toks, pos, expanding, .. }) = self.input.last() else { return false };
         let (toks, from, expanding) = (toks.clone(), *pos, *expanding);
         let rest = &toks[from..];

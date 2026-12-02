@@ -284,7 +284,8 @@ impl<'a> Machine<'a> {
         if let Some((_, outer)) = self.alone.as_mut().filter(|_| about.is_some()) {
             *outer = std::mem::take(&mut self.within);
         }
-        self.input.push(Frame::File { mouth: Rc::new(mouth), package, depth, conds, eof_seen: false, ends_at });
+        let calls = self.within.len();
+        self.input.push(Frame::File { mouth: Rc::new(mouth), package, depth, conds, eof_seen: false, ends_at, calls });
     }
 
     /// A `\documentclass`, `\usepackage` or `\RequirePackage` whose file the

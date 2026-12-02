@@ -584,7 +584,40 @@ impl<'a> Machine<'a> {
     /// The macros currently expanding, outermost first: what `\errmessage`
     /// reached during any of these ran while they were on the way.
     pub(crate) fn call_stack(&self) -> impl Iterator<Item = Sym> + '_ {
-        self.within.iter().map(|(sym, _)| *sym)
+        self.outer_calls().iter().map(|(sym, _)| *sym)
+    }
+
+    /// The calls the innermost file's lines are read within, outermost first: the
+    /// innermost of those that opened it and the ones made since.
+    pub(crate) fn file_calls(&self) -> &[(Sym, crate::engine::env::NodeId)] {
+        self.within.get(self.file_base().saturating_sub(1)..).unwrap_or_default()
+    }
+
+    /// How many enclosing calls the innermost file was opened within.
+    fn file_base(&self) -> usize {
+        self.input
+            .iter()
+            .rev()
+            .find_map(|f| if let Frame::File { calls, .. } = f { Some(*calls) } else { None })
+            .unwrap_or(0)
+    }
+
+    /// How often `sym` is expanding inside the innermost file: an expansion open below
+    /// the file is no level of a recursion its lines make (as [`Machine::file_calls`]).
+    pub(crate) fn open_depth(&self, sym: Sym) -> u16 {
+        let depth = self.expanding.get(sym.0 as usize).copied().unwrap_or(0);
+        if depth == 0 {
+            return 0;
+        }
+        let below = self.within.get(..self.file_base()).unwrap_or_default();
+        depth.saturating_sub(below.iter().filter(|(s, _)| *s == sym).count() as u16)
+    }
+
+    /// Every enclosing call, outermost first, for a reader that looks past the innermost:
+    /// counted, so a package recorded without such a look serves under any outer calls.
+    pub(crate) fn outer_calls(&self) -> &[(Sym, crate::engine::env::NodeId)] {
+        self.outer_calls_used.set(self.outer_calls_used.get() + 1);
+        &self.within
     }
 
     /// A `use` vertex for `sym`, wired to whatever currently defines it.

@@ -1094,6 +1094,9 @@ pub(crate) enum Frame {
         /// The source progress past a file of several texts: the same
         /// whichever text a path read, so the paths join after it.
         ends_at: Option<u64>,
+        /// The calls enclosing it when it was opened: its lines are read on behalf of none
+        /// below the innermost of them.
+        calls: usize,
     },
     /// A token list. One expansion may stand on several: a long argument
     /// is shared, not copied, into its replacement text
@@ -2103,6 +2106,12 @@ pub struct Machine<'a> {
     /// How often the streams were read or written: a package recording
     /// that never moved it leaves its cache's stream key open.
     pub(super) streams_used: std::cell::Cell<u64>,
+    /// How often the calls below the innermost enclosing one were looked at: a package
+    /// recording that never did leaves its cache's key on them open.
+    pub(super) outer_calls_used: std::cell::Cell<u64>,
+    /// How often a call site's repeats from before a package load were read on: a package
+    /// recording that never did leaves its cache's key on them open.
+    pub(super) recent_sites_used: std::cell::Cell<u64>,
     /// How often a stream was set, and the count at each stream's last setting.
     stream_writes: u64,
     streams_written: Rc<HashMap<i64, u64>>,

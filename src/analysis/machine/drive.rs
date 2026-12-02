@@ -26,6 +26,7 @@ impl<'a> Machine<'a> {
             conds: 0,
             eof_seen: false,
             ends_at: None,
+            calls: 0,
         });
         self.halted = false;
         self.out.exhausted = false;
@@ -97,6 +98,7 @@ impl<'a> Machine<'a> {
             conds: 0,
             eof_seen: false,
             ends_at: None,
+            calls: 0,
         });
         let call = Token { tok: Tok::Cs(sym), span: Span::default() };
         self.push_tokens(std::iter::once(call).chain(args.iter().copied()).collect());

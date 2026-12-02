@@ -378,6 +378,7 @@ impl<'a> Machine<'a> {
             conds: 0,
             eof_seen: false,
             ends_at: None,
+            calls: 0,
         });
         // A format is dumped by a job of its own, named after the program (tex.web § 1337), not
         // by the document: `hyphen.cfg` asks for `babel-\jobname.cfg`.
@@ -673,6 +674,7 @@ will look undefined",
             conds: 0,
             eof_seen: false,
             ends_at: None,
+            calls: 0,
         });
     }
 
@@ -704,6 +706,7 @@ will look undefined",
             conds: 0,
             eof_seen: false,
             ends_at: None,
+            calls: 0,
         });
         self.budget = Some(self.cfg.limits.format_steps);
         self.run();

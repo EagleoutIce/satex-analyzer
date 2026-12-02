@@ -296,7 +296,8 @@ impl<'a> Machine<'a> {
                 self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact].count);
             capture.log.touched.insert((span, name), (fact, count));
         }
-        let (active, written) = (self.expanding.get(name.0 as usize).is_some_and(|&d| d > 0), self.env.assignments);
+        let (active, written) = (self.open_depth(name) > 0, self.env.assignments);
+        self.note_recent_site((span, name), progress);
         if let Some(site) = self.expansion_sites.get_mut(&(span, name)) {
             site.save((span, name), &mut self.undo, self.undo_mark, false);
             // A loop re-expands one site while the source stands still
@@ -732,7 +733,7 @@ impl<'a> Machine<'a> {
         // tail-recursive loop would have already consumed the next round's
         // tokens, and with them the rest of the file.
         self.end_used_up_lists();
-        let depth = self.expanding.get(sym.0 as usize).copied().unwrap_or(0);
+        let depth = self.open_depth(sym);
         // The repeat count only counts while the source position does not move.
         // Otherwise a site that tripped once would stay tripped (it once stopped
         // `\DeclareMathSymbol` after 32 calls).
@@ -740,6 +741,7 @@ impl<'a> Machine<'a> {
             .expansion_sites
             .get(&(span, sym))
             .filter(|site| site.progress == self.site_progress())
+            .inspect(|_| self.note_recent_site((span, sym), self.site_progress()))
             .map_or(0, |site| site.repeats);
         // On an approximated path, a call site open more than `recursion_depth`
         // times at once is a recursion over unknown values that nests instead
@@ -749,7 +751,7 @@ impl<'a> Machine<'a> {
         if usize::from(depth) > rounds && self.approximated {
             let graph = &self.out.graph;
             let here =
-                self.within.iter().filter(|(s, n)| *s == sym && graph.vertex(*n).is_some_and(|v| v.span == span));
+                self.file_calls().iter().filter(|(s, n)| *s == sym && graph.vertex(*n).is_some_and(|v| v.span == span));
             let nested = here.count();
             if nested > rounds {
                 self.cut_call(sym, span, "recursion_depth", true, format!("open {nested} times at this call"));
@@ -880,7 +882,7 @@ impl<'a> Machine<'a> {
         }
         let unknown_operands = arguments.iter().any(|a| self.has_unknown(a));
 
-        let depth = self.expanding.get(sym.0 as usize).copied().unwrap_or(0);
+        let depth = self.open_depth(sym);
         // Compare this expansion's arguments with the last one at this site. A
         // recursion that re-enters the same site without reading further only
         // terminates if its arguments get smaller.

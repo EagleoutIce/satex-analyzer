@@ -147,7 +147,7 @@ impl<'a> Machine<'a> {
                 let kind = |f: Sym| Some((crate::analysis::roles::VarKind::of_function(self.name(f))?, f));
                 let var = match own {
                     true => self.project_call.filter(|(_, at)| *at == t.span).and_then(|(f, _)| kind(f)),
-                    false => self.within.iter().find_map(|(f, _)| kind(*f)),
+                    false => self.file_calls().iter().find_map(|(f, _)| kind(*f)),
                 };
                 crate::analysis::observe::arg_type(
                     self,
