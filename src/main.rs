@@ -613,7 +613,11 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     if !early.is_empty() {
         *listed.lock().unwrap_or_else(|e| e.into_inner()) = listing(&early, true);
     }
-    let streams = cli.command().lints_early() && cli.format.is_text() && cfg.stream.enabled;
+    // Shown on a terminal, or where asked for (`stream.piped`): elsewhere no run makes them.
+    let streams = cli.command().lints_early()
+        && cli.format.is_text()
+        && cfg.stream.enabled
+        && (cfg.stream.piped || satex::util::progress::terminal(io::stderr()));
     // on a terminal one line counts them and `l` lists them
     let keys = match early.is_empty() && !streams {
         true => None,
@@ -670,8 +674,10 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             true => Machine::analyze(&source, cli.file.as_deref(), &cfg),
             false => sketch,
         }
-    } else if cli.command().needs_analysis() {
+    } else if cli.command().needs_analysis() && streams {
         satex::analysis::machine::streaming(stream, || Machine::analyze(&source, cli.file.as_deref(), &cfg))
+    } else if cli.command().needs_analysis() {
+        Machine::analyze(&source, cli.file.as_deref(), &cfg)
     } else {
         Analysis::empty()
     };

@@ -333,6 +333,15 @@
           "default": false,
           "type": "boolean"
         },
+        "rejoin": {
+          "default": true,
+          "description": "a build's rerun goes on from the last run's state where the document begins once its own state equals it there, apart from names and streams the preamble left alone since",
+          "type": "boolean",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "off: a build file read in the preamble (a note column's `.slnc`) runs the rest of the preamble again in every rerun"
+        },
         "reruns": {
           "default": false,
           "type": "boolean"
@@ -5863,6 +5872,15 @@
             "speed"
           ],
           "x-example": "`10000`: an update every ten seconds at most"
+        },
+        "piped": {
+          "default": false,
+          "description": "whether satex lint shows them where standard error is no terminal. Off, a batch lint makes none and saves their time",
+          "type": "boolean",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`true`: a lint piped into a log shows the findings of the lines read so far there"
         },
         "share_percent": {
           "default": 5,

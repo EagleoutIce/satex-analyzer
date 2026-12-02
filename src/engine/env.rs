@@ -284,6 +284,10 @@ pub struct Env {
     /// While a run keeps checkpoints: when each slot was last read or written.
     #[serde(skip)]
     pub touched: LastUse,
+    /// Like `touched`, for names read only for whether they are `\outer` or a conditional
+    /// (a scan or skipped text meets them): two bindings that agree on that read alike.
+    #[serde(skip)]
+    pub kind_touched: LastUse,
     #[serde(skip)]
     distinct: Distinct,
 }
@@ -362,6 +366,12 @@ impl LastUse {
             }
             last[i] = self.now.get();
         }
+    }
+
+    /// Notes uses while `on`, and says whether it did: what a run reads only to store a cache of
+    /// itself is no use its rest depends on. Put back what it said after.
+    pub fn noting(&self, on: bool) -> bool {
+        self.on.replace(on)
     }
 
     /// The time [`LastUse::note`] notes from now on.
@@ -1213,6 +1223,12 @@ impl Env {
     #[inline]
     fn memo_read(&self, sym: u32, value: bool) {
         self.touch(sym);
+        self.memo_log(sym, value);
+    }
+
+    /// [`Env::memo_read`] for the call memo alone: a read of the name's kind, noted apart.
+    #[inline]
+    fn memo_log(&self, sym: u32, value: bool) {
         if self.memo_on.get() {
             let mut memo = self.memo.borrow_mut();
             if memo.reads.len() >= READ_LOG {
@@ -1476,7 +1492,8 @@ impl Env {
     /// every token read — engine bookkeeping, not a read of the meaning, so
     /// nothing is recorded or cloned.
     pub fn is_outer(&self, sym: Sym) -> bool {
-        self.memo_read(sym.0, false);
+        self.kind_touched.note(sym.0 as usize);
+        self.memo_log(sym.0, false);
         self.peek(sym.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer))
     }
 
@@ -1486,7 +1503,24 @@ impl Env {
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Skip);
         }
-        self.slot(sym).and_then(|b| b.meaning.prim())
+        self.kind_touched.note(sym.0 as usize);
+        self.memo_log(sym.0, true);
+        self.peek(sym.0).and_then(|b| b.meaning.prim())
+    }
+
+    /// When each slot was last used in any way ([`Env::touched`] and [`Env::kind_touched`]).
+    pub fn use_times(&self) -> Vec<u64> {
+        let (mut all, kind) = (self.touched.times(), self.kind_touched.times());
+        all.resize(all.len().max(kind.len()), 0);
+        all.iter_mut().zip(kind).for_each(|(a, k)| *a = (*a).max(k));
+        all
+    }
+
+    /// Whether `other` binds `sym` alike for a read of its kind alone ([`Env::kind_touched`]).
+    pub fn kind_alike(&self, other: &Env, sym: Sym) -> bool {
+        let kind =
+            |b: Option<&Binding>| b.map(|b| (matches!(&b.meaning, Meaning::Macro(m) if m.outer), b.meaning.prim()));
+        kind(self.peek(sym.0)) == kind(other.peek(sym.0))
     }
 
     /// The name's definition sites, to link a dependency-graph edge to.

@@ -15,6 +15,17 @@ thread_local! {
     static OUTSIDE: RefCell<Option<Vec<Read>>> = const { RefCell::new(None) };
     /// Each file's [`fingerprint`] by its size and time.
     static PRINTS: RefCell<HashMap<PathBuf, (Stamp, u64)>> = RefCell::new(HashMap::default());
+    /// Whether [`log`] took a read of a build's own file since [`own_read`] last asked.
+    static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the log took a read of a file the build writes (or one the overlay holds) since the
+/// last call that cleared it (`clear`): a run keeps its state right after such a read.
+pub fn own_read(clear: bool) -> bool {
+    match clear {
+        true => OWN.replace(false),
+        false => OWN.get(),
+    }
 }
 
 /// A file's size and time.
@@ -34,14 +45,23 @@ pub struct Read {
 }
 
 impl Read {
+    /// What a run finds of the file now.
+    fn found(&self) -> u64 {
+        match (self.own, self.probe) {
+            (true, _) => own_presence(&self.path),
+            (_, true) => presence(&self.path),
+            _ => fingerprint(&self.path),
+        }
+    }
+
     /// Whether the file is still what the run found.
     pub fn holds(&self) -> bool {
-        self.print
-            == match (self.own, self.probe) {
-                (true, _) => own_presence(&self.path),
-                (_, true) => presence(&self.path),
-                _ => fingerprint(&self.path),
-            }
+        self.print == self.found()
+    }
+
+    /// The file as it is now is what the run finds: for a run that goes on inside the file.
+    pub fn renew(&mut self) {
+        self.print = self.found();
     }
 }
 
@@ -73,7 +93,9 @@ pub fn aside<T>(f: impl FnOnce() -> T) -> T {
 fn push(path: &Path, probe: bool, own: bool, print: impl FnOnce() -> u64) {
     let print = std::cell::LazyCell::new(print);
     let read = || Read { path: path.to_path_buf(), probe, own, print: *print };
-    LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read())));
+    if LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read()))).is_some() && (own || holds(path)) {
+        OWN.set(true);
+    }
     // A build file, or one the run wrote, is the run's own output.
     if !own && OUTSIDE.with_borrow(Option::is_some) && !holds(path) {
         OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read())));
@@ -149,6 +171,12 @@ fn hash(bytes: &std::io::Result<Vec<u8>>) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     bytes.as_ref().ok().hash(&mut hasher);
     hasher.finish()
+}
+
+/// Logs a read of `path`'s text that took it from elsewhere (a cache stamped with it): a run
+/// that resumes past it holds only while the text does.
+pub fn noted(path: &Path) {
+    push(path, false, false, || fingerprint(path));
 }
 
 /// [`read_bytes`], not logged as a read of the run.

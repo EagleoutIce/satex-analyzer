@@ -55,6 +55,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **The first run builds the LaTeX kernel cache in about 33 s instead of 57 s**, and keeps exactly the same kernel: a fast tier runs TeX's expansion directly on known values and hands everything else to the full analysis.
 - `perf` **Macro call sites cost less memory and time**: about half the cost per command on long files, and 6 % less peak memory on a large thesis.
 - `perf` **`satex lint` on long lines and many definitions is no longer quadratic.** A line of 1000 commands linted 4x faster, a file of 32000 `\def`s reads 11x faster, and `unused-package` stopped asking the system for the working directory per command.
+- `perf` **`satex lint` without a terminal makes no early findings and saves their time** (`stream.piped: true` keeps them).
+- `perf` **A line-break request costs its paragraph, not the document.**
+- `build` **`scripts/bench.py --latency` measures edit latency** (median, P5, P95, growth with document size).
 - `fix` **Argument reads count against `limits.nesting`.** A chain of arguments that each read the next could recurse until the stack ran out; past the limit the argument is unknown (`argument-nesting-widened`).
 - `perf` **`\fp_eval:n` on a random number ends in a second.** `round(\pdfuniformdeviate 300/7)` took 19 minutes. A number scan that meets more than `limits.scan_forks` undecided choices cuts the expansion around it.
 - `fix` **pgfmath's `int` and `round` of an interval keep their bound.** A digit compared with a number teaches each arm what the number is.
@@ -88,6 +91,12 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Build reruns
 
+- `fix` **A package that reads a file its build writes (scrlayer-notecolumn's `.slnc`) is cached for every run.** It is stamped with the text it read, not a copy on disk.
+- `fix` **A served package counts as a read of the build file it stamped**, so a rerun no longer reuses a sum of a file that changed.
+- `perf` **`limits.build_runs` and `limits.build_widen_after` no longer rebuild every package cache.**
+- `perf` **A rerun resumes right before a build file its preamble reads**, and goes on from the last run's state where the document begins once nothing since depends on it (`cache.rejoin`).
+- `perf` **A build that starts from joined build files ends on its first run**: opening a chapter file after a build no longer reruns the body.
+- `fix` **A run that resumes inside a file reads it as it is now.**
 - `fix` **A rerun counts the package caching of earlier runs once**, so its "took" time and `limits.seconds` are right: a 124 s rerun showed as 0.0 s.
 - `fix` **A widened build file keeps every text the run's paths wrote.** A second text replaced the first, so a `.lof` flipped between two versions until the run limit.
 - `fix` **A line of choices in a build file after a line ending in a control word or `%` is taken apart**, not run whole: the rerun saw only the last choice.

@@ -34,8 +34,8 @@ impl Machine<'_> {
             return;
         }
         let (id, source, mut end) = (*id, source.clone(), (**end).clone());
-        if splice_out(&self.out, &old.out, &mut end.out, window, since.2, true).is_err()
-            || splice_records(self, old, &mut end, window).is_err()
+        if splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, true).is_err()
+            || splice_records(self, old, &mut end, Some(window)).is_err()
         {
             return;
         }
@@ -417,9 +417,9 @@ pub(super) fn splice_records(
     new: &Machine,
     at: &Machine,
     end: &mut Machine,
-    window: Window,
+    window: Option<Window>,
 ) -> Result<(), &'static str> {
-    let span = |s: Span| s.file == window.0 && (window.1..=window.2).contains(&s.line);
+    let span = |s: Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
     // The names read are indexed: left as they are where this run read what the last one had.
     let reindex = !Rows::differing(&new.name_reads.list, &at.name_reads.list).is_empty();
     let mut reads = if reindex { std::mem::take(&mut end.name_reads).list } else { Default::default() };
@@ -439,9 +439,9 @@ pub(super) fn splice_records(
     checks.into_iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, what)| Err(what))
 }
 
-/// No key is on an edited line.
-fn never<K>(_: &K) -> bool {
-    false
+/// No key is on an edited line: a key may differ only where no window bounds the edit.
+fn unplaced<K>(window: Option<Window>) -> impl Fn(&K) -> bool {
+    move |_| window.is_none()
 }
 
 /// [`keyed`] for a set.
@@ -492,10 +492,13 @@ members! { HashSet: std::hash::Hash, Eq; BTreeSet: Ord; }
 
 /// The last run's end `end` with this run's record up to here (`new`) in
 /// place of its own (`at`). Every field is listed: a new one must say how.
+/// Rows may differ on the edited lines of `window`, or anywhere without one
+/// ([`Machine::rejoin`], where nothing the rest reads differs).
+/// End names are this run's where it holds them all, else must equal its own.
 #[rustfmt::skip]
-pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Window, resume: u32, lax: bool) -> Result<(), &'static str> {
-    let span = |s: &Span| s.file == window.0 && (window.1..=window.2).contains(&s.line);
-    let line = |k: &(crate::engine::tex::FileId, u32)| k.0 == window.0 && (window.1..=window.2).contains(&k.1);
+pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool) -> Result<(), &'static str> {
+    let span = |s: &Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
+    let line = |k: &(crate::engine::tex::FileId, u32)| window.is_none_or(|w| k.0 == w.0 && (w.1..=w.2).contains(&k.1));
     // Kept as the run's end has them: its clock and the caches filled after it.
     let Analysis { interner, graph, calls, observed, files, main_file, literate, project, plugins, distribution,
         document_depth, preamble_cost, justified_text, entry, format, config, settings, metadata, kernel_sites, fonts,
@@ -509,10 +512,12 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
         overfull, lines: line_reads, label_counters: _ } = facts;
     let (n, a) = (&new.facts, &at.facts);
+    let more_names = new.interner.holds(interner);
     // What this run recorded must be what the last one had here: the rest then leaves the same.
     let alike = [
         // This run began with the last run's names ([`super::Checkpoints::analyze`]): the end takes its.
-        (new.interner.holds(interner), "names"),
+        // Or both runs hold the same names here: the end's are those plus the rest's.
+        (more_names || new.interner.holds(&at.interner) && at.interner.holds(&new.interner) && interner.holds(&at.interner), "names"),
         // The edited line's nodes sit at other columns: the end takes this run's; the provisional one keeps the last run's.
         (new.graph.len() == at.graph.len() && (lax || graph.splice(&new.graph, &at.graph, span)), "graph"),
         (new.calls == at.calls && new.observed == at.observed, "calls"),
@@ -524,15 +529,22 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         ((&new.fonts, &new.font_states, &new.catcodes, new.exhausted) == (&at.fonts, &at.font_states, &at.catcodes, at.exhausted), "fonts"),
         ((new.journal_size, new.held_tokens_left, new.loop_heads, new.peak_paths, new.peak_output_paths, new.memory_reported)
             == (at.journal_size, at.held_tokens_left, at.loop_heads, at.peak_paths, at.peak_output_paths, at.memory_reported), "peaks"),
-        ((&new.package_caches, &new.written, &new.written_runs, new.build_runs, &new.class_caches, &new.cached_files)
-            == (&at.package_caches, &at.written, &at.written_runs, at.build_runs, &at.class_caches, &at.cached_files), "caches"),
+        ((&new.written, &new.written_runs, new.build_runs, &new.class_caches)
+            == (&at.written, &at.written_runs, at.build_runs, &at.class_caches), "caches"),
+        // Which loads were served or recorded is a report: only a rejoined run may have met them otherwise.
+        (new.package_caches == at.package_caches || window.is_none() && package_caches.starts_with(&at.package_caches), "caches met"),
         (new.preamble.is_some() == at.preamble.is_some()
             && new.kernel.is_some() == at.kernel.is_some() && same(&new.settings, &at.settings), "settings"),
     ];
     if let Some((_, what)) = alike.into_iter().find(|(ok, _)| !ok) {
         return Err(what);
     }
-    *interner = new.interner.clone();
+    if more_names {
+        *interner = new.interner.clone();
+    }
+    if new.package_caches != at.package_caches {
+        package_caches.splice(..at.package_caches.len(), new.package_caches.iter().cloned());
+    }
     let by = splice_text(&n.text, &a.text, text, resume)?;
     // A literal holds the characters set before it. The rest's move with them; the last
     // run's before the meeting line are compared as this run would have set them.
@@ -575,11 +587,12 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (rows(&n.color_uses, &a.color_uses, color_uses, |r| s(&r.span)), "color uses"),
         (rows(&n.color_stack, &a.color_stack, color_stack, |r| s(&r.span)), "color stack"),
         (rows(&new.limits, &at.limits, limits, |r| s(&r.at)), "limits"), (rows(&new.trace, &at.trace, trace, |r| s(&r.span)), "trace"),
-        (members(&n.written_files, &a.written_files, written_files, never), "written files"),
-        (members(&n.absent, &a.absent, absent, never), "absent"), (members(&n.found, &a.found, found, never), "found"),
+        (members(&n.written_files, &a.written_files, written_files, unplaced(window)), "written files"),
+        (members(&new.cached_files, &at.cached_files, cached_files, unplaced(window)), "files served"),
+        (members(&n.absent, &a.absent, absent, unplaced(window)), "absent"), (members(&n.found, &a.found, found, unplaced(window)), "found"),
         (members(&n.kept_spaces, &a.kept_spaces, kept_spaces, span), "kept spaces"),
-        (members(&n.paragraph_enders, &a.paragraph_enders, paragraph_enders, never), "paragraph enders"),
-        (keyed(&n.shapes, &a.shapes, shapes, never), "shapes"), (keyed(&n.types, &a.types, types, span), "types"),
+        (members(&n.paragraph_enders, &a.paragraph_enders, paragraph_enders, unplaced(window)), "paragraph enders"),
+        (keyed(&n.shapes, &a.shapes, shapes, unplaced(window)), "shapes"), (keyed(&n.types, &a.types, types, span), "types"),
         (keyed(&n.length_fonts, &a.length_fonts, length_fonts, span), "length fonts"),
         (keyed(&n.csnames, &a.csnames, csnames, span), "csnames"), (keyed(&n.slots, &a.slots, slots, span), "slots"),
         (keyed(&n.spaces, &a.spaces, spaces, span), "spaces"), (keyed(&n.overfull, &a.overfull, overfull, |k| span(&k.0)), "overfull"),

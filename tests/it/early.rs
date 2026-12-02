@@ -156,7 +156,7 @@ fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back
     let body = "\\makeatletter\n\\ifcsname r@two\\endcsname\\else\\onlyinthefirstrun\\fi\n\nText \\stays.\n\n\\section{Two}\\label{two}\n";
     let project = project("cli-stream", &[("doc.tex", &document(body))]);
     let out = crate::support::satex()
-        .args(["lint", "--set", "limits.seconds=0"])
+        .args(["lint", "--set", "limits.seconds=0", "--set", "stream.piped=true"])
         .args(["--set", "stream.after_ms=0", "--set", "stream.every_ms=0", "--set", "stream.share_percent=100", "-f"])
         .arg(project.0.join("doc.tex"))
         .env("SATEX_CACHE", crate::support::test_cache())
@@ -169,6 +169,41 @@ fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back
     assert!(so_far < row && row < back, "{stderr}");
     assert!(stderr.matches("`\\stays` is never defined").count() == 1, "a finding shows once: {stderr}");
     assert!(stdout.contains("stays") && !stdout.contains("onlyinthefirstrun"), "{stdout}");
+}
+
+/// Intuition: a lint whose standard error is no terminal (a batch job, a log file) has nobody
+/// who watches the findings of the lines read so far: it makes none, unless `stream.piped`
+/// asks for them, and its result is the same. Each such set is a copy of the run concluded and
+/// linted. Bug pinned: they cost Lars 37.5 s of a 709 s lint with stdout in a file.
+#[test]
+fn a_lint_without_a_terminal_hands_on_nothing_while_it_goes_on() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "\\makeatletter\n\\ifcsname r@two\\endcsname\\else\\onlyinthefirstrun\\fi\n\nText \\stays.\n\n\\section{Two}\\label{two}\n";
+    let project = project("cli-batch", &[("doc.tex", &document(body))]);
+    let lint = |piped: &str| {
+        let out = crate::support::satex()
+            .args(["lint", "-vv", "--set", "limits.seconds=0", "--set", &format!("stream.piped={piped}")])
+            .args([
+                "--set",
+                "stream.after_ms=0",
+                "--set",
+                "stream.every_ms=0",
+                "--set",
+                "stream.share_percent=100",
+                "-f",
+            ])
+            .arg(project.0.join("doc.tex"))
+            .env("SATEX_CACHE", crate::support::test_cache())
+            .output()
+            .unwrap();
+        (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let ((batch, quiet), (piped, shown)) = (lint("false"), lint("true"));
+    assert!(!quiet.contains("lines read so far") && !quiet.contains("satex: prefix at step"), "{quiet}");
+    assert!(shown.contains("satex: prefix at step"), "{shown}");
+    assert_eq!(batch, piped, "the findings do not depend on who watches the run");
 }
 
 /// The early findings of `codes` and the run's, for a document with the kernel and packages.

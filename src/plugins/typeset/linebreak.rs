@@ -37,7 +37,7 @@ pub fn lines(
     let par = line.and_then(|l| paragraph(facts, path, l));
     let olds = par.map(|(from, to)| old_words(text, facts, from, to)).unwrap_or_default();
     // no paragraph of the run there: the font most of the document's text was set in
-    let fallback = {
+    let fallback = || {
         let mut count = std::collections::HashMap::<u16, usize>::new();
         for spot in &text.at {
             *count.entry(spot.font_state).or_default() += 1;
@@ -50,8 +50,12 @@ pub fn lines(
             .filter(|&f| f != 0)
     };
     // the parameters the run broke the paragraph's lines with: the last record within it
-    let here = |&&(at, _): &&(u32, Params)| par.is_some_and(|(from, to)| (from + 1..=to).contains(&(at as usize)));
-    let params = match text.breaks.iter().rev().find(here) {
+    // (ascending: found by halving, so a request costs the paragraph, not the document)
+    let last = par.and_then(|(from, to)| {
+        let upto = text.breaks.partition_point(|&(at, _)| at as usize <= to);
+        text.breaks[..upto].last().filter(|&&(at, _)| at as usize > from)
+    });
+    let params = match last {
         Some(&(_, p)) => p,
         None => {
             let width = facts.dimen("hsize")?;
@@ -70,7 +74,7 @@ pub fn lines(
         items.push(Kp::Box { w: indent, h: 0, d: 0, chr: None, lig: 0 });
         origin.push((0, 0));
     }
-    let (mut cursor, mut font, mut sf) = (0, olds.first().map(|o| o.1).or(fallback)?, 1000);
+    let (mut cursor, mut font, mut sf) = (0, olds.first().map(|o| o.1).or_else(fallback)?, 1000);
     for (k, Word { text: word, width }) in words.iter().enumerate() {
         // the run's own word here: its font, and the font of the space after it
         let found = olds[cursor.min(olds.len())..].iter().position(|o| o.0 == *word).map(|i| cursor + i);
@@ -243,9 +247,13 @@ fn paragraph(facts: &Facts, path: &str, line: u32) -> Option<(usize, usize)> {
     // the same file however the client names it: absolute, or relative to the project
     let same =
         |f| a.file_name(f) == path || std::path::Path::new(path).ends_with(a.file_name(f).trim_start_matches("./"));
-    let i = text.site.iter().position(|s| s.line == line + 1 && same(s.file))?;
-    let from = text.pars.iter().rev().find(|&&p| p as usize <= i).map_or(0, |&p| p as usize);
-    let to = text.pars.iter().find(|&&p| p as usize > i).map_or(text.at.len(), |&p| p as usize);
+    // named once, not per character
+    let files: Vec<_> =
+        (0..a.files.len()).filter_map(|f| crate::engine::tex::FileId::try_from(f).ok()).filter(|&f| same(f)).collect();
+    let i = text.site.iter().position(|s| s.line == line + 1 && files.contains(&s.file))?;
+    let next = text.pars.partition_point(|&p| p as usize <= i);
+    let from = next.checked_sub(1).map_or(0, |k| text.pars[k] as usize);
+    let to = text.pars.get(next).map_or(text.at.len(), |&p| p as usize);
     Some((from, to))
 }
 

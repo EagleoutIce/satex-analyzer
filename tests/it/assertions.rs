@@ -164,3 +164,22 @@ fn an_assumption_with_a_negated_relation_narrows_the_right_way() {
     let found = outcomes(&analysis);
     assert!(found.iter().any(|f| f.starts_with("assertion-proved:")), "{found:?}");
 }
+
+/// Text that surely fills a page: TeX breaks it, satex assumes pages break only where forced and
+/// keeps the counter at 1. Pins the assertion on `\thepage` there proved, though TeX is on page 4:
+/// the assumption was taken silently on a sure fill, and a proof rested on it.
+#[test]
+fn an_assertion_on_the_page_of_text_that_fills_pages_is_not_proved() {
+    if !installed() {
+        return;
+    }
+    let mut cfg = crate::support::config();
+    cfg.lint_off.retain(|code| code != "assertion-proved");
+    let paragraph = "Some words of a paragraph that goes on for a while to fill the lines of the page. ".repeat(4);
+    let body = vec![paragraph; 80].join("\n\n");
+    let source = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n{body}\n%\\satex@assert{{\\thepage < 2}}\nx\n\\end{{document}}\n"
+    );
+    let found = outcomes(&Machine::analyze(&source, None, &cfg));
+    assert!(found.iter().any(|f| f.starts_with("assertion-unknown") && f.contains("forced-page-breaks")), "{found:?}");
+}

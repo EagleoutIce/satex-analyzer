@@ -485,6 +485,23 @@ fn a_tool_setting_is_no_part_of_a_cache_key() {
     assert_ne!(key(&|c| c.limits.choices += 1), plain, "a limit of the run keys the caches");
 }
 
+/// Intuition: how many runs a build makes (`limits.build_runs`) and after which it widens what
+/// still changes (`limits.build_widen_after`) are the build driver's: a package load in any run
+/// sees the files the run before left, which each segment checks by its lookups and stamps. So
+/// they key no package cache. Bug pinned: a lint under `--set limits.build_runs=1` built all 151
+/// of Lars's package caches again ("root differs: configuration").
+#[test]
+fn a_build_setting_is_no_part_of_a_package_cache_key() {
+    let key = |edit: &dyn Fn(&mut Config)| {
+        let mut cfg = crate::support::config();
+        edit(&mut cfg);
+        serde_json::to_string(&cfg.interpretation(&|p| p.clone(), Default::default())).expect("encodes")
+    };
+    let plain = key(&|_| {});
+    assert_eq!(key(&|c| c.limits.build_runs = 1), plain, "limits.build_runs keys the caches");
+    assert_eq!(key(&|c| c.limits.build_widen_after += 1), plain, "limits.build_widen_after keys the caches");
+}
+
 /// Intuition: the kernel is read before the document, so what only the document's run reads
 /// cannot change it, and one kernel serves every such setting: stubs, opaque switches, the
 /// load switches, `pretex`, what a file expects, the build's runs. Where files are searched is

@@ -539,7 +539,7 @@ impl<'a> Machine<'a> {
     pub fn analyze_build(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
         match path.filter(|_| cfg.limits.build_runs > 1) {
             Some(path) => Machine::build(&mut checkpoint::Checkpoints::new(cfg), source, path, cfg, false),
-            None => Machine::analyze_once(source, path, cfg),
+            _ => Machine::analyze_build(source, path, cfg),
         }
     }
 
@@ -589,6 +589,7 @@ impl<'a> Machine<'a> {
         }
         let was = IN_BUILD.replace(true);
         let choices = LINE_CHOICES.replace(cfg.limits.line_choices.into());
+        let first = run;
         let mut analysis = loop {
             let before = elapsed(checkpoints);
             crate::util::progress::set_run(run, runs);
@@ -724,8 +725,14 @@ impl<'a> Machine<'a> {
                     // texts: a widening, so the build settles. The first run read no
                     // file, so its lines changing is the usual second run. Lines only
                     // added (`\bibcite`) stay exact. Once widened, a file is only
-                    // joined, so its text only grows.
+                    // joined, so its text only grows. A file the build before left joined stays
+                    // so: this build's first run read the join, and a text the join holds ends
+                    // the build as it ended that one.
+                    let left_joined = || {
+                        run == first && now.as_deref().is_some_and(|t| t.chars().any(crate::engine::tex::written_join))
+                    };
                     let widen = widened.contains(&at)
+                        || left_joined()
                         || run > u32::from(cfg.limits.build_widen_after)
                             && text
                                 .as_ref()
@@ -1290,9 +1297,9 @@ impl<'a> Machine<'a> {
         let out = f(self);
         self.restore_path(state);
         // The uses go on: a copy starts without them ([`crate::engine::env::LastUse`]).
-        let touched = std::mem::take(&mut self.env.touched);
+        let touched = (std::mem::take(&mut self.env.touched), std::mem::take(&mut self.env.kind_touched));
         (self.env, self.out.limits) = (env, limits);
-        self.env.touched = touched;
+        (self.env.touched, self.env.kind_touched) = touched;
         let facts = &mut self.out.facts;
         facts.diagnostics = kept.0;
         facts.occurrences.truncate(kept.1);

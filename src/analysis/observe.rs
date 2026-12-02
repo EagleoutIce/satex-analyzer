@@ -1739,14 +1739,14 @@ pub fn page_fill(m: &mut Machine) {
     // a length with no upper bound may have filled one more page by here, or any number
     let open = length.is_any() || length.hi >= crate::engine::value::MAX_DIMEN;
     let may = if open { sure + 1 } else { past(length.hi) };
-    // pdfTeX breaks a page that fills: where satex does not, it names the assumption once
-    if may > sure && !m.out.facts.diagnostics.iter().any(|d| d.code == "forced-page-breaks") {
+    // pdfTeX breaks a page that fills, surely or maybe: satex does not, so it names the assumption once
+    if may > 0 && !m.out.facts.diagnostics.iter().any(|d| d.code == "forced-page-breaks") {
         let span = m.call_site(Span::default());
         m.diagnose(
             crate::analysis::facts::Severity::Assumption,
             "forced-page-breaks",
             span,
-            "the page may fill here, and pages are assumed to break only where forced: page numbers from here on may be larger (`analysis.assume_forced_page_breaks`)".into(),
+            "the page fills or may fill here, and pages are assumed to break only where forced: page numbers from here on may be larger (`analysis.assume_forced_page_breaks`)".into(),
         );
     }
     let text = &mut m.out.facts.text;

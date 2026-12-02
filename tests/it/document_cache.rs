@@ -66,6 +66,7 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
             sorted(std::mem::take(&mut facts.shapes)),
             sorted(std::mem::take(&mut facts.csnames)),
             sorted(std::mem::take(&mut facts.spaces)),
+            sorted(std::mem::take(&mut facts.overfull)),
         );
         (maps, x)
     };
@@ -330,6 +331,51 @@ fn an_edited_document_builds_from_the_last_builds_files() {
     assert!(more.build_runs > 1 && !served(&more), "{} runs", more.build_runs);
     assert_eq!(differs_unordered(&analyze(&doc, &label, &fresh), &more), None, "differs from a build from nothing");
     assert!(served(&analyze(&doc, &label, &cfg)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a build ends on the first run whose files lie in the ones it read. Where the runs
+/// kept moving a line, that line is a join when the build ends (`\qc` is 0, 0, 1 over three runs,
+/// so run 4 reads "0 or 1"). The next build starts from these files. Its first run reads the join
+/// and writes a text the join holds, which is the same end. The bug it pins: the new build
+/// compared its exact text with the join, called the file changed and ran the whole body again
+/// (Lars: 150 s more for a typed word, and for opening a chapter in the editor). It also ended
+/// on other values than a build from nothing, so the result hung on what was built before.
+#[test]
+fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
+    if !installed() {
+        return;
+    }
+    let dir = project("joined");
+    let cfg = config(&dir);
+    let doc = dir.join("doc.tex");
+    let text = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\\makeatletter\
+            \\providecommand\\qa{{0}}\\providecommand\\qb{{0}}\\providecommand\\qc{{0}}\
+            \\AtEndDocument{{\\immediate\\write\\@auxout{{\\gdef\\string\\qa{{1}}}}\
+            \\immediate\\write\\@auxout{{\\gdef\\string\\qb{{\\qa}}}}\
+            \\immediate\\write\\@auxout{{\\gdef\\string\\qc{{\\qb}}}}}}\\makeatother\
+            \\begin{{document}}Value \\qc. {body}\\end{{document}}\n"
+        )
+    };
+    let fresh = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
+    // The files a build leaves go into the document cache with it: read from one that keeps none.
+    let nothing = analyze(&doc, &text(""), &fresh);
+    let joined = nothing.build_files.iter().any(|(_, t)| t.chars().any(satex::engine::tex::written_join));
+    assert!(joined, "the build ends on a joined line: {:?}", nothing.build_files);
+    let first = analyze(&doc, &text(""), &cfg);
+    let widened = u32::from(cfg.limits.build_widen_after) + 1;
+    assert!(first.build_runs > widened, "the third value moves past the widening: {}", first.build_runs);
+    // A typed word: the run reads the join and writes what it holds.
+    let word = analyze(&doc, &text("More."), &cfg);
+    assert!(!served(&word) && !word.stopped(), "{:?} {:?}", word.package_caches, word.limits);
+    assert_eq!(word.build_runs, 1, "a run that writes what its files hold ends the build");
+    assert_eq!(
+        differs_unordered(&analyze(&doc, &text("More."), &fresh), &word),
+        None,
+        "differs from a build from nothing"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

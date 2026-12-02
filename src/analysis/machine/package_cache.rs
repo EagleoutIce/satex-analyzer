@@ -124,7 +124,7 @@ const REWRITTEN: &str = "not stored: another instance rewrote it first";
 const ANY: u64 = 0;
 /// The root part of the `\read` streams. Most packages never touch a stream,
 /// yet one left open by the document keys every package loaded after it.
-const STREAMS: &str = "open read streams";
+pub(super) const STREAMS: &str = "open read streams";
 /// The root part of the calls below the innermost enclosing one.
 const OUTER_CALLS: &str = "outer enclosing expansions";
 /// The root part of the call sites whose repeats still count.
@@ -1497,7 +1497,7 @@ impl Machine<'_> {
     }
 
     /// State every package sees, no read set tracks: config, engine, prefixes, first expansion repeats.
-    fn fixed_state(&self, site: Span) -> Vec<(String, u64)> {
+    pub(super) fn fixed_state(&self, site: Span) -> Vec<(String, u64)> {
         let (digest, _) = codec::with(hash_mode(self, false), || {
             let mut parts: Vec<(String, u64)> = Vec::new();
             let mut hash = Fnv::new();
@@ -1638,7 +1638,10 @@ impl Machine<'_> {
 
     /// The state a load begins in, which its reads are compared with.
     fn before_state(&self) -> Before {
+        // A snapshot to compare the load's reads with is no use of the names ([`crate::engine::env::LastUse`]).
+        let noting = self.env.touched.noting(false);
         let slots = self.env.bindings(self.out.interner.len());
+        self.env.touched.noting(noting);
         let graph = &self.out.graph;
         let counters = ALLOCATION_COUNTERS
             .map(|n| {
@@ -2389,13 +2392,12 @@ impl Machine<'_> {
                         }
                     }
                     let mut want = resume;
-                    // A recording around this load takes on what the served segments read.
+                    // A tree keyed on the streams reads them: a recording around this load takes
+                    // that on, and so does a rerun that skips the load ([`Machine::rejoin`]).
                     let adopting = self.package_capture.is_some();
-                    if adopting {
-                        for (part, used) in OPENABLE.iter().zip(self.open_counters()) {
-                            if tree.root.iter().any(|(p, v)| p == part && *v != ANY) {
-                                used.set(used.get() + 1);
-                            }
+                    for (part, used) in OPENABLE.iter().zip(self.open_counters()) {
+                        if tree.root.iter().any(|(p, v)| p == part && *v != ANY) {
+                            used.set(used.get() + 1);
                         }
                     }
                     'chain: loop {
@@ -2597,6 +2599,11 @@ impl Machine<'_> {
             let path = roots.decode(path);
             if crate::caches::format::content_hash(Path::new(&path)) != Some(*hash) {
                 return Err(format!("content changed: {path}"));
+            }
+            // Served, the segment stands for a read of the build's own text it stamped: that
+            // changes between the build's runs, and a run resuming past here holds only while it does.
+            if crate::project::overlay::holds(Path::new(&path)) {
+                crate::project::overlay::noted(Path::new(&path));
             }
         }
         if node.pseudo != self.pseudo_levels() {
@@ -4005,7 +4012,11 @@ impl Machine<'_> {
         }
         self.note_pending_lines();
         let bridged = self.package_capture.as_ref().is_some_and(|rec| rec.log.children.len() > rec.marks.children);
-        let Some(mut node) = self.encode_segment(mark) else {
+        // Reading what the segment wrote to store it is no use of it ([`crate::engine::env::LastUse`]).
+        let noting = self.env.touched.noting(false);
+        let node = self.encode_segment(mark);
+        self.env.touched.noting(noting);
+        let Some(mut node) = node else {
             return self.spoil_recording("a segment could not be written");
         };
         let Some(rec) = self.package_capture.as_mut() else { return };

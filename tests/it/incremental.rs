@@ -191,6 +191,80 @@ fn a_rerun_resumes_where_the_document_begins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A build of a document whose preamble opens and sums a file the body writes (a note column's
+/// `.slnc`), with `between` on the line before `\begin{document}`, and whose body writes what it got from
+/// it to `\jobname.sum`: what that file held, and the steps the build's last run skipped. The
+/// file reads `a`, then `b` for good: three runs, the third the first to find the file the run
+/// before found too (one that appears adds a file to the run's table, which no rejoin bridges).
+fn summed(between: &str, rejoin: bool) -> (Option<String>, u64) {
+    let dir = crate::support::tmp_root().join(format!(
+        "incremental-rejoin-{rejoin}-{}-{}",
+        between.len(),
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text = format!(
+        r"\documentclass{{article}}
+\newread\notes
+\immediate\openin\notes=\jobname.nts
+\edef\notesum{{\pdfmdfivesum file {{\jobname.nts}}}}
+\def\one{{1}}\relax
+\def\two{{2}}\relax
+\def\three{{3}}\relax
+{between}\relax
+\begin{{document}}
+Text.
+\ifeof\notes \def\noteline{{none}}\else \read\notes to\noteline \fi
+\newwrite\sumout
+\immediate\openout\sumout=\jobname.sum
+\immediate\write\sumout{{\notesum:\copied:\noteline}}
+\immediate\closeout\sumout
+\newwrite\noteout
+\immediate\openout\noteout=\jobname.nts
+\def\none{{none}}
+\immediate\write\noteout{{\ifx\noteline\none a\else b\fi}}
+\immediate\closeout\noteout
+\end{{document}}
+"
+    );
+    std::fs::write(&main, &text).unwrap();
+    let mut cfg = crate::support::config();
+    // A state on every line that ends quiet, all of them kept.
+    (cfg.cache.rejoin, cfg.limits.checkpoint_steps, cfg.limits.checkpoints) = (rejoin, 1, 64);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let analysis = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(analysis.build_runs > 1, "the build ran once");
+    let sum = analysis.written.iter().find(|(name, _)| name.ends_with(".sum")).and_then(|(_, text)| text.clone());
+    (sum, checkpoints.skipped)
+}
+
+/// Intuition: a build's rerun resumes before the first file it reads that changed. A build file
+/// the preamble reads (scrlayer-notecolumn sums and opens its `.slnc` there) sends every rerun
+/// back into the preamble, though nothing up to `\begin{document}` reads what it found. Once
+/// past that read the rerun's state equals the last run's apart from those names and that
+/// stream, so it goes on from the last run's state where the document begins, with its own
+/// values of them. Where the rest of the preamble reads one (`\copied`), it must run that rest.
+/// Bug pinned: Lars ran 150M steps of preamble again in runs 2 and 3 (16 s each).
+#[test]
+fn a_rerun_rejoins_the_last_run_where_the_preamble_left_the_build_file_alone() {
+    if !installed() {
+        return;
+    }
+    let alone = r"\def\copied{none}";
+    let (sum, skipped) = summed(alone, true);
+    assert!(skipped > 0, "the rerun ran the preamble again");
+    assert_eq!((sum.clone(), 0), summed(alone, false), "a rejoined rerun writes what a full one writes");
+    assert!(sum.as_deref().is_some_and(|s| s.trim_end().ends_with(":none:b") && !s.starts_with(':')), "{sum:?}");
+    // The line before the document reads the sum: the rerun runs it, and copies this run's sum.
+    let read = r"\edef\copied{\notesum}";
+    let (sum, skipped) = summed(read, true);
+    assert_eq!(skipped, 0, "the rerun skipped a stretch that read the build file's sum");
+    assert_eq!((sum, 0), summed(read, false));
+}
+
 /// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads
 /// back under a name of its own (a note column's `.slnc`) changes from run to run: that is the
 /// build, and the read log sends the rerun back before its read. Bug pinned: such a file
@@ -810,6 +884,43 @@ fn a_word_typed_in_a_chapter_of_a_long_report_runs_its_paragraph() {
         let share = if n == 0 { FIRST } else { LATER };
         assert!(ran * share <= all, "typed {typed}: ran {ran} of {all} steps");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a run that resumes inside an edited file reads the rest of the new text, so what it
+/// read of that file is the new text. Every checkpoint taken after the file is closed stands on
+/// that read. Bug pinned (Lars): the read log kept the entry of the text before the edit. So after
+/// one typed word in a chapter no checkpoint of a later chapter held any more: a word typed two
+/// chapters on resumed inside the first edited chapter (446 M steps, 150 to 180 s), and opening a
+/// file in the editor, which changes no text, ran the rest of the document again (101 s).
+#[test]
+fn an_edit_in_a_later_chapter_resumes_there_after_an_edit_in_an_earlier_one() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-two-chapters");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in &report(6, 3) {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let (main, early, late) = (dir.join("main.tex"), dir.join("ch1.tex"), dir.join("ch4.tex"));
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg);
+    Machine::build(&mut checkpoints, &read(&main), &main, &cfg, true);
+    // Paragraph k of chapter c, section s is c * 3 + s (`report`).
+    std::fs::write(&early, read(&early).replacen("Paragraph 4. Some", "Paragraph 4! Some", 1)).unwrap();
+    Machine::build(&mut checkpoints, &read(&main), &main, &cfg, true);
+    // The same texts again: the run's end is the answer, nothing runs.
+    Machine::build(&mut checkpoints, &read(&main), &main, &cfg, true);
+    assert_eq!(checkpoints.ran.0, 0, "nothing changed, and the run took steps: resumed at {:?}", checkpoints.resumed);
+    std::fs::write(&late, read(&late).replacen("Paragraph 13. Some", "Paragraph 13! Some", 1)).unwrap();
+    let incremental = Machine::build(&mut checkpoints, &read(&main), &main, &cfg, true);
+    let at = checkpoints.resumed.clone();
+    assert!(at.as_ref().is_some_and(|(path, _)| path.ends_with("ch4.tex")), "resumed at {at:?}");
+    let full = Machine::build(&mut Checkpoints::new(&cfg), &read(&main), &main, &cfg, true);
+    assert_eq!(first_difference(&said(&incremental), &said(&full)), None, "resumed at {at:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

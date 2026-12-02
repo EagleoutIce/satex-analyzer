@@ -102,6 +102,11 @@ pub(crate) fn stamp(path: &Path) -> Option<(u64, u64)> {
 /// does not. Memoized per [`stamp`], in this process and in the cache
 /// directory ([`load_hashes`]), so an unchanged file is read once.
 pub(crate) fn content_hash(path: &Path) -> Option<u64> {
+    // What the run reads where the overlay holds the file (a build's own `.aux`, an unsaved buffer),
+    // not a copy on disk: a segment that read the build's file is stamped by the text it read.
+    if let Some(text) = crate::project::overlay::text(path) {
+        return Some(bytes_hash(text.as_bytes()));
+    }
     let stamp = stamp(path)?;
     let memo = HASHES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((known, hash)) = memo.known.get(path)

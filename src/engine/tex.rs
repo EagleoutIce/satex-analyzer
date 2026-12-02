@@ -270,6 +270,12 @@ pub fn written_unknown(class: TextClass, one: bool) -> char {
     char::from_u32(WRITTEN_UNKNOWN + u32::from(class.0 & !TextClass::HEX.0) * 2 + u32::from(one)).unwrap_or(UNKNOWN_ANY)
 }
 
+/// Whether `c` is a character only a join writes into a build file: unknown text, a number's
+/// interval, a choice of lines or of texts.
+pub fn written_join(c: char) -> bool {
+    c as u32 >= WRITTEN_UNKNOWN
+}
+
 /// The class and lower bound a [`written_unknown`] character stands for.
 pub fn written_class(c: char) -> Option<(TextClass, bool)> {
     let i = (c as u32).checked_sub(WRITTEN_UNKNOWN).filter(|i| *i < 256)?;

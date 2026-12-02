@@ -579,6 +579,9 @@ cache:  # the interpreted kernel and packages kept between runs
   document: true  # keep each document's whole analysis: an unchanged rerun executes nothing
     #! affects: speed
     #! example: off: every run reads the document again, its packages from their caches
+  rejoin: true  # a build's rerun goes on from the last run's state where the document begins once its own state equals it there, apart from names and streams the preamble left alone since
+    #! affects: speed
+    #! example: off: a build file read in the preamble (a note column's `.slnc`) runs the rest of the preamble again in every rerun
   index:  # packages `satex cache build` prepares, or, when
                             # empty, whatever ordinary runs already found
                             # expensive to interpret (measured, not a hand-picked list)
@@ -878,6 +881,9 @@ stream:  # a run's findings while it goes on: the editor, the playground and a t
   share_percent: 5  # the share of a run's time the updates may take at most: after an update that took t, the next waits t * (100 - share) / share
     #! affects: speed
     #! example: `2`: a big document updates rarely, its run takes 2 % longer at most
+  piped: false  # whether satex lint shows them where standard error is no terminal. Off, a batch lint makes none and saves their time
+    #! affects: speed
+    #! example: `true`: a lint piped into a log shows the findings of the lines read so far there
 
 type_plugins:  # editor features by type, grouped by category: widget, hover, completion, lint, incremental (satex query type-plugins)
   color:  # color names and xcolor expressions
@@ -1538,6 +1544,8 @@ A package is cached per **read set**: the meanings, registers, hooks, options an
 - **`satex cache build`** prepares the kernel and `cache.index.packages` (or named packages) for `cache.index.engines`, in parallel on `limits.threads`. It reports progress per package and only rebuilds stale ones (`--refresh` forces).
 - **Background builder** (`cache.background: ask|yes|no`, default `ask`). The first run on a terminal asks once whether satex may prepare the kernels and the installed packages in the background. The editor asks the same once. The answer goes into the global config. On yes, a detached process at the lowest priority runs `satex cache build --background`: the kernel of each engine cached here, then `cache.index.common`, then the packages runs here loaded, then the `cache.index.most_loaded` (200) packages installed packages load most. There is one builder per cache directory. It takes no build lock, so a run never waits on it. It ends `full` when the cache directory reaches `limits.cache_size`, and it never evicts another cache to make room. Once it is done, full or failed, it does not start again until a new satex build. Without `nice` in `/usr/bin` or `/bin` it runs at normal priority, and `satex cache` says so. Only a terminal run whose input and output are both terminals asks, and never `install`, `query`, `gui` or an interactive trace. `satex cache` shows its state, `satex cache stop` stops it until `satex cache build --background` resumes it. `SATEX_NO_SETUP` or `CI` set never asks nor starts it.
 - **Pruning** keeps this build's kernel and four recent ones, then trims by `limits.cache_size` (2 GiB) least-recently used. `satex cache prune` does only that.
+
+A build's **rerun** resumes from the last saved state before the first file it reads that changed. A build file read in the preamble (scrlayer-notecolumn sums and opens its `.slnc` there) would send every rerun back into the preamble. So once the rerun is past that read, it compares its state with the last run's on the same line. Where they differ only in names and `\read` streams that the rest of the preamble never read nor set, and every file that rest read is unchanged, the rerun goes on from the last run's state where the document begins, with its own values of those names (`cache.rejoin`, on by default). The rest of the preamble then runs alike in both runs. A load served from its cache counts as a read of what its key holds. `-vv` says why a rerun did not go on so.
 
 A **document cache** keeps a run's whole analysis, one file per document (`cache.document`, on by default). A run of the edited text, or under other settings, replaces it. `satex cache show document` lists the documents with size and age.
 

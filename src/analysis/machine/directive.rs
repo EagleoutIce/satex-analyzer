@@ -191,7 +191,13 @@ impl Machine<'_> {
     /// `%\satex@assert{cond}`: whether `cond` holds on this path.
     fn assert(&mut self, span: Span, text: &str) {
         let Some(atoms) = self.condition(span, text) else { return };
+        // A named assumption may have left out what TeX does: decided under it, it is not proved.
+        let assumed = self.assumptions();
         let (code, message) = match combine(&atoms) {
+            Some(v) if !assumed.is_empty() => {
+                let verdict = if v { "holds" } else { "fails" };
+                (OPEN, format!("`{text}` {verdict} if {}{}", assumed.join(", "), self.witness(&atoms)))
+            }
             Some(true) => (HOLDS, format!("`{text}` holds{}", self.witness(&atoms))),
             Some(false) if self.exact_path() => (FAILS, format!("`{text}` fails{}", self.witness(&atoms))),
             Some(false) => {
@@ -367,6 +373,17 @@ impl Machine<'_> {
             self.pop_frame();
         }
         (result, rest)
+    }
+
+    /// The named assumptions this path took (`forced-page-breaks`, ...), as `` `code` ``.
+    fn assumptions(&self) -> Vec<String> {
+        let mut codes: Vec<String> = (self.out.facts.diagnostics.iter())
+            .filter(|d| d.severity == Severity::Assumption)
+            .map(|d| format!("`{}` holds", d.code))
+            .collect();
+        codes.sort_unstable();
+        codes.dedup();
+        codes
     }
 
     /// Whether this path is exact (approximated nothing). A failure on an exact

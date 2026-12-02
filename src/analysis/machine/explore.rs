@@ -324,7 +324,7 @@ pub(super) struct Drive {
     nested: bool,
     paths: Paths,
     keep_errors: bool,
-    mark: u64,
+    pub(super) mark: u64,
     commands: u64,
 }
 
@@ -521,6 +521,7 @@ impl Machine<'_> {
             }
             if !ended && paths.top {
                 self.env.touched.tick(self.out.steps);
+                self.env.kind_touched.tick(self.out.steps);
                 self.probe_convergence();
             }
             let spliced = self.spliced();

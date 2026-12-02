@@ -2206,6 +2206,91 @@ fn request_lines_of_cached_children_replay_with_their_parent() {
     assert_eq!(differing_facts(&run_cold(&dir, document), &third), Vec::<String>::new());
 }
 
+/// Intuition: a package that reads a file its build writes (scrlayer-notecolumn sums and opens
+/// the `.slnc`) is stamped by the text it read, which is the build's own, held beside the disk.
+/// So the next build, which writes the same file, serves the package in every run. Bug pinned:
+/// the stamp was hashed from the disk, where the build's file is not, so no segment past the
+/// read could be written ("a segment could not be written"): every rerun read the package on
+/// from there, and Lars built 17 package caches again in every warm lint. A stale copy on disk
+/// would have stamped text the run never read.
+#[test]
+fn a_package_that_reads_a_build_file_is_served_in_every_run() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(
+        crate::support::tmp_root().join(format!("cache-build-file-{}", std::process::id())),
+    );
+    std::fs::write(
+        dir.join("notes.sty"),
+        "\\ProvidesPackage{notes}\n\\newread\\notes\n\\immediate\\openin\\notes=\\jobname.nts\n\
+         \\edef\\notesum{\\pdfmdfivesum file {\\jobname.nts}}\n\\def\\notesone{1}\n",
+    )
+    .unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\nText \\notesum.\n\
+                \\newwrite\\noteout\\immediate\\openout\\noteout=\\jobname.nts\n\
+                \\immediate\\write\\noteout{a}\\immediate\\closeout\\noteout\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let lint = || {
+        let out = crate::support::satex()
+            .args(["lint", "-vv", "--set", "limits.seconds=0", "--set", "cache.document=false", "-f"])
+            .arg(dir.join("main.tex"))
+            .env("SATEX_CACHE", dir.join("cache"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let (first, second) = (lint(), lint());
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(first.contains("build run 2"), "{first}");
+    for log in [&first, &second] {
+        assert!(!log.contains("notes is recorded only up to"), "{log}");
+    }
+    assert!(!second.contains("notes: ") && !second.contains(" built ("), "{second}");
+}
+
+/// Intuition: a load served from its cache stands for reading the files its segments stamped,
+/// so a later run that resumes past it holds only while they do. A build file the package sums
+/// in the preamble changes from run to run: the rerun must sum it anew. Bug pinned: a served
+/// segment checked the stamp but logged no read, so the third run of a warm build resumed in the
+/// body with the second run's sum of a file that had changed since.
+#[test]
+fn a_served_load_counts_as_a_read_of_what_it_stamped() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(
+        crate::support::tmp_root().join(format!("cache-stamp-read-{}", std::process::id())),
+    );
+    std::fs::write(
+        dir.join("notes.sty"),
+        "\\ProvidesPackage{notes}\n\\newread\\notes\n\\immediate\\openin\\notes=\\jobname.nts\n\
+         \\edef\\notesum{\\pdfmdfivesum file {\\jobname.nts}}\n\\def\\notesone{1}\n",
+    )
+    .unwrap();
+    // The file reads `a` once, then `b` for good: three runs.
+    let text = "\\documentclass{article}\n\\usepackage{notes}\n\\begin{document}\nText.\n\
+                \\ifeof\\notes \\def\\noteline{none}\\else \\read\\notes to\\noteline \\fi\n\\def\\none{none}\n\
+                \\newwrite\\sumout\\immediate\\openout\\sumout=\\jobname.sum\n\
+                \\immediate\\write\\sumout{\\notesum}\\immediate\\closeout\\sumout\n\
+                \\newwrite\\noteout\\immediate\\openout\\noteout=\\jobname.nts\n\
+                \\immediate\\write\\noteout{\\ifx\\noteline\\none a\\else b\\fi}\\immediate\\closeout\\noteout\n\\end{document}\n";
+    let main = dir.join("main.tex");
+    std::fs::write(&main, text).unwrap();
+    let mut cfg = latex(&dir);
+    cfg.cache.index.auto = true;
+    let build = || {
+        let analysis = Machine::build(&mut satex::analysis::machine::Checkpoints::new(&cfg), text, &main, &cfg, false);
+        satex::project::overlay::clear();
+        let sum = analysis.written.iter().find(|(name, _)| name.ends_with(".sum")).and_then(|(_, t)| t.clone());
+        (analysis.build_runs, sum)
+    };
+    let (cold, warm) = (build(), build());
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(cold.0, 3, "{cold:?}");
+    assert_eq!(cold, warm, "the warm build summed another file");
+}
+
 /// Intuition: package caching is one-time work outside `limits.seconds`, for the whole build. A
 /// rerun starts with the caching its build has done, so the budget and its own time count it
 /// once. Pins a rerun that knew only its own caching (none: run 1 cached all) and so charged run

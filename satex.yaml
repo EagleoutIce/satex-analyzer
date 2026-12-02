@@ -560,6 +560,9 @@ cache:  # the interpreted kernel and packages kept between runs
   document: true  # keep each document's whole analysis: an unchanged rerun executes nothing
     #! affects: speed
     #! example: off: every run reads the document again, its packages from their caches
+  rejoin: true  # a build's rerun goes on from the last run's state where the document begins once its own state equals it there, apart from names and streams the preamble left alone since
+    #! affects: speed
+    #! example: off: a build file read in the preamble (a note column's `.slnc`) runs the rest of the preamble again in every rerun
   index:  # packages `satex cache build` prepares, or, when
                             # empty, whatever ordinary runs already found
                             # expensive to interpret (measured, not a hand-picked list)
@@ -859,6 +862,9 @@ stream:  # a run's findings while it goes on: the editor, the playground and a t
   share_percent: 5  # the share of a run's time the updates may take at most: after an update that took t, the next waits t * (100 - share) / share
     #! affects: speed
     #! example: `2`: a big document updates rarely, its run takes 2 % longer at most
+  piped: false  # whether satex lint shows them where standard error is no terminal. Off, a batch lint makes none and saves their time
+    #! affects: speed
+    #! example: `true`: a lint piped into a log shows the findings of the lines read so far there
 
 type_plugins:  # editor features by type, grouped by category: widget, hover, completion, lint, incremental (satex query type-plugins)
   color:  # color names and xcolor expressions

@@ -851,11 +851,13 @@ pub struct StreamConfig {
     /// The share of the run's time the hand-ons may take at most: after one that took
     /// `t`, the next waits `t * (100 - share) / share`.
     pub share_percent: u8,
+    /// Whether `satex lint` hands them on where standard error is no terminal (a pipe, a file).
+    pub piped: bool,
 }
 
 impl Default for StreamConfig {
     fn default() -> StreamConfig {
-        StreamConfig { enabled: true, after_ms: 1000, every_ms: 2000, share_percent: 5 }
+        StreamConfig { enabled: true, after_ms: 1000, every_ms: 2000, share_percent: 5, piped: false }
     }
 }
 
@@ -2256,6 +2258,10 @@ pub struct Cache {
     /// Experimental: a build's rerun keeps the saved states of the run before and compares its
     /// own with them between paragraphs. `-vv` says how they differ. Nothing is reused yet.
     pub reruns: bool,
+    /// A build's rerun that resumed before a build file the preamble read (a note column's `.slnc`)
+    /// goes on from the last run's state where the document begins, once its own state equals the
+    /// last run's apart from names and streams nothing up to there used (`analysis::machine::Checkpoints`).
+    pub rejoin: bool,
     /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
     /// (its reads and its effect, in segments) and served where the state agrees with what it read.
     pub files: bool,
@@ -2288,6 +2294,7 @@ impl Default for Cache {
             tail: 256,
             document: true,
             reruns: false,
+            rejoin: true,
             files: false,
             background: Background::Ask,
         }
@@ -3703,6 +3710,9 @@ impl Config {
         // full run says, so they change nothing a cache holds.
         (l.checkpoints, l.checkpoint_steps, l.checkpoints_after_edit) = (0, 0, 0);
         l.checkpoint_memory = Default::default();
+        // How many runs a build makes and when it widens is the build's driver's: a load in any
+        // run sees the files the run before left, which its segments check by lookup and stamp.
+        (l.build_runs, l.build_widen_after) = (0, 0);
         settings
     }
 
