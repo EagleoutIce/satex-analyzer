@@ -427,7 +427,7 @@ struct MemoLog {
 }
 
 /// Where a record's part of the [`MemoLog`] begins.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct MemoMark {
     reads: usize,
     pre: usize,
@@ -568,7 +568,7 @@ pub type Guard = (Rc<Expr>, char, Rc<Expr>, bool);
 /// A number scan that read exactly one integer quantity: what it is as an [`Expr`], the
 /// value read, and the exact reads the scan logged for it (to take back when the consumer
 /// keeps the expression instead, [`Env::retract`]).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Scanned {
     pub expr: Rc<Expr>,
     pub value: i64,
@@ -643,7 +643,7 @@ impl Reads {
 
 /// The save stack at the point where paths split. Groups can open and close
 /// on one path only, so the stack is copied rather than trailed.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Fork {
     trail: usize,
     /// Its index in [`Env::floors`].
@@ -663,7 +663,7 @@ impl Fork {
 }
 
 /// What one path did to the bindings, relative to its [`Fork`].
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PathEnv {
     pub slots: Changed,
     journal: Journal,

@@ -97,6 +97,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **A rerun resumes right before a build file its preamble reads**, and goes on from the last run's state where the document begins once nothing since depends on it (`cache.rejoin`).
 - `perf` **A build that starts from joined build files ends on its first run**: opening a chapter file after a build no longer reruns the body.
 - `fix` **A run that resumes inside a file reads it as it is now.**
+- `perf` **A run from the command line resumes after an edit from the last run's states kept on disk** (`limits.checkpoint_disk`, 4 GiB), as a run in the editor does.
 - `fix` **A rerun counts the package caching of earlier runs once**, so its "took" time and `limits.seconds` are right: a 124 s rerun showed as 0.0 s.
 - `fix` **A widened build file keeps every text the run's paths wrote.** A second text replaced the first, so a `.lof` flipped between two versions until the run limit.
 - `fix` **A line of choices in a build file after a line ending in a control word or `%` is taken apart**, not run whole: the rerun saw only the last choice.

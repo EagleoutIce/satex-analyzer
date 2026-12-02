@@ -22,7 +22,7 @@ const RUNS: usize = 64;
 const PARTITIONS: usize = 2;
 
 /// A choice the running command met: its number of arms and the arm this run takes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Choice {
     pub(super) span: Span,
     pub(super) by: Sym,
@@ -34,7 +34,7 @@ pub(super) struct Choice {
 }
 
 /// A path parked between two commands.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Config {
     state: PathState,
     env: PathEnv,
@@ -48,7 +48,7 @@ pub(super) struct Config {
 
 /// Where a path stands, used to decide which paths join: its input stack
 /// (bottom first, without exhausted levels), its conditionals and its groups.
-#[derive(PartialEq, Clone)]
+#[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 struct Key {
     progress: u64,
     places: Vec<Place>,
@@ -61,7 +61,7 @@ struct Key {
 
 /// What a join of paths at one place loses: which mode, switches and
 /// waiting tokens go together (trace partitioning).
-#[derive(PartialEq, Clone)]
+#[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 struct Tag {
     mode: crate::engine::mode::Modes,
     catcodes: CatcodeTable,
@@ -76,7 +76,7 @@ struct Tag {
 pub(super) type Closing = crate::fixed::HashMap<Sym, (i64, i64)>;
 
 /// The one-of tokens being walked into, innermost last. A run's own: a copy starts with none.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Open(Rc<std::cell::RefCell<Vec<Sym>>>);
 
 impl Clone for Open {
@@ -161,7 +161,7 @@ impl Growth {
 }
 
 /// A command that branched, with the join of every state a path started it in.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Head {
     span: Span,
     progress: u64,
@@ -172,7 +172,7 @@ struct Head {
 }
 
 /// Where a loop was entered: the input levels, conditionals and groups at entry.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Loop {
     id: LoopId,
     depth: (usize, usize, usize),
@@ -208,7 +208,7 @@ struct Loop {
 /// One input level, by identity rather than by position. Not by a bare
 /// address, since a freed address is reused and addresses depend on
 /// allocation order. The list is held, so its address stays unique.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Level {
     Tokens(Rc<[Token]>),
     Returned(Vec<Token>),
@@ -251,7 +251,7 @@ fn level(frame: &Frame) -> Option<Level> {
 }
 
 /// The paths of one [`Machine::drive`].
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Paths {
     /// Where the paths split. Their bindings are stored as changes relative to it.
     fork: Option<Fork>,
@@ -290,7 +290,7 @@ pub(super) struct Paths {
 
 /// A dropped path with its error and place, and the diagnostic counts its
 /// command made (rolled back when dropped, restored if it continues).
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Shelved {
     config: Config,
     error: String,
@@ -317,7 +317,7 @@ enum Next {
 
 /// The state of a [`Machine::drive`] outside the machine: the enclosing
 /// command's state and the paths. Saved in checkpoints.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Drive {
     outer: (Vec<(usize, usize)>, Vec<Choice>, usize, bool),
     outer_unit: (Unit, bool),

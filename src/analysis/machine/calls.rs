@@ -20,7 +20,7 @@ use crate::engine::tex::{Meaning, Span, Sym, Token};
 pub(crate) type CallKey = (NodeId, Span, u64);
 
 /// A call being recorded. It ends when the main loop reads below input depth `base`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CallRec {
     key: CallKey,
     base: usize,
@@ -62,7 +62,7 @@ pub(crate) struct CallRec {
 /// What a kept effect needs to stand as it stood: lists, `\\aftergroup`
 /// tokens, conditionals, categories, pending prefixes. A run leaves all as
 /// it met them, so a replay changes none.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Stand {
     mode: (crate::engine::mode::Modes, crate::engine::mode::Modes, u8),
     page: (bool, bool),
@@ -101,7 +101,7 @@ impl Stand {
 /// What a run may have done besides assignments: reports, files, outputs,
 /// choices, slot changes no assignment replays, reads of the clock or the
 /// input line. Equal before and after means it did none.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Counts {
     said: [usize; 9],
     side: u64,
@@ -109,7 +109,7 @@ struct Counts {
     forks: (u64, u64, u64, u64),
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemoStart {
     mark: crate::engine::env::MemoMark,
     assignments: u64,
@@ -133,7 +133,7 @@ pub(crate) struct MemoStart {
 
 /// A site whose fact a run met, which a replay needs: it adds to an expansion's count, and a
 /// definition's fact stands as the run left it only where the site has one already.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Use {
     Expansion(Span, Sym),
     Definition(Span, Sym, Option<Sym>),
@@ -150,7 +150,7 @@ type Said = Rc<[(crate::engine::builtins::OccKind, String, Span)]>;
 /// A call's kept effect: called again on the same arguments while every
 /// name its run read holds what it held then, the call makes the run's
 /// assignments, each local or global as the run left it. Exact.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Memo {
     args: Rc<[Vec<Token>]>,
     /// Whether an argument holds a token of the user's own files.
@@ -224,7 +224,7 @@ impl CallRec {
 }
 
 /// Whether a definition's calls are still recorded for kept effects.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemoCode {
     misses: u16,
     kept: u32,
@@ -289,7 +289,7 @@ fn memo_key(code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>]) -> u64
 }
 
 /// One recorded run: the names it wrote with their final values, and the names it read.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Run {
     writes: Vec<(Sym, Option<Binding>)>,
     reads: Vec<Sym>,
@@ -318,7 +318,7 @@ struct Run {
 
 /// The position of an input frame: a token list and offset (the `Rc` is held
 /// so its address is not reused), tokens put back, or a place in a file.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 enum FrameMark {
     Tokens(Rc<[Token]>, usize),
     Returned(Vec<Token>),
@@ -352,7 +352,7 @@ fn frame_mark(frame: &super::Frame) -> FrameMark {
 }
 
 /// What the recorded runs of one call did.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CallRuns {
     runs: Vec<Run>,
     /// Never summarized: a run read past its own text, changed catcodes, or
@@ -1886,6 +1886,7 @@ pub(crate) const MISFITS: [&str; 8] =
 /// A build run's kept effects, handed to its rerun ([`Machine::export_memos`]). Names and
 /// lists mean the same in both runs (the rerun numbers them like the run before), files and
 /// vertices are looked up by path and site where an effect is taken ([`Machine::moved_memo`]).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemoCarry {
     memos: crate::fixed::LookupMap<u64, Vec<Rc<Memo>>>,
     seen: crate::fixed::LookupSet<u64>,

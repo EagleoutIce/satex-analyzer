@@ -110,7 +110,7 @@ Everything SaTeX noticed while interpreting the document: widened conditionals, 
 $ satex query diagnostics -f samples/paper.tex
 severity    code                count  message                         file            
 assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:9350:12
-assumption  forced-page-breaks  1      the page may fill here, and p…  paper.tex       @ paper.tex:82:15
+assumption  forced-page-breaks  1      the page fills or may fill he…  paper.tex       @ paper.tex:82:15
 assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20715:3
 assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20717:7
 assumption  clock-assumed       1      the document is assumed to be…  expl3-code.tex  @ expl3-code.tex:8203:38
@@ -158,7 +158,7 @@ id   kind     file
 2    input    texsys.cfg                                
 3    input    texsys.aux                                
 4    input    expl3.ltx                                 
-… 295 more lines omitted
+… 307 more lines omitted
 ```
 
 ## gaps

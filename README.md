@@ -606,8 +606,8 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx · 197.9k definitions · cached
-  packages   199 stored, 337.9 MiB
-  prepare    `satex cache build` builds 48 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +42
+  packages   423 stored, 655.1 MiB
+  prepare    `satex cache build` builds 107 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +101
 … 1 more line omitted
 ```
 

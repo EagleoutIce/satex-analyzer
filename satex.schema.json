@@ -3107,6 +3107,15 @@
           ],
           "x-example": "`checkpoint_body_share: 64` saves a state every few paragraphs of a long document"
         },
+        "checkpoint_disk": {
+          "default": "4.0 GiB",
+          "description": "most the saved states kept on disk for the next run from the command line may take together, in the cache directory. The least recently used document's go first. 0 = none on disk",
+          "type": "string",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`checkpoint_disk: 0` keeps no states on disk, a command-line run after an edit then runs the whole document"
+        },
         "checkpoint_meet_steps": {
           "default": 4194304,
           "description": "after an edit far from every saved state the text before the edit is run again to save states around it. At most this many steps past the edit's line",

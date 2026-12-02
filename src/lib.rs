@@ -350,6 +350,62 @@ pub mod fixed {
         }
     }
 
+    /// [`leaked`] for an optional pair that begins with one.
+    pub mod leaked_first {
+        pub fn serialize<S: serde::Serializer, K: serde::Serialize>(
+            v: &Option<(super::Str, K)>,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
+            serde::Serialize::serialize(v, s)
+        }
+        pub fn deserialize<'de, D: serde::Deserializer<'de>, K: serde::Deserialize<'de>>(
+            d: D,
+        ) -> Result<Option<(super::Str, K)>, D::Error> {
+            let v: Option<(String, K)> = serde::Deserialize::deserialize(d)?;
+            Ok(v.map(|(t, k)| (crate::caches::format::leak(&t), k)))
+        }
+    }
+
+    /// [`leaked`] for a set of pairs that begin with one.
+    pub mod leaked_set {
+        use serde::{Deserialize, Serialize};
+        pub fn serialize<S: serde::Serializer, K: Serialize>(
+            v: &super::HashSet<(super::Str, K)>,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
+            s.collect_seq(v)
+        }
+        pub fn deserialize<'de, D: serde::Deserializer<'de>, K: Deserialize<'de> + Eq + std::hash::Hash>(
+            d: D,
+        ) -> Result<super::HashSet<(super::Str, K)>, D::Error> {
+            let v: Vec<(String, K)> = Deserialize::deserialize(d)?;
+            Ok(v.into_iter().map(|(t, k)| (crate::caches::format::leak(&t), k)).collect())
+        }
+    }
+
+    /// [`leaked`] for a map whose keys are triples that begin with one.
+    pub mod leaked_keys {
+        use serde::{Deserialize, Serialize};
+        type Map<A, B, V> = super::LookupMap<(super::Str, A, B), V>;
+        pub fn serialize<S: serde::Serializer, A: Serialize, B: Serialize, V: Serialize>(
+            v: &Map<A, B, V>,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
+            s.collect_seq(v)
+        }
+        #[allow(clippy::type_complexity)]
+        pub fn deserialize<'de, D, A, B, V>(d: D) -> Result<Map<A, B, V>, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+            A: Deserialize<'de> + Eq + std::hash::Hash,
+            B: Deserialize<'de> + Eq + std::hash::Hash,
+            V: Deserialize<'de>,
+        {
+            let v: Vec<((String, A, B), V)> = Deserialize::deserialize(d)?;
+            Ok(v.into_iter().map(|((t, a, b), v)| ((crate::caches::format::leak(&t), a, b), v)).collect())
+        }
+    }
+
     /// [`leaked`] for pairs that end in one.
     pub mod leaked_pairs {
         pub fn serialize<S: serde::Serializer, K: serde::Serialize>(
@@ -363,6 +419,24 @@ pub mod fixed {
         ) -> Result<Vec<(K, super::Str)>, D::Error> {
             let v: Vec<(K, String)> = serde::Deserialize::deserialize(d)?;
             Ok(v.into_iter().map(|(k, t)| (k, crate::caches::format::leak(&t))).collect())
+        }
+    }
+
+    /// Serde for an optional date and time: nanoseconds since 1970 and the offset in seconds.
+    pub mod datetime {
+        type Raw = Option<(i128, i32)>;
+        pub fn serialize<S: serde::Serializer>(t: &Option<time::OffsetDateTime>, s: S) -> Result<S::Ok, S::Error> {
+            let raw: Raw = t.map(|t| (t.unix_timestamp_nanos(), t.offset().whole_seconds()));
+            serde::Serialize::serialize(&raw, s)
+        }
+        pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<time::OffsetDateTime>, D::Error> {
+            let raw: Raw = serde::Deserialize::deserialize(d)?;
+            raw.map(|(nanos, offset)| {
+                let at = time::OffsetDateTime::from_unix_timestamp_nanos(nanos).map_err(serde::de::Error::custom)?;
+                let offset = time::UtcOffset::from_whole_seconds(offset).map_err(serde::de::Error::custom)?;
+                Ok(at.to_offset(offset))
+            })
+            .transpose()
         }
     }
 
@@ -387,7 +461,8 @@ pub mod fixed {
         use std::cell::RefCell;
         use std::rc::Rc;
 
-        type Table = (super::HashMap<usize, u32>, Vec<Rc<dyn Any>>);
+        /// The pointers written, the values read, and the last list of names written or read.
+        type Table = (super::HashMap<usize, u32>, Vec<Rc<dyn Any>>, Vec<Rc<str>>);
 
         thread_local! {
             static TABLE: RefCell<Option<Table>> = const { RefCell::new(None) };
@@ -413,15 +488,47 @@ pub mod fixed {
             Seen(u32),
         }
 
+        /// How many of `names` the last list of names written in this table begins with, which
+        /// `names` then replaces: the copies of one run's interner each add names to the last.
+        /// None outside a table.
+        pub fn names_kept(names: &[Rc<str>]) -> usize {
+            TABLE.with_borrow_mut(|t| {
+                let Some((_, _, last)) = t else { return 0 };
+                let same = |(a, b): (&Rc<str>, &Rc<str>)| Rc::ptr_eq(a, b) || a == b;
+                let kept = match last.len() <= names.len() && last.iter().zip(names).all(same) {
+                    true => last.len(),
+                    false => 0,
+                };
+                *last = names.to_vec();
+                kept
+            })
+        }
+
+        /// The names read as the first `kept` of the last list read in this table and `more`.
+        pub fn names_read(kept: usize, more: Vec<String>) -> Option<Vec<Rc<str>>> {
+            TABLE.with_borrow_mut(|t| {
+                let mut names: Vec<Rc<str>> = match t {
+                    Some((_, _, last)) => last.get(..kept)?.to_vec(),
+                    None if kept == 0 => Vec::new(),
+                    None => return None,
+                };
+                names.extend(more.into_iter().map(Rc::from));
+                if let Some((_, _, last)) = t {
+                    *last = names.clone();
+                }
+                Some(names)
+            })
+        }
+
         pub fn serialize<S: serde::Serializer, T: Serialize + 'static>(rc: &Rc<T>, s: S) -> Result<S::Ok, S::Error> {
             let at = Rc::as_ptr(rc) as usize;
-            match TABLE.with_borrow(|t| t.as_ref().map(|(ids, _)| ids.get(&at).copied())) {
+            match TABLE.with_borrow(|t| t.as_ref().map(|(ids, _, _)| ids.get(&at).copied())) {
                 None => T::serialize(&**rc, s),
                 Some(Some(id)) => Out::<T>::Seen(id).serialize(s),
                 Some(None) => {
                     let out = Out::New(&**rc).serialize(s)?;
                     // Numbered once written: what it holds is numbered first, as on reading.
-                    TABLE.with_borrow_mut(|t| t.as_mut().map(|(ids, _)| ids.insert(at, ids.len() as u32)));
+                    TABLE.with_borrow_mut(|t| t.as_mut().map(|(ids, _, _)| ids.insert(at, ids.len() as u32)));
                     Ok(out)
                 }
             }
@@ -436,11 +543,11 @@ pub mod fixed {
             match In::<T>::deserialize(d)? {
                 In::New(t) => {
                     let rc = Rc::new(t);
-                    TABLE.with_borrow_mut(|t| t.as_mut().map(|(_, all)| all.push(rc.clone())));
+                    TABLE.with_borrow_mut(|t| t.as_mut().map(|(_, all, _)| all.push(rc.clone())));
                     Ok(rc)
                 }
                 In::Seen(id) => TABLE
-                    .with_borrow(|t| t.as_ref().and_then(|(_, all)| all.get(id as usize).cloned()))
+                    .with_borrow(|t| t.as_ref().and_then(|(_, all, _)| all.get(id as usize).cloned()))
                     .and_then(|rc| rc.downcast::<T>().ok())
                     .ok_or_else(|| serde::de::Error::custom("a shared value out of order")),
             }

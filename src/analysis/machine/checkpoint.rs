@@ -3,6 +3,8 @@
 //! the same document resumes from the last checkpoint whose input has not
 //! changed. That gives the same result as a full run.
 
+pub(crate) mod disk;
+
 use super::explore::Drive;
 use super::provisional;
 use super::{Analysis, Frame, Machine};
@@ -14,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// The whole state of a run at the start of a line in a user's file, with all paths joined.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Checkpoint<'a> {
     machine: Machine<'a>,
     drive: Drive,
@@ -413,6 +416,7 @@ impl Machine<'_> {
         let reads = taking.log.len();
         taking.list.extend(match (machine, again) {
             (Some(machine), _) => {
+                let machine = disk::roundtrip(machine);
                 Some(Checkpoint { machine, drive, reads, pinned, toward, anchor, opens, bytes, used })
             }
             // The same state, with the files as this run reads them.

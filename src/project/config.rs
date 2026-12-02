@@ -283,6 +283,10 @@ pub struct Limits {
     /// outside it.  Results never depend on it, only how far back a rerun
     /// resumes.
     pub checkpoint_memory: bytesize::ByteSize,
+    /// What the checkpoints kept on disk for the next process may take together, in the cache
+    /// directory: a run from the command line then resumes after an edit as one in the editor
+    /// does. The least recently used document's go first.  Zero keeps none on disk.
+    pub checkpoint_disk: bytesize::ByteSize,
     /// Steps between two checkpoints at first, and how many a run keeps: past
     /// that number every other one goes and the spacing doubles.
     pub checkpoint_steps: u64,
@@ -387,6 +391,7 @@ impl Limits {
             "save_stack" => self.save_stack as u64,
             "memory" => self.memory.as_u64(),
             "checkpoint_memory" => self.checkpoint_memory.as_u64(),
+            "checkpoint_disk" => self.checkpoint_disk.as_u64(),
             "checkpoint_steps" => self.checkpoint_steps,
             "checkpoints" => self.checkpoints as u64,
             "checkpoint_body_share" => self.checkpoint_body_share,
@@ -519,6 +524,7 @@ impl Default for Limits {
             // starts swapping.
             memory: bytesize::ByteSize::gib(8),
             checkpoint_memory: bytesize::ByteSize::gib(1),
+            checkpoint_disk: bytesize::ByteSize::gib(4),
             checkpoint_steps: 1 << 23,
             checkpoints: 8,
             checkpoint_body_share: 8,
@@ -3709,7 +3715,7 @@ impl Config {
         // Which snapshots a run keeps for the next edit: a rerun from any of them says what a
         // full run says, so they change nothing a cache holds.
         (l.checkpoints, l.checkpoint_steps, l.checkpoints_after_edit) = (0, 0, 0);
-        l.checkpoint_memory = Default::default();
+        (l.checkpoint_memory, l.checkpoint_disk) = Default::default();
         // How many runs a build makes and when it widens is the build's driver's: a load in any
         // run sees the files the run before left, which its segments check by lookup and stamp.
         (l.build_runs, l.build_widen_after) = (0, 0);

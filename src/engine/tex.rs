@@ -355,7 +355,7 @@ pub fn may_equal_unknown_char(a: u32, b: u32) -> bool {
 /// What unknown text may hold: a set of token classes, ordered by
 /// inclusion. Digits ⊑ a number (sign, point) ⊑ a dimension (unit letters)
 /// ⊑ balanced text without control sequences ⊑ any text.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct TextClass(pub u8);
 
 impl TextClass {
@@ -673,29 +673,36 @@ impl std::ops::Index<usize> for Names {
     }
 }
 
-/// Written as its names: the rest is rebuilt from them.
+/// Written as its names: the rest is rebuilt from them. In a shared table, as the names past
+/// those of the interner written before, where that one's are where this one's begin
+/// ([`crate::fixed::shared::names_kept`]).
 impl Serialize for Interner {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(self.names().iter())
+        let names: Vec<Rc<str>> = self.names().iter().cloned().collect();
+        let kept = crate::fixed::shared::names_kept(&names);
+        (kept as u32, &names[kept..]).serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for Interner {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Vec::<String>::deserialize(d).map(Interner::from_names)
+        let (kept, more) = <(u32, Vec<String>)>::deserialize(d)?;
+        let names = crate::fixed::shared::names_read(kept as usize, more)
+            .ok_or_else(|| serde::de::Error::custom("names kept from no interner"))?;
+        Ok(Interner::from_names(names))
     }
 }
 
 impl Interner {
     /// Rebuild an interner from a stored name list, so that symbols recorded
     /// against it stay valid.
-    pub fn from_names(names: Vec<String>) -> Interner {
+    pub fn from_names<N: Into<Rc<str>>>(names: Vec<N>) -> Interner {
         // Straight into the base: one table, one hash per name, no folds on the way.
         let mut base = NameTable::default();
         base.map.reserve(names.len());
         base.names.reserve(names.len());
         for name in names {
-            let rc: Rc<str> = Rc::from(name);
+            let rc: Rc<str> = name.into();
             // A repeated name keeps its first symbol, as `intern` would.
             if let std::collections::hash_map::Entry::Vacant(slot) = base.map.entry(rc.clone()) {
                 slot.insert(Sym(base.names.len() as u32));
@@ -1579,7 +1586,7 @@ pub fn comma_split(s: &str) -> Vec<String> {
     s.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 enum LineState {
     New,
     Skipping,
@@ -1589,7 +1596,7 @@ enum LineState {
 /// The mouth of tex.web's three-stage model: turns source characters into
 /// [`Token`]s under a [`CatcodeTable`] the caller supplies, since catcodes are
 /// group-local and the mouth itself is not.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Mouth {
     /// Shared, so that a path through an undecided conditional copies the
     /// position and not the file.
@@ -1637,6 +1644,7 @@ pub struct Mouth {
     /// The line being read: where its comment began, the spaces it skipped.
     reading: LineRead,
     /// Where each line of `src` starts, found once: asked per definition and load.
+    #[serde(skip)]
     starts: std::cell::OnceCell<std::rc::Rc<[usize]>>,
 }
 
@@ -1685,7 +1693,7 @@ pub struct LineRead {
 
 /// A comment `%\satex@<kind><text>`: TeX skips it, satex runs it where it
 /// stands. `text` is the rest of the comment after `\satex@`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Directive {
     pub span: Span,
     pub text: std::rc::Rc<str>,
@@ -1708,7 +1716,7 @@ pub struct LineMark {
 /// The character appended to each input line, `\endlinechar` (tex.web § 240).
 /// [`Mouth::next_with`] appends it before tokenizing, which is how a blank
 /// line becomes `\par`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EndLineChar(pub i32);
 
 impl EndLineChar {
@@ -2902,7 +2910,7 @@ mod interner_tests {
     /// comparing every name's text: a copy shares its strings, a fresh table compares by text.
     #[test]
     fn interners_number_names_alike_up_to_the_first_they_number_apart() {
-        let mut a = Interner::from_names(vec!["x".into(), "y".into()]);
+        let mut a = Interner::from_names::<String>(vec!["x".into(), "y".into()]);
         let mut b = a.clone();
         a.intern("p");
         b.intern("p");
@@ -2910,7 +2918,7 @@ mod interner_tests {
         b.intern("r");
         assert_eq!(a.alike(&b), a.lookup("q").unwrap().0 as usize);
         assert_eq!(a.alike(&a.clone()), a.len());
-        let c = Interner::from_names(vec!["x".into(), "z".into()]);
+        let c = Interner::from_names::<String>(vec!["x".into(), "z".into()]);
         assert_eq!(a.alike(&c), a.lookup("y").unwrap().0 as usize);
     }
 }
@@ -2955,7 +2963,7 @@ mod keyed_tests {
         // The keys are a cache, not part of what the table is.
         let mut c = Interner::default();
         c.keyed(key(1), None, name(1));
-        assert!(c == Interner::from_names(vec!["font1.size".into()]));
+        assert!(c == Interner::from_names::<String>(vec!["font1.size".into()]));
     }
 }
 

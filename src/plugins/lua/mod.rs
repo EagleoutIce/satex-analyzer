@@ -24,15 +24,23 @@ use crate::engine::value::Value;
 /// The Lua files a run has read and its Lua state.  The catcode tables
 /// themselves live in the save stack's table of meanings (`table_slot`),
 /// so the format and package caches carry them like any other assignment.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Lua {
     read: HashSet<PathBuf>,
     /// Made when a run first needs it (see [`super::lua_run`]).
+    #[serde(skip)]
     pub(super) state: Option<mlua::Lua>,
     /// The runs in progress.
     pub(super) depth: usize,
     /// The `lua.bytecode` registers of the format the job started from ([`run::dump`]).
     pub dumped: Rc<Vec<(i64, Vec<u8>)>>,
+}
+
+impl Lua {
+    /// Whether a Lua state was made: no file holds it.
+    pub fn live(&self) -> bool {
+        self.state.is_some()
+    }
 }
 
 /// Whether the one Lua state is `m`'s own: a copy of a machine (a checkpoint) whose state

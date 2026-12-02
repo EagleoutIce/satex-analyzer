@@ -1083,7 +1083,7 @@ pub(crate) type LoopId = (Span, Sym, u64);
 /// the same head made none.
 pub(crate) type PassOf = (u64, u32);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Frame {
     /// A file being read. `depth` is the group nesting the file started
     /// at, so a group it leaves open can be reported and given up.
@@ -1137,13 +1137,13 @@ pub(crate) enum Frame {
 /// copies pointers. A frame is copied only when a command reads on in it
 /// while a snapshot still holds it. A file's reader is shared once more, so
 /// that copy is small.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Input(Vec<Rc<Frame>>, Shapes);
 
 /// Per frame of an [`Input`], the hash of the levels up to it and their
 /// number ([`Machine::call_shape_hash`]), for the lowest frames unchanged
 /// since: a call hashes the frames above them only. A copy starts without.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Shapes(std::cell::RefCell<Vec<(u64, usize)>>);
 
 impl Clone for Shapes {
@@ -1271,7 +1271,7 @@ impl std::ops::IndexMut<usize> for Input {
 /// The `\global`, `\long`, `\outer` and `\protected` prefixes waiting to
 /// apply to the next definition or assignment. [`Machine::define`] consumes
 /// and resets them.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Prefixes {
     pub global: bool,
     pub long: bool,
@@ -1284,7 +1284,7 @@ pub struct Prefixes {
 
 /// How a conditional level ends (tex.web § 489: `if_limit`). [`CondFrame::limit`]
 /// holds it while the level is open.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum CondLimit {
     /// The `\else` of this level is still to come.
     Else,
@@ -1296,7 +1296,7 @@ pub enum CondLimit {
 
 /// One entry of the condition stack ([`Machine::conds`]), tracking whether
 /// `\else` is still to come and whether the branch taken is decided yet.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CondFrame {
     pub limit: CondLimit,
     /// Whether this level pushed a control dependency.
@@ -1312,7 +1312,7 @@ pub struct CondFrame {
 
 /// tex.web § 305 `scanner_status`: what a scan that meets the end of a
 /// file is in the middle of.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Scanner {
     Normal,
     Skipping,
@@ -1329,7 +1329,7 @@ pub enum Scanner {
 /// text a cut left after its `\unknown` ([`Machine::after_cut`]), whose `{`
 /// the summarized code may have taken. The call is dropped as TeX's
 /// recovery would drop it, but no error is TeX's there.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Runaway {
     #[default]
     No,
@@ -1343,7 +1343,7 @@ pub enum Runaway {
 
 /// One run of [`Machine::drive`]: a main-loop command, or one token of
 /// the expanding scan on top of [`Machine::scans`].
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Unit {
     /// A main-loop command.
     Command,
@@ -1360,7 +1360,7 @@ pub(crate) enum Unit {
 }
 
 /// The name a `\csname` has built so far ([`Machine::scan_csname_chars`]).
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NameAccum {
     /// The names the joined paths built, each the text before its first
     /// unknown part (once it has one) and the text after its last. The
@@ -1494,7 +1494,7 @@ impl NameAccum {
 /// for, typed digits to the numbers they still are.
 pub(crate) type Took = Vec<(Sym, Narrowed)>;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Narrowed {
     Texts(Rc<[Meaning]>),
     Number(crate::engine::value::Num),
@@ -1525,7 +1525,7 @@ pub(crate) type Gapped = (String, String, TextClass, Option<Sym>);
 /// What an expanding scan has made so far. It goes with the path, so the
 /// arms of a choice inside the scan join where they meet again. Older
 /// tokens are frozen in shared chunks, so saving a path costs little.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Accum {
     chunks: Vec<Rc<[Token]>>,
     tail: Vec<Token>,
@@ -1691,7 +1691,7 @@ pub const REGISTER_PREFIX: char = REGISTER;
 /// A text copied through into an `\edef` body ([`Machine::copy_through`]):
 /// whose, where in the body and how long, how much longer it could have
 /// been within the limits met, and whether it predates the load recorded.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CopyEvent {
     pub sym: Sym,
     pub at: usize,
@@ -1702,7 +1702,7 @@ pub(crate) struct CopyEvent {
 
 /// Where an `\openin` stream may stand in one text: before line `lo` up
 /// to `hi`, [`CLOSED`] past the text.  One text and `lo == hi` is exact.
-#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct At {
     pub(crate) lines: Rc<Vec<String>>,
     pub(crate) lo: usize,
@@ -1828,7 +1828,7 @@ fn join_streams(a: &Streams, b: &Streams, widen: bool, most: usize) -> Streams {
 /// each, so a cache stores the change and a replay applies it.
 macro_rules! carried {
     ($($(#[$doc:meta])* pub(crate) $field:ident: $ty:ty,)*) => {
-        #[derive(Default, Clone)]
+        #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
         pub(crate) struct Carried { $($(#[$doc])* pub(crate) $field: $ty,)* }
 
         #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
@@ -1882,7 +1882,7 @@ carried! {
 /// The text each path last gave a definition site, by path id, with each
 /// text's key, and the distinct texts last joined with their result. The
 /// text it held before any of them ran it stands under [`BEFORE_PATHS`].
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SiteRuns {
     runs: Vec<(u64, Option<Rc<MacroDef>>, u64)>,
     joined: Vec<Rc<MacroDef>>,
@@ -1923,7 +1923,7 @@ fn site_key(d: &MacroDef) -> u64 {
 /// A TFM font's path, and its metrics when they parse.
 pub(crate) type FoundFont = (String, Option<Rc<crate::engine::tfm::Metrics>>);
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Scratch {
     /// Each TFM font found this run, by name, with its path: a font is
     /// looked up per character set, and each lookup asks the file system.
@@ -1984,6 +1984,7 @@ pub(crate) struct Scratch {
     pub(crate) recut: Option<Recut>,
     /// The gap that has now been met `limits.repeat_failures` times at one
     /// place: said at the next step.
+    #[serde(with = "crate::fixed::leaked_first")]
     pub(crate) repeat_cut: Option<(&'static str, Span)>,
     /// `gaps_raised` and `approximations` when each open conditional's test
     /// was read, by its frame's level on the stack and its `\if…`
@@ -2030,15 +2031,21 @@ pub(crate) struct NameIndex {
 /// Character ranges of set text, as a box register holds them.
 pub(crate) type CharRanges = Vec<(u32, u32)>;
 
+fn empty_shape_memo() -> std::cell::RefCell<Vec<ShapeSlot>> {
+    std::cell::RefCell::new(vec![None; SHAPE_MEMO])
+}
+
 /// The interpreter itself: reads [`Token`]s from the input stack, expands
 /// macros, executes primitives, changes [`Env`] and [`CatcodeTable`], and
 /// records what it saw into [`Analysis`].
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Machine<'a> {
     /// The settings in force: the run's, or what a `%\satex@configure`
     /// changed of them ([`Machine::settings_scopes`]).
+    #[serde(with = "checkpoint::disk::own_cfg")]
     pub cfg: std::borrow::Cow<'a, Config>,
     /// The run's settings, before any `%\satex@configure`.
+    #[serde(skip, default = "checkpoint::disk::placeholder")]
     pub(crate) base_cfg: &'a Config,
     /// The settings and limits each group a `%\satex@configure` changed
     /// them in restores at its end, with that group's depth.
@@ -2052,15 +2059,18 @@ pub struct Machine<'a> {
     pub(crate) limits: crate::project::config::Limits,
     /// Where and why the precision limits were first lowered, reported at
     /// the end.
+    #[serde(with = "crate::fixed::leaked_first")]
     degraded_at: Option<(&'static str, Span)>,
     /// How often the precision limits were halved (`precision-degraded`):
     /// 0 for full precision.
     pub(crate) pressure: u8,
     /// The last language's patterns [`crate::engine::hyph`] parsed, by their text.
+    #[serde(skip)]
     pub(crate) hyph_cache: Option<(Rc<[Token]>, Rc<crate::engine::hyph::Patterns>)>,
     /// The one-of tokens a walk into their texts is inside of ([`Machine::one_of_nested`]).
     pub(crate) one_of_open: explore::Open,
     /// The interned names sorted forwards and backwards ([`Machine::bound_shaped`]).
+    #[serde(skip)]
     pub(crate) name_index: Rc<std::cell::RefCell<NameIndex>>,
     /// The paragraphs' recorded item lists, for the line breaker.
     pub(crate) kp: crate::engine::linebreak::Arena,
@@ -2290,6 +2300,7 @@ pub struct Machine<'a> {
     pub(crate) relating: Option<crate::engine::exec::Narrowing>,
     /// Where each diagnostic was first raised, by code, place and message
     /// hash, so that a repeat is counted and not stored again.
+    #[serde(with = "crate::fixed::leaked_keys")]
     pub(crate) diag_seen: crate::fixed::LookupMap<(&'static str, Span, u64), usize>,
     /// The row of every raise, in order: a run's raises are a range of it.
     /// Raises before [`Machine::diag_raised_base`] no range reaches any more
@@ -2382,6 +2393,7 @@ pub struct Machine<'a> {
     pub(crate) name_slot: Option<(usize, Span)>,
     /// What `observed_font_state` needs to stamp every character with its
     /// font without resolving the state again.
+    #[serde(skip)]
     pub(crate) font_watch: FontWatch,
     /// The marker `\noexpand` puts in front of the token it guards.
     pub(crate) dont_expand: Sym,
@@ -2463,6 +2475,7 @@ pub struct Machine<'a> {
     pub(super) served_inside: Option<(FileId, FileId)>,
     /// The outermost cacheable load and the lock other processes building
     /// its cache wait on, until its file closes ([`crate::caches::format::build_lock`]).
+    #[serde(skip)]
     building: Option<(FileId, Rc<crate::caches::format::BuildLock>)>,
     /// A paragraph just ended and no space followed it yet: a `\penalty`
     /// of 10000 now keeps it with what comes next ([`crate::analysis::facts::Text::kept`]).
@@ -2507,14 +2520,18 @@ pub struct Machine<'a> {
     site_writes: crate::fixed::LookupMap<(Span, Sym), (u64, Written)>,
     /// Hashes of input lists' pending heads, by list and position: a deep
     /// input below a call is hashed once, not at every call.
+    #[serde(skip, default = "empty_shape_memo")]
     shape_memo: std::cell::RefCell<Vec<ShapeSlot>>,
     /// A put-back frame read out, kept to hold the next put-back.
+    #[serde(skip)]
     spare_frame: Option<Rc<Frame>>,
     /// A token list's frame read out, emptied, to hold the next pushed one
     /// ([`Machine::push_frame`]).
+    #[serde(skip)]
     spare_box: Option<Rc<Frame>>,
     /// Unused start states, one per drive nesting level, newest last: the next
     /// command's at that level is written over it ([`Machine::save_start`]).
+    #[serde(skip)]
     spare_start: Spare,
     /// Each evaluated conditional's fact, by its `\if…`.
     cond_sites: crate::fixed::LookupMap<Span, usize>,
@@ -2555,6 +2572,7 @@ pub struct Machine<'a> {
     pub scanning: usize,
     pub scan_undecided: bool,
     /// Gaps already reported, so one unmodeled name is named once.
+    #[serde(with = "crate::fixed::leaked_set")]
     pub(crate) gaps: HashSet<(&'static str, Sym)>,
     /// Whether the current expansion is building a PDF string, where even a
     /// robust command is expanded: that is why hyperref needs
@@ -2601,6 +2619,7 @@ pub struct Machine<'a> {
     pub name_reads: crate::analysis::observe::NameReads,
     /// A copy of the kernel state at `\begin{document}` that written lines
     /// run in. `Some(None)` once none could be made.
+    #[serde(skip)]
     pub line_sandbox: Option<Option<Box<Machine<'a>>>>,
     /// In that copy: the names the running line defined.
     pub line_defined: Option<Vec<Sym>>,
@@ -2624,8 +2643,10 @@ pub struct Machine<'a> {
     /// a conditional met there can run its arms as paths of their own.
     pub command_level: bool,
     /// The cacheable load whose file is being read, and the state it began in.
+    #[serde(skip)]
     package_capture: Option<Box<package_cache::Recorder>>,
     /// Loads whose recording waits for a nested load to end.
+    #[serde(skip)]
     suspended: Vec<package_cache::Suspended>,
     /// Set while a read pops the frame it ran out of: that read has counted
     /// the token it goes on to return from the frame below.
@@ -2724,9 +2745,11 @@ pub struct Machine<'a> {
     /// does with them is not known until the file is read again.
     pub(crate) cut_taint: Option<usize>,
     gap_depth: Option<usize>,
+    #[serde(skip, default = "std::time::Instant::now")]
     started: std::time::Instant,
     /// The date-time the run compiles at (`clock:` in `satex.yaml`), or
     /// `None` when the date is left unknown.
+    #[serde(with = "crate::fixed::datetime")]
     pub(crate) clock: Option<time::OffsetDateTime>,
     /// Where the clock was first read, if it was: said once as an
     /// assumption when the run ends ([`Machine::say_clock`]).
@@ -2786,17 +2809,20 @@ pub struct Machine<'a> {
     /// own list goes then, not one read to its end.
     ending_output: bool,
     /// Set in a sandbox run by [`crate::analysis::probe`]: what it watches for.
+    #[serde(skip)]
     pub(crate) probe: Option<Box<crate::analysis::probe::Watch>>,
     /// Set in a sandbox run of `satex/commandText`: each character and box it sets.
+    #[serde(skip)]
     pub(crate) command_text: Option<Box<crate::plugins::typeset::commands::Recorder>>,
     /// Where this run keeps its checkpoints, if anywhere ([`Checkpoints`]).
+    #[serde(skip)]
     checkpoints: checkpoint::Taker<'a>,
 }
 
 /// A join point (`analysis.join_paths_at`): a command, or the end of an
 /// output routine (tex.web § 1026), which the command that fired it may
 /// reach again (a `\clearpage` loop).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum JoinAt {
     Command,
     Output,
@@ -2915,7 +2941,7 @@ impl Clone for Spare {
 /// conditional changes, so each arm starts where the test was. What the run
 /// records (facts, graph, hooks, loaded files) is shared: analysis reports
 /// the union of the paths.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct PathState {
     input: Input,
     catcodes: CatcodeTable,
@@ -3006,7 +3032,7 @@ pub(crate) type DigitsMade = (u64, u32);
 /// [`Scratch::recut`]: source progress, each cut head with its text left, times met again.
 pub(crate) type Recut = (u64, Vec<(Span, Vec<Place>)>, u32);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Place {
     File(FileId, usize, bool, Rc<[char]>),
     Tokens(Rc<[Token]>, usize),
@@ -3040,7 +3066,7 @@ impl PartialEq for Place {
 /// What one call site has done so far.
 /// The fields every expansion reads and writes come first, in one cache line: a primitive's
 /// expansion touches no other.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[repr(C)]
 #[cfg_attr(test, derive(PartialEq, Debug))]
 struct Site {
@@ -3161,7 +3187,7 @@ impl Site {
 }
 
 /// The first fields of a [`Site`], as [`Site::save`] saves them alone.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct SiteHead {
     fact: usize,
     repeats: u32,
@@ -3185,7 +3211,7 @@ fn undo_all() -> bool {
 
 /// A counter that decides when the run gives up, as the running command
 /// found it: running the command again starts from it ([`Machine::branch`]).
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Undo {
     Site((Span, Sym), Site),
     Head((Span, Sym), SiteHead),
@@ -3219,7 +3245,7 @@ type HeldCharges = (LookupMap<GuardKey, (u64, u8)>, LookupMap<(GuardKey, Span), 
 
 /// The termination guard: the steps spent while the run reads each source
 /// line, and how often that line overran `limits.line_steps`.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct LineGuard {
     /// The line after which the document's body has begun.
     body: Option<GuardKey>,
@@ -3252,7 +3278,7 @@ struct LineGuard {
 /// data line; a finite file still gives finitely many keys.
 type GuardKey = (FileId, u32, i64, usize);
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct GuardSeen {
     line: GuardKey,
     level: u8,
@@ -3265,7 +3291,7 @@ struct GuardSeen {
 
 /// The stretch since the run last read source further than before: where
 /// a guard cut reads on, and the categories it puts back.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Region {
     progress: u64,
     span: Span,

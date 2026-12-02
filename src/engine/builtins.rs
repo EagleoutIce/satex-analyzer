@@ -1272,7 +1272,7 @@ fn probe_absent(engine: Engine) -> Option<crate::fixed::HashSet<String>> {
         return None;
     }
     let binary = crate::project::paths::which(engine.as_str()).ok()?;
-    let mut it = Interner::from_names(Vec::new());
+    let mut it = Interner::from_names(Vec::<String>::new());
     let mut names: Vec<String> = catalog(&mut it, engine).keys().map(|s| it.name(*s).to_string()).collect();
     names.retain(|n| n.chars().all(|c| c.is_ascii_alphabetic()));
     let mut probe = String::from("\\catcode`\\{=1 \\catcode`\\}=2 ");
@@ -2113,7 +2113,7 @@ pub fn primitive_names(engine: Engine) -> &'static HashMap<String, Primitive> {
     if let Some((_, t)) = tables.iter().find(|(e, _)| *e == engine) {
         return t;
     }
-    let mut it = Interner::from_names(Vec::new());
+    let mut it = Interner::from_names(Vec::<String>::new());
     let table = initial_meanings(&mut it, engine);
     let names = table.into_iter().filter_map(|(s, m)| Some((it.name(s).to_string(), m.prim()?))).collect();
     let names: &'static _ = Box::leak(Box::new(names));
@@ -2604,7 +2604,7 @@ pub fn math_material(name: &str) -> Option<bool> {
 pub fn math_kind(p: Primitive) -> bool {
     static KINDS: std::sync::OnceLock<Vec<std::mem::Discriminant<Primitive>>> = std::sync::OnceLock::new();
     let kinds = KINDS.get_or_init(|| {
-        let mut it = Interner::from_names(Vec::new());
+        let mut it = Interner::from_names(Vec::<String>::new());
         let engines = [Engine::Tex, Engine::PdfTeX, Engine::LuaTeX, Engine::XeTeX];
         let all = engines.into_iter().flat_map(|e| catalog(&mut it, e)).collect::<Vec<_>>();
         let of = all.iter().filter(|(s, _)| math_material(it.name(*s)).is_some());

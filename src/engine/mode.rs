@@ -457,7 +457,7 @@ impl Packing {
 /// [`Looked::adopt`] puts a copy back above both. [`Looked::peek`] is for
 /// snapshots that are compared with each other only: two of one run differ
 /// only after a write, which counted.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Looked<T> {
     value: T,
     looks: std::cell::Cell<u64>,

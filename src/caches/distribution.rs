@@ -68,7 +68,7 @@ impl Distribution {
 /// What to look for when resolving a TeX installation: configured roots, a
 /// `texlive_root`/year pair, and whether to ask `kpsewhich`. Passed to
 /// [`discover`], which returns a [`Trees`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Request {
     pub roots: Vec<PathBuf>,
     /// A directory laid out like `texmf-dist`: searched after `roots`, and

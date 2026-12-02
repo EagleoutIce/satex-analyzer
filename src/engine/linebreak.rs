@@ -65,7 +65,7 @@ impl Kp {
 
 /// The recorded lists, hash-consed: a list is the id of its last node.
 /// Copies share the lists recorded before them (a checkpoint holds one).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Arena {
     nodes: crate::fixed::Chunked<(Kp, u32, u32)>,
     /// Per node: the characters the run had set when it was last pushed, so where a line breaks

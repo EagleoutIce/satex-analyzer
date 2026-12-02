@@ -26,14 +26,16 @@ pub fn tex_source(path: &Path) -> bool {
 /// the [`Trees`] of the configured [`Distribution`].
 /// [`crate::analysis::machine::Machine::load`] calls it once per `\usepackage`-family
 /// command.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Resolver {
     local: Vec<PathBuf>,
     /// The build's output directory, searched first for a relative name.
     output: Option<PathBuf>,
     request: Request,
     /// Built on first lookup (lazy: resolving nothing avoids indexing cost).
+    #[serde(skip)]
     trees: OnceCell<Trees>,
+    #[serde(skip)]
     cache: HashMap<(String, LoadKind), Option<PathBuf>>,
     /// Files the build generates from a `.dtx` before TeX runs, by name:
     /// the `.dtx` and the docstrip guards that extract each.

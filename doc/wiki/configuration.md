@@ -1257,6 +1257,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   checkpoint_memory: 1GiB  # most memory the saved states for reruns may copy together. Past it every other one goes. 0 = only their number bounds them
     #! affects: memory, speed
     #! example: `checkpoint_memory: 256MiB` for a long document on a small machine, reruns then resume further back
+  checkpoint_disk: 4GiB  # most the saved states kept on disk for the next run from the command line may take together, in the cache directory. The least recently used document's go first. 0 = none on disk
+    #! affects: speed
+    #! example: `checkpoint_disk: 0` keeps no states on disk, a command-line run after an edit then runs the whole document
   checkpoint_steps: 8388608  # steps between two saved states at first. Past `checkpoints` of them every other one goes and the spacing doubles
     #! affects: memory, speed
     #! example: `checkpoint_steps: 1000000` saves states more often, so a rerun after an edit resumes closer to it
@@ -1745,6 +1748,7 @@ stubs:
 | `limits.memory` | `8GiB` | stops the run with `budget-exhausted` (`--max-memory`), library users get no limit |
 | `limits.stack` | `256MiB` | the stack of a run, whatever the thread or `ulimit -s`. `limits.nesting` cuts deep expansion first, so results do not depend on it. Only touched pages cost memory |
 | `limits.checkpoint_memory` | `1GiB` | what the saved states for reruns may copy together, past it every other one goes. Results stay the same, reruns resume further back |
+| `limits.checkpoint_disk` | `4GiB` | what the saved states kept on disk may take together, so a run from the command line resumes after an edit as one in the editor does. The least recently used document's go first |
 | `limits.checkpoint_steps` | `8388608` | steps between two saved states at first. Past `limits.checkpoints` of them every other one goes and the spacing doubles |
 | `limits.checkpoints` | `8` | saved states a run keeps for its reruns, besides the ones around the last edit and where the document begins |
 | `limits.checkpoint_body_share` | `8` | in the body a state is also saved between top-level lines after this fraction of `limits.checkpoint_steps` |

@@ -227,7 +227,7 @@ fn parse_stored_color(m: &Machine, body: &[Token]) -> Option<crate::engine::valu
 /// name each read, oldest first, and how many expansions were scanned for
 /// them: [`declared_spec`] reads only what came since, not every expansion
 /// once per color (quadratic under beamer's themes).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ColorSpecs {
     scanned: usize,
     by_name: Vec<(usize, String)>,
@@ -431,7 +431,7 @@ impl WrittenLine {
 }
 
 /// The names body calls read, each read once: a loop in a call reads its names alike again.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct NameReads {
     pub list: crate::fixed::Chunked<NameRead>,
     /// Where each name read at a call site stands in `list`.
@@ -1616,7 +1616,7 @@ pub fn version_record(m: &mut Machine, name: &str, meaning: &crate::engine::tex:
 }
 
 /// A number typeset, while letters may still follow it.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Run {
     number: String,
     unit: String,
@@ -1630,7 +1630,7 @@ struct Run {
 }
 
 /// The number and unit tracker's state, held by the [`Machine`].
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Quantities {
     run: Option<Run>,
     /// `H2O` is a word, not a quantity.
@@ -1676,7 +1676,7 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
 }
 
 /// What the run drew in a line since the last character it set.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Fill {
     /// A rule this wide, in the color of this font state.
     Rule(u16, crate::engine::value::Scaled),

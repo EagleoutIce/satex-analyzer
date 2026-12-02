@@ -797,7 +797,7 @@ fn a_texinfo_manual_runs_on_plain_tex() {
 fn every_math_material_is_of_a_math_kind() {
     use satex::engine::builtins::{Primitive, catalog, math_kind, math_material};
     for engine in [Engine::Tex, Engine::PdfTeX, Engine::LuaTeX, Engine::XeTeX] {
-        let mut it = satex::engine::tex::Interner::from_names(Vec::new());
+        let mut it = satex::engine::tex::Interner::from_names(Vec::<String>::new());
         for (sym, meaning) in catalog(&mut it, engine) {
             let (name, p) = (it.name(sym), meaning.prim().expect("a primitive"));
             assert!(math_material(name).is_none() || math_kind(p), "\\{name} is asked for no name");

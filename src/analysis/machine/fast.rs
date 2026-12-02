@@ -16,13 +16,13 @@ use crate::engine::tex::{Catcode, MacroDef, Meaning, ParamItem, Span, Tok, Token
 use std::rc::Rc;
 
 /// A list the tier reads: one of the machine's, shared, or one it built.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Toks {
     Shared(Rc<[Token]>),
     Own(Vec<Token>),
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct List {
     toks: Toks,
     pos: usize,
@@ -38,7 +38,7 @@ impl List {
 }
 
 /// The tier's state between runs: the list stack and buffers it reuses.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Lists {
     stack: Vec<List>,
     pre: Vec<Token>,

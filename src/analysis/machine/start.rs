@@ -289,7 +289,7 @@ impl<'a> Machine<'a> {
             site_one_ofs: Default::default(),
             expansion_sites: Default::default(),
             site_writes: Default::default(),
-            shape_memo: std::cell::RefCell::new(vec![None; SHAPE_MEMO]),
+            shape_memo: super::empty_shape_memo(),
             spare_frame: None,
             spare_box: None,
             spare_start: Spare(Vec::new()),
@@ -446,31 +446,40 @@ impl<'a> Machine<'a> {
         match lookup(source, path, cfg) {
             Lookup::Served(analysis) => *analysis,
             Lookup::Record(recording, pending) => {
-                let mut analysis = Machine::analyze_expecting(source, path, cfg, pending);
+                let mut analysis = Machine::analyze_expecting(source, path, cfg, pending, true);
                 recording.store(&mut analysis);
                 analysis
             }
-            Lookup::Off => Machine::analyze_expecting(source, path, cfg, None),
+            Lookup::Off => Machine::analyze_expecting(source, path, cfg, None, false),
         }
     }
 
     /// [`Machine::analyze_once`], and for a package or class that uses
     /// names it never defines, once more after what the packages on disk
     /// say it expects loaded (`load.expect_detect`), kept when that run
-    /// defines more of them.
+    /// defines more of them. With `disk`, the build goes on from the checkpoints
+    /// the last process left and leaves its own ([`checkpoint::disk`]).
     pub(super) fn analyze_expecting(
         source: &str,
         path: Option<&Path>,
         cfg: &'a Config,
         pending: Option<Unfinished>,
+        disk: bool,
     ) -> Analysis {
-        let first = match (path.filter(|_| cfg.limits.build_runs > 1), pending) {
-            (Some(path), Some(pending)) => {
-                let mut checkpoints = checkpoint::Checkpoints::new(cfg);
-                checkpoints.pending = Some(pending);
-                Machine::build(&mut checkpoints, source, path, cfg, false)
+        let first = match path.filter(|_| cfg.limits.build_runs > 1) {
+            Some(path) => {
+                let mut checkpoints = match disk {
+                    true => checkpoint::Checkpoints::from_disk(cfg, path),
+                    false => checkpoint::Checkpoints::new(cfg),
+                };
+                checkpoints.pending = pending;
+                let analysis = Machine::build(&mut checkpoints, source, path, cfg, false);
+                if disk {
+                    checkpoints.to_disk(path);
+                }
+                analysis
             }
-            _ => Machine::analyze_build(source, path, cfg),
+            None => Machine::analyze_once(source, path, cfg),
         };
         let own = matches!(
             crate::project::config::Profile::of_name(path, source),
@@ -539,7 +548,7 @@ impl<'a> Machine<'a> {
     pub fn analyze_build(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
         match path.filter(|_| cfg.limits.build_runs > 1) {
             Some(path) => Machine::build(&mut checkpoint::Checkpoints::new(cfg), source, path, cfg, false),
-            _ => Machine::analyze_build(source, path, cfg),
+            None => Machine::analyze_once(source, path, cfg),
         }
     }
 

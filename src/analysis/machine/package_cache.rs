@@ -1017,7 +1017,7 @@ struct Marks {
 }
 
 /// Interpreter state that must match for a checkpoint (at package file push).
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 struct Rest {
     input: usize,
     depth: usize,

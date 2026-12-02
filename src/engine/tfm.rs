@@ -21,6 +21,7 @@ const SLANT: usize = 1;
 const Z_LIMIT: i64 = 1 << 23;
 
 /// The parts of a TFM file TeX's font tables hold.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Metrics {
     pub design_size: Scaled,
     first_char: usize,

@@ -1,0 +1,245 @@
+//! Checkpoints on disk: a CLI run resumes from the last run's states, as an editor's does.
+//!
+//! One file per document and settings, in the cache directory, rewritten after each build.
+//! It holds the last run's checkpoints, its end and what they depend on (the read log, the
+//! texts). The next process reads it and resumes as [`Checkpoints::analyze`] would in the
+//! same process: from the last checkpoint whose reads still hold. Values the checkpoints
+//! share are written once ([`crate::fixed::shared`]). All such files together stay within
+//! `limits.checkpoint_disk`: the least recently used go first.
+
+use super::{Checkpoint, Checkpoints, Machine};
+use crate::caches::format::{self, Fnv};
+use crate::project::config::Config;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+/// The encoding, apart from the interpreter's [`format::cache_key`] in the file name.
+const VERSION: u32 = 1;
+
+/// The reach of zstd's matches, as a power of two: one machine's state repeats much of the one
+/// written before it, a whole state further on.
+const WINDOW_LOG: u32 = 30;
+
+/// The settings a read machine holds until the run's own are put back ([`settle`]).
+pub(crate) fn placeholder<'a>() -> &'a Config {
+    thread_local! {
+        static NONE: &'static Config = Box::leak(Box::default());
+    }
+    NONE.with(|c| *c)
+}
+
+pub(crate) fn placeholder_cow<'a>() -> std::borrow::Cow<'a, Config> {
+    std::borrow::Cow::Borrowed(placeholder())
+}
+
+/// Serde for [`Machine::cfg`]: settings a `%\satex@configure` changed are written (as JSON:
+/// they hold untagged values), the run's own are not and come back as [`placeholder`].
+pub(crate) mod own_cfg {
+    use super::Config;
+    use std::borrow::Cow;
+
+    pub(crate) fn serialize<S: serde::Serializer>(cfg: &Cow<Config>, s: S) -> Result<S::Ok, S::Error> {
+        let own = match cfg {
+            Cow::Owned(cfg) => Some(serde_json::to_string(cfg).map_err(serde::ser::Error::custom)?),
+            Cow::Borrowed(_) => None,
+        };
+        serde::Serialize::serialize(&own, s)
+    }
+
+    pub(crate) fn deserialize<'de, 'a, D: serde::Deserializer<'de>>(d: D) -> Result<Cow<'a, Config>, D::Error> {
+        let own: Option<String> = serde::Deserialize::deserialize(d)?;
+        match own {
+            Some(text) => Ok(Cow::Owned(serde_json::from_str(&text).map_err(serde::de::Error::custom)?)),
+            None => Ok(super::placeholder_cow()),
+        }
+    }
+}
+
+/// `m` with the run's settings where it was written with its own.
+fn settle<'a>(m: &mut Machine<'a>, cfg: &'a Config) {
+    if std::ptr::eq(m.base_cfg, placeholder()) {
+        m.base_cfg = cfg;
+    }
+    if let std::borrow::Cow::Borrowed(c) = m.cfg
+        && std::ptr::eq(c, placeholder())
+    {
+        m.cfg = std::borrow::Cow::Borrowed(cfg);
+    }
+}
+
+/// `m` as the next process reads it back, where `SATEX_CHECKPOINT_ROUNDTRIP` is set: every
+/// checkpoint is then one, so the tests of resumed runs test the encoding too.
+pub(super) fn roundtrip(m: Machine<'_>) -> Machine<'_> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("SATEX_CHECKPOINT_ROUNDTRIP").is_some()) {
+        return m;
+    }
+    let bytes = crate::fixed::shared::with(|| postcard::to_allocvec(&m)).expect("a checkpoint written");
+    let mut back: Machine =
+        crate::fixed::shared::with(|| postcard::from_bytes(&bytes)).expect("a checkpoint read back");
+    settle(&mut back, m.base_cfg);
+    if let std::borrow::Cow::Borrowed(cfg) = m.cfg {
+        back.cfg = std::borrow::Cow::Borrowed(cfg);
+    }
+    back
+}
+
+/// What a listing reads first.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Label {
+    version: u32,
+    document: PathBuf,
+}
+
+/// The part of [`Checkpoints`] the next process goes on from.
+type Stored<'a> = (
+    Option<(PathBuf, u64)>,
+    String,
+    u64,
+    u64,
+    Vec<u64>,
+    crate::fixed::HashMap<PathBuf, Rc<str>>,
+    Vec<crate::project::overlay::Read>,
+    Vec<Checkpoint<'a>>,
+    Option<Box<Machine<'a>>>,
+);
+
+/// `checkpoints-⟨file name⟩-⟨hash⟩.postcard`: by the document's whole path, the settings and the interpreter.
+fn file_for(dir: &Path, path: &Path, cfg: &Config) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = absolute.file_name().map_or("text".into(), |n| n.to_string_lossy());
+    let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect();
+    let mut hash = Fnv::new();
+    hash.put(&absolute);
+    hash.put(&serde_json::to_string(cfg).unwrap_or_default());
+    hash.put(&format::cache_key());
+    dir.join(format!("checkpoints-{plain}-{:016x}.postcard", hash.0))
+}
+
+fn own_name(name: &str) -> bool {
+    name.starts_with("checkpoints-") && name.ends_with(".postcard")
+}
+
+/// Where `cfg` keeps checkpoints on disk, if it does.
+fn dir(cfg: &Config) -> Option<PathBuf> {
+    (cfg.cache.document && cfg.limits.checkpoint_disk.as_u64() > 0).then(|| format::enabled_cache_dir(cfg)).flatten()
+}
+
+impl<'a> Checkpoints<'a> {
+    /// The checkpoints the last process left for `path`, or none.
+    pub fn from_disk(cfg: &'a Config, path: &Path) -> Self {
+        let mut checkpoints = Checkpoints::new(cfg);
+        let Some(file) = dir(cfg).map(|d| file_for(&d, path, cfg)) else { return checkpoints };
+        let clock = std::time::Instant::now();
+        let Ok(bytes) = std::fs::read(&file) else { return checkpoints };
+        let read = (|| -> Result<Stored<'a>, Box<dyn std::error::Error>> {
+            let (label, rest): (Label, _) = postcard::take_from_bytes(&bytes)?;
+            if label.version != VERSION {
+                return Err("another encoding".into());
+            }
+            let mut unpacked = Vec::new();
+            let mut decoder = zstd::Decoder::new(rest)?;
+            decoder.window_log_max(WINDOW_LOG)?;
+            std::io::Read::read_to_end(&mut decoder, &mut unpacked)?;
+            Ok(crate::fixed::shared::with(|| postcard::from_bytes(&unpacked))?)
+        })();
+        let stored = match read {
+            Ok(stored) => stored,
+            Err(e) => {
+                crate::util::progress::note!("satex: the checkpoints in {} were not read: {e}", file.display());
+                return checkpoints;
+            }
+        };
+        format::touch(&file);
+        let (setup, source, every, steps, used, texts, log, mut list, mut end) = stored;
+        list.iter_mut().for_each(|c| settle(&mut c.machine, cfg));
+        if let Some(end) = &mut end {
+            settle(end, cfg);
+        }
+        if cfg.verbose >= 2 {
+            crate::util::progress::note!(
+                "satex: read {} checkpoints ({} MB) in {:.2}s",
+                list.len(),
+                bytes.len() >> 20,
+                clock.elapsed().as_secs_f64()
+            );
+        }
+        (checkpoints.setup, checkpoints.source, checkpoints.every, checkpoints.steps) = (setup, source, every, steps);
+        (checkpoints.used, checkpoints.texts, checkpoints.log) = (used, texts, log);
+        (checkpoints.list, checkpoints.end) = (list, end);
+        checkpoints
+    }
+
+    /// Writes these checkpoints for the next process, then keeps all such files within
+    /// `limits.checkpoint_disk`. None are written where a state holds what no file can:
+    /// a Lua state, a package being recorded.
+    pub fn to_disk(&self, path: &Path) {
+        let Some(dir) = dir(self.cfg) else { return };
+        let machines = || self.list.iter().map(|c| &c.machine).chain(self.end.as_deref());
+        if machines().any(|m| m.lua.live() || m.package_capture.is_some() || !m.suspended.is_empty()) {
+            return;
+        }
+        let file = file_for(&dir, path, self.cfg);
+        let clock = std::time::Instant::now();
+        let stored = (
+            &self.setup,
+            &self.source,
+            self.every,
+            self.steps,
+            &self.used,
+            &self.texts,
+            &self.log,
+            &self.list,
+            &self.end,
+        );
+        let label = Label { version: VERSION, document: std::path::absolute(path).unwrap_or_default() };
+        let temporary = format::temporary_for(&file);
+        let written = (|| -> Result<(), Box<dyn std::error::Error>> {
+            std::fs::create_dir_all(&dir)?;
+            let mut out = std::io::BufWriter::new(std::fs::File::create(&temporary)?);
+            postcard::to_io(&label, &mut out)?;
+            let mut packed = zstd::Encoder::new(out, 1)?;
+            packed.long_distance_matching(true)?;
+            packed.window_log(WINDOW_LOG)?;
+            crate::fixed::shared::with(|| postcard::to_io(&stored, &mut packed))?;
+            std::io::Write::flush(&mut packed.finish()?)?;
+            std::fs::rename(&temporary, &file)?;
+            Ok(())
+        })();
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&temporary);
+            crate::util::progress::note!("satex: the checkpoints were not written: {e}");
+            return;
+        }
+        if self.cfg.verbose >= 2 {
+            let size = std::fs::metadata(&file).map_or(0, |m| m.len());
+            crate::util::progress::note!(
+                "satex: wrote {} checkpoints ({} MB) in {:.2}s",
+                self.list.len(),
+                size >> 20,
+                clock.elapsed().as_secs_f64()
+            );
+        }
+        prune(&dir, self.cfg.limits.checkpoint_disk.as_u64());
+    }
+}
+
+/// Keeps the checkpoint files in `dir` within `bound` bytes: the least recently used go first.
+fn prune(dir: &Path, bound: u64) {
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> =
+        (std::fs::read_dir(dir).into_iter().flatten().flatten())
+            .filter(|e| own_name(&e.file_name().to_string_lossy()))
+            .filter_map(|e| {
+                let meta = e.metadata().ok()?;
+                Some((meta.modified().ok()?, meta.len(), e.path()))
+            })
+            .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut total = 0;
+    for (_, size, path) in files {
+        total += size;
+        if total > bound {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
