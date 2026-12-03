@@ -18,10 +18,7 @@ impl<'a> Machine<'a> {
         // Where in `out` the argument first may have ended on a fork no
         // path took: the real end then runs what that end leaves too.
         let mut unforked: Option<usize> = None;
-        let fork_end = |m: &mut Self, span: Span| match last {
-            true => m.branch(m.unknown, 2, span),
-            false => m.branch_needed(m.unknown, 2, span),
-        };
+        let fork_end = |m: &mut Self, span: Span| m.unknown_end(span, !last);
         // Where unknown text at level 0 stands in `out`, on the path that
         // reads on past it: a `}` met before the delimiter then means the
         // argument ended in that text after all.

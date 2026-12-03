@@ -1331,12 +1331,17 @@ impl Machine<'_> {
         // An arrival whose input is the entry's but for its last level or two
         // was called again from the entry's own text: a pass, also on a path
         // that parted before the head was first met. One at the very place is
-        // a twin, one that came through other calls is another call.
-        let near = entered.map(|l| &paths.loops[l]).is_some_and(|l| {
-            let (n, same) = (l.places.len(), shared(l));
-            let twin = same == n && l.top.as_ref().zip(here.key.places.get(n)).is_some_and(|((_, at), p)| alike(at, p));
-            here.key.places.len() == n + 1 && same + 1 >= n && !twin
-        });
+        // a twin, one that came through other calls is another call. Where the
+        // text left to read is bounded, every loop over it shrinks along its own
+        // path, so such an arrival is a path side by side, not a pass.
+        let bound = self.pass_bound(&here.state.input, &here.state.streams);
+        let near = bound as u32 == u32::MAX
+            && entered.map(|l| &paths.loops[l]).is_some_and(|l| {
+                let (n, same) = (l.places.len(), shared(l));
+                let twin =
+                    same == n && l.top.as_ref().zip(here.key.places.get(n)).is_some_and(|((_, at), p)| alike(at, p));
+                here.key.places.len() == n + 1 && same + 1 >= n && !twin
+            });
         if fresh && copied {
             *self.scratch.loop_copies.entry(id).or_default() += 1;
         }
@@ -1351,8 +1356,6 @@ impl Machine<'_> {
             true => 1,
             false => widen_after.max(1),
         };
-        // The bound this pass starts with, passed on to its arms.
-        let bound = self.pass_bound(&here.state.input, &here.state.streams);
         let entry = entered.map(|l| &paths.loops[l]).map(|l| (l.depth.0, l.depth.1, l.passes));
         // Passes are counted along the path: one that descends from an arm of
         // this entry made a pass, a sibling that only arrives here made none.

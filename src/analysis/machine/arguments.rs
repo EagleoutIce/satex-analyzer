@@ -662,11 +662,20 @@ impl<'a> Machine<'a> {
     /// more paths may part: the caller reads on and over-approximates
     /// the other end ([`Machine::unforked_end`]).
     pub(super) fn unknown_ends_argument(&mut self, t: Token) -> Option<bool> {
-        let arm = match self.scratch.fork_needed {
-            true => self.branch_needed(self.unknown, 2, t.span),
-            false => self.branch(self.unknown, 2, t.span),
-        };
-        arm.map(|arm| arm == 0)
+        let needed = self.scratch.fork_needed;
+        self.unknown_end(t.span, needed).map(|arm| arm == 0)
+    }
+
+    /// The choice of where an argument ends in unknown text at `span`. Text a
+    /// loop summary left there (a summary continuation) parts no path: the
+    /// summary holds every pass, so the one path reads on and covers both
+    /// ends ([`Machine::unforked_end`]), and no head stands on it again.
+    pub(super) fn unknown_end(&mut self, span: Span, needed: bool) -> Option<usize> {
+        match (self.scratch.summarized.contains(&span), needed) {
+            (true, _) => None,
+            (_, true) => self.branch_needed(self.unknown, 2, span),
+            _ => self.branch(self.unknown, 2, span),
+        }
     }
 
     /// No path parted where the argument `out` may end at `out[at]`, inside
