@@ -385,15 +385,19 @@ pub fn seed_kernel_in(cfg: &Config, project: &Path) {
     if dir == shared {
         return;
     }
-    // With it every kernel the suite has built so far: a test that changes its configuration
-    // after seeding (a limit, a folder of its project) finds that kernel too.
+    // With it every kernel this interpreter built so far: a test that changes its configuration
+    // after seeding (a limit, a folder of its project) finds that kernel too. Not those of
+    // earlier interpreters, which no run reads: copied into each test's folder they filled `/tmp`.
+    let interpreter = |p: &Path| p.file_name().and_then(|n| n.to_str()?.split('-').nth(3).map(String::from));
+    let own = file.as_deref().and_then(interpreter);
     let others = std::fs::read_dir(&shared).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| {
         let name = p.file_name().unwrap_or_default().to_string_lossy();
-        name.starts_with("format-") && name.ends_with(".postcard")
+        name.starts_with("format-") && name.ends_with(".postcard") && own.is_some() && interpreter(p) == own
     });
     for from in file.iter().cloned().chain(others) {
         let to = dir.join(from.file_name().expect("a cache file's name"));
-        if !to.exists() && std::fs::hard_link(&from, &to).is_err() {
+        // Linked, not copied: in `/tmp`, memory, each test's copies took gigabytes.
+        if !to.exists() && std::fs::hard_link(&from, &to).is_err() && std::os::unix::fs::symlink(&from, &to).is_err() {
             let _ = std::fs::copy(&from, &to);
         }
     }
