@@ -2015,6 +2015,54 @@ fn a_test_narrows_the_length_of_a_box() {
     assert!(defined.contains(&"near".to_string()), "{defined:?}");
 }
 
+/// Steps one call of [`MIN_MAX`]'s `\adj` may take, generously: four tests, each run on
+/// both arms and once more from their join.
+const MIN_MAX_CALL_STEPS: u64 = 2_000;
+
+/// tikz's `fit` in small: `\scan` walks points, `\handle` fits each point's four anchors,
+/// and `\adj` keeps a running minimum and maximum with four `\ifdim` over unknown lengths.
+const MIN_MAX: &str = r"\dimen4=100pt \dimen6=100pt \dimen8=-100pt \dimen10=-100pt
+  \def\pt#1{\dimen0=\pdfuniformdeviate 1000sp \dimen2=\pdfuniformdeviate 1000sp }
+  \def\adj#1{#1\ifdim\dimen0<\dimen4 \dimen4=\dimen0 \fi \ifdim\dimen2<\dimen6 \dimen6=\dimen2 \fi
+    \ifdim\dimen0>\dimen8 \dimen8=\dimen0 \fi \ifdim\dimen2>\dimen10 \dimen10=\dimen2 \fi}
+  \def\handle#1{\adj{\pt{#1w}}\adj{\pt{#1e}}\adj{\pt{#1n}}\adj{\pt{#1s}}\scan}
+  \def\gobble#1{}
+  \def\scan#1{\ifx\stop#1\expandafter\gobble\else\expandafter\handle\fi{#1}}";
+
+/// Intuition: calling a macro again from the next place of one text is a new call, not a
+/// pass of a loop: its tests join their arms and nothing is summarized, so the minimum
+/// and maximum stay within what the points allow and code after it is untouched.
+/// Bug pinned (27a7a3c3, tikz `fit` around two nodes): the head counted every arrival
+/// while the loop entry counted passes along a path, so the eight calls of
+/// `\tikz@lib@fit@adjust` were summarized as a loop that never converges. The summary
+/// lost the font size, and one thesis line then ran out of `limits.line_steps`.
+#[test]
+fn sibling_calls_of_a_min_max_macro_are_no_loop() {
+    let points = ["a", "b"];
+    let calls = 4 * points.len() as u64;
+    // Two paths that differ in the code they still run walk the points side by side, as
+    // the paths of a picture do. Call summaries off: each call runs, as with tikz's points.
+    let mut cfg = crate::support::bare();
+    (cfg.limits.call_summary_after, cfg.analysis.assume_call_learned_effect) = (0, false);
+    let scan = format!(r"\scan {}\stop", points.concat());
+    let source = format!(
+        r"{MIN_MAX}\def\size{{10}}\def\one{{{scan}\def\x{{}}}}\def\two{{{scan}\def\y{{}}}}
+          \ifnum\pdfuniformdeviate 2=0 \expandafter\one\else\expandafter\two\fi
+          \ifdim\dimen4>1pt \def\low{{}}\fi \ifdim\dimen10<0pt \def\neg{{}}\fi \ifdim\dimen8>1pt \def\high{{}}\fi
+          \def\done{{}}"
+    );
+    let analysis = Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg);
+    let summaries = diagnosed(&analysis, "recursion-widened");
+    assert!(summaries.is_empty(), "{summaries:?}");
+    let defined = names(&analysis);
+    for lost in ["low", "neg", "high"] {
+        assert!(!defined.contains(&lost.to_string()), "\\{lost}: {defined:?}");
+    }
+    assert!(defined.contains(&"done".to_string()), "{defined:?}");
+    assert_eq!(body(&analysis, "size"), "10");
+    assert!(analysis.steps < calls * MIN_MAX_CALL_STEPS, "{} steps for {calls} calls", analysis.steps);
+}
+
 /// Unknown digits taken as one token are one digit, 0 to 9: a name built
 /// from it is one of ten names, and `\ifx` against `\relax` is decided
 /// when all ten are defined (pgfmath's number check). The test leaves
