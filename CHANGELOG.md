@@ -87,6 +87,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `fix` **Calls of one macro side by side are no loop.** Since the last release they were summarized as one, which lost the font size in a tikz `fit` box and cut long theses at their step budget.
 - `perf` **A body a loop replays (`\foreach`) is summarized again after `limits.loop_copies` copies.** Each copy counted as a fresh call, so nothing was summarized.
 
 ### Build reruns
@@ -97,6 +98,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **A rerun resumes right before a build file its preamble reads**, and goes on from the last run's state where the document begins once nothing since depends on it (`cache.rejoin`).
 - `perf` **A build that starts from joined build files ends on its first run**: opening a chapter file after a build no longer reruns the body.
 - `fix` **A run that resumes inside a file reads it as it is now.**
+- `fix` **A run cut by a budget keeps its states on disk**, so the next run goes on from them. A run on another `-v` level or time limit finds them too.
+- `fix` **`--stats` after a resumed run counts the lines before the resume.**
 - `perf` **A run from the command line resumes after an edit from the last run's states kept on disk** (`limits.checkpoint_disk`, 4 GiB), as a run in the editor does.
 - `fix` **A rerun counts the package caching of earlier runs once**, so its "took" time and `limits.seconds` are right: a 124 s rerun showed as 0.0 s.
 - `fix` **A widened build file keeps every text the run's paths wrote.** A second text replaced the first, so a `.lof` flipped between two versions until the run limit.
