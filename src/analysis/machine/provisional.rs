@@ -100,6 +100,7 @@ fn bytes<T: serde::Serialize + ?Sized>(t: &T) -> Option<Vec<u8>> {
     postcard::to_allocvec(t).ok()
 }
 
+/// Equal bytes: only for values without hash maps, whose order differs between equal maps.
 fn same<T: serde::Serialize + ?Sized>(a: &T, b: &T) -> bool {
     matches!((bytes(a), bytes(b)), (Some(x), Some(y)) if x == y)
 }
@@ -524,8 +525,10 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (new.files == at.files, "files"),
         (same(&(new.main_file, &new.literate, &new.project, &new.plugins, &new.distribution, new.document_depth),
             &(at.main_file, &at.literate, &at.project, &at.plugins, &at.distribution, at.document_depth)), "setup"),
-        (same(&(new.preamble_cost, &new.entry, &new.format, &new.config, &new.metadata, &new.kernel_sites),
-            &(at.preamble_cost, &at.entry, &at.format, &at.config, &at.metadata, &at.kernel_sites)), "preamble"),
+        // A map read back from disk lists its entries in another order: compared as a map, not by its bytes.
+        (same(&(new.preamble_cost, &new.entry, &new.format, &new.config, &new.metadata),
+            &(at.preamble_cost, &at.entry, &at.format, &at.config, &at.metadata))
+            && new.kernel_sites == at.kernel_sites, "preamble"),
         ((&new.fonts, &new.font_states, &new.catcodes, new.exhausted) == (&at.fonts, &at.font_states, &at.catcodes, at.exhausted), "fonts"),
         ((new.journal_size, new.held_tokens_left, new.loop_heads, new.peak_paths, new.peak_output_paths, new.memory_reported)
             == (at.journal_size, at.held_tokens_left, at.loop_heads, at.peak_paths, at.peak_output_paths, at.memory_reported), "peaks"),

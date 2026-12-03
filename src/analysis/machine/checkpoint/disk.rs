@@ -55,6 +55,20 @@ pub(crate) mod own_cfg {
     }
 }
 
+/// `m` reporting the caches the writing process built as read: this process built none of them.
+fn carried(m: &mut Machine<'_>) {
+    for (_, _, state) in &mut m.out.package_caches {
+        if state.ends_with("stored") {
+            *state = "cached".into();
+        }
+    }
+    if let Some(format) = &mut m.out.format
+        && format.rebuilt.take().is_some()
+    {
+        (format.cached, format.steps) = (true, 0);
+    }
+}
+
 /// `m` with the run's settings where it was written with its own.
 fn settle<'a>(m: &mut Machine<'a>, cfg: &'a Config) {
     if std::ptr::eq(m.base_cfg, placeholder()) {
@@ -111,7 +125,12 @@ fn file_for(dir: &Path, path: &Path, cfg: &Config) -> PathBuf {
     let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect();
     let mut hash = Fnv::new();
     hash.put(&absolute);
-    hash.put(&serde_json::to_string(cfg).unwrap_or_default());
+    // Not how a run reports, nor the budgets of the machine: a cut run's checkpoints are exact states.
+    let mut key = cfg.clone();
+    (key.verbose, key.timings) = (0, false);
+    (key.limits.seconds, key.limits.memory, key.limits.checkpoint_disk) =
+        (Default::default(), Default::default(), Default::default());
+    hash.put(&serde_json::to_string(&key).unwrap_or_default());
     hash.put(&format::cache_key());
     dir.join(format!("checkpoints-{plain}-{:016x}.postcard", hash.0))
 }
@@ -152,9 +171,9 @@ impl<'a> Checkpoints<'a> {
         };
         format::touch(&file);
         let (setup, source, every, steps, used, texts, log, mut list, mut end) = stored;
-        list.iter_mut().for_each(|c| settle(&mut c.machine, cfg));
-        if let Some(end) = &mut end {
-            settle(end, cfg);
+        for m in list.iter_mut().map(|c| &mut c.machine).chain(end.as_deref_mut()) {
+            settle(m, cfg);
+            carried(m);
         }
         if cfg.verbose >= 2 {
             crate::util::progress::note!(
@@ -171,27 +190,28 @@ impl<'a> Checkpoints<'a> {
     }
 
     /// Writes these checkpoints for the next process, then keeps all such files within
-    /// `limits.checkpoint_disk`. None are written where a state holds what no file can:
-    /// a Lua state, a package being recorded.
+    /// `limits.checkpoint_disk`. Left out are states holding what no file can (a Lua state, a
+    /// package being recorded) and an end the run did not reach, which no run goes on from.
     pub fn to_disk(&self, path: &Path) {
         let Some(dir) = dir(self.cfg) else { return };
-        let machines = || self.list.iter().map(|c| &c.machine).chain(self.end.as_deref());
-        if machines().any(|m| m.lua.live() || m.package_capture.is_some() || !m.suspended.is_empty()) {
-            return;
+        const HELD: &str = "a Lua state or a load being recorded";
+        let unwritable = |m: &Machine| m.lua.live() || m.package_capture.is_some() || !m.suspended.is_empty();
+        let list: Vec<&Checkpoint> = self.list.iter().filter(|c| !unwritable(&c.machine)).collect();
+        let end = self.end.as_deref().filter(|m| !m.out.exhausted && !unwritable(m));
+        if self.cfg.verbose >= 2 {
+            let left = self.list.len() - list.len();
+            if left > 0 {
+                crate::util::progress::note!("satex: {left} checkpoints not written: they hold {HELD}");
+            }
+            if let Some(m) = self.end.as_deref().filter(|_| end.is_none()) {
+                let why = if m.out.exhausted { "the run was cut" } else { HELD };
+                crate::util::progress::note!("satex: the run's end not written: {why}");
+            }
         }
         let file = file_for(&dir, path, self.cfg);
         let clock = std::time::Instant::now();
-        let stored = (
-            &self.setup,
-            &self.source,
-            self.every,
-            self.steps,
-            &self.used,
-            &self.texts,
-            &self.log,
-            &self.list,
-            &self.end,
-        );
+        let stored =
+            (&self.setup, &self.source, self.every, self.steps, &self.used, &self.texts, &self.log, &list, &end);
         let label = Label { version: VERSION, document: std::path::absolute(path).unwrap_or_default() };
         let temporary = format::temporary_for(&file);
         let written = (|| -> Result<(), Box<dyn std::error::Error>> {
@@ -215,7 +235,7 @@ impl<'a> Checkpoints<'a> {
             let size = std::fs::metadata(&file).map_or(0, |m| m.len());
             crate::util::progress::note!(
                 "satex: wrote {} checkpoints ({} MB) in {:.2}s",
-                self.list.len(),
+                list.len(),
                 size >> 20,
                 clock.elapsed().as_secs_f64()
             );

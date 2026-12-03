@@ -407,6 +407,53 @@ fn a_stopped_run_is_served_once_no_cache_is_left_to_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The checkpoint files in `dir`'s cache.
+fn checkpoint_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut open = vec![dir.join("cache")];
+    while let Some(d) = open.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            match path.is_dir() {
+                true => open.push(path),
+                false if name.starts_with("checkpoints-") => found.push(path),
+                false => {}
+            }
+        }
+    }
+    found
+}
+
+/// A run a budget cut leaves its checkpoints for the next process: each is an exact state,
+/// so the next run goes on from there with a budget of its own. One file serves runs that
+/// differ only in how they report or what they may spend. Before, a cut run wrote none, and
+/// a `-vv` run never found a `-v` run's file.
+#[test]
+fn a_cut_run_leaves_its_checkpoints_for_any_verbosity() {
+    if !installed() {
+        return;
+    }
+    let dir = project("cut-checkpoints");
+    let mut cfg = config(&dir);
+    let doc = dir.join("doc.tex");
+    let line = "one two three four five six seven eight nine ten\\par\n";
+    let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\\end{{document}}\n", line.repeat(40));
+    let whole = analyze(&doc, &source, &cfg).steps;
+    let _ = std::fs::remove_dir_all(dir.join("cache"));
+    crate::support::seed_kernel(&cfg);
+    cfg.limits.steps = whole - 1;
+    let cut = analyze(&doc, &source, &cfg);
+    assert!(cut.stopped(), "{:?}", cut.limits);
+    assert_eq!(checkpoint_files(&dir).len(), 1, "a cut run's checkpoints");
+    for (verbose, seconds) in [(1, 30), (2, 3000)] {
+        let other =
+            Config { verbose, limits: satex::project::config::Limits { seconds, ..cfg.limits.clone() }, ..cfg.clone() };
+        analyze(&doc, &source, &other);
+        assert_eq!(checkpoint_files(&dir).len(), 1, "verbose {verbose}, {seconds} s: one file");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// One cache file per document: runs of its edited text, and a run under
 /// another setting, replace the entry, and the listing names the document.
 /// Before, each text and setting left its own file behind for good.
