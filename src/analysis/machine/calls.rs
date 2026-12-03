@@ -386,7 +386,8 @@ enum Written {
 
 /// The key under which a definition's learned runs are stored.
 fn learned_key(code: &Rc<crate::engine::tex::MacroDef>) -> CallKey {
-    (NodeId::default(), Span::default(), Rc::as_ptr(code) as u64)
+    // By the definition's text, as [`code_id`]: an address names nothing in a state read back.
+    (NodeId::default(), Span::default(), code_id(code))
 }
 
 impl Machine<'_> {
