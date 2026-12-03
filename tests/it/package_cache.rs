@@ -1503,7 +1503,6 @@ fn the_cache_directory_stays_within_its_size_bound() {
     let kernel: u64 = files_of(&cache)
         .iter()
         .filter(|n| n.starts_with("format-"))
-        // As the cache counts them: a seeded kernel may be a link ([`crate::support::seed_kernel`]).
         .map(|n| std::fs::symlink_metadata(cache.join(n)).unwrap().len())
         .sum();
     let bound = kernel + 1_700_000;

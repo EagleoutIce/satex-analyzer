@@ -531,8 +531,7 @@ pub struct Analysis {
     /// Kept call effects of the build run before ([`calls::MemoCarry`]): handed on, replayed, steps saved.
     #[serde(default)]
     pub call_memo_carried: [u64; 3],
-    /// Where the run spent itself, counted only under `--stats`. Written with a checkpoint:
-    /// a run that resumes there reports the steps before it too.
+    /// Where the run spent itself, counted only under `--stats`.
     #[serde(default)]
     pub hot: Option<Box<Hot>>,
     /// Slots the joins of paths compared: their work, which `steps` leaves out.

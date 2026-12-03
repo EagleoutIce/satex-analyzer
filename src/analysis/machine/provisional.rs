@@ -525,7 +525,6 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (new.files == at.files, "files"),
         (same(&(new.main_file, &new.literate, &new.project, &new.plugins, &new.distribution, new.document_depth),
             &(at.main_file, &at.literate, &at.project, &at.plugins, &at.distribution, at.document_depth)), "setup"),
-        // A map read back from disk lists its entries in another order: compared as a map, not by its bytes.
         (same(&(new.preamble_cost, &new.entry, &new.format, &new.config, &new.metadata),
             &(at.preamble_cost, &at.entry, &at.format, &at.config, &at.metadata))
             && new.kernel_sites == at.kernel_sites, "preamble"),

@@ -170,7 +170,6 @@ impl<'a> Checkpoints<'a> {
             }
         };
         let (setup, source, every, steps, used, texts, log, mut list, mut end) = stored;
-        // `--stats` counts the steps per line from the start: states that did not count them serve no such run.
         let counted = |m: &Machine| m.out.hot.is_some();
         if super::super::HOT.load(std::sync::atomic::Ordering::Relaxed)
             && !list.iter().map(|c| &c.machine).chain(end.as_deref()).all(counted)

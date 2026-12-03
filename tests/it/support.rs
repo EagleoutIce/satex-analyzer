@@ -386,8 +386,7 @@ pub fn seed_kernel_in(cfg: &Config, project: &Path) {
         return;
     }
     // With it every kernel this interpreter built so far: a test that changes its configuration
-    // after seeding (a limit, a folder of its project) finds that kernel too. Not those of
-    // earlier interpreters, which no run reads: copied into each test's folder they filled `/tmp`.
+    // after seeding (a limit, a folder of its project) finds that kernel too.
     let interpreter = |p: &Path| p.file_name().and_then(|n| n.to_str()?.split('-').nth(3).map(String::from));
     let own = file.as_deref().and_then(interpreter);
     let others = std::fs::read_dir(&shared).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| {
@@ -396,7 +395,6 @@ pub fn seed_kernel_in(cfg: &Config, project: &Path) {
     });
     for from in file.iter().cloned().chain(others) {
         let to = dir.join(from.file_name().expect("a cache file's name"));
-        // Linked, not copied: in `/tmp`, memory, each test's copies took gigabytes.
         if !to.exists() && std::fs::hard_link(&from, &to).is_err() && std::os::unix::fs::symlink(&from, &to).is_err() {
             let _ = std::fs::copy(&from, &to);
         }
