@@ -366,6 +366,37 @@ pub mod fixed {
         }
     }
 
+    /// `items` as a sequence of known length, which postcard needs: an iterator that filters
+    /// or walks a tree knows no length up front.
+    pub fn seq<S: serde::Serializer, T: serde::Serialize>(
+        items: impl IntoIterator<Item = T>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        s.collect_seq(items.into_iter().collect::<Vec<_>>())
+    }
+
+    /// [`leaked`] for a map whose keys are pairs that begin with one.
+    pub mod leaked_map {
+        use serde::{Deserialize, Serialize};
+        pub fn serialize<S: serde::Serializer, K: Serialize, V: Serialize>(
+            v: &super::HashMap<(super::Str, K), V>,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
+            super::seq(v, s)
+        }
+        pub fn deserialize<
+            'de,
+            D: serde::Deserializer<'de>,
+            K: Deserialize<'de> + Eq + std::hash::Hash,
+            V: Deserialize<'de>,
+        >(
+            d: D,
+        ) -> Result<super::HashMap<(super::Str, K), V>, D::Error> {
+            let v: Vec<((String, K), V)> = Deserialize::deserialize(d)?;
+            Ok(v.into_iter().map(|((t, k), v)| ((crate::caches::format::leak(&t), k), v)).collect())
+        }
+    }
+
     /// [`leaked`] for a set of pairs that begin with one.
     pub mod leaked_set {
         use serde::{Deserialize, Serialize};
@@ -373,7 +404,7 @@ pub mod fixed {
             v: &super::HashSet<(super::Str, K)>,
             s: S,
         ) -> Result<S::Ok, S::Error> {
-            s.collect_seq(v)
+            super::seq(v, s)
         }
         pub fn deserialize<'de, D: serde::Deserializer<'de>, K: Deserialize<'de> + Eq + std::hash::Hash>(
             d: D,
@@ -391,7 +422,7 @@ pub mod fixed {
             v: &Map<A, B, V>,
             s: S,
         ) -> Result<S::Ok, S::Error> {
-            s.collect_seq(v)
+            super::seq(v, s)
         }
         #[allow(clippy::type_complexity)]
         pub fn deserialize<'de, D, A, B, V>(d: D) -> Result<Map<A, B, V>, D::Error>
@@ -576,7 +607,7 @@ pub mod fixed {
                 v: &[Rc<T>],
                 s: S,
             ) -> Result<S::Ok, S::Error> {
-                s.collect_seq(v.iter().map(|rc| Item(rc.clone())))
+                crate::fixed::seq(v.iter().map(|rc| Item(rc.clone())), s)
             }
 
             pub fn deserialize<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + 'static>(
@@ -928,7 +959,7 @@ pub mod fixed {
             v: &super::Chunked<T, P>,
             s: S,
         ) -> Result<S::Ok, S::Error> {
-            s.collect_seq(v.iter())
+            super::seq(v.iter(), s)
         }
         pub fn deserialize<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de> + Clone, P: super::Chunk<T>>(
             d: D,

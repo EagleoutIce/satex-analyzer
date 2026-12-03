@@ -169,8 +169,15 @@ impl<'a> Checkpoints<'a> {
                 return checkpoints;
             }
         };
-        format::touch(&file);
         let (setup, source, every, steps, used, texts, log, mut list, mut end) = stored;
+        // `--stats` counts the steps per line from the start: states that did not count them serve no such run.
+        let counted = |m: &Machine| m.out.hot.is_some();
+        if super::super::HOT.load(std::sync::atomic::Ordering::Relaxed)
+            && !list.iter().map(|c| &c.machine).chain(end.as_deref()).all(counted)
+        {
+            return checkpoints;
+        }
+        format::touch(&file);
         for m in list.iter_mut().map(|c| &mut c.machine).chain(end.as_deref_mut()) {
             settle(m, cfg);
             carried(m);

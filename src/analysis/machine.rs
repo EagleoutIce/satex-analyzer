@@ -346,7 +346,7 @@ pub struct FontUse {
 pub static HOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Work per source line, keyed by file and line.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Hot {
     pub steps: LookupMap<(FileId, u32), u64>,
     pub forks: LookupMap<(FileId, u32), u64>,
@@ -355,6 +355,7 @@ pub struct Hot {
     /// The line the last steps stood on and how many: in `steps` once another line is met.
     line: ((FileId, u32), u64),
     /// Untyped unknown text made, per place in satex's source that made it.
+    #[serde(with = "crate::fixed::leaked_map")]
     pub untyped: HashMap<(&'static str, u32), u64>,
     /// Steps of the run's commands by how many paths were live (index 7: more).
     pub by_paths: [u64; 8],
@@ -530,8 +531,9 @@ pub struct Analysis {
     /// Kept call effects of the build run before ([`calls::MemoCarry`]): handed on, replayed, steps saved.
     #[serde(default)]
     pub call_memo_carried: [u64; 3],
-    /// Where the run spent itself, counted only under `--stats`.
-    #[serde(skip)]
+    /// Where the run spent itself, counted only under `--stats`. Written with a checkpoint:
+    /// a run that resumes there reports the steps before it too.
+    #[serde(default)]
     pub hot: Option<Box<Hot>>,
     /// Slots the joins of paths compared: their work, which `steps` leaves out.
     pub joined_slots: u64,

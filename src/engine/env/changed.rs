@@ -357,7 +357,7 @@ impl<'a> Iterator for Iter<'a> {
 
 impl serde::Serialize for Changed {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(self.entries())
+        crate::fixed::seq(self.entries(), s)
     }
 }
 
