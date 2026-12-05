@@ -7,6 +7,10 @@ declare global {
   /** A span of the source: `[from, to)` offsets; `env` an environment's name, `head` the end of its `\begin{..}[..]`. */
   type RfSpan = { kind: string; from: number; to: number; env?: string; head?: number; foot?: number };
   type RfMath = RfSpan & { open: string; close: string; body: string };
+  /** What `shortcut` reads of a key event. */
+  /** Shortcut action. */
+  type KeyAct = { kind: 'wrap'; cmd: string } | { kind: 'math' } | { kind: 'env'; env: string } | { kind: 'template'; text: string } | { kind: 'run'; name: string };
+  type KeyLike = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean };
   /** A thing Insert writes: its text (`\x01` the caret), the float it goes into, the widget opened on it; `flow` a mark in the running text, `tight` a display that may stand inside a paragraph, `before` a mark
    * set before the sentence's end. */
   type InsItem = { kind: string; label: string; group: string; hint?: string; body: string | ((text: string, at: number) => string); wrap?: boolean; widget?: string; flow?: boolean; tight?: boolean; before?: boolean };
@@ -35,6 +39,9 @@ declare global {
       lineHabit(text: string): number; wrapLine(text: string, at: number, max: number, indent?: boolean): PaEdit | null;
       fontAt(text: string, at: number): { bold: boolean; italic: boolean; family: string; size: string; color?: string };
       formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number };
+      shortcut(bindings: Record<string, string> | null | undefined, e: KeyLike, mac: boolean): string | null;
+      keyAction(spec: string): KeyAct;
+      keyEdit(text: string, a: number, b: number, act: KeyAct): { edit: PaEdit; caret: number } | null;
       mathToggle(text: string, a: number, b: number): { edit: PaEdit; caret: number } | null;
       pieces(text: string, a: number, b: number): [number, number][];
       alphabet(cmd: string, t: string): string;
@@ -422,7 +429,7 @@ declare global {
     const edits: PaEdit[] = [{ from: p, to: text.length - s, now: now.slice(p, now.length - s) }];
     return { edits, caret, open, widget: it.widget ?? null };
   }
-  self.satexRefactor = { alphabet, fontAt, formatToggle, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
+  self.satexRefactor = { alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
 
   // ---------------------------------------------------------------- the plugins
   const PA = self.satexPageActions, R = self.satexRefactor, TARGETS = ['source', 'block', 'tikz-node', 'tikz-label', 'tikz-edge', 'forest-node', 'table-column'];
@@ -518,16 +525,87 @@ declare global {
     }
     return best;
   }
+  /** Binding for key event `e` (exact modifiers; `Mod` = Cmd on Mac, else Ctrl), else null. */
+  function shortcut(bindings: Record<string, string> | null | undefined, e: KeyLike, mac: boolean): string | null {
+    if (e.isComposing) return null;
+    for (const [combo, cmd] of Object.entries(bindings ?? {})) {
+      const parts = combo.split(/-(?!$)/), key = parts.pop()!.toLowerCase();
+      const want = { ctrl: false, meta: false, alt: false, shift: false };
+      for (const m of parts.map((x) => x.toLowerCase())) {
+        if (m === 'mod') want[mac ? 'meta' : 'ctrl'] = true;
+        else if (m === 'ctrl' || m === 'control') want.ctrl = true;
+        else if (m === 'cmd' || m === 'meta') want.meta = true;
+        else if (m === 'alt' || m === 'option') want.alt = true;
+        else if (m === 'shift') want.shift = true;
+      }
+      if (want.ctrl !== e.ctrlKey || want.meta !== e.metaKey || want.alt !== e.altKey || want.shift !== e.shiftKey) continue;
+      if (e.key.toLowerCase() === key || e.code === `Key${key.toUpperCase()}` || e.code === `Digit${key}`) return String(cmd).trim() || null;
+    }
+    return null;
+  }
   /** Ctrl/Cmd+B or +I over a selection `[a, b]` (`cmd` textbf, textit): unwraps the call of `cmd` whose argument is the
    * selection (blanks aside), else wraps it. The edit and the caret after it, at the argument's end inside the call
    * (Right then leaves it, as at a typed one). */
   function formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number } {
-    const around = formatAround(text, a, b), name = around && /^\\([A-Za-z]+)/.exec(text.slice(around[0]))?.[1];
-    if (around && name === cmd && !text.slice(around[2], a).trim() && !text.slice(b, around[3]).trim()) {
-      const inner = text.slice(around[2], around[3]);
-      return { edit: { from: around[0], to: around[1], now: inner }, caret: around[0] + inner.length };
+    const call = (t: string) => t.trim() ? `\\${cmd}{${t}}` : t, sel = text.slice(a, b);
+    // inside call: split selection out
+    const c = callOf(text, a, b, cmd);
+    if (c) {
+      const before = call(text.slice(c[2], a));
+      return { edit: { from: c[0], to: c[1], now: before + sel + call(text.slice(b, c[3])) }, caret: c[0] + before.length + sel.length };
     }
-    return { edit: { from: a, to: b, now: `\\${cmd}{${text.slice(a, b)}}` }, caret: b + cmd.length + 2 };
+    // whole call selected: unwrap
+    const lead = sel.length - sel.trimStart().length, whole = callOf(text, a + lead + cmd.length + 2, a + lead + cmd.length + 2, cmd);
+    if (whole && whole[0] === a + lead && !text.slice(whole[1], b).trim()) {
+      const inner = text.slice(whole[2], whole[3]);
+      return { edit: { from: whole[0], to: whole[1], now: inner }, caret: whole[0] + inner.length };
+    }
+    return { edit: { from: a, to: b, now: `\\${cmd}{${sel}}` }, caret: b + cmd.length + 2 };
+  }
+  /** The innermost `\\cmd{…}` whose argument holds `a`..`b`: [from, to, inner from, inner to]. */
+  function callOf(text: string, a: number, b: number, cmd: string): [number, number, number, number] | null {
+    let best: [number, number, number, number] | null = null;
+    for (const m of blank(text).matchAll(new RegExp(`\\\\${cmd.replace(/[^A-Za-z@]/g, '')}\\s*\\{`, 'g'))) {
+      const open = m.index! + m[0].length - 1;
+      if (open + 1 > a) break;
+      const end = group(text, open);
+      if (end === open || end - 1 < b) continue;
+      best = [m.index!, end, open + 1, end - 1];
+    }
+    return best;
+  }
+  /** Playground action names. */
+  const KEY_RUNS = new Set(['math', 'rename', 'menu', 'compile', 'references']);
+  /** Parses a shortcut value: run name, `math`, `env:NAME`, command, or `#1` template. */
+  function keyAction(spec: string): KeyAct {
+    const t = String(spec).trim(), env = /^env:\s*([A-Za-z@*]+)$/.exec(t), cmd = /^\\?([A-Za-z@]+)$/.exec(t);
+    if (KEY_RUNS.has(t)) return t === 'math' ? { kind: 'math' } : { kind: 'run', name: t };
+    if (env) return { kind: 'env', env: env[1]! };
+    if (cmd) return { kind: 'wrap', cmd: cmd[1]! };
+    return { kind: 'template', text: t };
+  }
+  /** Edit for `act` over `a`..`b` with caret after; null for runs. */
+  function keyEdit(text: string, a: number, b: number, act: KeyAct): { edit: PaEdit; caret: number } | null {
+    if (act.kind === 'wrap') {
+      if (a !== b) return formatToggle(text, a, b, act.cmd);
+      const [from, to, now, k] = self.satexPdfEdit.toggle(text, a, act.cmd);
+      return { edit: { from, to, now }, caret: from + k };
+    }
+    if (act.kind === 'math') return mathToggle(text, a, b);
+    if (act.kind === 'template') {
+      const sel = text.slice(a, b), at = act.text.indexOf('#1');
+      const now = act.text.split('#1').join(sel);
+      return { edit: { from: a, to: b, now }, caret: a + (at < 0 ? now.length : at + sel.length) };
+    }
+    if (act.kind === 'env') {
+      // whole selected lines
+      const from = text.lastIndexOf('\n', a - 1) + 1, stop = b > a && text[b - 1] === '\n' ? b - 1 : b;
+      const nl = text.indexOf('\n', stop), to = nl < 0 ? text.length : nl, indent = /^[ \t]*/.exec(text.slice(from))![0];
+      const body = text.slice(from, to).split('\n').map((l) => l.trim() ? `  ${l}` : `${indent}  `).join('\n');
+      const head = `${indent}\\begin{${act.env}}\n`, now = `${head}${body}\n${indent}\\end{${act.env}}`;
+      return { edit: { from, to, now }, caret: from + head.length + body.length };
+    }
+    return null;
   }
   /** The parts of `a`..`b` that are balanced groups of their own: the selection is cut at a `}` that closes a group
    * opened before it (`\\textit{In the end everything we} do`: `everything we`, ` do`), and before a `\\name{` whose

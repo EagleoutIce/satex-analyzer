@@ -1676,7 +1676,9 @@ def playground(satex, wasm, work, out):
         # the echo's Latin Modern text faces, for glyphs a page's font subset lacks (a bold title's letters)
         "lm": lm_faces(out),
         # the playground's own settings' defaults (playground.js `play`), from the schema
-        "playground": {k: p.get("default") for k, p in json.loads((ROOT / "satex.schema.json").read_text())["properties"]["playground"]["properties"].items()},
+        # (a map's default is its listed keys' defaults: `shortcuts`)
+        "playground": {k: p["default"] if "default" in p else {n: q.get("default") for n, q in p.get("properties", {}).items()} if p.get("type") == "object" else None
+                       for k, p in json.loads((ROOT / "satex.schema.json").read_text())["properties"]["playground"]["properties"].items()},
     }
     sizes = {k["id"]: f"{k['size'] / 2**20:.1f} MiB gz, {len(k['files'])} files" for k in kernels}
     print(f"playground: wasm {len(wasm_bytes) / 2**20:.1f} MiB, {sizes}; {len(extra)} package bundles on demand, "

@@ -1279,6 +1279,13 @@ pub struct PlaygroundConfig {
     pub tint_moved: String,
     /// The completion list opens while typing. Off, only Ctrl+Space opens it.
     pub complete_while_typing: bool,
+    /// Editor edits build the PDF at once, as typing in the PDF does, while a build takes no
+    /// longer than the live bound. Off, the editor builds as `compile_after` says.
+    pub live_editor: bool,
+    /// Keys and their actions, in the editor and in the PDF (`Mod` is Ctrl, Cmd on a Mac): a
+    /// command toggled around the selection (`Mod-b: textbf`), `math`, `env:NAME`, a template
+    /// whose `#1` the selection takes, or `rename`, `menu`, `compile`, `references`.
+    pub shortcuts: BTreeMap<String, String>,
     /// The Typeset view's layers on at the start.
     pub typeset_layers: Vec<String>,
     /// The PDF's zoom at the start: `width`, `page` or `actual`.
@@ -1319,6 +1326,20 @@ impl Default for PlaygroundConfig {
             tint_argument: String::new(),
             tint_moved: String::new(),
             complete_while_typing: true,
+            live_editor: true,
+            shortcuts: [
+                ("Mod-b", "textbf"),
+                ("Mod-i", "textit"),
+                ("Mod-u", "underline"),
+                ("Mod-e", "emph"),
+                ("Mod-m", "math"),
+                ("Mod-s", "compile"),
+                ("F2", "rename"),
+                ("Shift-F10", "menu"),
+            ]
+            .into_iter()
+            .map(|(k, c)| (k.into(), c.into()))
+            .collect(),
             typeset_layers: Vec::new(),
             pdf_zoom: "actual".into(),
             tips: true,
@@ -2336,6 +2357,10 @@ pub struct AnalysisConfig {
     pub assume_forced_page_breaks: bool,
     /// A choice undecided while a page is made takes one arm ([`crate::analysis::machine::Machine`]'s `page_arm`).
     pub assume_page_one_arm: bool,
+    /// Assumes every position `\pdfsavepos` saves is 0,0: marks compare as one
+    /// point, so a test of two positions (same line?) takes one arm. Reported as
+    /// `position-assumed`. `false` reads each position as any number.
+    pub assume_positions: bool,
     /// Assumes formatting a message for the terminal or log (expl3's
     /// `\iow_wrap:nnnN`) changes nothing but the text it writes. A message over
     /// unknown text then writes unknown text, on one path, reported as an
@@ -2371,6 +2396,7 @@ impl Default for AnalysisConfig {
             assume_environment: true,
             assume_forced_page_breaks: true,
             assume_page_one_arm: true,
+            assume_positions: true,
             assume_messages_output_only: true,
             assume_unknown_char_catcode: true,
             assume_call_learned_effect: true,

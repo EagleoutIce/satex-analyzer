@@ -8,7 +8,7 @@
 //   { paste } text inserted as one paste · { pdf: word, at: 'end'|'start'|'mid', clicks = 1, page } a click on a page word
 //   (Type mode, after a build) · { ts: text } a click at the end of `text` in the Typeset view, Type mode on
 //   { select: word } a mouse drag over a page word · { js: expr } the page's answer kept (`expect: [{ js: regex }]`)
-//   · { watch: target, ms } the first text of `target` as it changes · { drag: word, dx, dy } a mouse drag from a page word
+//   · { watch: target, ms } the first text of `target` as it changes · { drag: word, dx, dy } a mouse drag from a page word ({ drag: [from, to] } between targets) · { wheel: target, dy } the wheel turned over a target · { reload: true } the playground loaded again
 //   { build: true } Compile, wait · { settle: true } the checks done · { findingsWithin: ms } the edit's findings shown
 //   in time · { wait: ms } · { shot: tag } · any other step of the drivers' vocabulary (page.mjs: { do: action },
 //   { click: target }, { until: cond } …) · { right: text, k, ms } a right click into the editor at text (+k), the selection kept, or on a target ({ word }) · { row: { sel, starts }, click, ms } the mouse onto an element by its text
@@ -104,7 +104,10 @@ export async function user(p, sc) {
         const y = (w[1] + w[3]) / 2;
         await drag(p, [w[0] + 0.5, y], [w[2] - 0.5, y], 6);
         await sleep(300);
-      } else if (a.drag) {
+      } else if (Array.isArray(a.drag)) await d.step(a);
+      else if (a.wheel) { const [x, y] = await d.target(a.wheel); await p.s('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: a.dy }); await sleep(400); }
+      else if (a.reload) await load(p, { example: ex, source: sc.source, settle: true, word: sc.word });
+      else if (a.drag) {
         const w = await d.word({ word: a.drag, scroll: [120, 200] });
         if (!w) throw new Error(`no page word ${J(a.drag)}`);
         const x = (w[0] + w[2]) / 2, y = (w[1] + w[3]) / 2;

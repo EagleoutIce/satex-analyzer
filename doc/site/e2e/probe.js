@@ -5,7 +5,7 @@
 // { range: sel, text } the end of a text drawn inside sel, { page, fx, fy } a point of a page image, { x: target, y: target } one coordinate of each; all take dx, dy, and
 // `scroll` (a word or editor place brought into view first).
 // Conditions (`until`): 'quiet' 'built' 'ready' 'caret' 'dialog' 'pdf' 'words' 'echo' 'drawn' 'newBuild' 'oneBuild', { sel, …, visible, count }, { none: element },
-// { src: text } / { srcMatch: regex } the editor's text, { word }, { diag: regex } a finding, { open: sel } a dialog
+// { src: text } / { srcMatch: regex } the editor's text, { echoed: text } the typing preview spells it, { scrolled: { sel, min } }, { word }, { diag: regex } a finding, { open: sel } a dialog
 // open, { hidden: sel }, { pressed: [sel, bool] }, { health: { key: value } }, { not }, { all: […] }, { any: […] }.
 // Actions (`act`): { press } an element's click(), { toggle: { sel, attr, want } }, { check: sel, want = true } (each box set, with its change event), { inputs: { sel,
 // values: { label: value } } }, { text } / { replace: [from, to] } / { insert: { at, k, text } } the editor's text,
@@ -117,6 +117,10 @@
     if (c.src != null) return text().includes(c.src);
     if (c.srcMatch != null) return new RegExp(c.srcMatch).test(text());
     if (c.word != null || c.match != null) return !!wordOf(c);
+    // the typing preview on the pages spells `echoed` (its drawn runs or its text)
+    // `scrolled`: element `sel` scrolled down at least `min` px
+    if (c.scrolled) return (document.querySelector(c.scrolled.sel)?.scrollTop ?? 0) >= c.scrolled.min;
+    if (c.echoed != null) return $$('#play-pdf .pdf-echo:not(.pdf-push)').some((e) => ((e.__texts ?? []).map((q) => q.t).join('') || e.textContent).includes(c.echoed));
     if (c.diag) return $$('#lsp-diagnostics li').some((l) => new RegExp(c.diag, 'i').test(l.textContent + (l.dataset.code ?? '') + (l.title ?? '')));
     if (c.open) return !!document.querySelector(c.open)?.open;
     if (c.hidden) return !!document.querySelector(c.hidden)?.hidden;

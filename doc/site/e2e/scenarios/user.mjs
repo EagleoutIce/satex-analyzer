@@ -264,4 +264,38 @@ export default [
       { js: `(() => { const t = [...document.querySelectorAll('.pa-root .pa-bar .pa-tog:not(.pa-col)')], x = t.map((b) => b.getBoundingClientRect().left); return t.map((b) => b.textContent).join('') + ' step ' + Math.max(...x.slice(1).map((v, i) => Math.round(v - x[i]))); })()` }],
     expect: [{ js: /^BIET step (1\d|2[0-4])$/ }],
     steps: 'select "plain" on the page, right-click: the bar has B I E T side by side (E: \\emph) and the dropdowns (was: B I T far apart, no E)' },
+  // user 2026-12-04: playground shortcuts (`playground.shortcuts`) toggle their command around the selection
+  { kind: 'user', name: 'u-key-bold', source: '\\documentclass{article}\n\\begin{document}\nAn example here.\n\\end{document}\n',
+    do: [{ editor: 'An', before: true }, { chord: 'ArrowRight', mods: 8 }, { chord: 'ArrowRight', mods: 8 }, { chord: 'b' }, { wait: 300 }],
+    expect: [{ has: /\\textbf\{An\} example here/ }],
+    steps: 'a sentence; select "An" by Shift+Right twice, Ctrl+B: \\textbf{An}' },
+  { kind: 'user', name: 'u-key-bold-off', source: '\\documentclass{article}\n\\begin{document}\n\\textbf{An example} here.\n\\end{document}\n',
+    do: [{ editor: 'An ' }, ...Array(7).fill({ chord: 'ArrowRight', mods: 8 }), { chord: 'b' }, { wait: 300 }],
+    expect: [{ has: /\\textbf\{An \}example here/ }],
+    steps: 'a bold call; select its "example", Ctrl+B: the bold taken off the selection only (was: wrapped once more)' },
+  // user 2026-12-04: a line typed in the editor after a command's output shows on the page before the build
+  { kind: 'user', name: 'u-editor-echo-after-command', pdf: true, source: '\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\begin{document}\nSo \\greet{world}\nmore words here.\n\\end{document}\n', word: { word: 'world!' },
+    do: [{ editor: 'more', before: true }, { type: 'Quokka ' }, { until: { echoed: 'Quokka' }, ms: 1500 }],
+    steps: 'a line ending in \\greet{world}, built; click before "more" on the next line, type "Quokka ": the word on the page at once (was: no echo, no word before it on the page)' },
+  // user 2026-12-04: an image cropped on the page writes trim and clip, its width shrunk with the cut
+  { kind: 'user', name: 'u-crop-image', pdf: true, example: 'figure.tex', word: { word: 'example' },
+    do: [{ hover: { word: 'Figure', dy: -50 } }, { click: { sel: '#pdf-body .pdf-crop-btn' } }, { until: { sel: '#pdf-body .pdf-crop-on' }, ms: 3000 },
+      { drag: [{ sel: '#pdf-body .pdf-crop-h[data-d="e"]' }, { sel: '#pdf-body .pdf-crop-h[data-d="e"]', dx: -60 }] }, { key: 'Enter' }, { until: { srcMatch: 'clip' }, ms: 8000 }, { build: true }],
+    expect: [{ has: /trim=\{?0 0 [1-9][\d.]* 0\}?/ }, { has: /\bclip\b/ }, { has: /width=0\.[1-5]\d*\\linewidth/ }, { built: true }],
+    steps: 'figure.tex, built; hover the image, Crop, drag its right handle left, Enter: trim=0 0 R 0, clip, a smaller width, and it builds' },
+  // user 2026-12-04: the playground loaded again keeps the pages' place
+  { kind: 'user', name: 'u-pdf-place-reload', pdf: true, source: `\\documentclass{article}\n\\begin{document}\n${'Words to fill the pages. '.repeat(500)}\n\\end{document}\n`, word: { word: 'Words' },
+    do: [{ wheel: { word: 'Words' }, dy: 600 }, { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 3000 }, { wait: 800 }, { reload: true },
+      { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 5000 }],
+    steps: 'three pages, built; wheel down, load the playground again: the pages scrolled as they were (was: the top)' },
+  // user 2026-12-04: a click on a reference opens its keys with the one it names first and chosen
+  { kind: 'user', name: 'u-ref-current-first', pdf: true, source: REFS, word: { word: 'method.' },
+    do: [{ settle: true }, { hover: { word: 'section', nth: 1 } }, { click: { sel: '#pdf-body .pdf-refpick' } },
+      { until: { sel: '.ref-pick li[role=option]:first-of-type.ref-now[aria-selected=true]' }, ms: 15000 }, { key: 'Escape' }],
+    steps: 'two \\autoref, built; click the second one\'s number: sec:method first in the key list and chosen (was: the first key alphabetically chosen)' },
+  // user 2026-12-04: \usepackage taken from the list writes its braces, by Enter and by Tab
+  ...['Enter', 'Tab'].map((key) => ({ kind: 'user', name: `u-usepackage-${key.toLowerCase()}`, source: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n',
+    do: [{ editor: '\\begin{document}', before: true }, { key: 'Enter' }, { key: 'ArrowUp' }, { type: '\\usep' }, { until: { sel: '.cm-tooltip-autocomplete li' }, ms: 15000 }, { key }, { type: 'xcolor' }],
+    expect: [{ has: /\\usepackage\{xcolor\}\n\\begin\{document\}/ }],
+    steps: `a preamble; type "\\usep", ${key} on the list, "xcolor": \\usepackage{xcolor} (user: the braces missing)` })),
 ];

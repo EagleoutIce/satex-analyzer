@@ -671,6 +671,9 @@ analysis:  # where paths join, and what the run assumes
   assume_page_one_arm: true  # assume a choice undecided while a page is made may take one arm: where floats and page parts land is not followed
     #! affects: precision, soundness, speed
     #! example: off: every `\ifdim` of a float's unknown height parts the output routine
+  assume_positions: true  # assume every position \pdfsavepos saves is 0,0: where marks land on the page is not followed
+    #! affects: precision, soundness, speed
+    #! example: off: soulpos parts a path at every pair of marks it compares
   assume_messages_output_only: true  # assume wrapping a message for the terminal or log changes nothing but the text written
     #! affects: precision, soundness
     #! example: off: a message over unknown text is wrapped a path per way it may break into lines
@@ -1084,6 +1087,11 @@ playground:  # what only the web playground reads
     #! affects: output
   complete_while_typing: true  # the completion list opens while typing. Off, only Ctrl+Space opens it
     #! affects: output
+  live_editor: true  # editor edits build the PDF at once, as typing in the PDF does, while builds are fast. Off, the editor builds as compile_after says
+    #! affects: output
+  shortcuts: {F2: rename, Mod-b: textbf, Mod-e: emph, Mod-i: textit, Mod-m: math, Mod-s: compile, Mod-u: underline, Shift-F10: menu}  # keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references
+    #! affects: output
+    #! example: `shortcuts: {Mod-Shift-c: textsc, Alt-r: "\\textcolor{red}{#1}", Mod-Shift-q: "env:quote"}`
   typeset_layers: []  # the Typeset view's layers on at the start. A layer switched in the view stays as switched
     #! option: envs: environments
     #! option: keys: key-value options
@@ -1718,6 +1726,8 @@ analysis:
 `analysis.assume_forced_page_breaks` (default `true`): Assumes pages break only where something forces it (`\clearpage`, `\newpage`, `\end`). `false` also follows a page break wherever the page may have filled, one path each way. A page past `\vsize` stands for several of TeX's: a `\vsplit` in its output routine leaves nothing over.
 
 `analysis.assume_page_one_arm` (default `true`): A choice undecided while a page is made takes one arm ([`crate::analysis::machine::Machine`]'s `page_arm`).
+
+`analysis.assume_positions` (default `true`): Assumes every position `\pdfsavepos` saves is 0,0: marks compare as one point, so a test of two positions (same line?) takes one arm. Reported as `position-assumed`. `false` reads each position as any number.
 
 `analysis.assume_messages_output_only` (default `true`): Assumes formatting a message for the terminal or log (expl3's `\iow_wrap:nnnN`) changes nothing but the text it writes. A message over unknown text then writes unknown text, on one path, reported as an `assumption`. `false` wraps it for real, a path per way it may wrap.
 

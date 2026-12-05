@@ -1492,13 +1492,18 @@
       v.dispatch({ changes: [{ from, insert: '}' }, { from: a, to: b }], selection: { anchor: from + 1 }, userEvent: 'input.type' });
       return true;
     };
-    // Ctrl/Cmd+M in the editor: math in and out (R.mathToggle), as on the pages
-    const mathToggleKey = (v) => {
-      const sel = v.state.selection.main, r = self.satexRefactor.mathToggle(v.state.doc.toString(), sel.from, sel.to);
+    // shortcut: text edit or playground action
+    const shortcutKeys = view.EditorView.domEventHandlers({ keydown: (e, v) => {
+      const spec = shortcutOf(e), act = spec && self.satexRefactor.keyAction(spec);
+      if (!act) return false;
+      if (act.kind === 'run') { e.preventDefault(); keyRun(act.name); return true; }
+      if (v.state.readOnly) return false;
+      const sel = v.state.selection.main, r = self.satexRefactor.keyEdit(v.state.doc.toString(), sel.from, sel.to, act);
       if (!r) return false;
+      e.preventDefault();
       v.dispatch({ changes: { from: r.edit.from, to: r.edit.to, insert: r.edit.now }, selection: { anchor: r.caret }, userEvent: 'input' });
       return true;
-    };
+    } });
     const closeEnvironment = view.EditorView.inputHandler.of((v, from, to, text) => {
       if (text !== '}' || from !== to || state.file in state.ro) return false;
       const s = v.state, line = s.doc.lineAt(from);
@@ -1620,7 +1625,7 @@
       // (symbolEnter first: basicSetup's completion keymap, as highest, would take Enter for the list's `\\\\` before it)
       // the page's own card shows a finding: CodeMirror's lint hover makes none (`null`, not `[]`: an empty list still opened
       // an empty bordered box above the word, which came and went with each run's findings, a flicker)
-      extensions: [st.Prec.highest(view.keymap.of([{ key: 'Enter', run: symbolEnter }])), setup.of(basicSetup), closing, lang.of(texLanguage(tex)), language.syntaxHighlighting(tex.highlighter), heatGutter, lint.lintGutter({ tooltipFilter: () => [] }), widgetGutter, lint.linter(null, { tooltipFilter: () => null }), ac.autocompletion({ override: [(c) => (c.explicit || play.complete_while_typing !== false) && !document.activeElement?.matches('.pdf-type-in') ? complete(c) : null], activateOnTypingDelay: 40, addToOptions: [{ position: 80, render: (c) => {
+      extensions: [st.Prec.highest(view.keymap.of([{ key: 'Enter', run: symbolEnter }])), st.Prec.highest(shortcutKeys), setup.of(basicSetup), closing, lang.of(texLanguage(tex)), language.syntaxHighlighting(tex.highlighter), heatGutter, lint.lintGutter({ tooltipFilter: () => [] }), widgetGutter, lint.linter(null, { tooltipFilter: () => null }), ac.autocompletion({ override: [(c) => (c.explicit || play.complete_while_typing !== false) && !document.activeElement?.matches('.pdf-type-in') ? complete(c) : null], activateOnTypingDelay: 40, addToOptions: [{ position: 80, render: (c) => {
         // the detail: a usage line colored like the hover's, then where it comes from
         const span = Object.assign(document.createElement('span'), { className: 'cm-completionDetail' });
         const [, use, from] = (c.usage ?? '').match(/^(.*?)(?:\s+(\([^)]*\)))?$/) ?? [];
@@ -1636,9 +1641,9 @@
         if (c.doc) span.append(Object.assign(document.createElement('span'), { className: 'cm-doc', textContent: c.doc }));
         return span;
       } }, { position: 20, render: (c) => c.symbol ? Object.assign(document.createElement('span'), { className: 'cm-math-symbol', innerHTML: c.symbol }) : null }] }),
-        linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), view.keymap.of([{ key: 'Tab', run: tabCompletes }, { key: 'Mod-m', run: mathToggleKey }, { key: 'F2', run: () => { renameBox(); return true; } }, { key: 'Shift-F10', run: () => { const c = editor.coords() ?? { left: 40, bottom: 80 }; menuAt(c.left, c.bottom); return true; } }]),
+        linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), view.keymap.of([{ key: 'Tab', run: tabCompletes }]),
         EditorView.updateListener.of(smartWrap),
-        EditorView.updateListener.of((u) => { if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) explainSoon(); if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
+        EditorView.updateListener.of((u) => { if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
     });
     ev.dom.satexView = ev; // doc/site/showcase.mjs reads the text and the places through it
     // the site's light/dark choice (site.js) picks the editor's theme, unless the Playground tab fixes one
@@ -3383,6 +3388,15 @@
       else if (e.key === 'Escape') { e.preventDefault(); close(true); }
     };
     box.onblur = () => close();
+  }
+  /** Shortcut value bound to key event `e`, else null. */
+  const shortcutOf = (e) => self.satexRefactor.shortcut(play.shortcuts, e, /Mac|iP(hone|ad)/.test(navigator.platform));
+  /** Runs a named playground action. */
+  function keyRun(name) {
+    if (name === 'rename') renameBox();
+    else if (name === 'menu') { const c = editor.coords() ?? { left: 40, bottom: 80 }; menuAt(c.left, c.bottom); }
+    else if (name === 'compile') pdfAsked(true);
+    else if (name === 'references') references();
   }
   /** Find references: the places in the findings panel, and marked in the open file. */
   let refs = null;
@@ -6760,6 +6774,8 @@
   addEventListener('pointerdown', (e) => { for (const d of document.querySelectorAll('.pdf-menu[open], .pdf-layers[open]')) if (!d.contains(e.target)) d.open = false; });
   /** An edit: with auto-compile on, a build once the edits rest; one running then queues it. A slice is asked for, never rebuilt on its own. */
   function pdfEdited() {
+    pdfMirror();
+    if (pdfLiveEdit()) return;
     if (!pdfAuto?.on || pdf?.slice) return pdfDatedMark();
     clearTimeout(pdfAuto.timer);
     // built once this version's analysis lands (`pdfAutoNow`), the delay a backstop for an analysis that never does.
@@ -6775,6 +6791,56 @@
       pdfStands(held);
     });
   }
+  /** Echoes editor typing on the page until the build lands (`live_editor`). */
+  function pdfMirror() {
+    const off = () => { if (pdfCaret?.mirror) { pdfCaretOff(); pdfMarksOff(); } return null; };
+    if (!play.live_editor || !pdf?.boxes || pdf.slice || pdf.dir !== state.dir || $('play-pdf').hidden || !document.activeElement?.closest?.('.cm-editor')) return off();
+    if (pdfCaret && !pdfCaret.mirror) return null;
+    const text = editor.text(), built = pdfBuiltText(pdf), [a, at] = editor.cursor();
+    if (typeof built !== 'string' || a !== at || built === text) return off();
+    // first change; text after the cursor must be unchanged
+    let p = 0;
+    const n = Math.min(text.length, built.length);
+    while (p < n && text[p] === built[p]) p++;
+    if (at < p || text.slice(at) !== built.slice(built.length - (text.length - at))) return off();
+    // anchor: word at or before the change
+    const ws = /[\p{L}\p{N}]+[^\p{L}\p{N}\s\\{}]*\s*$/u.exec(built.slice(Math.max(0, p - 200), p));
+    const inLine = (line, f) => pdfRects(state.file, line).flatMap((r) => pdfWordsOn(r.page).filter((x) => x[4] >= r.t && x[2] <= r.d && x[3] > r.l && x[1] < r.r && f(x)));
+    let anchor = p, word = null;
+    if (ws && !/\n\s*\n/.test(ws[0])) {
+      anchor = p - ws[0].length;
+      const line = built.slice(0, anchor).split('\n').length, lineText = built.split('\n')[line - 1] ?? '';
+      const col = anchor - (built.lastIndexOf('\n', anchor - 1) + 1), w = wordAt(lineText, col);
+      // n-th match in line = n-th page word
+      if (w && !w[3]) {
+        const nth = [...lineText.slice(0, w[0]).matchAll(new RegExp(`(?<![\\p{L}\\p{N}\\\\])${w[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gu'))].length;
+        const same = inLine(line, (x) => wordInLine(x[5], w[2]));
+        word = same[Math.min(nth, same.length - 1)] ?? null;
+      }
+    }
+    // no plain word before (macro output): last page word of earlier lines
+    if (!word) {
+      anchor = p;
+      const from = built.slice(0, p).split('\n').length, para = built.slice(0, p).search(/\n[ \t]*\n[^]*$/), stop = para < 0 ? 1 : built.slice(0, para).split('\n').length + 1;
+      for (let l = from; l >= stop && !word; l--) word = inLine(l, () => true).sort((x, y) => x[0] - y[0] || x[4] - y[4] || x[1] - y[1]).at(-1) ?? null;
+    }
+    if (!word) return off();
+    const img = pdfImg(word[0]);
+    pdfCaret = { view: 'pdf', page: word[0], word, x: word[1], build: img?.__build ?? pdf, file: state.file, target: uri(), anchor, at, v: version, mirror: true, away: true };
+    pdfCaretDraw();
+    return pdfCaret;
+  }
+  /** Rebuild per editor key while builds are fast; half-typed `\\name` waits. */
+  function pdfLiveEdit() {
+    if (!play.live_editor || !pdf || pdf.slice || pdf.dir !== state.dir || !pdfLive() || $('play-pdf').hidden || state.file in state.ro) return false;
+    if (!document.activeElement?.closest?.('.cm-editor')) return false;
+    clearTimeout(pdfAuto.timer);
+    pdfAuto.want = false;
+    const go = () => compile(false, false, null, true);
+    if (/\\[A-Za-z@]*$/.test(editor.text().slice(editor.line()[0], editor.cursor()[1]))) pdfAuto.timer = setTimeout(go, Math.max(play.check_delay, 600));
+    else go();
+    return true;
+  }
   function pdfAutoNow() {
     clearTimeout(pdfAuto.timer);
     if (pdfNaming() && ((pdfAuto.held ??= performance.now()) > performance.now() - 1500 || pdfListing())) { pdfAuto.timer = setTimeout(pdfAutoNow, TYPE_MS); return; }
@@ -6788,9 +6854,11 @@
   /** The last build of this very text, kept by the server, shown when the page opens. */
   const pdfRestore = () => compile(false, true);
   // Ctrl+S builds, as in an editor with a build on save. Ctrl+Enter in the PDF pane too: in the editor it runs the command.
+  // shortcut actions outside editor and Type caret
   addEventListener('keydown', (e) => {
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key.toLowerCase() === 's' || mod && e.key === 'Enter' && e.target.closest?.('#play-pdf') && !pdfCaret) {
+    const mod = e.ctrlKey || e.metaKey, spec = !e.defaultPrevented && shortcutOf(e), act = spec && self.satexRefactor.keyAction(spec);
+    if (act?.kind === 'run') { e.preventDefault(); keyRun(act.name); return; }
+    if (mod && e.key === 'Enter' && e.target.closest?.('#play-pdf') && !pdfCaret) {
       e.preventDefault();
       pdfAsked(true);
     }
@@ -6927,6 +6995,21 @@
       el.querySelector('img')?.insertAdjacentHTML('afterend', pdfLinks(+el.dataset.page));
     }
   }
+  /** Scroll place per root, restored after slice/merge/reload. */
+  var pdfSpots = (() => { try { return new Map(JSON.parse(sessionStorage.getItem('satex-pdf-spots') ?? '[]')); } catch { return new Map(); } })();
+  var pdfSpotWant = null, pdfSpotTimer = 0;
+  const pdfSpotKey = (b) => `${b.dir}\n${b.root}`;
+  pdfBody.addEventListener('scroll', (e) => {
+    const pages = /** @type {HTMLElement} */ (e.target);
+    // pending restore wins
+    if (pdfSpotWant || !pdf || !pages.classList?.contains('pdf-pages')) return;
+    const b = pages.getBoundingClientRect(), el = [...pages.querySelectorAll('.pdf-page:not([hidden])')].find((p) => p.getBoundingClientRect().bottom > b.top);
+    if (!el) return;
+    const a = el.getBoundingClientRect();
+    pdfSpots.set(pdfSpotKey(pdf), { page: +el.dataset.page, y: Math.max(0, (b.top - a.top) / (a.height || 1)) });
+    clearTimeout(pdfSpotTimer);
+    pdfSpotTimer = setTimeout(() => { try { sessionStorage.setItem('satex-pdf-spots', JSON.stringify([...pdfSpots].slice(-20))); } catch {} }, 300);
+  }, true);
   /** The build `pdf` in the pane. `keep`: a new build of the shown project replaces the last one's pages in place:
    * the page list and each page's element stay, with the last image and the layers on it, until the page's new image
    * is drawn and decoded off screen and swapped in (pdfDrawNext, pdfPageSwap). No page is blank, dimmed or made anew
@@ -6968,6 +7051,8 @@
     // place: it is where the viewer looked. A list that stays never leaves its place: a scroll of the viewer's
     // while the build draws is theirs
     if (!pdfKeep && was && !list) pdfKeep = [was.scrollLeft, was.scrollTop];
+    // restore saved place
+    if (!pdfKeep && !list) pdfSpotWant = pdfSpots.get(pdfSpotKey(pdf)) ?? null;
     pdfIO?.disconnect();
     pdfIO = null;
     const made = document.createElement('template');
@@ -7040,6 +7125,7 @@
     caretNow();
     // the layers at once, placed by this build: no frame without them
     if (keep) pdfOverlay();
+    tikzLandingDraw();
     pdfSettle();
   }
   /** A page image loaded: the fit, the cursor's place and the layers follow, once for the pages that load together
@@ -7051,7 +7137,7 @@
   }
   function pdfSettle() {
     clearTimeout(pdfLoadTimer);
-    pdfLoadTimer = setTimeout(() => { if (pdfZoom.fit === 'page') pdfZoomTo(0, 'page'); if (pdfKeep) { const p = pdfBody.querySelector('.pdf-pages'); [p.scrollLeft, p.scrollTop] = pdfKeep; pdfKeep = null; } else if (pdfFollowOn && !pdfTyping && !pdfDrag && !pdfHeld()) pdfFollow(true); pdfOverlay(); pdfWroteDraw(); }, 50);
+    pdfLoadTimer = setTimeout(() => { if (pdfZoom.fit === 'page') pdfZoomTo(0, 'page'); if (pdfKeep) { const p = pdfBody.querySelector('.pdf-pages'); [p.scrollLeft, p.scrollTop] = pdfKeep; pdfKeep = null; } else if (pdfSpotWant) { const at = pdfSpotWant; pdfSpotWant = null; pdfScroll(at.page, at.y); } else if (pdfFollowOn && !pdfTyping && !pdfDrag && !pdfHeld()) pdfFollow(true); pdfOverlay(); pdfWroteDraw(); tikzLandingDraw(); }, 50);
   }
   /** The commands of the build: the server's, the engine runs `satex compile` names on its console (`$ …`) after it. */
   const pdfRuns = () => (pdf.commands ?? []).flatMap((r) => [r, ...(/ compile( |$)/.test(r.command) ? String(pdf.stderr ?? '').split('\n').filter((l) => l.startsWith('$ ')).map((l) => ({ command: l.slice(2), inner: true })) : [])]);
@@ -7582,14 +7668,7 @@
     pdfSelOff();
     pdfEdit(() => edit);
   }
-  /** Ctrl/Cmd+B or +I over a page selection: its source wrapped in `cmd` (or unwrapped where it is that call's whole
-   * argument), the caret at the argument's end inside, so typing goes on in it and Right leaves it. */
-  function pdfSelFormat(cmd) {
-    const edit = pdfSelTake(pdfSel, (span, text) => { const { edit: e, caret } = self.satexRefactor.formatToggle(text, span[0], span[1], cmd); return [e.from, e.to, e.now, caret - e.from]; });
-    if (!edit) return;
-    pdfSelOff();
-    pdfEdit(() => edit);
-  }
+
   /** The edit `make(span, text)` writes over the selection's source span (`[from, to, text, caret]`, checked as typing is),
    * the caret put at the span's start; null (said in a toast) where the selection is not found in the open file or the
    * edit is refused there. A build landed since the drag: the same words where it sets them (unmoved), else none. */
@@ -9105,6 +9184,14 @@
   /** The nodes whose dependents stay put when they are dragged (their grip unlocked), by picture and name. */
   const tikzFree = new Set(), tikzKey = (n) => `${n.pic.at}:${n.name}`;
   const tikzClear = (cls) => { for (const el of pdfBody.querySelectorAll(cls)) el.remove(); };
+  /** Move ghosts stay until the build shows the move (max 20 s). */
+  var tikzLanding = null;
+  function tikzLandingDraw() {
+    if (!tikzLanding) return;
+    tikzClear('.pdf-tikz-landing');
+    if ((pdf?.version ?? -1) >= tikzLanding.version || performance.now() > tikzLanding.until) { tikzLanding = null; return; }
+    for (const [p, cls, dx, dy, label] of tikzLanding.marks) tikzMark(p, `${cls} pdf-tikz-landing`, dx, dy, label);
+  }
   /** The page point of a pointer event over a page: [page, x, y, bp per screen px, img]; null off the pages. */
   function tikzPoint(e) {
     const img = e.target.closest?.('.pdf-page')?.querySelector('img');
@@ -9130,18 +9217,19 @@
     tikzFrame = requestAnimationFrame(() => {
       tikzFrame = 0;
       if (e.target.closest?.('.pdf-tikz, .pa-menu, .tikz-input')) return;
-      if (e.target.closest?.('.pdf-tikz-bend, .pdf-size, .pdf-forest-add')) return;
+      if (e.target.closest?.('.pdf-tikz-bend, .pdf-tikz-add, .pdf-size, .pdf-forest-add, .pdf-crop-btn, .pdf-crop-on')) return;
       // between a forest node and its toolbar the toolbar stays
       if (forestKeeps(tikzPoint(e))) return;
-      tikzClear('.pdf-tikz, .pdf-tikz-path, .pdf-tikz-bend, .pdf-size, .pdf-forest-add');
+      tikzClear('.pdf-tikz, .pdf-tikz-path, .pdf-tikz-bend, .pdf-tikz-add, .pdf-size, .pdf-forest-add, .pdf-crop');
       for (const el of pdfBody.querySelectorAll('.pdf-tikz-hot')) el.classList.remove('pdf-tikz-hot');
       const pt = tikzPoint(e), hit = tikzHit(pt);
       if (!hit) {
-        const g = pt && !pdf?.slice && (tikzBendAt(pt) ?? tikzEdgeAt(pt));
-        if (g) { tikzPathMark(g.e); pt[4].parentElement.classList.add('pdf-tikz-hot'); return; }
-        const q = pdfSizerAt(pt);
+        const bend = pt && !pdf?.slice && tikzBendAt(pt), g = bend ?? (pt && !pdf?.slice && tikzEdgeAt(pt));
+        if (g) { tikzPathMark(g.e); if (!bend) tikzAddMark(g, pt); pt[4].parentElement.classList.add('pdf-tikz-hot'); return; }
+        const q = pdfSizerAt(pt), im = !pdfCropping && pdfCropAt(pt);
         if (q) pdfSizerMark(q);
-        else forestAdds(pt);
+        if (im) pdfCropMark(im);
+        if (!q && !im) forestAdds(pt);
         return;
       }
       tikzMark(hit.p, 'pdf-tikz');
@@ -9235,7 +9323,7 @@
     tikzClear('.pdf-tikz');
     tikzMark(p, 'pdf-tikz pdf-tikz-on');
     const perBp = img.getBoundingClientRect().width / pageSize(img)[0], x0 = e.clientX, y0 = e.clientY, id = e.pointerId, target = uri(), v = version;
-    let last = null, moved = false;
+    let last = null, moved = false, ghosts = [];
     tikzMoving = p;
     // locked (the default), the nodes placed from it move along: their ghosts too; unlocked they stay
     const free = tikzFree.has(tikzKey(p.n)), deps = p.n.kind === 'node' ? TM.dependents(editor.text(), p.n) : { direct: [], all: [] };
@@ -9244,10 +9332,12 @@
       moved ||= Math.hypot(m.clientX - x0, m.clientY - y0) > 2;
       if (!moved) return;
       last = tikzAt(p, (m.clientX - x0) / perBp, (m.clientY - y0) / perBp, m);
+      tikzLanding = null;
       tikzClear('.pdf-tikz-ghost');
       tikzGuides(p.page, last?.snap);
-      if (last) tikzMark(p, 'pdf-tikz-ghost', last.d[0], last.d[1], last.label);
-      if (last && !free) for (const n of deps.all) { const q = placedOf(n); if (q) tikzMark(q, 'pdf-tikz-ghost pdf-tikz-along', last.d[0], last.d[1], ''); }
+      ghosts = !last ? [] : [[p, 'pdf-tikz-ghost', last.d[0], last.d[1], last.label],
+        ...free ? [] : deps.all.map(placedOf).filter(Boolean).map((q) => [q, 'pdf-tikz-ghost pdf-tikz-along', last.d[0], last.d[1], ''])];
+      for (const g of ghosts) tikzMark(...g);
     };
     const move = (m) => { if (m.pointerId === id) show(m); };
     const key = (k) => { if (k.key === 'Escape') { last = null; end({ pointerId: id }); } };
@@ -9267,7 +9357,11 @@
       if (u.type === 'pointercancel' || !last || last.text === last.stmt) return;
       const text = editor.text();
       if (version !== v || uri() !== target || text.slice(p.n.from, p.n.to) !== last.stmt) { toast('The text changed meanwhile: the node was not moved'); return; }
-      paWrite(text, [...last.pre ?? [], { from: p.n.from, to: p.n.to, now: last.text }, ...(free ? tikzStay(text, deps.direct, last.d) : [])]);
+      const marks = ghosts;
+      if (await paWrite(text, [...last.pre ?? [], { from: p.n.from, to: p.n.to, now: last.text }, ...(free ? tikzStay(text, deps.direct, last.d) : [])])) {
+        tikzLanding = { marks, version, until: performance.now() + 20000 };
+        tikzLandingDraw();
+      }
     };
     for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ['keydown', key]])) addEventListener(t, f);
   }, true);
@@ -9329,6 +9423,30 @@
       }
     }
   }
+  /** `+` on hovered segment: click adds a bend point. */
+  function tikzAddMark(h, pt) {
+    const s = tikzSegs(h.e).find((x) => x.k === h.k), img = s && pdfImg(s.page);
+    if (!s || !img?.naturalWidth) return;
+    let best = null;
+    for (let j = 1; j < s.pts.length; j++) {
+      const a = s.pts[j - 1], b = s.pts[j], t = Math.min(1, Math.max(0, TM.posOn(a, b, [pt[1], pt[2]]))), q = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      const d = Math.hypot(q[0] - pt[1], q[1] - pt[2]);
+      if (!best || d < best.d) best = { q, d };
+    }
+    const [pw, ph] = pageSize(img), el = Object.assign(document.createElement('span'), { className: 'pdf-tikz-add', textContent: '+', title: 'Add a bend point here (or drag the line)' });
+    el.style.cssText = `left:${best.q[0] / pw * 100}%;top:${best.q[1] / ph * 100}%`;
+    el.__add = { s: { e: h.e, k: h.k, a: s.a, b: s.b }, at: best.q, px: pt[3] };
+    img.parentElement.append(el);
+  }
+  pdfBody.addEventListener('pointerdown', (e) => {
+    const el = e.button === 0 && e.target.closest?.('.pdf-tikz-add');
+    if (!el) return;
+    e.preventDefault(); e.stopPropagation();
+    pdfSelEnd = performance.now();
+    const { s, at, px } = el.__add, c = tikzCoordOf(s.e, at, [s.a, s.b], 4 * px, e), text = editor.text(), now = c && TM.bendAdd(text.slice(s.e.from, s.e.to), s.k, c.text);
+    tikzClear('.pdf-tikz-add');
+    if (now) paWrite(text, [{ from: s.e.from, to: s.e.to, now }]);
+  }, true);
   /** Page point `[x, y]` (bp) in path `e`'s picture as written: `1.5,2` in its convention, aligned with `near` (points
    * within `tol` bp share their x or y; Shift: not), on the grid with Ctrl; and where that lands on the page. */
   function tikzCoordOf(e, [x, y], near, tol, ev) {
@@ -9409,6 +9527,141 @@
     };
     for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end], ['keydown', key]])) addEventListener(t, f);
   }, true);
+  /* Crop images on the page: drag edges, Enter writes trim+clip. */
+  var pdfCropping = null;
+  /** Image box under page point `pt`. */
+  function pdfCropAt(pt) {
+    if (!pt || pdf?.slice || !pdf?.boxes) return null;
+    const [page, x, y] = pt;
+    let best = null;
+    // scan text; analysis may still run
+    const text = editor.text(), lines = [];
+    for (const m of text.matchAll(/\\includegraphics\b/g)) {
+      const before = text.slice(0, m.index), row = before.split('\n').length, head = before.slice(before.lastIndexOf('\n') + 1);
+      if (/(^|[^\\])%/.test(head)) continue;
+      lines.push({ file: state.file, line: row, end: row, col: head.length + 1, key: /^[^{]*\{([^}]*)\}/.exec(text.slice(m.index))?.[1] });
+    }
+    for (const s of lines) for (let l = s.line; l <= s.end; l++) {
+      const all = pdfBoxesAt(s.file, l).filter((b) => b.page === page && '[('.includes(b.kind) && b.w > 0 && b.h + b.d > 0);
+      // first box per origin = shown size
+      const seen = new Set();
+      for (const b of all) {
+        const at = `${b.x.toFixed(1)},${b.y.toFixed(1)}`;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        if (x < b.x || x > b.x + b.w || y < b.y - b.h || y > b.y + b.d) continue;
+        if (!best || b.w * (b.h + b.d) < (best.r - best.l) * (best.d - best.t)) best = { s, page, l: b.x, t: b.y - b.h, r: b.x + b.w, d: b.y + b.d };
+      }
+    }
+    return best;
+  }
+  function pdfCropMark(c) {
+    const img = pdfImg(c.page);
+    if (!img?.naturalWidth) return;
+    const [pw, ph] = pageSize(img), el = Object.assign(document.createElement('span'), { className: 'pdf-crop' });
+    el.style.cssText = pdfPlace(c.l / pw, c.t / ph, (c.r - c.l) / pw, (c.d - c.t) / ph);
+    el.innerHTML = `<button type="button" class="pdf-crop-btn" title="Crop ${escape(c.s.key ?? 'this image')} here on the page: drag its edges in, Enter writes trim and clip">✂ Crop</button>`;
+    el.__crop = c;
+    img.parentElement.append(el);
+  }
+  for (const t of ['pointerdown', 'mousedown', 'click']) pdfBody.addEventListener(t, (e) => {
+    const b = e.target.closest?.('.pdf-crop-btn');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    if (t === 'click') pdfCropStart(b.parentElement.__crop);
+  }, true);
+  /** Scales a length (`0.8\\linewidth`, `5cm`) by `f`. */
+  const scaleLen = (t, f) => { const m = /^\s*(\d*\.?\d*)\s*(\\[A-Za-z]+|[a-z]{2})\s*$/.exec(t); return m ? `${+((m[1] === '' ? 1 : +m[1]) * f).toFixed(m[2].startsWith('\\') ? 3 : 2)}${m[2]}` : t; };
+  function pdfCropStart(c) {
+    pdfCropLeave();
+    const img = c && pdfImg(c.page);
+    if (!img?.naturalWidth) return;
+    tikzClear('.pdf-crop, .pdf-size, .pdf-forest-add');
+    const [pw, ph] = pageSize(img), W = c.r - c.l, H = c.d - c.t, cut = [0, 0, 0, 0]; // left, top, right, bottom in page bp
+    const el = Object.assign(document.createElement('div'), { className: 'pdf-crop-on' });
+    el.style.cssText = pdfPlace(c.l / pw, c.t / ph, W / pw, H / ph);
+    el.innerHTML = `<div class="pdf-crop-dim"><div class="pdf-crop-shade"></div></div><div class="pdf-crop-keep">${['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se'].map((d) => `<i class="pdf-crop-h" data-d="${d}"></i>`).join('')}<b class="pdf-crop-size"></b></div>`
+      + '<span class="pdf-crop-bar"><button type="button" class="pdf-crop-ok" title="Write the crop (Enter)">✓ Crop</button><button type="button" class="pdf-crop-no" title="Leave without cropping (Escape)">×</button></span>';
+    img.parentElement.append(el);
+    const keep = el.querySelector('.pdf-crop-keep'), shade = el.querySelector('.pdf-crop-shade'), mm = (v) => `${(v * 25.4 / 72).toFixed(1)}`;
+    const draw = () => {
+      for (const x of [keep, shade]) Object.assign(x.style, { left: `${cut[0] / W * 100}%`, top: `${cut[1] / H * 100}%`, right: `${cut[2] / W * 100}%`, bottom: `${cut[3] / H * 100}%` });
+      keep.querySelector('b').textContent = `${mm(W - cut[0] - cut[2])} × ${mm(H - cut[1] - cut[3])} mm`;
+    };
+    draw();
+    // overlay gone: page redrawn
+    const key = (k) => { if (!el.isConnected) pdfCropLeave(); else if (k.key === 'Escape') { k.preventDefault(); pdfCropLeave(); } else if (k.key === 'Enter') { k.preventDefault(); write(); } };
+    pdfCropping = { el, key };
+    addEventListener('keydown', key, true);
+    el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      pdfSelEnd = performance.now();
+      if (e.button !== 0) return;
+      if (e.target.closest('.pdf-crop-ok')) return void write();
+      if (e.target.closest('.pdf-crop-no')) return void pdfCropLeave();
+      const h = e.target.closest('.pdf-crop-h'), d = h ? h.dataset.d : e.target.closest('.pdf-crop-keep') ? 'move' : null;
+      if (!d) return;
+      const perBp = img.getBoundingClientRect().width / pw, x0 = e.clientX, y0 = e.clientY, id = e.pointerId, was = [...cut], min = 4;
+      const fit = (v, room) => Math.min(Math.max(0, v), room);
+      const move = (m) => {
+        if (m.pointerId !== id) return;
+        const dx = (m.clientX - x0) / perBp, dy = (m.clientY - y0) / perBp;
+        if (d === 'move') {
+          const x = fit(was[0] + dx, was[0] + was[2]), y = fit(was[1] + dy, was[1] + was[3]);
+          [cut[0], cut[2], cut[1], cut[3]] = [x, was[0] + was[2] - x, y, was[1] + was[3] - y];
+        } else {
+          if (d.includes('w')) cut[0] = fit(was[0] + dx, W - was[2] - min);
+          if (d.includes('e')) cut[2] = fit(was[2] - dx, W - was[0] - min);
+          if (d.includes('n')) cut[1] = fit(was[1] + dy, H - was[3] - min);
+          if (d.includes('s')) cut[3] = fit(was[3] - dy, H - was[1] - min);
+        }
+        draw();
+      };
+      const up = (u) => { if (u.pointerId !== id) return; tikzMoving = null; pdfSelEnd = performance.now(); for (const t of ['pointermove', 'pointerup', 'pointercancel']) removeEventListener(t, t === 'pointermove' ? move : up); };
+      tikzMoving = c;
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+      addEventListener('pointercancel', up);
+    });
+    const write = async () => {
+      pdfCropLeave();
+      if (!cut.some((v) => v > 0.25)) return;
+      const p = { line: c.s.line - 1, character: c.s.col - 1 };
+      if (c.s.file !== state.file) await openPlace(c.s.file, p);
+      const target = uri(), ask = () => lsp('satex/dialog', { textDocument: { uri: target }, position: p }).catch(() => null);
+      let v = await ask();
+      // no run yet: retry after it
+      if (!v && (running > 0 || act.phase || !(target in diagnostics))) {
+        await new Promise((ok) => { whenRun('Cropping once the analysis is done…', ok); if (!running && !act.phase) analyze(); });
+        v = await ask();
+      }
+      if (v?.kind !== 'image') return toast('No image here: the analysis found none at this place');
+      const st = structuredClone(v.state), nat = st.natural, t0 = st.trim ?? [0, 0, 0, 0];
+      if (!nat) return toast(`The size of ${st.file} is not known here: crop it in the image dialog`);
+      if (st.angle) return toast('A rotated image: crop it in the image dialog');
+      // page bp per image bp
+      const k = W / Math.max(1e-6, nat[0] - t0[0] - t0[2]), r2 = (x) => Math.round(x * 100) / 100;
+      st.trim = [r2(t0[0] + cut[0] / k), r2(t0[1] + cut[3] / k), r2(t0[2] + cut[2] / k), r2(t0[3] + cut[1] / k)];
+      st.clip = true;
+      if (st.width) st.width = scaleLen(st.width, (W - cut[0] - cut[2]) / W);
+      if (st.height) st.height = scaleLen(st.height, (H - cut[1] - cut[3]) / H);
+      const was = textIn(editor.text(), v.range);
+      const r = await lsp('satex/dialogApply', { textDocument: { uri: target }, kind: 'image', range: v.range, state: st }).catch((e) => ({ notes: [String(e?.message ?? e)] }));
+      if (!r?.edits?.length) return toast(r?.notes?.join(' ') || 'Not written: the image printer refused it');
+      if (target !== uri() || textIn(editor.text(), v.range) !== was) return toast('The text changed meanwhile: not written');
+      editor.apply(r.edits);
+      rootLoads(r);
+      pdfRebuild(true);
+    };
+  }
+  addEventListener('pointerdown', (e) => { if (pdfCropping && !e.target.closest?.('.pdf-crop-on')) pdfCropLeave(); }, true);
+  function pdfCropLeave() {
+    if (!pdfCropping) return;
+    removeEventListener('keydown', pdfCropping.key, true);
+    pdfCropping.el.remove();
+    pdfCropping = null;
+  }
   /** The pictures whose grid shows, this session: `file#k`, the file's k-th picture, so an edit above it keeps it.
    * var: the overlay may draw before this line ran. */
   var tikzGridOn = new Set();
@@ -9819,17 +10072,22 @@
     const f = forestAt(pt), w = f && pdfWordUnder(pt[0], pt[1], pt[2]), img = pt[4];
     if (!w) return;
     const [pw, ph] = pageSize(img), el = Object.assign(document.createElement('span'), { className: 'pdf-forest-add' });
-    // above the node's text, so it hides no sibling
-    el.style.cssText = `left:${(w[1] - 2) / pw * 100}%;top:${(w[2] - 4) / ph * 100}%`;
     el.innerHTML = forestButtons(f, true);
     img.parentElement.append(el);
+    // centred above node, else below; clamped to page
+    const place = () => {
+      const hr = img.getBoundingClientRect(), er = el.getBoundingClientRect(), k = hr.width / pw, gap = 2;
+      const x = Math.min(Math.max(gap, (w[1] + w[3]) / 2 * k - er.width / 2), hr.width - er.width - gap), up = w[2] * k - er.height - gap;
+      Object.assign(el.style, { left: `${x}px`, top: `${up >= gap ? up : w[4] * k + gap}px` });
+    };
+    place();
     // the bridge: the word and the toolbar with a margin, in page units; the pointer crossing it keeps the toolbar
     const bridge = () => {
       const r = el.getBoundingClientRect(), ir = img.getBoundingClientRect(), u = pw / ir.width, m = 6 * u;
       return [w[1] - m, Math.min(w[2], (r.top - ir.top) * u) - m, (r.right - ir.left) * u + m, Math.max(w[4], (r.bottom - ir.top) * u) + m];
     };
     const hover = forestHover = { ...f, img, box: bridge() };
-    forestFeatures(hover, el, () => { hover.box = bridge(); });
+    forestFeatures(hover, el, () => { place(); hover.box = bridge(); });
   }
   /** A feature model's toggles added to hovered node `f`'s toolbar `el` once the run's feature styles are known (forest plugin `features`). */
   function forestFeatures(f, el, done = () => {}) {
@@ -9982,7 +10240,11 @@
     let shown = [], at = 0;
     const draw = () => {
       const q = input.value;
-      shown = items.map((i) => [i, Math.max(RP.fuzzy(q, i.label), RP.fuzzy(q, `${i.detail} ${i.doc}`) - 5)]).filter(([, s]) => s >= 0).sort((a, b) => b[1] - a[1]).map(([i]) => i).slice(0, 50);
+      shown = items.map((i) => [i, Math.max(RP.fuzzy(q, i.label), RP.fuzzy(q, `${i.detail} ${i.doc}`) - 5)]).filter(([, s]) => s >= 0).sort((a, b) => b[1] - a[1]).map(([i]) => i);
+      // current key first
+      const now = q ? -1 : shown.findIndex((i) => i.key === o.key);
+      if (now > 0) shown.unshift(...shown.splice(now, 1));
+      shown = shown.slice(0, 50);
       at = Math.min(at, Math.max(0, shown.length - 1));
       list.innerHTML = shown.map((i, k) => `<li role="option" data-k="${k}" aria-selected="${k === at}"${i.key === o.key ? ' class="ref-now"' : ''}><b>${escape(i.label)}</b>${i.detail ? `<span>${escape(i.detail)}</span>` : ''}${i.doc ? `<small>${escape(i.doc)}</small>` : ''}</li>`).join('')
         || `<li class="muted">${items.length ? 'No key matches' : `No keys to switch to${running ? ' while the run goes on: try again once it ends' : ''}`}</li>`;
@@ -12285,9 +12547,9 @@
     pdfErasedDraw();
     // the source editor's cursor follows the caret, scrolled into view (its focus stays in the view typed in), once
     // the keys rest: a selection moved and scrolled each key cost the editor a layout per key (10-30 ms)
-    document.body.classList.toggle('type-sync', !!pdfCaret);
+    document.body.classList.toggle('type-sync', !!pdfCaret && !pdfCaret.mirror);
     clearTimeout(pdfCursorTimer);
-    if (pdfCaret) pdfCursorTimer = setTimeout(() => { const c = pdfCaret; if (c && state.file === c.file && !pdfGhost && editor.cursor?.()[1] !== c.at) editor.select?.([c.at, c.at]); }, 150);
+    if (pdfCaret && !pdfCaret.mirror) pdfCursorTimer = setTimeout(() => { const c = pdfCaret; if (c && state.file === c.file && !pdfGhost && editor.cursor?.()[1] !== c.at) editor.select?.([c.at, c.at]); }, 150);
     if (pdfCaret?.foot) return pdfFootDraw(pdfCaret);
     if (pdfCaret?.blind) return pdfBlindDraw(pdfCaret);
     if (pdfCaret?.view === 'ts') return tsCaretDraw();
@@ -12707,16 +12969,13 @@
     // a selection on the pages: Backspace or Delete takes it, a character replaces it (its input follows)
     const char = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
     if (pdfSel && !e.isComposing && (char || e.key === 'Backspace' || e.key === 'Delete')) { if (!char) e.preventDefault(); pdfSelErase(); return; }
-    // Ctrl/Cmd+B and +I: bold and italic at the caret (PE.toggle: start one, leave one at its end or start, split one in its
-    // middle), over a page selection its source wrapped or unwrapped (R.formatToggle)
-    const fmt = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && { b: 'textbf', i: 'textit' }[e.key.toLowerCase()];
-    if (fmt && pdfSel && !e.isComposing) { e.preventDefault(); pdfSelFormat(fmt); return; }
-    // Ctrl/Cmd+M: math in and out (R.mathToggle): over a selection its source wrapped in `\(…\)` or its whole
-    // formula unwrapped; at the caret an empty formula started, or the caret out past the formula's closer
-    const mathKey = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && !e.isComposing;
-    if (mathKey && pdfSel) {
+    // shortcut: action, or text edit on selection/caret
+    const spec = !e.isComposing && shortcutOf(e), act = spec && self.satexRefactor.keyAction(spec);
+    const keyed = (text, a, b) => { const r = self.satexRefactor.keyEdit(text, a, b, act); return r ? [r.edit.from, r.edit.to, r.edit.now, r.caret - r.edit.from] : [a, a, '', 0]; };
+    if (act?.kind === 'run') { e.preventDefault(); keyRun(act.name); return; }
+    if (act && pdfSel) {
       e.preventDefault();
-      const edit = pdfSelTake(pdfSel, (span, text) => { const r = self.satexRefactor.mathToggle(text, span[0], span[1]); return r ? [r.edit.from, r.edit.to, r.edit.now, r.caret - r.edit.from] : [span[0], span[0], '', 0]; });
+      const edit = pdfSelTake(pdfSel, (span, text) => keyed(text, span[0], span[1]));
       if (edit) { pdfSelOff(); pdfEdit(() => edit); }
       return;
     }
@@ -12774,8 +13033,7 @@
       return;
     }
     if (/^(Home|End|ArrowUp|ArrowDown)$/.test(e.key)) { e.preventDefault(); pdfQueue(() => caretLine(e.key)); return; }
-    if (fmt) { e.preventDefault(); pdfEdit((text, at) => PE.toggle(text, at, fmt)); return; }
-    if (mathKey) { e.preventDefault(); pdfEdit((text, at) => { const r = self.satexRefactor.mathToggle(text, at, at); return r ? [r.edit.from, r.edit.to, r.edit.now, r.caret - r.edit.from] : [at, at, '', 0]; }); return; }
+    if (act) { e.preventDefault(); pdfEdit((text, at) => keyed(text, at, at)); return; }
     // Right just before a formula's closer (`\)`, `\]`, `$`, `$$`): out of the formula, past it
     const closerAt = (text, at) => /^(?:\\\)|\\\]|\$\$?)/.exec(text.slice(at));
     if (e.key === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {

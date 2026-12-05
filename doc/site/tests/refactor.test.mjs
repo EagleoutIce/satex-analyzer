@@ -446,7 +446,53 @@ test('format: Ctrl+B wraps a selection and unwraps its own call', () => {
   assert.equal(edit(w, [off.edit]), t);
   // another command around it, or only part of its argument: wrapped again
   assert.equal(edit(w, [R.formatToggle(w, w.indexOf('bold'), w.indexOf('bold') + 4, 'textit').edit]), 'make \\textbf{\\textit{bold}} later');
-  assert.equal(edit(w, [R.formatToggle(w, w.indexOf('bold'), w.indexOf('bold') + 2, 'textbf').edit]), 'make \\textbf{\\textbf{bo}ld} later');
+  // part of a bold argument: that part leaves the bold, the rest keeps it (a toggle, never bold twice)
+  assert.equal(edit(w, [R.formatToggle(w, w.indexOf('bold'), w.indexOf('bold') + 2, 'textbf').edit]), 'make bo\\textbf{ld} later');
+  assert.equal(edit(w, [R.formatToggle(w, w.indexOf('bold') + 1, w.indexOf('bold') + 3, 'textbf').edit]), 'make \\textbf{b}ol\\textbf{d} later');
+  // the whole call selected, command and braces: unwrapped
+  assert.equal(edit(w, [R.formatToggle(w, w.indexOf('\\textbf'), w.indexOf('} later') + 1, 'textbf').edit]), t);
+});
+
+// Intuition: a shortcut's value names its action: playground names and `math` first, `env:NAME`, a command with or
+// without its backslash, else a template whose `#1` the selection takes. Pins a template written as a command, an
+// environment around part of a line instead of its whole lines, and a caret outside the template's argument.
+test('shortcuts: values name actions, each edits the selection', () => {
+  assert.deepEqual(R.keyAction('compile'), { kind: 'run', name: 'compile' });
+  assert.deepEqual(R.keyAction('math'), { kind: 'math' });
+  assert.deepEqual(R.keyAction('\\menu'), { kind: 'wrap', cmd: 'menu' });
+  assert.deepEqual(R.keyAction('env: quote'), { kind: 'env', env: 'quote' });
+  assert.deepEqual(R.keyAction('\\textcolor{red}{#1}'), { kind: 'template', text: '\\textcolor{red}{#1}' });
+  const t = 'Say hello now.\n', a = t.indexOf('hello'), b = a + 5;
+  const tpl = R.keyEdit(t, a, b, R.keyAction('\\textcolor{red}{#1}'));
+  assert.equal(edit(t, [tpl.edit]), 'Say \\textcolor{red}{hello} now.\n');
+  assert.equal(edit(t, [tpl.edit]).slice(tpl.caret), '} now.\n');
+  const ins = R.keyEdit(t, a, a, R.keyAction('\\ldots{}'));
+  assert.equal(edit(t, [ins.edit]).slice(0, ins.caret), 'Say \\ldots{}');
+  const env = R.keyEdit('  a\n  b c\nd\n', 3, 6, R.keyAction('env:quote'));
+  assert.equal(edit('  a\n  b c\nd\n', [env.edit]), '  \\begin{quote}\n    a\n    b c\n  \\end{quote}\nd\n');
+  // at a caret: an empty call starts, the caret in it
+  const c = R.keyEdit(t, a, a, R.keyAction('textbf'));
+  assert.equal(edit(t, [c.edit]), 'Say \\textbf{}hello now.\n');
+  assert.equal(c.caret, a + 8);
+  assert.equal(R.keyEdit(t, a, b, R.keyAction('rename')), null);
+});
+
+// Intuition: `playground.shortcuts` binds a key with exactly its modifiers to a command; `Mod` is Cmd on a Mac and Ctrl
+// elsewhere, a Shift binding needs Shift, and a key matches by its place too (Alt on a Mac types another character).
+// Pins Ctrl+Shift+B taking the Ctrl+B binding, and a backslash written before the command name kept in it.
+test('shortcuts: a key and its exact modifiers name the command', () => {
+  const B = { 'Mod-b': 'textbf', 'Mod-Shift-c': '\\textsc', 'Alt-u': 'underline' };
+  const key = (k, mods = {}, code = undefined) => ({ key: k, code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+  assert.equal(R.shortcut(B, key('b', { ctrlKey: true }), false), 'textbf');
+  assert.equal(R.shortcut(B, key('b', { ctrlKey: true }), true), null);
+  assert.equal(R.shortcut(B, key('b', { metaKey: true }), true), 'textbf');
+  assert.equal(R.shortcut(B, key('B', { ctrlKey: true, shiftKey: true }), false), null);
+  assert.equal(R.shortcut(B, key('C', { ctrlKey: true, shiftKey: true }), false), '\\textsc');
+  assert.equal(R.shortcut({ 'Shift-F10': 'menu' }, key('F10', { shiftKey: true }), false), 'menu');
+  assert.equal(R.shortcut(B, key('¨', { altKey: true }, 'KeyU'), true), 'underline');
+  assert.equal(R.shortcut(B, key('b'), false), null);
+  assert.equal(R.shortcut(B, { ...key('b', { ctrlKey: true }), isComposing: true }, false), null);
+  assert.equal(R.shortcut(null, key('b', { ctrlKey: true }), false), null);
 });
 
 // Intuition: the format bar's toggles show the style in force at the selection, read from the groups around it, a

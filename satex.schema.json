@@ -76,6 +76,17 @@
           ],
           "x-example": "off: every `\\ifdim` of a float's unknown height parts the output routine"
         },
+        "assume_positions": {
+          "default": true,
+          "description": "assume every position \\pdfsavepos saves is 0,0: where marks land on the page is not followed",
+          "type": "boolean",
+          "x-affects": [
+            "precision",
+            "soundness",
+            "speed"
+          ],
+          "x-example": "off: soulpos parts a path at every pair of marks it compares"
+        },
         "assume_unknown_char_catcode": {
           "default": true,
           "description": "assume a \\catcode of a character satex could not pin down never changes a structural one",
@@ -5216,6 +5227,14 @@
             "output"
           ]
         },
+        "live_editor": {
+          "default": true,
+          "description": "editor edits build the PDF at once, as typing in the PDF does, while builds are fast. Off, the editor builds as compile_after says",
+          "type": "boolean",
+          "x-affects": [
+            "output"
+          ]
+        },
         "math_inline": {
           "default": "\\(",
           "description": "the inline math delimiters typing into the PDF or Typeset view writes: \\( (LaTeX's), $, or auto (the document's most used)",
@@ -5237,6 +5256,48 @@
           "x-affects": [
             "output"
           ]
+        },
+        "shortcuts": {
+          "description": "keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references",
+          "properties": {
+            "F2": {
+              "default": "rename",
+              "type": "string"
+            },
+            "Mod-b": {
+              "default": "textbf",
+              "type": "string"
+            },
+            "Mod-e": {
+              "default": "emph",
+              "type": "string"
+            },
+            "Mod-i": {
+              "default": "textit",
+              "type": "string"
+            },
+            "Mod-m": {
+              "default": "math",
+              "type": "string"
+            },
+            "Mod-s": {
+              "default": "compile",
+              "type": "string"
+            },
+            "Mod-u": {
+              "default": "underline",
+              "type": "string"
+            },
+            "Shift-F10": {
+              "default": "menu",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`shortcuts: {Mod-Shift-c: textsc, Alt-r: \"\\\\textcolor{red}{#1}\", Mod-Shift-q: \"env:quote\"}`"
         },
         "smart_scripts": {
           "default": true,

@@ -2650,7 +2650,7 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .pa-mix .pa-big { width: 28px; height: 28px; } .pa-mix code { font-size: 11px; overflow-wrap: anywhere; }
 .pa-mix button { grid-column: 1 / -1; justify-self: end; }
 .tikz-linking :is(.pdf-page img, .ts-sketch) { cursor: crosshair !important; }
-.pdf .pdf-tikz-rot { position: absolute; left: calc(50% - 6px); top: -22px; width: 12px; height: 12px; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none; background: var(--panel, #fff); border: 2px solid #7c3aed; box-sizing: border-box; }
+.pdf .pdf-tikz-rot { position: absolute; left: calc(50% - 8px); top: -21px; width: 16px; height: 16px; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none; background: var(--panel, #fff); border: 2px solid #7c3aed; box-sizing: border-box; }
 .pdf .pdf-tikz-rot::after { content: ''; position: absolute; left: 3px; top: 10px; width: 2px; height: 10px; background: #7c3aed; }
 .pdf .pdf-tikz-turning { transform-origin: center; }
 .pdf .pdf-tikz-turning[data-deg]::after { content: attr(data-deg); position: absolute; left: 0; bottom: calc(100% + 26px); white-space: nowrap; font: 600 11px/1.3 var(--mono, monospace); color: #fff; background: #7c3aed; padding: 1px 5px; border-radius: 3px; }
@@ -2665,7 +2665,7 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .pa-suggest button .pa-img { width: 64px; height: 18px; }
 .pa-suggest button:hover, .pa-suggest button.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .pdf .pdf-tikz-on { opacity: .35; }
-.pdf .pdf-tikz-grip { position: absolute; left: -9px; top: -9px; width: 14px; height: 14px; border-radius: 50%; pointer-events: auto; cursor: move; touch-action: none; background: #7c3aed; box-shadow: 0 0 0 2px var(--bg, #fff); }
+.pdf .pdf-tikz-grip { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; pointer-events: auto; cursor: move; touch-action: none; background: #7c3aed; box-shadow: 0 0 0 2px var(--bg, #fff); }
 .pdf svg.pdf-tikz-path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; overflow: visible; }
 .pdf .pdf-tikz-glow { fill: none; stroke: #7c3aed; stroke-opacity: .45; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 2px #7c3aed); }
 .pdf .pdf-tikz-pghost .pdf-tikz-glow { stroke-dasharray: 6 4; stroke-width: 2; stroke-opacity: .9; }
@@ -2675,22 +2675,23 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .pdf-tikz-grid .g-major { stroke-opacity: .32; }
 .pdf-tikz-grid .g-axis { stroke-opacity: .8; }
 .pdf-tikz-grid text { font: 5px var(--mono, monospace); fill: #7c3aed; }
-.pdf .pdf-tikz-gridbtn { position: absolute; right: -22px; top: -9px; width: 14px; height: 14px; border-radius: 3px; pointer-events: auto; cursor: pointer; background: var(--panel, #fff) linear-gradient(#7c3aed, #7c3aed) center / 1px 100% no-repeat; border: 1.5px solid #7c3aed; box-sizing: border-box;
+.pdf .pdf-tikz-gridbtn { position: absolute; right: -19px; top: -8px; width: 16px; height: 16px; border-radius: 3px; pointer-events: auto; cursor: pointer; background: var(--panel, #fff) linear-gradient(#7c3aed, #7c3aed) center / 1px 100% no-repeat; border: 1.5px solid #7c3aed; box-sizing: border-box;
   background-image: linear-gradient(90deg, transparent 4px, #7c3aed 4px 5px, transparent 5px 8px, #7c3aed 8px 9px, transparent 9px), linear-gradient(transparent 4px, #7c3aed 4px 5px, transparent 5px 8px, #7c3aed 8px 9px, transparent 9px); background-size: auto; }
 .pdf .pdf-tikz-gridbtn.on { background-color: #ddd6fe; }
 .pdf .pdf-size { position: absolute; box-sizing: border-box; pointer-events: none; border: 1px dashed #0e7490; z-index: 3; }
 .pdf .pdf-size-ghost { border-style: solid; background: #0e74901a; }
 .pdf .pdf-size-ghost > b { position: absolute; right: 0; bottom: 100%; margin-bottom: 3px; white-space: nowrap; font: 600 11px/1.3 var(--mono, monospace); color: #fff; background: #0e7490; padding: 1px 5px; border-radius: 3px; }
 .pdf .pdf-size-grip { position: absolute; right: -4px; top: calc(50% - 9px); width: 6px; height: 18px; border-radius: 3px; background: #0e7490; pointer-events: auto; cursor: ew-resize; touch-action: none; box-shadow: 0 0 0 2px var(--bg, #fff); }
-.pdf .pdf-forest-add { position: absolute; display: flex; gap: 2px; z-index: 4; pointer-events: auto; transform: translateY(-100%); padding: 2px; }
-.ts-forest-add { position: fixed; display: flex; gap: 2px; z-index: 900; }
-.pdf .pdf-forest-add button, .ts-forest-add button { all: unset; cursor: pointer; font: 600 10px/1 var(--mono, monospace); color: #fff; background: #15803d; border-radius: 3px; padding: 2px 3px; }
+.pdf .pdf-forest-add { position: absolute; display: flex; gap: 2px; z-index: 4; pointer-events: auto; width: max-content; white-space: nowrap; padding: 1px; }
+.ts-forest-add { position: fixed; display: flex; gap: 2px; white-space: nowrap; z-index: 900; }
+.pdf .pdf-forest-add button, .ts-forest-add button { all: unset; cursor: pointer; font: 600 12px/1 var(--mono, monospace); color: #fff; background: #15803d; border-radius: 4px; padding: 4px 5px; min-width: 12px; text-align: center; }
 .pdf .pdf-forest-add .pdf-forest-drag { cursor: grab; touch-action: none; background: #64748b; }
 .pdf .pdf-forest-add button:hover, .pdf .pdf-forest-add button:focus-visible, .ts-forest-add button:hover { background: #166534; }
 .pdf .pdf-forest-add .pdf-forest-del, .ts-forest-add .pdf-forest-del { background: #b91c1c; } .pdf .pdf-forest-add .pdf-forest-feat, .ts-forest-add .pdf-forest-feat { background: #1d4ed8; } .pdf .pdf-forest-add button:disabled, .ts-forest-add button:disabled { opacity: .4; cursor: default; }
-.pdf .pdf-tikz-bend { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 2px; transform: rotate(45deg); background: var(--panel, #fff); border: 2px solid #7c3aed; box-sizing: border-box; pointer-events: auto; cursor: move; touch-action: none; z-index: 4; }
+.pdf .pdf-tikz-bend { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 2px; transform: rotate(45deg); background: var(--panel, #fff); border: 2px solid #7c3aed; box-sizing: border-box; pointer-events: auto; cursor: move; touch-action: none; z-index: 4; }
 .pdf .pdf-tikz-tag { position: absolute; transform: translate(8px, -130%); white-space: nowrap; pointer-events: none; z-index: 5; font: 600 11px/1.3 var(--mono, monospace); color: #fff; background: #7c3aed; padding: 1px 5px; border-radius: 3px; }
 .pdf .pdf-tikz-ghost { border-style: solid; background: #7c3aed1f; }
+.pdf .pdf-tikz-landing { animation: pdf-landing 1s ease-in-out infinite alternate; } @keyframes pdf-landing { to { opacity: .45; } }
 .pdf .pdf-tikz-ghost > b { position: absolute; left: 0; bottom: 100%; margin-bottom: 3px; white-space: nowrap; font: 600 11px/1.3 var(--mono, monospace); color: #fff; background: #7c3aed; padding: 1px 5px; border-radius: 3px; }
 /* a label near the pointer or the caret fades and lets the pointer through to the text under it (ovNear) */
 .pdf :is(.pdf-ov b, .pdf-glue), #typeset-body .ts-env { transition: opacity .12s; }
@@ -2799,7 +2800,7 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .pdf :is(.pdf-colbar, .pdf-colgap, .pdf-rowgap) .pdf-tab-ops { left: 50%; top: 50%; translate: -50% -50%; }
 .pdf .pdf-rowbar .pdf-tab-ops { right: 0; top: 0; }
 /* calm until aimed at: small muted marks in an 18px hit area; a + turns teal and a × red only under the pointer */
-.pdf .pdf-tab-op { all: unset; box-sizing: border-box; min-width: 18px; height: 18px; padding: 2px; background-clip: content-box; font: 600 11px/14px ui-monospace, monospace; text-align: center; cursor: pointer; color: var(--muted, #64748b); background-color: color-mix(in srgb, currentColor 14%, transparent); border-radius: 9px; }
+.pdf .pdf-tab-op { all: unset; box-sizing: border-box; min-width: 26px; height: 26px; padding: 2px; background-clip: content-box; font: 600 14px/22px ui-monospace, monospace; text-align: center; cursor: pointer; color: var(--muted, #64748b); background-color: color-mix(in srgb, currentColor 14%, transparent); border-radius: 13px; }
 .pdf .pdf-tab-op[data-act="delete"] { border-radius: 5px; }
 .pdf .pdf-tab-op:hover, .pdf .pdf-tab-op:focus-visible { color: #fff; background-color: #0e7490; }
 .pdf .pdf-tab-op[data-act="delete"]:hover, .pdf .pdf-tab-op[data-act="delete"]:focus-visible { background-color: #b91c1c; }
@@ -2824,3 +2825,20 @@ pre.out-block:hover .out-meta { opacity: .85; }
   .pdf-bar #pdf-fold { opacity: 0; transition: opacity var(--quick, .12s); }
   .pdf-bar:hover #pdf-fold, .pdf-bar:focus-within #pdf-fold, #pdf-fold[aria-pressed="true"] { opacity: 1; }
 }
+.pdf .pdf-crop { position: absolute; box-sizing: border-box; pointer-events: none; border: 1.5px dashed #0e7490; border-radius: 2px; z-index: 3; }
+.pdf .pdf-crop-btn { all: unset; position: absolute; right: 6px; top: 6px; pointer-events: auto; cursor: pointer; font: 600 13px/1 var(--mono, monospace); color: #fff; background: #0e7490; border-radius: 4px; padding: 6px 8px; box-shadow: 0 1px 3px #0005; }
+.pdf .pdf-crop-btn:hover, .pdf .pdf-crop-btn:focus-visible { background: #155e75; }
+.pdf .pdf-crop-on { position: absolute; z-index: 6; pointer-events: auto; touch-action: none; }
+.pdf .pdf-crop-dim { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.pdf .pdf-crop-shade { position: absolute; box-shadow: 0 0 0 9999px #0f172a80; }
+.pdf .pdf-crop-keep { position: absolute; box-sizing: border-box; border: 2px solid #0e7490; cursor: move; }
+.pdf .pdf-crop-h { position: absolute; width: 16px; height: 16px; margin: -9px 0 0 -9px; box-sizing: border-box; background: #fff; border: 2px solid #0e7490; border-radius: 3px; }
+.pdf .pdf-crop-h[data-d="n"] { left: 50%; top: 0; cursor: ns-resize; } .pdf .pdf-crop-h[data-d="s"] { left: 50%; top: 100%; cursor: ns-resize; }
+.pdf .pdf-crop-h[data-d="w"] { left: 0; top: 50%; cursor: ew-resize; } .pdf .pdf-crop-h[data-d="e"] { left: 100%; top: 50%; cursor: ew-resize; }
+.pdf .pdf-crop-h[data-d="nw"] { left: 0; top: 0; cursor: nwse-resize; } .pdf .pdf-crop-h[data-d="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+.pdf .pdf-crop-h[data-d="ne"] { left: 100%; top: 0; cursor: nesw-resize; } .pdf .pdf-crop-h[data-d="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+.pdf .pdf-crop-size { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; white-space: nowrap; font: 600 12px/1.3 var(--mono, monospace); color: #fff; background: #0e7490; padding: 2px 6px; border-radius: 3px; pointer-events: none; }
+.pdf .pdf-crop-bar { position: absolute; right: 0; top: 100%; margin-top: 6px; display: flex; gap: 4px; }
+.pdf .pdf-crop-bar button { all: unset; cursor: pointer; font: 600 13px/1 var(--mono, monospace); color: #fff; background: #0e7490; border-radius: 4px; padding: 6px 10px; }
+.pdf .pdf-crop-bar .pdf-crop-no { background: #64748b; }
+.pdf .pdf-tikz-add { position: absolute; z-index: 5; width: 18px; height: 18px; margin: -9px 0 0 -9px; box-sizing: border-box; display: grid; place-items: center; font: 700 14px/1 var(--mono, monospace); color: #fff; background: #7c3aed; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg, #fff); pointer-events: auto; cursor: copy; }
