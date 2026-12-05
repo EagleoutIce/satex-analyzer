@@ -781,7 +781,7 @@ lua:  # \directlua code, run by satex's own Lua 5.3 with no io, os or debug libr
     #! plugin: lua_run
 
 compile:  # what satex compile runs and shows
-  system: auto  # the build system: auto (arara directives, then Tectonic.toml, then latexmk, then the engine), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)
+  system: auto  # the build system: auto (arara directives, then Tectonic.toml, then a latexmkrc's latexmk, then satex's own build for LaTeX, the engine for plain TeX), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)
     #! affects: output
     #! example: `system: arara`: the `% arara:` directives of the main file build it
     #! example: `system: satex`: a body edit is one pdfTeX pass from the dumped preamble, an unchanged build none

@@ -151,6 +151,90 @@ impl Place {
     }
 }
 
+/// `satex compile --watch`: after each build, wait until a file the build read changes its
+/// contents (an editor's touch or a save of the same text rebuilds nothing), then build again
+/// and show the findings, with what came and went since the last build. Saves in a burst are one
+/// change, a change during a build is seen at its end, and the build's own files are not watched.
+pub fn watch(context: &Context, system: Option<&str>, show: &mut dyn FnMut(&[Record])) -> Result<(), String> {
+    let place = Place::of(context.analysis);
+    let board = Board::new();
+    let key = |r: &Record| format!("{:?}{:?}{:?}", r.get("file"), r.get("line"), r.get("message"));
+    let mut last: Vec<String> = Vec::new();
+    let mut builds = 0u32;
+    loop {
+        let files = watched(&place, context.analysis);
+        let mut seen = contents(&files);
+        let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
+        board.fresh("watch", &format!("watching {count}, auto-rebuild"));
+        let changed = loop {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let now = contents(&files);
+            if now != seen {
+                // a save in parts: wait until the files hold still
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                let settled = contents(&files);
+                if settled == now {
+                    break files
+                        .iter()
+                        .zip(seen.iter().zip(&now))
+                        .filter(|(_, (a, b))| a != b)
+                        .map(|(f, _)| f.clone())
+                        .collect::<Vec<_>>();
+                }
+                seen = settled;
+            }
+        };
+        builds += 1;
+        let names: Vec<String> =
+            changed.iter().map(|f| f.strip_prefix(&place.dir).unwrap_or(f).display().to_string()).collect();
+        if board.tty {
+            eprintln!("\x1b[2m{}\x1b[0m", "─".repeat(60));
+        }
+        board.say("changed", &format!("{} · build {builds}", names.join(", ")));
+        let built = build_only(context, system, false)?;
+        let Output::Lint(records) = explained(built, context.analysis, false) else { continue };
+        let now: Vec<String> = records.iter().map(key).collect();
+        let (came, went) =
+            (now.iter().filter(|k| !last.contains(k)).count(), last.iter().filter(|k| !now.contains(k)).count());
+        if builds > 1 || !last.is_empty() {
+            board.say("findings", &format!("{} (+{came} new, −{went} fixed)", now.len()));
+        }
+        show(&records);
+        last = now;
+    }
+}
+
+/// What a watch waits on: the files the last build's engine read (its `.fls`) and the analysis
+/// read, inside the project, without the build's own files.
+fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<PathBuf> {
+    let at = place.out_dir.clone().unwrap_or_else(|| place.dir.clone());
+    let fls = std::fs::read_to_string(at.join(format!("{}.fls", place.job))).unwrap_or_default();
+    let read = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).map(PathBuf::from);
+    let analyzed = analysis.files.iter().map(|f| PathBuf::from(&f.path));
+    let mut files: Vec<PathBuf> = std::iter::once(place.main.clone())
+        .chain(read)
+        .chain(analyzed)
+        .map(|f| if f.is_absolute() { f } else { place.dir.join(f) })
+        .filter_map(|f| f.canonicalize().ok())
+        .filter(|f| f.starts_with(&place.dir) && !f.starts_with(place.keep()))
+        .filter(|f| {
+            !f.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                rests(e)
+                    || ["log", "pdf", "fls", "synctex", "gz", "fmt", "bcf", "xdv", "idx", "ilg", "blg", "run.xml"]
+                        .contains(&e)
+            })
+        })
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    files
+}
+
+/// Each file's contents' hash (`0`: gone), cheap next to a build.
+fn contents(files: &[PathBuf]) -> Vec<u64> {
+    files.iter().map(|f| std::fs::read(f).map_or(0, |b| hash(&b))).collect()
+}
+
 /// The key of a build's explanation: the logged messages, the source, satex and its settings.
 fn head(logged: &[Logged], failed: &Option<String>, main: &Path, context: &Context) -> String {
     let settings = serde_json::to_vec(&context.analysis.settings).unwrap_or_default();
@@ -280,7 +364,9 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let chosen = match asked {
         "auto" if arara && installed("arara") => "arara",
         "auto" if dir.join("Tectonic.toml").is_file() && installed("tectonic") => "tectonic",
-        "auto" if latex && installed("latexmk") => "latexmk",
+        // a latexmkrc is the project's own build, else satex's build does latexmk's work, faster
+        "auto" if latex && configured && installed("latexmk") => "latexmk",
+        "auto" if latex => "satex",
         "auto" => "engine",
         "engine" => "engine",
         "satex" => "satex",
@@ -453,14 +539,16 @@ fn own(
         let inputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).collect();
         OWN.iter().map(|e| inputs.iter().any(|i| i.ends_with(&format!("{job}.{e}")))).collect()
     };
+    let board = Board::new();
     // a changed .bib reruns BibTeX first: its new .bbl is a changed input
-    tools(job, dir, at, &keep)?;
+    let mut tooled = tools(job, dir, at, &keep)?;
     let done = keep.join(format!("{job}.done"));
     // a pass reads the same from the format as from the preamble: the format is no part of the key
     let head = format!("{}\n", [program, &args.join(" "), file, &clock_key(clock)].join("\t"));
     #[cfg(unix)]
     if let Some(raw) = current(&done, &head) {
-        eprintln!("satex: up to date, no file it reads changed ({:.2} s)", started.elapsed().as_secs_f64());
+        let secs = started.elapsed().as_secs_f64();
+        board.tell("done", &format!("up to date, nothing it reads changed ({secs:.2} s)"));
         let read = std::fs::read_to_string(&done).is_ok_and(|key| key.contains(".fmt\t"));
         let dumped = dump.filter(|_| read).map(|d| d.said()).unwrap_or_default();
         return Ok((std::os::unix::process::ExitStatusExt::from_raw(raw), dumped));
@@ -474,6 +562,25 @@ fn own(
         std::fs::write(&aux, seed()).map_err(|e| format!("{}: {e}", aux.display()))?;
     }
     let mut was = rested();
+    // the last build's pass count is the estimate; a build with no `.aux` of its own takes two or more
+    let counted = keep.join(format!("{job}.passes"));
+    let last: Option<u32> = std::fs::read_to_string(&counted).ok().and_then(|t| t.trim().parse().ok());
+    let fresh = std::fs::read(&aux).is_ok_and(|t| t == seed().as_bytes());
+    let estimate = match last {
+        Some(0..=1) if !fresh => "~1 pass".to_string(),
+        Some(n) if !fresh => format!("~{n} passes"),
+        _ => "~2 passes (first build)".to_string(),
+    };
+    let preamble = match &dump {
+        Some(d) if d.usable() => "preamble format",
+        Some(_) => "dumping preamble format",
+        None => "no preamble format",
+    };
+    board.fresh("plan", &format!("{program} {main}, {estimate} (max {passes})"));
+    board.fresh("speedups", &format!("{preamble}{}", if warm { ", warm engine" } else { "" }));
+    for t in tooled.drain(..) {
+        board.say("tools", &t);
+    }
     // a stale format is dumped aside: the passes read the preamble until it is there
     if let Some(d) = &dump {
         d.start();
@@ -490,6 +597,7 @@ fn own(
     let mut formatted = false;
     for _ in 0..passes.max(1) {
         ran += 1;
+        let pass_started = std::time::Instant::now();
         if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
             args.push(format!("-fmt={}", d.fmt.display()));
         }
@@ -518,7 +626,7 @@ fn own(
         };
         followed.finish();
         status = Some(ran_pass?);
-        tools(job, dir, at, &keep)?;
+        tooled = tools(job, dir, at, &keep)?;
         // an extern made now leaves its page in this pass's PDF: one more pass drops it
         let mut extracted = false;
         for (args, script, extern_) in crate::plugins::memoize::extractions(job, at).into_iter().filter(|_| memoize) {
@@ -537,8 +645,28 @@ fn own(
             continue;
         }
         // one not there before the pass may be read by the next (a first `.toc`)
-        let same = read_back().iter().zip(now.iter().zip(&was)).all(|(read, (n, w))| n == w || !read && !w.is_empty());
-        if !extracted && same && !log.contains("Rerun to get") && !log.contains("Label(s) may have changed") {
+        let back = read_back();
+        let moved: Vec<String> = (OWN.iter().zip(&back).zip(now.iter().zip(&was)))
+            .filter(|((_, read), (n, w))| n != w && (**read || w.is_empty()))
+            .map(|((e, _), _)| format!("{job}.{e}"))
+            .collect();
+        let asked = log.contains("Rerun to get") || log.contains("Label(s) may have changed");
+        let how = [(ran_warm.is_some(), "warm"), (formatted, "format"), (!formatted, "full preamble")];
+        let how: Vec<&str> = how.iter().filter(|h| h.0).map(|h| h.1).collect();
+        let why = match (extracted, moved.is_empty(), asked) {
+            (true, ..) => "rerun: memoize externs".to_string(),
+            (_, false, _) => format!("rerun: {} changed", moved.join(", ")),
+            (_, true, true) => "rerun: log asks".to_string(),
+            _ => "settled".to_string(),
+        };
+        board.say(
+            &format!("pass {ran}"),
+            &format!("{:.2} s, {}, {why}", pass_started.elapsed().as_secs_f64(), how.join(", ")),
+        );
+        for t in tooled.drain(..) {
+            board.say("tools", &t);
+        }
+        if !extracted && moved.is_empty() && !asked {
             rest = true;
             break;
         }
@@ -570,7 +698,10 @@ fn own(
     }
     #[cfg(not(unix))]
     let _ = (rest, head, databases, path, clock);
-    eprintln!("satex: {ran} pass{} in {:.2} s", if ran == 1 { "" } else { "es" }, started.elapsed().as_secs_f64());
+    let secs = started.elapsed().as_secs_f64();
+    let _ = std::fs::write(&counted, ran.to_string());
+    let settled = if rest { "settled" } else { "pass limit hit, references may be stale (compile.passes)" };
+    board.tell("done", &format!("{ran} pass{} in {secs:.2} s, {settled}", if ran == 1 { "" } else { "es" }));
     #[cfg(not(target_os = "linux"))]
     let _ = (warm, command);
     // only on a format: that is the start a warm engine saves, and the document has no `%&` line then
@@ -578,7 +709,10 @@ fn own(
     if warm && formats(&args) {
         let held = super::warm::start(&keep, dir, &command(&args), main, &[(PRINT_LINE.0, PRINT_LINE.1)]);
         if let Some(seconds) = held {
-            eprintln!("satex: a pdfTeX waits {seconds} s for the next build, then ends (compile.warm)");
+            match board.tty {
+                true => board.fresh("warm", "engine kept warm"),
+                false => eprintln!("satex: a pdfTeX waits {seconds} s for the next build, then ends (compile.warm)"),
+            }
         }
     }
     Ok((status, dumped))
@@ -711,17 +845,54 @@ fn warmed(
     #[cfg(target_os = "linux")]
     if warm {
         let status = super::warm::take(keep, dir, command, file, log, &[PRINT_LINE])?;
-        eprintln!("$ {} (warm)", command.join(" "));
+        if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+            eprintln!("$ {} (warm)", command.join(" "));
+        }
         return Some(status);
     }
     None
+}
+
+/// The build's state on stderr, one labelled line per step: the plan and its estimate, the
+/// speedups in play, each pass with why the next runs, the tools run or skipped.
+struct Board {
+    tty: bool,
+}
+
+impl Board {
+    fn new() -> Self {
+        Board { tty: std::io::IsTerminal::is_terminal(&std::io::stderr()) }
+    }
+    fn say(&self, label: &str, text: &str) {
+        match self.tty {
+            true => eprintln!("\x1b[1;36m{label:>9}\x1b[0m {text}"),
+            false => eprintln!("satex: {label}: {text}"),
+        }
+    }
+    /// A line said only where it differs from the last of its label (a watch's next build).
+    fn fresh(&self, label: &str, text: &str) {
+        static SAID: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+        let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.tty || !said.iter().any(|(l, t)| l == label && t == text) {
+            said.retain(|(l, _)| l != label);
+            said.push((label.into(), text.into()));
+            self.say(label, text);
+        }
+    }
+    /// A line scripts read as `satex: {text}` off a terminal.
+    fn tell(&self, label: &str, text: &str) {
+        match self.tty {
+            true => self.say(label, text),
+            false => eprintln!("satex: {text}"),
+        }
+    }
 }
 
 /// Unwrapped log lines keep paths and messages whole. BibTeX refuses 20000 and more ("3 is a bad bad").
 const PRINT_LINE: (&str, &str) = ("max_print_line", "10000");
 
 /// BibTeX, Biber and makeindex, each where its input changed since it last ran or its output is missing.
-fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(), String> {
+fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<Vec<String>, String> {
     let text = |ext: &str| std::fs::read_to_string(at.join(format!("{job}.{ext}"))).unwrap_or_default();
     let bib = |names: &mut dyn Iterator<Item = &str>| -> String {
         names.map(|n| std::fs::read_to_string(dir.join(n.trim()).with_extension("bib")).unwrap_or_default()).collect()
@@ -742,16 +913,20 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(), String> {
         ("biber", !bcf.is_empty(), bcf, "bbl"),
         ("makeindex", !idx.trim().is_empty(), idx, "ind"),
     ];
-    for (tool, wanted, input, output) in runs {
+    let mut did = Vec::new();
+    for (tool, _, input, output) in runs.into_iter().filter(|r| r.1) {
         let stamp = keep.join(format!("{job}.{tool}"));
         let hash = format!("{:016x}", hash(input.as_bytes()));
         let missing = !at.join(format!("{job}.{output}")).is_file();
-        if wanted && (missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash)) {
+        if missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash) {
             build(tool, &[], job, at)?;
             std::fs::write(&stamp, hash).map_err(|e| format!("{}: {e}", stamp.display()))?;
+            did.push(format!("{tool} ran ({})", if missing { "first" } else { "input changed" }));
+        } else {
+            did.push(format!("{tool} skipped (unchanged)"));
         }
     }
-    Ok(())
+    Ok(did)
 }
 
 fn hash(bytes: &[u8]) -> u64 {
@@ -1082,13 +1257,20 @@ fn open_viewer(viewer: &str, pdf: &Path) {
 /// stderr; the findings are the result.
 /// Each run is named on stderr first, as a shell shows it (`$ latexmk …`).
 fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
-    eprintln!("$ {program} {} {file}", args.join(" "));
+    // on a terminal the engine's chatter stays in its log, whose findings satex reports
+    let tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    // on a terminal each step has its line already
+    if !tty {
+        eprintln!("$ {program} {} {file}", args.join(" "));
+    }
+    let out = if tty { std::process::Stdio::null() } else { std::process::Stdio::from(std::io::stderr()) };
     Command::new(program)
         .args(args)
         .args((!file.is_empty()).then_some(file))
         .current_dir(dir)
         .env(PRINT_LINE.0, PRINT_LINE.1)
-        .stdout(std::process::Stdio::from(std::io::stderr()))
+        .stdout(out)
+        .stderr(if tty { std::process::Stdio::null() } else { std::process::Stdio::inherit() })
         .status()
         .map_err(|e| format!("cannot run {program}: {e}"))
 }

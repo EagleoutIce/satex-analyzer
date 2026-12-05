@@ -272,6 +272,10 @@ pub enum Command {
         /// `auto` or `none`) after the build.
         #[arg(long)]
         view: bool,
+        /// Build again whenever a file the build reads changes its contents,
+        /// until Ctrl+C, and say which findings came and went.
+        #[arg(short, long)]
+        watch: bool,
     },
     /// Install the packages the document loads that this machine does not
     /// have.  Asks first, never elevates, and is never run by `lint --fix`.

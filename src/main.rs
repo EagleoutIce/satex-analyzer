@@ -823,6 +823,19 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let _ = out.flush();
         anstream::eprintln!("{}", render::stats_json(&analysis, started.elapsed()));
     }
+    if let Some(Command::Compile { system, incremental, watch: true, .. }) = &cli.command {
+        let system = if *incremental { Some("satex") } else { system.as_deref() };
+        let group = !cli.no_group();
+        let mut show = |records: &[satex::queries::query::Record]| {
+            let body = match text {
+                true => render::lint(records, links, group),
+                false => rendered(records, cli, links),
+            };
+            let _ = write!(out, "{}", safe(&body));
+            let _ = out.flush();
+        };
+        satex::cli::compile::watch(&context, system, &mut show)?;
+    }
     Ok(())
 }
 

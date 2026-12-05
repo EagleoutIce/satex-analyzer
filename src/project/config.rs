@@ -792,9 +792,10 @@ fn with_listed(text: &str, path: &[&str], key: &str, item: &str) -> Option<Strin
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CompileConfig {
-    /// The build system: `auto` (arara directives, then Tectonic.toml, then
-    /// latexmk, then the engine), or one of `latexmk`, `arara`, `tectonic`,
-    /// `make`, `l3build`, `engine`, `satex` (satex's own incremental build).
+    /// The build system: `auto` (arara directives, then Tectonic.toml, then a
+    /// latexmkrc's latexmk, then satex's own incremental build for LaTeX, the
+    /// engine for plain TeX), or one of `latexmk`, `arara`, `tectonic`, `make`,
+    /// `l3build`, `engine`, `satex`.
     pub system: String,
     /// Whether the build's messages are explained by a full analysis. Off,
     /// the build waits for none and explains by the message's rule only.
