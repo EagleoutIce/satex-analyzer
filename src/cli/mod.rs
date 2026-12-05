@@ -257,10 +257,17 @@ pub enum Command {
     /// runs the project's own code and build files, so build only projects
     /// you trust.
     Compile {
+        /// The document to build, as `-f` names it.
+        #[arg(value_name = "DOCUMENT")]
+        document: Option<std::path::PathBuf>,
         /// The build system instead of `compile.system`: latexmk, arara,
-        /// tectonic, make, l3build or engine.
-        #[arg(long)]
+        /// tectonic, make, l3build, engine or satex.
+        #[arg(long, conflicts_with = "incremental")]
         system: Option<String>,
+        /// Build incrementally: `--system satex` (a preamble format, reruns
+        /// only while the build files move).
+        #[arg(short, long)]
+        incremental: bool,
         /// Open the PDF in `compile.viewer` (the system's opener when that is
         /// `auto` or `none`) after the build.
         #[arg(long)]
@@ -616,7 +623,9 @@ impl Command {
             // `main.rs` writes the project and lists the templates: the run read the new main file
             Command::New { list: true, .. } => Ok(Output::Records(new::list())),
             Command::New { .. } => new::report(context),
-            Command::Compile { system, view } => compile::run(context, system.as_deref(), *view),
+            Command::Compile { system, incremental, view, .. } => {
+                compile::run(context, if *incremental { Some("satex") } else { system.as_deref() }, *view)
+            }
             Command::Install { packages, yes, dry_run, usermode } => {
                 let options = install::Options { yes: *yes, dry_run: *dry_run, usermode: *usermode };
                 install::run(context, packages, options, out)

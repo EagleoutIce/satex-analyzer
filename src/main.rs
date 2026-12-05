@@ -373,6 +373,13 @@ fn run() -> Result<(), String> {
     clap_complete::CompleteEnv::with_factory(<Cli as clap::CommandFactory>::command).complete();
     let mut cli = Cli::parse();
     cli.set = every_set(std::env::args().skip(1), std::mem::take(&mut cli.set));
+    // `satex compile DOCUMENT`: the document as `-f` names it
+    if let Some(Command::Compile { document: Some(doc), .. }) = &cli.command {
+        if let Some(f) = cli.file.as_ref().filter(|f| *f != doc) {
+            return Err(format!("two documents: -f {} and {}", f.display(), doc.display()));
+        }
+        cli.file = Some(doc.clone());
+    }
     if let Some(command) = &cli.command
         && !cli.version
     {
@@ -652,14 +659,15 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     // A build runs on a sketch, the analysis after it: only where a logged message needs a
     // finding, and no stored explanation of that log has inputs as they are now.
     let mut compiled = None;
-    let analysis = if let Some(Command::Compile { system, view }) = &cli.command {
+    let analysis = if let Some(Command::Compile { system, incremental, view, .. }) = &cli.command {
+        let system = if *incremental { Some("satex") } else { system.as_deref() };
         let sketch = Analysis::sketch(&source, &cli.file.iter().cloned().collect::<Vec<_>>(), &cfg, Vec::new());
         let context = Context { analysis: &sketch, source: &source, format: cli.format, links };
         // a satex started aside explains the build its starter ran
         let build = match satex::cli::compile::Built::resumed(&context) {
             Some(None) => return Ok(()),
             Some(Some(build)) => build,
-            None => satex::cli::compile::build_only(&context, system.as_deref(), *view)?,
+            None => satex::cli::compile::build_only(&context, system, *view)?,
         };
         let needed = cfg.compile.explain && build.needs_analysis();
         // the PDF is there: the analysis is waited for only where asked, else it runs aside
