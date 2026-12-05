@@ -233,7 +233,11 @@ impl Machine<'_> {
                     && n.tail[1] == Last::Empty
                     && matches!(n.math_prev, Some(Some(_)))
                     && n.atoms.codes().is_some_and(|c| c.len() == 1 && c[0] >> 12 == 0);
-                let nucleus = (n.atoms.codes().is_some() && nest.part == 0 && !single)
+                // § 749: an operator atom's list is its box, around which limits sit (§ 750).
+                let op = nest.part == 1;
+                let (alone, width) =
+                    (n.math_prev.flatten().filter(|_| single), n.along.reduced_by(outer.along).known());
+                let nucleus = (n.atoms.codes().is_some() && (nest.part == 0 || op && width.is_some()) && !single)
                     .then(|| n.height.known().zip(n.depth.known()))
                     .flatten()
                     .map(|(h, d)| Nucleus::plain(h, d));
@@ -250,10 +254,11 @@ impl Machine<'_> {
                 (n.scripted, n.fraction, n.style, n.display) = (None, outer.fraction, outer.style, outer.display);
                 // tex.web §§ 1153, 1186: the group's noad is the tail again.
                 n.pushed(Last::Node(NOAD));
-                // § 749: an operator whose list is one character is centred
-                // on the axis, which this sum does not follow.
-                let op = nest.part == 1;
-                *self.natural = (n.script.is_none() && n.math_pending.is_none() && !op).then_some(n);
+                let mut list = (n.script.is_none() && n.math_pending.is_none()).then_some(n);
+                if op {
+                    list = list.and_then(|n| self.op_group(n, &outer, alone, width));
+                }
+                *self.natural = list;
             }
             return;
         }

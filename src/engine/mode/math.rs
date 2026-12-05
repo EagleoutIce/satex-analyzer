@@ -862,6 +862,29 @@ impl Machine<'_> {
         Some(n)
     }
 
+    /// tex.web §§ 749, 1186: `\mathop{…}` closed onto `outer`. One ordinary character `alone`
+    /// is the operator character itself ([`Machine::math_op`]). Any other list is a box `width`
+    /// wide with no italic correction: it stays where the list set it and takes limits.
+    pub(super) fn op_group(
+        &mut self,
+        mut n: Natural,
+        outer: &Natural,
+        alone: Option<(i64, u32, u32)>,
+        width: Option<Scaled>,
+    ) -> Option<Natural> {
+        let before = [outer.along, outer.height, outer.depth];
+        if let Some((_, font, ch)) = alone {
+            let (m, z) = (self.font_metrics(font)?, self.font_size(font)?);
+            [n.along, n.height, n.depth] = before;
+            let by = self.size_font(n.style >> 1);
+            return self.math_op(n, &m, z, ch, by);
+        }
+        if let (Some(b), Some(width)) = (n.math_box.as_mut(), width) {
+            b.op = Some(Op { italic: 0, width, limits: n.display, before });
+        }
+        Some(n)
+    }
+
     /// tex.web § 1159: `\limits`, `\nolimits` or `\displaylimits` (`None`) on the operator
     /// just set; on anything else an error, whose size satex does not follow.
     pub(crate) fn math_limits(&mut self, limits: Option<bool>) {

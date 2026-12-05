@@ -572,6 +572,26 @@ fn soul_spaces_a_text_with_a_command_in_it() {
     );
 }
 
+/// Intuition: soul sets each word at `\hsize1sp` and takes the lines apart with `\lastbox`, so
+/// it needs the word's lines; a named operator is `\mathop{…}` around a list, a box like any other
+/// (tex.web § 749). pdflatex: no error.
+/// Bug: a `\mathop{…}` group made the formula's size unknown, so the word had no known lines,
+/// every `\lastbox` and `\ifdim` of soul's loop parted paths (1.5k forks for this one word,
+/// "Reconstruction failed" on some), and a thesis line underlining a quantity in `\min` hit the
+/// line's step limit.
+#[test]
+fn soul_underlines_a_named_operator_on_one_path() {
+    if !crate::support::installed() {
+        return;
+    }
+    let analysis = crate::support::analyze_latex(
+        "\\documentclass{article}\\usepackage{amsmath,soul}\\begin{document}Some \\ul{$\\min$} end.\\end{document}",
+    );
+    assert_eq!(analysis.forks, 0);
+    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "raised-error").collect();
+    assert!(raised.is_empty(), "{raised:?}");
+}
+
 /// Only a heading is a section: an index or glossary line written onward,
 /// which has no level of its own, is none (`\mark` is a primitive, so an
 /// empty level would always find its running head).

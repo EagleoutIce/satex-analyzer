@@ -93,6 +93,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Dimensions
 
+- `fix` **A formula with a named operator has a known size.** `\mathop{…}` around a list, which is what `\min`, `\sin` and `\operatorname` are, made the whole formula's size unknown, and with it its paragraph's lines. soul's `\ul` over `$\min$` then took 1.5k forks and raised a false "Reconstruction failed"; now it takes none. The group is the list's box and takes limits as TeX places them (tex.web §§ 749-750).
 - `fix` **Each line of a broken paragraph is known to `\lastbox`.** Only a one-line paragraph kept its line, so soul's `\ul` over a hyphenated word forked per syllable. A thesis part with one underlined word now reaches its end with 0 forks, where it hit the time limit with over 100 paths. An MWE of it is 26× faster.
 - `fix` **Digits read off a padded fraction part take no path each.** Possibly empty digit text before a digit is one unknown digit, and two unknown digits scan as 0 to 99.
 - `fix` **An unknown digit in a fraction reads as one of its places.** The scan stopped there, and the digit and `pt` were typeset as text (a box of unknown height in a tcolorbox).

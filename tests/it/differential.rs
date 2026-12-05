@@ -266,6 +266,38 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r#"\setbox0=\hbox{$\displaystyle\mathchar"1350_{x=1}^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
         ),
     ),
+    // §§ 749, 1186: `\mathop{…}` around a list is the list's box: no axis, no italic correction;
+    // its scripts sit by the box's drops. Once the whole formula went unknown here, and a
+    // paragraph with `$\min$` had no known lines.
+    (
+        "math-op-group",
+        concat!(math_setup!(), r#"\setbox0=\hbox{$\mathop{xy}_1^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
+    ),
+    // § 1186: one ordinary character alone in the group is the operator character itself (§ 749).
+    (
+        "math-op-group-alone",
+        concat!(math_setup!(), r#"\setbox0=\hbox{$\mathop{x}_1^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
+    ),
+    (
+        "math-op-group-alone-display",
+        concat!(math_setup!(), r#"\setbox0=\hbox{$\displaystyle\mathop{x}_1^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
+    ),
+    // § 750: the list's box takes limits in display style and after `\limits`; a kern keeps
+    // one character a list (amsmath's `\qopname`).
+    (
+        "math-op-group-limits",
+        concat!(
+            math_setup!(),
+            r#"\setbox0=\hbox{$\displaystyle\mathop{xy}_{x=1}^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
+        ),
+    ),
+    (
+        "math-op-group-displaylimits",
+        concat!(
+            math_setup!(),
+            r#"\setbox0=\hbox{$\mathop{\kern0pt x}\displaylimits_1x\mathop{\kern0pt x}\limits_1^2$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
+        ),
+    ),
     // §§ 760-762: delimiters sized to the list, a script on the inner atom by its drops.
     (
         "math-left-right",
