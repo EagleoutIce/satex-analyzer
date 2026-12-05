@@ -123,11 +123,14 @@ impl Machine<'_> {
     }
 }
 
+/// A call's arguments, at most nine (tex.web § 476): no allocation per call.
+pub(super) type Arguments<'t> = smallvec::SmallVec<[&'t [Token]; 9]>;
+
 /// The arguments `items` match at the start of `rest` and how many tokens they take
 /// (tex.web §§ 391-399), `None` where `rest` ends first or does not match: an undelimited
 /// parameter takes one token or group after spaces, a delimited one the text up to its
 /// delimiter outside braces, and a group that is the whole argument loses its braces.
-pub(super) fn matched<'t>(items: &[ParamItem], rest: &'t [Token]) -> Option<(Vec<&'t [Token]>, usize)> {
+pub(super) fn matched<'t>(items: &[ParamItem], rest: &'t [Token]) -> Option<(Arguments<'t>, usize)> {
     let group_end = |from: usize| {
         let mut depth = 0usize;
         rest[from..].iter().position(|t| match t.tok {
@@ -142,7 +145,7 @@ pub(super) fn matched<'t>(items: &[ParamItem], rest: &'t [Token]) -> Option<(Vec
             _ => false,
         })
     };
-    let (mut arguments, mut at, mut k) = (Vec::new(), 0, 0);
+    let (mut arguments, mut at, mut k) = (Arguments::new(), 0, 0);
     while k < items.len() {
         let ParamItem::Param(n, _) = items[k] else {
             let ParamItem::Lit(tok) = items[k] else { return None };

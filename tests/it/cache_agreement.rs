@@ -636,6 +636,86 @@ fn the_fast_path_builds_the_kernel_the_full_machine_builds() {
     let _ = (std::fs::remove_dir_all(fast), std::fs::remove_dir_all(full));
 }
 
+/// A kernel of the test's own, read as `plain.tex` from the project: `defs`, `\pieces` defined
+/// as `piece` `n` times, then `used` `uses` times. The tier reads token lists, not files, so
+/// the pieces stand in a macro. What the full machine read of the build, and the fast tier.
+fn own_kernel(defs: &str, piece: &str, n: usize, used: &str, uses: usize) -> (u64, u64) {
+    let dir = project(&format!("own-kernel-{}-{n}-{uses}", piece.len() + used.len() + defs.len()));
+    let kernel = format!(
+        "\\catcode`\\{{=1 \\catcode`\\}}=2 \\catcode`\\#=6\n{defs}\n\\def\\pieces{{{}}}\n{}\n",
+        piece.repeat(n),
+        used.repeat(uses)
+    );
+    std::fs::write(dir.join("plain.tex"), kernel).expect("plain.tex");
+    let cfg = Config { kernel: Some(satex::plugins::Kernel::Plain), ..config(&dir) };
+    let format = analyze(&dir, "\\relax\n", &cfg).format.filter(|f| !f.cached).expect("a kernel built here");
+    let _ = std::fs::remove_dir_all(dir);
+    (format.steps - format.fast, format.fast)
+}
+
+/// How often the tests below repeat their piece.
+const PIECES: usize = 8;
+
+/// Intuition: `\string` and `\detokenize` are expansion as a macro call is: on concrete
+/// input the fast tier does what TeX does (tex.web §§ 472, 1370). So an `\edef` over
+/// pieces that print a name and a text and drop both costs the full machine the same
+/// however many pieces there are: a second such `\edef` adds as many tokens to its count
+/// over twice the pieces. Pins the tier handing `\string` and
+/// `\detokenize` to the full machine, which then ran every `\if` and `\expandafter` around
+/// them too (expl3's `\tl_if_empty:oTF` and `\tl_if_head_is_group:nTF`: most of the full
+/// machine's commands in the kernel build).
+#[test]
+fn the_fast_path_prints_names_and_texts() {
+    if !installed() {
+        return;
+    }
+    let defs = "\\def\\x{ab}\\def\\drop#1{}\\def\\droptwo#1#2{}";
+    let piece = "\\expandafter\\drop\\expandafter{\\detokenize\\expandafter{\\x}}\\expandafter\\droptwo\\string\\x";
+    let build = |n, uses| own_kernel(defs, piece, n, "\\edef\\y{\\pieces}", uses);
+    let (once, twice, more) = (build(PIECES, 1), build(PIECES, 2), (build(2 * PIECES, 1), build(2 * PIECES, 2)));
+    assert!(more.0.1 > once.1, "the fast tier read nothing of the pieces");
+    assert_eq!(more.1.0 - more.0.0, twice.0 - once.0, "the full machine read part of a piece");
+}
+
+/// Intuition: before the `{` of a general text TeX expands (tex.web § 403), and that is
+/// expansion as anywhere else. Each piece is `\unexpanded\expandafter{\x}` in an `\edef`:
+/// its `\expandafter` and `\x` are the fast tier's, piece for piece the same tokens, so
+/// its count grows evenly with the pieces. Pins the tier declining whatever a scan in the
+/// absorbing state hands it (`\detokenize\expandafter{…}`, `\unexpanded\expandafter{…}`:
+/// millions of single commands of the full machine in the kernel build).
+#[test]
+fn the_fast_path_expands_before_a_general_text() {
+    if !installed() {
+        return;
+    }
+    let build = |n| own_kernel("\\def\\x{ab}", "\\unexpanded\\expandafter{\\x}", n, "\\edef\\y{\\pieces}", 1).1;
+    let (one, two, three) = (build(PIECES), build(2 * PIECES), build(3 * PIECES));
+    assert!(two > one, "the fast tier read nothing before the general texts");
+    assert_eq!(three - two, two - one, "pieces alike are not read alike");
+}
+
+/// Intuition: a call's arguments may lie across token lists (the rest of an expansion,
+/// then the text it stood in). The fast tier copies a short stretch to match them and a
+/// long one only where the short one does not hold them, so a call whose delimiter lies
+/// far behind is still the tier's. Here `\take` reads up to `\stop` through a text much
+/// longer than a short stretch, which `\expandafter` put in front of it, and the tier
+/// reads all of it: an `\edef` over the pieces costs the full machine the same however
+/// many they are. Pins the two-stage copy losing a match that ends in the second stage.
+#[test]
+fn the_fast_path_binds_arguments_that_end_far_behind() {
+    if !installed() {
+        return;
+    }
+    /// Characters between the call and its delimiter: more than a short stretch, few enough
+    /// that one run of the tier reads all the pieces.
+    const FAR: usize = 100;
+    let defs = format!("\\def\\x{{{}}}\\def\\take#1\\stop{{}}", "a".repeat(FAR));
+    let build = |n, uses| own_kernel(&defs, "\\expandafter\\take\\x\\stop", n, "\\edef\\y{\\pieces}", uses);
+    let (once, twice, more) = (build(PIECES, 1), build(PIECES, 2), (build(2 * PIECES, 1), build(2 * PIECES, 2)));
+    assert!(more.0.1 - once.1 > (PIECES * FAR) as u64, "the fast tier did not read the arguments");
+    assert_eq!(more.1.0 - more.0.0, twice.0 - once.0, "the full machine read part of a piece");
+}
+
 /// Intuition: a kernel cache holds what the kernel's code did under the
 /// configuration that read it, so another configuration never loads it. A
 /// kernel built under `limits.choices: 1` first, then a run under the

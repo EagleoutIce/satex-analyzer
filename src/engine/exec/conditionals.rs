@@ -165,6 +165,10 @@ impl Machine<'_> {
     /// `tokens` with typed digits a test narrowed to one number spelled
     /// out: that is the text TeX holds there.
     pub(super) fn settled<'a>(&self, tokens: &'a [Token]) -> std::borrow::Cow<'a, [Token]> {
+        // Only satex's own names are one-of tokens or typed digits: text without any is settled.
+        if !tokens.iter().any(|t| t.cs().is_some_and(|s| self.out.interner.own(s))) {
+            return std::borrow::Cow::Borrowed(tokens);
+        }
         let one = |t: &Token| -> Option<Vec<Token>> {
             if let crate::analysis::machine::explore::Nested::Open(inner) = self.one_of_nested(*t)
                 && let [text] = &inner.texts[..]

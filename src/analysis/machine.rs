@@ -283,6 +283,8 @@ pub struct FormatInfo {
     pub lines: u32,
     /// Tokens the kernel build took (0 when read from a cache).
     pub steps: u64,
+    /// Those of `steps` the fast tier read (`fast: true`).
+    pub fast: u64,
     /// Why the kernel was built and not read from its cache, when it was.
     pub rebuilt: Option<String>,
     /// The commands the kernel wrote its definitions with ([`crate::caches::exports::written`]).

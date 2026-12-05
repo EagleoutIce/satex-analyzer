@@ -544,6 +544,7 @@ impl Machine<'_> {
                     }
                     meaning if self.expandable_meaning(&meaning) => {
                         self.unread(token);
+                        self.fast.many = true;
                         if !self.step() {
                             return Vec::new();
                         }

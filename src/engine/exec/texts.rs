@@ -138,22 +138,8 @@ impl Machine<'_> {
                     let tokens = self.detokenize_known_runs(&body);
                     return self.unread_all(&tokens);
                 }
-                match self.text_known(&body) {
-                    // Each character stands where it was written.
-                    Some(text) if text.chars().count() == body.len() && body.iter().all(|t| t.cs().is_none()) => {
-                        let tokens: Vec<Token> = text
-                            .chars()
-                            .zip(&body)
-                            .map(|(c, t)| {
-                                Token::new(Tok::Chr(c, if c == ' ' { Catcode::Space } else { Catcode::Other }), t.span)
-                            })
-                            .collect();
-                        return self.unread_all(&tokens);
-                    }
-                    Some(text) => {
-                        let tokens = self.spelled(&body, &text, at);
-                        return self.unread_all(&tokens);
-                    }
+                match self.detokenized(&body, at) {
+                    Some(tokens) => return self.unread_all(&tokens),
                     None => return self.unread_unknown(span),
                 }
             }
@@ -573,6 +559,17 @@ impl Machine<'_> {
             }
         }
         self.text_tokens(text, at)
+    }
+
+    /// What `\detokenize` at `at` makes of `body` (tex.web § 1370), `None` where a part is unknown.
+    pub(crate) fn detokenized(&mut self, body: &[Token], at: Span) -> Option<Vec<Token>> {
+        let text = self.text_known(body)?;
+        // Each character stands where it was written.
+        if text.chars().count() == body.len() && body.iter().all(|t| t.cs().is_none()) {
+            let cat = |c| if c == ' ' { Catcode::Space } else { Catcode::Other };
+            return Some(text.chars().zip(body).map(|(c, t)| Token::new(Tok::Chr(c, cat(c)), t.span)).collect());
+        }
+        Some(self.spelled(body, &text, at))
     }
 
     /// `\escapechar` as a character. `Some(None)` names none, `None` is unknown.
