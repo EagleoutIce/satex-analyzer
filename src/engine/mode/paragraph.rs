@@ -214,6 +214,7 @@ impl Machine<'_> {
                 d: 0,
                 chr: None,
                 lig: 0,
+                line: None,
             }));
         }
         // tex.web § 1091.
@@ -464,6 +465,11 @@ impl Machine<'_> {
         let broken = self.break_lines(n, last);
         if broken.is_none() {
             self.note_line_ends(None);
+        }
+        // a paragraph broken whole at its end keeps its lines for its recorded list
+        self.scratch.lines.clear();
+        if let Some((lines, _)) = broken.as_ref().filter(|_| last && n.para.lines == (0, 0)) {
+            self.scratch.lines = lines.iter().map(|b| (b.height, b.depth, b.natural, b.disc)).collect();
         }
         self.note_lines(broken.as_ref().map(|b| &b.0[..]), n.para.wide);
         if let Some((lines, fit)) = broken {
@@ -883,10 +889,10 @@ impl Machine<'_> {
     }
 
     /// tex.web §§ 889-890: the recorded vertical list after the paragraph
-    /// `before` set as `n`: a null paragraph adds nothing, one line its
-    /// interline glue and its box. More lines, or ins, mark and adjust
-    /// material that would follow the line (a whatsit may stand for one),
-    /// are not followed.
+    /// `before` set as `n`: a null paragraph adds nothing; each line adds its
+    /// interline glue, its box and, between lines, the penalty § 890 puts
+    /// there. Ins, mark and adjust material that would follow a line (a
+    /// whatsit may stand for one) is not followed.
     pub(super) fn line_record(&mut self, before: &Natural, n: &Natural) -> Option<u32> {
         use crate::engine::linebreak::Kp;
         let mut items = before.para.vlist;
@@ -896,20 +902,68 @@ impl Machine<'_> {
         let hlist = self.kp_list(before.para.items?);
         let [width, reach] = self.line_shape();
         let w = width.known().filter(|_| reach == width)?;
-        let (h, d) = (before.height.at_least_zero().known()?, before.depth.at_least_zero().known()?);
-        if before.prior || before.para.lines != (0, 0) || n.para.lost || n.para.lines != (1, 1) || n.forced[0].is_some()
-        {
+        if before.prior || before.para.lines != (0, 0) || n.para.lost || n.forced[0].is_some() {
             return None;
         }
         if hlist.iter().any(|k| matches!(k, Kp::Whatsit | Kp::Mark(..))) {
             return None;
         }
-        if let Some(pd) = before.prev_depth {
-            let g = self.interline_spec(pd, Dim::exact(h))?;
-            self.kp_push(&mut items, Kp::glue(g));
+        // the lines the breaker set, else the one line the paragraph's size is
+        let lines = match std::mem::take(&mut self.scratch.lines) {
+            lines if !lines.is_empty() && n.para.lines == (lines.len() as u32, lines.len() as u32) => {
+                lines.into_iter().map(|(h, d, sum, disc)| (h, d, Some(sum), disc)).collect()
+            }
+            _ if n.para.lines == (1, 1) => {
+                let (h, d) = (before.height.at_least_zero().known()?, before.depth.at_least_zero().known()?);
+                vec![(h, d, None, false)]
+            }
+            _ => return None,
+        };
+        let pens = self.line_penalties(lines.len())?;
+        let mut prev = before.prev_depth;
+        for (k, &(h, d, line, disc)) in lines.iter().enumerate() {
+            if let Some(pd) = prev {
+                let g = self.interline_spec(pd, Dim::exact(h))?;
+                self.kp_push(&mut items, Kp::glue(g));
+            }
+            self.kp_push(&mut items, Kp::Box { w, h, d, chr: None, lig: 0, line });
+            // § 890: the penalty after each line but the last
+            if let Some(&pen) = pens.get(k) {
+                let pen = pen + if disc { self.int_parameter("brokenpenalty")? } else { 0 };
+                if pen != 0 {
+                    self.kp_push(&mut items, Kp::Penalty(pen));
+                }
+            }
+            prev = Some(Dim::exact(d));
         }
-        self.kp_push(&mut items, Kp::Box { w, h, d, chr: None, lig: 0 });
         items
+    }
+
+    /// tex.web § 890: the penalty after each of `count` lines but the last, without
+    /// `\brokenpenalty`: `\interlinepenalty`, `\clubpenalty` after the first, `\widowpenalty`
+    /// before the last. `None` where ε-TeX's penalty arrays are set.
+    fn line_penalties(&mut self, count: usize) -> Option<Vec<i64>> {
+        for array in ["interlinepenalties", "clubpenalties", "widowpenalties"] {
+            if self.penalty_array_count(array) != Some(0) {
+                return None;
+            }
+        }
+        let [inter, club, widow] = ["interlinepenalty", "clubpenalty", "widowpenalty"].map(|p| self.int_parameter(p));
+        let (inter, club, widow) = (inter?, club?, widow?);
+        Some(
+            (1..count)
+                .map(|line| inter + if line == 1 { club } else { 0 } + if line + 1 == count { widow } else { 0 })
+                .collect(),
+        )
+    }
+
+    /// How many values ε-TeX's penalty array `array` holds (0: none set).
+    fn penalty_array_count(&mut self, array: &str) -> Option<i64> {
+        // looked up, not interned: a name never set is no array
+        match self.out.interner.lookup(&format!("\u{4}{array}.count")) {
+            Some(sym) if self.env.get(sym).is_some() => self.env.value(sym).as_int(),
+            _ => Some(0),
+        }
     }
 
     /// tex.web § 890, etex_man § 3.12: whether the penalty between two lines
@@ -924,16 +978,7 @@ impl Machine<'_> {
             ("displaywidowpenalty", "displaywidowpenalties", true),
             ("brokenpenalty", "", true),
         ] {
-            let count = match array {
-                "" => Some(0),
-                _ => {
-                    // Looked up, not interned: a name never set is no array.
-                    match self.out.interner.lookup(&format!("\u{4}{array}.count")) {
-                        Some(sym) if self.env.get(sym).is_some() => self.env.value(sym).as_int(),
-                        _ => Some(0),
-                    }
-                }
-            };
+            let count = if array.is_empty() { Some(0) } else { self.penalty_array_count(array) };
             let values: Vec<_> = match count {
                 Some(0) => vec![self.int_parameter(param)],
                 Some(k) => (1..=k).map(|i| self.engine_int(&format!("{array}.{i}"))).collect(),

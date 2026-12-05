@@ -176,6 +176,7 @@ impl Machine<'_> {
                         d: b.depth,
                         chr: Some((font, c)),
                         lig,
+                        line: None,
                     },
                 );
                 // tex.web § 1039: an empty discretionary follows `\hyphenchar`.

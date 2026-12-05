@@ -150,7 +150,7 @@ The list's tail (`Last`) is what `\lastskip`, `\lastkern`, `\lastpenalty` and `\
 | glue | width as `Dim`, specification as `GlueHull`, whether it is mu glue (tex.web § 424) |
 | character | its box, and whether it is a ligature (exact where the font's lig/kern program was followed, §§ 1034-1040) |
 | rule, insert, adjust, whatsit, math, noad | its `\lastnodetype` (3, 4, 6, 9, 10, 15) |
-| box | hbox or vbox where the packing tells it, which `\lastbox` takes back (tex.web § 1080), also after `\unvbox`. A paragraph's last line is an hbox unless a mark, insertion or `\vadjust` may follow it (tex.web § 655). A box of unknown kind, or an item that may be a box, is never read as no box. |
+| box | hbox or vbox where the packing tells it, which `\lastbox` takes back (tex.web § 1080), also after `\unvbox`. A paragraph's last line is an hbox unless a mark, insertion or `\vadjust` may follow it (tex.web § 655). A paragraph the line breaker set whole keeps every line on the recorded list: its interline glue, the hbox with its list's natural width, and the penalty between lines (tex.web §§ 889-890). So `\lastbox` takes the lines back one by one with their sizes, and `\unhbox` of one adds its width. A list `\lastbox` empties is 0pt wide. A box of unknown kind, or an item that may be a box, is never read as no box. |
 | mixed kinds | `Last::Unknown`, still holding the join of each reading (zero where of another kind) |
 
 Where the tail is not known at all, an engine quantity is still in its own range, never any word: `\lastnodetype` from -1, `\badness` 0..1000000, `\currentifbranch` -1..1, a glue order 0..4, each bound wide enough for every engine's codes (`last_item_range`).

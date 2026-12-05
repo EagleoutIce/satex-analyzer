@@ -71,7 +71,7 @@ pub fn lines(
     // each word's natural width: its letters with their ligatures and kerns
     let mut widths: Vec<Scaled> = Vec::new();
     if indent != 0 {
-        items.push(Kp::Box { w: indent, h: 0, d: 0, chr: None, lig: 0 });
+        items.push(Kp::Box { w: indent, h: 0, d: 0, chr: None, lig: 0, line: None });
         origin.push((0, 0));
     }
     let (mut cursor, mut font, mut sf) = (0, olds.first().map(|o| o.1).or_else(fallback)?, 1000);
@@ -100,7 +100,7 @@ pub fn lines(
         // a word the run's paragraph does not spell (a macro's output: a logo, `[2]`): as wide as the page set it
         match width.filter(|_| found.is_none()) {
             Some(w) => {
-                items.push(Kp::Box { w, h: 0, d: 0, chr: None, lig: 0 });
+                items.push(Kp::Box { w, h: 0, d: 0, chr: None, lig: 0, line: None });
                 origin.push((k, 0));
             }
             None => push_letters(facts, f, word, k, &mut items, &mut origin)?,
@@ -297,7 +297,7 @@ mod tests {
             if i > 0 {
                 out.push(Kp::Glue { w: 4 * PT, st: 6 * PT, sto: 0, sh: 2 * PT, sho: 0 });
             }
-            out.push(Kp::Box { w: w * PT, h: 0, d: 0, chr: Some((1, u32::from(b'a'))), lig: 0 });
+            out.push(Kp::Box { w: w * PT, h: 0, d: 0, chr: Some((1, u32::from(b'a'))), lig: 0, line: None });
         }
         out
     }

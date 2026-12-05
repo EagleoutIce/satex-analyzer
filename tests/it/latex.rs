@@ -6376,3 +6376,31 @@ fn a_page_standing_for_several_takes_all_its_output_splits_off() {
     let short = run("\\vbox to 100pt{}\\par");
     assert!(defined(&short, "someleft") && !defined(&short, "allgone"));
 }
+
+/// soul sets a word in a `\vbox` one sp wide with hyphens forced, then takes
+/// the lines back apart with `\unskip\unpenalty\lastbox`, one per round, and
+/// measures each with `\unhbox`. TeX knows every line: each is an hbox with
+/// its list. Bug pinned: only a one-line paragraph kept its line, so after
+/// the first `\lastbox` the list's tail was unknown, `\ifvoid` forked per
+/// round and every width was unknown: a thesis line with one underlined
+/// word ran 256M steps.
+#[test]
+fn lastbox_takes_each_line_of_a_broken_paragraph() {
+    if !installed() {
+        return;
+    }
+    // `ectt1000` is monospaced: each line is its letters (and hyphen) times one advance
+    let doc = r"\documentclass{article}\begin{document}\makeatletter
+\font\x=ectt1000 \setbox2\hbox{\x a}
+\setbox0\vbox{\x\hyphenchar\font`\-\hbadness\@M\hfuzz\maxdimen\pretolerance\m@ne\tolerance\@M
+  \leftskip\z@\rightskip\z@\hsize1sp\everypar{}\parfillskip\z@\@plus1fil\hyphenpenalty-\@M
+  \noindent\hskip\z@\relax underlined\par}
+\def\A{{\setbox\z@\vbox{\unvcopy\z@\unskip\unpenalty\global\setbox\@ne=\lastbox}%
+  \ifvoid\@ne\else\setbox\@ne\hbox{\unhbox\@ne}\xdef\W{\W,\the\wd\@ne}\global\advance\count@\@ne\A\fi}}
+\gdef\W{}\global\count@\m@ne \A \xdef\Probe{\the\count@\W}
+\xdef\Expect{2,\the\dimexpr5\wd2,\the\dimexpr4\wd2,\the\dimexpr3\wd2}
+\end{document}";
+    let analysis = analyze(doc);
+    assert_eq!(body(&analysis, "Probe"), body(&analysis, "Expect"), "forks {}", analysis.forks);
+    assert_eq!(analysis.forks, 0);
+}

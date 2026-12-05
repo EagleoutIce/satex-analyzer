@@ -1938,6 +1938,11 @@ pub(crate) type FoundFont = (String, Option<Rc<crate::engine::tfm::Metrics>>);
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Scratch {
+    /// The lines the last paragraph broke into, whole (height, depth, natural width, broken at
+    /// a discretionary), for its recorded vertical list ([`Machine::line_record`]).
+    #[serde(skip)]
+    pub(crate) lines:
+        Vec<(crate::engine::value::Scaled, crate::engine::value::Scaled, crate::engine::value::Scaled, bool)>,
     /// Each TFM font found this run, by name, with its path: a font is
     /// looked up per character set, and each lookup asks the file system.
     pub(crate) tfm: HashMap<String, Option<FoundFont>>,

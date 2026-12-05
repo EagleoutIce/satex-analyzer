@@ -66,7 +66,7 @@ mod tests {
     const PT: crate::engine::value::Scaled = 1 << 16;
 
     fn letter(c: char) -> Kp {
-        Kp::Box { w: 5 * PT, h: 0, d: 0, chr: Some((1, c as u32)), lig: 0 }
+        Kp::Box { w: 5 * PT, h: 0, d: 0, chr: Some((1, c as u32)), lig: 0, line: None }
     }
 
     fn space() -> Kp {
@@ -74,7 +74,7 @@ mod tests {
     }
 
     fn line(at: usize) -> Broken {
-        Broken { height: 0, depth: 0, excess: 0, at, set: (0.0, 0) }
+        Broken { height: 0, depth: 0, excess: 0, natural: 0, disc: false, at, set: (0.0, 0) }
     }
 
     /// Intuition: "ab cd ef" with each glue pushed after its space was noted (counts 3 and 6): a line

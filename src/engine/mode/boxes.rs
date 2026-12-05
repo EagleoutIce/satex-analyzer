@@ -538,6 +538,7 @@ impl Machine<'_> {
                 d: b[2],
                 chr: None,
                 lig: 0,
+                line: None,
             })),
             // § 668: a running width adds nothing to a vertical list.
             Item::Rule { width, height, depth } => {
@@ -548,6 +549,7 @@ impl Machine<'_> {
                     d,
                     chr: None,
                     lig: 0,
+                    line: None,
                 }))
             }
             _ => Some(None),

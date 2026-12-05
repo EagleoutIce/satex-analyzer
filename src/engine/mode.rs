@@ -909,6 +909,8 @@ impl Natural {
                 }
                 Kp::Kern { w, .. } => Last::Kern(w),
                 Kp::Penalty(p) => Last::Penalty(p),
+                // a line is an hbox (§ 889)
+                Kp::Box { line: Some(_), .. } => Last::HBox(None),
                 _ => Last::Other,
             };
             self.undo[k] = sums.then_some((self.tail[k], [states[at], states[at + 1]]));

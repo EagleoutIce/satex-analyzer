@@ -985,13 +985,13 @@ impl Machine<'_> {
                             }
                             _ => None,
                         });
-                        // The recorded list without the box taken.
-                        let kept = match self.natural.map(|n| (n.tail[0], self.kp_last(n.para.items))) {
+                        // The recorded list without the box taken, and the box where it is a line.
+                        let (kept, line) = match self.natural.map(|n| (n.tail[0], self.kp_last(n.para.items))) {
                             Some((
                                 Last::HBox(_) | Last::VBox,
-                                Some((crate::engine::linebreak::Kp::Box { chr: None, .. }, prev)),
-                            )) if taken.is_some() => Some(prev),
-                            _ => None,
+                                Some((crate::engine::linebreak::Kp::Box { chr: None, w, h, d, line, .. }, prev)),
+                            )) if taken.is_some() => (Some(prev), line.map(|sum| (w, h, d, None, Some(sum)))),
+                            _ => (None, None),
                         };
                         // A horizontal list loses a box of some size; the
                         // vertical list a paragraph is in keeps its width.
@@ -1015,7 +1015,10 @@ impl Machine<'_> {
                                 match n.undone().filter(|_| taken.is_some()) {
                                     Some(before) => {
                                         (n.along, n.depth, n.first) = before;
-                                        (n.wide, n.line) = (n.wide.join(Dim::exact(0)), None);
+                                        // § 668: an emptied list is 0pt wide, else its rest is at most as wide
+                                        let wide =
+                                            if kept == Some(0) { Dim::exact(0) } else { n.wide.join(Dim::exact(0)) };
+                                        (n.wide, n.line) = (wide, None);
                                         (n.held, n.solid) = (n.held.saturating_sub(1), n.solid.saturating_sub(1));
                                         n.undo.copy_within(1.., 0);
                                         n.undo[TAIL - 1] = None;
@@ -1029,7 +1032,13 @@ impl Machine<'_> {
                         // The box went: what was under it is the tail.
                         if let (Some((tail, below, row, kind)), Some(n)) = (taken, &mut *self.natural) {
                             (n.tail, n.below) = (tail, below);
-                            self.box_end(context, kind, [Dim::ANY; 3]);
+                            let dims = line.map_or([Dim::ANY; 3], |(w, h, d, ..)| [w, h, d].map(Dim::exact));
+                            self.box_end(context, kind, dims);
+                            // a line's list, for `\unhbox` (§ 1110)
+                            if let (Some(line @ (.., sum)), BoxContext::Set { register, .. }) = (line, context) {
+                                self.set_box_line(register, Some(line));
+                                self.set_box_first(register, sum.map_or(Dim::ANY, Dim::exact));
+                            }
                             // A row's items, for `\unhbox` (§ 799).
                             if let (Some(cols), BoxContext::Set { register, .. }) = (row, context) {
                                 self.set_box_slot(register, "row", Value::Int(cols.into()));

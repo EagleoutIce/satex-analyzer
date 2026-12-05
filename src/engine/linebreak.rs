@@ -22,6 +22,8 @@ pub enum Kp {
         d: Scaled,
         chr: Option<(u32, u32)>,
         lig: u32,
+        /// A line the line breaker set (§ 889): its list's natural width, which `\unhbox` adds.
+        line: Option<Scaled>,
     },
     /// Width, stretch and shrink, each with its order.
     Glue {
@@ -654,7 +656,7 @@ pub(crate) fn set_letters(
     let mut items = Vec::new();
     let mut put = |c: u32, lig: u32, kern: Option<Scaled>| {
         let b = m.char_box(c, z)?;
-        items.push(Kp::Box { w: b.width, h: b.height, d: b.depth, chr: Some((font, c)), lig });
+        items.push(Kp::Box { w: b.width, h: b.height, d: b.depth, chr: Some((font, c)), lig, line: None });
         if let Some(w) = kern {
             items.push(Kp::Kern { w, explicit: false });
         }
@@ -839,6 +841,10 @@ pub(crate) fn badness(t: i64, s: i64) -> i64 {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Broken {
     pub(crate) height: Scaled,
+    /// Its list's natural width, which `\unhbox` adds (§ 889 packs it to the line width).
+    pub(crate) natural: Scaled,
+    /// It ends at a discretionary (§ 890 adds `\brokenpenalty` after it).
+    pub(crate) disc: bool,
     pub(crate) depth: Scaled,
     pub(crate) excess: Scaled,
     pub(crate) at: usize,
@@ -1061,7 +1067,8 @@ impl Pass {
                         if post.is_none() {
                             from = skip_discardable(items, from);
                         }
-                        Broken { height: h, depth: d, excess, at: to, set }
+                        let disc = matches!(items.get(to), Some(Kp::Disc(..)));
+                        Broken { height: h, natural, disc, depth: d, excess, at: to, set }
                     })
                     .collect();
                 return Some((lines, r.fit));
