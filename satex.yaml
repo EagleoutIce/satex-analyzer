@@ -372,6 +372,30 @@ lints:  # what a single rule reads, under its code
       #! affects: output
     graphic-extensions: [pdf, png, jpg, jpeg, mps, eps]  # extensions it tries for a graphic named without one
       #! affects: output
+  links:  # how the link rules read URLs and DOIs and ask whether they still lead somewhere
+    network: false  # ask the hosts for dead-link and moved-link. Only your own config or --set turns it on, never a project's
+      #! affects: output, speed
+      #! example: `network: true`: a \url to a page that is gone is reported
+    wait: 30  # seconds satex lint waits for the answers in all. An editor waits none and shows them at its next lint
+      #! affects: output, speed
+    timeout: 10  # seconds one request may take
+      #! affects: output, speed
+    concurrency: 8  # requests at once
+      #! affects: speed
+    host-interval-ms: 500  # milliseconds between two requests to one host
+      #! affects: speed
+    cache-days: 7  # days an answer is kept in the cache folder before the link is asked again
+      #! affects: output, speed
+    redirects: 5  # redirects followed before a link counts as giving no answer
+      #! affects: output
+    doi-resolver: https://doi.org/  # where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link
+      #! affects: output
+    commands: [url, href]  # commands whose first braced argument is a URL
+      #! affects: output
+    doi-commands: [doi]  # commands whose first braced argument is a DOI
+      #! affects: output
+    eprint: {arxiv: 'https://arxiv.org/abs/{id}'}  # per eprinttype, the URL of an eprint. {id} is the eprint field
+      #! affects: output
   build-cost:  # when the build is slow enough to suggest a format or \includeonly
     tokens: 2000000  # a part smaller than this reads in well under a second and is never suggested
       #! affects: output
@@ -800,6 +824,12 @@ compile:  # what satex compile runs and shows
   memoize: true  # the satex build extracts memoize's externs itself between passes (memoize's TeX method, no shell escape, no Perl or Python module) and tells memoize not to. false: memoize extracts as the document says
     #! affects: speed
     #! example: an unchanged picture is included from its extern, its code not run again
+  memoize_pictures: 5  # with memoize on, the satex build loads memoize itself for a pdfLaTeX document with at least this many TikZ pictures, none with a reference, a page position or overlays. Its memos go to JOB.memo.dir. 0: never
+    #! affects: speed
+  formats: 10  # preamble formats the satex build keeps in satex's cache (cache.dir, else .satex-build), the last used. A project keeps its last two, so a preamble switched back to finds its format
+    #! affects: speed
+  skip: true  # a watch skips a rebuild where the analysis proves pdfTeX reads no changed byte: an edit inside a comment or a run of skipped spaces of the main file. Without an analysis of the built text the watch makes one, while that is cheaper than a build
+    #! affects: speed
   # viewer: none  # a PDF viewer `satex compile --view` opens: none or auto (the system's opener) or a program. Only your own config sets it
     #! affects: output
 

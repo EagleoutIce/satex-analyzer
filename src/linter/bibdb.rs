@@ -138,7 +138,7 @@ pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>)
 }
 
 /// The braced argument after optional spaces and `[…]` from byte `at`: its braces' bytes.
-fn argument(text: &str, mut at: usize) -> Option<(usize, usize)> {
+pub(crate) fn argument(text: &str, mut at: usize) -> Option<(usize, usize)> {
     let b = text.as_bytes();
     loop {
         while b.get(at).is_some_and(u8::is_ascii_whitespace) {
@@ -234,7 +234,7 @@ pub fn undefined(e: &Entry, dbs: &[Db], model: &Model) -> Vec<String> {
 }
 
 /// `e`'s first `name` field with text.
-fn field<'a>(e: &'a Entry, name: &str) -> Option<&'a str> {
+pub(crate) fn field<'a>(e: &'a Entry, name: &str) -> Option<&'a str> {
     e.fields.iter().find(|f| f.0 == name && !f.1.trim().is_empty()).map(|f| f.1.as_str())
 }
 
@@ -553,7 +553,7 @@ field to the name the style reads.",
 ];
 
 /// The keys cited, and whether `\nocite{*}` cites all.
-fn cited<'a>(analysis: &'a Analysis, sources: &Sources) -> (BTreeSet<&'a str>, bool) {
+pub(crate) fn cited<'a>(analysis: &'a Analysis, sources: &Sources) -> (BTreeSet<&'a str>, bool) {
     let keys: BTreeSet<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite).map(|o| o.key.as_str()).collect();
     // biblatex hands its `*` to biber alone, in no `\citation` line: the call says it
@@ -573,7 +573,7 @@ fn at_load<'a>(loads: &'a [Load], path: &str) -> Option<&'a Load> {
     loads.iter().find(|l| l.path.as_deref() == Some(path))
 }
 
-fn file_name(path: &str) -> &str {
+pub(crate) fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -730,9 +730,9 @@ struct Found {
 
 /// What a check says of one entry: the message after the entry's name, the advice, the
 /// edits of its fix and whether they keep the meaning.
-type Verdict = (Severity, String, String, Vec<Edit>, Applicability);
+pub(crate) type Verdict = (Severity, String, String, Vec<Edit>, Applicability);
 
-fn verdict(severity: Severity, message: String, advice: impl Into<String>) -> Verdict {
+pub(crate) fn verdict(severity: Severity, message: String, advice: impl Into<String>) -> Verdict {
     (severity, message, advice.into(), Vec::new(), Applicability::Safe)
 }
 
@@ -740,7 +740,7 @@ fn verdict(severity: Severity, message: String, advice: impl Into<String>) -> Ve
 /// `all`), and reports what it says. A finding stands at the entry's first citation, else
 /// at its database's load. A site keeps one finding per rule, so those of one site (a
 /// `\cite` of two keys, `\nocite{*}`'s load) are joined into one.
-fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &Entry) -> Vec<Verdict>) {
+pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &Entry) -> Vec<Verdict>) {
     let bib = report.bib();
     let (keys, every) = cited(report.analysis, report.edits().sources);
     let mut found: Vec<Found> = Vec::new();
@@ -856,12 +856,12 @@ fn reader(model: &Model) -> &'static str {
 }
 
 /// The edit that puts `text` for bytes `from..to` of `db`.
-fn put(db: &Db, from: usize, to: usize, text: impl Into<String>) -> Edit {
+pub(crate) fn put(db: &Db, from: usize, to: usize, text: impl Into<String>) -> Edit {
     Edit { path: db.path.clone(), start: db.text.pos(from), end: db.text.pos(to), replacement: text.into() }
 }
 
 /// The edit that deletes field `i` of `e` with its comma, and its line when it has one alone.
-fn drop_field(db: &Db, e: &Entry, i: usize) -> Edit {
+pub(crate) fn drop_field(db: &Db, e: &Entry, i: usize) -> Edit {
     let body = db.text.body();
     let (mut from, _, mut to) = e.at[i];
     let after = body[to..].trim_start_matches([' ', '\t']);
@@ -879,7 +879,7 @@ fn drop_field(db: &Db, e: &Entry, i: usize) -> Edit {
 }
 
 /// The edit that writes `value` for field `i` of `e`, in the delimiters it has.
-fn set_value(db: &Db, e: &Entry, i: usize, value: &str) -> Edit {
+pub(crate) fn set_value(db: &Db, e: &Entry, i: usize, value: &str) -> Edit {
     let (_, from, to) = e.at[i];
     let quoted = db.text.body()[from..].starts_with('"');
     put(db, from, to, if quoted { format!("\"{value}\"") } else { format!("{{{value}}}") })
@@ -887,7 +887,7 @@ fn set_value(db: &Db, e: &Entry, i: usize, value: &str) -> Edit {
 
 /// `e`'s fields with text and their places: (index, name, value). A constant or a
 /// concatenation is left out unless `bare`: its text is not what the reader sees.
-fn written(e: &Entry, bare: bool) -> impl Iterator<Item = (usize, &str, &str)> {
+pub(crate) fn written(e: &Entry, bare: bool) -> impl Iterator<Item = (usize, &str, &str)> {
     let fields = e.fields.iter().enumerate().map(|(i, f)| (i, f.0.as_str(), f.1.as_str()));
     fields.filter(move |f| !f.2.trim().is_empty() && (bare || !e.bare.iter().any(|b| b == f.1)))
 }

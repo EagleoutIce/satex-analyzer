@@ -162,3 +162,10 @@ S070 spelled-out-macro
 # released v0.2.6: the 152 numbered lines above never change (fnv 0a475aeb30a1ef9f)
 # released v0.2.7: the 152 numbered lines above never change (fnv 0a475aeb30a1ef9f)
 C072 figure-without-description
+C073 malformed-doi
+C074 malformed-url
+S071 doi-in-url-field
+S072 redundant-url
+S073 unprinted-link
+C075 dead-link
+S074 moved-link

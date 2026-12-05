@@ -44,6 +44,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C020 | [`catcode-escapes-group`](#catcode-escapes-group) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | category code change outlives its group | 0.1.0 | — |
 | C069 | [`conflicting-bibliography-fields`](#conflicting-bibliography-fields) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | fields that exclude each other | 0.2.6 | — |
 | C021 | [`conflicting-color-definition`](#conflicting-color-definition) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | color name defined twice | 0.2.0 | — |
+| C075 | [`dead-link`](#dead-link) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | link whose target is gone | 0.2.8 | — |
 | C022 | [`delimiter-not-followed`](#delimiter-not-followed) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | \left or \right before a brace | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 43">chktex 43</a> |
 | C023 | [`duplicate-bibliography-entry`](#duplicate-bibliography-entry) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | key declared twice | 0.1.0 | — |
 | C067 | [`duplicate-bibliography-field`](#duplicate-bibliography-field) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | field given twice in one entry | 0.2.6 | — |
@@ -57,6 +58,8 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C057 | [`graphic-without-alt`](#graphic-without-alt) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | graphic without alternative text | 0.2.5 | — |
 | C029 | [`ignored-verbatim-tail`](#ignored-verbatim-tail) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | text lost after verbatim end | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 31">chktex 31</a> |
 | C068 | [`invalid-bibliography-field-value`](#invalid-bibliography-field-value) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | value is not what the field takes | 0.2.6 | — |
+| C073 | [`malformed-doi`](#malformed-doi) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | DOI that is no DOI, or not bare | 0.2.8 | — |
+| C074 | [`malformed-url`](#malformed-url) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | URL that does not link where it reads | 0.2.8 | — |
 | C030 | [`math-script-braces`](#math-script-braces) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | script needs braces | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 3, 25">chktex 3, 25</a> |
 | C065 | [`missing-bibliography`](#missing-bibliography) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | citations without a bibliography | 0.2.5 | — |
 | C031 | [`missing-dependency`](#missing-dependency) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package missing from the dependency file | 0.1.0 | — |
@@ -126,6 +129,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | S027 | [`computer-modern-in-t1`](#computer-modern-in-t1) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex">pdftex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | T1 text relies on cm-super | 0.1.0 | — |
 | S028 | [`csquotes-available`](#csquotes-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-set quotes, csquotes not loaded | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 18">chktex 18</a> |
 | S029 | [`dead-definition`](#dead-definition) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | definition replaced before use | 0.1.0 | — |
+| S071 | [`doi-in-url-field`](#doi-in-url-field) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | resolver link in `url` where `doi` belongs | 0.2.8 | — |
 | S030 | [`duplicate-color-value`](#duplicate-color-value) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | two names for one color | 0.2.0 | — |
 | S031 | [`duplicate-package`](#duplicate-package) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package loaded twice | 0.1.0 | — |
 | S032 | [`hand-set-quantity`](#hand-set-quantity) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-set number and unit | 0.2.0 | — |
@@ -139,6 +143,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | S034 | [`math-punctuation`](#math-punctuation) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | punctuation on the wrong side of a formula | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 40">chktex 40</a> |
 | S035 | [`math-shift-dollars`](#math-shift-dollars) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | $$ instead of \[ | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 45, 46">chktex 45, 46</a> |
 | S036 | [`microtype-available`](#microtype-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | microtype not loaded | 0.1.0 | — |
+| S074 | [`moved-link`](#moved-link) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | link that redirects permanently | 0.2.8 | — |
 | S037 | [`numbers-not-aligned`](#numbers-not-aligned) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | numbers not aligned | 0.2.0 | — |
 | S038 | [`ot1-font-encoding`](#ot1-font-encoding) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex">pdftex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | accents built with \accent in OT1 | 0.1.0 | — |
 | S058 | [`package-successor`](#package-successor) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package has a successor | 0.2.1 | — |
@@ -147,12 +152,14 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | S041 | [`quote-ligature`](#quote-ligature) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | quotes run together | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 23">chktex 23</a> |
 | S042 | [`quote-punctuation`](#quote-punctuation) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | punctuation inside the quote | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 38">chktex 38</a> |
 | S066 | [`redundant-package-load`](#redundant-package-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package loaded already | 0.2.5 | — |
+| S072 | [`redundant-url`](#redundant-url) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | `url` and `doi` printed for one target | 0.2.8 | — |
 | S070 | [`spelled-out-macro`](#spelled-out-macro) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | word typed out that a command of the document sets | 0.2.6 | — |
 | S043 | [`stray-space`](#stray-space) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space from a line end in a macro | 0.1.0 | — |
 | S044 | [`table-rules`](#table-rules) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | vertical rules or hline in a table | 0.2.0 | — |
 | S065 | [`tagged-math-without-mathml`](#tagged-math-without-mathml) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | formulas without MathML | 0.2.5 | — |
 | S055 | [`uncited-bibliography-entry`](#uncited-bibliography-entry) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | database entry never cited | 0.2.0 | — |
 | S045 | [`unit-in-cells`](#unit-in-cells) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | unit repeated in every cell | 0.2.0 | — |
+| S073 | [`unprinted-link`](#unprinted-link) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | entry's `url`, `doi` or `eprint` the style never prints | 0.2.8 | — |
 | S046 | [`unreferenced-numbered-display`](#unreferenced-numbered-display) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | numbered display never referenced | 0.2.0 | — |
 | S047 | [`unused-bibitem`](#unused-bibitem) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | bibitem never cited | 0.1.0 | — |
 | S048 | [`unused-color`](#unused-color) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | color never used | 0.2.0 | — |
@@ -255,7 +262,7 @@ In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fi
 One group per category, each with its first rules. A group's button shows the rest.
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (72 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (75 rules)</h3>
 
 ### already-defined
 
@@ -626,6 +633,16 @@ Fix by giving the second color its own name, or by removing the earlier definiti
 
 See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
 
+### dead-link
+
+<p class="badges"><code class="num" title="rule number">C075</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**link whose target is gone**
+
+Asks the host of each link the document and its cited entries give, and the DOI resolver of each DOI. A link is dead where the host answers 404 or 410, or no such host exists. A DOI is dead where the resolver does not know it. A link that gives no answer in time, or one that says nothing of it (403, 503), is a note.
+
+Off unless `lints.links.network` is on in the user's own config: a project's config cannot turn it on. Answers are kept for `lints.links.cache-days`. `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows them at its next lint. `concurrency` and `host-interval-ms` bound the requests.
+
 ### delimiter-not-followed
 
 <p class="badges"><code class="num" title="rule number">C022</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 43">chktex 43</a> <span class="since" title="first release">since 0.2.0</span></p>
@@ -789,6 +806,30 @@ With biblatex a value must also fit the datatype the data model declares for its
 The quick fix drops stray `and`s and closing commas, and unbraces a month constant.
 
 See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.3](https://ctan.org/pkg/biblatex).
+
+### malformed-doi
+
+<p class="badges"><code class="num" title="rule number">C073</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**DOI that is no DOI, or not bare**
+
+A DOI is `10.`, a registrant code of four to nine digits, `/` and a suffix without spaces: `10.1000/xyz123`. A `doi` field and `\doi` take it bare. The style puts the resolver in front: biblatex prints `https://doi.org/` and the field. A field that holds a link (`https://doi.org/10.1000/xyz`), a `doi:` prefix or an escaped slash (`10.1000%2Fxyz`) becomes a link that leads nowhere.
+
+Fix by writing the DOI bare. The quick fix does so, keeping its case: DOIs ignore it.
+
+See [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
+
+### malformed-url
+
+<p class="badges"><code class="num" title="rule number">C074</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**URL that does not link where it reads**
+
+A link needs a scheme: hyperref makes `www.example.org` a link to a file of that name. It has no spaces, a host after `//`, and a `%` only before two hex digits. `\url` and a `url` field are verbatim: a `\_` stays in the link as a backslash. Inside another command's argument TeX has read the URL before `\url` sees it: there `%` starts a comment and `#` is a parameter, so they need `\%` and `\#`.
+
+Fix by correcting the URL.
+
+See [hyperref §4.1](https://ctan.org/pkg/hyperref), [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
 
 ### math-script-braces
 
@@ -1170,7 +1211,7 @@ See [pdftex § -shell-escape](https://ctan.org/pkg/pdftex).
 </div>
 
 <div class="fold" id="category-style">
-<h3 class="fold-head"><b>style</b> (70 rules)</h3>
+<h3 class="fold-head"><b>style</b> (74 rules)</h3>
 
 ### accent-on-dotted-letter
 
@@ -1674,6 +1715,18 @@ The name is defined, and defined again, with no use in between: the first replac
 
 Fix by deleting the first definition, or by checking which one was meant.
 
+### doi-in-url-field
+
+<p class="badges"><code class="num" title="rule number">S071</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**resolver link in `url` where `doi` belongs**
+
+An entry whose `url` is a DOI's resolver link (`https://doi.org/10.1000/xyz`) and that has no `doi` prints a URL where the style prints DOIs its own way. Reported only where the style prints `doi` for the entry's type.
+
+The quick fix moves the DOI to a `doi` field. It changes what is printed.
+
+See [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
+
 ### duplicate-color-value
 
 <p class="badges"><code class="num" title="rule number">S030</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
@@ -1836,6 +1889,16 @@ Fix by loading `\usepackage{microtype}`.
 
 See [microtype § 1](https://ctan.org/pkg/microtype), [pdftex § \pdfprotrudechars](https://ctan.org/pkg/pdftex).
 
+### moved-link
+
+<p class="badges"><code class="num" title="rule number">S074</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**link that redirects permanently**
+
+A link whose host answers only with permanent redirects (301, 308) has moved. `http://` that now redirects to `https://` is the common case. Checked with `dead-link`, under the same switch.
+
+The quick fix writes where it leads now. The new place may be a different page than intended, so it is unsafe.
+
 ### numbers-not-aligned
 
 <p class="badges"><code class="num" title="rule number">S037</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
@@ -1940,6 +2003,18 @@ Fix by deleting the request. Keep it if the document should still work with anot
 
 See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
 
+### redundant-url
+
+<p class="badges"><code class="num" title="rule number">S072</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**`url` and `doi` printed for one target**
+
+An entry with a `doi` and a `url` that is the DOI's resolver link, in any spelling, prints the same link twice where the style prints both. What the style prints comes from the run: biblatex's `doi` and `url` options (global, per type through `\ExecuteBibliographyOptions[type]`, per entry through `options`), or the fields the `.bst`'s function for the type reads.
+
+The quick fix deletes the `url` and its `urldate`.
+
+See [biblatex §3.1.2.1](https://ctan.org/pkg/biblatex), [btxdoc § The entries](https://ctan.org/pkg/bibtex).
+
 ### spelled-out-macro
 
 <p class="badges"><code class="num" title="rule number">S070</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.6</span></p>
@@ -2009,6 +2084,18 @@ See [btxdoc § Using BibTeX](https://ctan.org/pkg/bibtex).
 A unit repeated in every cell of a column says the same thing on each line and pushes the numbers out of alignment. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., [§§ 5](https://github.com/TeX-Live/texlive-source/blob/aa25ef99712b0d281b8df62f0e288818b5169da7/texk/web2c/tex.web#L268), [4](https://github.com/TeX-Live/texlive-source/blob/aa25ef99712b0d281b8df62f0e288818b5169da7/texk/web2c/tex.web#L231), [1](https://github.com/TeX-Live/texlive-source/blob/aa25ef99712b0d281b8df62f0e288818b5169da7/texk/web2c/tex.web#L95)) heads such a column with the quantity and its unit, as `Time / ms`. With [siunitx](https://ctan.org/pkg/siunitx), `{Time / \unit{ms}}` over an `S` column of bare numbers.
 
 See [SI brochure § 5.4.1](https://www.bipm.org/en/publications/si-brochure), [siunitx § \unit](https://ctan.org/pkg/siunitx).
+
+### unprinted-link
+
+<p class="badges"><code class="num" title="rule number">S073</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**entry's `url`, `doi` or `eprint` the style never prints**
+
+An entry with a `url`, a `doi` or an `eprint` whose style prints none of them loses its link. biblatex prints them only with its `url`, `doi` and `eprint` options on, and a `.bst` only where its function for the type reads the field. `plain.bst` and `unsrt.bst` read none.
+
+Fix by turning the option on, globally, per type or in the entry's `options`, as the finding names. With BibTeX, by a style that prints the field.
+
+See [biblatex §3.1.2.1](https://ctan.org/pkg/biblatex), [btxdoc § The entries](https://ctan.org/pkg/bibtex).
 
 ### unreferenced-numbered-display
 

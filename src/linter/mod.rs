@@ -17,6 +17,7 @@ pub mod fix;
 pub mod italics;
 pub mod languages;
 pub mod layout;
+pub mod links;
 pub mod lists;
 pub mod mathtext;
 pub mod numbering;
@@ -53,6 +54,7 @@ pub fn all() -> impl Iterator<Item = &'static Rule> {
         .chain(expl3::RULES)
         .chain(bibliography::RULES)
         .chain(bibdb::RULES)
+        .chain(links::RULES)
         .chain(pdf::RULES)
         .chain(packages::RULES)
         .chain(tagging::RULES)
@@ -392,6 +394,11 @@ pub struct Report<'a> {
 impl<'a> Report<'a> {
     pub fn analysis(&self) -> &'a Analysis {
         self.analysis
+    }
+
+    /// Whether the editor asked: it waits for nothing slow.
+    pub fn editor(&self) -> bool {
+        self.document
     }
 
     /// Whether a finding at `span` is kept: the editor wants only the document's own.

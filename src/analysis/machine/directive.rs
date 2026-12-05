@@ -252,6 +252,10 @@ impl Machine<'_> {
                 return self.diagnose(Severity::Info, INVALID, span, message);
             };
             let key = key.trim().replace('/', ".");
+            if crate::project::config::user_key(&key) {
+                let message = format!("`{key}` is set only in the user's own config");
+                return self.diagnose(Severity::Info, INVALID, span, message);
+            }
             if let Err(e) = cfg.set(&key, value.trim()) {
                 let message = format!("{e}. Settings: {}", setting_keys(&key));
                 return self.diagnose(Severity::Info, INVALID, span, message);

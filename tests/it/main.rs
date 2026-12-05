@@ -60,6 +60,7 @@ mod layering;
 mod layout;
 mod libraries;
 mod limits;
+mod links;
 mod lint_contexts;
 mod lists;
 mod literate;

@@ -380,11 +380,10 @@ fn dblp(text: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// A DOI as written anywhere (`https://doi.org/10.…`, `doi:10.…`), lowercase, else none.
+/// A DOI as written anywhere (`https://doi.org/10.…`, `doi:10.…`, `10.1000%2Fx`), lowercase,
+/// else none ([`crate::plugins::links::doi`]).
 pub fn doi(text: &str) -> Option<String> {
-    let at = text.find("10.")?;
-    let d = text[at..].trim().trim_end_matches(['.', ',', ';']);
-    (d.contains('/') && !d.contains(char::is_whitespace)).then(|| d.to_lowercase())
+    crate::plugins::links::doi(text).map(|d| crate::plugins::links::doi_key(&d))
 }
 
 /// Whether two entries name one work: the same DOI, else the same title (and year when both

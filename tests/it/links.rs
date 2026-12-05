@@ -1,0 +1,381 @@
+//! The link rules: DOIs in every spelling, URLs as written, what the bibliography style
+//! prints of an entry's links (learnt from the run: biblatex's options, the `.bst`'s
+//! functions), and whether a link still leads somewhere, against a local HTTP server.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use satex::analysis::machine::Machine;
+use satex::plugins::links::{doi, doi_key, doi_of_url, valid_doi};
+use satex::project::config::{Config, Load};
+use satex::queries::query::Record;
+
+/// Intuition: a DOI is one name however a database or a document writes it. Every spelling
+/// of one DOI, built from each prefix, encoding, case, bracing and trailing mark, reads as
+/// the same DOI. Pins the old reader, which kept `%2F`, braces, `doi:` with a space after it
+/// and a closing parenthesis, so that one work under two spellings was two works.
+#[test]
+fn every_spelling_of_a_doi_reads_as_that_doi() {
+    let dois = [
+        "10.1000/xyz123",
+        "10.1016/0010-0277(94)90043-4",
+        "10.1002/(SICI)1097-4571(199806)49:8<693::AID-ASI4>3.0.CO;2-0",
+        "10.12345.6/a_b.c",
+    ];
+    let prefixes = [
+        "",
+        "doi:",
+        "DOI: ",
+        "doi.org/",
+        "https://doi.org/",
+        "http://dx.doi.org/",
+        "https://www.doi.org/",
+        "<https://doi.org/",
+    ];
+    let suffixes = ["", ".", ",", ";", ">", " ", ")."];
+    for d in dois {
+        let forms = [
+            d.to_string(),
+            d.to_uppercase(),
+            d.replace('/', "%2F"),
+            d.replace('/', "%2f"),
+            format!("{{{d}}}"),
+            d.replace('_', "\\_"),
+        ];
+        for form in &forms {
+            for prefix in prefixes {
+                for suffix in suffixes {
+                    // a closing mark after `)` of a DOI that ends in one is the DOI's own: not built
+                    if suffix == ")." && d.ends_with(')') {
+                        continue;
+                    }
+                    let spelled = format!("{prefix}{form}{suffix}");
+                    let read = doi(&spelled).unwrap_or_else(|| panic!("no DOI in `{spelled}`"));
+                    assert_eq!(doi_key(&read), doi_key(d), "`{spelled}`");
+                    assert!(valid_doi(&read), "`{spelled}` reads as `{read}`");
+                }
+            }
+        }
+    }
+}
+
+/// Intuition: what is no DOI is not read as one, and what reads as one but breaks the
+/// syntax is invalid. Pins `10.` inside a host or a number taken for a DOI.
+#[test]
+fn what_is_no_doi() {
+    for text in ["", "10.1000", "see 210.1000/x", "https://example.org/a10.1000/x", "10./x", "10.1000/"] {
+        assert_eq!(doi(text), None, "`{text}`");
+    }
+    for text in ["10.12/x", "10.1234567890/x", "http://10.0.0.1/x", "10.1000/a b"] {
+        assert!(doi(text).is_none_or(|d| !valid_doi(&d)), "`{text}`");
+    }
+}
+
+/// Intuition: a URL is a DOI's link on the resolver's host or a subdomain of it, never on a
+/// host that merely contains its name. Pins `notdoi.org` read as the resolver.
+#[test]
+fn resolver_links_name_their_doi() {
+    let r = "https://doi.org/";
+    assert_eq!(doi_of_url("https://dx.doi.org/10.1000/X", r).as_deref(), Some("10.1000/X"));
+    assert_eq!(doi_of_url("http://doi.org/10.1000%2Fx", r).as_deref(), Some("10.1000/x"));
+    assert_eq!(doi_of_url("doi:10.1000/x", r).as_deref(), Some("10.1000/x"));
+    assert_eq!(doi_of_url("https://notdoi.org/10.1000/x", r), None);
+    assert_eq!(doi_of_url("https://example.org/10.1000/x", r), None);
+    assert_eq!(doi_of_url("http://127.0.0.1:9/10.1000/x", "http://127.0.0.1:9/").as_deref(), Some("10.1000/x"));
+}
+
+/// A document `body` with `preamble`, and `refs.bib` = `bib` when given, linted with
+/// `adjust` applied to the configuration. Empty without a TeX installation.
+fn lint(name: &str, preamble: &str, body: &str, bib: &str, adjust: impl Fn(&mut Config)) -> Vec<Record> {
+    if !crate::support::installed() {
+        return Vec::new();
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-links-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("doc.tex");
+    let source = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    std::fs::write(&path, &source).unwrap();
+    std::fs::write(dir.join("refs.bib"), bib).unwrap();
+    let mut cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    cfg.cache.dir = Some(dir.join("cache"));
+    adjust(&mut cfg);
+    let analysis = Machine::analyze(&source, Some(&path), &cfg);
+    let out = satex::linter::lint(&analysis);
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+fn messages(found: &[Record], code: &str) -> Vec<String> {
+    found.iter().filter(|r| r["code"] == code).map(|r| r["message"].as_str().unwrap_or_default().to_string()).collect()
+}
+
+const ENTRY: &str = "@article{a, author = {A. Author}, title = {T}, journal = {J}, year = {2020},\n  doi = {10.1000/xyz},\n  url = {https://doi.org/10.1000/XYZ},\n}\n";
+
+fn biblatex(options: &str) -> String {
+    format!("\\usepackage[{options}]{{biblatex}}\n\\addbibresource{{refs.bib}}")
+}
+
+/// Intuition: the same link printed twice is found where the style prints both. biblatex
+/// prints `doi` and `url` by default: reported, and the fix deletes the `url`. With
+/// `url=false` or `doi=false`, globally or per entry type, it prints one: not reported.
+/// Pins reading the options from the run (etoolbox's `bbx:url` toggle, the type options).
+#[test]
+fn biblatex_prints_doi_and_url_twice_only_when_both_options_are_on() {
+    let cite = "\\cite{a}\n\\printbibliography";
+    let on = lint("bl-on", &biblatex(""), cite, ENTRY, |_| {});
+    if on.is_empty() {
+        return;
+    }
+    assert_eq!(messages(&on, "redundant-url").len(), 1, "{on:#?}");
+    let fix = on.iter().find(|r| r["code"] == "redundant-url").unwrap();
+    assert_eq!(fix["applicability"], "safe");
+    for (name, preamble) in [
+        ("bl-url", biblatex("url=false")),
+        ("bl-doi", biblatex("doi=false")),
+        ("bl-type", format!("{}\n\\ExecuteBibliographyOptions[article]{{url=false}}", biblatex(""))),
+    ] {
+        let found = lint(name, &preamble, cite, ENTRY, |_| {});
+        assert!(messages(&found, "redundant-url").is_empty(), "{name}: {found:#?}");
+    }
+    let per_entry = ENTRY.replace("year = {2020},", "year = {2020}, options = {url=false},");
+    let found = lint("bl-entry", &biblatex(""), cite, &per_entry, |_| {});
+    assert!(messages(&found, "redundant-url").is_empty(), "{found:#?}");
+}
+
+/// Intuition: a link the style never prints is lost, and the finding names the option that
+/// shows it. biblatex with `doi=false,url=false`: one note naming both options. With them
+/// on: none. Pins a `url`/`doi` silently dropped from the bibliography.
+#[test]
+fn biblatex_with_link_options_off_loses_the_link() {
+    let cite = "\\cite{a}\n\\printbibliography";
+    let off = lint("bl-off", &biblatex("doi=false,url=false"), cite, ENTRY, |_| {});
+    if off.is_empty() {
+        return;
+    }
+    let said = off.iter().find(|r| r["code"] == "unprinted-link").unwrap_or_else(|| panic!("{off:#?}"));
+    assert_eq!(said["severity"], "info");
+    let fix = said["fix"].as_str().unwrap_or_default();
+    assert!(fix.contains("`doi=true`") && fix.contains("`url=true`"), "{fix}");
+    let on = lint("bl-on2", &biblatex(""), cite, ENTRY, |_| {});
+    assert!(messages(&on, "unprinted-link").is_empty(), "{on:#?}");
+}
+
+/// BibTeX with the installed `style` and `\cite{a}`.
+fn bibtex(name: &str, style: &str, bib: &str) -> Vec<Record> {
+    let body = format!("\\cite{{a}}\n\\bibliographystyle{{{style}}}\n\\bibliography{{refs}}");
+    lint(name, "", &body, bib, |_| {})
+}
+
+/// Intuition: what a `.bst` prints is what its function for the type reads. `plain.bst`
+/// reads neither `doi` nor `url`: the links are lost. `plainnat.bst` and `abbrvnat.bst`
+/// read both: the resolver link in `url` is printed twice. Pins naming styles instead of
+/// reading the style the run used. Skipped where the installation lacks a style.
+#[test]
+fn a_bst_prints_what_its_functions_read() {
+    for style in ["plain", "unsrt"] {
+        if !crate::support::installed_file_has(&format!("{style}.bst"), "") {
+            continue;
+        }
+        let found = bibtex(&format!("bst-{style}"), style, ENTRY);
+        assert_eq!(messages(&found, "unprinted-link").len(), 1, "{style}: {found:#?}");
+        assert!(messages(&found, "redundant-url").is_empty(), "{style}");
+    }
+    for style in ["plainnat", "abbrvnat"] {
+        if !crate::support::installed_file_has(&format!("{style}.bst"), "format.url") {
+            continue;
+        }
+        let found = bibtex(&format!("bst-{style}"), style, ENTRY);
+        assert_eq!(messages(&found, "redundant-url").len(), 1, "{style}: {found:#?}");
+        assert!(messages(&found, "unprinted-link").is_empty(), "{style}");
+    }
+}
+
+/// Intuition: a `doi` holding a link and a `url` holding the only DOI are both fixed toward
+/// the field the style prints. Pins the doubled resolver (`https://doi.org/https://doi.org/…`)
+/// and a DOI printed as a plain URL.
+#[test]
+fn doi_fields_hold_the_bare_doi() {
+    let cite = "\\cite{a}\n\\printbibliography";
+    let linked = "@article{a, author = {A}, title = {T}, journal = {J}, year = {2020},\n  doi = {https://dx.doi.org/10.1000/XYZ},\n}\n";
+    let found = lint("doi-link", &biblatex(""), cite, linked, |_| {});
+    if found.is_empty() {
+        return;
+    }
+    let r = found.iter().find(|r| r["code"] == "malformed-doi").unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(r["edits"][0]["replacement"], "{10.1000/XYZ}");
+    let broken = linked.replace("https://dx.doi.org/10.1000/XYZ", "10.10/XYZ");
+    let found = lint("doi-bad", &biblatex(""), cite, &broken, |_| {});
+    assert!(messages(&found, "malformed-doi").iter().any(|m| m.contains("no DOI")), "{found:#?}");
+    let in_url = "@article{a, author = {A}, title = {T}, journal = {J}, year = {2020},\n  url = {http://dx.doi.org/10.1000/xyz},\n}\n";
+    let found = lint("doi-url", &biblatex(""), cite, in_url, |_| {});
+    let r = found.iter().find(|r| r["code"] == "doi-in-url-field").unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(r["applicability"], "unsafe");
+    let edits: Vec<&str> = r["edits"].as_array().unwrap().iter().map(|e| e["replacement"].as_str().unwrap()).collect();
+    assert_eq!(edits, ["doi", "{10.1000/xyz}"]);
+}
+
+/// Intuition: a URL that cannot link where it reads is found where it is written. Pins
+/// `www.` links made relative file links, spaces, `\_` in a verbatim `url` field, and a `%`
+/// in `\url` inside a footnote, where TeX takes it for a comment before `\url` runs.
+#[test]
+fn malformed_urls_in_the_document_and_the_database() {
+    let body = "\\url{www.example.org}\n\\url{https://example.org/a b}\n\\footnote{\\url{https://example.org/100%25}}\n}}\n\\footnote{\\url{https://example.org/#top}}\n\\url{https://example.org/100%25}\n\\cite{a}\n\\printbibliography";
+    let bib = "@online{a, author = {A}, title = {T}, year = {2020},\n  url = {https://example.org/a\\_b},\n}\n";
+    let found = lint("urls", &format!("\\usepackage{{url}}\n{}", biblatex("")), body, bib, |_| {});
+    if found.is_empty() {
+        return;
+    }
+    let said = messages(&found, "malformed-url");
+    for fault in ["no scheme", "a space", "starts a comment", "needs `\\#`", "`\\_`"] {
+        assert!(said.iter().any(|m| m.contains(fault)), "{fault}: {said:#?}");
+    }
+    // the same `%25` at the top level is an escape `\url` reads verbatim
+    assert_eq!(said.len(), 5, "{said:#?}");
+}
+
+/// A local HTTP server: what each path answers, and how many connections it took.
+struct Server {
+    port: u16,
+    connections: Arc<AtomicUsize>,
+}
+
+fn serve() -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let count = connections.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                let (method, path) = {
+                    let mut words = line.split_whitespace();
+                    (words.next().unwrap_or_default().to_string(), words.next().unwrap_or_default().to_string())
+                };
+                // the headers, to the empty line
+                let mut header = String::new();
+                while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
+                    header.clear();
+                }
+                let here = format!("http://127.0.0.1:{port}");
+                let (status, location) = match path.as_str() {
+                    "/ok" => ("200 OK", None),
+                    "/old" => ("301 Moved Permanently", Some(format!("{here}/ok"))),
+                    "/older" => ("308 Permanent Redirect", Some(format!("{here}/old"))),
+                    "/elsewhere" => ("302 Found", Some(format!("{here}/ok"))),
+                    "/gone" => ("404 Not Found", None),
+                    "/nohead" if method == "HEAD" => ("405 Method Not Allowed", None),
+                    "/nohead" => ("200 OK", None),
+                    "/slow" => {
+                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        ("200 OK", None)
+                    }
+                    "/doi/10.1234/known" => ("302 Found", Some(format!("{here}/gone"))),
+                    _ => ("404 Not Found", None),
+                };
+                let location = location.map(|l| format!("Location: {l}\r\n")).unwrap_or_default();
+                let mut out = stream;
+                let _ = write!(out, "HTTP/1.1 {status}\r\n{location}Content-Length: 0\r\nConnection: close\r\n\r\n");
+            });
+        }
+    });
+    Server { port, connections }
+}
+
+/// The document of the network tests: links to `server`, in the text and in a cited entry.
+fn linked(server: &Server) -> (String, String) {
+    let at = format!("http://127.0.0.1:{}", server.port);
+    let body = format!(
+        "\\url{{{at}/ok}}\n\\url{{{at}/old}}\n\\url{{{at}/older}}\n\\url{{{at}/elsewhere}}\n\\url{{{at}/gone}}\n\\url{{{at}/nohead}}\n\\url{{{at}/slow}}\n\\cite{{a}}\n\\printbibliography"
+    );
+    let bib = format!(
+        "@online{{a, author = {{A}}, title = {{T}}, year = {{2020}},\n  doi = {{10.1234/unknown}},\n  url = {{{at}/gone}},\n}}\n@online{{b, author = {{B}}, title = {{T}}, year = {{2020}}, doi = {{10.1234/known}}}}\n"
+    );
+    (body, bib)
+}
+
+/// Intuition: with the network on, each link gets what its host says: dead at 404, moved (with a fix to the end of the chain) only through
+/// permanent redirects, fine through a temporary one or a GET where HEAD is refused, a note
+/// where no answer comes in time. A DOI is dead where the resolver says 404. Pins every
+/// branch of the checker against a server on this machine, never the internet.
+#[test]
+fn the_hosts_answers_make_the_findings() {
+    let server = serve();
+    let (body, bib) = linked(&server);
+    let resolver = format!("http://127.0.0.1:{}/doi/", server.port);
+    let found = lint(
+        "net",
+        &format!("\\usepackage{{url}}\n{}", biblatex("")),
+        &body,
+        &format!("{bib}@misc{{c, title={{T}}}}\n"),
+        |cfg| {
+            let links = &mut cfg.lints.links;
+            (links.network, links.timeout, links.host_interval_ms, links.wait) = (true, 1, 0, 60);
+            links.doi_resolver = resolver.clone();
+        },
+    );
+    if found.is_empty() {
+        return;
+    }
+    let dead = messages(&found, "dead-link");
+    let at = format!("127.0.0.1:{}", server.port);
+    let has = |list: &[String], what: &str| list.iter().any(|m| m.contains(what));
+    assert!(has(&dead, &format!("{at}/gone` is dead: answers 404")), "{dead:#?}");
+    assert!(has(&dead, "`10.1234/unknown`, which is a DOI the resolver does not know"), "{dead:#?}");
+    assert!(has(&dead, &format!("{at}/slow` gave no answer: timed out")), "{dead:#?}");
+    for fine in ["/ok`", "/elsewhere`", "/nohead`", "/old`", "10.1234/known"] {
+        assert!(!has(&dead, fine), "{fine}: {dead:#?}");
+    }
+    let slow =
+        found.iter().find(|r| r["code"] == "dead-link" && r["message"].as_str().unwrap().contains("/slow")).unwrap();
+    assert_eq!(slow["severity"], "info");
+    let moved = messages(&found, "moved-link");
+    assert!(has(&moved, &format!("{at}/old` has moved to `http://{at}/ok`")), "{moved:#?}");
+    assert!(has(&moved, &format!("{at}/older` has moved to `http://{at}/ok`")), "{moved:#?}");
+    assert_eq!(moved.len(), 2, "{moved:#?}");
+    let fix = found.iter().find(|r| r["code"] == "moved-link").unwrap();
+    assert_eq!(fix["applicability"], "unsafe");
+}
+
+/// Intuition: with `lints.links.network` off, as by default, the link rules ask no host and
+/// say nothing, and a project's `satex.yaml` cannot turn the switch on. Pins a lint that
+/// reaches the network unasked: the server counts every connection.
+#[test]
+fn with_the_network_off_no_host_is_asked() {
+    let server = serve();
+    let (body, bib) = linked(&server);
+    let resolver = format!("http://127.0.0.1:{}/doi/", server.port);
+    let found = lint("off", &format!("\\usepackage{{url}}\n{}", biblatex("")), &body, &bib, |cfg| {
+        cfg.lints.links.doi_resolver = resolver.clone();
+        cfg.lints.links.wait = 5;
+    });
+    if found.is_empty() {
+        return;
+    }
+    assert!(messages(&found, "dead-link").is_empty() && messages(&found, "moved-link").is_empty());
+    assert_eq!(server.connections.load(Ordering::SeqCst), 0);
+    // a project's config does not switch it on
+    let dir = crate::support::tmp_root().join(format!("satex-links-project-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("satex.yaml"), "lints:\n  links:\n    network: true\n    wait: 3\n").unwrap();
+    let cfg = Config::discover(&dir);
+    assert!(!cfg.lints.links.network);
+    assert_eq!(cfg.lints.links.wait, 3);
+    let _ = std::fs::remove_dir_all(&dir);
+    // nor a document's directive
+    let found = lint(
+        "directive",
+        "\\usepackage{url}",
+        &format!("%\\satex@configure{{lints.links.network=true}}\n{body}"),
+        &bib,
+        |_| {},
+    );
+    assert!(messages(&found, "dead-link").is_empty());
+    assert_eq!(server.connections.load(Ordering::SeqCst), 0);
+}

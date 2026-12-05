@@ -820,6 +820,17 @@ pub struct CompileConfig {
     /// TeX method, and tells memoize not to (`src/plugins/memoize`): no shell escape, no Perl or
     /// Python module. Off, memoize extracts as the document says.
     pub memoize: bool,
+    /// With `memoize` on, the `satex` build loads memoize itself for a pdfLaTeX document with at
+    /// least this many TikZ pictures and none that memoize would set otherwise
+    /// (`plugins::memoize::auto`). 0: never.
+    pub memoize_pictures: usize,
+    /// Preamble formats the `satex` build keeps in the cache (`cache.dir`, else `.satex-build`),
+    /// the last used ones. A project keeps its last two (a preamble switched back to).
+    pub formats: usize,
+    /// A watch skips a rebuild where the analysis proves pdfTeX reads no changed byte: an edit
+    /// inside a comment or a run of skipped spaces of the main file (the incremental plugins).
+    /// Without an analysis of the built text, the watch makes one after its first build.
+    pub skip: bool,
     /// Seconds a build asked for by a page (`satex gui`, the playground's server) may run before
     /// the server stops it with every process it started. 0: no limit.
     pub timeout: u32,
@@ -840,6 +851,9 @@ impl Default for CompileConfig {
             timeout: 600,
             clock: "minute".into(),
             memoize: true,
+            formats: 10,
+            skip: true,
+            memoize_pictures: 5,
         }
     }
 }
@@ -3030,6 +3044,8 @@ pub struct Lints {
     pub clones: Clones,
     pub spelled_out_macro: SpelledOutMacro,
     pub quiet_arguments: QuietArguments,
+    /// The rules on the links a document and its bibliography give.
+    pub links: LinkRules,
     /// When an editor asks whether a frequent finding is the project's style.
     pub style_prompt: StylePrompt,
     pub early: Early,
@@ -3080,6 +3096,54 @@ impl Default for Early {
             packages: names(&["usepackage", "RequirePackage"]),
             graphics: names(&["includegraphics"]),
             graphic_extensions: names(&["pdf", "png", "jpg", "jpeg", "mps", "eps"]),
+        }
+    }
+}
+
+/// `lints.links:` in `satex.yaml`: how the link rules read and check URLs and DOIs.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LinkRules {
+    /// Whether `dead-link` and `moved-link` ask the hosts. Only the user's own config sets it.
+    pub network: bool,
+    /// Seconds `satex lint` waits for the answers in all. An editor waits none and shows them
+    /// at its next lint.
+    pub wait: u32,
+    /// Seconds one request may take.
+    pub timeout: u32,
+    /// Requests at once.
+    pub concurrency: usize,
+    /// Milliseconds between two requests to one host.
+    pub host_interval_ms: u64,
+    /// Days an answer is kept on disk before the link is asked again.
+    pub cache_days: u32,
+    /// Redirects followed before a link counts as unreachable.
+    pub redirects: u32,
+    /// Where a DOI is resolved: the DOI is appended.
+    pub doi_resolver: String,
+    /// Commands, without the backslash, whose first braced argument is a URL.
+    pub commands: Vec<String>,
+    /// Commands, without the backslash, whose first braced argument is a DOI.
+    pub doi_commands: Vec<String>,
+    /// Per `eprinttype` (or `archiveprefix`), the URL of an `eprint`: `{id}` is the identifier.
+    pub eprint: std::collections::BTreeMap<String, String>,
+}
+
+impl Default for LinkRules {
+    fn default() -> LinkRules {
+        let names = |n: &[&str]| n.iter().map(|s| (*s).to_string()).collect();
+        LinkRules {
+            network: false,
+            wait: 30,
+            timeout: 10,
+            concurrency: 8,
+            host_interval_ms: 500,
+            cache_days: 7,
+            redirects: 5,
+            doi_resolver: "https://doi.org/".into(),
+            commands: names(&["url", "href"]),
+            doi_commands: names(&["doi"]),
+            eprint: [("arxiv".to_string(), "https://arxiv.org/abs/{id}".to_string())].into(),
         }
     }
 }
@@ -3961,8 +4025,24 @@ fn warn(notice: String) {
 
 /// What only the user's own configuration sets, never a project's: also
 /// whether satex starts a background process.
-const USER_KEYS: [(&str, &str); 4] =
-    [("cache", "dir"), ("cache", "background"), ("plugins", "packages"), ("compile", "viewer")];
+/// A section is a dotted path.
+const USER_KEYS: [(&str, &str); 5] = [
+    ("cache", "dir"),
+    ("cache", "background"),
+    ("plugins", "packages"),
+    ("compile", "viewer"),
+    ("lints.links", "network"),
+];
+
+/// Whether the dotted `path` is one only the user's own configuration sets ([`USER_KEYS`]):
+/// a document's `%\satex@configure` does not either.
+pub fn user_key(path: &str) -> bool {
+    let path = path.trim_end_matches('+');
+    USER_KEYS.iter().any(|(section, key)| {
+        let full = format!("{section}.{key}");
+        path == full || full.starts_with(&format!("{path}.")) || path.starts_with(&format!("{full}."))
+    })
+}
 
 /// Merges `path` onto `base` with `merge_value`, and records it in
 /// `files` — but only when the result still fits `Config`; a file that does
@@ -3985,8 +4065,14 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
     // One that repeats the value in effect changes nothing and says nothing.
     if project {
         for (section, key) in USER_KEYS {
-            let current = base.get(section).and_then(|s| s.get(key)).cloned();
-            if let Some(serde_yaml_ng::Value::Mapping(map)) = incoming.get_mut(section)
+            let mut current = Some(&*base);
+            let mut at = Some(&mut incoming);
+            for part in section.split('.') {
+                current = current.and_then(|c| c.get(part));
+                at = at.and_then(|a| a.get_mut(part));
+            }
+            let current = current.and_then(|s| s.get(key)).cloned();
+            if let Some(serde_yaml_ng::Value::Mapping(map)) = at
                 && let Some(value) = map.remove(key)
                 && Some(&value) != current.as_ref()
             {

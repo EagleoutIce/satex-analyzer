@@ -9,6 +9,7 @@ pub mod discovery;
 pub mod docs;
 pub mod format;
 pub mod l3build;
+pub mod links;
 pub mod lua;
 pub mod magic;
 pub mod memoize;

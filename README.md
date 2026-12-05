@@ -229,160 +229,167 @@ style (10)
 
 ```text
 $ satex lint --rules
-severity  category     number  code                              message                                             
-error     correctness  C001    already-defined                   command already defined                             
-error     correctness  C043    assertion-refuted                 assertion fails                                     
-error     correctness  C002    bibtex-command-under-biblatex     BibTeX command under biblatex                       
-error     correctness  C003    build-bibliography-disabled       build never runs BibTeX or biber                    
-error     correctness  C004    build-command-placeholders        engine command lacks %S or %O                       
-error     correctness  C005    build-engine-mismatch             build uses the wrong engine or output               
-error     correctness  C006    build-shell-escape-missing        build forbids needed shell escape                   
-error     correctness  C007    caused-library-error              package error caused by the document                
-error     correctness  C025    environment-mismatch              wrong environment closed                            
-error     correctness  C046    invalid-directive                 unreadable satex directive                          
-error     correctness  C066    malformed-bibliography-entry      entry breaks the database's grammar                 
-error     correctness  C008    math-still-open                   math mode left open                                 
-error     correctness  C055    metadata-after-class              DocumentMetadata after documentclass                
-error     correctness  C047    missing-end                       document has no end                                 
-error     correctness  C009    missing-graphic                   image missing for this output                       
-error     correctness  C010    new-redefines                     declaration redefines a command                     
-error     correctness  C011    not-defined                       renewing an undefined command                       
-error     correctness  C012    option-clash                      package loaded with clashing options                
-error     correctness  C013    raised-error                      TeX error in the document                           
-error     correctness  C014    undefined-color                   color used before it is defined                     
-error     correctness  C015    undefined-control-sequence        undefined command                                   
-error     correctness  C016    undefined-environment             undefined environment                               
-error     correctness  C017    undefined-glossary-entry          glossary entry never declared                       
-error     correctness  C018    unguarded-recursion               recursion that never stops                          
-warning   correctness  C052    bibliography-entry-missing-field  cited entry lacks a required field                  
-warning   correctness  C071    broken-bibliography-crossref      crossref to no entry, or to an earlier one          
-warning   correctness  C019    build-missing-custom-dependency   glossary files have no latexmk rule                 
-warning   correctness  C020    catcode-escapes-group             category code change outlives its group             
-warning   correctness  C069    conflicting-bibliography-fields   fields that exclude each other                      
-warning   correctness  C021    conflicting-color-definition      color name defined twice                            
-warning   correctness  C022    delimiter-not-followed            \left or \right before a brace                      
-warning   correctness  C023    duplicate-bibliography-entry      key declared twice                                  
-warning   correctness  C067    duplicate-bibliography-field      field given twice in one entry                      
-warning   correctness  C050    duplicate-bibliography-load       database loaded twice                               
-warning   correctness  C051    duplicate-bibliography-work       one work under two keys                             
-warning   correctness  C024    duplicate-label                   label defined twice                                 
-warning   correctness  C026    expl-syntax-left-on               ExplSyntaxOn never turned off                       
-warning   correctness  C027    expl3-constant-set                expl3 constant set again                            
-warning   correctness  C028    expl3-signature-mismatch          expl3 argument signature mismatch                   
-warning   correctness  C072    figure-without-description        figure without a description                        
-warning   correctness  C057    graphic-without-alt               graphic without alternative text                    
-warning   correctness  C029    ignored-verbatim-tail             text lost after verbatim end                        
-warning   correctness  C068    invalid-bibliography-field-value  value is not what the field takes                   
-warning   correctness  C030    math-script-braces                script needs braces                                 
-warning   correctness  C065    missing-bibliography              citations without a bibliography                    
-warning   correctness  C031    missing-dependency                package missing from the dependency file            
-warning   correctness  C063    misspelled-magic-comment          misspelled magic comment                            
-warning   correctness  C064    package-call-error                a package command fails on some call                
-warning   correctness  C061    package-load-order                package overrides an earlier one                    
-warning   correctness  C058    pdfua-without-title               PDF/UA without a title                              
-warning   correctness  C054    reference-name-mismatch           name does not match the label                       
-warning   correctness  C056    tagging-incompatible-package      package incompatible with tagging                   
-warning   correctness  C060    tagging-unsupported-engine        engine does not support tagging                     
-warning   correctness  C059    tagging-without-language          tagging without a language                          
-warning   correctness  C032    unbalanced-brackets               unbalanced brackets                                 
-warning   correctness  C033    unbalanced-color-stack            unbalanced color stack                              
-warning   correctness  C034    unbalanced-pdf-content            unclosed PDF literal                                
-warning   correctness  C053    undefined-bibliography-string     undefined @string constant                          
-warning   correctness  C035    undefined-citation                citation key not in the bibliography                
-warning   correctness  C048    undefined-cref-format             cleveref has no name for this label                 
-warning   correctness  C036    undefined-optional-content        unknown optional content group                      
-warning   correctness  C037    undefined-reference               reference to an undefined label                     
-warning   correctness  C038    uninstalled-package               package not installed                               
-warning   correctness  C070    unknown-bibliography-entry-type   entry type the style does not define                
-warning   correctness  C049    unknown-code-language             unknown listings language                           
-warning   correctness  C062    unknown-package-name              package name misspelled                             
-warning   correctness  C039    unresolved-file                   file not installed                                  
-info      correctness  C045    assumption-made                   document assumes a condition                        
-info      correctness  C040    expected-load                     file read before a package it expects               
-info      correctness  C041    math-mode-mismatch                math delimiter in the wrong mode                    
-info      correctness  C042    unintended-escape                 command followed by escaped punctuation             
-hint      correctness  C044    assertion-proved                  assertion always holds                              
-warning   security     X001    build-shell-escape-unneeded       build allows unused shell escape                    
-warning   security     X002    shell-escape                      document runs a program                             
-warning   style        S001    accent-on-dotted-letter           accent on a dotted i or j                           
-warning   style        S002    command-terminated-space          space eaten after a command                         
-warning   style        S003    dimension-times                   x instead of a times sign                           
-warning   style        S004    double-space                      double space                                        
-warning   style        S060    doubled-punctuation               doubled punctuation                                 
-warning   style        S005    ellipsis-dots                     three periods, not an ellipsis                      
-warning   style        S054    et-al                             et al. spelled by hand                              
-warning   style        S006    expl3-scope                       expl3 scope prefix mismatch                         
-warning   style        S007    expl3-type                        expl3 type suffix mismatch                          
-warning   style        S008    group-local-definition            definition lost when its group closes               
-warning   style        S067    low-contrast-color                text color with too little contrast                 
-warning   style        S009    math-operator-name                operator name in math italic                        
-warning   style        S010    missing-italic-correction         missing italic correction                           
-warning   style        S011    missing-nonbreaking-space         missing tie before a reference                      
-warning   style        S063    overfull-box                      hbox too wide for its width                         
-warning   style        S062    overfull-line                     line wider than the text block                      
-warning   style        S012    parenthesis-spacing               parenthesis takes the wrong space                   
-warning   style        S013    quote-direction                   quotation mark points the wrong way                 
-warning   style        S061    sentence-capital                  sentence starts lowercase                           
-warning   style        S014    sentence-spacing                  wrong space after a period                          
-warning   style        S015    space-before-command              line may break before a mark                        
-warning   style        S016    space-before-punctuation          space before punctuation                            
-warning   style        S017    stray-italic-correction           stray italic correction                             
-warning   style        S018    unknown-suppress-code             suppression names no rule                           
-warning   style        S019    user-pattern                      matches a project pattern                           
-warning   style        S064    wider-than-line                   box wider than its lines                            
-warning   style        S020    wrong-dash                        wrong dash length                                   
-warning   style        S021    wrong-quote-character             wrong character used as a quote                     
-warning   style        S022    zero-italic-correction            useless italic correction                           
-info      style        S059    bare-reference                    reference without a name                            
-info      style        S023    build-bibliography-unneeded       build runs BibTeX without a bibliography            
-info      style        S024    build-engine-options              engine command lacks file:line or SyncTeX           
-info      style        S025    build-unused-custom-dependency    unused latexmk dependency                           
-info      style        S053    clones                            repeated block of source                            
-info      style        S026    comment-marker                    TODO marker in a comment                            
-info      style        S027    computer-modern-in-t1             T1 text relies on cm-super                          
-info      style        S028    csquotes-available                hand-set quotes, csquotes not loaded                
-info      style        S029    dead-definition                   definition replaced before use                      
-info      style        S030    duplicate-color-value             two names for one color                             
-info      style        S031    duplicate-package                 package loaded twice                                
-info      style        S032    hand-set-quantity                 hand-set number and unit                            
-info      style        S052    hand-written-author               author name typed before a citation                 
-info      style        S051    hand-written-reference            number typed after a reference name                 
-info      style        S069    ignored-bibliography-field        field the style never reads of this type            
-info      style        S033    inconsistent-precision            different decimals in a column                      
-info      style        S068    indistinct-colors                 colors alike with color blindness                   
-info      style        S057    itemize-described                 labelled items in an itemize                        
-info      style        S056    itemize-numbered                  numbered items in an itemize                        
-info      style        S034    math-punctuation                  punctuation on the wrong side of a formula          
-info      style        S035    math-shift-dollars                $$ instead of \[                                    
-info      style        S036    microtype-available               microtype not loaded                                
-info      style        S037    numbers-not-aligned               numbers not aligned                                 
-info      style        S038    ot1-font-encoding                 accents built with \accent in OT1                   
-info      style        S058    package-successor                 package has a successor                             
-info      style        S039    prefer-cleveref                   hand-written name before a reference                
-info      style        S040    primitive-tex-command             plain TeX primitive in LaTeX                        
-info      style        S041    quote-ligature                    quotes run together                                 
-info      style        S042    quote-punctuation                 punctuation inside the quote                        
-info      style        S066    redundant-package-load            package loaded already                              
-info      style        S070    spelled-out-macro                 word typed out that a command of the document sets  
-info      style        S043    stray-space                       space from a line end in a macro                    
-info      style        S044    table-rules                       vertical rules or hline in a table                  
-info      style        S065    tagged-math-without-mathml        formulas without MathML                             
-info      style        S055    uncited-bibliography-entry        database entry never cited                          
-info      style        S045    unit-in-cells                     unit repeated in every cell                         
-info      style        S046    unreferenced-numbered-display     numbered display never referenced                   
-info      style        S047    unused-bibitem                    bibitem never cited                                 
-info      style        S048    unused-color                      color never used                                    
-info      style        S049    unused-definition                 macro never used                                    
-info      style        S050    unused-label                      label never referenced                              
-error     performance  P001    package-after-preamble            package loaded after the preamble                   
-info      performance  P002    includeonly-available             parts built whole                                   
-info      performance  P003    preamble-cost                     slow preamble                                       
-info      performance  P004    recursive-macro                   recursive macro                                     
-info      performance  P005    unused-dependency                 unused entry in the dependency file                 
-info      performance  P006    unused-package                    unused package                                      
-error     precision    A003    unread-document                   document not fully read                             
-info      precision    A001    analysis-imprecision              analysis had to widen                               
-info      precision    A002    assertion-unknown                 assertion not decided                               
+severity  category     number  code                              message                                                
+error     correctness  C001    already-defined                   command already defined                                
+error     correctness  C043    assertion-refuted                 assertion fails                                        
+error     correctness  C002    bibtex-command-under-biblatex     BibTeX command under biblatex                          
+error     correctness  C003    build-bibliography-disabled       build never runs BibTeX or biber                       
+error     correctness  C004    build-command-placeholders        engine command lacks %S or %O                          
+error     correctness  C005    build-engine-mismatch             build uses the wrong engine or output                  
+error     correctness  C006    build-shell-escape-missing        build forbids needed shell escape                      
+error     correctness  C007    caused-library-error              package error caused by the document                   
+error     correctness  C025    environment-mismatch              wrong environment closed                               
+error     correctness  C046    invalid-directive                 unreadable satex directive                             
+error     correctness  C066    malformed-bibliography-entry      entry breaks the database's grammar                    
+error     correctness  C008    math-still-open                   math mode left open                                    
+error     correctness  C055    metadata-after-class              DocumentMetadata after documentclass                   
+error     correctness  C047    missing-end                       document has no end                                    
+error     correctness  C009    missing-graphic                   image missing for this output                          
+error     correctness  C010    new-redefines                     declaration redefines a command                        
+error     correctness  C011    not-defined                       renewing an undefined command                          
+error     correctness  C012    option-clash                      package loaded with clashing options                   
+error     correctness  C013    raised-error                      TeX error in the document                              
+error     correctness  C014    undefined-color                   color used before it is defined                        
+error     correctness  C015    undefined-control-sequence        undefined command                                      
+error     correctness  C016    undefined-environment             undefined environment                                  
+error     correctness  C017    undefined-glossary-entry          glossary entry never declared                          
+error     correctness  C018    unguarded-recursion               recursion that never stops                             
+warning   correctness  C052    bibliography-entry-missing-field  cited entry lacks a required field                     
+warning   correctness  C071    broken-bibliography-crossref      crossref to no entry, or to an earlier one             
+warning   correctness  C019    build-missing-custom-dependency   glossary files have no latexmk rule                    
+warning   correctness  C020    catcode-escapes-group             category code change outlives its group                
+warning   correctness  C069    conflicting-bibliography-fields   fields that exclude each other                         
+warning   correctness  C021    conflicting-color-definition      color name defined twice                               
+warning   correctness  C075    dead-link                         link whose target is gone                              
+warning   correctness  C022    delimiter-not-followed            \left or \right before a brace                         
+warning   correctness  C023    duplicate-bibliography-entry      key declared twice                                     
+warning   correctness  C067    duplicate-bibliography-field      field given twice in one entry                         
+warning   correctness  C050    duplicate-bibliography-load       database loaded twice                                  
+warning   correctness  C051    duplicate-bibliography-work       one work under two keys                                
+warning   correctness  C024    duplicate-label                   label defined twice                                    
+warning   correctness  C026    expl-syntax-left-on               ExplSyntaxOn never turned off                          
+warning   correctness  C027    expl3-constant-set                expl3 constant set again                               
+warning   correctness  C028    expl3-signature-mismatch          expl3 argument signature mismatch                      
+warning   correctness  C072    figure-without-description        figure without a description                           
+warning   correctness  C057    graphic-without-alt               graphic without alternative text                       
+warning   correctness  C029    ignored-verbatim-tail             text lost after verbatim end                           
+warning   correctness  C068    invalid-bibliography-field-value  value is not what the field takes                      
+warning   correctness  C073    malformed-doi                     DOI that is no DOI, or not bare                        
+warning   correctness  C074    malformed-url                     URL that does not link where it reads                  
+warning   correctness  C030    math-script-braces                script needs braces                                    
+warning   correctness  C065    missing-bibliography              citations without a bibliography                       
+warning   correctness  C031    missing-dependency                package missing from the dependency file               
+warning   correctness  C063    misspelled-magic-comment          misspelled magic comment                               
+warning   correctness  C064    package-call-error                a package command fails on some call                   
+warning   correctness  C061    package-load-order                package overrides an earlier one                       
+warning   correctness  C058    pdfua-without-title               PDF/UA without a title                                 
+warning   correctness  C054    reference-name-mismatch           name does not match the label                          
+warning   correctness  C056    tagging-incompatible-package      package incompatible with tagging                      
+warning   correctness  C060    tagging-unsupported-engine        engine does not support tagging                        
+warning   correctness  C059    tagging-without-language          tagging without a language                             
+warning   correctness  C032    unbalanced-brackets               unbalanced brackets                                    
+warning   correctness  C033    unbalanced-color-stack            unbalanced color stack                                 
+warning   correctness  C034    unbalanced-pdf-content            unclosed PDF literal                                   
+warning   correctness  C053    undefined-bibliography-string     undefined @string constant                             
+warning   correctness  C035    undefined-citation                citation key not in the bibliography                   
+warning   correctness  C048    undefined-cref-format             cleveref has no name for this label                    
+warning   correctness  C036    undefined-optional-content        unknown optional content group                         
+warning   correctness  C037    undefined-reference               reference to an undefined label                        
+warning   correctness  C038    uninstalled-package               package not installed                                  
+warning   correctness  C070    unknown-bibliography-entry-type   entry type the style does not define                   
+warning   correctness  C049    unknown-code-language             unknown listings language                              
+warning   correctness  C062    unknown-package-name              package name misspelled                                
+warning   correctness  C039    unresolved-file                   file not installed                                     
+info      correctness  C045    assumption-made                   document assumes a condition                           
+info      correctness  C040    expected-load                     file read before a package it expects                  
+info      correctness  C041    math-mode-mismatch                math delimiter in the wrong mode                       
+info      correctness  C042    unintended-escape                 command followed by escaped punctuation                
+hint      correctness  C044    assertion-proved                  assertion always holds                                 
+warning   security     X001    build-shell-escape-unneeded       build allows unused shell escape                       
+warning   security     X002    shell-escape                      document runs a program                                
+warning   style        S001    accent-on-dotted-letter           accent on a dotted i or j                              
+warning   style        S002    command-terminated-space          space eaten after a command                            
+warning   style        S003    dimension-times                   x instead of a times sign                              
+warning   style        S004    double-space                      double space                                           
+warning   style        S060    doubled-punctuation               doubled punctuation                                    
+warning   style        S005    ellipsis-dots                     three periods, not an ellipsis                         
+warning   style        S054    et-al                             et al. spelled by hand                                 
+warning   style        S006    expl3-scope                       expl3 scope prefix mismatch                            
+warning   style        S007    expl3-type                        expl3 type suffix mismatch                             
+warning   style        S008    group-local-definition            definition lost when its group closes                  
+warning   style        S067    low-contrast-color                text color with too little contrast                    
+warning   style        S009    math-operator-name                operator name in math italic                           
+warning   style        S010    missing-italic-correction         missing italic correction                              
+warning   style        S011    missing-nonbreaking-space         missing tie before a reference                         
+warning   style        S063    overfull-box                      hbox too wide for its width                            
+warning   style        S062    overfull-line                     line wider than the text block                         
+warning   style        S012    parenthesis-spacing               parenthesis takes the wrong space                      
+warning   style        S013    quote-direction                   quotation mark points the wrong way                    
+warning   style        S061    sentence-capital                  sentence starts lowercase                              
+warning   style        S014    sentence-spacing                  wrong space after a period                             
+warning   style        S015    space-before-command              line may break before a mark                           
+warning   style        S016    space-before-punctuation          space before punctuation                               
+warning   style        S017    stray-italic-correction           stray italic correction                                
+warning   style        S018    unknown-suppress-code             suppression names no rule                              
+warning   style        S019    user-pattern                      matches a project pattern                              
+warning   style        S064    wider-than-line                   box wider than its lines                               
+warning   style        S020    wrong-dash                        wrong dash length                                      
+warning   style        S021    wrong-quote-character             wrong character used as a quote                        
+warning   style        S022    zero-italic-correction            useless italic correction                              
+info      style        S059    bare-reference                    reference without a name                               
+info      style        S023    build-bibliography-unneeded       build runs BibTeX without a bibliography               
+info      style        S024    build-engine-options              engine command lacks file:line or SyncTeX              
+info      style        S025    build-unused-custom-dependency    unused latexmk dependency                              
+info      style        S053    clones                            repeated block of source                               
+info      style        S026    comment-marker                    TODO marker in a comment                               
+info      style        S027    computer-modern-in-t1             T1 text relies on cm-super                             
+info      style        S028    csquotes-available                hand-set quotes, csquotes not loaded                   
+info      style        S029    dead-definition                   definition replaced before use                         
+info      style        S071    doi-in-url-field                  resolver link in `url` where `doi` belongs             
+info      style        S030    duplicate-color-value             two names for one color                                
+info      style        S031    duplicate-package                 package loaded twice                                   
+info      style        S032    hand-set-quantity                 hand-set number and unit                               
+info      style        S052    hand-written-author               author name typed before a citation                    
+info      style        S051    hand-written-reference            number typed after a reference name                    
+info      style        S069    ignored-bibliography-field        field the style never reads of this type               
+info      style        S033    inconsistent-precision            different decimals in a column                         
+info      style        S068    indistinct-colors                 colors alike with color blindness                      
+info      style        S057    itemize-described                 labelled items in an itemize                           
+info      style        S056    itemize-numbered                  numbered items in an itemize                           
+info      style        S034    math-punctuation                  punctuation on the wrong side of a formula             
+info      style        S035    math-shift-dollars                $$ instead of \[                                       
+info      style        S036    microtype-available               microtype not loaded                                   
+info      style        S074    moved-link                        link that redirects permanently                        
+info      style        S037    numbers-not-aligned               numbers not aligned                                    
+info      style        S038    ot1-font-encoding                 accents built with \accent in OT1                      
+info      style        S058    package-successor                 package has a successor                                
+info      style        S039    prefer-cleveref                   hand-written name before a reference                   
+info      style        S040    primitive-tex-command             plain TeX primitive in LaTeX                           
+info      style        S041    quote-ligature                    quotes run together                                    
+info      style        S042    quote-punctuation                 punctuation inside the quote                           
+info      style        S066    redundant-package-load            package loaded already                                 
+info      style        S072    redundant-url                     `url` and `doi` printed for one target                 
+info      style        S070    spelled-out-macro                 word typed out that a command of the document sets     
+info      style        S043    stray-space                       space from a line end in a macro                       
+info      style        S044    table-rules                       vertical rules or hline in a table                     
+info      style        S065    tagged-math-without-mathml        formulas without MathML                                
+info      style        S055    uncited-bibliography-entry        database entry never cited                             
+info      style        S045    unit-in-cells                     unit repeated in every cell                            
+info      style        S073    unprinted-link                    entry's `url`, `doi` or `eprint` the style never pri…  
+info      style        S046    unreferenced-numbered-display     numbered display never referenced                      
+info      style        S047    unused-bibitem                    bibitem never cited                                    
+info      style        S048    unused-color                      color never used                                       
+info      style        S049    unused-definition                 macro never used                                       
+info      style        S050    unused-label                      label never referenced                                 
+error     performance  P001    package-after-preamble            package loaded after the preamble                      
+info      performance  P002    includeonly-available             parts built whole                                      
+info      performance  P003    preamble-cost                     slow preamble                                          
+info      performance  P004    recursive-macro                   recursive macro                                        
+info      performance  P005    unused-dependency                 unused entry in the dependency file                    
+info      performance  P006    unused-package                    unused package                                         
+error     precision    A003    unread-document                   document not fully read                                
+info      precision    A001    analysis-imprecision              analysis had to widen                                  
+info      precision    A002    assertion-unknown                 assertion not decided                                  
 ```
 
 </details>
@@ -607,8 +614,8 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx · 197.9k definitions · cached
-  packages   113 stored, 293.4 MiB
-  prepare    `satex cache build` builds 55 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +49
+  packages   140 stored, 555.8 MiB
+  prepare    `satex cache build` builds 88 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +82
 … 1 more line omitted
 ```
 
