@@ -161,6 +161,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Site
 
+- `fix` **`satex gui` builds see the project's ignored files.** A style a script generates or a figure a `.gitignore` names was left out of the build's copy, and the build stopped at "File not found". Hidden folders and old build files stay out.
+- `fix` **`satex gui` opens a project without writing every file back.** It counts the files still loading ("Fetching 12 files…"), and a Compile asked for meanwhile builds once they are in.
+- `fix` **The file tree's row buttons line up.** Icons of one size sit on the row's middle, over its end while hovered; names use the whole width otherwise.
+- `feat` **Go to a file (Ctrl+P) and search the project (Ctrl+Shift+F).** Hits by file and line; Enter or a click opens the place. The magnifier in the file tree opens it too.
 - `feat` **The playground's examples compile without a download.** The site build runs each example with pdfLaTeX and ships every TeX Live file the build reads, fonts too, beside the playground. Compile in the browser now asks the site first and the package server only for the rest. What TeX Live lacks (a font's `.vf`) is asked of nobody, and an example whose build looks for a missing file is reported by the build.
 - `feat` **The font picker offers what the engine can set, each with a sample.** pdfLaTeX offers the font packages installed (EB Garamond, Fira Sans, Kp Fonts, STIX Two, XCharter and more), fontspec the OpenType fonts, plus the machine's own fonts as a list to filter. Each offer shows "Aa Bb 123" as TeX sets it, drawn into the preview sheet with the TikZ pictures (`font:` sprites), which the site ships.
 - `fix` **The showcase videos are recorded on an idle machine only, one compiling take at a time, at low priority.** Taken during a busy build they showed a compile five times as slow as it is and loaded the machine further (`SATEX_SHOTS=force` records anyway).

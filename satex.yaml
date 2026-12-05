@@ -1070,7 +1070,7 @@ playground:  # what only the web playground reads
     #! affects: output
   live_editor: true  # editor edits build the PDF at once, as typing in the PDF does, while builds are fast. Off, the editor builds as compile_after says
     #! affects: output
-  shortcuts: {F2: rename, Mod-b: textbf, Mod-e: emph, Mod-i: textit, Mod-m: math, Mod-s: compile, Mod-u: underline, Shift-F10: menu}  # keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references
+  shortcuts: {F2: rename, Mod-Shift-f: search, Mod-b: textbf, Mod-e: emph, Mod-i: textit, Mod-m: math, Mod-p: files, Mod-s: compile, Mod-u: underline, Shift-F10: menu}  # keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references, files (go to a file), search (the project's texts)
     #! affects: output
     #! example: `shortcuts: {Mod-Shift-c: textsc, Alt-r: "\\textcolor{red}{#1}", Mod-Shift-q: "env:quote"}`
   typeset_layers: []  # the Typeset view's layers on at the start. A layer switched in the view stays as switched

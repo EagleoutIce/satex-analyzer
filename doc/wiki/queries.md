@@ -99,7 +99,7 @@ variable-definition  \pkgcls@targetdate                                         
 use                  @                                                             paper.tex  @ paper.tex:1:1
 use                  11pt                                                          paper.tex  @ paper.tex:1:1
 macro-call           \value                                                        paper.tex  @ paper.tex:0:0
-… 543 more lines omitted
+… 523 more lines omitted
 ```
 
 ## diagnostics
@@ -108,13 +108,12 @@ Everything SaTeX noticed while interpreting the document: widened conditionals, 
 
 ```text
 $ satex query diagnostics -f samples/paper.tex
-severity     code                count  message                        file            
-assumption   unknown-text-run    1      unknown text runs here, assu…  paper.aux       @ paper.aux:5:1
-assumption   unknown-text-run    2      unknown text runs here, assu…  paper.out       @ paper.out:1:1
-assumption   forced-page-breaks  1      the page fills or may fill h…  paper.tex       @ paper.tex:26:17
-imprecision  call-summarized     1      a call with unknown operands…  latex.ltx       @ latex.ltx:1824:12
-imprecision  call-summarized     1      a call with unknown operands…  hyperref.sty    @ hyperref.sty:2143:24
-… 5 more lines omitted
+severity    code                count  message                         file            
+assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:9350:12
+assumption  forced-page-breaks  1      the page fills or may fill he…  paper.tex       @ paper.tex:82:15
+assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20715:3
+assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20717:7
+assumption  clock-assumed       1      the document is assumed to be…  expl3-code.tex  @ expl3-code.tex:8203:38
 ```
 
 ## distribution

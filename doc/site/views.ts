@@ -3980,6 +3980,47 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   const unlanded = (ids: string[], asked: Map<string, unknown>, flying: Set<string>[]) => ids.filter((id) => !asked.has(id) || flying.some((f) => f.has(id)));
   const lacked = (ids: string[], asked: Map<string, unknown>, flying: Set<string>[], landedAt: Map<string, number>, saw: number) =>
     ids.filter((id) => unlanded([id], asked, flying).length || (landedAt.get(id) ?? 0) > saw);
+  /** Quick open: `names` matching `query` (case ignored), best first: a run in the base name, at its start, then a
+   * run in the path, then the letters in order (word starts count); `at` the matched offsets. An empty query keeps the order. */
+  function fuzzy(query: string, names: string[]) {
+    const q = query.toLowerCase().replace(/\s+/g, '');
+    const out: { name: string; score: number; at: number[] }[] = [];
+    const run = (i: number) => Array.from(q, (_, k) => i + k);
+    for (const name of names) {
+      const n = name.toLowerCase(), base = n.lastIndexOf('/') + 1, inBase = n.indexOf(q, base), inPath = n.indexOf(q);
+      let at: number[] = [], score = 0;
+      if (inBase >= 0) [at, score] = [run(inBase), 300 + (inBase === base ? 100 : 0)];
+      else if (inPath >= 0) [at, score] = [run(inPath), 200];
+      else {
+        // letters in order, from the base name if they all fit there
+        for (const from of [base, 0]) {
+          at = [];
+          for (let i = from, k = 0; k < q.length; i++, k++) { i = n.indexOf(q[k]!, i); if (i < 0) break; at.push(i); }
+          if (at.length === q.length) break;
+        }
+        if (at.length < q.length) continue;
+        score = at.reduce((t, i, k) => t + (i >= base ? 2 : 0) + (i === 0 || /[/._\- ]/.test(n[i - 1]!) ? 3 : 0) + (at[k - 1] === i - 1 ? 2 : 0), 0);
+      }
+      out.push({ name, score: score - n.length / 100, at });
+    }
+    return q ? out.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)) : out;
+  }
+  /** Project search: each line of `texts` holding `query` (case ignored unless it has a capital), by file in the
+   * order given; at most `cap` hits, `more` the rest. */
+  function grep(query: string, texts: [string, string][], cap = 500) {
+    const fold = query === query.toLowerCase(), out: { file: string; hits: { line: number; col: number; text: string }[] }[] = [];
+    let n = 0;
+    if (!query) return { files: out, more: 0 };
+    for (const [file, text] of texts) {
+      const hits: { line: number; col: number; text: string }[] = [];
+      text.split('\n').forEach((line, i) => {
+        const col = (fold ? line.toLowerCase() : line).indexOf(query);
+        if (col >= 0 && n++ < cap) hits.push({ line: i, col, text: line });
+      });
+      if (hits.length) out.push({ file, hits });
+    }
+    return { files: out, more: Math.max(0, n - cap) };
+  }
   function tipBag(tips: string[], random = Math.random) {
     let bag: string[] = [], last: string | null | undefined = null;
     return () => {
@@ -4205,6 +4246,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { followRows, rowsWin, rowsOf, complete: { rank, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { followRows, rowsWin, rowsOf, complete: { rank, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;

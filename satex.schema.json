@@ -78,7 +78,7 @@
         },
         "assume_positions": {
           "default": true,
-          "description": "assume every position \\pdfsavepos saves is 0,0: where marks land on the page is not followed",
+          "description": "assume every position \\pdfsavepos saves is the page's middle: marks compare as one point, where they land is not followed",
           "type": "boolean",
           "x-affects": [
             "precision",
@@ -436,7 +436,7 @@
         },
         "system": {
           "default": "auto",
-          "description": "the build system: auto (arara directives, then Tectonic.toml, then latexmk, then the engine), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)",
+          "description": "the build system: auto (arara directives, then Tectonic.toml, then a latexmkrc's latexmk, then satex's own build for LaTeX, the engine for plain TeX), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)",
           "type": "string",
           "x-affects": [
             "output"
@@ -5258,10 +5258,14 @@
           ]
         },
         "shortcuts": {
-          "description": "keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references",
+          "description": "keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references, files (go to a file), search (the project's texts)",
           "properties": {
             "F2": {
               "default": "rename",
+              "type": "string"
+            },
+            "Mod-Shift-f": {
+              "default": "search",
               "type": "string"
             },
             "Mod-b": {
@@ -5278,6 +5282,10 @@
             },
             "Mod-m": {
               "default": "math",
+              "type": "string"
+            },
+            "Mod-p": {
+              "default": "files",
               "type": "string"
             },
             "Mod-s": {

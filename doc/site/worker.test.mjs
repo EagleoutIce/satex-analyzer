@@ -129,10 +129,13 @@ console.log('worker.test.mjs: bundles ok');
   assert.equal(held.length, 1, 'the session is held open by one connection');
   await local.lsp({ id: 1 });
   assert.equal(held.length, 1, 'and only one');
-  // a project's files are saved; a replace never deletes, only `removed` does
+  // an edit is saved; a whole project (replace) is the folder as read: no request per file goes back. Only `removed` deletes
   asked.length = 0;
   await local.project('/p', { 'a.tex': text('x') }, true, ['old.tex']);
-  assert.deepEqual(asked, [['DELETE', 'file', '/p/old.tex'], ['PUT', 'file', '/p/a.tex']]);
+  assert.deepEqual(asked, [['DELETE', 'file', '/p/old.tex']]);
+  asked.length = 0;
+  await local.project('/p', { 'a.tex': text('x') });
+  assert.deepEqual(asked, [['PUT', 'file', '/p/a.tex']]);
   // a newer text sent meanwhile cancels the run under way
   let stale = false, cancelled = false;
   cancel = () => { cancelled = true; };

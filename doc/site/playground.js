@@ -604,12 +604,12 @@
   }
   /** `p`, or an error naming `what` once `ms` pass without its answer. */
   const within = (p, ms, what) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} got no answer in ${Math.round(ms / 1000)} s`)), ms))]);
-  const act = { phase: '', text: '', shown: '', lastSecond: /** @type {number | null} */ (null), since: 0, changed: 0, got: 0, all: 0, started: 0, rest: '', steps: [], run: 0, after: '', version: -1, ended: 0, note: '', idleDue: false };
+  const act = { phase: '', text: '', shown: '', lastSecond: /** @type {number | null} */ (null), since: 0, changed: 0, got: 0, all: 0, started: 0, rest: '', steps: [], run: 0, after: '', version: -1, ended: 0, note: '', idleDue: false, args: {} };
   setInterval(() => {
     // a status that says Analyzing with nothing in flight is stale: findings held back are shown, the bar goes
     if (act.phase === 'Analyzing' && !running && !analysisQueued && !pending.size && performance.now() - act.changed > 10000) { if (heldFindings) publish(heldFindings); phase(); }
     // a step that says nothing new for a while (a kernel cache built) shows its time, so the line is seen to live
-    else if (act.phase && performance.now() - act.changed > 5000 && status.textContent === act.shown) status.textContent = act.shown = `${act.text} · ${secs(performance.now() - act.since)}`;
+    else if (act.phase && performance.now() - act.changed > 5000 && status.textContent === act.shown) busy(act.phase, act.text, act.args);
     if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && (running > 0 || pending.size || Object.keys(waiting).length))
       recoverWorker(`no answer for ${Math.round(hangLimit() / 1000)} s`);
   }, 2000);
@@ -3397,6 +3397,7 @@
     else if (name === 'menu') { const c = editor.coords() ?? { left: 40, bottom: 80 }; menuAt(c.left, c.bottom); }
     else if (name === 'compile') pdfAsked(true);
     else if (name === 'references') references();
+    else if (name === 'files' || name === 'search') finderOpen(name === 'files' ? 'files' : 'text');
   }
   /** Find references: the places in the findings panel, and marked in the open file. */
   let refs = null;
@@ -5753,6 +5754,9 @@
   }
   /** A root candidate: a TeX file that starts a document. */
   const rootable = (name) => /\.(tex|ltx)$/.test(name) && /\\documentclass|\\begin\s*\{document\}|\\bye\b|^%\s*!T[eE]X\s+(?:TS-)?program\s*=/m.test(state.texts[name] ?? '');
+  /** A row's action button, its icon drawn: glyphs (◎ ✎ ×) came from fallback fonts, each on its own baseline. */
+  const TACTS = { root: ['make this the root', '<circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.6"/>'], rename: ['rename', '<path d="M3 13l.6-2.6L10.8 3.2l2 2-7.2 7.2zM9.6 4.4l2 2"/>'], delete: ['delete', '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'] };
+  const tact = (act, n) => `<button type="button" class="tact" data-act="${act}" title="${TACTS[act][0]}${act === 'root' ? '' : ` ${escape(n)}`}" aria-label="${TACTS[act][0]}"><svg viewBox="0 0 16 16" aria-hidden="true">${TACTS[act][1]}</svg></button>`;
   const foldedDirs = new Set();
   function drawTree() {
     // uploaded images and the like are listed too: they can be seen and deleted, not edited
@@ -5768,13 +5772,12 @@
       const root = n === state.root;
       if (!state.files.includes(n)) {
         rows.push(`<div class="file bin" role="treeitem" tabindex="0" data-name="${escape(n)}" style="--depth: ${parts.length - 1}" title="${escape(n)}, ${Math.ceil(state.bins[n].length / 1024)} KiB, read by the run, not editable here">` +
-          `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span><span class="tacts"><button type="button" class="tact" data-act="delete" title="delete ${escape(n)}">×</button></span></div>`);
+          `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span><span class="tacts">${tact('delete', n)}</span></div>`);
         continue;
       }
       rows.push(`<div class="file${root ? ' root' : ''}" role="treeitem" tabindex="0" data-name="${escape(n)}" style="--depth: ${parts.length - 1}"${n === state.file ? ' aria-current="true"' : ''} title="${escape(n)}">` +
         `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span>${root ? '<span class="rootmark" title="the root: runs and the language server read the project from here">root</span>' : ''}${tally(n)}` +
-        `<span class="tacts">${!root && rootable(n) ? '<button type="button" class="tact" data-act="root" title="make this the root">◎</button>' : ''}` +
-        `<button type="button" class="tact" data-act="rename" title="rename ${escape(n)}">✎</button><button type="button" class="tact" data-act="delete" title="delete ${escape(n)}">×</button></span></div>`);
+        `<span class="tacts">${!root && rootable(n) ? tact('root', n) : ''}${tact('rename', n)}${tact('delete', n)}</span></div>`);
     }
     treeBox.innerHTML = rows.join('');
     const examples = Object.keys(sampleTexts ?? {}).filter((n) => !shared.has(n));
@@ -5958,6 +5961,76 @@
     ], e.clientX, e.clientY);
   };
   treeBox.addEventListener('keydown', (e) => { const row = e.target.closest?.('.file[data-name]'); if (e.key === 'F2' && row && state.files.includes(row.dataset.name) && !e.target.closest('.renaming')) { e.preventDefault(); renameFile(row.dataset.name); } });
+  // Quick open (Ctrl+P) and project search (Ctrl+Shift+F): one box, Files or Text. Text keeps its last query and hits.
+  const finder = $('play-finder'), finderQ = $('finder-q'), finderList = $('finder-list');
+  let finderMode = 'files', finderPick = 0;
+  const mark = (text, at) => [...text].map((c, i) => at.includes(i) ? `<b>${escape(c)}</b>` : escape(c)).join('');
+  function finderDraw() {
+    const q = finderQ.value, F = self.satexViews.find;
+    finderQ.placeholder = finderMode === 'files' ? 'Go to file' : 'Search the project';
+    for (const b of finder.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === finderMode));
+    let rows = [], note = '';
+    if (finderMode === 'files') {
+      const hits = F.fuzzy(q, [...new Set([...state.files, ...Object.keys(state.bins)])].sort((a, b) => a.localeCompare(b))).slice(0, 200);
+      rows = hits.map((h) => `<li role="option" data-name="${escape(h.name)}">${fileIcon(h.name)}<span class="fd-name">${mark(h.name.split('/').pop(), h.at.map((i) => i - h.name.lastIndexOf('/') - 1))}</span><span class="fd-dir">${mark(h.name.replace(/[^/]*$/, ''), h.at)}</span></li>`);
+      note = q && !hits.length ? 'No file' : '';
+    } else if (q) {
+      sync();
+      const { files, more } = F.grep(q, state.files.filter((n) => n in state.texts).map((n) => [n, state.texts[n]]));
+      const total = files.reduce((n, f) => n + f.hits.length, 0) + more;
+      for (const f of files) {
+        rows.push(`<li class="fd-file" role="presentation">${fileIcon(f.file)}<span class="fd-name">${escape(f.file)}</span><span class="fd-n">${f.hits.length}</span></li>`);
+        for (const h of f.hits) {
+          const from = Math.max(0, h.col - 30), lead = h.text.slice(from, h.col).trimStart();
+          rows.push(`<li role="option" data-name="${escape(f.file)}" data-line="${h.line}" data-col="${h.col}"><span class="fd-line">${h.line + 1}</span><code>${from ? '…' : ''}${escape(lead)}<mark>${escape(h.text.slice(h.col, h.col + q.length))}</mark>${escape(h.text.slice(h.col + q.length, h.col + q.length + 120))}</code></li>`);
+        }
+      }
+      note = total ? `${plural(total, 'result')} in ${plural(files.length, 'file')}${more ? `, first ${total - more} shown` : ''}` : 'No results';
+    }
+    finderList.innerHTML = rows.join('');
+    $('finder-note').textContent = note;
+    finderPick = 0;
+    finderMove(0);
+  }
+  function finderMove(by) {
+    const opts = [...finderList.querySelectorAll('[role=option]')];
+    if (!opts.length) return;
+    finderPick = (finderPick + by + opts.length) % opts.length;
+    opts.forEach((o, i) => { o.setAttribute('aria-selected', String(i === finderPick)); o.id = i === finderPick ? 'finder-pick' : ''; });
+    opts[finderPick].scrollIntoView({ block: 'nearest' });
+    finderQ.setAttribute('aria-activedescendant', 'finder-pick');
+  }
+  function finderGo(li) {
+    if (!li) return;
+    finder.close();
+    const name = li.dataset.name, line = li.dataset.line;
+    if (!state.files.includes(name)) return toast(`${name} is read by the run as it is`);
+    if (line == null) return choose(name);
+    const at = { line: +line, character: +li.dataset.col };
+    openPlace(name, at, { line: at.line, character: at.character + finderQ.value.length });
+  }
+  function finderOpen(mode) {
+    if (!editor) return;
+    const sel = mode === 'text' && editor.selected?.();
+    if (mode !== finderMode) finderQ.value = '';
+    finderMode = mode;
+    if (sel && !sel.includes('\n')) finderQ.value = sel;
+    if (!finder.open) finder.showModal();
+    finderDraw();
+    finderQ.select();
+  }
+  finderQ.oninput = finderDraw;
+  finderQ.onkeydown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); finderMove(e.key === 'ArrowDown' ? 1 : -1); }
+    else if (e.key === 'Enter') { e.preventDefault(); finderGo(finderList.querySelectorAll('[role=option]')[finderPick]); }
+  };
+  finderList.onclick = (e) => finderGo(e.target.closest('[role=option]'));
+  finder.onclick = (e) => {
+    const m = e.target.closest('[data-mode]');
+    if (m) return finderOpen(m.dataset.mode);
+    if (e.target === finder) finder.close();
+  };
+  $('play-find').onclick = () => finderOpen('text');
   for (const box of [treeBox, examplesBox]) box.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-name], [data-example], [data-folder]')) { e.preventDefault(); e.target.click(); } };
   /** A hash `name&widget=…&at=…&k=…` as [name, the widget it asks for or null]. */
   const linkWidget = (raw) => {
@@ -6518,6 +6591,8 @@
     // A build nobody clicked for (auto, on save, after a switch) leaves the open tab alone.
     if (!cached && !auto && $('play-pdf').hidden) showPanel('play-pdf');
     // a write's loads still being chosen (pdfLater): its text would stop at an undefined name
+    // project files still on their way: the build would miss them
+    if (!cached && arriving) { $('play-pdf').classList.add('pdf-running'); pdfStatus.textContent = `Fetching ${plural(arriving.left(), 'file')}…`; arriving.done.catch(() => {}).then(() => compile(slice, cached, alone, auto)); return; }
     if (!cached && pdfLoadsDue) { $('play-pdf').classList.add('pdf-running'); pdfStatus.textContent = 'compiling once the packages the new text needs are loaded…'; pdfLoadsDue.then(() => compile(slice, cached, alone, auto)); return; }
     // a build for another root (an example switched to) is not waited for: it stops, its answer is dropped
     const wanted = { root: alone === null ? state.root ?? state.file : null, dir: state.dir };
@@ -8933,6 +9008,8 @@
   /** The loads of a write whose names the installation is asked for (src/lsp/snapshot.rs `Later`), while builds and
    * findings wait (compile, publish): the write and its loads one undo step (`h`, editor.holdSteps). */
   let pdfLoadsDue = null;
+  /** Project files on their way (`arrive`), or null. var: a build may be asked for first. */
+  var arriving = null;
   function pdfLater(target, later, h) {
     const ask = async (n) => {
       const v = version, r = await lsp('satex/dialogApply', { textDocument: { uri: target }, kind: 'snapshot', loads: later }).catch((e) => ({ notes: [String(e?.message ?? e)] }));
@@ -13969,9 +14046,24 @@
   /** `satex gui`: the project is the folder it serves, its texts read from there (src/cli/gui/mod.rs). */
   async function openLocal({ dir, name, root, files }) {
     $('play-exsect').hidden = true;
-    const texts = {};
-    for (const [n, bytes] of files) if (TEXT.test(n) && bytes <= LIMIT) texts[n] = (await ask({ type: 'read', path: `${dir}/${n}` })).data ?? new Uint8Array();
-    await project(texts, name, root, dir);
+    const names = files.filter(([n, bytes]) => TEXT.test(n) && bytes <= LIMIT).map(([n]) => n), texts = {};
+    let shown = 0;
+    await arrive(names.length, async (landed) => {
+      for (const n of names) {
+        if (performance.now() - shown > 100) { shown = performance.now(); busy('Fetching', `Fetching ${plural(names.length - landed(), 'file')}…`, { done: landed() / names.length }); }
+        texts[n] = (await ask({ type: 'read', path: `${dir}/${n}` })).data ?? new Uint8Array();
+        landed(1);
+      }
+      await project(texts, name, root, dir);
+    });
+  }
+  /** Files on their way into the project (`satex gui`'s folder as the page opens, a repository): `work` reads them
+   * and opens the project, counting each with `landed(1)`. A build asked for meanwhile waits for it (`arriving`). */
+  async function arrive(total, work) {
+    let got = 0;
+    const done = work((n = 0) => got += n);
+    arriving = { left: () => total - got, done };
+    try { await done; } finally { if (arriving?.done === done) arriving = null; }
   }
   /** Single files join the open project; images and the like only its file system. */
   async function add(files) {
@@ -14329,6 +14421,7 @@
       return;
     }
     const now = performance.now();
+    act.args = { done, got, all, stage };
     bootStep(name, done, text);
     if (!act.phase) {
       // one analysis is one timeline: only an edit, or work long after, starts the next run
@@ -14356,12 +14449,15 @@
     self.satexProgress.set(bar, Number.isFinite(done) ? done : null);
     // in the preamble the share counts the root file's lines, not the packages' work (a trace's estimate climbed 5 → 25 s, done in 6): the time spent instead
     const loading = /^(preamble|package)$/.test(stage?.phase ?? '');
-    const left = Number.isFinite(done) && !loading ? self.satexProgress.left(done, now - act.since) : null;
+    let left = Number.isFinite(done) && !loading ? self.satexProgress.left(done, now - act.since) : null;
+    // an estimate that grows (the share stands while time passes: 4, 5 … 17 s left) is none: the time spent instead
+    if (left != null) { step.left = Math.min(step.left ?? Infinity, left); if (left > step.left + 1) left = null; }
+    const stalled = now - act.changed > 5000 || Number.isFinite(done) && !left && !loading;
     // an estimate that keeps saying a second is left is overrun (the work goes on past the text's end): the time spent instead
     act.lastSecond = left === 1 ? act.lastSecond ?? now : null;
     const overrun = act.lastSecond !== null && now - act.lastSecond > 3000;
     // one short line in fixed slots (phase, share, time), the full text in the title and the card
-    const pct = Number.isFinite(done) ? `${Math.round(done * 100)} %` : '', tail = overrun || loading ? secs(now - act.started) : left ? `${left} s left` : '';
+    const pct = Number.isFinite(done) ? `${Math.round(done * 100)} %` : '', tail = overrun || loading ? secs(now - act.started) : left ? `${left} s left` : stalled ? secs(now - act.since) : '';
     // a later build run starts its share again: the run says why the share went back
     const what = stage?.phase ? `${name === 'Analyzing' && STAGE_LINE[stage.phase] || `${name} ${STAGE[stage.phase] ?? stage.phase}`}${stage.run > 1 ? `, run ${stage.run}` : ''}${/^(preamble|document)$/.test(stage.phase) && where ? ` · ${where.replace(/^.*\//, '')}` : ''}` : pct ? name : text;
     status.innerHTML = `<span class="st-what">${escape(what)}</span>${pct ? `<span class="st-num">${pct}</span>` : ''}${tail ? `<span class="st-num st-left">${escape(tail)}</span>` : ''}`;

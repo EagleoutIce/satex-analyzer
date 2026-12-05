@@ -26,6 +26,8 @@
     <div class="work">
       <nav id="play-tree" class="tree" aria-label="project files">
         <div class="treehead"><span>Project</span>
+          <button id="play-find" class="add" type="button" title="Search the project (Ctrl+Shift+F), go to a file (Ctrl+P)" aria-label="search the project">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg></button>
           <span class="menu-wrap"><button id="play-upload" class="add" type="button" aria-haspopup="menu" title="a new file, or files, a folder or a .zip from your computer; you can also drop them on the page" aria-label="add files">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
             <span id="play-upmenu" class="ctx" role="menu" hidden><button role="menuitem" data-pick="new">New file…</button><button role="menuitem" data-pick="document">New document…</button><button role="menuitem" data-pick="files">Upload files or .zip…</button><button role="menuitem" data-pick="folder">Upload folder…</button></span></span></div>
@@ -137,6 +139,10 @@
       <div id="cfg-yaml-ed" class="cfg-yed" aria-label="the changed settings as satex.yaml" hidden></div>
       <textarea id="cfg-yaml" class="cfg-yaml" spellcheck="false" aria-label="the changed settings as satex.yaml" hidden></textarea>
       <footer><span id="cfg-total" class="muted"></span><label class="ts-toggle" title="hide each setting's description and example until its row is clicked"><span>compact</span><input type="checkbox" id="cfg-compact" role="switch"></label><label class="ts-toggle" title="dev mode: a trace shows the abstract domains at each step (paths, stacks, bindings), and the editor menu offers “Inspect state here”"><span>dev mode</span><input type="checkbox" id="cfg-dev" role="switch"></label><button type="button" class="small ghost" id="cfg-reset">Reset all</button><button type="button" class="small ghost" id="cfg-reset-view" title="Forget the kept view: panels, tabs, cursor places, zoom, dialog places. Edits and settings stay.">Reset view</button></footer></dialog>
+    <dialog id="play-finder" class="finder" aria-label="search the project">
+      <div class="finder-head"><span class="finder-modes" role="group"><button type="button" class="small ghost" data-mode="files" title="Ctrl+P">Files</button><button type="button" class="small ghost" data-mode="text" title="Ctrl+Shift+F">Text</button></span>
+        <input id="finder-q" type="search" spellcheck="false" autocomplete="off" aria-controls="finder-list" aria-autocomplete="list"></div>
+      <ul id="finder-list" role="listbox" aria-label="results"></ul><p id="finder-note" class="muted"></p></dialog>
     <dialog id="play-replace" class="cache-dialog ask-dialog" aria-labelledby="replace-title">
       <header><h3 id="replace-title">Replace the open project?</h3></header>
       <p class="cache-note" id="replace-text"></p>

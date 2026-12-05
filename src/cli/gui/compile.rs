@@ -12,7 +12,7 @@
 //! /__satex/compile` says the server compiles. A static host has none of
 //! this, so the page offers Compile only where the probe answers.
 //! Under `satex gui` a build starts from a copy of the project's directory
-//! (`base`), the page's texts laid over it.
+//! (`base`, ignored files too: [`inputs`]), the page's texts laid over it.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering::Relaxed;
@@ -182,7 +182,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     let main = request["main"].as_str().filter(|m| safe(m)).ok_or("no main file")?.to_string();
     let main = main.as_str();
     // the project's other files, by name, size and time: a change to one is another build
-    let copied: Vec<(PathBuf, String)> = base.map(project).unwrap_or_default();
+    let copied: Vec<(PathBuf, String)> = base.map(inputs).unwrap_or_default();
     let stamps: Vec<String> = copied
         .iter()
         .filter_map(|(p, n)| {
@@ -690,6 +690,37 @@ pub fn project(dir: &Path) -> Vec<(PathBuf, String)> {
             Some((e.path().to_path_buf(), name))
         })
         .collect()
+}
+
+/// What a build of the project in `dir` may read: its sources ([`project`]) and the files they
+/// leave out but TeX reads (a style a script generates, a figure a global ignore names), but no
+/// hidden folder (`.git`, satex's build state) and no ignored build file (`.aux`, `.log`): the
+/// build writes those itself.
+pub fn inputs(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut all = project(dir);
+    let known: std::collections::HashSet<PathBuf> = all.iter().map(|(p, _)| p.clone()).collect();
+    let output = |p: &Path| {
+        let name = p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        let ext = p.extension().map(|e| e.to_string_lossy()).unwrap_or_default();
+        crate::cli::compile::rests(&ext)
+            || matches!(&*ext, "log" | "fls" | "fdb_latexmk" | "synctex" | "blg" | "bcf" | "ilg" | "glg" | "xdv")
+            || name.ends_with(".synctex.gz")
+            || name.ends_with(".run.xml")
+    };
+    let hidden_dir = |e: &ignore::DirEntry| {
+        e.depth() > 0 && e.file_type().is_some_and(|t| t.is_dir()) && e.file_name().to_string_lossy().starts_with('.')
+    };
+    let more =
+        ignore::WalkBuilder::new(dir).standard_filters(false).filter_entry(move |e| !hidden_dir(e)).build().flatten();
+    for e in
+        more.filter(|e| e.file_type().is_some_and(|t| t.is_file()) && !known.contains(e.path()) && !output(e.path()))
+    {
+        let Some(name) = e.path().strip_prefix(dir).ok().and_then(|n| n.to_str()).map(|n| n.replace('\\', "/")) else {
+            continue;
+        };
+        all.push((e.path().to_path_buf(), name));
+    }
+    all
 }
 
 /// Every file under `dir`, sorted.

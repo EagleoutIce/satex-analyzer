@@ -175,6 +175,14 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
     let mut manifest: serde_json::Value = serde_json::from_str(&built[m..end].replace("<\\/", "</")).ok()?;
     if let Some(src) = src {
         manifest["worker"] = String::from_utf8(source("worker.js", src)?.1).ok()?.into();
+        // the playground's defaults from the source schema, as build.py takes them (a map's: its keys' defaults)
+        let schema: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(src.join("../../satex.schema.json")).ok()?).ok()?;
+        let defaults = schema["properties"]["playground"]["properties"].as_object()?.iter().map(|(k, p)| {
+            let keys = p["properties"].as_object().map(|m| m.iter().map(|(n, q)| (n.clone(), q["default"].clone())));
+            (k.clone(), p.get("default").cloned().or_else(|| keys.map(|m| m.collect())).unwrap_or_default())
+        });
+        manifest["playground"] = defaults.collect();
     }
     patch(&mut manifest);
     let json = manifest.to_string().replace("</", "<\\/");

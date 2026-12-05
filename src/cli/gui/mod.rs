@@ -379,7 +379,7 @@ impl Gui {
     }
 }
 
-/// Writes `bytes` to `path` unless it holds them already (a build tool
+/// Writes `bytes` to `path` by a rename unless it holds them already (a build tool
 /// watching it sees no change), making its directory. The page edits text
 /// as UTF-8 with `\n` line ends: a file with `\r\n` keeps them, and a file
 /// not in UTF-8, which the page cannot have read faithfully, is left alone.
@@ -391,8 +391,18 @@ fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         Some(old) if old == bytes => Ok(()),
         Some(old) if std::str::from_utf8(&old).is_err() => Err(std::io::Error::other("not UTF-8: left as it is")),
         _ => {
-            std::fs::create_dir_all(path.parent().unwrap_or(path))?;
-            std::fs::write(path, bytes)
+            // whole or not at all: a build copying the project meanwhile never reads half a file.
+            // A link's target is written, with the file's permissions.
+            let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let dir = path.parent().unwrap_or(path);
+            std::fs::create_dir_all(dir)?;
+            let tmp =
+                dir.join(format!(".{}.satex-save", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+            std::fs::write(&tmp, bytes)?;
+            if let Ok(m) = std::fs::metadata(path) {
+                std::fs::set_permissions(&tmp, m.permissions())?;
+            }
+            std::fs::rename(&tmp, path)
         }
     }
 }

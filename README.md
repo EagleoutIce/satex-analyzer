@@ -537,7 +537,7 @@ The `controls` command shows the switches and options a package or class defines
 $ satex controls -f samples/paper.tex
 tag     name       count  value                                  governs  file           
 option  article           11pt                                            paper.tex      @ paper.tex:1:1
-switch  \ifdraft          false                                  322      paper.tex      @ paper.tex:3:7
+switch  \ifdraft          false                                  292      paper.tex      @ paper.tex:3:7
 offers  amsmath    15     alignedleftspaceno, alignedleftspace…           amsmath.sty    @ amsmath.sty:45:16
 … 9 more lines omitted
 ```
@@ -606,8 +606,8 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx · 197.9k definitions · cached
-  packages   257 stored, 795.1 MiB
-  prepare    `satex cache build` builds 107 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +101
+  packages   115 stored, 231.5 MiB
+  prepare    `satex cache build` builds 58 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +52
 … 1 more line omitted
 ```
 

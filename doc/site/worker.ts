@@ -457,10 +457,11 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
     reset: (args: string[] = [], cwd = dir) => post('lsp/reset', { args, cwd }, { s: session }),
     bundle: async () => nothing,
     bundles: async () => nothing,
-    /** Edits are saved to the project's files; nothing leaves it in bulk, only what `removed` names. */
+    /** Edits are saved to the project's files; nothing leaves it in bulk, only what `removed` names. A whole project
+     * (`replace`) is the folder as the page read it: written back, it cost a request per file before the first run. */
     async project(at: string, given: Record<string, any>, replace = false, removed: string[] = []) {
       for (const name of removed) await call('file', { method: 'DELETE' }, { path: `${at}/${name}` }).catch(() => {});
-      for (const [name, data] of Object.entries(given)) await call('file', { method: 'PUT', body: data }, { path: `${at}/${name}` }).catch(() => {});
+      if (!replace) for (const [name, data] of Object.entries(given)) await call('file', { method: 'PUT', body: data }, { path: `${at}/${name}` }).catch(() => {});
     },
     async read(path: string) {
       const r = await call('file', {}, { path }).catch(() => null);

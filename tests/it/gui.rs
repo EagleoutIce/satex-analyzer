@@ -356,3 +356,38 @@ fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
     assert_eq!(serde_json::Value::Array(now.clone()), asked(3), "kept rows and sent rows are the run's rows");
     assert_eq!(unplaced(patched), unplaced(now), "{sent:?}");
 }
+
+/// A gui build copies what TeX may read, ignored files too: a style a script generates (here
+/// `.gitignore`d) went missing, and the build stopped at "File `lib/gen.sty' not found" while
+/// the analysis, reading the folder itself, found it. Hidden folders and ignored build files stay
+/// out; a tracked `.bbl` (a project without its `.bib`) stays in.
+#[test]
+fn gui_builds_copy_ignored_inputs_but_no_build_files() {
+    let dir = crate::support::scratch_dir(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/scratch/gui-test")
+            .join(format!("{}-inputs", std::process::id())),
+    );
+    let files = [
+        ".git/config",
+        ".gitignore",
+        ".latexmkrc",
+        ".satex-build/state",
+        "main.tex",
+        "main.bbl",
+        "lib/gen.sty",
+        "fig/plot.pdf",
+        "out/main.aux",
+        "out/main.log",
+        "out/main.synctex.gz",
+    ];
+    for f in files {
+        std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(f), "x").unwrap();
+    }
+    std::fs::write(dir.join(".gitignore"), "lib/gen.sty\n*.pdf\nout/\n").unwrap();
+    let mut got: Vec<String> = satex::cli::gui::compile::inputs(&dir).into_iter().map(|(_, n)| n).collect();
+    got.sort();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(got, [".gitignore", ".latexmkrc", "fig/plot.pdf", "lib/gen.sty", "main.bbl", "main.tex"]);
+}

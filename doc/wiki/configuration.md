@@ -671,7 +671,7 @@ analysis:  # where paths join, and what the run assumes
   assume_page_one_arm: true  # assume a choice undecided while a page is made may take one arm: where floats and page parts land is not followed
     #! affects: precision, soundness, speed
     #! example: off: every `\ifdim` of a float's unknown height parts the output routine
-  assume_positions: true  # assume every position \pdfsavepos saves is 0,0: where marks land on the page is not followed
+  assume_positions: true  # assume every position \pdfsavepos saves is the page's middle: marks compare as one point, where they land is not followed
     #! affects: precision, soundness, speed
     #! example: off: soulpos parts a path at every pair of marks it compares
   assume_messages_output_only: true  # assume wrapping a message for the terminal or log changes nothing but the text written
@@ -800,7 +800,7 @@ lua:  # \directlua code, run by satex's own Lua 5.3 with no io, os or debug libr
     #! plugin: lua_run
 
 compile:  # what satex compile runs and shows
-  system: auto  # the build system: auto (arara directives, then Tectonic.toml, then latexmk, then the engine), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)
+  system: auto  # the build system: auto (arara directives, then Tectonic.toml, then a latexmkrc's latexmk, then satex's own build for LaTeX, the engine for plain TeX), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)
     #! affects: output
     #! example: `system: arara`: the `% arara:` directives of the main file build it
     #! example: `system: satex`: a body edit is one pdfTeX pass from the dumped preamble, an unchanged build none
@@ -1089,7 +1089,7 @@ playground:  # what only the web playground reads
     #! affects: output
   live_editor: true  # editor edits build the PDF at once, as typing in the PDF does, while builds are fast. Off, the editor builds as compile_after says
     #! affects: output
-  shortcuts: {F2: rename, Mod-b: textbf, Mod-e: emph, Mod-i: textit, Mod-m: math, Mod-s: compile, Mod-u: underline, Shift-F10: menu}  # keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references
+  shortcuts: {F2: rename, Mod-Shift-f: search, Mod-b: textbf, Mod-e: emph, Mod-i: textit, Mod-m: math, Mod-p: files, Mod-s: compile, Mod-u: underline, Shift-F10: menu}  # keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references, files (go to a file), search (the project's texts)
     #! affects: output
     #! example: `shortcuts: {Mod-Shift-c: textsc, Alt-r: "\\textcolor{red}{#1}", Mod-Shift-q: "env:quote"}`
   typeset_layers: []  # the Typeset view's layers on at the start. A layer switched in the view stays as switched
@@ -1727,7 +1727,7 @@ analysis:
 
 `analysis.assume_page_one_arm` (default `true`): A choice undecided while a page is made takes one arm ([`crate::analysis::machine::Machine`]'s `page_arm`).
 
-`analysis.assume_positions` (default `true`): Assumes every position `\pdfsavepos` saves is 0,0: marks compare as one point, so a test of two positions (same line?) takes one arm. Reported as `position-assumed`. `false` reads each position as any number.
+`analysis.assume_positions` (default `true`): Assumes every position `\pdfsavepos` saves is the page's middle: marks compare as one point, so a test of two positions (same line?) takes one arm, and room computed against the page's size is on the page. Reported as `position-assumed`. `false` reads each position as any number.
 
 `analysis.assume_messages_output_only` (default `true`): Assumes formatting a message for the terminal or log (expl3's `\iow_wrap:nnnN`) changes nothing but the text it writes. A message over unknown text then writes unknown text, on one path, reported as an `assumption`. `false` wraps it for real, a path per way it may wrap.
 

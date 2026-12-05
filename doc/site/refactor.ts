@@ -575,7 +575,7 @@ declare global {
     return best;
   }
   /** Playground action names. */
-  const KEY_RUNS = new Set(['math', 'rename', 'menu', 'compile', 'references']);
+  const KEY_RUNS = new Set(['math', 'rename', 'menu', 'compile', 'references', 'files', 'search']);
   /** Parses a shortcut value: run name, `math`, `env:NAME`, command, or `#1` template. */
   function keyAction(spec: string): KeyAct {
     const t = String(spec).trim(), env = /^env:\s*([A-Za-z@*]+)$/.exec(t), cmd = /^\\?([A-Za-z@]+)$/.exec(t);

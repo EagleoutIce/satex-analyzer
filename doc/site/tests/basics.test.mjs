@@ -20,6 +20,24 @@ test("Package loads", async () => {
   // the check that runs once all landed sees them: it is shown, no endless rerun
   assert.deepEqual(lacked(ids.slice(0, 3), asked, [inFlight, background], landedAt, 3), []);
 });
+// Quick open (Ctrl+P) and project search (Ctrl+Shift+F). Fuzzy: letters in order, the base name's first; a folder
+// name alone matches too. Search: smart case, hits by file and line, capped with the rest counted.
+test("Project finder", async () => {
+  const { fuzzy, grep } = self.satexViews.find;
+  const names = ['main.tex', 'chapters/intro.tex', 'chapters/method.tex', 'style/dataprovenance.sty', 'refs.bib'];
+  assert.deepEqual(fuzzy('intro', names).map((r) => r.name), ['chapters/intro.tex']);
+  assert.equal(fuzzy('dps', names)[0].name, 'style/dataprovenance.sty', 'letters in order, not contiguous');
+  assert.equal(fuzzy('met', names)[0].name, 'chapters/method.tex', 'a base-name start beats a folder hit');
+  assert.deepEqual(fuzzy('chap', names).map((r) => r.name).sort(), ['chapters/intro.tex', 'chapters/method.tex']);
+  assert.deepEqual(fuzzy('xyz', names), []);
+  assert.equal(fuzzy('', names).length, names.length, 'empty query lists all');
+  const texts = [['a.tex', 'Hello\nhello world\nnothing'], ['b.tex', 'HELLO']];
+  assert.deepEqual(grep('hello', texts).files.map((f) => [f.file, f.hits.map((h) => h.line)]), [['a.tex', [0, 1]], ['b.tex', [0]]], 'lower case: case ignored');
+  assert.deepEqual(grep('Hello', texts).files.map((f) => [f.file, f.hits.map((h) => h.line)]), [['a.tex', [0]]], 'a capital: exact case');
+  const capped = grep('l', [['c.tex', 'l\nl\nl']], 2);
+  assert.equal(capped.files[0].hits.length, 2); assert.equal(capped.more, 1);
+  assert.equal(grep('world', texts).files[0].hits[0].col, 6);
+});
 // Typeset rows: final rows win. A preview (a lax run's rows, page breaks marked maybe) of a text whose final rows
 // are shown, or any older rows, never replaces them. Pins "page 2 → 3 maybe" and "page 1–4" on a one-page text.
 test("Typeset rows", async () => {

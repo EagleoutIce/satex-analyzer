@@ -1285,7 +1285,8 @@ pub struct PlaygroundConfig {
     pub live_editor: bool,
     /// Keys and their actions, in the editor and in the PDF (`Mod` is Ctrl, Cmd on a Mac): a
     /// command toggled around the selection (`Mod-b: textbf`), `math`, `env:NAME`, a template
-    /// whose `#1` the selection takes, or `rename`, `menu`, `compile`, `references`.
+    /// whose `#1` the selection takes, or `rename`, `menu`, `compile`, `references`, `files`
+    /// (quick open), `search` (the project's texts).
     pub shortcuts: BTreeMap<String, String>,
     /// The Typeset view's layers on at the start.
     pub typeset_layers: Vec<String>,
@@ -1335,6 +1336,8 @@ impl Default for PlaygroundConfig {
                 ("Mod-e", "emph"),
                 ("Mod-m", "math"),
                 ("Mod-s", "compile"),
+                ("Mod-p", "files"),
+                ("Mod-Shift-f", "search"),
                 ("F2", "rename"),
                 ("Shift-F10", "menu"),
             ]

@@ -768,6 +768,21 @@ details.more[open] > summary { margin-bottom: .3rem; }
 .tree .add { padding: .2rem .3rem; line-height: 0; border: 0; border-radius: .25rem; background: none; color: var(--muted); }
 .tree .add svg { width: .95rem; height: .95rem; stroke-width: 1.8; }
 .tree .add:hover:not(:disabled), .tree .add[aria-expanded=true] { color: var(--accent); background: color-mix(in srgb, var(--fg) 7%, transparent); transform: none; box-shadow: none; }
+#play-find { margin-left: auto; }
+.finder { width: min(36rem, calc(100vw - 2rem)); max-height: min(70vh, 34rem); margin: 12vh auto auto; padding: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--fg); box-shadow: 0 18px 50px rgb(0 0 0 / .25); font-size: .85rem; }
+.finder[open] { display: flex; flex-direction: column; }
+.finder::backdrop { background: rgb(0 0 0 / .2); }
+.finder-head { display: flex; align-items: center; gap: .4rem; padding: .45rem .5rem; border-bottom: 1px solid var(--border); }
+.finder-modes { display: inline-flex; gap: .15rem; } .finder-modes button[aria-pressed=true] { background: var(--sunk); color: var(--fg); border-color: var(--accent); }
+#finder-q { flex: 1; min-width: 0; font: inherit; padding: .3rem .5rem; border: 1px solid var(--border); border-radius: .35rem; background: var(--bg); color: var(--fg); outline: none; } #finder-q:focus { border-color: var(--accent); }
+#finder-list { list-style: none; margin: 0; padding: .25rem 0; overflow: auto; flex: 1; }
+#finder-list li { display: flex; align-items: center; gap: .45rem; min-height: 1.6rem; padding: .1rem .7rem; cursor: pointer; white-space: nowrap; }
+#finder-list li[aria-selected=true], #finder-list li[role=option]:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#finder-list .fd-file { cursor: default; padding-top: .35rem; font-weight: 600; } #finder-list .fd-file:hover { background: none; }
+#finder-list :is(.fd-dir, .fd-n, .fd-line) { color: var(--muted); font-size: .75rem; } #finder-list .fd-line { flex: none; min-width: 2.2rem; text-align: right; font-variant-numeric: tabular-nums; }
+#finder-list .fd-name { overflow: hidden; text-overflow: ellipsis; } #finder-list .fd-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#finder-list code { overflow: hidden; text-overflow: ellipsis; font-size: .78rem; padding: 0; background: none; } #finder-list :is(b, mark) { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 700; border-radius: 2px; }
+#finder-note { margin: 0; padding: .3rem .7rem; font-size: .75rem; border-top: 1px solid var(--border); } #finder-note:empty { display: none; }
 .tree .menu-wrap .ctx { right: auto; left: 0; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .tree :is(.file, .folder) { display: flex; align-items: center; gap: .35rem; min-height: 1.6rem; padding: .1rem .3rem .1rem calc(.75rem + var(--depth, 0) * .85rem); color: var(--fg); cursor: pointer; box-shadow: inset 2px 0 0 transparent; outline-offset: -2px; }
 .tree :is(.file, .folder):hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
@@ -783,17 +798,20 @@ details.more[open] > summary { margin-bottom: .3rem; }
 .rootmark { flex: none; font-size: .64rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 0 .35rem; border-radius: 999px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .tcount { flex: none; min-width: 1.1rem; padding: 0 .3rem; border-radius: 999px; text-align: center; font-size: .68rem; font-weight: 700; color: var(--sev); background: color-mix(in srgb, var(--sev) 14%, transparent); }
 .tcount::before { content: none; }
-/* a file's actions keep their room at the row's end, shown while it is hovered: they move nothing (shown into the flow
-   they pushed the name and its root mark aside). The findings count stands in that room until then */
-.tree .file { position: relative; }
-.tacts { display: inline-flex; visibility: hidden; flex: none; gap: .05rem; }
-.tree .tcount { position: absolute; right: .4rem; top: 50%; transform: translateY(-50%); }
-.tree .file:is(:hover, :focus-within) .tacts { visibility: visible; }
-.tree .file:is(:hover, :focus-within) .tcount { visibility: hidden; }
-.tact { font: inherit; font-size: .8rem; font-weight: 400; line-height: 1; padding: .12rem .28rem; border: 0; border-radius: .25rem; background: none; color: var(--muted); }
+/* a file's actions lie over the row's end while it is hovered or focused: nothing moves, the name keeps the room
+   otherwise. The badge follows the name, the findings count sits at the end */
+.tree .file { position: relative; --rowbg: var(--sunk); }
+.tree .file:is(:hover, :focus-within) { --rowbg: color-mix(in srgb, var(--fg) 5%, var(--sunk)); }
+.tree .file[aria-current] { --rowbg: color-mix(in srgb, var(--accent) 11%, var(--sunk)); }
+.tree .file .tname { flex: 0 1 auto; }
+.tree .tcount { margin-left: auto; }
+.tacts { position: absolute; right: 0; top: 0; bottom: 0; display: none; align-items: center; gap: 1px; padding: 0 .25rem 0 .6rem; background: linear-gradient(to right, transparent, var(--rowbg) .55rem); }
+.tree .file:is(:hover, :focus-within) .tacts { display: flex; }
+.tact { display: inline-flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; padding: 0; border: 0; border-radius: .25rem; background: none; color: var(--muted); }
+.tact svg { width: .85rem; height: .85rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .tact:hover:not(:disabled) { color: var(--accent); background: color-mix(in srgb, var(--fg) 8%, transparent); transform: none; box-shadow: none; }
 .tact[data-act=delete]:hover:not(:disabled), .tact.sure { color: var(--error); }
-.tact.sure { font-size: .72rem; font-weight: 600; }
+.tact.sure { width: auto; padding: 0 .35rem; font-size: .72rem; font-weight: 600; }
 .tnamebox { flex: 1; min-width: 0; font: inherit; padding: .05rem .3rem; border: 1px solid var(--accent); border-radius: .25rem; background: var(--panel); color: var(--fg); outline: none; }
 /* the command line under the editor, flowR's repl: the output folds out above it */
 .term { flex: none; border-top: 1px solid var(--border); background: var(--panel); }
