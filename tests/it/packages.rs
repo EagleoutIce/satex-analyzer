@@ -592,6 +592,32 @@ fn soul_underlines_a_named_operator_on_one_path() {
     assert!(raised.is_empty(), "{raised:?}");
 }
 
+/// Intuition: soul sets each word at `\hsize1sp` and counts its lines with `\lastbox`. Math in
+/// the word is one `\hbox`, which no line break splits, so the word is one line whatever the
+/// formula's size is (tex.web § 863). satex follows neither a radical nor a list of more
+/// characters than it keeps, and need not: the one line is known. pdflatex: no error.
+/// Bug: a formula of unknown size left the word's lines unknown, so every `\lastbox`/`\ifvoid`
+/// round of soul's loop parted paths (about 1.5k forks per word).
+#[test]
+fn soul_underlines_a_formula_it_cannot_size_in_a_few_paths() {
+    if !crate::support::installed() {
+        return;
+    }
+    for word in ["$\\sqrt{x}$", "$\\operatorname{argmaximum}_x$", "see $\\sqrt{x}$, then"] {
+        let analysis = crate::support::analyze_latex(&format!(
+            "\\documentclass{{article}}\\usepackage{{amsmath,soul}}\\begin{{document}}Some \\ul{{{word}}} end.\\end{{document}}"
+        ));
+        assert!(analysis.forks <= SOUL_FEW_FORKS, "{word}: {} forks", analysis.forks);
+        let gaps: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.rest().is_some()).collect();
+        assert!(gaps.is_empty(), "{word}: {gaps:?}");
+    }
+}
+
+/// soul's width test `\ifdim\SOUL@syllwidth=\SOUL@syllgoal` stays undecided once per token of the
+/// word and once at its end, each with a few follow-up choices: far below the 1.5k of the bug.
+#[cfg(test)]
+const SOUL_FEW_FORKS: u64 = 32;
+
 /// Only a heading is a section: an index or glossary line written onward,
 /// which has no level of its own, is none (`\mark` is a primitive, so an
 /// empty level would always find its running head).

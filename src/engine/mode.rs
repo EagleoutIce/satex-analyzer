@@ -354,6 +354,10 @@ pub struct Para {
     /// Glue came on the current line: the words after it may be hyphenated
     /// (tex.web § 866, § 894).
     glued: bool,
+    /// The breakpoints the characters since that glue added, while only characters
+    /// came: a box or rule right after them takes them back (tex.web § 899).
+    #[serde(default)]
+    hyph: u32,
     /// The current line may hold a better break than none: a negative
     /// penalty, a negative or unknown infinite stretch (tex.web § 859).
     awkward: bool,
@@ -383,6 +387,15 @@ pub struct Para {
 }
 
 impl Para {
+    /// What the hyphenation of the word being set rests on.
+    fn word(&self) -> (u32, bool, u32) {
+        (self.breakpoints, self.glued, self.hyph)
+    }
+
+    fn set_word(&mut self, word: (u32, bool, u32)) {
+        (self.breakpoints, self.glued, self.hyph) = word;
+    }
+
     fn join(self, other: Para) -> Para {
         if self == other {
             return self;
@@ -396,6 +409,7 @@ impl Para {
             rough: self.rough || other.rough || self.lines != other.lines,
             breakpoints: self.breakpoints.max(other.breakpoints),
             glued: self.glued || other.glued,
+            hyph: self.hyph.min(other.hyph),
             awkward: self.awkward || other.awkward || self.fresh != other.fresh,
             below: self.below.merge(other.below),
             fresh: self.fresh && other.fresh,
@@ -417,6 +431,15 @@ impl Para {
 }
 
 impl Dim {
+    /// The length a stored [`Dim::value`] is; any length for another value.
+    pub fn of(value: &Value) -> Dim {
+        match value {
+            Value::Dimen(d) => Dim::exact(*d),
+            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Dim::range(num.lo, num.hi),
+            _ => Dim::ANY,
+        }
+    }
+
     /// The value a document reads back: a number only where there is one,
     /// and never zero for a length satex could not follow.
     pub fn value(self) -> Value {
@@ -1031,7 +1054,23 @@ impl Natural {
         // tex.web § 894: a word after glue may be hyphenated anywhere.
         if self.para.glued {
             self.para.breakpoints = self.para.breakpoints.saturating_add(1);
+            self.para.hyph = self.para.hyph.saturating_add(1);
         }
+    }
+
+    /// tex.web §§ 894-899: TeX tries one word after each glue, and gives it up where a box
+    /// or rule (`solid`) follows the characters after the glue with nothing between. So
+    /// the breakpoints those characters added are none, and no word is tried until the
+    /// next glue. Any other item ends the word with its breakpoints kept.
+    fn word_ends(&mut self, solid: bool) {
+        let p = &mut self.para;
+        if solid {
+            if p.breakpoints != u32::MAX {
+                p.breakpoints = p.breakpoints.saturating_sub(p.hyph);
+            }
+            p.glued = false;
+        }
+        p.hyph = 0;
     }
 
     /// The list holds only boxes and rules: no glue, kern, penalty,
@@ -1319,7 +1358,9 @@ impl Reads {
 /// A line of a paragraph as a box on a vertical list (tex.web § 889):
 /// width, height, depth, the left margin kern pdfTeX put first in it, and
 /// the natural width of its list, which `\unhbox` adds (`None`: not known).
-pub type Line = (Scaled, Scaled, Scaled, Option<Scaled>, Option<Scaled>);
+/// Height and depth are intervals: a line of material satex did not follow
+/// is still one box.
+pub type Line = (Scaled, Dim, Dim, Option<Scaled>, Option<Scaled>);
 
 /// A list holds an item.
 pub(crate) const MATERIAL: u8 = 1;
@@ -1785,8 +1826,8 @@ impl Machine<'_> {
         self.set_box_slot(register, "one", Value::Int(i64::from(line.is_some())));
         if let Some((w, h, d, kern, sum)) = line {
             self.set_box_slot(register, "lw", Value::Dimen(w));
-            self.set_box_slot(register, "lh", Value::Dimen(h));
-            self.set_box_slot(register, "ld", Value::Dimen(d));
+            self.set_box_slot(register, "lh", h.value());
+            self.set_box_slot(register, "ld", d.value());
             self.set_box_slot(register, "lmk", kern.map_or(Value::Unknown, Value::Dimen));
             self.set_box_slot(register, "ln", sum.map_or(Value::Unknown, Value::Dimen));
         }
@@ -1803,9 +1844,9 @@ impl Machine<'_> {
         match slot(self, "one") {
             Value::Int(0) => Some(None),
             Value::Int(1) => {
-                let [w, h, d] = ["lw", "lh", "ld"].map(|k| slot(self, k).as_dimen());
-                let [kern, sum] = ["lmk", "ln"].map(|k| slot(self, k).as_dimen());
-                Some(Some((w?, h?, d?, kern, sum)))
+                let [h, d] = ["lh", "ld"].map(|k| Dim::of(&slot(self, k)));
+                let [w, kern, sum] = ["lw", "lmk", "ln"].map(|k| slot(self, k).as_dimen());
+                Some(Some((w?, h, d, kern, sum)))
             }
             _ => None,
         }
@@ -1963,11 +2004,7 @@ impl Machine<'_> {
         }
         ["wd", "ht", "dp"].map(|which| {
             let key = self.intern(&format!("\u{4}box.{which}.{n}"));
-            match self.box_slot(key) {
-                Value::Dimen(d) => Dim::exact(d),
-                Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Dim::range(num.lo, num.hi),
-                _ => Dim::ANY,
-            }
+            Dim::of(&self.box_slot(key))
         })
     }
 

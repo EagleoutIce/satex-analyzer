@@ -410,6 +410,22 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\xdef\r{\a,\the\ht2,\the\dp2}"
         ),
     ),
+    // tex.web §§ 863, 889, 1080: a paragraph with no legal break is one line, whatever it holds.
+    // A formula satex does not follow (`\radical`) sits in an `\hbox`; set at `\hsize1sp` as
+    // soul sets a word, the list is that one line: `\lastbox` takes it, and the list is empty.
+    // Bug pinned: the line was not known, so every `\ifvoid` after `\lastbox` parted paths.
+    (
+        "one-line-of-unknown-size-is-one-box",
+        concat!(
+            math_setup!(),
+            r#"\setbox0=\vbox{\hsize=1sp \parfillskip=0pt plus 1fil \noindent\hskip0pt\relax\hbox{$\radical"270370 x$}\par}"#,
+            r"\setbox2=\vbox{\unvcopy0 \unskip\unpenalty\global\setbox1=\lastbox}",
+            r"\setbox4=\vbox{\unvbox2 \unskip\unpenalty\global\setbox3=\lastbox}",
+            r"\xdef\r{\ifvoid1 V\else H\fi\ifvoid3 V\else H\fi,\the\wd1,\the\wd2,\the\ht2}",
+            // the engine runs every case in one job: the global boxes are void again
+            r"\global\setbox1=\box99 \global\setbox3=\box99 "
+        ),
+    ),
     (
         "lastbox-leaves-the-glue-under-it",
         concat!(
@@ -905,6 +921,53 @@ fn paragraph_lines_match_pdflatex() {
         ["rA", "rB", "rC"].map(value),
         ["42.94444pt,1.94444pt,4", "42.83331pt,1.94444pt,4", "18.94444pt,0.0pt,2"]
     );
+}
+
+/// Intuition: TeX tries to hyphenate one word after each glue, and gives it up when a box, a
+/// rule or a formula follows the characters with nothing between (tex.web §§ 894-899). Set as
+/// soul sets a word (`\hsize1sp`, every hyphen a forced break), the lines count the hyphens.
+/// The box holds a formula satex does not size, so the count comes from the breakpoints alone.
+/// Bug pinned: every character after glue counted as a breakpoint whatever followed, so a word
+/// with a formula in it had an unknown number of lines, and soul's `\lastbox` loop parted paths.
+/// The cases that do hyphenate (a whatsit or kern ends the word first) must never read as one line.
+#[test]
+fn a_word_a_box_follows_is_not_hyphenated() {
+    if !crate::support::installed() {
+        return;
+    }
+    // pdflatex 2025 prints these `\prevgraf`: `None` where satex may answer that it does not know.
+    let cases = [
+        ("understanding\\hbox{$\\sqrt{x}$}", "1", true),
+        ("understanding,\\hbox{$\\sqrt{x}$}", "1", true),
+        ("\\hbox{$\\sqrt{x}$}understanding", "1", true),
+        ("\\hbox{$\\sqrt{x}$},", "1", true),
+        ("understanding\\vrule", "1", true),
+        ("understanding\\special{}\\hbox{$\\sqrt{x}$}", "4", false),
+        ("understanding\\kern1pt\\hbox{$\\sqrt{x}$}", "4", false),
+        ("\\hbox{$\\sqrt{x}$}\\hskip0pt understanding", "5", false),
+    ];
+    let name = |i: usize| format!("r{}", (b'A' + i as u8) as char);
+    let body: String = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (text, ..))| {
+            format!(
+                "\\setbox0\\vbox{{\\hsize1sp \\hyphenpenalty-10000 \\pretolerance-1 \\tolerance10000 \\noindent\\hskip0pt {text}\\par\\xdef\\{}{{\\the\\prevgraf}}}}\n",
+                name(i)
+            )
+        })
+        .collect();
+    let analysis =
+        analyze_latex(&format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n"));
+    for (i, (text, lines, exact)) in cases.iter().enumerate() {
+        let sym = analysis.interner.lookup(&name(i));
+        let def = sym.and_then(|sym| analysis.facts.defs.iter().rev().find(|d| d.name == sym));
+        let said = def
+            .and_then(|d| d.mac.as_ref())
+            .map_or("<none>".into(), |m| satex::engine::tex::detokenize(&m.replacement_text, &analysis.interner));
+        let vague = said.contains("unknown");
+        assert!(said == *lines || (vague && !exact), "{text}: satex said `{said}`, pdflatex {lines}");
+    }
 }
 
 /// A paragraph end only some paths make leaves the paragraph open: a run

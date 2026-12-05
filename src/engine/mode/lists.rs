@@ -97,6 +97,9 @@ impl Machine<'_> {
             return;
         }
         n.scripted = None;
+        if self.mode.within(Modes::ANY_HORIZONTAL) {
+            n.word_ends(matches!(item, Item::Box(_) | Item::Rule { .. }));
+        }
         // A penalty in inline math is no atom and has no size (tex.web § 730);
         // below 10000 it is a breakpoint of the formula.
         if let (Item::Penalty(p), true, None) = (&item, self.mode.within(Modes::ANY_MATH), &n.script) {
@@ -341,6 +344,16 @@ impl Machine<'_> {
             Some((0, 0)) => count,
             Some((st, sh)) if st >= 0 && sh >= 0 => count.saturating_add(1),
             _ => u32::MAX,
+        }
+    }
+
+    /// Material of a stated size that need not be one box (a stub's): it ends no word
+    /// (tex.web § 899), so the line's breakpoints stay as counted.
+    pub(crate) fn append_sized(&mut self, dims: [Dim; 3]) {
+        let word = self.natural.map(|n| n.para.word());
+        self.append_item(Item::Box(dims));
+        if let (Some(n), Some(word)) = (&mut *self.natural, word) {
+            n.para.set_word(word);
         }
     }
 

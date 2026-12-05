@@ -37,6 +37,7 @@ impl Machine<'_> {
         let para = Para {
             breakpoints: 0,
             glued: false,
+            hyph: 0,
             awkward: false,
             fresh: false,
             rough: false,

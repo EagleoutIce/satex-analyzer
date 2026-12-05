@@ -229,23 +229,30 @@ impl Machine<'_> {
     /// The one line a paragraph `before` set on the empty vertical list
     /// `after` makes it: its size, and the left margin kern pdfTeX's
     /// `post_line_break` puts first in it, from the character or ligature
-    /// it starts with (none known where it starts otherwise).
+    /// it starts with (none known where it starts otherwise). A list with no
+    /// legal break is one line whatever it holds (tex.web § 863): its height
+    /// and depth are then the intervals the list has, and no kern is known.
     pub(super) fn lone_line(&mut self, before: &Natural, n: &Natural, after: &mut Natural) {
         if before.prior || before.first.is_some() || n.para.below != Last::Empty {
             return;
         }
         let head = before.para.items.and_then(|i| self.kp_list(i).first().copied());
         let [width, reach] = self.line_shape();
-        let (Some(w), Some(h), Some(d)) = (width.known(), n.first.and_then(|f| f.known()), n.para.depth.known()) else {
+        let (Some(w), Some(h), d) = (width.known(), n.first, n.para.depth) else { return };
+        if reach != width || w < 0 || n.para.lost || n.para.lines != (1, 1) || n.para.along != h {
             return;
-        };
-        if reach != width || w < 0 || n.para.lost || n.para.lines != (1, 1) || n.para.along != Dim::exact(h) {
+        }
+        // Sizes that add up show the line is all there is; else nothing may have moved out of it (§ 889).
+        let sized = h.known().is_some() && d.known().is_some();
+        if !sized && (before.para.moved || n.forced[0].is_some()) {
             return;
         }
         // pdfTeX's `char_pw` takes a ligature's own character (`lig_char`),
         // which is the one a ligature box here holds.
         let kern = match head {
-            Some(crate::engine::linebreak::Kp::Box { chr: Some((font, c)), .. }) => self.left_margin_kern(font, c),
+            Some(crate::engine::linebreak::Kp::Box { chr: Some((font, c)), .. }) if sized => {
+                self.left_margin_kern(font, c)
+            }
             _ => None,
         };
         after.emptied();
@@ -627,7 +634,7 @@ impl Machine<'_> {
         n.height = Dim::exact(0);
         n.depth = Dim::exact(0);
         let p = &mut n.para;
-        (p.breakpoints, p.glued, p.awkward, p.fresh, p.items) = (0, false, false, true, Some(0));
+        (p.breakpoints, p.glued, p.hyph, p.awkward, p.fresh, p.items) = (0, false, 0, false, true, Some(0));
     }
 
     /// The natural width of a glue parameter such as `\parskip`.

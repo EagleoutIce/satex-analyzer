@@ -2846,7 +2846,7 @@ impl Machine<'_> {
                 let hbox = n.is_some_and(|k| self.box_state(k) == crate::engine::mode::BoxState::HBox);
                 match self.box_line(n) {
                     Some(Some((w, h, d, Some(kern), _)))
-                        if hbox && dims == [w, h, d].map(crate::engine::mode::Dim::exact) =>
+                        if hbox && dims == [crate::engine::mode::Dim::exact(w), h, d] =>
                     {
                         // No kern prints as `0pt` (pdfTeX's `print("0")`).
                         Some(if kern == 0 { "0pt".into() } else { crate::engine::value::render_dimen(kern) })

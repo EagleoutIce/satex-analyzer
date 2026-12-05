@@ -72,16 +72,15 @@ impl Machine<'_> {
                 if state != BoxState::Void && self.mode.meets(Modes::ANY_MATH) {
                     *self.natural = None;
                 } else if let (BoxState::VBox, true, Some(line)) = (state, empty, line)
-                    && dims.iter().all(|d| d.known().is_some())
                     && dims[0] == Dim::exact(line.map_or(0, |(w, ..)| w.max(0)))
                 {
                     // tex.web § 1110: the line goes onto the empty list as it
                     // is, with no interline glue; nothing, for an empty box.
                     if let (Some((w, h, d, ..)), Some(n)) = (line, &mut *self.natural) {
-                        n.along = Dim::exact(h);
-                        n.depth = Dim::exact(d);
+                        n.along = h;
+                        n.depth = d;
                         n.wide = n.wide.max(Dim::exact(w));
-                        n.first = Some(Dim::exact(h));
+                        n.first = Some(h);
                         n.emptied();
                         n.tail[0] = Last::Box;
                         n.held = 1;
@@ -948,7 +947,7 @@ impl Machine<'_> {
                             (Dim::exact(0), Dim::exact(0), Dim::exact(0), None, None, None);
                         n.emptied();
                         *self.natural = Some(n);
-                        self.box_end(context, BoxState::HBox, [w, h, d].map(Dim::exact));
+                        self.box_end(context, BoxState::HBox, [Dim::exact(w), h, d]);
                         if let BoxContext::Set { register, .. } = context {
                             self.set_box_line(register, Some(line));
                             self.set_box_first(register, sum.map_or(Dim::ANY, Dim::exact));
@@ -990,7 +989,9 @@ impl Machine<'_> {
                             Some((
                                 Last::HBox(_) | Last::VBox,
                                 Some((crate::engine::linebreak::Kp::Box { chr: None, w, h, d, line, .. }, prev)),
-                            )) if taken.is_some() => (Some(prev), line.map(|sum| (w, h, d, None, Some(sum)))),
+                            )) if taken.is_some() => {
+                                (Some(prev), line.map(|sum| (w, Dim::exact(h), Dim::exact(d), None, Some(sum))))
+                            }
                             _ => (None, None),
                         };
                         // A horizontal list loses a box of some size; the
@@ -1032,7 +1033,7 @@ impl Machine<'_> {
                         // The box went: what was under it is the tail.
                         if let (Some((tail, below, row, kind)), Some(n)) = (taken, &mut *self.natural) {
                             (n.tail, n.below) = (tail, below);
-                            let dims = line.map_or([Dim::ANY; 3], |(w, h, d, ..)| [w, h, d].map(Dim::exact));
+                            let dims = line.map_or([Dim::ANY; 3], |(w, h, d, ..)| [Dim::exact(w), h, d]);
                             self.box_end(context, kind, dims);
                             // a line's list, for `\unhbox` (§ 1110)
                             if let (Some(line @ (.., sum)), BoxContext::Set { register, .. }) = (line, context) {
@@ -1159,17 +1160,23 @@ impl Machine<'_> {
                     }
                     return;
                 }
-                if let (BoxState::Unknown, Some(line), Some(h), Some(max)) = (state, line, to, max)
+                // a line of unknown size splits as an unknown list does
+                let sized = |l: Option<Line>| match l {
+                    Some((w, h, d, ..)) => Some(Some((w, h.known()?, d.known()?))),
+                    None => Some(None),
+                };
+                if let (BoxState::Unknown, Some(whole), Some(h), Some(max)) = (state, line, to, max)
+                    && let Some(line) = sized(whole)
                     && real == Some(BoxState::VBox)
                     // The list splits, not its packing: a box packed to
                     // another height (`\box255`) splits alike.
-                    && [dims[0], dims[2]] == line.map_or([Dim::exact(0); 2], |(w, _, d, ..)| [w, d].map(Dim::exact))
+                    && [dims[0], dims[2]] == line.map_or([Dim::exact(0); 2], |(w, _, d)| [w, d].map(Dim::exact))
                 {
-                    let (w, d) = line.map_or((0, 0), |(w, _, d, ..)| (w, d));
+                    let (w, d) = line.map_or((0, 0), |(w, _, d)| (w, d));
                     let d = if d > max { max.max(0) } else { d };
                     // tex.web §§ 674, 676: a line with no glue, packed to `h`,
                     // is underfull or overfull past any stretch or shrink.
-                    let x = line.map_or(0, |(_, natural, ..)| h - natural);
+                    let x = line.map_or(0, |(_, natural, _)| h - natural);
                     let badness = match x.signum() {
                         1 => 10000,
                         -1 => 1_000_000,
@@ -1180,7 +1187,7 @@ impl Machine<'_> {
                     self.fetched.clear();
                     self.box_end(context, BoxState::VBox, [Dim::exact(w.max(0)), Dim::exact(h), Dim::exact(d)]);
                     if let BoxContext::Set { register, .. } = context {
-                        self.set_box_line(register, line);
+                        self.set_box_line(register, whole);
                     }
                     return;
                 }

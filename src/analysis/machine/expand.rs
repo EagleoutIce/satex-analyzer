@@ -1259,7 +1259,7 @@ impl<'a> Machine<'a> {
             }
             StubResult::Box { bounds } => {
                 let dims = [&bounds.width, &bounds.height, &bounds.depth].map(|b| self.stub_dim(b));
-                self.append_item(crate::engine::mode::Item::Box(dims));
+                self.append_sized(dims);
             }
             result => {
                 if let Some(text) = self.stub_text(result, span).filter(|t| !t.is_empty()) {

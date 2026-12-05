@@ -93,6 +93,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Dimensions
 
+- `fix` **A paragraph that cannot break is one line, whatever it holds.** A word soul sets whose formula satex cannot size (`\ul{$\sqrt{x}$}`, a long `\operatorname`) left its lines unknown, so soul's loop took about 1.5k forks per word and the run ended incomplete. The one line is now known with its height and depth as intervals: `\lastbox` takes it and leaves the list empty. Such a word takes 8 forks, with punctuation after it 12, and the run reaches its end. A formula inside a longer word still forks per letter. One possible "Reconstruction failed" stays, since the formula's width is not known.
+- `fix` **A word a box follows is not hyphenated.** TeX gives up the word after glue when a box, a rule or a formula follows its letters directly. satex counted a breakpoint per letter there, so `\prevgraf` and the lines of such a paragraph were unknown where its sizes were.
 - `fix` **Each line of a broken paragraph is known to `\lastbox`.** Only a one-line paragraph kept its line, so soul's `\ul` over a hyphenated word forked per syllable. A thesis part with one underlined word now reaches its end with 0 forks, where it hit the time limit with over 100 paths. An MWE of it is 26× faster.
 - `fix` **Digits read off a padded fraction part take no path each.** Possibly empty digit text before a digit is one unknown digit, and two unknown digits scan as 0 to 99.
 - `fix` **An unknown digit in a fraction reads as one of its places.** The scan stopped there, and the digit and `pt` were typeset as text (a box of unknown height in a tcolorbox).
