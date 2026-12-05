@@ -60,10 +60,15 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **The up-to-date check reads a file only when its metadata changed** (device, inode, size, times, git's racy rule): an unchanged build no longer hashes every file it read.
 - `fix` **Builds of one document wait for each other.** A second `satex compile` (a watch, the gui, another shell) waits for the running one instead of writing the same `.aux` and SyncTeX file at once.
 - `fix` **A gui build no longer copies another build's output.** It skips the project's output directory and files still in the making (`job.synctex(busy)`); a file gone during the copy is left out instead of failing the build.
+- `feat` **A latexmk build shows its passes, tools and progress too.** latexmk's runs are the board's passes with why the next one runs, BibTeX, Biber and makeindex its tools with their times, and the progress bar follows each run against the last build's.
+- `perf` **latexmk builds read the preamble from a format.** The latexmkrc's own engine command (a `flock`, `-shell-escape`) gets the format, dumped with shell escape where that command has it.
+- `feat` **Keys on the full screen: `l` shows the tools' output, `i` every finding, Esc goes back.** Empty sections take no rows, the last column stays free so no row wraps, and the findings by file name only what there is.
+- `fix` **Packages a latexmkrc adds with `ensure_path('TEXINPUTS', getcwd() . '/lib/pkg')` are found.** Paths joined from strings and `getcwd()` were not read, so their packages were reported as not installed.
 - `perf` **The gui reuses the project's own build.** Its first build starts from the project's `.aux`, `.bbl` and `.toc`, and a preamble format dumped for the project serves its copies too: the format's key names the project's files by their place in it.
 
 ### Site
 
+- `fix` **Completion no longer adds a package the preamble already loads but the run has not read yet**, as `color` after `xcolor` was just added.
 - `fix` **`satex gui` builds see the project's ignored files.** A style a script generates or a figure a `.gitignore` names was left out of the build's copy, and the build stopped at "File not found". Hidden folders and old build files stay out.
 - `fix` **`satex gui` opens a project without writing every file back.** It counts the files still loading ("Fetching 12 files…"), and a Compile asked for meanwhile builds once they are in.
 - `fix` **The file tree's row buttons line up.** Icons of one size sit on the row's middle, over its end while hovered; names use the whole width otherwise.

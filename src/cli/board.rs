@@ -160,6 +160,12 @@ pub struct View {
     /// Each build: when, passes, seconds, result. Newest first.
     pub history: Vec<[String; 4]>,
     pub log: Vec<String>,
+    /// The build tools' own output, last lines ([`OUTPUT`]): the `l` pane.
+    pub output: Vec<String>,
+    /// Each finding as `file:line  message`, the most severe first: the `i` pane.
+    pub messages: Vec<String>,
+    /// The pane shown: 0 the board, 1 the output, 2 the findings.
+    pub pane: u8,
     /// Advances each frame: the spinner.
     pub tick: usize,
 }
@@ -172,6 +178,16 @@ struct Live {
     last: Option<Stats>,
     /// A progress line is on the terminal (lines mode).
     drawn: bool,
+    /// A line of output not ended yet.
+    line: String,
+    /// latexmk's reasons for its next run, as it lists them.
+    reasons: Vec<String>,
+    reading: bool,
+    /// The tool latexmk runs now: its row, when it started, why.
+    tool: Option<(String, Instant, String)>,
+    /// The passes of this build and of the last one, for a build whose passes another tool runs.
+    stats: Vec<Stats>,
+    prev: Vec<Stats>,
 }
 
 static LIVE: Mutex<Live> = Mutex::new(Live {
@@ -191,6 +207,9 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
         watch: String::new(),
         history: Vec::new(),
         log: Vec::new(),
+        output: Vec::new(),
+        messages: Vec::new(),
+        pane: 0,
         tick: 0,
     },
     started: None,
@@ -198,6 +217,12 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
     meter: Meter { bytes: 0, files: 0, pages: 0, page: None, open: Vec::new(), tail: String::new() },
     last: None,
     drawn: false,
+    line: String::new(),
+    reasons: Vec::new(),
+    reading: false,
+    tool: None,
+    stats: Vec::new(),
+    prev: Vec::new(),
 });
 
 fn live() -> std::sync::MutexGuard<'static, Live> {
@@ -211,6 +236,12 @@ pub static REBUILD: AtomicBool = AtomicBool::new(false);
 pub static QUIT: AtomicBool = AtomicBool::new(false);
 /// Lines of the log kept for the screen.
 const LOG: usize = 200;
+/// The tools' output goes to the terminal too: the progress line waits for its line ends.
+pub static ECHO: AtomicBool = AtomicBool::new(false);
+/// Lines of the tools' output kept for the screen.
+const OUTPUT: usize = 2000;
+/// The screen's pane: the board, the tools' output (`l`), the findings (`i`).
+static PANE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 fn stderr_tty() -> bool {
     crate::util::progress::terminal(std::io::stderr())
@@ -239,7 +270,10 @@ impl Board {
         if label == "tools" {
             live.view.tools.push(text.to_string());
         }
-        live.view.log.push(line);
+        // the footer shows the watch
+        if label != "watch" {
+            live.view.log.push(line);
+        }
         let over = live.view.log.len().saturating_sub(LOG);
         live.view.log.drain(..over);
         if SCREEN.load(Ordering::SeqCst) {
@@ -302,10 +336,94 @@ pub fn build_started() {
     live.build = Some(Instant::now());
     live.view.passes.clear();
     live.view.tools.clear();
+    if !live.stats.is_empty() {
+        live.prev = std::mem::take(&mut live.stats);
+    }
+}
+
+/// The passes of the last build of a tool that runs its own (latexmk), for the estimate.
+pub fn last_stats(all: Vec<Stats>) {
+    let mut live = live();
+    if live.prev.is_empty() {
+        live.prev = all;
+    }
+}
+
+/// The passes this build ran, as [`last_stats`] reads them.
+pub fn stats() -> Vec<Stats> {
+    live().stats.clone()
+}
+
+/// What latexmk says it does: a run of a rule, why.
+enum Step {
+    Rule(String, String),
+}
+
+/// One line of latexmk's: the run of a rule starts (`Run number 2 of rule 'pdflatex'`), with the
+/// reasons it listed before (`Changed files or newly in use/created:` and the files).
+fn latexmk_line(live: &mut Live, line: &str) -> Option<Step> {
+    let t = line.trim();
+    if live.reading {
+        match t {
+            "" => live.reading = false,
+            _ if line.starts_with(' ') => live.reasons.push(t.trim_matches('\'').to_string()),
+            _ => live.reading = false,
+        }
+    }
+    if t.starts_with("Changed files") || t.starts_with("Non-existent destination") {
+        live.reading = true;
+    } else if let Some(why) = t.strip_prefix("Reason or flag: ") {
+        live.reasons.push(why.trim_matches('\'').to_lowercase());
+    } else if let Some(rest) = t.strip_prefix("Run number ") {
+        let rule = rest.split_once(" of rule '")?.1.strip_suffix('\'')?.to_string();
+        let mut why = std::mem::take(&mut live.reasons);
+        why.dedup();
+        let why = match why.len() {
+            0 => String::new(),
+            1..=3 => why.join(", "),
+            n => format!("{}, … ({n} files)", why[..2].join(", ")),
+        };
+        return Some(Step::Rule(rule, why));
+    }
+    None
+}
+
+/// Ends what latexmk ran last: the pass, or the tool with its time.
+pub fn close_step() {
+    let running = live().view.now.is_some();
+    if running {
+        let stats = pass_ended(false);
+        live().stats.push(stats);
+    }
+    let mut live = live();
+    if let Some((row, at, why)) = live.tool.take() {
+        let why = if why.is_empty() { String::new() } else { format!("  {why}") };
+        live.view.tools.push(format!("{row}  {:.2} s{why}", at.elapsed().as_secs_f64()));
+    }
+}
+
+fn apply(step: Step) {
+    let Step::Rule(rule, why) = step;
+    close_step();
+    let engine = rule.ends_with("latex") || rule == "tex";
+    if engine {
+        let (n, last) = {
+            let mut live = live();
+            if let Some(p) = live.view.passes.last_mut() {
+                p.why = why;
+            }
+            let n = live.view.passes.len() + 1;
+            (n, Stats::like(&live.prev, n, false))
+        };
+        pass_started(n as u32, last);
+    } else {
+        live().tool = Some((rule, Instant::now(), why));
+    }
 }
 
 /// The build ended with `result`: a row of the history.
 pub fn build_ended(result: &str) {
+    close_step();
     let mut live = live();
     let secs = live.build.take().map_or(0.0, |b| b.elapsed().as_secs_f64());
     let at = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
@@ -339,10 +457,23 @@ pub fn pass_started(n: u32, last: Option<Stats>) {
 
 /// What the engine printed, while a pass runs.
 pub fn feed(bytes: &[u8]) {
-    let mut live = live();
-    if live.view.now.is_some() {
-        live.meter.feed(bytes);
+    let mut steps = Vec::new();
+    {
+        let mut live = live();
+        if live.view.now.is_some() {
+            live.meter.feed(bytes);
+        }
+        live.line.push_str(&String::from_utf8_lossy(bytes));
+        while let Some(i) = live.line.find('\n') {
+            let line: String = live.line.drain(..=i).collect();
+            let line = line.trim_end().to_string();
+            steps.extend(latexmk_line(&mut live, &line));
+            live.view.output.push(line);
+        }
+        let over = live.view.output.len().saturating_sub(OUTPUT);
+        live.view.output.drain(..over);
     }
+    steps.into_iter().for_each(apply);
 }
 
 /// The pass ended: what it printed, for the next build's estimate, and it as a row (its how and
@@ -361,6 +492,7 @@ pub fn pass_ended(format: bool) -> Stats {
 pub fn snapshot() -> View {
     let mut live = live();
     live.view.tick += 1;
+    live.view.pane = PANE.load(Ordering::SeqCst);
     let (started, meter, last) = (live.started, live.meter.clone(), live.last);
     if let Some(now) = live.view.now.as_mut() {
         now.secs = started.map_or(0.0, |s| s.elapsed().as_secs_f64());
@@ -419,7 +551,7 @@ fn draw_line() {
     let width = terminal_size::terminal_size_of(std::io::stderr()).map_or(80, |(w, _)| usize::from(w.0));
     let line = progress_line(now, width.saturating_sub(10), view.tick);
     let mut live = live();
-    if live.view.now.is_some() {
+    if live.view.now.is_some() && !(ECHO.load(Ordering::SeqCst) && !live.line.is_empty()) {
         eprint!("\r\x1b[2K\x1b[1;33m{:>9}\x1b[0m {}", "", line);
         let _ = std::io::stderr().flush();
         live.drawn = true;
@@ -452,13 +584,19 @@ pub fn render(view: &View, width: usize, height: usize) -> Vec<String> {
         (None, Some(last)) => last[3].clone(),
         (None, None) => "starting".into(),
     };
+    let format = match view.format.as_str() {
+        "" | "-" => String::new(),
+        f => format!("  format: {f}"),
+    };
     let mut top = vec![
         pad(format!(" satex compile  {}  [{state}]", view.doc)),
-        pad(format!(" {} via {}  format: {}", view.engine, view.system, view.format)),
+        pad(format!(" {} via {}{format}", view.engine, view.system)),
     ];
     let speedups: Vec<&str> =
-        [view.warm.as_str(), view.memoize.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
-    top.push(pad(format!(" {}  {}", view.plan, speedups.join("  "))));
+        [view.plan.as_str(), view.warm.as_str(), view.memoize.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+    if !speedups.is_empty() {
+        top.push(pad(format!(" {}", speedups.join("  "))));
+    }
     // passes: a bar each, long as its time against the longest
     let longest = view.passes.iter().map(|p| p.secs).fold(0.0, f64::max).max(1e-3);
     let span = (width / 4).clamp(8, 30);
@@ -474,8 +612,16 @@ pub fn render(view: &View, width: usize, height: usize) -> Vec<String> {
     if let Some(now) = &view.now {
         passes.push(format!(" {}", progress_line(now, width.saturating_sub(2), view.tick)));
     }
-    let findings: Vec<String> =
-        view.findings.iter().map(|(file, e, w)| format!(" {file:<30} {e:>4} err {w:>5} warn")).collect();
+    let wide = view.findings.iter().map(|(f, ..)| f.chars().count()).max().unwrap_or(0).min(40);
+    let findings: Vec<String> = view
+        .findings
+        .iter()
+        .map(|(file, e, w)| {
+            let parts: Vec<String> =
+                [(*e, "error"), (*w, "warning")].iter().filter(|(n, _)| *n > 0).map(|(n, t)| count(*n, t)).collect();
+            format!(" {file:<wide$}  {}", parts.join(", "))
+        })
+        .collect();
     let (errors, warnings) = view.findings.iter().fold((0, 0), |(a, b), (_, e, w)| (a + e, b + w));
     let found = format!("Findings: {}, {}{}", count(errors, "error"), count(warnings, "warning"), view.delta);
     // oldest first, as the log: the newest stay in view
@@ -483,7 +629,11 @@ pub fn render(view: &View, width: usize, height: usize) -> Vec<String> {
         view.history.iter().rev().map(|[at, n, s, r]| format!(" {at}  {n:<10} {s:>9}  {r}")).collect();
     let tools: Vec<String> = view.tools.iter().map(|t| format!(" {t}")).collect();
     let footer = pad(format!(" {}", if view.watch.is_empty() { "single build" } else { &view.watch }));
-    let keys = "q quit  r rebuild ";
+    let pane = view.pane;
+    let keys = match pane {
+        0 => "l log  i findings  r rebuild  q quit ",
+        _ => "esc back  r rebuild  q quit ",
+    };
     let footer = cut(&footer, width.saturating_sub(keys.len())) + keys;
     // sections in order, the log takes the rest
     let tall = height >= 30;
@@ -495,19 +645,39 @@ pub fn render(view: &View, width: usize, height: usize) -> Vec<String> {
         ("History", &history, if tall { 8 } else { 3 }, true),
     ];
     let mut rows = top;
-    for (title, lines, most, last) in sections {
+    // `l` and `i`: one list in all the room, the output's last lines, the findings' first
+    let full: Option<(&str, &[String], bool)> = match pane {
+        1 => Some(("Output (l)", &view.output, true)),
+        2 => Some(("Findings (i)", &view.messages, false)),
+        _ => None,
+    };
+    if let Some((title, lines, last)) = full {
         rows.push(rule(title));
-        let shown = lines.len().min(most);
-        let from = if last { lines.len() - shown } else { 0 };
-        rows.extend(lines[from..from + shown].iter().map(|l| pad(l.clone())));
+        let room = height.saturating_sub(rows.len() + 1);
+        let from = if last { lines.len().saturating_sub(room) } else { 0 };
+        rows.extend(lines[from..].iter().take(room).map(|l| pad(format!(" {l}"))));
         if lines.is_empty() {
-            rows.push(pad(" -".into()));
+            rows.push(pad(" none".into()));
         }
+    } else {
+        // an empty section is left out: what is not there takes no rows
+        for (title, lines, most, last) in sections {
+            if lines.is_empty() && title != "Passes" {
+                continue;
+            }
+            rows.push(rule(title));
+            let shown = lines.len().min(most);
+            let from = if last { lines.len() - shown } else { 0 };
+            rows.extend(lines[from..from + shown].iter().map(|l| pad(l.clone())));
+            if lines.is_empty() {
+                rows.push(pad(" waiting for the first pass".into()));
+            }
+        }
+        rows.push(rule("Log"));
+        let room = height.saturating_sub(rows.len() + 1);
+        let log = &view.log[view.log.len().saturating_sub(room)..];
+        rows.extend(log.iter().map(|l| pad(format!(" {}", l.trim_start()))));
     }
-    rows.push(rule("Log"));
-    let room = height.saturating_sub(rows.len() + 1);
-    let log = &view.log[view.log.len().saturating_sub(room)..];
-    rows.extend(log.iter().map(|l| pad(format!(" {}", l.trim_start()))));
     rows.truncate(height.saturating_sub(1));
     while rows.len() + 1 < height {
         rows.push(pad(String::new()));
@@ -561,6 +731,10 @@ impl Screen {
                 };
                 match key[0] {
                     b'r' | b'R' => REBUILD.store(true, Ordering::SeqCst),
+                    // a pane toggles; Esc (alone or opening an arrow key's sequence) and `b` go back
+                    b'l' | b'L' => toggle(1),
+                    b'i' | b'I' => toggle(2),
+                    27 | b'b' | b'B' => PANE.store(0, Ordering::SeqCst),
                     // Ctrl+C and Ctrl+D: raw mode sends them as bytes
                     b'q' | b'Q' | 3 | 4 if busy => {
                         restore();
@@ -576,7 +750,8 @@ impl Screen {
             while SCREEN.load(Ordering::SeqCst) {
                 let size = terminal_size::terminal_size_of(&out).map(|(w, h)| (usize::from(w.0), usize::from(h.0)));
                 let size = size.filter(|&(w, h)| w > 0 && h > 0).unwrap_or((80, 24));
-                let rows = render(&snapshot(), size.0, size.1);
+                // the last column stays free: a terminal wraps a row that fills it (VS Code's does)
+                let rows = render(&snapshot(), size.0.saturating_sub(1).max(1), size.1);
                 if (&rows, size) != (&shown.0, shown.1) {
                     let mut frame = String::new();
                     // a resize leaves old rows: the screen is cleared first
@@ -620,6 +795,12 @@ pub fn restore() {
     if let Some(saved) = SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
         stty(&[&saved]);
     }
+}
+
+/// Shows pane `p`, or the board when it is up.
+fn toggle(p: u8) {
+    let was = PANE.load(Ordering::SeqCst);
+    PANE.store(if was == p { 0 } else { p }, Ordering::SeqCst);
 }
 
 /// Whether the full screen is up.
@@ -698,7 +879,7 @@ mod tests {
             watch: "watching 22 files, auto-rebuild".into(),
             history: vec![["12:00:00".into(), "2 passes".into(), "3.10 s".into(), "1 error".into()]],
             log: (1..=30).map(|i| format!("line {i}")).collect(),
-            tick: 0,
+            ..View::default()
         }
     }
 
@@ -712,7 +893,7 @@ mod tests {
             assert_eq!(rows.len(), height);
             assert!(rows.iter().all(|r| r.chars().count() == width), "{rows:#?}");
             assert!(rows[0].contains("thesis.tex") && rows[0].contains("[pass 2]"), "{rows:#?}");
-            assert!(rows[height - 1].ends_with("q quit  r rebuild "), "{rows:#?}");
+            assert!(rows[height - 1].ends_with("r rebuild  q quit "), "{rows:#?}");
         }
     }
 
@@ -730,8 +911,8 @@ mod tests {
 -- Tools -----------------------------------------------------------------------
  bibtex skipped (unchanged)
 -- Findings: 1 error, 3 warnings (+1 new, -2 fixed) ----------------------------
- chap3.tex                         1 err     2 warn
- thesis.tex                        0 err     1 warn
+ chap3.tex   1 error, 2 warnings
+ thesis.tex  1 warning
 -- History ---------------------------------------------------------------------
  12:00:00  2 passes      3.10 s  1 error
 -- Log -------------------------------------------------------------------------
@@ -744,7 +925,7 @@ mod tests {
  line 28
  line 29
  line 30
- watching 22 files, auto-rebuild                              q quit  r rebuild";
+ watching 22 files, auto-rebuild           l log  i findings  r rebuild  q quit";
         assert_eq!(small, golden);
         let big = render(&sample(), 120, 40);
         // the taller screen shows more of the log, newest last, above the keys
@@ -779,5 +960,45 @@ mod tests {
         assert!(frames.iter().all(|f| f.chars().count() == 12 && f.matches('=').count() == 3), "{frames:?}");
         assert!(frames.windows(2).any(|w| w[0] != w[1]));
         assert_eq!(bar(Some(0.5), 12, 0), "[#####-----]");
+    }
+
+    /// Intuition: latexmk runs the engine and the tools itself; its `Run number` lines are the
+    /// passes and tools of the board, its reasons why the next pass runs. Pins a latexmk build
+    /// whose board showed no pass and no tool.
+    #[test]
+    fn latexmk_runs_are_passes_and_tools() {
+        build_started();
+        let out = "Latexmk: applying rule 'pdflatex'...\nRule 'pdflatex':  Reasons for rerun\n\
+            Category 'other':\n    Reason or flag: 'Initial set up of rule'\n------------\n\
+            Run number 1 of rule 'pdflatex'\n------------\n(./a.tex [1])\n\
+            Rule 'bibtex a':  Reasons for rerun\n    Reason or flag: 'Initial set up of rule'\n\
+            Run number 1 of rule 'bibtex a'\nRule 'pdflatex':  Reasons for rerun\n\
+            Changed files or newly in use/created:\n  a.aux\n  a.bbl\n\n\
+            Run number 2 of rule 'pdflatex'\n(./a.tex [1])\n";
+        // in pieces, as a pipe gives it
+        for chunk in out.as_bytes().chunks(7) {
+            feed(chunk);
+        }
+        build_ended("ok");
+        let v = snapshot();
+        assert_eq!(v.passes.iter().map(|p| p.n).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(v.passes[0].why, "a.aux, a.bbl");
+        assert_eq!(v.tools.len(), 1);
+        assert!(v.tools[0].starts_with("bibtex a") && v.tools[0].ends_with("initial set up of rule"), "{:?}", v.tools);
+        assert!(v.output.iter().any(|l| l == "Run number 2 of rule 'pdflatex'"));
+    }
+
+    /// Intuition: `l` and `i` give one list all the rows. Pins the board without the tools'
+    /// output or the findings' messages.
+    #[test]
+    fn a_pane_fills_the_screen_with_its_list() {
+        let mut view = sample();
+        view.messages = (0..50).map(|i| format!("a.tex:{i}  W1  word")).collect();
+        view.pane = 2;
+        let rows = render(&view, 60, 20);
+        assert_eq!(rows.len(), 20);
+        assert!(rows.iter().any(|r| r.starts_with("-- Findings (i)")));
+        assert!(rows.iter().filter(|r| r.contains("W1")).count() >= 15);
+        assert!(rows[19].contains("esc back"));
     }
 }

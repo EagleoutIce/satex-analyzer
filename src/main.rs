@@ -178,12 +178,13 @@ fn main() {
         return satex::cli::warm::reap(Path::new(&keep));
     }
     // a format dumped aside of a build (src/cli/compile.rs): not a command of the user's
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(5).collect();
-    if let [flag, dir, file, job, keep] = &args[..]
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(6).collect();
+    if let [flag, dir, file, job, keep, rest @ ..] = &args[..]
         && flag == satex::cli::compile::DUMP
     {
         let text = |s: &std::ffi::OsString| s.to_string_lossy().into_owned();
-        return satex::cli::compile::Dump::aside(Path::new(dir), &text(file), &text(job), Path::new(keep));
+        let shell = rest.first().is_some_and(|s| s == "shell");
+        return satex::cli::compile::Dump::aside(Path::new(dir), &text(file), &text(job), Path::new(keep), shell);
     }
     // On a thread with `limits.stack` at its default, whatever stack the shell gives.
     #[cfg(not(target_os = "emscripten"))]

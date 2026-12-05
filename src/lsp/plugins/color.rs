@@ -115,8 +115,9 @@ fn group(analysis: &Analysis, c: &ColorDef) -> String {
     let short = analysis.files.get(usize::from(c.span.file)).map_or("", |f| f.short.as_str());
     let base = short.rsplit('/').next().unwrap_or(short);
     match base.rsplit_once('.') {
-        // a format file (latex.ltx) is the kernel
-        Some((_, "ltx" | "fmt")) => "kernel".into(),
+        // the kernel's source (latex.ltx); a format holds what its preamble loaded too, xcolor's colors among them
+        Some((_, "ltx")) => "kernel".into(),
+        Some((_, "fmt")) => "format".into(),
         Some((stem, _)) => stem.into(),
         None => base.into(),
     }

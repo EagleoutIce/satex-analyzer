@@ -3271,6 +3271,20 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, typed: &str, env: bool) -> Ve
             .into_iter()
             .filter(|(_, p)| !crate::linter::shared::loaded(analysis, p))
             .collect();
+    // a package the text loads but the run has not read yet (an edit since): it, or one loading or
+    // defining more than the proposed package, already brings the name
+    let fresh: Vec<String> = crate::linter::shared::preamble_packages(doc.body())
+        .into_iter()
+        .filter(|q| !crate::linter::shared::loaded(analysis, q))
+        .collect();
+    let brought = |n: &str, p: &str| {
+        fresh.iter().any(|q| {
+            q == p
+                || crate::linter::shared::package_loads(analysis, q, p)
+                || crate::linter::shared::wider_packages(analysis, p, n).contains(q)
+        })
+    };
+    found.retain(|(n, p)| !brought(n, p));
     // the seed's names first where the index cannot tell their package, each only with its package installed
     let seeded = cfg.unloaded_seed.iter().filter_map(|(key, p)| {
         let n = if env { (!key.starts_with('\\')).then_some(key.as_str())? } else { key.strip_prefix('\\')? };

@@ -62,7 +62,7 @@ impl Project {
                 settings.push((OUTPUT_FLAG.to_string(), dir));
             }
             let paths = match tool {
-                "latexmk" => latexmkrc_paths(&path),
+                "latexmk" => latexmkrc_paths(&path, root),
                 "make" => makefile_paths(&path),
                 _ => Vec::new(),
             };
@@ -74,7 +74,7 @@ impl Project {
         if let Some(home) = crate::project::paths::home_dir() {
             let global = home.join(".latexmkrc");
             if global.is_file() && !files.iter().any(|f| f.path == global) {
-                let paths = latexmkrc_paths(&global);
+                let paths = latexmkrc_paths(&global, root);
                 if !paths.is_empty() {
                     files.push(BuildFile { tool: "latexmk", path: global, settings: Vec::new(), paths });
                 }
@@ -252,6 +252,29 @@ fn quoted_literal(text: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
+/// A Perl string of literals and `getcwd()`/`cwd()` joined by `.`, as a latexmkrc spells a path.
+fn perl_string(text: &str, cwd: &Path) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text.trim();
+    loop {
+        if let Some(after) =
+            ["Cwd::getcwd()", "getcwd()", "Cwd::cwd()", "cwd()"].iter().find_map(|c| rest.strip_prefix(c))
+        {
+            out.push_str(&cwd.display().to_string());
+            rest = after;
+        } else {
+            let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+            let end = rest[1..].find(quote)? + 1;
+            out.push_str(&rest[1..end]);
+            rest = &rest[end + 1..];
+        }
+        match rest.trim_start().strip_prefix('.') {
+            Some(after) => rest = after.trim_start(),
+            None => return Some(out),
+        }
+    }
+}
+
 fn add_kpse_path(out: &mut Vec<(String, String)>, variable: &str, value: String) {
     if !crate::project::paths::VARIABLES.contains(&variable) || value.is_empty() {
         return;
@@ -267,9 +290,12 @@ fn add_kpse_path(out: &mut Vec<(String, String)>, variable: &str, value: String)
 
 /// The kpathsea path variables a `latexmkrc` sets: `ensure_path('VAR', dir,
 /// …)` adds directories to it (latexmk manual, "ensure_path"), and
-/// `$ENV{'VAR'} = '…'` sets it outright.  Only a literal call or assignment
-/// on one line is read, the same restriction as [`latexmk_settings`].
-fn latexmkrc_paths(path: &Path) -> Vec<(String, String)> {
+/// `$ENV{'VAR'} = '…'` sets it outright.  Only a call or assignment on one
+/// line is read, the same restriction as [`latexmk_settings`]; its values are
+/// literals joined by Perl's `.`, where `getcwd()` is `cwd`, the project
+/// directory latexmk runs in.
+fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
+    let quoted_literal = |text: &str| perl_string(text, cwd);
     let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
     let mut out: Vec<(String, String)> = Vec::new();
     for raw in text.lines() {
@@ -353,6 +379,22 @@ mod tests {
         std::fs::write(&rc, "$out_dir = 'build'; # where the PDF goes\n$pdf_mode = 1; # pdflatex\n").unwrap();
         let pairs = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
         assert_eq!(latexmk_settings(&rc), pairs(&[("out_dir", "build"), ("pdf_mode", "1")]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: a latexmkrc names its bundled packages relative to where latexmk runs,
+    /// `getcwd() . '/lib/pkg'`. Pins such a package reported as not installed.
+    #[test]
+    fn ensure_path_joins_the_working_directory() {
+        let sep = crate::project::paths::SEPARATOR;
+        let dir = std::env::temp_dir().join(format!("satex-ensure-path-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let rc = dir.join(".latexmkrc");
+        std::fs::write(&rc, "use Cwd;\nensure_path('TEXINPUTS', getcwd() . '/lib/a', 'lib/b', cwd().\"/c\");\n")
+            .unwrap();
+        let at = Path::new("/project");
+        let want = ["/project/lib/a", "lib/b", "/project/c"].join(&sep.to_string());
+        assert_eq!(latexmkrc_paths(&rc, at), vec![("TEXINPUTS".to_string(), want)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

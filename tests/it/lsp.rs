@@ -8178,6 +8178,36 @@ fn names_of_packages_not_loaded_are_offered_with_their_load() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A package the preamble loads that the last run has not read (an edit since, its run under way) brings its names:
+/// completion offers `\textcolor` without loading `color` beside the `xcolor` just added. Pins `\usepackage{color}`
+/// written under a fresh `\usepackage{xcolor}` (user 2026-12-05).
+#[test]
+fn a_package_the_text_loads_already_is_not_added_again() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\textcol\n\\end{document}\n";
+    let (mut server, uri, dir) = open_with("stale-load", text, &[], &["lsp.debounce_ms=60000"]);
+    let loads = |items: &[Value]| -> Vec<String> {
+        let found = items.iter().find(|i| i["label"] == "textcolor");
+        found
+            .and_then(|i| i["additionalTextEdits"][0]["newText"].as_str())
+            .unwrap_or_default()
+            .to_string()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+    let before = complete(&mut server, &uri, 2, 8);
+    assert!(!loads(&before).is_empty(), "offered with its load at first: {:?}", labels(&before));
+    let edited = text.replace("\\begin{document}", "\\usepackage{xcolor}\n\\begin{document}");
+    server.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": edited }] }),
+    );
+    let after = complete(&mut server, &uri, 3, 8);
+    assert!(loads(&after).is_empty(), "{:?}", loads(&after));
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An environment a package defines with `\newenvironment{align}` (amsmath) is in the installation's index: the
 /// index learns `newenvironment` and its `end` partner from runs, so `\begin{alig` offers `align` with
 /// `\usepackage{amsmath}`. Pins the index knowing only amstex's `\def\align`: align came with the obsolete amstex,

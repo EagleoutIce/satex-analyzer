@@ -844,6 +844,25 @@ fn uncommented(text: &str) -> String {
     out
 }
 
+/// The packages `text`'s preamble loads by name (`\\usepackage`, `\\RequirePackage`), the run seen or not.
+pub fn preamble_packages(text: &str) -> Vec<String> {
+    let code = uncommented(text);
+    let pre = &code[..code.find("\\begin{document}").unwrap_or(code.len())];
+    let mut out = Vec::new();
+    for k in ["\\usepackage", "\\RequirePackage"] {
+        for (i, _) in pre.match_indices(k) {
+            let mut r = pre[i + k.len()..].trim_start();
+            if let Some(o) = r.strip_prefix('[') {
+                r = o.find(']').map_or("", |j| &o[j + 1..]).trim_start();
+            }
+            let Some(list) = r.strip_prefix('{') else { continue };
+            let Some(close) = list.find('}') else { continue };
+            out.extend(list[..close].split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()));
+        }
+    }
+    out
+}
+
 /// Where the load of `items` by `\\cmd` (`usepackage`, `usetikzlibrary`, `usepgflibrary`) goes in `text`'s preamble, as
 /// (byte offset, text to insert); `None` when its calls list every item already. Packages are seen by `\\usepackage` and
 /// `\\RequirePackage`, libraries by either library command (TikZ's reads pgf's). A library missing joins the last call of

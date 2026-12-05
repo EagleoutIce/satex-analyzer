@@ -295,6 +295,7 @@ pub fn watch(
         super::board::build_ended(&result);
         super::board::set(|v| {
             v.findings = by_file(&records);
+            v.messages = messages(&records);
             v.delta = if came + went > 0 { delta } else { String::new() };
         });
         match screen() {
@@ -370,6 +371,22 @@ impl Judge {
 fn tally(records: &[Record]) -> (usize, usize) {
     let errors = records.iter().filter(|r| r["severity"] == "error").count();
     (errors, records.len() - errors)
+}
+
+/// Each finding as `file:line  code  message`, errors first.
+fn messages(records: &[Record]) -> Vec<String> {
+    let text = |r: &Record, k: &str| r.get(k).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string));
+    let mut out: Vec<(bool, String)> = records
+        .iter()
+        .map(|r| {
+            let at = format!("{}:{}", text(r, "file").unwrap_or_default(), text(r, "line").unwrap_or_default());
+            let code = text(r, "code").unwrap_or_default();
+            let message = text(r, "message").unwrap_or_default().replace('\n', " ");
+            (r["severity"] != "error", format!("{at:<28} {code:<6} {message}"))
+        })
+        .collect();
+    out.sort_by_key(|(warning, _)| *warning);
+    out.into_iter().map(|(_, m)| m).collect()
 }
 
 /// Errors and warnings per file, the most errors first.
@@ -594,7 +611,50 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                     _ => "-pdf",
                 });
             }
-            build("latexmk", &args, file, &dir)?
+            // the preamble from a format of ours: latexmk's own engine command (the latexmkrc's, a
+            // `flock` or `-shell-escape` kept) gets `-fmt` before its options
+            let command = project.setting("pdflatex").unwrap_or("pdflatex %O %S");
+            let shell = command.contains("-shell-escape") || command.contains("--shell-escape");
+            let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
+            let dump = match () {
+                _ if !latex || program != "pdflatex" => None,
+                _ if !command.contains("%O") || now.contains("{memoize}") => None,
+                _ => Dump::of(&now, file, &job, &dir, &format_root(analysis, &place), shell),
+            };
+            let keep = place.keep();
+            let _ = std::fs::create_dir_all(&keep);
+            let state = dump.as_ref().map_or_else(|| "none".to_string(), Dump::state);
+            let fmt = dump.as_ref().filter(|d| d.usable()).map(|d| d.linked(&keep).display().to_string());
+            let rule = fmt
+                .as_ref()
+                .filter(|f| !f.contains(['{', '}', '"']))
+                // the path a Perl string of its own: a `/` or `$` in it is never read as the substitution's
+                .map(|f| [format!("$satex_fmt = q{{{f}}}"), r#"$pdflatex =~ s/%O/-fmt="$satex_fmt" %O/"#.to_string()]);
+            let mut args: Vec<&str> = args;
+            for e in rule.iter().flatten() {
+                args.extend(["-e", e.as_str()]);
+            }
+            let counted = keep.join(format!("{job}.latexmk-stats"));
+            let last = super::board::Stats::load(&counted);
+            let runs = match last.len() {
+                0 => "first build".to_string(),
+                n => format!("~{}", super::board::count(n, "run")),
+            };
+            super::board::last_stats(last);
+            super::board::set(|v| (v.format, v.plan) = (state, format!("latexmk, {runs}")));
+            let status = build("latexmk", &args, file, &dir)?;
+            super::board::close_step();
+            super::board::Stats::store(&counted, &super::board::stats());
+            if let Some(d) = dump.filter(|_| rule.is_some()) {
+                let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+                // the format broke a pass where the preamble does not: never again, the next build reads the preamble
+                if log.contains(BROKEN) {
+                    d.refuse();
+                } else {
+                    preamble = d.said();
+                }
+            }
+            status
         }
         "satex" => {
             let at = out_dir.clone().unwrap_or_else(|| dir.clone());
@@ -764,7 +824,7 @@ fn own(
         _ if source.starts_with("%&") => Some("%& line"),
         _ => None,
     };
-    let mut dump = if none.is_none() { Dump::of(source, file, job, dir, store) } else { None };
+    let mut dump = if none.is_none() { Dump::of(source, file, job, dir, store, false) } else { None };
     let pointer = keep.join(format!("{job}.format"));
     let _ = match &dump {
         Some(d) => std::fs::write(&pointer, d.fmt.display().to_string()),
@@ -1253,6 +1313,8 @@ pub struct Dump {
     file: String,
     /// Where the formats of all projects are.
     root: PathBuf,
+    /// Dumped with shell escape, as the build's engine runs: a preamble's `\\write18` runs then.
+    shell: bool,
 }
 
 /// `satex`'s first argument for [`Dump::aside`], then the directory, the main file, the job and the keep.
@@ -1262,23 +1324,23 @@ impl Dump {
     /// The format of `source`'s preamble, None where it has none to dump.
     /// It lives in `root`, in a directory of the project and preamble: another project or
     /// preamble never takes its place, and a preamble switched back to finds its format.
-    fn of(source: &str, file: &str, job: &str, dir: &Path, root: &Path) -> Option<Dump> {
+    fn of(source: &str, file: &str, job: &str, dir: &Path, root: &Path, shell: bool) -> Option<Dump> {
         let preamble = &source[..source.find("\\begin{document}")?];
         // a `%&format` line picks a format of its own
         if source.starts_with("%&") {
             return None;
         }
-        let head = format!("{:016x}\n", hash(preamble.as_bytes()));
+        let head = format!("{:016x}{}\n", hash(preamble.as_bytes()), if shell { " shell" } else { "" });
         let main = dir.join(file).canonicalize().ok();
         let project = format!("{}/{job}", dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).display());
-        let at = root.join(format!("{:016x}-{:016x}", hash(project.as_bytes()), hash(preamble.as_bytes())));
+        let at = root.join(format!("{:016x}-{:016x}", hash(project.as_bytes()), hash(head.as_bytes())));
         std::fs::create_dir_all(&at).ok()?;
         let (preamble, dir, file, root) = (preamble.to_string(), dir.to_path_buf(), file.to_string(), root.into());
-        let own = Dump { fmt: at.join(job), head, preamble, main, dir, file, root };
+        let own = Dump { fmt: at.join(job), head, preamble, main, dir, file, root, shell };
         // Another project's format of this preamble whose files are as here (a copy of this project,
         // the gui's build directory) serves as well: its key names the files in the project by
         // their place in it.
-        let suffix = format!("-{:016x}", hash(own.preamble.as_bytes()));
+        let suffix = format!("-{:016x}", hash(own.head.as_bytes()));
         let ready = |d: &Dump| d.fresh().is_some() && d.fmt.with_file_name(format!("{job}.fmt")).is_file();
         if ready(&own) {
             return Some(own);
@@ -1390,6 +1452,7 @@ impl Dump {
         let job = self.fmt.file_name().unwrap_or_default();
         let mut command = super::cache::background::detached(&satex, None, true);
         command.arg(DUMP).args([self.dir.as_os_str(), self.file.as_ref(), job, self.root.as_os_str()]);
+        command.args(self.shell.then_some("shell"));
         command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
         command.stderr(std::process::Stdio::null());
         // reaped by a thread: a long-lived caller (`satex gui`) keeps no zombie
@@ -1400,9 +1463,9 @@ impl Dump {
 
     /// `satex --compile-dump DIR FILE JOB ROOT`: dumps the format of `FILE`'s preamble and proves it,
     /// then writes its key. One at a time per job (the lock).
-    pub fn aside(dir: &Path, file: &str, job: &str, keep: &Path) {
+    pub fn aside(dir: &Path, file: &str, job: &str, keep: &Path, shell: bool) {
         let Ok(source) = std::fs::read(dir.join(file)) else { return };
-        let Some(dump) = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, keep) else { return };
+        let Some(dump) = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, keep, shell) else { return };
         let Some(_lock) = dump.lock().filter(|_| dump.done().is_none()) else { return };
         let run = |program: &str, args: &[&str]| {
             let mut command = Command::new(program);
@@ -1413,7 +1476,8 @@ impl Dump {
         let out = format!("-output-directory={}", dump.fmt.parent().unwrap_or(keep).display());
         let name = format!("-jobname={job}");
         let ini = ["-ini", "-interaction=nonstopmode", "-file-line-error", "-recorder"];
-        let dumped = run("pdftex", &[&ini[..], &[&out, &name, "&pdflatex", "mylatexformat.ltx", file]].concat());
+        let shell: &[&str] = if shell { &["-shell-escape"] } else { &[] };
+        let dumped = run("pdftex", &[&ini[..], shell, &[&out, &name, "&pdflatex", "mylatexformat.ltx", file]].concat());
         let fls = std::fs::read_to_string(dump.fmt.with_extension("fls")).unwrap_or_default();
         let mut inputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).collect();
         inputs.sort_unstable();
@@ -1455,7 +1519,8 @@ impl Dump {
             format!("-fmt={}", self.fmt.display()),
             probe.display().to_string(),
         ];
-        let ran = written && run("pdflatex", &args.each_ref().map(String::as_str));
+        let args: Vec<String> = self.shell.then(|| "-shell-escape".to_string()).into_iter().chain(args).collect();
+        let ran = written && run("pdflatex", &args.iter().map(String::as_str).collect::<Vec<_>>());
         let log = std::fs::read_to_string(at.join(format!("{job}.log"))).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&at);
         ran && !log.contains(BROKEN) && !parse_log(&log, &self.dir).iter().any(|l| l.error)
@@ -1718,11 +1783,13 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
         .stderr(if quiet { std::process::Stdio::null() } else { std::process::Stdio::inherit() })
         .spawn()
         .map_err(|e| format!("cannot run {program}: {e}"))?;
+    super::board::ECHO.store(!quiet, std::sync::atomic::Ordering::SeqCst);
     if let Some(mut piped) = child.stdout.take() {
         let mut chunk = [0u8; 4096];
         while let Ok(n @ 1..) = std::io::Read::read(&mut piped, &mut chunk) {
             super::board::feed(&chunk[..n]);
             if !quiet {
+                super::board::clear_line();
                 let _ = std::io::Write::write_all(&mut std::io::stderr(), &chunk[..n]);
             }
         }
