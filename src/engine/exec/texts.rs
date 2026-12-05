@@ -83,19 +83,11 @@ impl Machine<'_> {
     pub(super) fn produce_text(&mut self, kind: TextOf, by: Sym, span: Span) {
         let mut at = span;
         let text = match kind {
-            TextOf::JobName => {
-                let text = self.ambient_text(crate::analysis::machine::JOB_NAME, span);
-                text.map_or_else(
-                    || self.job_name(),
-                    |text| {
-                        let chars = text.iter().filter_map(|t| match t.tok {
-                            Tok::Chr(c, _) => Some(c),
-                            _ => None,
-                        });
-                        chars.collect()
-                    },
-                )
-            }
+            // Its characters as the engine input holds them, tagged in a recorded load.
+            TextOf::JobName => match self.ambient_text(crate::analysis::machine::JOB_NAME, span) {
+                Some(text) => return self.unread_all(&text),
+                None => self.job_name(),
+            },
             // Arms of a test inside the scan join at its end.
             TextOf::Number | TextOf::Roman => match self.scan_number_joined() {
                 Some(value) if kind == TextOf::Roman => roman(value),

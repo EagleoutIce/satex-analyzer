@@ -113,13 +113,118 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The text of the engine input `name` ([`CREATION_DATE`], [`JOB_NAME`]) at `span`, read
-    /// as the meaning of a name no document spells: a package cache keys a segment that
-    /// looks at the text on it, and fills it in where an `\edef` only stores it.
+    /// The parameters of the engine inputs' texts ([`AMBIENT`]): each character's code, and
+    /// the text's length and spaces. Installed once the format is in place: the names a
+    /// kernel cache is keyed on are the ones made before it ([`Machine::kernel_keys`]).
+    pub(in crate::analysis) fn install_ambient(&mut self) {
+        for name in AMBIENT {
+            let sym = self.intern(name);
+            let text = self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
+            let text = text.unwrap_or_default();
+            let mut shape = (text.len() <= AMBIENT_SPAN).then_some(text.len() as i64);
+            for (i, t) in text.iter().enumerate() {
+                let (Some(h), Tok::Chr(c, cat)) = (shape, t.tok) else {
+                    shape = None;
+                    break;
+                };
+                let leaf = self.intern(&format!("{name} {i}"));
+                self.env.set_value(leaf, crate::engine::value::Value::Int(i64::from(u32::from(c))), true);
+                shape = Some(h.wrapping_mul(31).wrapping_add(cat as i64));
+            }
+            let leaf = self.intern(&format!("{name} shape"));
+            self.env.set_value(
+                leaf,
+                shape.map_or(crate::engine::value::Value::Unknown, crate::engine::value::Value::Int),
+                true,
+            );
+        }
+    }
+
+    /// The text of the engine input `name` ([`AMBIENT`]) at `span`, the meaning of a name no
+    /// document spells. A recorded load gets each character tagged with its place in the
+    /// text ([`Span::TAG`]): the characters are parameters, read one by one where the load
+    /// looks at them ([`Machine::ambient_read`]) and filled in where it only stores them.
+    /// Elsewhere the whole text is read.
     pub(crate) fn ambient_text(&mut self, name: &str, span: Span) -> Option<Vec<Token>> {
         let sym = self.intern(name);
+        let source = AMBIENT.iter().position(|n| *n == name);
+        let shape = self.intern(&format!("{name} shape"));
+        if let Some(source) = source
+            && self.package_capture.is_some()
+            && self.env.symbolic()
+            && self.env.peek(shape.0).is_some_and(|b| b.value.as_int().is_some())
+        {
+            let text = self.env.peek(sym.0)?.meaning.as_macro()?.replacement_text.clone();
+            let tag = |i: usize| Span::TAG | (source * AMBIENT_SPAN + i) as u32;
+            return Some(
+                text.iter().enumerate().map(|(i, t)| Token::new(t.tok, Span { col: tag(i), ..span })).collect(),
+            );
+        }
         let text = self.env.meaning(sym).as_macro()?.replacement_text.clone();
         Some(text.iter().map(|t| Token::new(t.tok, span)).collect())
+    }
+
+    /// The parameter an ambient character's `tag` stands for: its code.
+    pub(crate) fn ambient_leaf(&mut self, tag: u32) -> Sym {
+        let (source, i) = (tag as usize / AMBIENT_SPAN, tag as usize % AMBIENT_SPAN);
+        self.intern(&format!("{} {i}", AMBIENT[source.min(AMBIENT.len() - 1)]))
+    }
+
+    /// An ambient character `t` is read. Moved along (a macro argument, a `\def` body, no
+    /// delimiter of its category to meet) it depends on the text's shape only: its length and
+    /// where its spaces are. Anything else looks at it: the load depends on that character. A call
+    /// recorded around it keeps no effect: a replay would put another call's characters.
+    pub(super) fn ambient_read(&mut self, t: Token) {
+        let Some(tag) = t.span.tag() else { return };
+        self.leak_call_recs();
+        let moved = match (self.moving, t.tok) {
+            (Some(cats), Tok::Chr(_, cat)) => cats & 1 << cat as u32 == 0 && self.env.symbolic(),
+            _ => false,
+        };
+        let leaf = match moved {
+            true => {
+                let name = AMBIENT[(tag as usize / AMBIENT_SPAN).min(AMBIENT.len() - 1)];
+                self.intern(&format!("{name} shape"))
+            }
+            false => self.ambient_leaf(tag),
+        };
+        self.env.note_read(leaf, crate::engine::env::ReadKind::Value);
+    }
+
+    /// Something looks at `tokens` as a whole: each ambient character among them is read.
+    pub(crate) fn ambient_pin(&mut self, tokens: &[Vec<Token>]) {
+        for tag in tokens.iter().flatten().filter_map(|t| t.span.tag()) {
+            let leaf = self.ambient_leaf(tag);
+            self.env.note_read(leaf, crate::engine::env::ReadKind::Value);
+        }
+    }
+
+    /// The holes the ambient characters in `name`'s text make ([`Machine::keep_holes`]): an
+    /// engine input's whole text, in order, is one hole of any length, else a hole per character.
+    pub(crate) fn ambient_holes(&mut self, name: Sym) -> Vec<crate::engine::env::Hole> {
+        use crate::engine::env::{Expr, Hole, Src};
+        let Some(m) = self.env.peek(name.0).and_then(|b| b.meaning.as_macro()) else { return Vec::new() };
+        let tags: Vec<(usize, u32)> =
+            m.replacement_text.iter().enumerate().filter_map(|(i, t)| Some((i, t.span.tag()?))).collect();
+        let mut holes = Vec::new();
+        let mut k = 0;
+        while let Some(&(at, tag)) = tags.get(k) {
+            let source = AMBIENT[(tag as usize / AMBIENT_SPAN).min(AMBIENT.len() - 1)];
+            let sym = self.intern(source);
+            let len = self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map_or(0, |m| m.replacement_text.len());
+            let whole = tag as usize % AMBIENT_SPAN == 0
+                && len > 0
+                && (0..len).all(|i| tags.get(k + i) == Some(&(at + i, tag + i as u32)));
+            if whole {
+                holes.push(Hole { at: at as u32, len: len as u32, src: Src::TextOf(sym) });
+                k += len;
+                continue;
+            }
+            let leaf = Rc::new(Expr::Leaf(self.ambient_leaf(tag)));
+            holes.push(Hole { at: at as u32, len: 1, src: Src::Chr(leaf) });
+            k += 1;
+        }
+        holes
     }
 
     /// The name whose text an expandable primitive of meaning `meaning` prints, if it

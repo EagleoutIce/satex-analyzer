@@ -28,7 +28,8 @@ impl<'a> Machine<'a> {
         // Text a join or a gap left: what the path does next is not known exactly.
         // What it may do is done: the names its text holds, or the macros a
         // join left it one of (D11); a name of no known shape is reported.
-        let meaning = self.env.meaning(sym);
+        // Read to expand: a text of ambient characters moves them along ([`Env::meaning_to_move`]).
+        let meaning = self.env.meaning_to_move(sym);
         let unknown = matches!(meaning, Meaning::Unknown);
         if unknown {
             self.approximated = true;
@@ -462,7 +463,7 @@ impl<'a> Machine<'a> {
         let (vague, mut v, mut walks) = (self.approximated, crate::engine::tex::NameHash.build_hasher(), false);
         for a in arguments {
             a.len().hash(&mut h);
-            a.iter().for_each(|t| h.write_u64(t.tok.word()));
+            a.iter().for_each(|t| h.write_u64(t.key_word()));
             walks |= vague && self.vague_hash(a, &mut v);
         }
         // Each level's hash is chained onto the levels under it and kept with its frame
@@ -499,7 +500,7 @@ impl<'a> Machine<'a> {
                         e => {
                             let mut g = crate::engine::tex::NameHash.build_hasher();
                             rest.len().hash(&mut g);
-                            window.iter().for_each(|t| g.write_u64(t.tok.word()));
+                            window.iter().for_each(|t| g.write_u64(t.key_word()));
                             e.insert((toks.clone(), *pos, g.finish(), None))
                         }
                     };
@@ -517,7 +518,7 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Frame::Returned(t) => {
-                    t.iter().for_each(|t| g.write_u64(t.tok.word()));
+                    t.iter().for_each(|t| g.write_u64(t.key_word()));
                     if vague {
                         self.vague_hash(t, &mut v);
                     }
@@ -814,6 +815,7 @@ impl<'a> Machine<'a> {
         }
         let runaway = std::mem::take(&mut self.runaway);
         if runaway != Runaway::No {
+            self.ambient_pin(&arguments);
             if self.cfg.verbose >= 4 {
                 let read: Vec<String> = arguments
                     .iter()
@@ -859,6 +861,7 @@ impl<'a> Machine<'a> {
         }
         self.record_argument_values(sym, node, &arguments);
         let recorded = if self.cfg.record_arguments {
+            self.ambient_pin(&arguments);
             arguments.iter().map(|a| a.clone().into_boxed_slice()).collect()
         } else {
             Vec::new()
@@ -871,7 +874,9 @@ impl<'a> Machine<'a> {
         let visits = last.repeats;
         self.note_repeated_load(sym, &arguments);
         let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);
-        if head && self.replay_memo(sym, &m, &arguments) {
+        // A kept effect compares arguments by their characters: none for ambient ones.
+        let tagged = arguments.iter().flatten().chain(m.replacement_text.iter()).any(|t| t.span.tag().is_some());
+        if head && !tagged && self.replay_memo(sym, &m, &arguments) {
             return;
         }
         if self.summarize_call(call_key, &arguments) {

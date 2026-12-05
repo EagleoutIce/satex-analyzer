@@ -465,12 +465,13 @@ fn own_cache(analysis: &Analysis) -> String {
     state.map(|(.., state)| state.clone()).unwrap_or_default()
 }
 
-/// datetime2 takes the job's start date apart by macro arguments while it loads, so the rest
-/// of its file keys on the exact date (after tikz, whose loads leave the long lists it edits). Served at another second, the load is read again from
-/// there and stored as another branch. That branch must be served the next time at that date.
-/// Pins: a branch recorded after served segments compared a text it edited with the one from
-/// before the load, not with what the served segments left. Its stored edit never fitted
-/// ("an edited text differs"), so every run read the rest again and stored one more branch.
+/// datetime2 takes the job's start date apart by macro arguments while it loads (after tikz,
+/// whose loads leave the long lists it edits). The date's characters only move into the
+/// macros it defines: served at another second, the whole load is served, those filled in.
+/// Pins: (1) a branch recorded after served segments compared a text it edited with the one
+/// from before the load, not with what the served segments left, so every run read the rest
+/// again and stored one more branch; (2) the load keyed on the exact date to the second and
+/// was read again on every run.
 #[test]
 fn a_branch_read_after_a_served_part_is_served_the_next_time() {
     if !installed() {
@@ -500,7 +501,7 @@ fn a_branch_read_after_a_served_part_is_served_the_next_time() {
     if state(&runs[0]).is_empty() {
         return;
     }
-    assert_ne!(state(&runs[1]), "cached", "another second: read again from where it takes the date apart");
+    assert_eq!(state(&runs[1]), "cached", "another second: served, the date filled in: {:?}", runs[1].package_caches);
     assert_eq!(state(&runs[2]), "cached", "that second again: {:?}", runs[2].package_caches);
     assert_eq!(difference(&said(&runs[1]), &said(&runs[2])), "", "read at that date vs served at it");
 }
@@ -581,6 +582,70 @@ fn a_date_a_package_looks_at_is_read_again_where_it_differs() {
     assert_eq!(known(&served), "010", "the name is the serving year's");
     assert_ne!(own_cache(&served), "cached");
     assert_eq!(difference(&said(&alone), &said(&served)), "", "served next year vs read then");
+}
+
+/// The state of `package`'s cache in `analysis`: `cached` when all of it was served.
+fn cache_state(analysis: &Analysis, package: &str) -> String {
+    let state = analysis.package_caches.iter().rev().find(|(name, ..)| name == package);
+    state.map(|(.., state)| state.clone()).unwrap_or_default()
+}
+
+/// datetime2 takes `\pdfcreationdate` apart by macro arguments and stores year, month, day and
+/// time in macros of their own. Its cache is a function of the date's characters: built at one
+/// clock it is served whole at another, and the macros hold the serving date exactly.
+/// Pins: datetime2 was rebuilt on every run ("digest changed: creation date"), its segment keyed
+/// on the date to the second.
+#[test]
+fn datetime2_is_served_at_another_clock_with_that_clock_s_date() {
+    if !installed() {
+        return;
+    }
+    let body = "\\makeatletter\\ifnum\\@dtm@currentyear=2027 \\def\\yearok{}\\fi
+                \\ifnum\\@dtm@currentmonth=6 \\def\\monthok{}\\fi\\ifnum\\@dtm@currentday=15 \\def\\dayok{}\\fi
+                \\ifnum\\@dtm@currenthour=8 \\def\\hourok{}\\fi\\ifnum\\@dtm@currentsecond=41 \\def\\secok{}\\fi\\makeatother";
+    let [built, served, alone] =
+        at_two_clocks("clock-dtm", "\\RequirePackage{datetime2}", body, "2026-01-12T12:00:07Z", "2027-06-15T08:30:41Z");
+    // An installation without datetime2 has nothing to pin.
+    if cache_state(&built, "datetime2").is_empty() {
+        return;
+    }
+    let known = |a: &Analysis| {
+        ["yearok", "monthok", "dayok", "hourok", "secok"].map(|n| crate::support::presence(a, n)).join("")
+    };
+    assert_eq!(known(&built), "00000", "built in 2026: none of the 2027 values");
+    assert_eq!(known(&served), "11111", "served in 2027: every stored part is 2027's");
+    assert_eq!(cache_state(&served, "datetime2"), "cached", "{:?}", served.package_caches);
+    assert_eq!(difference(&said(&alone), &said(&served)), "", "served at another date vs read at it");
+}
+
+/// A package that parses the date by macro arguments, stores the year and branches on the day's
+/// first digit and on `\day`. The digit is read exactly, `\day`'s test is a guard, the year's
+/// digits are holes. Served where the digit is the same and the test comes out alike, with the
+/// serving year filled in; read again where either differs.
+/// Pins: token-level flow must not hide a decision: a character a test looks at keys the segment.
+#[test]
+fn a_date_taken_apart_is_served_where_its_tests_come_out_alike() {
+    if !installed() {
+        return;
+    }
+    let package = "\\def\\parse#1:#2#3#4#5#6#7#8#9\\relax{\\def\\yr{#2#3#4#5}\\ifnum#8<2 \\def\\early{}\\fi}
+                   \\edef\\stamp{\\pdfcreationdate}\\expandafter\\parse\\stamp\\relax
+                   \\ifnum\\day<15 \\def\\first{}\\fi";
+    let body = "\\def\\want{2027}\\ifx\\yr\\want \\def\\yrok{}\\fi";
+    let known = |a: &Analysis| ["yrok", "early", "first"].map(|n| crate::support::presence(a, n)).join("");
+    let built_at = "2026-01-12T12:00Z";
+    for (tag, at, want, cached) in [
+        ("clock-parse", "2027-06-14T08:30Z", "111", true),
+        ("clock-parse1", "2027-06-09T08:30Z", "111", false),
+        ("clock-parse2", "2027-06-15T08:30Z", "110", false),
+        ("clock-parse3", "2027-06-20T08:30Z", "100", false),
+    ] {
+        let [built, served, alone] = at_two_clocks(tag, package, body, built_at, at);
+        assert_eq!(known(&built), "011", "built on the 12th of 2026");
+        assert_eq!(known(&served), want, "served at {at}");
+        assert_eq!(own_cache(&served) == "cached", cached, "served at {at}: {:?}", served.package_caches);
+        assert_eq!(difference(&said(&alone), &said(&served)), "", "served at {at} vs read at it");
+    }
 }
 
 /// pgfmath seeds its random generator from the clock while it loads (`\pgfmathsetseed`).

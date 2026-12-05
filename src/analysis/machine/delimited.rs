@@ -862,6 +862,11 @@ impl<'a> Machine<'a> {
         // The unknown text that made the scan fuzzy.
         let mut hole: Option<Token> = None;
         while i < text.items.len() {
+            // Ambient characters read for this item may meet only its literals.
+            self.moving = self.moving.map(|_| match &text.items[i] {
+                ParamItem::Lit(t) => cat_bits(std::slice::from_ref(t)),
+                ParamItem::Param(..) => cat_bits(&lits_from(&text.items, i + 1)),
+            });
             match &text.items[i] {
                 ParamItem::Lit(expected) => {
                     let mut t = self.next_token();
@@ -1234,4 +1239,14 @@ impl<'a> Machine<'a> {
         }
         out
     }
+}
+
+/// The literal tokens of a parameter text from `from` up to the next parameter.
+fn lits_from(items: &[ParamItem], from: usize) -> Vec<Tok> {
+    items.iter().skip(from).map_while(|i| if let ParamItem::Lit(t) = i { Some(*t) } else { None }).collect()
+}
+
+/// The categories of the characters among `toks`, as a mask ([`Machine::moving`]).
+pub(super) fn cat_bits(toks: &[Tok]) -> u32 {
+    toks.iter().fold(0, |m, t| if let Tok::Chr(_, cat) = t { m | 1 << *cat as u32 } else { m })
 }

@@ -303,6 +303,7 @@ impl<'a> Machine<'a> {
             copy_target: None,
             copies: Vec::new(),
             holes: Vec::new(),
+            moving: None,
             scanning: 0,
             scan_undecided: false,
             cacheable_load: None,
@@ -1119,6 +1120,7 @@ impl<'a> Machine<'a> {
         m.install_clock();
         m.install_format();
         m.install_clock();
+        m.install_ambient();
         m.env.sets = set_limits(&m.cfg.limits);
         // What the kernel wrote (latex.ltx's `texsys.aux` holds the clock) is the
         // format build's, not the document's: kept, it made every package cache

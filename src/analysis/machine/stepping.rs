@@ -143,7 +143,10 @@ impl<'a> Machine<'a> {
                     self.split_meaning(sym, token.span);
                 }
                 self.command_level = command
-                    && matches!(self.env.meaning(sym).prim(), Some(Primitive::If(_) | Primitive::SkipCrossing { .. }));
+                    && matches!(
+                        self.env.meaning_to_move(sym).prim(),
+                        Some(Primitive::If(_) | Primitive::SkipCrossing { .. })
+                    );
                 self.head_call = command;
                 self.do_control_sequence(sym, token.span);
                 self.command_level = false;

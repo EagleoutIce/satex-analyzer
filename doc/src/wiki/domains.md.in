@@ -446,14 +446,15 @@ A package cache stores a load in segments. Each segment is a function of the sta
 
 | The load | Stored as | Served where |
 | --- | --- | --- |
-| passes a value on: a count set from another, `\advance`/`\multiply`/`\divide` on it, `\the` of it or an engine text (`\jobname`, `\pdfcreationdate`) inside an `\edef` | an expression over the values found (its *leaves*), or a hole in the text | everywhere the expression has a value. It is computed again there |
+| passes a value on: a count set from another, `\advance`/`\multiply`/`\divide` on it, `\the` of it inside an `\edef`, or an engine text's characters moved into macros | an expression over the values found (its *leaves*), or a hole in the text | everywhere the expression has a value. It is computed again there |
 | tests such a value with `\ifnum` | the relation and its outcome (a guard) | where the guard comes out the same |
-| looks at it any other way (a macro argument, a name built from it, `\ifx`) | the exact value (a digest) | where the value is the same |
+| looks at it any other way (a name built from it, `\ifx`, a character compared or typeset) | the exact value (a digest) | where the value is the same |
 
 - The run itself stays concrete: a value is never made unknown for the cache. The expression is kept beside the slot, in the read log.
 - Any plain read of such a slot turns its expression into exact reads of its leaves. So does a write that a group end or a rewound path may undo, and a write to a leaf. A missed case costs reuse, never soundness.
 - Expressions use TeX's arithmetic (tex.web §§ 1238-1240). A segment whose expression overflows where it is served is read instead.
 - The clock (`\year`, `\month`, `\day`, `\time`), the job's start date and the job name are values the load finds, like any binding. One cache file serves every date and every job.
+- **Ambient texts are parameters character by character.** In a recorded load, `\pdfcreationdate` and `\jobname` give tokens tagged with their place in the text (`Span::TAG`). Each character is a leaf of its own (its code), and the text's length and spaces another. Where a tagged token is read, the segment reads its leaf exactly. Two reads only move it and depend on the shape alone: a macro argument whose delimiters hold no character of its category, and a `\def` body. A definition or `\let` that stores tagged tokens keeps them as holes, filled from the leaves where it is served. Expanding such a macro moves them on (`Env::meaning_to_move`). Any other read of its text reads every leaf it holds. A tagged token a segment stores elsewhere (a token register) is read exactly at the segment's end. A call that meets a tagged token keeps no effect. So datetime2, which takes the date apart by macro arguments, is served at every date: the year and day it stores are the serving date's, and its test on the zone keys on the zone's characters alone.
 
 ### The line guard: termination
 

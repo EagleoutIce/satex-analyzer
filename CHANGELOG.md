@@ -61,6 +61,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `perf` **Packages that read the date are served at every date.** datetime2's cache was rebuilt on every run (29 % reused). Its date's characters are now parameters of the cache, filled in where it is served: 100 % reused at another date.
 - `perf` **The first run builds the LaTeX kernel cache about 1.7× faster, the same kernel byte for byte.** Concrete macro calls take a fast path that runs TeX's expansion on known values (`fast`, on by default); everything else goes to the full analysis.
 - `perf` **Macro call sites cost less memory and time**: about half the cost per command on long files, and 6 % less peak memory on a large thesis.
 - `perf` **`satex lint` on long lines and many definitions is no longer quadratic.** A line of 1000 commands linted 4x faster, a file of 32000 `\def`s reads 11x faster, and `unused-package` stopped asking the system for the working directory per command.
@@ -206,6 +207,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Compile
 
+- `feat` **`satex compile` says what the build does, and `--watch` rebuilds on each change.** One labelled line per step: the plan with the passes it expects from the last build, the speedups in play (dumped preamble, warm engine), each pass with how it ran and why another follows, BibTeX, Biber and makeindex run or skipped, and the end. On a terminal TeX's own output stays in its log. `--watch` waits on the files the build read, rebuilds only when their contents change (a touch or a save of the same text does not), takes a burst of saves as one change, and says which findings came and went.
 - `fix` **Compile in the browser finds packages again after downloads were switched off.** An empty source list now means the site's list, a build with downloads off no longer marks packages as missing for a week, and a missing file says that downloads are off.
 - `fix` `TL 2019` **`satex compile` rests on TeX Live 2019**: the first pass's `.aux` follows the installed kernel, which never writes `\@abspage@last`.
 - `perf` **`compile.warm` is on by default on Linux.** A build whose preamble has a format leaves one pdfTeX waiting for the next build in the same clock minute and says so; it ends a second after that minute. Small edits rebuild in about half the time.

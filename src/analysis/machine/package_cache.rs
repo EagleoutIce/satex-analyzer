@@ -1998,6 +1998,7 @@ impl Machine<'_> {
             copy_target: _,
             copies: _,
             holes: _,
+            moving: _,
             popping_in_read: _,
             reading_command: _,
             head_call: _,
@@ -2898,7 +2899,8 @@ impl Machine<'_> {
         }
         // What the segment passes on, from the state here (before anything changes).
         let leaf = |sym: Sym| self.env.slot(sym).and_then(|b| b.value.as_int());
-        let source = |sym: Sym| self.env.slot(sym).and_then(|b| crate::engine::env::copied_text(&b.meaning)).cloned();
+        let source =
+            |sym: Sym| self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
         let unknown = ("a value it passes on is not known here", false);
         let mut values: HashMap<Sym, i64> = HashMap::default();
         let mut texts: HashMap<Sym, (Rc<[Token]>, Vec<Hole>)> = HashMap::default();
@@ -3747,37 +3749,50 @@ impl Machine<'_> {
         Some((copy.at + start, len))
     }
 
-    /// A served binding inside a recording holds `amb`: the recording keeps it as a
-    /// function of its sources, as [`Machine::keep_holes`] does, where it wrote none of them.
-    fn adopt_amb(&mut self, name: Sym, amb: Amb) {
-        let holes = match &amb {
-            Amb::Text(holes) => holes.clone(),
-            Amb::Int(_) => Vec::new(),
-        };
-        self.env.set_amb(name, amb, true);
-        if self.env.amb(name).is_some() {
-            self.note_hole_copies(name, &holes);
+    /// Ambient characters a written slot holds outside the holes of its [`Amb`] (a text written
+    /// by other means than a definition, a token list), or input still waiting, are stored as
+    /// they are: the segment depends on each of them.
+    fn pin_stray_ambient(&mut self, dirty: &[(Sym, u8)]) {
+        let mut stray = Vec::new();
+        for (sym, _) in dirty {
+            let Some(b) = self.env.peek(sym.0) else { continue };
+            let held: Vec<(u32, u32)> = match self.env.amb(*sym) {
+                Some(Amb::Text(holes)) => holes.iter().map(|h| (h.at, h.at + h.len)).collect(),
+                _ => Vec::new(),
+            };
+            let text = b.meaning.as_macro().map(|m| m.replacement_text.clone());
+            let toks = match &b.value {
+                Value::Toks(t) => Some(t.clone()),
+                _ => None,
+            };
+            let at = |i: usize| held.iter().any(|&(a, b)| (a..b).contains(&(i as u32)));
+            stray.extend(text.iter().flat_map(|t| t.iter().enumerate().filter(|(i, _)| !at(*i)).map(|(_, t)| *t)));
+            stray.extend(toks.iter().flat_map(|t| t.iter().copied()));
+        }
+        for frame in self.input.iter() {
+            match frame {
+                Frame::Tokens { toks, pos, .. } => stray.extend(toks.iter().skip(*pos).copied()),
+                Frame::Returned(t) => stray.extend(t.iter().copied()),
+                _ => {}
+            }
+        }
+        stray.retain(|t| t.span.tag().is_some());
+        if !stray.is_empty() {
+            self.ambient_pin(&[stray]);
         }
     }
 
-    /// Texts `name`'s holes copy may grow up to what its text leaves of the token limit.
-    fn note_hole_copies(&mut self, name: Sym, holes: &[crate::engine::env::Hole]) {
-        let text = self.env.peek(name.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
-        let limit = self.cfg.limits.expansion_tokens as i64 - 1 - text.map_or(0, |t| t.len()) as i64;
-        let Some(rec) = self.package_capture.as_mut() else { return };
-        for hole in holes {
-            if let crate::engine::env::Src::TextOf(sym) = hole.src {
-                let entry = rec.seg_copies.entry(sym).or_insert((hole.len as usize, limit));
-                entry.1 = entry.1.min(limit);
-            }
-        }
+    /// A served binding inside a recording holds `amb`: the recording keeps it as a
+    /// function of its sources, as [`Machine::keep_holes`] does, where it wrote none of them.
+    fn adopt_amb(&mut self, name: Sym, amb: Amb) {
+        self.env.set_amb(name, amb, true);
     }
 
     /// `name` was just defined by an `\edef` whose body met `holes`: its text keeps them
     /// where it holds what each stands for (`plain`: no copy of its own old text shifts
     /// them), as does the definition fact. Else what the holes name is read exactly.
     pub(crate) fn keep_holes(&mut self, name: Sym, holes: &[crate::engine::env::Hole], plain: bool) {
-        use crate::engine::env::{Amb, Src};
+        use crate::engine::env::Amb;
         if holes.is_empty() {
             return;
         }
@@ -3786,19 +3801,14 @@ impl Machine<'_> {
         let leaf = |sym: Sym| self.env.peek(sym.0).and_then(|b| b.value.as_int());
         let stands = |hole: &crate::engine::env::Hole| -> Option<bool> {
             let found = text.as_ref()?.get(hole.at as usize..(hole.at + hole.len) as usize)?;
-            Some(match &hole.src {
-                Src::Dec(expr) => {
-                    let digits = expr.eval(&leaf)?.to_string();
-                    digits
-                        .chars()
-                        .map(|c| crate::engine::tex::Tok::Chr(c, crate::engine::tex::Catcode::Other))
-                        .eq(found.iter().map(|t| t.tok))
-                }
-                Src::TextOf(sym) => {
-                    let source = self.env.peek(sym.0).and_then(|b| crate::engine::env::copied_text(&b.meaning))?;
-                    source.iter().map(|t| t.tok).eq(found.iter().map(|t| t.tok))
-                }
-            })
+            let source =
+                |sym: Sym| self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
+            Some(
+                print(&hole.src, &leaf, &source, found.first()?.span)?
+                    .iter()
+                    .map(|t| t.tok)
+                    .eq(found.iter().map(|t| t.tok)),
+            )
         };
         let sorted = holes.windows(2).all(|w| w[0].at + w[0].len <= w[1].at);
         let holds = plain && sorted && self.package_capture.is_some() && holes.iter().all(|h| stands(h) == Some(true));
@@ -3813,7 +3823,6 @@ impl Machine<'_> {
         }
         let Some(rec) = self.package_capture.as_mut() else { return };
         rec.log.def_holes.insert(last, holes.to_vec());
-        self.note_hole_copies(name, holes);
     }
 
     /// Definition used text from start of segment at offset `at`, length `len`.
@@ -4169,8 +4178,9 @@ impl Machine<'_> {
     /// Segment from last checkpoint to `mark`, encoded against its own tables.
     fn encode_segment(&mut self, mark: LineMark) -> Option<Node<'static>> {
         let roots = self.cache_roots();
-        let mut reads = self.env.take_read_marks();
         let dirty = self.env.take_dirty();
+        self.pin_stray_ambient(&dirty);
+        let mut reads = self.env.take_read_marks();
         if let Some(rec) = self.package_capture.as_mut() {
             rec.seg_assigned.extend(dirty.iter().map(|d| d.0));
         }
@@ -4719,10 +4729,7 @@ impl Machine<'_> {
             .map(|(code, sym)| (code.to_string(), *sym))
             .collect();
         // What the segment passes on must have a value where it is served.
-        let dec = |h: &Hole| match &h.src {
-            Src::Dec(expr) => Some(expr.clone()),
-            Src::TextOf(_) => None,
-        };
+        let dec = |h: &Hole| h.src.expr().cloned();
         let mut flows: Vec<Rc<Expr>> = effect.definitions.iter().flat_map(|d| &d.holes).filter_map(dec).collect();
         for amb in effect.bindings.iter().filter_map(|(_, b, _)| b.as_ref()?.amb.as_ref()) {
             match amb {
@@ -4906,20 +4913,38 @@ fn fill(
         // Printed where the stored ones were: theirs is the place it is read at.
         let span = text.get(at..end)?.first()?.span;
         let start = out.len();
-        match &hole.src {
-            Src::Dec(expr) => out.extend(
-                expr.eval(leaf)?
-                    .to_string()
-                    .chars()
-                    .map(|c| Token::new(crate::engine::tex::Tok::Chr(c, crate::engine::tex::Catcode::Other), span)),
-            ),
-            Src::TextOf(sym) => out.extend(source(*sym)?.iter().map(|t| Token::new(t.tok, span))),
-        }
+        out.extend(print(&hole.src, leaf, source, span)?);
         filled.push(Hole { at: start as u32, len: (out.len() - start) as u32, src: hole.src.clone() });
         from = end;
     }
     out.extend_from_slice(text.get(from..)?);
     Some((out.into(), filled))
+}
+
+/// The tokens a hole's source stands for at `span`: a decimal print, one character (a space
+/// of category 10, else 12, as an engine input prints it), or an engine input's whole text,
+/// tagged as where it was read ([`Span::TAG`]).
+fn print(
+    src: &Src,
+    leaf: &dyn Fn(Sym) -> Option<i64>,
+    source: &dyn Fn(Sym) -> Option<Rc<[Token]>>,
+    span: Span,
+) -> Option<Vec<Token>> {
+    use crate::engine::tex::{Catcode, Tok};
+    if let Src::TextOf(sym) = src {
+        let first =
+            span.tag()? as usize / crate::analysis::machine::AMBIENT_SPAN * crate::analysis::machine::AMBIENT_SPAN;
+        let tag = |i: usize| Span { col: Span::TAG | (first + i) as u32, ..span };
+        return Some(source(*sym)?.iter().enumerate().map(|(i, t)| Token::new(t.tok, tag(i))).collect());
+    }
+    let value = src.expr()?.eval(leaf)?;
+    Some(match src {
+        Src::Chr(_) => {
+            let c = char::from_u32(u32::try_from(value).ok()?)?;
+            vec![Token::new(Tok::Chr(c, if c == ' ' { Catcode::Space } else { Catcode::Other }), span)]
+        }
+        _ => value.to_string().chars().map(|c| Token::new(Tok::Chr(c, Catcode::Other), span)).collect(),
+    })
 }
 
 /// `meaning` with its replacement text changed by `f`.

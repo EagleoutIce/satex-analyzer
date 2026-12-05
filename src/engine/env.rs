@@ -520,12 +520,22 @@ impl Expr {
     }
 }
 
-/// Where a hole's tokens come from: the decimal print of an integer, or the whole text of a
-/// macro the load found ([`copied_text`]).
+/// Where a hole's tokens come from: the decimal print of an integer, the one character whose
+/// code it is, or the whole text of an engine input ([`crate::engine::tex::Span::TAG`]).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Src {
     Dec(Rc<Expr>),
+    Chr(Rc<Expr>),
     TextOf(Sym),
+}
+
+impl Src {
+    pub fn expr(&self) -> Option<&Rc<Expr>> {
+        match self {
+            Src::Dec(e) | Src::Chr(e) => Some(e),
+            Src::TextOf(_) => None,
+        }
+    }
 }
 
 /// Tokens `at..at + len` of a replacement text stand for `src`.
@@ -553,13 +563,19 @@ impl Amb {
             Amb::Text(holes) => {
                 for hole in holes {
                     match &hole.src {
-                        Src::Dec(e) => e.leaves(&mut leaves),
                         Src::TextOf(sym) => out.push((*sym, ReadKind::Meaning)),
+                        src => src.expr().into_iter().for_each(|e| e.leaves(&mut leaves)),
                     }
                 }
             }
         }
         out.extend(leaves.into_iter().map(|sym| (sym, ReadKind::Value)));
+    }
+
+    /// A text whose holes are all ambient characters: its tokens carry their tags, so
+    /// expanding it moves them along and a read of each is noted where it is read.
+    pub fn tagged(&self) -> bool {
+        matches!(self, Amb::Text(holes) if holes.iter().all(|h| !matches!(h.src, Src::Dec(_))))
     }
 }
 
@@ -1067,17 +1083,6 @@ impl Env {
         reads.ambient.insert(sym.0, amb);
     }
 
-    /// The meaning read of `sym` since its parts read were `before` was a copy of its text
-    /// into a hole: it counts as [`ReadKind::Copy`], as a text copied through does.
-    pub fn copied_not_read(&self, sym: Sym, before: u8) {
-        if !self.tracking.get() {
-            return;
-        }
-        let mut reads = self.reads.borrow_mut();
-        let read = reads.read.entry(sym.0).or_insert(0);
-        *read = *read & (before | !ReadKind::Meaning.bit()) | ReadKind::Copy.bit();
-    }
-
     /// A served segment left `sym` holding `amb`: the load recorded from here on holds it so
     /// too, unless a later served segment wrote a slot it names (which that one keyed on).
     pub fn restore_amb(&self, sym: Sym, amb: Amb) {
@@ -1100,6 +1105,23 @@ impl Env {
     /// Reads of slots with an [`Amb`] while `on` are the reader's to account for.
     pub fn quiet(&self, on: bool) {
         self.reads.borrow_mut().quiet = on;
+    }
+
+    /// Whether `sym` holds a text of tagged ambient characters ([`Amb::tagged`]).
+    pub fn tagged(&self, sym: Sym) -> bool {
+        self.tracking.get() && self.reads.borrow().ambient.get(&sym.0).is_some_and(Amb::tagged)
+    }
+
+    /// The meaning, read to expand it or copy it whole (`\let`): a text of tagged ambient
+    /// characters stays a function of them, its tokens carry the tags along.
+    pub fn meaning_to_move(&self, sym: Sym) -> Meaning {
+        let tagged = self.tagged(sym);
+        let quiet = tagged && !std::mem::replace(&mut self.reads.borrow_mut().quiet, true);
+        let meaning = self.meaning(sym);
+        if quiet {
+            self.quiet(false);
+        }
+        meaning
     }
 
     /// Before a read of the integer `sym` holds: what it is as an expression. The load's own

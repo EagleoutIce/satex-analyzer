@@ -2599,6 +2599,9 @@ pub struct Machine<'a> {
     /// Parts of the `\edef` bodies being scanned that stand for a value the recorded load
     /// only passes on ([`crate::engine::env::Hole`]): kept by the definition or read exactly.
     pub(crate) holes: Vec<crate::engine::env::Hole>,
+    /// While a macro's arguments or a `\def` body are read: ambient characters are only moved
+    /// along, unless one may meet a delimiter of a category in this mask ([`Machine::ambient_read`]).
+    pub(crate) moving: Option<u32>,
     /// How many value scans (⟨number⟩, ⟨dimen⟩, ⟨glue⟩) are running, and
     /// whether one of them met a condition it could not decide: the arms of
     /// such a condition are operands, so one is read and the value is
@@ -4012,6 +4015,10 @@ fn set_limits(limits: &crate::project::config::Limits) -> crate::engine::env::Se
 /// (pdfTeX's `\pdfcreationdate`) and the job name (tex.web § 527).
 pub(crate) const CREATION_DATE: &str = "\u{2}creation date";
 pub(crate) const JOB_NAME: &str = "\u{2}job name";
+/// The engine inputs a package cache takes as parameters, by tag source ([`Span::TAG`]).
+pub(crate) const AMBIENT: [&str; 2] = [CREATION_DATE, JOB_NAME];
+/// Tags per ambient input: a longer text is read exactly.
+pub(crate) const AMBIENT_SPAN: usize = 4096;
 
 /// tex.web § 241: the parameters a job sets from the clock, each with its part of the date and
 /// its calendar range. Unknown, each still lies in its range, so a test on it (expl3's

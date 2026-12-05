@@ -66,6 +66,9 @@ impl<'a> Machine<'a> {
             Some(token) => token,
             None => self.read_token(across_files)?,
         };
+        if token.span.col & Span::TAG != 0 {
+            self.ambient_read(token);
+        }
         self.count_brace(&token, 1);
         if self.template_end_read(token) {
             return self.read(across_files);
@@ -1078,7 +1081,7 @@ impl<'a> Machine<'a> {
     pub fn category_of(&self, token: Token) -> Option<Catcode> {
         match token.tok {
             Tok::Chr(_, catcode) => Some(catcode),
-            Tok::Cs(sym) => match self.env.meaning(sym) {
+            Tok::Cs(sym) => match self.env.meaning_to_move(sym) {
                 Meaning::Char(_, catcode) => Some(catcode),
                 _ => None,
             },

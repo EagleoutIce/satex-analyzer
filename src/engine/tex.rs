@@ -21,6 +21,17 @@ pub struct Span {
     pub col: u32,
 }
 
+impl Span {
+    /// A column with this bit set is no column: the token is character `col & !TAG` of an
+    /// ambient input's text (the job's date or name), which a package cache fills in where
+    /// it is served ([`crate::analysis::machine::AMBIENT`]).
+    pub const TAG: u32 = 1 << 31;
+
+    pub fn tag(self) -> Option<u32> {
+        (self.col & Self::TAG != 0).then_some(self.col & !Self::TAG)
+    }
+}
+
 /// How a [`Span`] and a [`Sym`] are written by serde. Without a
 /// [`codec::Mode`] in force they are written as they are; a package cache
 /// writes them against its own name and file tables instead, so that it can
@@ -1306,6 +1317,12 @@ impl Eq for Token {}
 impl Token {
     pub fn new(tok: Tok, span: Span) -> Self {
         Self { tok, span }
+    }
+
+    /// The token as one word for the analysis's own hashes: an ambient character by which
+    /// one it is, so what the analysis decides does not depend on the date.
+    pub fn key_word(self) -> u64 {
+        self.span.tag().map_or_else(|| self.tok.word(), |tag| 3 << 62 | u64::from(tag))
     }
     pub fn cs(&self) -> Option<Sym> {
         match self.tok {

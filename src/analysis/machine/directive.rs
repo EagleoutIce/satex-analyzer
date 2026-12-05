@@ -271,6 +271,7 @@ impl Machine<'_> {
         self.cfg = Cow::Owned(cfg);
         if clock {
             self.install_clock();
+            self.install_ambient();
         }
     }
 

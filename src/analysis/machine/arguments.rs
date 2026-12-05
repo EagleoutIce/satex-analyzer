@@ -13,7 +13,19 @@ impl<'a> Machine<'a> {
             None => {
                 let mask = self.rejoined_params(m);
                 let outer = std::mem::replace(&mut self.scratch.rejoined, (mask, false));
+                // Ambient characters are moved into the arguments, compared only with literals.
+                let lits: Vec<Tok> = m
+                    .parameter_text
+                    .items
+                    .iter()
+                    .filter_map(|i| match i {
+                        ParamItem::Lit(t) => Some(*t),
+                        _ => None,
+                    })
+                    .collect();
+                let moving = std::mem::replace(&mut self.moving, Some(super::delimited::cat_bits(&lits)));
                 let arguments = self.match_parameter_text(&m.parameter_text);
+                self.moving = moving;
                 self.scratch.rejoined = outer;
                 arguments
             }

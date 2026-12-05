@@ -191,7 +191,7 @@ impl Machine<'_> {
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
                 return Some(token);
             };
-            let meaning = self.env.meaning(sym);
+            let meaning = self.env.meaning_to_move(sym);
             if meaning.prim() == Some(Primitive::NoExpand) {
                 return self.noexpanded_next();
             }
@@ -218,7 +218,7 @@ impl Machine<'_> {
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
                 return Some(token);
             };
-            let meaning = self.env.meaning(sym);
+            let meaning = self.env.meaning_to_move(sym);
             if meaning.prim() == Some(Primitive::NoExpand) {
                 return self.noexpanded_next();
             }

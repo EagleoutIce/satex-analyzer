@@ -684,7 +684,12 @@ impl Machine<'_> {
         let id = self.scan_begin();
         let mut bodies = match expand {
             true => vec![self.scan_expanded_body(true)],
-            false => vec![self.read_group_body()],
+            false => {
+                let moving = std::mem::replace(&mut self.moving, Some(0));
+                let body = self.read_group_body();
+                self.moving = moving;
+                vec![body]
+            }
         };
         if self.scan_end(id) {
             let unknown = self.unknown_text(Unk::Any, self.position_span());
@@ -707,6 +712,9 @@ impl Machine<'_> {
             if let Some((at, len)) = splice {
                 self.note_copied(name, at, len);
             }
+            let mut holes = holes.clone();
+            holes.extend(self.ambient_holes(name));
+            holes.sort_by_key(|h| h.at);
             self.keep_holes(name, &holes, splice.is_none());
         }
     }
@@ -775,7 +783,12 @@ impl Machine<'_> {
         }
         // Past the split, one of its texts' first tokens: one of their meanings.
         let firsts = self.one_of_members(source).map(|texts| self.first_meanings(&texts));
-        let meaning = if firsts.is_some() { Meaning::Unknown } else { self.token_meaning(source) };
+        // A text of ambient characters is copied whole: the copy holds them as holes too.
+        let meaning = match source.cs().filter(|&s| self.env.tagged(s)) {
+            _ if firsts.is_some() => Meaning::Unknown,
+            Some(src) => self.env.meaning_to_move(src),
+            None => self.token_meaning(source),
+        };
         if future {
             self.unread(source);
             if let Some(h) = held {
@@ -815,6 +828,8 @@ impl Machine<'_> {
             _ => self.let_may(source),
         };
         let node = self.define(name, meaning, by, DefMode::Declare, span);
+        let holes = self.ambient_holes(name);
+        self.keep_holes(name, &holes, true);
         if let Some(may) = may.filter(|_| !self.unknown_text_name(name))
             && let Some(mut binding) = self.env.slot(name).cloned()
         {

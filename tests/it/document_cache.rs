@@ -91,7 +91,14 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     };
     let ordered =
         |x: &Analysis| facts(x).into_iter().filter(|(name, _)| *name != "env").map(multiset).collect::<Vec<_>>();
-    ordered(&a).into_iter().zip(ordered(&b)).find(|(x, y)| x != y).map(|(x, _)| x.0)
+    let found = ordered(&a).into_iter().zip(ordered(&b)).find(|(x, y)| x != y).map(|(x, _)| x.0);
+    // the fact table that differs, named
+    if found == Some("facts") {
+        let (ja, jb) = (serde_json::to_value(&a.facts).ok()?, serde_json::to_value(&b.facts).ok()?);
+        let field = ja.as_object()?.iter().find(|(k, v)| jb.get(k.as_str()) != Some(v)).map(|(k, _)| k.clone());
+        return field.map(|f| &*Box::leak(format!("facts.{f}").into_boxed_str()));
+    }
+    found
 }
 
 /// Every site example, run twice: the second is served and agrees byte for byte.

@@ -279,7 +279,7 @@ impl<'a> Machine<'a> {
     }
 
     pub fn expandable(&self, sym: Sym) -> bool {
-        self.expandable_meaning(&self.env.meaning(sym))
+        self.expandable_meaning(&self.env.meaning_to_move(sym))
     }
 
     /// The meaning an active character carries (tex.web § 344).  Active
@@ -960,28 +960,16 @@ impl<'a> Machine<'a> {
             }
             meaning if self.expandable_meaning(&meaning) => {
                 // An engine input's text printed into the body being defined is stored as it
-                // is: its characters do nothing. A recorded load keeps it as a hole, and its
-                // read of the text as a copy ([`Machine::keep_holes`]).
+                // is: its characters do nothing. A recorded load gets them tagged, and the
+                // definition keeps them as holes ([`Machine::ambient_text`]).
                 if self.own_edef_body()
                     && let Some(sym) = self.ambient_source(&meaning)
                 {
-                    let before = self.env.read_parts(sym);
                     if sym == self.intern(CREATION_DATE) {
                         self.clock_read(token.span);
                     }
                     let text = self.ambient_text(self.out.interner.name(sym).to_string().as_str(), token.span);
                     if let Some(text) = text {
-                        let copied =
-                            self.env.peek(sym.0).is_some_and(|b| crate::engine::env::copied_text(&b.meaning).is_some());
-                        if copied && self.env.symbolic() {
-                            let (at, len) = (out.len() as u32, text.len() as u32);
-                            self.env.copied_not_read(sym, before);
-                            self.holes.push(crate::engine::env::Hole {
-                                at,
-                                len,
-                                src: crate::engine::env::Src::TextOf(sym),
-                            });
-                        }
                         out.extend(text);
                         return true;
                     }

@@ -431,7 +431,7 @@ impl Machine<'_> {
                 // Unknown values count as one: a summary joins over them.
                 text.iter().for_each(|t| match t.tok {
                     crate::engine::tex::Tok::Cs(sym) if self.is_unknown_marker(sym) => {}
-                    tok => tok.hash(&mut g),
+                    _ => g.write_u64(t.key_word()),
                 });
                 e.insert((text.clone(), usize::MAX, g.finish(), None)).2
             }
