@@ -13,6 +13,14 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Typing in the PDF
 
+- `fix` **The PDF keeps its place.** A reload of the playground, a slice and its merge back open each root's pages where they were last read, not at page 1.
+- `fix` **A click on a reference chooses its own key.** Its key heads the list and is selected.
+- `fix` **The PDF's controls are easier to hit and stay close.** The forest toolbar sits centred on its node and never leaves the page. TikZ grips sit next to the node.
+- `fix` **A moved TikZ node keeps its ghost until the build shows it there.**
+- `feat` **Crop an image on the page.** Hover it, press Crop, drag its edges. Enter writes `trim` and `clip`, and a given width shrinks with the cut.
+- `feat` **Editor edits typeset live.** Words typed in the editor show on the page at once, and while builds are fast the PDF rebuilds per key. `playground.live_editor` turns it off.
+- `feat` **A + on a hovered TikZ line adds a bend point there.**
+- `feat` **Shortcuts with actions of your choice.** `playground.shortcuts` binds keys to a command toggled around the selection, math, an environment, a template with `#1`, or rename, menu, compile and references. Ctrl+B in bold text takes the bold off.
 - `fix` **Typeset view: a page that a section heading fills breaks before the heading**, as pdfTeX does.
 - `fix` **A click lands where it was made.** Clicks were read up to a pixel too far left, so a click after "first." typed before the period.
 - `fix` **Typing in a bold title no longer jumps when the build lands.** The site ships Latin Modern Roman for the letters the page's font lacks.
@@ -43,7 +51,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### LuaTeX
 
-- `fix` **A LuaTeX format keeps the Lua registers its dump filled.** expl3 keeps its integer arrays there: without them l3regex forked on empty arrays, and a regex-heavy document took 94 s instead of 3.
+- `fix` **A LuaTeX format keeps the Lua registers its dump filled.** expl3 keeps its integer arrays there: without them l3regex forked on empty arrays, and a regex-heavy document took 30 times as long.
 
 ### Dimensions
 
@@ -52,7 +60,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
-- `perf` **The first run builds the LaTeX kernel cache in about 33 s instead of 57 s**, and keeps exactly the same kernel: a fast tier runs TeX's expansion directly on known values and hands everything else to the full analysis.
+- `perf` **The first run builds the LaTeX kernel cache about 1.7× faster, the same kernel byte for byte.** Concrete macro calls take a fast path that runs TeX's expansion on known values (`fast`, on by default); everything else goes to the full analysis.
 - `perf` **Macro call sites cost less memory and time**: about half the cost per command on long files, and 6 % less peak memory on a large thesis.
 - `perf` **`satex lint` on long lines and many definitions is no longer quadratic.** A line of 1000 commands linted 4x faster, a file of 32000 `\def`s reads 11x faster, and `unused-package` stopped asking the system for the working directory per command.
 - `perf` **`satex lint` without a terminal makes no early findings and saves their time** (`stream.piped: true` keeps them).
@@ -61,32 +69,30 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Argument reads count against `limits.nesting`.** A chain of arguments that each read the next could recurse until the stack ran out; past the limit the argument is unknown (`argument-nesting-widened`).
 - `perf` **`\fp_eval:n` on a random number ends in a second.** `round(\pdfuniformdeviate 300/7)` took 19 minutes. A number scan that meets more than `limits.scan_forks` undecided choices cuts the expansion around it.
 - `fix` **pgfmath's `int` and `round` of an interval keep their bound.** A digit compared with a number teaches each arm what the number is.
-- `perf` **Deep `\number` nests inside `\edef` no longer fork per level** (350 levels: 3 s to 0.2 s).
+- `perf` **Deep `\number` nests inside `\edef` no longer fork per level** (350 levels: 15× faster).
 - `fix` **Results no longer depend on the stack.** A run brings its own (`limits.stack`, 256 MiB), so `ulimit -s`, a library user's thread and the build's frame sizes change nothing. `limits.nesting` alone decides how deep expansion is followed; a cut by the stack is its own `limit-reached`.
-- `fix` **A deep expansion on a small stack no longer takes minutes or gigabytes.** Under `ulimit -s 2048` a nest of 270 levels was killed at 9 GiB; it takes under a second.
-- `fix` **A kernel build that a limit cuts ends there** and names the limit.
+- `fix` **A deep expansion on a small stack no longer takes minutes or gigabytes.** Under `ulimit -s 2048` a nest of 270 levels ran out of memory; it now ends at once.
+- `fix` **A kernel build that a limit cuts ends there**, with the limit in its message.
 - `fix` **A recursion through an expl3 `TF` test is widened after `limits.recursion_depth` levels.** Its levels were not counted.
 - `fix` **A kernel cache is used only where the files its build looked up are found as they were.** A project with its own `fonttext.cfg` or `hyphen.cfg` gets a kernel of its own, and the kernel is read under the program's job name.
-- `perf` **One kernel cache for every setting only a document's run reads** (stubs, search paths, load switches, `pretex`).
-- `perf` **The kernel build expands concrete macro calls on a fast path** (`fast`, on by default): 36 s instead of 47 s, the same kernel byte for byte.
+- `perf` **Fewer cache rebuilds.** One kernel cache serves every setting only a document's run reads (stubs, search paths, load switches, `pretex`). Switching an editor plugin, the update check, the checkpoint limits, `limits.build_runs` or `limits.build_widen_after` rebuilds no kernel or package cache: they were part of every cache's key.
 - `perf` **An `\ifcase` whose arms are letters takes no path per arm** (`\alphalph`): the arms are one text of the letters the selector may pick, typeset on one path.
-- `perf` **Cheaper steps:** a primitive that can be no math material is not asked for its name, and `--stats` counts a run of steps on one line once.
+- `perf` **Cheaper steps.** A primitive that can be no math material is not asked for its name. An expansion that is no macro call reads only the head of its call site record. A command's start state, group marks and call records share one copy of the list's size. A call's shape hash is kept per frame, an open scan's buffers are reused when a path is saved, and a definition compares contexts without a list. The project-file test needs no `getcwd`, a round's writes are counted before they are gathered, and definition sites are kept in the binding. `--stats` counts a run of steps on one line once.
 - `fix` **An assignment such as `\parshape` keeps the end of the main list.** Every LaTeX list start forked at `\addpenalty` and `\addvspace` after one.
-- `perf` **An expansion that is no macro call saves and reads only the head of its call site record**, once per running command.
-- `perf` **A command's start state, group marks and call records share one copy of the list's size** instead of copying 2 KiB each.
-- `perf` **Switching an editor plugin, the update check or the checkpoint limits no longer rebuilds the kernel and package caches.** They were part of every cache's key.
 - `build` **`scripts/pgo.sh` builds the release binary with a profile of its own runs** (about 15 % fewer instructions, 4 % less CPU time).
-- `build` **The fast test tier seeds kernels by link and builds none twice.** Warm it runs in 883 s instead of 1513 s at four threads, with 3.5 GiB of scratch instead of 17.
+- `build` **The fast test tier seeds kernels by link and builds none twice.** Warm it runs 1.7× faster, with a fifth of the scratch space.
 - `fix` **A replayed call result keeps its caller's group.** The replay closed it before the rest tokens came back, so a `\pgfmathresult` defined there could be lost.
 - `perf` **A project file is looked for on one path** (`analysis.file_size_digits`). Its size was any number, so each `\input`, `\include` and `\includegraphics` of a project file forked on how many digits it has. The run now knows the number of digits, and an edit that changes it is read again.
 - `perf` **A saved call result is reused after text** unless the call read the size of the list being built. 10.6 % fewer steps on a pgf diagram.
 - `perf` **A macro call met again finds its graph row** (`call_rows`, on by default). A call at a site it was met at before, read for the same call and reading the same definitions, took one lookup per table for a vertex and edges that were there. Now one row answers. The graph is the same.
 - `perf` **mimalloc is the allocator** (Cargo feature `mimalloc`, on by default, not in the wasm build). The system allocator spent 14 % of a run. `--no-default-features` keeps it.
-- `perf` **Fewer copies per step:** a call's shape hash is kept per frame, an open scan's buffers are reused when a path is saved, and a definition compares contexts without a list.
-- `perf` **Less work per step:** the project-file test needs no `getcwd`, a round's writes are counted before they are gathered, and definition sites are kept in the binding.
 
 ### Loops
 
+- `fix` **Paragraphs in a font with a boundary character hyphenate.** The EC fonts of `[T1]{fontenc}` have one, and a paragraph that needed hyphens broke into no known lines, so its box had any height. tcolorbox and pgfmath then forked on every digit of it: a thesis box ran 200 paths.
+- `fix` **An `\edef` over a macro a join left as one of several texts expands each of them.** pgfmath read the unexpanded text and raised a false "Missing number" inside a tikz `fit` node.
+- `fix` **A cut inside a library call closes the groups it left open** (`unbalanced-path`, an assumption). A picture left that way kept its groups open to the end of the chapter.
+- `fix` **A math script waits for its operand on its own path.** Another path's `_` was read as its operand: a false "missing { inserted".
 - `fix` **Calls of one macro side by side are no loop.** Since the last release they were summarized as one, which lost the font size in a tikz `fit` box and cut long theses at their step budget.
 - `perf` **A body a loop replays (`\foreach`) is summarized again after `limits.loop_copies` copies.** Each copy counted as a fresh call, so nothing was summarized.
 
@@ -94,31 +100,31 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **A package that reads a file its build writes (scrlayer-notecolumn's `.slnc`) is cached for every run.** It is stamped with the text it read, not a copy on disk.
 - `fix` **A served package counts as a read of the build file it stamped**, so a rerun no longer reuses a sum of a file that changed.
-- `perf` **`limits.build_runs` and `limits.build_widen_after` no longer rebuild every package cache.**
 - `perf` **A rerun resumes right before a build file its preamble reads**, and goes on from the last run's state where the document begins once nothing since depends on it (`cache.rejoin`).
 - `perf` **A build that starts from joined build files ends on its first run**: opening a chapter file after a build no longer reruns the body.
 - `fix` **A run that resumes inside a file reads it as it is now.**
+- `perf` **Checkpoints on disk are written 4–8× and read 3–4× faster** on a large thesis. States share what they share in memory, so the encoding is 60% smaller.
+- `fix` **A pattern read back from disk keeps the meanings it was made with.**
 - `fix` **A run cut by a budget keeps its states on disk**, so the next run goes on from them. A run on another `-v` level or time limit finds them too.
 - `fix` **`--stats` after a resumed run counts the lines before the resume.**
 - `perf` **A run from the command line resumes after an edit from the last run's states kept on disk** (`limits.checkpoint_disk`, 4 GiB), as a run in the editor does.
-- `fix` **A rerun counts the package caching of earlier runs once**, so its "took" time and `limits.seconds` are right: a 124 s rerun showed as 0.0 s.
+- `fix` **A rerun counts the package caching of earlier runs once**, so its "took" time and `limits.seconds` are right. It charged run 1's caching to the budget, or showed `build run 2 took 0.0s`.
 - `fix` **A widened build file keeps every text the run's paths wrote.** A second text replaced the first, so a `.lof` flipped between two versions until the run limit.
 - `fix` **A line of choices in a build file after a line ending in a control word or `%` is taken apart**, not run whole: the rerun saw only the last choice.
 - `fix` **A rerun that wrote what a joined build file holds leaves it unchanged.**
 - `feat` **A number runs or paths wrote apart (a page 40 or 41) is read back as its interval**, not any digits, so `\alphalph` and `\ifnum` see only those values.
-- `feat` **`--stats-json` names the limit that stopped a build** (`stopped`), and `scripts/bench.py` counts such a build as not ended.
+- `feat` **`--stats-json` reports the limit that stopped a build** (`stopped`), and `scripts/bench.py` counts such a build as not ended.
 - `fix` **A segment served from a package cache keeps its own file's facts:** definition places, call sites, names read, lines written, key names, overfull boxes and pages.
 - `feat` **`cache.files` (experimental, off) keeps a file the body inputs like a package**, served again where the state it read is the same.
 - `build` **`scripts/bench.py --ab OLD NEW` compares two binaries and refuses unlike runs.** Other findings, pages, steps or build runs fail it. It reports CPU seconds and user instructions over paired runs, with an interval, and says "no significant change" when the interval spans 0.
-- `fix` **The release benchmark measures a whole build.** Its measured run started from the files the build before had left. Each entry names its scenario.
+- `fix` **The release benchmark measures a whole build.** Its measured run started from the files the build before had left. Each entry shows its scenario.
 - `feat` **`--stats-json` reports `runs` and `pages`.**
-- `fix` **A thesis with a note column settles.** A page satex sets for a whole chapter stands for several TeX pages, so the note column's `\vsplit` takes all of it (`analysis.assume_forced_page_breaks`). Lars's lint now ends at a fixpoint in 4 runs, 1030 s.
+- `fix` **A thesis with a note column settles.** A page satex sets for a whole chapter stands for several TeX pages, so the note column's `\vsplit` takes all of it (`analysis.assume_forced_page_breaks`). Lars's lint now ends at a fixpoint in 4 runs.
 - `fix` **Two lines that set the same thing join into one.** `\gdef\foo{A}` and `\gdef\foo{B}` from two paths had become a choice, and the rerun kept only one of them.
-- `fix` **A rerun that writes its lines in a new order keeps its own lines.** The lines are joined once an order comes back. The Lars thesis lint now ends (2494 s, 5 runs), where it never did.
+- `fix` **A rerun that writes its lines in a new order keeps its own lines.** The lines are joined once an order comes back. The Lars thesis lint now ends (5 runs), where it never did.
 - `fix` **A lint stopped by `limits.seconds` inside a run goes on from there next time.** It started the build over.
 - `fix` **The reruns settle.** A file that keeps changing is joined into one text, not kept once more per run. A line only some runs wrote reads as that line or none.
 - `fix` **Page numbers read back from the build's files stay numbers**, so a counter per page stays one per page.
-- `fix` **A rerun's time and `limits.seconds` count the build's package caching once.** A rerun charged run 1's caching to the budget, or showed `build run 2 took 0.0s`.
 - `fix` **A warm pdfTeX whose build folder was removed ends after its minute.** It waited on its pipe for days.
 - `fix` **A `.latexmkrc` value ends before its `#` comment**, as in `$out_dir = 'build'; # output`.
 - `feat` **`limits.line_choices` sets how many lines one joined line of an `.aux` may be** (default 4). Past it the line is unknown.
@@ -129,17 +135,19 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Landing page
 
+- `fix` **The ligature claim shows its ﬁ again.** Its text had lost the "fi" its effect marks. A test now checks every claim's effect finds its word.
 - `docs` **The compile benchmarks are linked, not quoted.**
 
 ### Releases
 
-- `fix` **Every release's benchmark numbers are published, also when they got worse.** The page names what got worse, and the job still fails. v0.2.7's numbers were dropped because some documents regressed.
+- `fix` **Every release's benchmark numbers are published, also when they got worse.** The page lists what got worse, and the job still fails. v0.2.7's numbers were dropped because some documents regressed.
 - `fix` **A failed release step is rerun from main for the same tag.** `scripts/release-tag.sh --dry-run` builds every target before the tag is pushed.
 
 ## v0.2.7 (2026-11-25)
 
 ### CLI
 
+- `feat` **`satex compile DOCUMENT` and `--incremental`.** The document goes without `-f`. `-i` builds with satex's own incremental build.
 - `fix` **The Linux ARM binary builds again.** v0.2.6 linked against glibc's `close_range` wrapper, which older glibc lacks, so the release had no binaries. The system call is now made directly.
 
 ## v0.2.6 (2026-11-25)
