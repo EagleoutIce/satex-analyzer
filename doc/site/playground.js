@@ -5761,10 +5761,12 @@
   const openDirs = new Set();
   /** The files the project takes as given (`project.frozen`, another repository), as `satex gui` lists them. */
   let frozenNames = new Set();
+  /** `satex gui`: the project's other files (images, large data) by size, listed but never fetched: the build reads them on disk. */
+  let localOthers = new Map();
   const FROZEN = 'frozen: read and analyzed, but no findings and no fixes (project.frozen in satex.yaml)';
   function drawTree() {
     // uploaded images and the like are listed too: they can be seen and deleted, not edited
-    const names = [...new Set([...state.files, ...Object.keys(state.bins)])].sort((a, b) => a.localeCompare(b));
+    const names = [...new Set([...state.files, ...Object.keys(state.bins), ...localOthers.keys()])].sort((a, b) => a.localeCompare(b));
     const rows = [], seen = new Set();
     const shut = (dir) => !openDirs.has(dir) && ![state.file, state.root].some((f) => f?.startsWith(dir + '/'));
     const hidden = (n) => n.split('/').slice(0, -1).some((_, d, ps) => shut(ps.slice(0, d + 1).join('/')));
@@ -5775,11 +5777,16 @@
       const parts = n.split('/');
       for (let d = 1; d < parts.length; d++) {
         const dir = parts.slice(0, d).join('/');
-        if (!seen.has(dir)) { seen.add(dir); if (!hidden(dir + '/')) { const ice_ = frozenDir(dir); rows.push(`<div class="folder${shut(dir) ? ' folded' : ''}${ice_ ? ' is-frozen' : ''}" role="treeitem" tabindex="0" aria-expanded="${!shut(dir)}" data-folder="${escape(dir)}" style="--depth: ${d - 1}"${ice_ ? ` title="${escape(dir)}, ${FROZEN}"` : ''}><span class="tname">${escape(parts[d - 1])}</span>${ice_ ? ice : ''}</div>`); } }
+        if (!seen.has(dir)) { seen.add(dir); if (!hidden(dir)) { const ice_ = frozenDir(dir); rows.push(`<div class="folder${shut(dir) ? ' folded' : ''}${ice_ ? ' is-frozen' : ''}" role="treeitem" tabindex="0" aria-expanded="${!shut(dir)}" data-folder="${escape(dir)}" style="--depth: ${d - 1}"${ice_ ? ` title="${escape(dir)}, ${FROZEN}"` : ''}><span class="tname">${escape(parts[d - 1])}</span>${ice_ ? ice : ''}</div>`); } }
       }
       if (hidden(n)) continue;
       const cold = frozenNames.has(n);
       const root = n === state.root;
+      if (!state.files.includes(n) && !(n in state.bins)) {
+        rows.push(`<div class="file bin${cold ? ' is-frozen' : ''}" role="treeitem" tabindex="0" data-name="${escape(n)}" data-other="1" style="--depth: ${parts.length - 1}" title="${escape(n)}, ${Math.ceil(localOthers.get(n) / 1024)} KiB, on disk: the build reads it${cold ? `, ${FROZEN}` : ''}">` +
+          `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span>${cold ? ice : ''}</div>`);
+        continue;
+      }
       if (!state.files.includes(n)) {
         rows.push(`<div class="file bin" role="treeitem" tabindex="0" data-name="${escape(n)}" style="--depth: ${parts.length - 1}" title="${escape(n)}, ${Math.ceil(state.bins[n].length / 1024)} KiB, read by the run, not editable here">` +
           `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span><span class="tacts">${tact('delete', n)}</span></div>`);
@@ -5949,6 +5956,7 @@
     if (act === 'root') makeRoot(name);
     else if (act === 'rename') renameFile(name);
     else if (act === 'delete') deleteFile(name, e.target.closest('.tact'));
+    else if (row.dataset.other) toast(`${name} is on disk: the build reads it there`);
     else if (!state.files.includes(name)) toast(`${name} is read by the run as it is: replace it by uploading a file of its name`);
     else choose(name);
   };
@@ -5957,6 +5965,7 @@
     if (!row || e.target.closest('.renaming')) return;
     e.preventDefault();
     const name = row.dataset.name, ro = name in state.ro;
+    if (row.dataset.other) return;
     if (!state.files.includes(name)) return showMenu([['Delete', '', () => deleteFile(name)]], e.clientX, e.clientY);
     showMenu([
       ...rootItem(name),
@@ -5981,7 +5990,7 @@
     for (const b of finder.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === finderMode));
     let rows = [], note = '';
     if (finderMode === 'files') {
-      const hits = F.fuzzy(q, [...new Set([...state.files, ...Object.keys(state.bins)])].sort((a, b) => a.localeCompare(b))).slice(0, 200);
+      const hits = F.fuzzy(q, [...new Set([...state.files, ...Object.keys(state.bins), ...localOthers.keys()])].sort((a, b) => a.localeCompare(b))).slice(0, 200);
       rows = hits.map((h) => `<li role="option" data-name="${escape(h.name)}">${fileIcon(h.name)}<span class="fd-name">${mark(h.name.split('/').pop(), h.at.map((i) => i - h.name.lastIndexOf('/') - 1))}</span><span class="fd-dir">${mark(h.name.replace(/[^/]*$/, ''), h.at)}</span></li>`);
       note = q && !hits.length ? 'No file' : '';
     } else if (q) {
@@ -10770,6 +10779,9 @@
   async function pdfCaretAt(page, x, y) {
     pdfMarksOff();
     const word = pdfWordUnder(page, x, y), list = word && pdfListBox(page, word);
+    // a margin line number (lineno): no place to type, its row's source opens
+    const numbered = pdfLineNumbered(page, word);
+    if (numbered) return pdfGo(page, numbered[1] + 1, y, numbered);
     // between a contents line's words (its dot leaders draw no word): that list's leader menu
     const line = !word && pdfBoxesOn(page).find((b) => /\.(toc|lof|lot)$/.test(b.file) && y <= b.y + 1 && y >= b.y - 9);
     if (line) return pdfLeaderMenu(line.file.slice(-3), x, y, page);
@@ -11315,6 +11327,11 @@
     if (inside) k = Math.min(Math.max(k, 0), span[1] - span[0]);
     else if (!span) {
       let got = bare && read();
+      // before the analysis has read it: the word with its neighbours, found in the files (best effort, at once)
+      if (bare && !got && c.view === 'pdf' && Array.isArray(c.word)) {
+        const f = pdfTextFind(c.page, c.word);
+        if (f) got = { file: f.file, line: f.line, col: f.col + 1, end: [f.line, f.col + f.len], guess: true };
+      }
       // rows of an older text or of the file shown before (a click right after an edit or a switch): this text's first
       // while work goes on (a run, a package load and the run after it) the rows shown may be of a run that lacked a
       // package: this text's rows once it is done
@@ -11329,7 +11346,7 @@
         got = read();
       }
       toast.off(READ_WAIT);
-      if (got) got = { ...got, line: rowLine(got.file, got.line) };
+      if (got && !got.guess) got = { ...got, line: rowLine(got.file, got.line) };
       if ((!got || !(got.file in state.texts)) && await miss?.()) return;
       // a math glyph no source character spells (`−` of `-`, `∑` of `\\sum`): placed by the run's typeset row (pdfMathAt)
       const glyph = !got && !bare && c.view === 'pdf' && Array.isArray(c.word) ? pdfMathAt(text, file, line, c.page, c.word, k) : null;
@@ -14105,6 +14122,7 @@
     frozenNames = new Set(frozen);
     $('play-exsect').hidden = true;
     const names = files.filter(([n, bytes]) => TEXT.test(n) && bytes <= LIMIT).map(([n]) => n), texts = {};
+    localOthers = new Map(files.filter(([n, bytes]) => !(TEXT.test(n) && bytes <= LIMIT)).map(([n, bytes]) => [n, bytes]));
     let shown = 0;
     await arrive(names.length, async (landed) => {
       for (const n of names) {

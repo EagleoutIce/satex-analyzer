@@ -274,8 +274,10 @@ impl Discovery {
 
     /// How likely `path` is the root, least first: a build file or an
     /// `% arara:` line naming it, then the document closest to the
-    /// directory, preferring `main.tex` and the directory's own name.
-    fn rank(&self, path: &Path) -> (bool, usize, bool, bool, PathBuf) {
+    /// directory, then the one naming most of the project's other files (a
+    /// thesis over the standalone figure beside it), preferring `main.tex`
+    /// and the directory's own name.
+    fn rank(&self, path: &Path) -> (bool, usize, std::cmp::Reverse<usize>, bool, bool, PathBuf) {
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
         let folder = self.root.file_name().and_then(|s| s.to_str()).unwrap_or_default();
@@ -284,7 +286,16 @@ impl Discovery {
         let top = |b: &&PathBuf| b.parent().is_some_and(|d| d == self.root || d.as_os_str().is_empty());
         let hinted =
             self.build.iter().filter(top).any(|b| head_of(b).contains(name)) || head_of(path).contains("% arara:");
-        (!hinted, path.components().count(), stem != "main", stem != folder, path.to_path_buf())
+        let head = head_of(path);
+        let reads = self.inputs.iter().filter(|input| names(&head, input)).count();
+        (
+            !hinted,
+            path.components().count(),
+            std::cmp::Reverse(reads),
+            stem != "main",
+            stem != folder,
+            path.to_path_buf(),
+        )
     }
 
     /// The documents that may read `file`, likeliest first: those naming
@@ -435,6 +446,28 @@ mod tests {
         std::fs::write(bundle.join("build.lua"), "typesetfiles = {\"example.tex\"}\n").unwrap();
         assert_eq!(scan(&dir).root_document(), Some(dir.join("other.tex")));
         std::fs::write(dir.join("satex.yaml"), "project:\n  root: thesis.tex\n").unwrap();
+        assert_eq!(scan(&dir).root_document(), Some(dir.join("thesis.tex")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A thesis and a standalone figure beside it (`pipeline.tex`, which sorts
+    /// first): the document that inputs the project's chapters is the root.
+    /// Before, the two tied and the name decided, so `satex gui` opened the figure.
+    #[test]
+    fn the_document_reading_the_chapters_is_the_root() {
+        let dir =
+            std::env::current_dir().unwrap().join(format!("target/scratch/satex-root-reads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("segments")).unwrap();
+        std::fs::write(
+            dir.join("pipeline.tex"),
+            "\\documentclass{standalone}\n\\begin{document}\nx\n\\end{document}\n",
+        )
+        .unwrap();
+        let thesis = "\\documentclass{report}\n\\begin{document}\n\\input{segments/intro}\n\\input{segments/end}\n\\end{document}\n";
+        std::fs::write(dir.join("thesis.tex"), thesis).unwrap();
+        std::fs::write(dir.join("segments/intro.tex"), "Intro.\n").unwrap();
+        std::fs::write(dir.join("segments/end.tex"), "End.\n").unwrap();
         assert_eq!(scan(&dir).root_document(), Some(dir.join("thesis.tex")));
         let _ = std::fs::remove_dir_all(&dir);
     }

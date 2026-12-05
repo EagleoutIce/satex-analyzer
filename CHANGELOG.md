@@ -71,7 +71,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `feat` **The file tree starts with its folders folded** but for the ones holding the open file and the root.
 - `feat` **Frozen files and folders are marked in the file tree.** `satex gui` lists the files `project.frozen` and `freeze_other_repositories` take as given; a folder is marked when all its files are.
 - `feat` **The + menu adds a satex.yaml** when the project has none.
-- `feat` **A click in the PDF finds text set away from where it was written, without waiting for the analysis.** An abstract `\maketitle` sets opens in the file that holds it: the clicked word and its neighbours are looked up in the project's files. A click on a margin line number (lineno, a review copy) goes to that line's text.
+- `fix` **`satex gui` lists the files it does not fetch** (images, scripts, large data) in the file tree, by size.
+- `fix` **A thesis beside a standalone figure is the root.** Of two top-level documents, the one that inputs most of the project's files is taken first: `satex gui` and `satex lint` opened the figure when its name sorted first.
+- `feat` **A click in the PDF finds text set away from where it was written, without waiting for the analysis.** An abstract `\maketitle` sets opens in the file that holds it: the clicked word and its neighbours are looked up in the project's files. A click on a margin line number (lineno, a review copy) goes to that line's text. Type mode places its caret the same way before the analysis answers.
 
 ### Accessibility
 
