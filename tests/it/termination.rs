@@ -1492,8 +1492,8 @@ fn a_replayed_call_types_the_tokens_of_its_arguments() {
 
 /// The kept effects are bounded by what they hold, `limits.call_memo_bytes`, not by their
 /// number: 100k effects of any size held a quarter of a thesis run's memory. Past the bound
-/// all go at once and the newest is kept: with room for one, `\a` and `\b` called in turn
-/// push each other out and none replays; with the default room both replay.
+/// the least recently used go and the newest is kept: with room for one, `\upto{300}` and
+/// `\upto{301}` called in turn push each other out and none replays; with the default room both replay.
 #[test]
 fn kept_effects_stay_within_their_bytes() {
     let source = format!(
@@ -1513,6 +1513,89 @@ fn kept_effects_stay_within_their_bytes() {
     assert!(roomy[1] >= 4, "{roomy:?} kept, replayed, saved");
     let tight = replays(1);
     assert_eq!(tight[1], 0, "{tight:?} kept, replayed, saved");
+}
+
+/// Intuition: kept effects past their bytes give way least recently used first, so a call
+/// replayed all along stays while calls met in passing come and go. Bug pinned: at the
+/// bound all went at once, and a repeated tikz picture lost its kept effects each time
+/// other calls filled the room (a document with 8 copies of one picture ran each anew).
+/// Here the room holds two: `\upto{300}` replays between each pair of other calls. The
+/// count runs in a number scan: no call inside `\upto` is kept besides it.
+#[test]
+fn a_full_memo_drops_the_least_recently_used_effect() {
+    let run = |body: &str, bytes: u64| {
+        let source = format!(
+            "{}\\countdef\\r=11
+\\def\\cnt#1{{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{{\\the\\numexpr#1+1\\expandafter}}\\else#1\\fi}}
+\\def\\upto#1{{{{\\global\\r=\\cnt{{#1}}\\relax}}}}
+{body}",
+            crate::support::PRELUDE
+        );
+        let mut cfg = cfg(1_000_000_000);
+        cfg.limits.call_memo_steps = 500;
+        cfg.limits.call_memo_bytes = bytesize::ByteSize::b(bytes);
+        Machine::analyze(&source, None, &cfg).call_memo[1]
+    };
+    // The room two kept effects take: the least in which one replays after another was kept.
+    // An effect larger than the room is kept alone, so one alone does not measure it.
+    let two = |bytes| run("\\upto{300}\\upto{300}\\upto{301}\\upto{301}\\upto{300}", bytes) > 0;
+    let (mut lo, mut hi) = (1, 1u64 << 24);
+    assert!(two(hi));
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if two(mid) { hi = mid } else { lo = mid + 1 }
+    }
+    let rounds = 4;
+    let others: String = (1..=rounds).map(|i| format!("\\upto{{30{i}}}\\upto{{30{i}}}\\upto{{300}}")).collect();
+    let replays = run(&format!("\\upto{{300}}\\upto{{300}}{others}"), lo);
+    assert_eq!(replays, rounds, "`\\upto{{300}}` replays in every round");
+}
+
+/// Intuition: a kept effect counts each site its run expanded, and a replay adds those counts:
+/// a loop of 300 rounds meets its few sites 300 times each, held as a site and a count.
+/// Bug pinned: an effect held one entry per expansion, so a loop's effect was some 30
+/// times its size, filled `limits.call_memo_bytes` early and made each replay walk them all.
+/// Counts stay the same as when every call runs (a guard: the counts were right before too).
+#[test]
+fn a_replay_counts_the_expansions_its_run_made() {
+    let [kept, ran] = memo_runs(
+        "\\def\\cnt#1{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{\\the\\numexpr#1+1\\expandafter}\\else#1\\fi}
+\\countdef\\r=11 \\def\\upto{{\\global\\r=\\cnt{300}\\relax}}
+\\upto\\upto\\upto\\upto
+",
+    );
+    assert_eq!(kept.call_memo[1], 2, "{:?} kept, replayed, saved", kept.call_memo);
+    let counts = |a: &satex::analysis::machine::Analysis| {
+        let mut c: Vec<_> = a.facts.expansions.iter().map(|e| (e.span.line, e.span.col, e.count)).collect();
+        c.sort();
+        c
+    };
+    assert!(counts(&ran).iter().any(|c| c.2 >= 4 * 300), "the loop's sites count every round");
+    assert_eq!(counts(&kept), counts(&ran));
+}
+
+/// Intuition: a call kept in more states than `limits.call_memo_variants` drops the state
+/// it met least recently, not the one it kept first. Bug pinned: the oldest variant went,
+/// also when it was the one replayed all along, so a loop that kept coming back to one
+/// state ran it anew. `\upto` reads `\m`: state 0 replays, 1 and 2 are kept in passing,
+/// and with room for two, state 0 replays again after 2 is kept.
+#[test]
+fn a_kept_variant_in_use_outlives_older_ones() {
+    let source = format!(
+        "{}\\countdef\\m=11 \\countdef\\r=12
+\\def\\cnt#1{{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{{\\the\\numexpr#1+1\\expandafter}}\\else#1\\fi}}
+\\def\\upto{{{{\\global\\r=\\cnt\\m\\relax}}}}
+\\m=0 \\upto\\upto \\m=1 \\upto \\m=0 \\upto \\m=2 \\upto \\m=0 \\upto
+\\ifnum\\r=600 \\def\\Kept{{}}\\else\\def\\Lost{{}}\\fi
+",
+        crate::support::PRELUDE
+    );
+    let mut cfg = cfg(1_000_000_000);
+    cfg.limits.call_memo_steps = 500;
+    cfg.limits.call_memo_variants = 2;
+    let a = Machine::analyze(&source, None, &cfg);
+    assert!(crate::support::defined(&a, "Kept") && !crate::support::maybe_defined(&a, "Lost"));
+    assert_eq!(a.call_memo[1], 2, "{:?} kept, replayed, saved", a.call_memo);
 }
 
 /// Misses of a definition in one place say little of its calls elsewhere:

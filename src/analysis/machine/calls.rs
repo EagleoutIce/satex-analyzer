@@ -133,7 +133,7 @@ pub(crate) struct MemoStart {
 
 /// A site whose fact a run met, which a replay needs: it adds to an expansion's count, and a
 /// definition's fact stands as the run left it only where the site has one already.
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Use {
     Expansion(Span, Sym),
     Definition(Span, Sym, Option<Sym>),
@@ -168,10 +168,10 @@ pub(crate) struct Memo {
     /// Occurrences the run said again, each said before it, and where it
     /// raised them: a replay holds only where each is still said before.
     said: Option<(Raise, Said)>,
-    /// The sites the run met, once per use: a replay needs them and counts them too,
-    /// so uses do not depend on which calls were replayed.
+    /// The sites the run met, each with how often: a replay needs them and counts them too,
+    /// so uses do not depend on which calls were replayed. A loop meets few sites many times.
     #[serde(with = "crate::fixed::shared")]
-    uses: Rc<[Use]>,
+    uses: Rc<[(Use, u32)]>,
     writes: Vec<(Sym, Binding, bool)>,
     /// A run that closed its caller's group ends there: its `\\endgroup`, and
     /// the tokens its text had left to read. A replay closes the group and reads them.
@@ -183,6 +183,9 @@ pub(crate) struct Memo {
     minted: bool,
     /// Whether the run was one of the build run before ([`MemoCarry`]).
     carried: bool,
+    /// [`digest`] of what it read, and of which names: a lookup compares these first.
+    print: u64,
+    shape: u64,
 }
 
 impl Memo {
@@ -201,6 +204,121 @@ impl Memo {
             + size_of_val(&self.writes[..])
             + self.rest.as_ref().map_or(0, |r| tokens(&r.1))
     }
+}
+
+/// The kept effects by [`memo_key`], each key's in the order last used, and the keys in
+/// that order: past `limits.call_memo_bytes` the least recently used key goes first.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Memos {
+    #[serde(with = "crate::fixed::shared::lists")]
+    map: crate::fixed::LookupMap<u64, Vec<Rc<Memo>>>,
+    /// What they hold, about ([`Memo::bytes`]).
+    pub(crate) bytes: usize,
+    /// Each key's last use, and the keys by it.
+    used: crate::fixed::LookupMap<u64, u64>,
+    order: std::collections::BTreeMap<u64, u64>,
+    tick: u64,
+}
+
+impl Memos {
+    fn touch(&mut self, key: u64) {
+        self.tick += 1;
+        if let Some(old) = self.used.insert(key, self.tick) {
+            self.order.remove(&old);
+        }
+        self.order.insert(self.tick, key);
+    }
+
+    /// Keeps `memo` for `key`. Past `variants` the key's least recently used one gives way,
+    /// past `cap` bytes the least recently used keys. One larger than `cap` is kept alone.
+    fn hold(&mut self, key: u64, memo: Memo, variants: usize, cap: usize) -> Rc<Memo> {
+        let bytes = memo.bytes();
+        while self.bytes + bytes > cap {
+            let Some((_, old)) = self.order.pop_first() else { break };
+            self.used.remove(&old);
+            let gone: usize = self.map.remove(&old).unwrap_or_default().iter().map(|m| m.bytes()).sum();
+            self.bytes = self.bytes.saturating_sub(gone);
+        }
+        let kept = self.map.entry(key).or_default();
+        while kept.len() >= variants.max(1) {
+            self.bytes = self.bytes.saturating_sub(kept.remove(0).bytes());
+        }
+        let memo = Rc::new(memo);
+        kept.push(memo.clone());
+        self.bytes += bytes;
+        self.touch(key);
+        memo
+    }
+
+    /// A replay of `key`'s variant `at`: it and its key are used last.
+    fn use_variant(&mut self, key: u64, at: usize) {
+        if let Some(kept) = self.map.get_mut(&key) {
+            let m = kept.remove(at);
+            kept.push(m);
+        }
+        self.touch(key);
+    }
+}
+
+/// `uses` once each with how often, in the order first met.
+fn counted(uses: &[Use]) -> Rc<[(Use, u32)]> {
+    let mut at: crate::fixed::HashMap<Use, usize> = Default::default();
+    let mut out: Vec<(Use, u32)> = Vec::new();
+    for &u in uses {
+        match at.get(&u) {
+            Some(&i) => out[i].1 = out[i].1.saturating_add(1),
+            None => {
+                at.insert(u, out.len());
+                out.push((u, 1));
+            }
+        }
+    }
+    out.into()
+}
+
+/// What a replay compares of the names a run read ([`Machine::misfit`]), hashed: equal
+/// wherever that comparison holds, so a variant of another digest is passed over unread.
+/// Texts hash by length and three tokens: a cheap filter, the comparison decides.
+fn digest<'a>(
+    reads: impl Iterator<Item = (bool, Option<&'a Binding>)>,
+    kinds: impl Iterator<Item = Option<crate::engine::env::Kind>>,
+) -> u64 {
+    use crate::engine::value::Value;
+    use std::hash::{BuildHasher, Hash, Hasher};
+    let mut h = crate::engine::tex::NameHash.build_hasher();
+    let text = |h: &mut _, t: &[Token]| {
+        t.len().hash(h);
+        [t.first(), t.get(t.len() / 2), t.last()].map(|t| t.map(|t| t.tok)).hash(h);
+    };
+    for (value, b) in reads {
+        let Some(b) = b else {
+            0u8.hash(&mut h);
+            continue;
+        };
+        (b.certain, b.may.as_ref().map(|m| m.len())).hash(&mut h);
+        std::mem::discriminant(&b.meaning).hash(&mut h);
+        match &b.meaning {
+            Meaning::Primitive(p) => p.hash(&mut h),
+            Meaning::Char(c, cat) => (c, cat).hash(&mut h),
+            Meaning::Register(k, n) => (k, n).hash(&mut h),
+            Meaning::Macro(d) => {
+                (d.long, d.outer, d.protected).hash(&mut h);
+                text(&mut h, &d.replacement_text);
+            }
+            Meaning::Undefined | Meaning::Unknown => {}
+        }
+        if value {
+            std::mem::discriminant(&b.value).hash(&mut h);
+            match &b.value {
+                Value::Int(n) | Value::Dimen(n) => n.hash(&mut h),
+                Value::Glue(g) | Value::MuGlue(g) => g.width.hash(&mut h),
+                Value::Toks(t) => text(&mut h, t),
+                _ => {}
+            }
+        }
+    }
+    kinds.for_each(|k| k.hash(&mut h));
+    h.finish()
 }
 
 impl CallRec {
@@ -1365,7 +1483,7 @@ impl Machine<'_> {
     /// call is recorded, so a call met once costs a hash, not a record.
     fn memo_seen(&mut self, code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>]) -> bool {
         let key = memo_key(code, args);
-        if self.memos.contains_key(&key) || self.memo_carry.as_ref().is_some_and(|c| c.memos.contains_key(&key)) {
+        if self.memos.map.contains_key(&key) || self.memo_carry.as_ref().is_some_and(|c| c.memos.contains_key(&key)) {
             return true;
         }
         // `limits.call_memo_carry` 2: a build's first run keeps calls met once for its rerun.
@@ -1475,21 +1593,36 @@ impl Machine<'_> {
     }
 
     fn hold_memo(&mut self, key: u64, memo: Memo) -> Rc<Memo> {
-        // Full: all go at once, as the calls met once do. What the run calls now is kept anew.
-        let bytes = memo.bytes();
-        if self.memo_bytes + bytes > self.limits.call_memo_bytes.as_u64() as usize {
-            (self.memos, self.memo_bytes) = Default::default();
-        }
-        let variants = usize::from(self.limits.call_memo_variants);
-        let kept = self.memos.entry(key).or_default();
-        // The oldest state gives way: loops meet the newest again.
-        if kept.len() >= variants {
-            self.memo_bytes -= kept.remove(0).bytes();
-        }
-        let memo = Rc::new(memo);
-        kept.push(memo.clone());
-        self.memo_bytes += bytes;
-        memo
+        let (variants, cap) = (self.limits.call_memo_variants, self.limits.call_memo_bytes.as_u64());
+        self.memos.hold(key, memo, usize::from(variants), usize::try_from(cap).unwrap_or(usize::MAX))
+    }
+
+    /// The digest of what `m`'s run read as it stands now ([`digest`]).
+    fn print_now(&self, m: &Memo) -> u64 {
+        let env = &self.env;
+        digest(m.reads.iter().map(|(sym, value, _)| (*value, env.peek(*sym))), m.kinds.iter().map(|k| env.kind(k.0)))
+    }
+
+    /// The variant kept for `key` that stands for a call on `args`, used last now. Only one
+    /// whose digest is the state's now is compared; the state's digest is taken once per
+    /// set of names read. `stand` is taken when first needed.
+    fn native_memo(&mut self, key: u64, args: &[Vec<Token>], stand: &mut Option<Stand>) -> Option<Rc<Memo>> {
+        let kept = self.memos.map.get(&key)?;
+        let mut now: Vec<(u64, u64)> = Vec::new();
+        let at = kept.iter().rposition(|m| {
+            let print = match now.iter().find(|p| p.0 == m.shape) {
+                Some(p) => p.1,
+                None => {
+                    let p = self.print_now(m);
+                    now.push((m.shape, p));
+                    p
+                }
+            };
+            print == m.print && self.misfit(m, args, stand.get_or_insert_with(|| self.stand())).is_none()
+        })?;
+        let memo = kept[at].clone();
+        self.memos.use_variant(key, at);
+        Some(memo)
     }
 
     /// Whether a run that read `b` met something it could not know.
@@ -1633,6 +1766,14 @@ impl Machine<'_> {
             return Err("vague kind");
         };
         let reads: Vec<_> = reads.into_iter().map(|(sym, value)| (sym, value, held(sym).map(part))).collect();
+        let print = digest(reads.iter().map(|r| (r.1, r.2.as_ref())), kinds.iter().map(|k| Some(k.1)));
+        let shape = {
+            use std::hash::{BuildHasher, Hash, Hasher};
+            let mut h = crate::engine::tex::NameHash.build_hasher();
+            reads.iter().for_each(|r| (r.0, r.1).hash(&mut h));
+            kinds.iter().for_each(|k| k.0.hash(&mut h));
+            h.finish()
+        };
         // The user's tokens of its arguments that what it wrote carries:
         // such a call is the same only at the same place.
         let mut spans: Vec<Span> = Vec::new();
@@ -1647,7 +1788,7 @@ impl Machine<'_> {
         let said = self.memo_said.get(start.said..).filter(|s| !s.is_empty()).map(|s| (self.raise(), s.into()));
         Ok(Memo {
             said,
-            uses: self.memo_uses.get(start.uses.saturating_sub(self.memo_uses_base)..).unwrap_or_default().into(),
+            uses: counted(self.memo_uses.get(start.uses.saturating_sub(self.memo_uses_base)..).unwrap_or_default()),
             logged,
             own,
             args: rec.args.clone(),
@@ -1664,6 +1805,8 @@ impl Machine<'_> {
             approximated: self.approximated,
             minted: self.mints != start.mints,
             carried: false,
+            print,
+            shape,
         })
     }
 
@@ -1676,16 +1819,21 @@ impl Machine<'_> {
         args: &[Vec<Token>],
     ) -> bool {
         self.memo_verify = None;
-        if self.memos.is_empty() && self.memo_carry.is_none() || !self.memo_records(code) {
+        if self.memos.map.is_empty() && self.memo_carry.is_none() || !self.memo_records(code) {
             return false;
         }
         let key = memo_key(code, args);
-        if !self.memos.contains_key(&key) && !self.memo_carry.as_ref().is_some_and(|c| c.memos.contains_key(&key)) {
+        if !self.memos.map.contains_key(&key) && !self.memo_carry.as_ref().is_some_and(|c| c.memos.contains_key(&key)) {
             return false;
         }
-        let stand = self.stand();
-        let native = self.memos.get(&key).and_then(|kept| kept.iter().find(|m| self.misfit(m, args, &stand).is_none()));
-        let Some(memo) = native.cloned().or_else(|| self.import_memo(key, code, args, &stand)) else { return false };
+        let mut stand = None;
+        let native = self.native_memo(key, args, &mut stand);
+        let Some(memo) = native.or_else(|| {
+            let stand = stand.unwrap_or_else(|| self.stand());
+            self.import_memo(key, code, args, &stand)
+        }) else {
+            return false;
+        };
         if self.limits.call_memo_verify > 0 {
             self.memo_verify = Some((memo, sym));
             return false;
@@ -1701,22 +1849,22 @@ impl Machine<'_> {
         }
         let tokens = |a: &[Vec<Token>]| a.iter().flatten().map(|t| t.span).collect::<Vec<_>>();
         let (was, now) = (tokens(&memo.args), tokens(args));
-        for key in memo.uses.iter() {
-            let (at, name) = match *key {
+        for &(key, n) in memo.uses.iter() {
+            let (at, name) = match key {
                 Use::Expansion(at, name) => (at, name),
                 Use::Type(at, ty) => {
                     let at = was.iter().position(|&w| w == at).map_or(at, |i| now[i]);
-                    crate::analysis::observe::arg_type(self, at, ty);
+                    (0..n).for_each(|_| crate::analysis::observe::arg_type(self, at, ty));
                     continue;
                 }
                 Use::Definition(..) => continue,
             };
             let Some(fact) = self.expansion_sites.get(&(at, name)).map(|site| site.fact) else { continue };
             let e = &mut self.out.facts.expansions[fact];
-            (e.count, e.mode) = (e.count.saturating_add(1), e.mode.union(self.mode));
+            (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(self.mode));
         }
         if self.env.memo_recording() {
-            self.memo_uses.extend(memo.uses.iter().copied());
+            self.memo_uses.extend(memo.uses.iter().flat_map(|&(u, n)| std::iter::repeat_n(u, n as usize)));
         }
         for (sym, b, global) in &memo.writes {
             self.env.set(*sym, b.clone(), *global);
@@ -1760,16 +1908,17 @@ impl Machine<'_> {
                         .zip(args)
                         .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)))
             },
-            // Comparing the list is a look at it: the caller's run now hangs on it too.
+            &|| {
+                m.reads.iter().all(|(sym, value, b)| crate::engine::env::same_part(env.peek(*sym), b.as_ref(), *value))
+                    && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
+            },
+            // Comparing the list is a look at it: the caller's run now hangs on it too. Last
+            // of the cheap checks: reads that differ already say no without a look.
             &|| {
                 if m.stand.natural.is_some() {
                     self.natural.touch();
                 }
                 m.stand.fits(stand, m.rest.is_some())
-            },
-            &|| {
-                m.reads.iter().all(|(sym, value, b)| crate::engine::env::same_part(env.peek(*sym), b.as_ref(), *value))
-                    && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
             },
             &|| m.logged.is_some() || !env.logging(),
             &|| {
@@ -1777,7 +1926,7 @@ impl Machine<'_> {
                     || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none()
             },
             &|| {
-                m.uses.iter().all(|u| match *u {
+                m.uses.iter().all(|(u, _)| match *u {
                     Use::Expansion(at, name) => self.expansion_sites.get(&(at, name)).is_some(),
                     Use::Definition(at, name, package) => self.definition_sites.get(&(at, name, package)).is_some(),
                     Use::Type(..) => true,
@@ -1795,7 +1944,7 @@ impl Machine<'_> {
     /// Hands this run's kept effects and the calls it met once on to the build's rerun.
     pub(crate) fn export_memos(&self) -> MemoCarry {
         MemoCarry {
-            memos: self.memos.clone(),
+            memos: self.memos.map.clone(),
             seen: self.memo_seen.clone(),
             paths: self.out.files.iter().map(|f| Rc::from(f.path.as_str())).collect(),
             vertices: self.out.graph.vertices.clone(),
@@ -1897,7 +2046,7 @@ impl Machine<'_> {
 /// Why a kept effect does not stand for a call ([`Machine::misfit`]), and last why one of the
 /// run before does not stand in this run ([`Machine::moved_memo`]).
 pub(crate) const MISFITS: [&str; 8] =
-    ["arguments", "stand", "reads", "read log", "group", "uses", "said", "files or vertices"];
+    ["arguments", "reads", "stand", "read log", "group", "uses", "said", "files or vertices"];
 
 /// A build run's kept effects, handed to its rerun ([`Machine::export_memos`]). Names and
 /// lists mean the same in both runs (the rerun numbers them like the run before), files and
@@ -1934,7 +2083,7 @@ fn memo_files(code: &crate::engine::tex::MacroDef, m: &Memo) -> Option<Vec<crate
         let spans = call.map(|c| c.1).into_iter().chain(*project).chain(*typed);
         spans.chain(said.iter().map(|s| s.2)).collect::<Vec<_>>()
     });
-    let used = m.uses.iter().map(|u| match *u {
+    let used = m.uses.iter().map(|(u, _)| match *u {
         Use::Expansion(at, _) | Use::Definition(at, ..) | Use::Type(at, _) => at,
     });
     file_order.extend(used.chain(raised).map(|s| s.file));

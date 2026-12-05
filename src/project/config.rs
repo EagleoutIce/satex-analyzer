@@ -173,7 +173,7 @@ pub struct Limits {
     pub call_memo_variants: u16,
     /// Calls met once that are remembered, to record a call only when met again.
     pub call_memo_entries: u32,
-    /// What the kept effects may hold in all: past it they are dropped and kept anew.
+    /// What the kept effects may hold in all: past it the least recently used give way.
     pub call_memo_bytes: bytesize::ByteSize,
     /// Experimental: a build's rerun takes the run before's kept effects and calls met once; 2: the first
     /// run also keeps calls met once. 0 off.
@@ -484,9 +484,9 @@ impl Default for Limits {
             call_memo_longest: 200_000,
             write_log: 1 << 20,
             call_memo_probes: 8,
-            call_memo_variants: 4,
+            call_memo_variants: 64,
             call_memo_entries: 100_000,
-            call_memo_bytes: bytesize::ByteSize::mib(256),
+            call_memo_bytes: bytesize::ByteSize::gib(1),
             call_memo_carry: 0,
             call_memo_verify: 0,
             line_choices: 4,

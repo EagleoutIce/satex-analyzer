@@ -1452,11 +1452,11 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   call_memo_probes: 8  # runs of a definition that may stay short or unclean before its calls are no longer recorded for call_memo_steps. Probed again after probes << n such calls (n: times it ran out)
     #! affects: speed
     #! example: 0 records every call, which costs on every call
-  call_memo_variants: 4  # kept effects per code and arguments, one per state they met
+  call_memo_variants: 64  # kept effects per code and arguments, one per state they met
     #! affects: speed
     #! example: `\pgfmathparse{\x+1}` for four values of `\x`
   call_memo_entries: 100000  # how many calls met once are remembered
-  call_memo_bytes: 256MiB  # what the kept effects may hold in all. Past it they are dropped and kept anew
+  call_memo_bytes: 1GiB  # what the kept effects may hold in all. Past it the least recently used give way
     #! affects: speed
     #! example: bounds the memory a long tikz document spends on them
   call_memo_carry: 0  # experimental: a build's rerun takes the kept effects and the calls met once of the run before. 2: the first run also keeps calls met once. 0 = off

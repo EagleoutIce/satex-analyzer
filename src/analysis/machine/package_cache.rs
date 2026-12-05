@@ -1780,7 +1780,6 @@ impl Machine<'_> {
             memo_seen: _,
             memo_carry: _,
             memo_misses: _,
-            memo_bytes: _,
             memo_verify: _,
             memo_said: _,
             memo_uses: _,

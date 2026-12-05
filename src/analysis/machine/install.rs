@@ -907,7 +907,7 @@ will look undefined",
         // visit counts, summaries, counters and the typed-name table (kept,
         // a built run forked 50x more than a cached one on the same document).
         self.call_runs = Default::default();
-        (self.memos, self.memo_codes, self.memo_seen, self.memo_bytes) = Default::default();
+        (self.memos, self.memo_codes, self.memo_seen) = Default::default();
         self.call_recs = Rc::default();
         self.set_memo_floor(None);
         self.scratch = Scratch::default();

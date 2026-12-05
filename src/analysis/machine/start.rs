@@ -262,7 +262,6 @@ impl<'a> Machine<'a> {
             memo_seen: Default::default(),
             memo_carry: None,
             memo_misses: Default::default(),
-            memo_bytes: 0,
             memo_verify: None,
             memo_said: Vec::new(),
             memo_uses: Vec::new(),

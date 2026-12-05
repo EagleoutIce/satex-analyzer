@@ -2453,8 +2453,7 @@ pub struct Machine<'a> {
     /// Recorded runs per call ([`calls`]).
     call_runs: crate::fixed::HotMap<calls::CallKey, Rc<calls::CallRuns>>,
     /// Kept effects of calls, by code and arguments ([`calls`]).
-    #[serde(with = "crate::fixed::shared::lists")]
-    memos: LookupMap<u64, Vec<Rc<calls::Memo>>>,
+    memos: calls::Memos,
     memo_codes: LookupMap<u64, calls::MemoCode>,
     /// Keys of calls met once ([`calls`]).
     memo_seen: crate::fixed::LookupSet<u64>,
@@ -2462,8 +2461,6 @@ pub struct Machine<'a> {
     memo_carry: Option<Rc<calls::MemoCarry>>,
     /// Why kept effects of the run before did not stand, by [`calls::MISFITS`].
     pub(crate) memo_misses: [u64; calls::MISFITS.len()],
-    /// What the kept effects hold, about ([`calls::Memo::bytes`]).
-    memo_bytes: usize,
     /// A hit that `limits.call_memo_verify` runs for real, compared at its end.
     memo_verify: Option<(Rc<calls::Memo>, Sym)>,
     /// Occurrences recorded calls said again, each already said ([`calls`]).

@@ -3212,7 +3212,7 @@ impl Machine<'_> {
             self.out.interner.len(),
             self.call_runs.size(),
             self.call_recs.len(),
-            self.memo_bytes >> 20,
+            self.memos.bytes >> 20,
             self.definition_sites.size(),
             self.expansion_sites.size(),
             self.cond_sites.len(),

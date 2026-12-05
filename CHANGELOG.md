@@ -93,13 +93,13 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Dimensions
 
-- `fix` **A formula with a named operator has a known size.** `\mathop{…}` around a list, which is what `\min`, `\sin` and `\operatorname` are, made the whole formula's size unknown, and with it its paragraph's lines. soul's `\ul` over `$\min$` then took 1.5k forks and raised a false "Reconstruction failed"; now it takes none. The group is the list's box and takes limits as TeX places them (tex.web §§ 749-750).
 - `fix` **Each line of a broken paragraph is known to `\lastbox`.** Only a one-line paragraph kept its line, so soul's `\ul` over a hyphenated word forked per syllable. A thesis part with one underlined word now reaches its end with 0 forks, where it hit the time limit with over 100 paths. An MWE of it is 26× faster.
 - `fix` **Digits read off a padded fraction part take no path each.** Possibly empty digit text before a digit is one unknown digit, and two unknown digits scan as 0 to 99.
 - `fix` **An unknown digit in a fraction reads as one of its places.** The scan stopped there, and the digit and `pt` were typeset as text (a box of unknown height in a tcolorbox).
 
 ### Speed
 
+- `perf` **Repeated TikZ pictures keep their replays.** A full store of kept call effects drops the least recently used, not all, a call keeps up to 64 states, and a kept effect holds each site it expanded once with a count: a document with 8 copies of one picture takes about 10 % fewer steps and 23 % less peak memory.
 - `perf` **Repeated calls in TikZ pictures replay more often**: a picture set again costs about 5 % fewer steps, a first one about 3 % fewer. A name that skipped text only passes over no longer parts two calls when its text changed.
 - `perf` **The kernel cache build is another 1.4× faster, the same kernel byte for byte.** The fast path now also runs `\string` and `\detokenize`, expands in front of a braced text (`\detokenize\expandafter{…}`), and no longer copies a long stretch of tokens per call to find its arguments. About 28 % fewer machine instructions on the kernel's read of `UnicodeData.txt`.
 - `perf` **Packages that read the date are served at every date.** datetime2's cache was rebuilt on every run (29 % reused). Its date's characters are now parameters of the cache, filled in where it is served: 100 % reused at another date.

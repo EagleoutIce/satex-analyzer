@@ -3036,8 +3036,8 @@
           "x-example": "1 ends `\\pgfmathparse{\\the\\wd0}` at its first undecided digit"
         },
         "call_memo_bytes": {
-          "default": "256.0 MiB",
-          "description": "what the kept effects may hold in all. Past it they are dropped and kept anew",
+          "default": "1.0 GiB",
+          "description": "what the kept effects may hold in all. Past it the least recently used give way",
           "type": "string",
           "x-affects": [
             "speed"
@@ -3092,7 +3092,7 @@
           "x-example": "`\\pgfmathparse{sin(30)*2}` met again costs one step"
         },
         "call_memo_variants": {
-          "default": 4,
+          "default": 64,
           "description": "kept effects per code and arguments, one per state they met",
           "minimum": 0,
           "type": "integer",
