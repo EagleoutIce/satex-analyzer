@@ -89,6 +89,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `fix` **A saved position is assumed at the page's middle, not its corner.** A note column (scrlayer-notecolumn) carried a note to the next page from the corner, and every build run added a page.
+- `fix` **A build whose run writes lines of a file it does not know ends at that run.** The next run read less than this one and never settled: a thesis spent most of its time there.
+- `fix` **biblatex's list order comes only from a `.bcf` the run wrote whole.** A damaged one gave a `.bbl` sorted by name, title and year for a document that asked for another order.
+- `fix` **A recursion that never returns on TeX's own path ends the run there, as TeX's capacity overflow does.** The run read on under the conditionals the cut left open: a thesis whose class failed to load ran its whole budget.
 - `fix` **Paragraphs in a font with a boundary character hyphenate.** The EC fonts of `[T1]{fontenc}` have one, and a paragraph that needed hyphens broke into no known lines, so its box had any height. tcolorbox and pgfmath then forked on every digit of it: a thesis box ran 200 paths.
 - `fix` **An `\edef` over a macro a join left as one of several texts expands each of them.** pgfmath read the unexpanded text and raised a false "Missing number" inside a tikz `fit` node.
 - `fix` **A cut inside a library call closes the groups it left open** (`unbalanced-path`, an assumption). A picture left that way kept its groups open to the end of the chapter.

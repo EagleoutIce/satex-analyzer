@@ -652,7 +652,7 @@ analysis:  # where paths join, and what the run assumes
   assume_page_one_arm: true  # assume a choice undecided while a page is made may take one arm: where floats and page parts land is not followed
     #! affects: precision, soundness, speed
     #! example: off: every `\ifdim` of a float's unknown height parts the output routine
-  assume_positions: true  # assume every position \pdfsavepos saves is 0,0: where marks land on the page is not followed
+  assume_positions: true  # assume every position \pdfsavepos saves is the page's middle: marks compare as one point, where they land is not followed
     #! affects: precision, soundness, speed
     #! example: off: soulpos parts a path at every pair of marks it compares
   assume_messages_output_only: true  # assume wrapping a message for the terminal or log changes nothing but the text written

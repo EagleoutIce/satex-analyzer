@@ -5968,6 +5968,36 @@ fn a_recursion_that_never_returns_exceeds_tex_s_capacity() {
     assert!(errors(counted).is_empty(), "{:?}", errors(counted));
 }
 
+/// TeX stops at a capacity overflow, and so does satex where that overflow
+/// is certain: on the one exact path, with no approximation behind it. Where
+/// a path may skip the recursion, the run reads on. Bug pinned: a class that
+/// patched a command with an unloaded `\xapptocmd` overflowed while loading,
+/// the cut left conditionals and a group open, and the run read the whole
+/// thesis under them for its 600 s budget, forking and raising false
+/// "file not found" findings.
+#[test]
+fn the_run_ends_where_tex_overflows_for_certain() {
+    if !installed() {
+        return;
+    }
+    let doc = |body: &str| {
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\undefinedafter\n\\end{{document}}\n")
+    };
+    // every finding, whatever its severity: one on a doubted path is no error
+    let errors = |body: &str| -> Vec<String> {
+        satex::linter::lint(&analyze(&doc(body)))
+            .into_iter()
+            .filter_map(|f| f["message"].as_str().map(str::to_string))
+            .collect()
+    };
+    let later = |found: &[String]| found.iter().any(|e| e.contains("undefinedafter"));
+    let certain = errors(r"\def\a{\a x}\a");
+    assert!(certain.iter().any(|e| e.contains("TeX capacity exceeded")), "{certain:?}");
+    assert!(!later(&certain), "read on past TeX's fatal end: {certain:?}");
+    let maybe = errors(r"\ifnum\pdfuniformdeviate 2=0 \def\a{\a x}\a\fi");
+    assert!(later(&maybe), "a path that skips the recursion goes on: {maybe:?}");
+}
+
 /// Another rule's finding at the place of a raised TeX error stands for one
 /// TeX error, never for all of them: `\[ \frac{a}{b} = \sqrt` before
 /// `\end{document}` gives pdflatex's "Missing { inserted" beside the

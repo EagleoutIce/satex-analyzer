@@ -500,7 +500,7 @@ impl<'a> Machine<'a> {
             Severity::Warning,
             "file-ended",
             span,
-            format!("file ended while scanning {what}; {recovery} inserted"),
+            format!("file ended while scanning {what}. {recovery} inserted"),
         );
         if recovery != "}" || file.is_some() {
             return false;
@@ -646,7 +646,7 @@ impl<'a> Machine<'a> {
             Severity::Assumption,
             "unbalanced-file",
             Span::new(file, 0, 0),
-            format!("end of {name} occurred inside a group at level {open}; opened by {}", where_from.join(", ")),
+            format!("end of {name} occurred inside a group at level {open}. Opened by {}", where_from.join(", ")),
         );
     }
 
@@ -931,7 +931,7 @@ impl<'a> Machine<'a> {
                 Severity::Assumption,
                 "unbalanced-path",
                 token.span,
-                "a closer met any number of open groups and no more paths could part; one of them is assumed to close"
+                "a closer met any number of open groups and no more paths could part. One of them is assumed to close"
                     .into(),
             );
         }

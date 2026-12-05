@@ -2357,9 +2357,10 @@ pub struct AnalysisConfig {
     pub assume_forced_page_breaks: bool,
     /// A choice undecided while a page is made takes one arm ([`crate::analysis::machine::Machine`]'s `page_arm`).
     pub assume_page_one_arm: bool,
-    /// Assumes every position `\pdfsavepos` saves is 0,0: marks compare as one
-    /// point, so a test of two positions (same line?) takes one arm. Reported as
-    /// `position-assumed`. `false` reads each position as any number.
+    /// Assumes every position `\pdfsavepos` saves is the page's middle: marks
+    /// compare as one point, so a test of two positions (same line?) takes one
+    /// arm, and room computed against the page's size is on the page. Reported
+    /// as `position-assumed`. `false` reads each position as any number.
     pub assume_positions: bool,
     /// Assumes formatting a message for the terminal or log (expl3's
     /// `\iow_wrap:nnnN`) changes nothing but the text it writes. A message over

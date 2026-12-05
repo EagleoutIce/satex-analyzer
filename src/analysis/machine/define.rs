@@ -131,7 +131,7 @@ impl<'a> Machine<'a> {
                 Severity::Assumption,
                 "unknown-name-defines-fresh",
                 span,
-                format!("a name built from unknown text was defined; {said}"),
+                format!("a name built from unknown text was defined. {said}"),
             );
         } else if let Some((prefix, suffix)) = pattern {
             let digits = self.name_gap_is_digits(name);
@@ -158,7 +158,7 @@ impl<'a> Machine<'a> {
                 Severity::Imprecision,
                 "unknown-name",
                 span,
-                "a name built from unknown text was defined; which one is not known".into(),
+                "a name built from unknown text was defined. Which one is not known".into(),
             );
         } else if !self.pinned.contains(&name) {
             self.numbered_may_be(name, &meaning, |p, s| {

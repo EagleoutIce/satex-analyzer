@@ -1,0 +1,14 @@
+\documentclass{article}
+\usepackage[backend=biber,backref=true]{biblatex}
+\addbibresource{refs.bib}
+\begin{document}
+% Page numbers move in the third run, as a table of contents moves them: the
+% build widens them to intervals, and biblatex's back reference lists of
+% pages that may be equal read them.
+\makeatletter\@ifundefined{r@x}{}{\label{y}}\@ifundefined{r@y}{}{\null\clearpage}\makeatother
+\section{One}\label{x}
+Some words \cite{alpha} and more words \cite{alpha}.
+\clearpage Two \cite{alpha} and \cite{alpha}.
+\printbibliography
+\gdef\SatexReachedEnd{}
+\end{document}

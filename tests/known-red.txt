@@ -6,6 +6,8 @@
 # == soundness ==
 
 # == precision ==
+# owner main session (round 2 2026-12-05, root B): pages widened to intervals in run 3 reach biblatex's back reference dedup lists (\ifstrequal on overlapping typed pages); readers then cut arguments in typed text holes, 7.7k forks, false raised-error and unterminated-conditional/missing-endcsname. Join-as-repetition tried, no effect (S/th1204/patches/b1-repeat-join.patch). Report S/th1204/round2/report.md.
+documents::back_references_of_moving_pages_raise_no_error
 # owner pgf (opus 2026-11-26, digit walk): with scan_fraction reading an unknown-digit char as a place (no stray `?pt` text), pgfmath's walk over `\w`'s printed fraction (tied to its dimen 1..5pt) spells it one plain unknown digit at a time, so the tie is lost and `\w*2+3` may reach 14.99999. Needs fraction places as slices of the printed fraction (like slice_token for integers). MWE S/lars-now/m5/pk.tex.
 termination::convergence::pgfmath_keeps_the_bound_of_a_random_operand
 # owner pgf (found by night 2026-11-22, root of the digit-walk cluster): `\csname` over a typed digit in a small interval parts a path per value (exec.rs name_step) and per name (scan_csname_chars) at every lookup, though the names hold one meaning: 40 forks for 3 lookups of a digit in 0..3, 0 for one in 0..9. Keeping such names one token (one_of_spelled) takes the ledger's signed count from 2548 to 259 forks but lets arms join earlier and lose their pairing (tikz_bend 7 s -> 58 s). Experiment + traces: S/night/p2-experiment.patch, S/night/LAND.md.

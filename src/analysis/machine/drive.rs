@@ -203,7 +203,7 @@ impl<'a> Machine<'a> {
         if self.cfg.verbose >= 2 && self.budget.is_none() {
             let mut lines: Vec<_> = self.guard.tally.iter().map(|(k, v)| (*v, *k)).collect();
             lines.sort_unstable_by(|a, b| b.cmp(a));
-            for (steps, (file, line)) in lines.into_iter().take(20) {
+            for (steps, (file, line)) in lines.into_iter().take(40) {
                 crate::util::progress::note!("satex: line steps {steps} at {}:{line}", self.out.short_name(file));
             }
             let mut sites: Vec<_> = self.guard.choices.iter().map(|(k, v)| (*v, *k)).collect();
@@ -720,7 +720,7 @@ impl<'a> Machine<'a> {
             Severity::Unsupported,
             "limit-reached",
             at,
-            format!("limits.{key} ({value}) was reached; what it cut is not in this analysis"),
+            format!("limits.{key} ({value}) was reached. What it cut is not in this analysis"),
         );
     }
 
@@ -863,6 +863,7 @@ impl<'a> Machine<'a> {
         }
         self.tex_errors += 1;
         if self.tex_errors == MAX_ERRORS {
+            // not prose: TeX's own words
             let text = "That makes 100 errors; please try again";
             self.note_raised(text, at);
             self.occurrence(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at);
@@ -870,7 +871,8 @@ impl<'a> Machine<'a> {
                 Severity::Warning,
                 "too-many-errors",
                 at,
-                "That makes 100 errors; please try again: TeX would stop here (tex.web § 82); satex gives up the expansion and reads on".into(),
+                "TeX stops at its hundredth error here (tex.web § 82). The run gives up the expansion and reads on"
+                    .into(),
             );
             self.tex_errors = 0;
             // The give-up is no segment's effect: a load recorded to here is stored up to its
@@ -910,7 +912,7 @@ impl<'a> Machine<'a> {
             Severity::Imprecision,
             "argument-ends-in-unknown",
             at,
-            "an argument ran into a `}` of text a cut left, which the code cut may have taken; the call is dropped"
+            "an argument ran into a `}` of text a cut left, which the code cut may have taken. The call is dropped"
                 .into(),
         );
         read
@@ -945,7 +947,7 @@ impl<'a> Machine<'a> {
             "unbalanced-conditional",
             at,
             format!(
-                "a call a cut dropped took {lost} `\\fi` of conditionals open around it, the outermost begun at {name}:{}; each may be closed or still open",
+                "a call a cut dropped took {lost} `\\fi` of conditionals open around it, the outermost begun at {name}:{}. Each may be closed or still open",
                 opened.line
             ),
         );

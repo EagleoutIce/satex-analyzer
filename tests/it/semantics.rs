@@ -1062,7 +1062,7 @@ fn a_file_that_ends_inside_a_group_is_reported() {
     let analysis = analyze(r"{\def\z{1}");
     let reported = diagnosed(&analysis, "unbalanced-file");
     assert_eq!(reported.len(), 1);
-    assert!(reported[0].contains("at level 1; opened by { at"), "{}", reported[0]);
+    assert!(reported[0].contains("at level 1. Opened by { at"), "{}", reported[0]);
     assert!(diagnosed(&analyze(r"{\def\z{1}}"), "unbalanced-file").is_empty());
 }
 

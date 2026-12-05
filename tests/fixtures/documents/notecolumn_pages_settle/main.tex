@@ -1,0 +1,15 @@
+\documentclass{scrbook}
+\usepackage{scrlayer-scrpage}
+\usepackage{scrlayer-notecolumn}
+\newcommand\filler{Some filler words that make a line of text in this paragraph and one more line after it. }
+\begin{document}
+\chapter{One}
+\filler\makenote{First note.}\filler\filler\filler
+
+\filler\filler\makenote{Second note.}\filler\filler
+\clearpage
+\filler\makenote{Third note.}\filler\filler\filler
+
+\filler\makenote{Fourth note.}\filler
+\gdef\SatexReachedEnd{}
+\end{document}

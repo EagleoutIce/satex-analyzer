@@ -313,7 +313,7 @@ impl<'a> Machine<'a> {
                     Severity::Assumption,
                     "digits-read-as-one-token",
                     t.span,
-                    "a number of unknown digits was read as one argument where TeX reads its first digit, since no more paths may part; the macro is assumed to put it back together whole".into(),
+                    "a number of unknown digits was read as one argument where TeX reads its first digit, since no more paths may part. The macro is assumed to put it back together whole".into(),
                 );
                 vec![t]
             }
@@ -392,7 +392,7 @@ impl<'a> Machine<'a> {
                         Severity::Assumption,
                         "one-of-read-as-one-token",
                         t.span,
-                        "text that is one of several was read as one argument; where its texts have more tokens than one, the rest is assumed not to matter".into(),
+                        "text that is one of several was read as one argument. Where its texts have more tokens than one, the rest is assumed not to matter".into(),
                     );
                     vec![t]
                 }

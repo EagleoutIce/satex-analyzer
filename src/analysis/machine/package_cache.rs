@@ -4053,10 +4053,11 @@ impl Machine<'_> {
         {
             crate::util::progress::note!("satex: {} is recorded only up to line {}: {why}", rec.name, rec.last_line);
         }
+        // the steps run: the ones a cache served are not among them
         let total = self.out.steps - rec.before.steps;
         if rec.chain.is_empty() {
             if rec.served > 0 {
-                let state = format!("{} {PARTLY}", rec.served * 100 / total.max(1));
+                let state = format!("{} {PARTLY}", rec.served * 100 / (rec.served + total).max(1));
                 self.out.package_caches.push((rec.name.clone(), rec.cache.display().to_string(), state));
             }
             if rec.served == 0 && !suspend {
@@ -4158,7 +4159,7 @@ impl Machine<'_> {
                     }
                     _ => String::new(),
                 };
-                format!("{} % cached{why}, rest stored", served * 100 / total.max(1))
+                format!("{} % cached{why}, rest stored", served * 100 / (served + total).max(1))
             }
         };
         self.out.package_caches.push((rec.name.clone(), cache_text, state));

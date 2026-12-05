@@ -677,7 +677,8 @@ fn include_after_unknown_char_catcode_loop_is_read() {
 }
 
 /// A recursion cut inside a group that set `\escapechar` before it began:
-/// only what the recursion wrote is widened, so `\escapechar` stays -1.
+/// only what the recursion wrote is widened, so `\escapechar` stays -1. The
+/// recursion is on a path the run cannot decide: on TeX's own path it ends the run.
 #[test]
 fn cut_widens_only_what_the_recursion_wrote() {
     if !installed() {
@@ -1477,4 +1478,52 @@ fn pgfmath_rand_under_an_unknown_clock_reaches_the_end() {
     let dropped: Vec<_> =
         a.facts.diagnostics.iter().filter(|d| d.code == "unread-document").map(|d| &d.message).collect();
     assert!(dropped.is_empty(), "{dropped:?}");
+}
+
+/// Pages that move in the third run become intervals, and biblatex's back
+/// reference lists of pages that may be equal fork, so the fourth run writes
+/// `.aux` lines it does not know. A fifth run would read less than the fourth
+/// did and never settle: the build ends at the run that wrote them, and says
+/// so. Bug pinned: the fifth run read the unknown tail and a thesis spent its
+/// whole budget there.
+#[test]
+fn a_build_ends_where_its_files_get_less_known() {
+    if !installed() {
+        return;
+    }
+    let root = dir("biblatex_backref_moving_pages");
+    let path = root.join("main.tex");
+    let source = std::fs::read_to_string(&path).expect("fixture source");
+    let cfg = crate::support::discover(&root);
+    let build = Machine::analyze_build(&source, Some(&path), &cfg);
+    assert!(build.build_runs < u32::from(cfg.limits.build_runs), "{} runs", build.build_runs);
+    assert!(build.facts.diagnostics.iter().any(|d| d.code == "build-unsettled"));
+}
+
+/// The same document needs no fork per page: TeX's back reference lists are
+/// two pages. Red until a list of interval pages stays one list (owner: the
+/// main session, round 2 root B in ~/satex-learnings.md).
+#[test]
+fn back_references_of_moving_pages_raise_no_error() {
+    check("biblatex_backref_moving_pages", "main.tex", &[]);
+}
+
+/// A note column computes each note's room from the page's height minus the
+/// note's saved position. The assumed position is the page's middle, so the
+/// notes fit and the build settles. Bug pinned: positions read as 0 put every
+/// note at the page's foot, the column carried a note to the next page, and
+/// each build run added a page (a thesis never settled and widened its pages).
+#[test]
+fn note_column_pages_settle() {
+    if !installed() {
+        return;
+    }
+    let root = dir("notecolumn_pages_settle");
+    let path = root.join("main.tex");
+    let source = std::fs::read_to_string(&path).expect("fixture source");
+    let cfg = crate::support::discover(&root);
+    let build = Machine::analyze_build(&source, Some(&path), &cfg);
+    assert!(build.build_runs <= 2, "{} runs", build.build_runs);
+    assert!(defined(&build, "SatexReachedEnd"));
+    assert_eq!(build.forks, 0);
 }

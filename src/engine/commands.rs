@@ -817,13 +817,16 @@ impl Machine<'_> {
             }),
             L::RandomSeed => None,
             // Where a mark lands on the page is layout, which satex does not follow.
+            // The one point is the page's middle: arithmetic against the page's size stays on it.
             L::LastXPos | L::LastYPos if self.cfg.analysis.assume_positions => {
                 let at = self.position_span();
-                let text =
-                    "a saved position reads as 0: marks are assumed to sit at one point (`analysis.assume_positions`)";
+                let text = "a saved position reads as the page's middle: marks are assumed to sit at one point (`analysis.assume_positions`)";
                 self.diagnose(crate::analysis::facts::Severity::Assumption, "position-assumed", at, text.into());
-                int(0)
+                let size =
+                    self.dimen_parameter(if matches!(item, L::LastXPos) { "pdfpagewidth" } else { "pdfpageheight" });
+                int(if size.lo == size.hi && size.lo > 0 { i64::from(size.lo) / 2 } else { 0 })
             }
+            // a mark may sit off the page too, so any number
             L::LastXPos | L::LastYPos => None,
             L::XetexVersion => int(xetex_release().0),
             // Unlike the other engines' version primitives, LuaTeX's varies

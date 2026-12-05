@@ -793,6 +793,26 @@ impl<'a> Machine<'a> {
             if !changed.iter().any(|c| c.2) || run == runs {
                 break analysis;
             }
+            // A file read back that gained a line not known: the next run would read less than
+            // this one did, so it cannot settle. The build ends here, as at its last run.
+            let worse = changed.iter().filter(|c| c.2).find(|(at, text, _)| {
+                let now = crate::project::overlay::text(at).unwrap_or_default();
+                text.as_deref()
+                    .is_some_and(|t| t.lines().any(|l| is_unknown_line(l) && !now.lines().any(is_unknown_line)))
+            });
+            if let Some((at, ..)) = worse {
+                let name = at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                analysis.facts.diagnostics.push(crate::analysis::facts::Diagnostic {
+                    severity: Severity::Imprecision,
+                    code: "build-unsettled",
+                    message: format!("build run {run} wrote lines of {name} it did not know: the build ends at this run, which read the files of the run before"),
+                    span: Span::default(),
+                    count: 1,
+                    origin: None,
+                    after: 0,
+                });
+                break analysis;
+            }
             for (at, text, _) in changed {
                 match text {
                     Some(text) => crate::project::overlay::set(&at, text),
@@ -928,11 +948,15 @@ impl<'a> Machine<'a> {
         }
         let loaded = |name: &str| analysis.facts.loads.iter().any(|l| l.name == name);
         // biblatex names its list in the `.bcf` it wrote.
-        let list = loaded("biblatex").then(|| {
-            let bcf = analysis.written.iter().find(|(name, _)| name.ends_with(".bcf")).and_then(|(_, t)| t.as_deref());
-            bcf.and_then(|t| t.split("<bcf:datalist").nth(1)?.split("name=\"").nth(1)?.split('"').next())
-                .unwrap_or("nty/global//global/global/global")
-        });
+        let bcf = analysis.written.iter().find(|(name, _)| name.ends_with(".bcf")).and_then(|(_, t)| t.as_deref());
+        let list = loaded("biblatex").then(|| crate::plugins::bib::bcf_datalist(bcf));
+        // A list not known: the last `.bbl` stays, or with none the file is any text.
+        let Some(list) = list.map_or(Some(None), |l| l.map(Some)) else {
+            if crate::project::overlay::holds(&at) {
+                return None;
+            }
+            return Some((at, Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))));
+        };
         let text = crate::plugins::bib::virtual_bbl(&cited, list, loaded("natbib"));
         Some((at, Some(text)))
     }

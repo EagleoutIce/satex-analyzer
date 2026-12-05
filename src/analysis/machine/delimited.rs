@@ -46,7 +46,7 @@ impl<'a> Machine<'a> {
                 Severity::Imprecision,
                 "argument-ends-in-unknown",
                 span,
-                format!("a delimited argument ran on to {end} after unknown text; it is taken to end in that text"),
+                format!("a delimited argument ran on to {end} after unknown text. It is taken to end in that text"),
             );
             strip_braces(std::mem::take(out))
         };
@@ -102,7 +102,7 @@ impl<'a> Machine<'a> {
                 Severity::Warning,
                 "argument-ends-in-unknown",
                 span,
-                format!("a delimited argument begun in library code ran on through the document to {end}; the document text is given back and the argument is unknown"),
+                format!("a delimited argument begun in library code ran on through the document to {end}. The document text is given back and the argument is unknown"),
             );
             out.push(m.unknown_text(Unk::Any, span));
             strip_braces(std::mem::take(out))
@@ -354,7 +354,7 @@ impl<'a> Machine<'a> {
                             Severity::Imprecision,
                             "argument-ends-in-unknown",
                             t.span,
-                            "a delimited argument ran into the end of a group after unknown text; it is taken to end in that text".into(),
+                            "a delimited argument ran into the end of a group after unknown text. It is taken to end in that text".into(),
                         );
                         return strip_braces(out);
                     }
@@ -374,8 +374,8 @@ impl<'a> Machine<'a> {
                         Severity::Imprecision,
                         "argument-ends-in-unknown",
                         t.span,
-                        "a delimited argument ran into the end of a group after unknown text; \
-                         where it really ends is not known"
+                        "a delimited argument ran into the end of a group after unknown text. \
+                         Where it really ends is not known"
                             .into(),
                     );
                     return self.unknown_argument(&out, t.span);

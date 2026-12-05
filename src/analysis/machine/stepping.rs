@@ -642,7 +642,7 @@ impl<'a> Machine<'a> {
                 Severity::Assumption,
                 "unbalanced-path",
                 span,
-                "the output routine ended inside conditionals it opened; they are assumed closed with it".into(),
+                "the output routine ended inside conditionals it opened. They are assumed closed with it".into(),
             );
         }
     }
@@ -695,7 +695,7 @@ impl<'a> Machine<'a> {
             Severity::Assumption,
             "variable-kind-shape",
             self.position_span(),
-            format!("{shown} was widened past its kind's shape; it is assumed to hold a value of its kind, as the module's functions write"),
+            format!("{shown} was widened past its kind's shape. It is assumed to hold a value of its kind, as the module's functions write"),
         );
         let meaning = Meaning::Macro(Rc::new(MacroDef { replacement_text: shape.into(), ..(*def).clone() }));
         self.env.refine(sym, meaning, &[]);
@@ -778,7 +778,7 @@ impl<'a> Machine<'a> {
                 Severity::Imprecision,
                 "scan-cut-at-resync",
                 at,
-                "a scan that began in text the analysis gave up ends there; what it would have read is unknown".into(),
+                "a scan that began in text the analysis gave up ends there. What it would have read is unknown".into(),
             );
         }
         cut
@@ -832,7 +832,7 @@ impl<'a> Machine<'a> {
             "fault-contained",
             span,
             format!(
-                "library code raised `{}`, maybe only on approximated values; the call is summarized: what it assigned is unknown{balanced}",
+                "library code raised `{}`, maybe only on approximated values. The call is summarized: what it assigned is unknown{balanced}",
                 error.lines().next().unwrap_or_default()
             ),
         );
@@ -871,7 +871,7 @@ impl<'a> Machine<'a> {
             "nesting-widened",
             Span::default(),
             format!(
-                "an expansion at {file}:{line} nested deeper than limits.nesting ({}); what it assigned is unknown{balanced}",
+                "an expansion at {file}:{line} nested deeper than limits.nesting ({}). What it assigned is unknown{balanced}",
                 self.cfg.limits.nesting
             ),
         );
@@ -892,7 +892,7 @@ impl<'a> Machine<'a> {
             Severity::Warning,
             "stalled-line-skipped",
             Span::new(at.file, line, col),
-            format!("analysis was cut twice at {file}:{line}; the rest of the line from column {col} was not analyzed"),
+            format!("analysis was cut twice at {file}:{line}. The rest of the line from column {col} was not analyzed"),
         );
         true
     }
@@ -969,7 +969,7 @@ impl<'a> Machine<'a> {
                 Severity::Unsupported,
                 "line-budget-cut",
                 at,
-                format!("analysis spent more than {limit} steps at {file}:{}; the expansion it was in was cut: what it assigned is unknown", at.line),
+                format!("analysis spent more than {limit} steps at {file}:{}. The expansion it was in was cut: what it assigned is unknown", at.line),
             );
         }
         let skipped = level >= 2 && self.skip_line(at);
@@ -1030,7 +1030,7 @@ impl<'a> Machine<'a> {
                 "site-forks-widened",
                 site,
                 format!(
-                    "more than {limit} undecided choices were made at {file}:{} while line {} was read; later ones there are widened",
+                    "more than {limit} undecided choices were made at {file}:{} while line {} was read. Later ones there are widened",
                     site.line, at.line
                 ),
             );
@@ -1047,7 +1047,7 @@ impl<'a> Machine<'a> {
                 Severity::Imprecision,
                 "region-skipped",
                 at,
-                format!("analysis skipped the rest of the expansion after {file}:{}: it passed limits.{key}; what it assigned is unknown", at.line),
+                format!("analysis skipped the rest of the expansion after {file}:{}: it passed limits.{key}. What it assigned is unknown", at.line),
             );
             self.limit_reached(key, at);
         }
@@ -1086,7 +1086,7 @@ impl<'a> Machine<'a> {
                 Severity::Assumption,
                 "region-groups",
                 self.region.span,
-                "a skipped expansion opened groups of different kinds; they are closed as its rest might, and assumed not left open".to_string(),
+                "a skipped expansion opened groups of different kinds. They are closed as its rest might, and assumed not left open".to_string(),
             );
         }
         let whole = std::mem::take(&mut self.guard_seen.budget);
@@ -1112,7 +1112,7 @@ impl<'a> Machine<'a> {
                 Severity::Assumption,
                 "region-catcodes",
                 self.region.span,
-                format!("a skipped expansion changed the category of {chars:?}; each is its old one or the one set, and later changes the cut skipped are assumed not made"),
+                format!("a skipped expansion changed the category of {chars:?}. Each is its old one or the one set, and later changes the cut skipped are assumed not made"),
             );
         }
         // Lines the skipped rest would write are unknown (P6). Adding a line of
@@ -1123,7 +1123,7 @@ impl<'a> Machine<'a> {
                 Severity::Assumption,
                 "region-writes",
                 self.region.span,
-                "a skipped expansion may have written more to the files open for writing; that is assumed not done"
+                "a skipped expansion may have written more to the files open for writing. That is assumed not done"
                     .to_string(),
             );
         }

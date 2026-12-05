@@ -259,6 +259,17 @@ pub fn virtual_bbl(entries: &[&Entry], datalist: Option<&str>, natbib: bool) -> 
     }
 }
 
+/// The list biblatex's `.bcf` names for biber; biber's default for a whole `.bcf` without one.
+/// None where a line not known may have named any list.
+pub fn bcf_datalist(bcf: Option<&str>) -> Option<&str> {
+    let named = bcf.and_then(|t| t.split("<bcf:datalist").nth(1)?.split("name=\"").nth(1)?.split('"').next());
+    let unknown = crate::engine::tex::UNKNOWN_ANY.to_string();
+    match named {
+        None if bcf.is_some_and(|t| t.lines().any(|l| l.trim_end() == unknown)) => None,
+        _ => Some(named.unwrap_or("nty/global//global/global/global")),
+    }
+}
+
 /// The `Last, First and …` names of a field, as (family, given).
 pub(crate) fn names(value: &str) -> Vec<(String, String)> {
     // BibTeX splits names and their parts only outside braces: `{GCC
@@ -568,6 +579,20 @@ mod tests {
         assert!(bbl.contains("giveni={A\\bibinitperiod\\bibinitdelim B\\bibinitperiod}"), "{bbl}");
         assert!(bbl.contains("familyi={{\\\"U}\\bibinitperiod}"), "{bbl}");
         assert!(bbl.contains("giveni={\\'E\\bibinitperiod}"), "{bbl}");
+    }
+    /// A `.bcf` whose run left lines not known names no list for certain: biber's `nty`
+    /// default holds only for a whole one. Bug pinned: a damaged run's `.bcf` made a
+    /// `.bbl` sorted `nty` for a document that asked for `nyvt`.
+    #[test]
+    fn a_damaged_bcf_names_no_default_list() {
+        let any = crate::engine::tex::UNKNOWN_ANY;
+        let named = "<bcf:datalist type=\"entry\" name=\"nyvt/global//global/global/global\">";
+        assert_eq!(
+            bcf_datalist(Some(&format!("<bcf:controlfile>\n{named}\n{any}\n"))),
+            Some("nyvt/global//global/global/global")
+        );
+        assert_eq!(bcf_datalist(Some(&format!("<bcf:controlfile>\n{any}\n"))), None);
+        assert_eq!(bcf_datalist(Some("<bcf:controlfile>\n")), Some("nty/global//global/global/global"));
     }
 
     /// Intuition: the reader follows BibTeX's grammar, so an entry breaks exactly where BibTeX

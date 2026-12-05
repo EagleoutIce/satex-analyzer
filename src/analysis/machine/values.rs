@@ -381,7 +381,7 @@ impl<'a> Machine<'a> {
                         "unbalanced-conditional",
                         end,
                         format!(
-                            "skipping a conditional begun at {name}:{} after an approximation reached the end of the file it began in; the {} conditional(s) its skipped text opened are assumed to end there too",
+                            "skipping a conditional begun at {name}:{} after an approximation reached the end of the file it began in. The {} conditional(s) its skipped text opened are assumed to end there too",
                             at.line, nesting.0 + 1
                         ),
                     );
@@ -407,7 +407,7 @@ impl<'a> Machine<'a> {
                     Severity::Imprecision,
                     "conditional-crosses-file",
                     t.span,
-                    format!("skipping a conditional begun at {name}:{} reached another file's text; {on}", at.line),
+                    format!("skipping a conditional begun at {name}:{} reached another file's text. {on}", at.line),
                 );
                 if ends {
                     return Some((Primitive::Fi, t.span));

@@ -822,7 +822,7 @@ impl<'a> Machine<'a> {
                     })
                     .collect();
                 crate::util::progress::note!(
-                    "satex: runaway in \\{}: arguments {read:?}; unknown from {from:?}; ahead: {ahead}",
+                    "satex: runaway in \\{}: arguments {read:?}, unknown from {from:?}, ahead: {ahead}",
                     self.name(sym)
                 );
             }
@@ -1028,7 +1028,15 @@ impl<'a> Machine<'a> {
             // overflow (tex.web § 94), a fatal error.
             if nesting && stacked > u32::from(self.limits.widen_after) {
                 let msg = format!("TeX capacity exceeded, sorry (\\{} never returns)", self.name(sym));
+                // on TeX's own path, met with no approximation behind it, the run ends here as TeX's does
+                let certain = self.exact()
+                    && !self.approximated
+                    && self.scratch.approximations == self.scratch.approximations_at_command;
+                let msg = if certain { format!("{msg}: TeX stops here, and so does satex") } else { msg };
                 self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+                self.cut_call(sym, span, key, true, reason);
+                self.halted |= certain;
+                return;
             }
             self.cut_call(sym, span, key, nesting || depth >= self.limits.expansion_depth, reason);
             return;

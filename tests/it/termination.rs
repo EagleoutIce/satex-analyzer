@@ -602,21 +602,18 @@ fn reentry_deeper_on_the_input_stack_is_cut_early() {
     }
 }
 
-/// A cut inside each round widens nothing new, so it changes no state:
-/// the recursion around it is still the same one nested deeper and is cut
-/// early too. This is LaTeX's `\par` death cycle in a list under an unknown
-/// `\if@newlist` (`\par` → `\@noitemerr` → `\@latex@error`, each cut).
+/// A recursion inside each round of another: on TeX's own path the inner one
+/// overflows TeX's stacks first (tex.web § 94), so the run ends there, fast,
+/// with no budget hit. This was LaTeX's `\par` death cycle in a list
+/// (`\par` → `\@noitemerr` → `\@latex@error`, each cut), read on for minutes.
 #[test]
 fn a_cut_inside_each_round_hides_no_outer_nesting() {
     let source = r"\catcode`\{=1 \catcode`\}=2 \def\b{\b x}\def\a{\b\a y}\edef\c{\a}";
     let analysis = Machine::analyze(source, None, &cfg(200_000));
     let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
     assert!(!codes.contains(&"limit-reached"), "{codes:?}");
-    let nested: Vec<_> = (analysis.facts.diagnostics.iter())
-        .filter(|d| d.message.contains("nested deeper each time"))
-        .map(|d| d.message.clone())
-        .collect();
-    assert!(nested.iter().any(|m| m.starts_with("\\a:")), "{nested:?}");
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.message.contains("TeX stops here")), "{codes:?}");
+    assert!(analysis.steps < 2_000, "{} steps", analysis.steps);
 }
 
 /// A recursion that nests deeper while assigning is getting somewhere:

@@ -191,7 +191,7 @@ impl<'a> Machine<'a> {
                 "invalid-utf8",
                 span,
                 format!(
-                    "{name} holds {invalid} bytes that are no UTF-8, which luatex stops on; read as XeTeX reads them"
+                    "{name} holds {invalid} bytes that are no UTF-8, which luatex stops on. Read as XeTeX reads them"
                 ),
             );
         }
@@ -544,7 +544,7 @@ impl<'a> Machine<'a> {
                 Severity::Unsupported,
                 "endinput-without-file",
                 span,
-                "\\endinput with no file being read; nothing is ended".into(),
+                "\\endinput with no file being read. Nothing is ended".into(),
             ),
         }
     }
