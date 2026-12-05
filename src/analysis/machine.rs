@@ -1936,6 +1936,17 @@ fn site_key(d: &MacroDef) -> u64 {
 /// A TFM font's path, and its metrics when they parse.
 pub(crate) type FoundFont = (String, Option<Rc<crate::engine::tfm::Metrics>>);
 
+/// An arm [`Machine::page_arm`] assumed: where, which of how many, at which
+/// step, after how many real choices.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PageArm {
+    pub(crate) span: Span,
+    pub(crate) arm: usize,
+    pub(crate) arms: usize,
+    pub(crate) step: u64,
+    pub(crate) choices: usize,
+}
+
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Scratch {
     /// The lines the last paragraph broke into, whole (height, depth, natural width, broken at
@@ -1975,6 +1986,10 @@ pub(crate) struct Scratch {
     pub(crate) blind_box: bool,
     /// The arm [`Machine::branch`] gave last was assumed (`page-one-arm`), no path parted.
     pub(crate) assumed_arm: bool,
+    /// The last arm [`Machine::page_arm`] assumed, and the site whose next
+    /// assumption takes another arm: the assumed one repeated a loop.
+    pub(crate) page_assumed: Option<PageArm>,
+    pub(crate) page_flip: Option<(Span, usize)>,
     pub(crate) split_rests: HashMap<(Span, Tok), u16>,
     /// The marks of one-of arguments used more than once
     /// ([`Machine::mark_one_choice`]).
@@ -3146,6 +3161,12 @@ struct Site {
     /// at the last expansion here.
     other: u64,
     assigned: u64,
+    /// The input under the last expansion here once its arguments were read
+    /// ([`Machine::input_mark`]): a round that finds it read on belongs to
+    /// a new recursion.
+    under: (u32, u64),
+    /// [`Analysis::steps`] at the last expansion here.
+    stepped: u64,
 }
 
 impl Site {
@@ -3173,6 +3194,8 @@ impl Site {
             assigned: u64::MAX,
             recent: 0,
             saved: u32::MAX,
+            under: (u32::MAX, 0),
+            stepped: 0,
         }
     }
 

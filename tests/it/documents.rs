@@ -34,6 +34,10 @@ const XINT_CALX_STEPS: u64 = 80_000_000;
 /// fixture (the arms of tcolorbox's split tests, each inside pgf's node code), with room.
 const SPLIT_BOX_PATHS: usize = 16;
 
+/// Forks of the soul fixture: the article variant with `\\clearpage` takes
+/// a few hundred (soul's word loop); room for the scrbook page code.
+const SOUL_CLEARPAGE_FORKS: u64 = 2_000;
+
 /// Diagnostics that mean the run was cut short.
 const CUT_CODES: [&str; 3] = ["limit-reached", "budget-exhausted", "analysis-ended-early"];
 
@@ -659,6 +663,28 @@ fn repeated_undecided_ifx_stays_within_the_path_limit() {
     let Some(a) = check("crowd_ifx_unknown", "main.tex", &[]) else { return };
     assert!(a.peak_paths <= usize::from(a.settings.limits.paths), "{} paths", a.peak_paths);
     assert_eq!(count(&a, "undecided-loop"), 0);
+}
+
+/// soul's `\ul` on a hyphenated word leaves `\pagetotal` any, so the
+/// `\cleardoublepage` in `\AtEndDocument` runs the output routine on a
+/// page satex does not know, and `page_arm` assumes arms there. A loop the
+/// assumed arm repeats (`\@killglue` in `\put`) takes its exit instead
+/// of a cut, and a cut later on the one line of `\end{document}` widens
+/// only its own rounds. Before, the page counters, expl3's map depth and the
+/// font size went any, fonts forked per path and the run timed out.
+#[test]
+fn soul_hyphenated_word_then_clearpage_ends() {
+    let Some(a) = check("soul_hyphenated_then_clearpage", "main.tex", &[]) else { return };
+    assert!(a.forks <= SOUL_CLEARPAGE_FORKS, "{} forks", a.forks);
+    let kernel: Vec<String> = a
+        .facts
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "recursion-widened")
+        .filter(|d| a.files.get(d.span.file as usize).is_some_and(|f| f.short.ends_with("latex.ltx")))
+        .map(|d| d.message.clone())
+        .collect();
+    assert!(kernel.is_empty(), "{kernel:?}");
 }
 
 #[test]
@@ -1481,11 +1507,12 @@ fn pgfmath_rand_under_an_unknown_clock_reaches_the_end() {
 }
 
 /// Pages that move in the third run become intervals, and biblatex's back
-/// reference lists of pages that may be equal fork, so the fourth run writes
-/// `.aux` lines it does not know. A fifth run would read less than the fourth
-/// did and never settle: the build ends at the run that wrote them, and says
-/// so. Bug pinned: the fifth run read the unknown tail and a thesis spent its
-/// whole budget there.
+/// reference lists of pages that may be equal fork. A build that cannot
+/// settle says so: it ends where a run wrote `.aux` lines it does not know
+/// (a later run would read less). A cut that widens only its own recursion
+/// keeps the pages known, and the build settles within `limits.build_runs`. Bug pinned: the
+/// fifth run read the unknown tail and a thesis spent its whole budget there,
+/// and a build stopped at its run limit without a word.
 #[test]
 fn a_build_ends_where_its_files_get_less_known() {
     if !installed() {
@@ -1496,8 +1523,10 @@ fn a_build_ends_where_its_files_get_less_known() {
     let source = std::fs::read_to_string(&path).expect("fixture source");
     let cfg = crate::support::discover(&root);
     let build = Machine::analyze_build(&source, Some(&path), &cfg);
-    assert!(build.build_runs < u32::from(cfg.limits.build_runs), "{} runs", build.build_runs);
-    assert!(build.facts.diagnostics.iter().any(|d| d.code == "build-unsettled"));
+    // it settles within `limits.build_runs`, or ends early where a run wrote what it did not know
+    let unsettled = build.facts.diagnostics.iter().any(|d| d.code == "build-unsettled");
+    let capped = build.limits.iter().any(|l| l.key == "build_runs");
+    assert!(unsettled || !capped, "{} runs, never settled", build.build_runs);
 }
 
 /// The same document needs no fork per page: TeX's back reference lists are

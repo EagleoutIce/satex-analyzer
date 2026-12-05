@@ -790,7 +790,17 @@ impl<'a> Machine<'a> {
                     now.lines().filter(|l| !new.contains(l)).for_each(|l| crate::util::progress::note!("  - {l}"));
                 }
             }
-            if !changed.iter().any(|c| c.2) || run == runs {
+            if !changed.iter().any(|c| c.2) {
+                break analysis;
+            }
+            // files still change at the last run: TeX would run again
+            if run == runs {
+                analysis.limits.push(LimitHit {
+                    key: "build_runs",
+                    value: u64::from(runs),
+                    at: Span::default(),
+                    count: 1,
+                });
                 break analysis;
             }
             // A file read back that gained a line not known: the next run would read less than

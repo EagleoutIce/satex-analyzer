@@ -90,6 +90,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `fix` **A loop around a page clear on an assumed arm takes its exit instead of a cut, and a cut widens only its own recursion.** At the end of a thesis the `\@killglue` of a page background repeated, and its cut widened the page counters and font sizes written earlier on the same `\end{document}` line, so the paths never met again.
 - `fix` **A saved position is assumed at the page's middle, not its corner.** A note column (scrlayer-notecolumn) carried a note to the next page from the corner, and every build run added a page.
 - `fix` **A build whose run writes lines of a file it does not know ends at that run.** The next run read less than this one and never settled: a thesis spent most of its time there.
 - `fix` **biblatex's list order comes only from a `.bcf` the run wrote whole.** A damaged one gave a `.bbl` sorted by name, title and year for a document that asked for another order.

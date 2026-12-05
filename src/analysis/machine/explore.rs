@@ -376,7 +376,7 @@ impl Machine<'_> {
         self.scratch.assumed_arm = false;
         if !needed
             && self.script.len() <= self.choices.len()
-            && let Some(arm) = self.page_arm(span)
+            && let Some(arm) = self.page_arm(span, arms)
         {
             self.scratch.assumed_arm = true;
             return Some(arm);
@@ -422,8 +422,9 @@ impl Machine<'_> {
     /// around a page clear ends. Float placement decides little else, and
     /// following every arm would run the output routine once per arm of every
     /// float and widen everything it wrote. The other arms are not followed.
-    /// This is a named assumption, reported once per site.
-    fn page_arm(&mut self, span: Span) -> Option<usize> {
+    /// This is a named assumption, reported once per site. A site whose
+    /// assumed arm repeated a loop ([`Machine::flip_page_arm`]) takes the next arm.
+    fn page_arm(&mut self, span: Span, arms: usize) -> Option<usize> {
         if !self.cfg.analysis.assume_page_one_arm {
             return None;
         }
@@ -440,7 +441,31 @@ impl Machine<'_> {
             "an undecided choice while a page is made takes its first arm: floats fit, loops around a page end"
                 .to_string(),
         );
-        Some(0)
+        let arm = match self.scratch.page_flip.take() {
+            Some((at, arm)) if at == span => arm,
+            flip => {
+                self.scratch.page_flip = flip;
+                0
+            }
+        };
+        let (step, choices) = (self.out.steps, self.choices.len());
+        self.scratch.page_assumed = Some(super::PageArm { span, arm, arms, step, choices });
+        Some(arm)
+    }
+
+    /// A call meets the state its last round was in (after `step`), and the
+    /// last choice since was an arm [`Machine::page_arm`] assumed. That arm
+    /// adds no state, so it would repeat forever: the choice's next meeting
+    /// takes the next arm, the exit the same state also has. Whether it did.
+    pub(super) fn flip_page_arm(&mut self, step: u64) -> bool {
+        match self.scratch.page_assumed {
+            Some(p) if p.step > step && p.choices == self.choices.len() && p.arm + 1 < p.arms => {
+                self.scratch.page_flip = Some((p.span, p.arm + 1));
+                self.scratch.page_assumed = None;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Whether the text of `\\clearpage` is still being read. Checks the input
@@ -2782,6 +2807,7 @@ impl Machine<'_> {
         self.undo_kept = self.undo_kept.min(self.undo.len());
         (self.env.assignments, self.gaps_raised, self.gap_depth, self.tex_errors, self.scratch.repeat_cut) =
             (assignments, gaps, gap_depth, errors, None);
+        (self.scratch.page_assumed, self.scratch.page_flip) = (None, None);
     }
 
     /// A token that stands for one of `texts`. Each text is one of its
@@ -3300,6 +3326,7 @@ impl Machine<'_> {
     fn resume_config(&mut self, fork: &Fork, config: Config) {
         self.restore_path(config.state);
         self.env.resume(fork, &config.env);
+        (self.scratch.page_assumed, self.scratch.page_flip) = (None, None);
     }
 
     /// [`Machine::join_configs`] for passes of one loop or recursion. After

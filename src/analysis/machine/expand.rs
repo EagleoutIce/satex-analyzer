@@ -720,6 +720,16 @@ impl<'a> Machine<'a> {
         // tokens, and with them the rest of the file.
         self.end_used_up_lists();
         let depth = self.open_depth(sym);
+        // A round that finds the input under the last round read on (popped,
+        // replaced or read further) begins a new recursion: a cut widens only
+        // what was written since. The source line need not have moved.
+        if let Some(site) = self.expansion_sites.get_mut(&(span, sym))
+            && site.under.0 != u32::MAX
+            && site.under.1 != input_at(&self.input, site.under.0 as usize)
+        {
+            site.save((span, sym), &mut self.undo, self.undo_mark, false);
+            (site.recent, site.under.0) = (self.env.assignments, u32::MAX);
+        }
         // The repeat count only counts while the source position does not move.
         // Otherwise a site that tripped once would stay tripped (it once stopped
         // `\DeclareMathSymbol` after 32 calls).
@@ -879,6 +889,7 @@ impl<'a> Machine<'a> {
         let nest = (self.conds.len(), self.env.depth());
         let effective = self.env.effective;
         let rewritten = self.rewrites_last_round((span, sym), last, shape, nest);
+        let below_mark = input_mark(&self.input);
         let (other, assigned) = (effective - self.env.slot_changes, self.env.assignments);
         let (shrinking, unread, deeper, cycled, vagued, since) = match self.expansion_sites.get_mut(&(span, sym)) {
             Some(site) => {
@@ -922,13 +933,16 @@ impl<'a> Machine<'a> {
                 site.cycled = if same { site.cycled + 1 } else { 0 };
                 (site.shape, site.levels, site.nest, site.effective) = (shape, levels, nest, effective);
                 site.group = self.env.group_id();
-                (site.other, site.assigned) = (other, assigned);
+                (site.other, site.assigned, site.under, site.stepped) = (other, assigned, below_mark, self.out.steps);
                 let shrank = size < std::mem::replace(&mut site.size, size);
                 (shrank, site.unread, (site.deeper, site.stacked), site.cycled, site.vagued, since)
             }
             None => (true, 1, (0, 0), 0, 0, u64::MAX),
         };
-        if self.loop_cut.take_if(|s| *s == sym).is_some() {
+        // The state of the last round again, through an arm `page_arm`
+        // assumed: the next meeting of that choice takes the exit, no cut.
+        let flipped = (cycled > 0 || vagued > 0) && self.flip_page_arm(last.stepped);
+        if !flipped && self.loop_cut.take_if(|s| *s == sym).is_some() {
             self.cut_call(
                 sym,
                 span,
@@ -940,7 +954,7 @@ impl<'a> Machine<'a> {
         }
         // A state seen before repeats forever (tex.web § 366). The path ends if
         // another one waits; otherwise it is summarized and the run continues.
-        if self.limits.cycle_after > 0 && cycled >= u32::from(self.limits.cycle_after) {
+        if !flipped && self.limits.cycle_after > 0 && cycled >= u32::from(self.limits.cycle_after) {
             let alone = !self.on_paths() || self.waiting == 0;
             self.diagnose(
                 Severity::Warning,
@@ -978,7 +992,7 @@ impl<'a> Machine<'a> {
         // that need not fork. Cut like a loop (forced convergence), never an
         // endless loop: TeX may end it.
         // At least one repeat: `widen_after: 0` must not cut calls that never recurred.
-        if vagued >= u32::from(self.limits.widen_after).max(1) {
+        if !flipped && vagued >= u32::from(self.limits.widen_after).max(1) {
             let reason = "re-entered in the state it was in but for which unknown text it walks".into();
             return self.cut_call(sym, span, "widen_after", false, reason);
         }
@@ -1341,4 +1355,29 @@ impl<'a> Machine<'a> {
             }
         }
     }
+}
+
+/// The topmost input level that holds anything, with [`input_at`]'s mark of
+/// it: what the arguments of a call were read from.
+fn input_mark(input: &Input) -> (u32, u64) {
+    let at = input.iter().rposition(|f| match f {
+        Frame::Tokens { toks, pos, .. } => *pos < toks.len(),
+        Frame::Returned(t) => !t.is_empty(),
+        _ => true,
+    });
+    at.map_or((u32::MAX, 0), |i| (u32::try_from(i).unwrap_or(u32::MAX), input_at(input, i)))
+}
+
+/// Where input level `i` stands: its list and position. Changes when the
+/// level is read on, popped or replaced.
+fn input_at(input: &Input, i: usize) -> u64 {
+    let (a, b) = match input.get(i) {
+        Some(Frame::Tokens { toks, pos, .. }) => (toks.as_ptr() as usize, *pos),
+        Some(Frame::Returned(t)) => (t.as_ptr() as usize, t.len()),
+        Some(Frame::File { mouth, .. }) => (Rc::as_ptr(mouth) as usize, mouth.offset()),
+        Some(Frame::Pseudo { mouth, pos, .. }) => (Rc::as_ptr(mouth) as usize, mouth.offset() + pos),
+        Some(Frame::Boundary) => (1, 0),
+        None => (0, 0),
+    };
+    a as u64 ^ (b as u64).rotate_left(48)
 }

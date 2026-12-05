@@ -2029,3 +2029,51 @@ fn argument_reads_nest_no_deeper_than_limits_nesting() {
     assert!(codes.contains(&"argument-nesting-widened"), "{codes:?}");
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
+
+/// A recursion cut inside the shipout box leaves unknown material there, so
+/// `\@killglue`'s `\@whiledim\lastskip>\z@` is undecided while a page is
+/// made. `page_arm` assumes its first arm, `\unskip` adds no state, and the
+/// loop meets the state of its last round. That arm can only loop forever,
+/// so the choice takes its exit (no cut). Before, the loop was cut and the
+/// cut widened what the output routine had written since an earlier cut:
+/// `\count0`, expl3's map depth and the shipped-page count became any.
+#[test]
+fn a_page_loop_on_an_assumed_arm_takes_the_exit_and_keeps_the_counters() {
+    let source = r"\documentclass{article}
+\makeatletter
+\def\spin{\spin}
+\AddToHook{shipout/background}{\setbox0\vbox{\spin\@killglue}}
+\makeatother
+\ExplSyntaxOn
+\AtEndDocument{\clearpage\edef\Probe{\the\count0,\int_use:N\g__kernel_prg_map_int,\int_use:N\g_shipout_totalpages_int}}
+\ExplSyntaxOff
+\begin{document}
+Text.
+\clearpage
+More text.
+\end{document}
+";
+    let a = crate::support::analyze_latex(source);
+    assert_eq!(crate::support::last_body(&a, "Probe"), "3,0,2");
+    let whiles: Vec<String> =
+        crate::support::diagnosed(&a, "recursion-widened").into_iter().filter(|d| d.contains("iwhiledim")).collect();
+    assert!(whiles.is_empty(), "{whiles:?}");
+}
+
+/// Two cut recursions on one source line, a global count step between
+/// them. The second begins where the first's input was read on, so its cut
+/// widens only what its own rounds wrote. Before, the mark of the site was
+/// still the first recursion's (an expansion of the name was open when the
+/// second began), so the cut widened `\mycnt` too.
+#[test]
+fn a_second_cut_recursion_on_one_line_keeps_what_ran_between() {
+    let source = r"\documentclass{article}
+\newcount\mycnt
+\def\twirl#1{\twirl{#1}}
+\begin{document}
+\twirl{a}\global\advance\mycnt1 \twirl{a}\global\advance\mycnt1 \edef\Probe{\the\mycnt}
+\end{document}
+";
+    let a = crate::support::analyze_latex(source);
+    assert_eq!(crate::support::last_body(&a, "Probe"), "2");
+}
