@@ -635,6 +635,8 @@ fn the_sample_paper_breaks_its_pages_where_pdflatex_does() {
         // Page breaks are the point here: no assumed float placement.
         .args(["query", "typeset", "-f", "paper.tex", "--format", "json", "--set", "limits.seconds=0"])
         .args(["--set", "analysis.assume_page_one_arm=false"])
+        // The date the paper prints, so its words do not follow the calendar.
+        .args(["--set", "clock=2026-11-30"])
         .output()
         .expect("satex runs");
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");

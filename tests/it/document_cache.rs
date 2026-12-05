@@ -454,6 +454,75 @@ fn a_cut_run_leaves_its_checkpoints_for_any_verbosity() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What `--stats` counts of a run, apart from its times and caches.
+fn counts(a: &Analysis) -> Vec<u64> {
+    let found = |s| a.facts.diagnostics.iter().filter(|d| d.severity == s).map(|d| u64::from(d.count)).sum::<u64>();
+    use satex::analysis::facts::Severity::{Assumption, Imprecision, Info, Unsupported, Warning};
+    let sizes = [a.files.len(), a.facts.defs.len(), a.facts.expansions.len(), a.graph.len(), a.graph.edge_count()];
+    let mut all = vec![a.lines, a.steps, a.forks, u64::from(a.build_runs), a.peak_paths as u64, a.limits.len() as u64];
+    all.extend(sizes.map(|n| n as u64));
+    all.extend([Info, Warning, Imprecision, Unsupported, Assumption].map(found));
+    all
+}
+
+/// A run `limits.seconds` cut goes on in the next process from the last checkpoint it left:
+/// that process runs the document's rest only, and ends with the facts and the `--stats`
+/// counts of a run nothing cut, and with all a resume in the same process ends with. The loop keeps its passes apart by the address of the text
+/// it reads, so the checkpoint must read back the lists it shares as one list.
+/// Before, nothing tested a resume from disk: a state came back with every shared list
+/// copied (a thesis: 763 MB for five states, 12 s to read) and a pattern's meanings dropped.
+#[test]
+fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
+    use satex::analysis::machine::{Checkpoints, RUN_CUT, RUN_CUT_AFTER};
+    if !installed() {
+        return;
+    }
+    let dir = project("cut-resume");
+    let mut cfg = config(&dir);
+    // One run: the run that is cut is the one that goes on.
+    (cfg.limits.seconds, cfg.limits.build_runs) = (3600, 1);
+    let doc = dir.join("doc.tex");
+    let line =
+        "\\loop\\advance\\count255 1 one two\\ifnum\\count255<\\numexpr\\count255/7*7+3\\relax\\repeat three\\par\n";
+    let text = |lines: usize| {
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\\end{{document}}\n", line.repeat(lines))
+    };
+    let (source, lines) = (text(60), 60);
+    std::fs::write(&doc, &source).expect("the document");
+    let build = |source: &str| Machine::build(&mut Checkpoints::new(&cfg), source, &doc, &cfg, false);
+    // Twice: the second run is served the packages the first one read, as the cut run is.
+    build(&source);
+    let (whole, empty) = (build(&source), build(&text(0)));
+    assert!(!whole.stopped(), "{:?}", whole.limits);
+    // Checkpoints a few lines apart, and a cut in the body's last quarter.
+    let body = whole.steps - empty.steps;
+    let mut cfg = cfg.clone();
+    cfg.limits.checkpoint_steps = body / 16;
+    let mut first = Checkpoints::from_disk(&cfg, &doc);
+    RUN_CUT.set(1);
+    RUN_CUT_AFTER.set(whole.steps - body / 4);
+    let cut = Machine::build(&mut first, &source, &doc, &cfg, false);
+    RUN_CUT.set(0);
+    RUN_CUT_AFTER.set(0);
+    assert!(cut.stopped(), "{:?}", cut.limits);
+    first.to_disk(&doc);
+    assert_eq!(checkpoint_files(&dir).len(), 1, "a cut run's checkpoints");
+    let mut next = Checkpoints::from_disk(&cfg, &doc);
+    let end = Machine::build(&mut next, &source, &doc, &cfg, false);
+    let (ran, all) = next.ran;
+    assert!(!end.stopped(), "{:?}", end.limits);
+    let line = next.resumed.as_ref().map_or(0, |at| at.1 as usize);
+    assert!(line > lines / 2 && ran < body, "ran {ran} of {all} steps (body {body}) from line {line}");
+    // A resumed run's `Env` differs from a whole run's in its bookkeeping, in one process too.
+    let part = differs_unordered(&whole, &end);
+    assert!(matches!(part, None | Some("env")), "the run in two processes differs from the run in one: {part:?}");
+    let again = Machine::build(&mut first, &source, &doc, &cfg, false);
+    assert_eq!(differs_unordered(&again, &end), None, "resumed from disk differs from resumed in the process");
+    assert_eq!(counts(&again), counts(&end), "what --stats counts, against a resume in the process");
+    assert_eq!(counts(&whole), counts(&end), "what --stats counts");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// One cache file per document: runs of its edited text, and a run under
 /// another setting, replace the entry, and the listing names the document.
 /// Before, each text and setting left its own file behind for good.

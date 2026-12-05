@@ -129,7 +129,7 @@ pub enum Value {
     Dimen(Scaled),
     Glue(Glue),
     MuGlue(Glue),
-    Toks(Rc<[Token]>),
+    Toks(#[serde(with = "crate::fixed::shared")] Rc<[Token]>),
     #[default]
     Unknown,
     /// A color, as xcolor stores one in `\\color@⟨name⟩` (xcolor § 2.5).

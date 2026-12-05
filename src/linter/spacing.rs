@@ -378,6 +378,9 @@ fn sites(
         if !kinds.contains(&occurrence.kind) || !view.document(occurrence.span.file) {
             continue;
         }
+        if occurrence.kind == OccKind::Label && !crate::linter::shared::referable(occurrence) {
+            continue;
+        }
         if !wrappers && called.get(&occurrence.span).is_none_or(|name| own.contains(name)) {
             continue;
         }
@@ -577,7 +580,7 @@ fn sentence_capital(report: &mut Report) {
         // A library set the word: a `\cref` typed after the space sets its name in lowercase.
         let Some(space) = view.span(at - 1) else { continue };
         let Some((path, text)) = edits.text(space.file) else { continue };
-        let typed: String = text.columns(space.line).into_iter().skip(space.col as usize).take(5).collect();
+        let typed: String = text.columns(space.line).iter().skip(space.col as usize).take(5).collect();
         if typed == r"\cref" {
             let c = Pos::new(space.line, space.col + 2);
             let edit = Edit { path, start: c, end: Pos::new(space.line, space.col + 3), replacement: "C".into() };

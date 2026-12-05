@@ -813,6 +813,51 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// One of several texts met in an expanding scan, where one of them holds a token
+    /// that expands: each text expanded on its own (tex.web § 477 expands what an
+    /// expansion leaves), and one of the results goes to `out`, on this path. `false`
+    /// where none expands: the token then stands for the texts as they are. A text
+    /// whose expansion reads past its end comes back as unknown text.
+    fn expand_members(&mut self, t: Token, out: &mut Vec<Token>) -> bool {
+        let expands = |m: &Self, t: &Token| t.cs().is_some_and(|sym| m.expandable_meaning(&m.env.meaning(sym)));
+        let Some(texts) =
+            self.one_of_members(t).filter(|texts| texts.iter().any(|x| x.iter().any(|t| expands(self, t))))
+        else {
+            return false;
+        };
+        let mut expanded: Vec<Rc<[Token]>> = texts.into_iter().map(|x| Rc::from(self.expand_member(x))).collect();
+        expanded.dedup();
+        match expanded.len() {
+            1 => out.extend(expanded[0].iter().copied()),
+            _ => out.push(self.one_of(expanded, t.span)),
+        }
+        true
+    }
+
+    /// `text` expanded on its own, on this path, as [`Machine::expand_tokens`] without
+    /// parting paths: unknown text where it reads past its end.
+    fn expand_member(&mut self, text: Rc<[Token]>) -> Vec<Token> {
+        let Some(at) = text.first().map(|t| t.span) else { return Vec::new() };
+        let gaps = self.gaps_raised;
+        self.input.push(Frame::Boundary);
+        let base = self.input.len();
+        self.push_tokens(text);
+        let mut out = Vec::new();
+        while out.len() < self.cfg.limits.expansion_tokens && self.input.len() >= base {
+            let Some(token) = self.read(false) else { break };
+            if !self.expand_into(token, &mut out) {
+                break;
+            }
+        }
+        while self.input.len() >= base {
+            self.pop_frame();
+        }
+        if self.gaps_raised != gaps {
+            return vec![self.unknown_text(Unk::Any, at)];
+        }
+        out
+    }
+
     /// One token of an expanding scan (tex.web § 477): an expandable one is
     /// expanded, anything else is appended to `out` as it stands.  `false`
     /// when the run cannot go on.
@@ -860,13 +905,18 @@ impl<'a> Machine<'a> {
                 if self.one_of_members(token).is_some()
                     || (self.typed_shape(token).is_some() && !self.typed_text_expands(token)) =>
             {
-                out.push(token)
+                if !self.expand_members(token, out) {
+                    out.push(token)
+                }
             }
             Meaning::Unknown if self.joined_unexpandable(sym) => out.push(token),
             Meaning::Unknown if self.is_unknown_marker(sym) => out.push(self.unknown_text(Unk::Any, token.span)),
             Meaning::Unknown => {
                 self.approximated = true;
                 let text = self.one_of_texts(sym, token.span);
+                if self.expand_members(text, out) {
+                    return true;
+                }
                 // Paired by a join: the scan settles it per arm at its end.
                 if self.cfg.arm_joins
                     && !self.env.arms(sym).is_empty()

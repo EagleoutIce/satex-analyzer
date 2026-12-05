@@ -615,8 +615,11 @@ impl<'a> Report<'a> {
         if let Some(d) = self.analysis.facts.diagnostics.iter().find(unread) {
             return Some(format!(" (it may be {later} later: at {}, {})", self.place(d.span), d.message));
         }
-        // a budget (`limits.seconds`) stopped the run: what it did not reach may hold it
-        let hit = self.analysis.exhausted.then(|| self.analysis.limits.last()).flatten()?;
+        // a budget (`limits.seconds`) stopped the run: what it did not reach may hold it,
+        // and so may the pass of the build it did not get to (a label read back from the `.aux`)
+        let limits = &self.analysis.limits;
+        let budget = limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory"));
+        let hit = budget.or_else(|| self.analysis.exhausted.then(|| limits.last()).flatten())?;
         if hit.key == crate::analysis::machine::PREFIX {
             return Some(format!(" (it may be {later} later: the run goes on from {})", self.place(hit.at)));
         }

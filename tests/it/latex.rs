@@ -3308,6 +3308,34 @@ fn a_ligature_in_a_word_hyphenates_by_its_letters() {
     }
 }
 
+/// tex.web §§ 903-918 with a font's boundary character: the EC fonts of
+/// `[T1]{fontenc}` carry one, and a paragraph that needs its hyphens broke
+/// into no known lines in them, so its box had any height. pgfmath and
+/// tcolorbox then forked on every digit of it (a thesis's boxes ran 200
+/// paths). The pre-break text ends in the hyphen and the right boundary.
+/// Values as `pdflatex` prints.
+#[test]
+fn a_font_with_a_boundary_char_hyphenates() {
+    if !installed() {
+        return;
+    }
+    let src = r"\documentclass{article}
+\usepackage[T1]{fontenc}
+\begin{document}
+\pretolerance=-1 \tolerance=100 \parfillskip=0pt plus 1fil
+\setbox0\vbox{\hsize=1pt \tolerance=10000 \hyphenpenalty=0 \parindent0pt \hskip0pt revolution information\par\xdef\Ma{\the\prevgraf}}
+\setbox0\vbox{\hsize=120pt We need to add the time limit option and try to generate as many orders as possible in that time frame.}\xdef\Mb{\the\ht0/\the\dp0}
+\setbox0\vbox{\hsize=90pt Different effects of sufficient official offices affect efficient staffing differently.}\xdef\Mc{\the\ht0/\the\dp0}
+\end{document}";
+    let analysis = analyze(src);
+    let want = [("Ma", "9"), ("Mb", "42.8872pt/0.0pt"), ("Mc", "42.8872pt/1.94397pt")];
+    let typeouts: String = want.iter().map(|(name, _)| format!("\\typeout{{{name} \\{name}}}")).collect();
+    let oracle = src.replace("\\end{document}", &format!("{typeouts}\\end{{document}}"));
+    for ((name, _), want) in want.iter().zip(crate::support::engine_typeouts(&oracle, &want, &[])) {
+        assert_eq!(body(&analysis, name), want, "{name}");
+    }
+}
+
 /// microtype's `\leftprotrusion` after `\item` measures an en dash
 /// ligature first in the item: the margin kern it reads is known, so the
 /// paragraph surely starts there and the characters after it do not each

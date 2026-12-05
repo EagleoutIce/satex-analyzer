@@ -7,7 +7,9 @@ use crate::support::{body, installed};
 use satex::analysis::machine::{Analysis, Machine};
 
 fn analyze(source: &str) -> Analysis {
-    let cfg = satex::project::config::Config { arm_joins: true, ..crate::support::bare() };
+    // `\\pdflastypos` stands for any number here.
+    let cfg =
+        crate::support::unknown_positions(satex::project::config::Config { arm_joins: true, ..crate::support::bare() });
     Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg)
 }
 

@@ -1849,7 +1849,8 @@ pub fn typeset(m: &mut Machine, c: char, span: Span) {
                 q.number_end = span;
             }
             _ => {
-                flush(m, run.take());
+                // A digit right after the unit: one word (a hash `10d214f`), no quantity.
+                flush(m, run.take().filter(|q| q.unit.is_empty()));
                 run = (!after_letter).then(|| Run {
                     number: c.to_string(),
                     span,

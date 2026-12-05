@@ -1,0 +1,2 @@
+analysis:
+  assume_positions: false  # positions stand for unknown numbers here

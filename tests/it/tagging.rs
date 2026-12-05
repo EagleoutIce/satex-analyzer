@@ -293,8 +293,9 @@ fn an_fp_sum_over_an_unknown_position_stays_on_few_paths() {
     }
     let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\n\\tl_gset:Ne \\x {\\dim_to_decimal_in_bp:n {\\the\\pdflastxpos sp}}\n\\tl_gset:Ne \\y {\\fp_eval:n {\\x + 10}}\n\\tl_gset:Ne \\z {\\fp_eval:n {\\y + \\x}}\n\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
     // the first run of a fresh cache peaks while it loads the packages; the body is what counts
-    crate::support::analyze_latex(source);
-    let a = crate::support::analyze_latex(source);
+    let cfg = crate::support::unknown_positions(crate::support::config());
+    satex::analysis::machine::Machine::analyze(source, None, &cfg);
+    let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
     assert_eq!(crate::support::body(&a, "after"), "reached");
     // The bug forked per digit: 112.6k forks. A scan that runs out of choices now ends as one
     // unknown, so its arms (a few at once, never the document's paths) stay a handful.
@@ -313,8 +314,9 @@ fn an_fp_eval_of_an_unknown_integer_stays_on_few_paths() {
         return;
     }
     let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
-    crate::support::analyze_latex(source);
-    let a = crate::support::analyze_latex(source);
+    let cfg = crate::support::unknown_positions(crate::support::config());
+    satex::analysis::machine::Machine::analyze(source, None, &cfg);
+    let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
     // one scan of the unknown integer: a handful of arms, never one per digit
     const FEW_FORKS: u64 = 100;
     assert!(a.forks <= FEW_FORKS, "{} forks", a.forks);
@@ -333,8 +335,9 @@ fn an_fp_eval_of_an_unknown_integer_forks_only_on_its_length() {
         return;
     }
     let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
-    crate::support::analyze_latex(source);
-    let a = crate::support::analyze_latex(source);
+    let cfg = crate::support::unknown_positions(crate::support::config());
+    satex::analysis::machine::Machine::analyze(source, None, &cfg);
+    let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
     assert_eq!(crate::support::body(&a, "after"), "reached");
     // sign arms, then length arms per block: 1.2k today
     const SIGN_THEN_LENGTH_FORKS: u64 = 1_300;
@@ -377,7 +380,8 @@ fn an_fp_eval_of_an_unknown_integer_covers_its_digits() {
         return;
     }
     let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
-    let a = crate::support::analyze_latex(source);
+    let cfg = crate::support::unknown_positions(crate::support::config());
+    let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
     let y = a.interner.lookup("y").and_then(|sym| a.env.slot(sym)).expect("\\y is defined");
     let texts: Vec<_> = match &y.may {
         Some(may) => may.iter().filter_map(|m| m.as_macro()).map(|m| m.replacement_text.clone()).collect(),

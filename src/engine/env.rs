@@ -33,6 +33,7 @@ pub struct Binding {
     pub global: bool,
     /// The meanings a join left the name with, when they differ and are few.
     /// `meaning` is then unknown, which is what code that ignores this set sees.
+    #[serde(with = "crate::fixed::shared::opt")]
     pub may: Option<std::rc::Rc<[Meaning]>>,
 }
 
@@ -1324,8 +1325,11 @@ impl Env {
             Some(m) => self.memo.get_mut().floor = m.pre,
             None => {
                 self.memo_on.set(false);
-                let odd = self.memo.get_mut().odd;
-                *self.memo.get_mut() = MemoLog { odd, ..MemoLog::default() };
+                // The read log keeps its buffer: it grows to millions of entries per record.
+                let memo = self.memo.get_mut();
+                let (odd, mut reads) = (memo.odd, std::mem::take(&mut memo.reads));
+                reads.clear();
+                *memo = MemoLog { odd, reads, ..MemoLog::default() };
             }
         }
     }

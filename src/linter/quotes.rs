@@ -193,8 +193,24 @@ fn elision(view: &View, start: usize, end: usize) -> bool {
     }
 }
 
-fn side(view: &View, start: usize, end: usize) -> Side {
-    if elision(view, start, end) {
+/// Whether the source has a command's closing brace right before the mark
+/// (`\citeauthor{key}'s`), with the character before it in the text set
+/// further left: what the command set there is not known to be in the text.
+fn after_command(report: &Report, start: usize) -> bool {
+    let view = report.text();
+    let (Some(at), Some(before)) = (view.span(start), start.checked_sub(1).and_then(|i| view.span(i))) else {
+        return false;
+    };
+    if (before.file, before.line, before.col + 1) == (at.file, at.line, at.col) {
+        return false;
+    }
+    let text = report.edits().sources.get(report.analysis.file_name(at.file));
+    text.is_some_and(|t| (at.col as usize).checked_sub(2).and_then(|i| t.columns(at.line).get(i).copied()) == Some('}'))
+}
+
+fn side(report: &Report, start: usize, end: usize) -> Side {
+    let view = report.text();
+    if elision(view, start, end) || after_command(report, start) {
         return Side::Inside;
     }
     let left = start.checked_sub(1).and_then(|i| view.char_at(i));
@@ -225,7 +241,8 @@ fn pair(open: &mut Vec<usize>, mark: &mut Mark) {
 
 /// Every quotation character the run set, in order, runs of `` ` `` and `'`
 /// gathered into one mark when TeX joined them.
-fn marks(view: &View) -> Vec<Mark> {
+fn marks(report: &Report) -> Vec<Mark> {
+    let view = report.text();
     let mut out = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     let mut i = 0;
@@ -253,7 +270,7 @@ fn marks(view: &View) -> Vec<Mark> {
                     (true, false) => Kind::Left,
                     _ => Kind::Right,
                 };
-                let mut mark = Mark { start: i, end, kind, side: side(view, i, end), closes: None };
+                let mut mark = Mark { start: i, end, kind, side: side(report, i, end), closes: None };
                 pair(&mut open, &mut mark);
                 out.push(mark);
                 i = end;
@@ -266,7 +283,7 @@ fn marks(view: &View) -> Vec<Mark> {
                 continue;
             }
         };
-        out.push(Mark { start: i, end: i + 1, kind, side: side(view, i, i + 1), closes: None });
+        out.push(Mark { start: i, end: i + 1, kind, side: side(report, i, i + 1), closes: None });
         i += 1;
     }
     out
@@ -317,9 +334,8 @@ fn wrong_quote_character(report: &mut Report) {
         return;
     }
     let (ot1, enquote) = (quote_at_34(analysis), loaded(analysis, "csquotes"));
-    let view = report.text();
     let mut findings = Vec::new();
-    for mark in marks(view) {
+    for mark in marks(report) {
         let finding = match mark.kind {
             Kind::Straight => {
                 let sets = match ot1 {
@@ -360,9 +376,8 @@ fn quote_direction(report: &mut Report) {
         return;
     }
     let enquote = loaded(analysis, "csquotes");
-    let view = report.text();
     let mut findings = Vec::new();
-    for mark in marks(view) {
+    for mark in marks(report) {
         let n = mark.len();
         let finding = match (mark.kind, mark.side) {
             (Kind::Right, Side::Open) => {
@@ -406,9 +421,8 @@ fn quote_ligature(report: &mut Report) {
     if !english(analysis) {
         return;
     }
-    let view = report.text();
     let mut findings = Vec::new();
-    for mark in marks(view) {
+    for mark in marks(report) {
         let n = mark.len();
         if n < analysis.settings.conventions.quotes.ligature {
             continue;
@@ -438,7 +452,7 @@ fn quote_punctuation(report: &mut Report) {
     }
     let view = report.text();
     let mut findings = Vec::new();
-    for mark in marks(view) {
+    for mark in marks(report) {
         if mark.kind != Kind::Right || mark.side != Side::Close {
             continue;
         }
@@ -459,7 +473,7 @@ fn csquotes_available(report: &mut Report) {
         return;
     }
     let view = report.text();
-    let quotations = marks(view)
+    let quotations = marks(report)
         .into_iter()
         .filter(|mark| mark.kind != Kind::Acute && mark.side != Side::Inside)
         .filter(|mark| view.is_ours(mark.start));

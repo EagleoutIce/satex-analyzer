@@ -137,11 +137,12 @@ impl<'a> Machine<'a> {
     /// Whether the main loop took a probe character straight from its file:
     /// the command being probed did not consume it.
     pub(super) fn probe_reached(&mut self, token: Token) -> bool {
-        let boxed = self.env.nest().is_some_and(|n| n.level);
-        let Some(watch) = &mut self.probe else { return false };
+        let Some(watch) = &self.probe else { return false };
         if token.span.file != watch.file || self.last_file != Some(watch.file) {
             return false;
         }
+        let boxed = self.env.nest().is_some_and(|n| n.level);
+        let Some(watch) = &mut self.probe else { return false };
         watch.reached = Some(token.span.col.saturating_sub(1) as usize);
         watch.boxed = boxed;
         self.halted = true;

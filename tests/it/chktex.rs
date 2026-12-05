@@ -1380,6 +1380,82 @@ fn a_bracket_after_a_macro_argument_is_counted() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// A quiet command (`lints.quiet-arguments`: `\todo`, `\href`) hides its
+/// arguments from the prose rules, not the rest of its line.  Pins the `)`
+/// after `\todo{…}` and `\href{…}{…}` going uncounted, so that a balanced
+/// line read as one `(` too many.
+#[test]
+fn a_bracket_after_a_quiet_command_is_counted() {
+    let head = "\\documentclass{article}\n\\newcommand{\\todo}[1]{\\textbf{#1}}\n\\newcommand{\\href}[2]{#2}\n\\begin{document}\n";
+    let balanced = format!(
+        "{head}A graph (in its first stage\\todo{{ref}}), it goes on.\n\
+         Two bugs (\\href{{https://example.org/v1}}{{v1}}) were found.\n\\end{{document}}\n"
+    );
+    let Some(doc) = on_disk("bracket-quiet", &balanced, true) else { return };
+    let found = findings(&doc.analysis, "unbalanced-brackets");
+    assert!(found.is_empty(), "{found:?}");
+    // A bracket inside the argument stays hidden, one left open outside is still found.
+    let open =
+        format!("{head}A note\\todo{{see (1}} and a graph (in its first stage\\todo{{ref}}.\n\\end{{document}}\n");
+    let Some(doc) = on_disk("bracket-quiet-open", &open, true) else { return };
+    let found = findings(&doc.analysis, "unbalanced-brackets");
+    assert!(found.iter().any(|m| m.contains("1 `(` and 0 `)`")), "{found:?}");
+}
+
+/// `\citeauthor{key}'s`: the name the command sets may not be in the text
+/// (no `.bbl` yet), so the character before the apostrophe there is the
+/// space in front of the command.  Pins the apostrophe read as a closing
+/// quote that opens a quotation, and as a quotation mark set by hand.
+#[test]
+fn an_apostrophe_after_a_command_opens_no_quotation() {
+    let source = "\\documentclass{article}\n\\newcommand{\\who}[1]{}\n\\begin{document}\n\
+                  A version of~\\who{key}'s method and of \\who{key}'s other one.\n\\end{document}\n";
+    let Some(doc) = on_disk("apostrophe-command", source, true) else { return };
+    for code in ["quote-direction", "csquotes-available"] {
+        let found = findings(&doc.analysis, code);
+        assert!(found.is_empty(), "{code}: {found:?}");
+    }
+    // The same mark after a space still opens one.
+    let control = "\\documentclass{article}\n\\begin{document}\nHe said 'this' twice.\n\\end{document}\n";
+    let Some(doc) = on_disk("apostrophe-control", control, true) else { return };
+    assert!(!findings(&doc.analysis, "quote-direction").is_empty());
+}
+
+/// biblatex's `backref` writes a line with the citation's key to the `.aux`
+/// at every `\cite`: no label a `\pageref` reads, and it belongs to the
+/// citation, not to the word before.  Pins `word \citeauthor{key}` reported
+/// as a line that may break before a label.
+#[test]
+fn a_back_reference_of_a_citation_is_no_label() {
+    if satex::project::paths::which("kpsewhich").is_err() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage[backref=true]{biblatex}\n\
+                  \\begin{filecontents}{lit.bib}\n\
+                  @article{doe2000, author={Doe, Jane}, title={Sorting}, journal={Journal}, year={2000}}\n\
+                  \\end{filecontents}\n\\addbibresource{lit.bib}\n\\begin{document}\n\
+                  As described by \\citeauthor*{doe2000}~\\cite{doe2000}.\n\\printbibliography\n\\end{document}\n";
+    let Some(doc) = on_disk("backref-label", source, true) else { return };
+    let found = findings(&doc.analysis, "space-before-command");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A time budget that stops the build between two passes leaves a label
+/// unseen that the next pass would read back from the `.aux` (zref's saved
+/// positions under pdfcomment).  Pins `undefined-reference` saying the
+/// label is nowhere in the document, with no note that the run was cut.
+#[test]
+fn a_reference_in_a_run_the_time_budget_stopped_may_be_defined_later() {
+    let source = "\\documentclass{article}\n\\begin{document}\nSee \\ref{later}.\n\\end{document}\n";
+    let Some(mut doc) = on_disk("stopped-reference", source, true) else { return };
+    let found = findings(&doc.analysis, "undefined-reference");
+    assert!(found.len() == 1 && !found[0].contains("later:"), "{found:?}");
+    let at = satex::engine::tex::Span::new(doc.analysis.main_file, 3, 1);
+    doc.analysis.limits.push(satex::analysis::machine::LimitHit { key: "seconds", value: 1, at, count: 1 });
+    let found = findings(&doc.analysis, "undefined-reference");
+    assert!(found.len() == 1 && found[0].contains("may be defined later"), "{found:?}");
+}
+
 /// A part the run never read may reference the label: the finding says
 /// so and deletes nothing.
 #[test]

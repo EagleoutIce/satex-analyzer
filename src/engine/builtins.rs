@@ -2818,9 +2818,12 @@ fn last_item_verdict(item: LastItem) -> Judgment {
         ),
         L::ParShapeLength | L::ParShapeIndent | L::ParShapeDimen => at!(V::Exact, "read from the stored `\\parshape`"),
         L::ShellEscape => at!(V::Exact, "the configuration's own setting"),
-        L::ElapsedTime | L::RandomSeed | L::LastXPos | L::LastYPos => at!(
+        L::ElapsedTime | L::RandomSeed => {
+            at!(V::Approximated, "genuinely unknowable without the real engine's clock or RNG. Widens to Unknown",)
+        }
+        L::LastXPos | L::LastYPos => at!(
             V::Approximated,
-            "genuinely unknowable without the real engine's clock, RNG or page builder. Widens to Unknown",
+            "assumed 0 (`analysis.assume_positions`, `position-assumed`), else Unknown: the page builder places marks",
         ),
         L::XetexVersion => at!(V::Exact, "a constant"),
         L::LuatexVersion => at!(V::Exact, "probed from the real `luatex --version` for this run"),

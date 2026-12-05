@@ -2063,6 +2063,54 @@ fn sibling_calls_of_a_min_max_macro_are_no_loop() {
     assert!(analysis.steps < calls * MIN_MAX_CALL_STEPS, "{} steps for {calls} calls", analysis.steps);
 }
 
+/// Intuition: what a `_` awaits of the next token is its own path's. Paths that stand
+/// side by side take turns, so one path's `_` is never the operand another path's `_`
+/// waits for.
+/// Bug pinned (a thesis formula `R_{…}` read by three paths two tikz pictures had left):
+/// the awaited operand was the machine's, not the path's. The second path's `_` was taken
+/// as the first one's operand, "missing { inserted" put a `{` in front of it, and the
+/// path ran on with a group no `}` closed.
+#[test]
+fn a_script_awaits_its_operand_on_its_own_path() {
+    // Two paths that differ in the code they still run read one formula side by side.
+    let formula = r"$R_{1}+R_{2}$";
+    let analysis = analyze_kernel(&format!(
+        r"\def\one{{{formula}\def\x{{}}}}\def\two{{{formula}\def\y{{}}}}
+          \ifnum\pdfuniformdeviate 2=0 \expandafter\one\else\expandafter\two\fi \def\done{{}}"
+    ));
+    for fault in ["missing-left-brace", "mismatched-group", "too-many-braces"] {
+        let raised = diagnosed(&analysis, fault);
+        assert!(raised.is_empty(), "{fault}: {raised:?}");
+    }
+    let defined = names(&analysis);
+    for name in ["x", "y", "done"] {
+        assert!(defined.contains(&name.to_string()), "\\{name}: {defined:?}");
+    }
+}
+
+/// Intuition: `\edef` expands what a macro leaves, also where a join left the macro one
+/// of two texts. Each text is read on by the scan, so the stored text holds the values
+/// of that moment, not the code that prints them.
+/// Bug pinned (tikz `fit` in a thesis): the texts were stored unexpanded as one token.
+/// pgfmath then met `\the` in an expression it had expanded, took it for a count
+/// register and raised a false "Missing number". Containing that fault made microtype's
+/// font lists unknown, and every later font change ran its setup loops again.
+#[test]
+fn an_edef_expands_each_text_of_a_joined_macro() {
+    let (then, later) = (7, 9);
+    let analysis = analyze(&format!(
+        r"\count1={then} \ifnum\pdfuniformdeviate 2=0 \def\w{{\the\count1 }}\else\def\w{{\the\count1 0}}\fi
+          \edef\x{{\w}}\count1={later}
+          \ifnum\x={then} \def\once{{}}\fi \ifnum\x={then}0 \def\tenfold{{}}\fi
+          \ifnum\x={later} \def\late{{}}\fi \ifnum\x={later}0 \def\late{{}}\fi"
+    ));
+    let defined = names(&analysis);
+    for name in ["once", "tenfold"] {
+        assert!(defined.contains(&name.to_string()), "\\{name}: {defined:?}");
+    }
+    assert!(!defined.contains(&"late".to_string()), "{defined:?}");
+}
+
 /// Unknown digits taken as one token are one digit, 0 to 9: a name built
 /// from it is one of ten names, and `\ifx` against `\relax` is decided
 /// when all ten are defined (pgfmath's number check). The test leaves
@@ -2719,7 +2767,7 @@ fn file_mod_date_keeps_its_form() {
 /// never a fixed count of them nor a runaway past the delimiter.
 #[test]
 fn digit_reversal_over_unknown_digits_converges() {
-    let analysis = analyze(concat!(
+    let source = concat!(
         r"\def\empty{}\def\gobble#1{}\def\firstofone#1{#1}",
         r"\def\rev#1#2#3\nil{\ifx\empty#3\empty#2#1\expandafter\gobble\else\expandafter\firstofone\fi{\rev{#2#1}#3\nil}}",
         r"\def\zap#1{\ifx0#1\expandafter\zap\else#1\fi}",
@@ -2727,7 +2775,9 @@ fn digit_reversal_over_unknown_digits_converges() {
         r"\edef\r{\expandafter\rev\expandafter{\expandafter}\f\nil}",
         r"\edef\z{\expandafter\zap\f\empty}",
         r"\def\after{ok}",
-    ));
+    );
+    let cfg = crate::support::unknown_positions(crate::support::bare());
+    let analysis = Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg);
     let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
     for code in ["runaway-argument", "recursion-widened", "limit-reached", "extra-right-brace"] {
         assert!(!codes.contains(&code), "{code}: {codes:?}");

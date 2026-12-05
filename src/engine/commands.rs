@@ -815,8 +815,16 @@ impl Machine<'_> {
                 quantity: crate::engine::value::Quantity::Int,
                 num: crate::engine::value::Num::range(0, crate::engine::value::MAX_INT),
             }),
-            // The random generator and the output position.
-            L::RandomSeed | L::LastXPos | L::LastYPos => None,
+            L::RandomSeed => None,
+            // Where a mark lands on the page is layout, which satex does not follow.
+            L::LastXPos | L::LastYPos if self.cfg.analysis.assume_positions => {
+                let at = self.position_span();
+                let text =
+                    "a saved position reads as 0: marks are assumed to sit at one point (`analysis.assume_positions`)";
+                self.diagnose(crate::analysis::facts::Severity::Assumption, "position-assumed", at, text.into());
+                int(0)
+            }
+            L::LastXPos | L::LastYPos => None,
             L::XetexVersion => int(xetex_release().0),
             // Unlike the other engines' version primitives, LuaTeX's varies
             // meaningfully across installs, so it is read from the real

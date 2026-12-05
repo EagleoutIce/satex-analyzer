@@ -1331,10 +1331,9 @@ fn duplicate_label(report: &mut Report) {
         .facts
         .occurrences
         .iter()
-        .filter(|o| o.kind == OccKind::Label)
         // `\newlabel` warns about a name it defined before (ltxref.dtx
         // `\@newl@bel`), as zref's does; other `.aux` names do not.
-        .filter(|o| o.detail.as_deref().is_none_or(|head| matches!(head, "newlabel" | "zref@newlabel")))
+        .filter(|o| crate::linter::shared::referable(o))
         .filter_map(|o| {
             let at = report.site(first.get(o.key.as_str())?).0;
             let span = report.site(o).0;

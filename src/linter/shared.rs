@@ -157,6 +157,13 @@ pub fn definition_order(analysis: &Analysis) -> HashMap<Sym, Span> {
     first
 }
 
+/// Whether the occurrence is a label a reference can name: `\newlabel` or
+/// zref's.  Other `.aux` lines carry a key too (biblatex's back reference
+/// of a citation) and mark no place a `\ref` or `\pageref` reads.
+pub fn referable(o: &Occurrence) -> bool {
+    o.kind == OccKind::Label && o.detail.as_deref().is_none_or(|head| matches!(head, "newlabel" | "zref@newlabel"))
+}
+
 pub fn labels(analysis: &Analysis) -> BTreeMap<&str, &Occurrence> {
     let mut out = BTreeMap::new();
     for occurrence in &analysis.facts.occurrences {

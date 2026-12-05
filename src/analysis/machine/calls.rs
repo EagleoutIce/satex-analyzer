@@ -152,6 +152,7 @@ type Said = Rc<[(crate::engine::builtins::OccKind, String, Span)]>;
 /// assignments, each local or global as the run left it. Exact.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Memo {
+    #[serde(with = "crate::fixed::shared")]
     args: Rc<[Vec<Token>]>,
     /// Whether an argument holds a token of the user's own files.
     own: bool,
@@ -167,6 +168,7 @@ pub(crate) struct Memo {
     said: Option<(Raise, Said)>,
     /// The sites the run met, once per use: a replay needs them and counts them too,
     /// so uses do not depend on which calls were replayed.
+    #[serde(with = "crate::fixed::shared")]
     uses: Rc<[Use]>,
     writes: Vec<(Sym, Binding, bool)>,
     /// A run that closed its caller's group ends there: its `\\endgroup`, and
@@ -320,7 +322,7 @@ struct Run {
 /// so its address is not reused), tokens put back, or a place in a file.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 enum FrameMark {
-    Tokens(Rc<[Token]>, usize),
+    Tokens(#[serde(with = "crate::fixed::shared")] Rc<[Token]>, usize),
     Returned(Vec<Token>),
     At(Span),
     Other,
@@ -365,6 +367,7 @@ pub(crate) struct CallRuns {
     /// Number of runs being recorded right now.
     active: usize,
     /// The code whose address keys a learned entry. Held so the address is not reused.
+    #[serde(with = "crate::fixed::shared::opt")]
     code: Option<Rc<crate::engine::tex::MacroDef>>,
 }
 
@@ -1888,6 +1891,7 @@ pub(crate) const MISFITS: [&str; 8] =
 /// vertices are looked up by path and site where an effect is taken ([`Machine::moved_memo`]).
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemoCarry {
+    #[serde(with = "crate::fixed::shared::lists")]
     memos: crate::fixed::LookupMap<u64, Vec<Rc<Memo>>>,
     seen: crate::fixed::LookupSet<u64>,
     /// The run's files by number and its graph's vertices: what the effects' numbers meant.

@@ -115,23 +115,45 @@ impl<'a> Machine<'a> {
         {
             return None;
         }
-        let Some(Frame::Tokens { toks, pos, expanding, .. }) = self.input.last_mut() else { return None };
-        let t = *toks.get(*pos)?;
-        *pos += 1;
-        if expanding.is_some() {
-            self.source = *expanding;
-        }
+        let timed = self.out.timings.is_enabled();
+        let t = match self.input.last_mut()? {
+            Frame::Tokens { toks, pos, expanding, .. } => {
+                let t = *toks.get(*pos)?;
+                *pos += 1;
+                if expanding.is_some() {
+                    self.source = *expanding;
+                }
+                self.last_file = None;
+                t
+            }
+            // A token given back, mostly by a scan that expands it next.
+            Frame::Returned(tokens) if !timed => {
+                let t = tokens.pop()?;
+                self.given_back(t);
+                t
+            }
+            _ => return None,
+        };
         self.out.steps += 1;
         self.read += 1;
         if self.out.timings.is_enabled() {
             self.out.timings.count_token();
         }
         self.out.timings.count_main_token();
-        (self.last_file, self.read_at) = (None, t.span);
+        self.read_at = t.span;
         if t.span.file == self.out.main_file {
             self.out.timings.at_main_line(t.span.line);
         }
         Some(t)
+    }
+
+    /// A token a lookahead gave back is read again: it came from the file being read when
+    /// that file is where it stands.
+    fn given_back(&mut self, t: Token) {
+        self.held_tokens = self.held_tokens.saturating_sub(1);
+        let given = self.recent_file_spans.iter().rposition(|s| *s == t.span);
+        let from_file = given.map(|i| self.recent_file_spans.swap_remove(i)).is_some();
+        self.last_file = from_file.then_some(t.span.file);
     }
 
     pub(super) fn read_token(&mut self, across_files: bool) -> Option<Token> {
@@ -209,12 +231,7 @@ impl<'a> Machine<'a> {
                 Some(Frame::Boundary) => return None,
                 Some(Frame::Returned(tokens)) => {
                     if let Some(t) = tokens.pop() {
-                        self.held_tokens = self.held_tokens.saturating_sub(1);
-                        // Given back by a lookahead: it came from the file
-                        // being read when that file is where it stands.
-                        let given = self.recent_file_spans.iter().rposition(|s| *s == t.span);
-                        let from_file = given.map(|i| self.recent_file_spans.swap_remove(i)).is_some();
-                        self.last_file = from_file.then_some(t.span.file);
+                        self.given_back(t);
                         return Some(t);
                     }
                 }
@@ -923,6 +940,32 @@ impl<'a> Machine<'a> {
         self.mint();
     }
 
+    /// After a cut, the `\begingroup`s its text opened wait for closers that went
+    /// with it. A `}` that meets them above a `{` group closes them as the cut would
+    /// ([`Machine::close_since`]). Whether there were any.
+    fn close_cut_groups(&mut self, span: Span) -> bool {
+        let groups = self.env.groups();
+        let n = groups.iter().rev().take_while(|g| g.0 == GroupKind::SemiSimple && !g.1).count();
+        if n == 0 || groups.iter().rev().nth(n).is_none_or(|g| g.0 != GroupKind::Simple) {
+            return false;
+        }
+        for _ in 0..n {
+            let nest = self.env.nest();
+            let syms = self.typed_syms();
+            let typed = crate::engine::env::typed!(self, syms);
+            self.env.close_since(0, self.doc_mark, false, &mut self.catcodes, &typed);
+            self.mint();
+            self.group_dropped(nest, span);
+        }
+        self.diagnose(
+            Severity::Assumption,
+            "unbalanced-path",
+            span,
+            "a `}` after a cut met groups the cut text opened. They are assumed closed, as their closers went with the text".into(),
+        );
+        true
+    }
+
     /// `}`, `\endgroup` or a closing `$`. Each ends only the kind of group its opener
     /// made (tex.web § 269). A closer with no group to end, or one that would
     /// close a group opened outside the analyzed region, is ignored: nothing to restore.
@@ -952,6 +995,9 @@ impl<'a> Machine<'a> {
         };
         if !closer.closes(kind) {
             if closer == GroupKind::Simple {
+                if self.after_cut() && self.close_cut_groups(span) {
+                    return self.close_group(closer, token);
+                }
                 // tex.web § 1069: a `}` that meets `\begingroup` or `$` is deleted.
                 let msg = format!("extra }}, or forgotten {}", name_of(kind));
                 self.diagnose(Severity::Warning, "mismatched-group", span, msg);

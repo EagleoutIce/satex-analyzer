@@ -1295,6 +1295,36 @@ fn a_choice_while_a_page_is_made_takes_one_arm_past_its_budget() {
     assert!(on.peak_paths <= off.peak_paths, "{} > {}", on.peak_paths, off.peak_paths);
 }
 
+/// Intuition: where a mark lands on the page is layout, so a saved position is assumed
+/// (`position-assumed`): marks compare as one point and soulpos finds each underline on one line.
+/// Bug: positions were any number. Run 1 parted a path per pair of marks soulpos compared, its
+/// `.upb` held one of several segment lists, and run 2 parted a path per underline that read it:
+/// 1.3k forks against 22, at a thesis 287 paths at once and the time limit.
+#[test]
+fn underlines_at_saved_positions_cost_no_more_in_the_second_run() {
+    if !installed() {
+        return;
+    }
+    let root = dir("pdfcomment_underline_rerun");
+    let path = root.join("main.tex");
+    let source = std::fs::read_to_string(&path).expect("fixture source");
+    let run = |runs: u16| {
+        let mut cfg = crate::support::discover(&root);
+        cfg.limits.build_runs = runs;
+        Machine::analyze(&source, Some(&path), &cfg)
+    };
+    let (one, two) = (run(1), run(2));
+    assert_eq!(two.build_runs, 2, "the underlines' files send the build round again");
+    assert!(defined(&two, "SatexReachedEnd"));
+    assert!(two.facts.diagnostics.iter().any(|d| d.code == "position-assumed"));
+    let gaps: Vec<_> = two.facts.diagnostics.iter().filter(|d| d.severity == Severity::Unsupported).collect();
+    assert!(gaps.is_empty(), "{gaps:?}");
+    // Run 2 draws each underline from the `.upb`, as pdfcomment's annotation.
+    assert!(defined(&two, "pc@annot@quadpoints"));
+    assert!(two.forks <= one.forks, "run 2 forked {} times, run 1 {}", two.forks, one.forks);
+    assert!(two.peak_paths <= one.peak_paths, "{} > {} paths", two.peak_paths, one.peak_paths);
+}
+
 /// A nesting cut gives up what the runaway expansion assigned, not what the
 /// document's text read inside the command around it (`\\include` around a
 /// chapter). Widening that made every name of a chapter unknown on the next

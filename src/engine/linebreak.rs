@@ -538,10 +538,15 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
         }
         let hyf = crate::engine::hyph::hyf(tables.as_ref()?, &word);
         let (m, z) = t.metrics(hf)?;
-        if m.boundary_char().is_some() {
-            return None;
-        }
+        // § 915: the pre-break text ends in the hyphen, then the font's right boundary.
+        let bchar = m.boundary_char();
+        let hyphen_end = match bchar.and_then(|bc| m.lig_kern(hyf_char, bc, z)) {
+            None => 0,
+            Some(LigKern::Kern(x)) => x,
+            Some(LigKern::Lig { .. }) => return None,
+        };
         let b = m.char_box(hyf_char, z)?;
+        let b = crate::engine::tfm::CharBox { width: b.width + hyphen_end, ..b };
         for j in left..=word.len() - right {
             if hyf[j].is_multiple_of(2) {
                 continue;
@@ -577,8 +582,11 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                         Some(LigKern::Lig { .. }) => return None,
                     },
                     Some(_) => return None,
+                    // The word ends here: its right boundary follows, as in the list.
+                    None if bchar.is_some_and(|bc| m.lig_kern(last, bc, z).is_some()) => return None,
                     None => {}
                 }
+                let pre = ((pre.0.0 + hyphen_end, pre.0.1, pre.0.2), pre.1);
                 (pre.0, 1 + kern, Some(post))
             } else {
                 // § 909: a kern with the hyphen, or one with the next

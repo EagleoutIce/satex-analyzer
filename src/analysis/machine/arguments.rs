@@ -811,12 +811,23 @@ impl<'a> Machine<'a> {
     /// The most tokens `input`'s token lists may hold, typed text by its
     /// bound; `None` when none of it is bounded.
     pub(crate) fn input_bound(&self, input: &Input) -> Option<u32> {
+        self.levels_bound(input, false)
+    }
+
+    /// [`Machine::input_bound`], without a summary's continuation when `past_summaries`: the
+    /// unknown text a summarized loop left ([`Machine::read_unknown`] at its span).
+    pub(crate) fn levels_bound(&self, input: &Input, past_summaries: bool) -> Option<u32> {
         let lists = input.iter().rev().map_while(|frame| match frame {
             Frame::Tokens { toks, pos, .. } => Some(&toks[*pos..]),
             Frame::Returned(tokens) => Some(&tokens[..]),
             _ => None,
         });
-        let (sum, bounded) = self.tokens_bound(lists.flatten())?;
+        let continuation = |t: &&Token| {
+            past_summaries
+                && t.cs().is_some_and(|s| self.is_unknown_marker(s))
+                && self.scratch.summarized.contains(&t.span)
+        };
+        let (sum, bounded) = self.tokens_bound(lists.flatten().filter(|t| !continuation(t)))?;
         bounded.then_some(sum)
     }
 

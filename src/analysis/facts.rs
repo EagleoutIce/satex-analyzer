@@ -31,6 +31,7 @@ pub struct Definition {
     pub span: Span,
     pub package: Option<Sym>,
     pub node: NodeId,
+    #[serde(with = "crate::fixed::shared::opt")]
     pub mac: Option<Rc<MacroDef>>,
     pub depth: u16,
     pub global: bool,
@@ -41,6 +42,7 @@ pub struct Definition {
     /// first (`\@currenvir` at the time, generalized to the whole stack):
     /// empty outside any environment.  What `explain` groups a name's
     /// distinct meanings by, alongside `depth`/`global` for group nesting.
+    #[serde(with = "crate::fixed::shared")]
     pub context: Rc<[Sym]>,
     /// The macro expanding right when this definition was made, innermost
     /// (`Machine::within`'s top), when there was one: `\list` for `\list`'s
@@ -94,6 +96,7 @@ pub struct RaisedError {
     pub text: String,
     pub span: Span,
     /// The environment stack in force where the error was reached.
+    #[serde(with = "crate::fixed::shared")]
     pub context: Rc<[Sym]>,
     pub certain: bool,
 }
@@ -704,8 +707,15 @@ impl Severity {
 /// Assumption rows about the run's surroundings, which satex.yaml sets
 /// (the clock, a stub, how pages break and fill, that library code
 /// compiles): the findings are stated under them.
-pub const PREMISES: [&str; 6] =
-    ["clock-assumed", "stubbed", "forced-page-breaks", "page-one-arm", "assumed-compiles", "expected-load"];
+pub const PREMISES: [&str; 7] = [
+    "clock-assumed",
+    "stubbed",
+    "forced-page-breaks",
+    "page-one-arm",
+    "position-assumed",
+    "assumed-compiles",
+    "expected-load",
+];
 
 /// Assumption rows whose doubt a typed unknown value carries on: digits
 /// read whole stay unknown digits, and say so wherever they are read. Only

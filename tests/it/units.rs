@@ -93,6 +93,18 @@ fn words_that_only_look_like_quantities_are_left_alone() {
     assert!(findings("words", body).is_empty(), "{:?}", findings("words2", body));
 }
 
+/// A digit right after the letters makes one word: a commit hash such as
+/// `10d214f` set no ten days.  Pins the tracker ending the run at the second
+/// digit group and reporting `10d`.
+#[test]
+fn a_unit_inside_a_longer_word_is_no_quantity() {
+    if !installed() {
+        return;
+    }
+    assert!(findings("hash", "The commit 10d214f came first, then 3a7c.").is_empty());
+    assert_eq!(findings("hash-control", "After 10d214f a wait of 14d."), ["14d"]);
+}
+
 #[test]
 fn a_script_is_not_a_unit() {
     if !installed() {

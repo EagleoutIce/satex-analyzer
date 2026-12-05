@@ -249,18 +249,23 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> Bodies {
     let quiet = &analysis.settings.lints.quiet_arguments.commands;
     let commands = (analysis.facts.expansions.iter())
         .filter(|e| e.meaning.undefined() || quiet.iter().any(|q| analysis.interner.name(e.name) == q))
-        .map(|e| (e.span, None));
+        .map(|e| (e.span, None, e.meaning.undefined()));
     let environments = (analysis.facts.occurrences.iter())
         .filter(|o| o.kind == OccKind::Message)
-        .filter_map(|o| Some((o.span, Some(undefined_environment(&o.key)?))));
+        .filter_map(|o| Some((o.span, Some(undefined_environment(&o.key)?), true)));
     let mut seen = HashSet::default();
-    for (span, name) in commands.chain(environments) {
+    for (span, name, undefined) in commands.chain(environments) {
         if !seen.insert((span, name)) || crate::queries::query::origin(analysis, span.file) != "document" {
             continue;
         }
         let Some(text) = sources.get(analysis.file_name(span.file)) else { continue };
-        let reach =
-            name.and_then(|name| environment_end(&text, name, span)).unwrap_or_else(|| statement_end(&text, span));
+        // A quiet command is defined: it read its arguments and no more.
+        let reach = match undefined {
+            true => {
+                name.and_then(|name| environment_end(&text, name, span)).unwrap_or_else(|| statement_end(&text, span))
+            }
+            false => arguments_end(&text, span),
+        };
         out.inline.push((span.file, span.line, span.col, if reach.0 == span.line { reach.1 } else { u32::MAX }));
         if reach.0 > span.line {
             out.bodies.push(Verbatim {
@@ -339,4 +344,37 @@ fn statement_end(text: &Text, at: Span) -> (u32, u32) {
         }
     }
     (last, u32::MAX)
+}
+
+/// Where the arguments of the command at `at` end: past its name, a star,
+/// and the `{…}` and `[…]` that follow with nothing between, however many
+/// lines one takes.  What stands after them (`\todo{x})`) is the author's text.
+fn arguments_end(text: &Text, at: Span) -> (u32, u32) {
+    // The group open now: its closer and the braces open inside it.
+    let mut group: Option<(char, u32)> = None;
+    let (mut end, mut name) = ((at.line, at.col), true);
+    for (line, byte, c) in walk(text, at).skip(1) {
+        let Some(c) = c else {
+            if group.is_none() {
+                break;
+            }
+            continue;
+        };
+        let after = (line, col_of_byte(text.line(line), byte + c.len_utf8()));
+        match (group, c) {
+            (None, c) if name && (c.is_alphabetic() || c == '@' || c == '*') => end = after,
+            (None, '{') => group = Some(('}', 0)),
+            (None, '[') => group = Some((']', 0)),
+            (None, _) => break,
+            (Some((close, 0)), c) if c == close => (group, end) = (None, after),
+            (Some((close, depth)), '{') => group = Some((close, depth + 1)),
+            (Some((close, depth)), '}') => group = Some((close, depth.saturating_sub(1))),
+            _ => {}
+        }
+        name &= group.is_none() && end == after;
+    }
+    match group {
+        Some(_) => (text.line_count() as u32, u32::MAX),
+        None => end,
+    }
 }

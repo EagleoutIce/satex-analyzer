@@ -52,8 +52,7 @@ impl<'a> Machine<'a> {
                 && self.typed_shape(Token::new(Tok::Cs(sym), span)).is_none()
                 && !self.scratch.summarized.contains(&span)
             {
-                let message =
-                    format!("\\{} of unknown meaning runs here; it is assumed to change no state", self.name(sym));
+                let message = format!("\\{} of unknown meaning runs here, assumed to change no state", self.name(sym));
                 self.diagnose(Severity::Assumption, "unknown-text-run", span, message);
             }
         }
@@ -185,7 +184,7 @@ impl<'a> Machine<'a> {
                         Severity::Assumption,
                         "unknown-text-run",
                         span,
-                        "unknown text runs here; it is assumed to change no state".into(),
+                        "unknown text runs here, assumed to change no state".into(),
                     );
                 }
                 self.count_expansion(sym, span, kind, node, Vec::new());
@@ -221,19 +220,6 @@ impl<'a> Machine<'a> {
             (false, true) => MeaningKind::UndefinedOnArm,
             (false, false) => MeaningKind::Undefined,
         }
-    }
-
-    /// [`Machine::count_expansion`], and the site as it left it.
-    pub(super) fn note_expansion(
-        &mut self,
-        name: Sym,
-        span: Span,
-        meaning: MeaningKind,
-        node: Option<NodeId>,
-        arguments: Vec<Box<[Token]>>,
-    ) -> Site {
-        self.count_expansion(name, span, meaning, node, arguments);
-        *self.expansion_sites.get(&(span, name)).expect("counted above")
     }
 
     pub(super) fn count_expansion(
@@ -657,7 +643,7 @@ impl<'a> Machine<'a> {
             Severity::Imprecision,
             "recursion-widened",
             span,
-            format!("\\{}: {reason}; what it would expand to and what it would assign are not known", self.name(sym)),
+            format!("\\{}: {reason}. What it would expand to and assign is not known", self.name(sym)),
         );
         // A nesting recursion is cut back to where it began, but never past
         // the current file. The text its rounds stacked up would only run
@@ -853,9 +839,9 @@ impl<'a> Machine<'a> {
             }
             let name = self.name(sym).to_string();
             let message = match runaway {
-                Runaway::Par => format!("Paragraph ended before \\{name} was complete; the call is abandoned"),
+                Runaway::Par => format!("Paragraph ended before \\{name} was complete. The call is abandoned"),
                 Runaway::FileEnded => format!("File ended while scanning use of \\{name}: its argument never closes"),
-                Runaway::Mismatch => format!("Use of \\{name} doesn't match its definition; the call is abandoned"),
+                Runaway::Mismatch => format!("Use of \\{name} doesn't match its definition. The call is abandoned"),
                 _ => return,
             };
             self.diagnose(Severity::Warning, "runaway-argument", span, message);
@@ -870,7 +856,8 @@ impl<'a> Machine<'a> {
         let resolved = MeaningKind::Macro(definition.unwrap_or(node));
         // The site as the rest of this call finds it: nothing before the round's own update
         // below writes it.
-        let last = self.note_expansion(sym, span, resolved, Some(node), recorded);
+        self.count_expansion(sym, span, resolved, Some(node), recorded);
+        let last = *self.expansion_sites.get(&(span, sym)).expect("counted above");
         let visits = last.repeats;
         self.note_repeated_load(sym, &arguments);
         let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);

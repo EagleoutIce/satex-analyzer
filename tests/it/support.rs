@@ -480,6 +480,12 @@ pub fn undefined(analysis: &Analysis, name: &str) -> bool {
 pub const PRELUDE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7 ";
 
 /// `source` after [`PRELUDE`], run on [`bare`].
+/// `cfg` with saved positions unknown (`analysis.assume_positions` off): a source of any number.
+pub fn unknown_positions(mut cfg: Config) -> Config {
+    cfg.analysis.assume_positions = false;
+    cfg
+}
+
 pub fn analyze_plain(source: &str) -> Analysis {
     satex::analysis::machine::Machine::analyze(&format!("{PRELUDE}{source}"), None, &bare())
 }

@@ -442,7 +442,9 @@ impl Machine<'_> {
         }
         // A rerun's states before the document are kept to rejoin it there: past it they go.
         if taking.prior.end.is_none() && !self.cfg.cache.reruns && self.out.document_depth.is_some() {
-            self.checkpoints.on.as_mut().map(|t| t.prior.stale.clear());
+            if let Some(t) = self.checkpoints.on.as_mut() {
+                t.prior.stale.clear();
+            }
             return;
         }
         let Some((mouth, false)) = reading_file(&self.input) else { return };
@@ -1043,6 +1045,8 @@ pub struct Checkpoints<'a> {
     pub placed: u64,
     /// The last run's machine at its end, before concluding.
     end: Option<Box<Machine<'a>>>,
+    /// The bytes the checkpoints read from disk took unpacked: about what writing them takes.
+    unpacked: usize,
     /// When the build's first run started. `limits.seconds` counts from here for every run.
     pub build_started: Option<std::time::Instant>,
     /// The package caching of the build's finished runs ([`Analysis::caching`]): each run starts
@@ -1154,6 +1158,7 @@ impl<'a> Checkpoints<'a> {
             buried: None,
             meet: true,
             memo_carry: None,
+            unpacked: 0,
         }
     }
 

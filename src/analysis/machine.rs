@@ -240,6 +240,9 @@ thread_local! {
     /// For tests: the build's time ends inside this run (0: the clock decides).
     #[doc(hidden)]
     pub static RUN_CUT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// For tests: [`RUN_CUT`]'s run goes on until it took this many steps.
+    #[doc(hidden)]
+    pub static RUN_CUT_AFTER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Whether the run on this thread is the one [`RUN_CUT`] names.
     static CUT_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1089,6 +1092,7 @@ pub(crate) enum Frame {
     /// A file being read. `depth` is the group nesting the file started
     /// at, so a group it leaves open can be reported and given up.
     File {
+        #[serde(with = "crate::fixed::shared")]
         mouth: Rc<Mouth>,
         package: Option<Sym>,
         depth: usize,
@@ -1111,6 +1115,7 @@ pub(crate) enum Frame {
     /// expansion ends with the lowest. `held` is what the list counts in
     /// `held_tokens`: a shared argument counts at its first use only.
     Tokens {
+        #[serde(with = "crate::fixed::shared")]
         toks: Rc<[Token]>,
         pos: usize,
         expanding: Option<Sym>,
@@ -1123,7 +1128,14 @@ pub(crate) enum Frame {
     /// A `\scantokens` pseudo file.  Its characters are tokenized as they
     /// are read, so a catcode change inside it governs the rest of it
     /// (etex.ch `pseudo_input`). `eof` is the `\everyeof` read at its end.
-    Pseudo { mouth: Rc<Mouth>, at: Span, eof: Rc<[Token]>, pos: usize },
+    Pseudo {
+        #[serde(with = "crate::fixed::shared")]
+        mouth: Rc<Mouth>,
+        at: Span,
+        #[serde(with = "crate::fixed::shared")]
+        eof: Rc<[Token]>,
+        pos: usize,
+    },
     /// Tokens a lookahead read and gave back, newest last.  It lives on the
     /// input stack so that a file opened after the lookahead is still read
     /// before them, which is where TeX inserts it.
@@ -2419,6 +2431,7 @@ pub struct Machine<'a> {
     /// Recorded runs per call ([`calls`]).
     call_runs: crate::fixed::HotMap<calls::CallKey, Rc<calls::CallRuns>>,
     /// Kept effects of calls, by code and arguments ([`calls`]).
+    #[serde(with = "crate::fixed::shared::lists")]
     memos: LookupMap<u64, Vec<Rc<calls::Memo>>>,
     memo_codes: LookupMap<u64, calls::MemoCode>,
     /// Keys of calls met once ([`calls`]).
@@ -3020,6 +3033,11 @@ struct PathState {
     /// The path's own scans in flight ([`Machine::scan_begin`]): a cut on
     /// one path ends no other path's scan.
     scan_starts: Vec<(usize, bool, Span)>,
+    /// The script and the math operand this path awaits, and its open script groups:
+    /// another path at the same `_` awaits nothing yet.
+    script_pending: Option<bool>,
+    math_operand: Option<Span>,
+    script_groups: Vec<usize>,
 }
 /// Where a path stands in the input, for telling when two paths meet: a
 /// file or a token list by what is left to read in it (paths may read
@@ -3035,9 +3053,9 @@ pub(crate) type Recut = (u64, Vec<(Span, Vec<Place>)>, u32);
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Place {
-    File(FileId, usize, bool, Rc<[char]>),
-    Tokens(Rc<[Token]>, usize),
-    Pseudo(Span, Rc<[char]>, usize),
+    File(FileId, usize, bool, #[serde(with = "crate::fixed::shared")] Rc<[char]>),
+    Tokens(#[serde(with = "crate::fixed::shared")] Rc<[Token]>, usize),
+    Pseudo(Span, #[serde(with = "crate::fixed::shared")] Rc<[char]>, usize),
     Returned(Vec<Token>),
     Boundary,
 }
@@ -3162,12 +3180,14 @@ impl Site {
     /// the rest without the log calls [`Machine::keep_site_rests`] first.
     fn save(&mut self, key: (Span, Sym), undo: &mut Vec<Undo>, mark: usize, whole: bool) {
         let (at, whole) = (self.saved as usize, whole || undo_all());
-        let saved = match undo.get(at) {
-            Some(Undo::Site(k, _)) => *k == key,
-            Some(Undo::Head(k, _)) => *k == key && !whole,
-            _ => false,
-        };
-        if saved && at >= mark && !undo_all() {
+        // Asked first: a save from before the command is not looked up.
+        let saved = at >= mark
+            && match undo.get(at) {
+                Some(Undo::Site(k, _)) => *k == key,
+                Some(Undo::Head(k, _)) => *k == key && !whole,
+                _ => false,
+            };
+        if saved && !undo_all() {
             return;
         }
         let old = if whole { Undo::Site(key, *self) } else { Undo::Head(key, self.head()) };
@@ -3723,14 +3743,14 @@ pub(crate) struct Wild(#[serde(with = "crate::fixed::shared")] Rc<Vec<Pattern>>)
 
 /// Names of a known prefix and suffix around unknown text, digits alone
 /// where `digits`. They may be `\relax`, and where `real` one of
-/// `meanings` (`None`: any meaning; a cache keeps none).
+/// `meanings` (`None`: any meaning; a cache keeps none, a checkpoint on disk does).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Pattern {
     prefix: String,
     suffix: String,
     digits: bool,
     real: bool,
-    #[serde(skip)]
+    #[serde(with = "crate::fixed::shared::in_states")]
     meanings: Option<Rc<[Meaning]>>,
 }
 
@@ -4569,7 +4589,8 @@ impl Machine<'_> {
     /// one token, and the control sequences it may hold besides: the digits
     /// markers, typed digits and typed text.
     pub(crate) fn typed_shape(&self, t: Token) -> Option<(TextClass, bool, Vec<Sym>)> {
-        let sym = t.cs()?;
+        // Every name that stands for unknown text is one of satex's own.
+        let sym = t.cs().filter(|&sym| self.out.interner.own(sym))?;
         if self.is_more_digits(sym) {
             return Some((TextClass::DIGIT, false, Vec::new()));
         }
@@ -6726,3 +6747,26 @@ mod scan;
 mod start;
 mod stepping;
 mod values;
+
+#[cfg(test)]
+mod wild_tests {
+    use super::Wild;
+    use crate::engine::tex::{Catcode, Meaning};
+    use crate::fixed::shared;
+
+    /// A pattern read back among run states allows the meanings it allowed, and one read from
+    /// a cache allows any: sound, and what the caches are compared by.
+    /// Pins the checkpoints on disk, which dropped the meanings: a resumed run took every
+    /// name of the family for anything, and its state no longer equalled the last run's.
+    #[test]
+    fn a_run_state_keeps_a_patterns_meanings() {
+        let mut wild = Wild::default();
+        wild.add("a@".into(), String::new(), false, Some(Meaning::Char('x', Catcode::Letter)));
+        let bytes = shared::with_states(|| postcard::to_allocvec(&wild)).expect("encodes");
+        let state: Wild = shared::with_states(|| postcard::from_bytes(&bytes)).expect("decodes");
+        assert_eq!(state, wild);
+        assert_eq!(state.meanings("a@b"), Some(vec![Meaning::Char('x', Catcode::Letter)]));
+        let cached: Wild = postcard::from_bytes(&postcard::to_allocvec(&wild).expect("encodes")).expect("decodes");
+        assert_eq!(cached.meanings("a@b"), None, "a cache keeps no meanings");
+    }
+}

@@ -687,9 +687,20 @@ impl Serialize for Interner {
 impl<'de> Deserialize<'de> for Interner {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let (kept, more) = <(u32, Vec<String>)>::deserialize(d)?;
-        let names = crate::fixed::shared::names_read(kept as usize, more)
-            .ok_or_else(|| serde::de::Error::custom("names kept from no interner"))?;
-        Ok(Interner::from_names(names))
+        // The interner read before, which shares its table, and the names since.
+        let interner = match kept {
+            0 => Interner::from_names(more),
+            _ => {
+                let last = crate::fixed::shared::last_read::<Interner>().filter(|i| i.len() == kept as usize);
+                let mut last = last.ok_or_else(|| serde::de::Error::custom("names kept from no interner"))?;
+                for name in &more {
+                    last.intern(name);
+                }
+                last
+            }
+        };
+        crate::fixed::shared::read_last(interner.clone());
+        Ok(interner)
     }
 }
 
@@ -1600,6 +1611,7 @@ enum LineState {
 pub struct Mouth {
     /// Shared, so that a path through an undecided conditional copies the
     /// position and not the file.
+    #[serde(with = "crate::fixed::shared")]
     src: std::rc::Rc<[char]>,
     pos: usize,
     line: u32,
@@ -2706,6 +2718,7 @@ pub struct MacroDef {
     pub parameter_text: ParameterText,
     /// Present when the macro came from the LaTeX/xparse layer.
     pub arg_spec: Option<ArgSpec>,
+    #[serde(with = "crate::fixed::shared")]
     pub replacement_text: Rc<[Token]>,
     pub long: bool,
     pub outer: bool,

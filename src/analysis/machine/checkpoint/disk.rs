@@ -16,9 +16,57 @@ use std::rc::Rc;
 /// The encoding, apart from the interpreter's [`format::cache_key`] in the file name.
 const VERSION: u32 = 1;
 
-/// The reach of zstd's matches, as a power of two: one machine's state repeats much of the one
-/// written before it, a whole state further on.
-const WINDOW_LOG: u32 = 30;
+/// The reach of zstd's matches, as a power of two: a whole [`BLOCK`].
+const WINDOW_LOG: u32 = 25;
+
+/// Bytes one thread packs: a state's lists repeat within a few of these.
+const BLOCK: usize = 32 << 20;
+
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+
+/// `raw` in blocks of [`BLOCK`], each packed on a thread of its own, behind their sizes.
+fn pack(raw: &[u8], out: &mut impl std::io::Write) -> Result<(), Failure> {
+    let one = |block: &[u8]| -> Result<Vec<u8>, Failure> {
+        let mut packed = zstd::Encoder::new(Vec::new(), 1)?;
+        packed.long_distance_matching(true)?;
+        packed.window_log(WINDOW_LOG)?;
+        std::io::Write::write_all(&mut packed, block)?;
+        Ok(packed.finish()?)
+    };
+    let packed: Vec<Vec<u8>> = std::thread::scope(|scope| {
+        let threads: Vec<_> = raw.chunks(BLOCK).map(|block| scope.spawn(move || one(block))).collect();
+        threads.into_iter().map(|t| t.join().map_err(|_| "a packing thread failed")?).collect::<Result<_, Failure>>()
+    })?;
+    let sizes: Vec<(u64, u64)> =
+        raw.chunks(BLOCK).zip(&packed).map(|(r, p)| (r.len() as u64, p.len() as u64)).collect();
+    postcard::to_io(&sizes, &mut *out)?;
+    packed.iter().try_for_each(|block| out.write_all(block))?;
+    Ok(())
+}
+
+/// What [`pack`] wrote as `bytes`.
+fn unpack(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
+    let (sizes, mut rest): (Vec<(u64, u64)>, _) = postcard::take_from_bytes(bytes)?;
+    let total = sizes.iter().try_fold(0usize, |sum, s| sum.checked_add(usize::try_from(s.0).ok()?));
+    let mut raw = vec![0; total.ok_or("sizes")?];
+    let mut left = &mut raw[..];
+    std::thread::scope(|scope| {
+        let mut threads = Vec::new();
+        for &(size, packed) in &sizes {
+            let (block, after) = left.split_at_mut(size as usize);
+            let (from, behind) = rest.split_at_checked(packed as usize).ok_or("a block cut short")?;
+            (left, rest) = (after, behind);
+            threads.push(scope.spawn(move || -> Result<(), Failure> {
+                let mut decoder = zstd::Decoder::new(from)?;
+                decoder.window_log_max(WINDOW_LOG)?;
+                std::io::Read::read_exact(&mut decoder, block)?;
+                Ok(())
+            }));
+        }
+        threads.into_iter().try_for_each(|t| t.join().map_err(|_| "an unpacking thread failed")?)
+    })?;
+    Ok(raw)
+}
 
 /// The settings a read machine holds until the run's own are put back ([`settle`]).
 pub(crate) fn placeholder<'a>() -> &'a Config {
@@ -38,6 +86,7 @@ pub(crate) mod own_cfg {
     use super::Config;
     use std::borrow::Cow;
 
+    #[allow(clippy::ptr_arg)]
     pub(crate) fn serialize<S: serde::Serializer>(cfg: &Cow<Config>, s: S) -> Result<S::Ok, S::Error> {
         let own = match cfg {
             Cow::Owned(cfg) => Some(serde_json::to_string(cfg).map_err(serde::ser::Error::custom)?),
@@ -88,9 +137,9 @@ pub(super) fn roundtrip(m: Machine<'_>) -> Machine<'_> {
     if !*ON.get_or_init(|| std::env::var_os("SATEX_CHECKPOINT_ROUNDTRIP").is_some()) {
         return m;
     }
-    let bytes = crate::fixed::shared::with(|| postcard::to_allocvec(&m)).expect("a checkpoint written");
+    let bytes = crate::fixed::shared::with_states(|| postcard::to_allocvec(&m)).expect("a checkpoint written");
     let mut back: Machine =
-        crate::fixed::shared::with(|| postcard::from_bytes(&bytes)).expect("a checkpoint read back");
+        crate::fixed::shared::with_states(|| postcard::from_bytes(&bytes)).expect("a checkpoint read back");
     settle(&mut back, m.base_cfg);
     if let std::borrow::Cow::Borrowed(cfg) = m.cfg {
         back.cfg = std::borrow::Cow::Borrowed(cfg);
@@ -151,16 +200,24 @@ impl<'a> Checkpoints<'a> {
         let Some(file) = dir(cfg).map(|d| file_for(&d, path, cfg)) else { return checkpoints };
         let clock = std::time::Instant::now();
         let Ok(bytes) = std::fs::read(&file) else { return checkpoints };
-        let read = (|| -> Result<Stored<'a>, Box<dyn std::error::Error>> {
+        let read = (|| -> Result<Stored<'a>, Failure> {
             let (label, rest): (Label, _) = postcard::take_from_bytes(&bytes)?;
             if label.version != VERSION {
                 return Err("another encoding".into());
             }
-            let mut unpacked = Vec::new();
-            let mut decoder = zstd::Decoder::new(rest)?;
-            decoder.window_log_max(WINDOW_LOG)?;
-            std::io::Read::read_to_end(&mut decoder, &mut unpacked)?;
-            Ok(crate::fixed::shared::with(|| postcard::from_bytes(&unpacked))?)
+            let unpacked = unpack(rest)?;
+            checkpoints.unpacked = unpacked.len();
+            let unpacking = clock.elapsed().as_secs_f64();
+            let stored = crate::fixed::shared::with_states(|| postcard::from_bytes(&unpacked))?;
+            if cfg.verbose >= 3 {
+                let all = clock.elapsed().as_secs_f64();
+                crate::util::progress::note!(
+                    "satex: {} MB unpacked in {unpacking:.2}s, read in {:.2}s",
+                    unpacked.len() >> 20,
+                    all - unpacking
+                );
+            }
+            Ok(stored)
         })();
         let stored = match read {
             Ok(stored) => stored,
@@ -220,15 +277,14 @@ impl<'a> Checkpoints<'a> {
             (&self.setup, &self.source, self.every, self.steps, &self.used, &self.texts, &self.log, &list, &end);
         let label = Label { version: VERSION, document: std::path::absolute(path).unwrap_or_default() };
         let temporary = format::temporary_for(&file);
-        let written = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let written = (|| -> Result<(), Failure> {
             std::fs::create_dir_all(&dir)?;
             let mut out = std::io::BufWriter::new(std::fs::File::create(&temporary)?);
             postcard::to_io(&label, &mut out)?;
-            let mut packed = zstd::Encoder::new(out, 1)?;
-            packed.long_distance_matching(true)?;
-            packed.window_log(WINDOW_LOG)?;
-            crate::fixed::shared::with(|| postcard::to_io(&stored, &mut packed))?;
-            std::io::Write::flush(&mut packed.finish()?)?;
+            let raw =
+                crate::fixed::shared::with_states(|| postcard::to_extend(&stored, Vec::with_capacity(self.unpacked)))?;
+            pack(&raw, &mut out)?;
+            std::io::Write::flush(&mut out)?;
             std::fs::rename(&temporary, &file)?;
             Ok(())
         })();
@@ -260,7 +316,7 @@ fn prune(dir: &Path, bound: u64) {
                 Some((meta.modified().ok()?, meta.len(), e.path()))
             })
             .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut total = 0;
     for (_, size, path) in files {
         total += size;

@@ -73,6 +73,9 @@ impl<'a> Machine<'a> {
         copy ran_off: ran_off;
         copy path_id: path_id;
         own scan_starts: scan_starts;
+        copy script_pending: script_pending;
+        copy math_operand: math_operand;
+        own script_groups: script_groups;
     }
 
     /// The state a command starts from, for its reruns ([`Machine::explore`]),
@@ -146,6 +149,8 @@ impl<'a> Machine<'a> {
         self.ran_off = state.ran_off;
         self.path_id = state.path_id;
         self.scan_starts = state.scan_starts;
+        (self.script_pending, self.math_operand) = (state.script_pending, state.math_operand);
+        self.script_groups = state.script_groups;
         self.scan_cut = self.scan_starts.iter().any(|s| s.1);
         if self.call_recs.is_empty() {
             self.env.log_reads(false);

@@ -108,11 +108,13 @@ pub mod fixed {
             if self.hot.len() >= HOT {
                 self.settle();
             }
-            if !self.hot.contains_key(key) {
-                let old = self.layers.iter().rev().find_map(|l| l.get(key))?.clone();
-                self.hot.insert(key.clone(), old);
+            // One probe where the entry is in front already.
+            match self.hot.entry(key.clone()) {
+                std::collections::hash_map::Entry::Occupied(e) => Some(e.into_mut()),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    Some(e.insert(self.layers.iter().rev().find_map(|l| l.get(key))?.clone()))
+                }
             }
-            self.hot.get_mut(key)
         }
 
         /// The entry, made by `make` where the map has none.
@@ -205,21 +207,32 @@ pub mod fixed {
         }
     }
 
-    impl<K: Eq + std::hash::Hash + Clone + serde::Serialize, V: Clone + serde::Serialize> serde::Serialize
-        for HotMap<K, V>
+    impl<K: Eq + std::hash::Hash + Clone + serde::Serialize + 'static, V: Clone + serde::Serialize + 'static>
+        serde::Serialize for HotMap<K, V>
     {
         /// Through a trie, whose order is its keys' hashes: one content, one encoding,
-        /// whatever layers it had (cache files are compared by their bytes).
+        /// whatever layers it had (cache files are compared by their bytes). Among run
+        /// states ([`shared::states`]) as its layers, which the states share.
         fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            if shared::states() {
+                return (shared::all::Of(&self.layers), &self.hot).serialize(s);
+            }
             let all: SharedMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             all.serialize(s)
         }
     }
 
-    impl<'de, K: Eq + std::hash::Hash + Clone + serde::Deserialize<'de>, V: Clone + serde::Deserialize<'de>>
-        serde::Deserialize<'de> for HotMap<K, V>
+    impl<
+        'de,
+        K: Eq + std::hash::Hash + Clone + serde::Deserialize<'de> + 'static,
+        V: Clone + serde::Deserialize<'de> + 'static,
+    > serde::Deserialize<'de> for HotMap<K, V>
     {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            if shared::states() {
+                let (shared::all::Read(layers), hot) = serde::Deserialize::deserialize(d)?;
+                return Ok(HotMap { layers, hot });
+            }
             let layer: LookupMap<K, V> = serde::Deserialize::deserialize(d)?;
             Ok(std::iter::empty().chain(layer).collect())
         }
@@ -313,24 +326,33 @@ pub mod fixed {
     }
     chunk!(std::rc::Rc<Vec<T>>, std::sync::Arc<Vec<T>>);
 
-    /// The `Rc` kind is stored with its chunks shared ([`shared::all`]).
-    #[derive(serde::Serialize, serde::Deserialize)]
-    #[serde(
-        rename = "Chunked",
-        bound(serialize = "T: serde::Serialize + 'static", deserialize = "T: serde::Deserialize<'de> + 'static")
-    )]
-    struct Stored<T: 'static>(#[serde(with = "shared::all")] Vec<std::rc::Rc<Vec<T>>>, usize);
+    /// Stored with its chunks shared ([`shared::all`]).
+    impl<T, P: shared::Ptr<Target = Vec<T>, Read = Vec<T>>> Chunked<T, P> {
+        fn shared<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error>
+        where
+            T: serde::Serialize,
+        {
+            serde::Serialize::serialize(&(shared::all::Of(&self.0), self.1), s)
+        }
 
-    impl<T: serde::Serialize + Clone + 'static> serde::Serialize for Chunked<T> {
+        fn read_shared<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error>
+        where
+            T: serde::Deserialize<'de>,
+        {
+            let (shared::all::Read(chunks), n) = serde::Deserialize::deserialize(d)?;
+            Ok(Chunked(chunks, n, std::marker::PhantomData))
+        }
+    }
+
+    impl<T: serde::Serialize + 'static> serde::Serialize for Chunked<T> {
         fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            serde::Serialize::serialize(&Stored(self.0.clone(), self.1), s)
+            self.shared(s)
         }
     }
 
     impl<'de, T: serde::Deserialize<'de> + 'static> serde::Deserialize<'de> for Chunked<T> {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            let Stored(chunks, n) = serde::Deserialize::deserialize(d)?;
-            Ok(Chunked(chunks, n, std::marker::PhantomData))
+            Self::read_shared(d)
         }
     }
 
@@ -484,31 +506,130 @@ pub mod fixed {
         }
     }
 
-    /// Serde for an `Rc` written once inside [`shared::with`]: a later copy
+    /// Serde for an `Rc` or `Arc` written once inside [`shared::with`]: a later copy
     /// of the same pointer is its index. Outside, the value as serde writes it.
     pub mod shared {
         use serde::{Deserialize, Serialize};
         use std::any::Any;
         use std::cell::RefCell;
         use std::rc::Rc;
+        use std::sync::Arc;
 
-        /// The pointers written, the values read, and the last list of names written or read.
-        type Table = (super::HashMap<usize, u32>, Vec<Rc<dyn Any>>, Vec<Rc<str>>);
+        /// A pointer the table numbered. Held on writing too: no later one takes its address.
+        pub enum Kept {
+            Rc(Rc<dyn Any>),
+            Arc(Arc<dyn Any + Send + Sync>),
+        }
+
+        /// A pointer a table shares, made from what is read for it.
+        pub trait Ptr: Clone + std::ops::Deref {
+            type Read;
+            fn new(t: Self::Read) -> Self;
+            fn addr(&self) -> usize;
+            fn keep(&self) -> Kept;
+            fn kept(k: &Kept) -> Option<Self>;
+        }
+
+        impl<T: 'static> Ptr for Rc<[T]> {
+            type Read = Vec<T>;
+            fn new(t: Vec<T>) -> Self {
+                Rc::from(t)
+            }
+            fn addr(&self) -> usize {
+                Rc::as_ptr(self) as *const () as usize
+            }
+            fn keep(&self) -> Kept {
+                Kept::Rc(Rc::new(self.clone()))
+            }
+            fn kept(k: &Kept) -> Option<Self> {
+                match k {
+                    Kept::Rc(rc) => rc.downcast_ref::<Self>().cloned(),
+                    Kept::Arc(_) => None,
+                }
+            }
+        }
+
+        impl<T: 'static> Ptr for Rc<T> {
+            type Read = T;
+            fn new(t: T) -> Self {
+                Rc::new(t)
+            }
+            fn addr(&self) -> usize {
+                Rc::as_ptr(self) as usize
+            }
+            fn keep(&self) -> Kept {
+                Kept::Rc(self.clone())
+            }
+            fn kept(k: &Kept) -> Option<Self> {
+                match k {
+                    Kept::Rc(rc) => rc.clone().downcast().ok(),
+                    Kept::Arc(_) => None,
+                }
+            }
+        }
+
+        impl<T: Send + Sync + 'static> Ptr for Arc<T> {
+            type Read = T;
+            fn new(t: T) -> Self {
+                Arc::new(t)
+            }
+            fn addr(&self) -> usize {
+                Arc::as_ptr(self) as usize
+            }
+            fn keep(&self) -> Kept {
+                Kept::Arc(self.clone())
+            }
+            fn kept(k: &Kept) -> Option<Self> {
+                match k {
+                    Kept::Arc(arc) => arc.clone().downcast().ok(),
+                    Kept::Rc(_) => None,
+                }
+            }
+        }
+
+        #[derive(Default)]
+        struct Table {
+            /// The pointers written, by address (turned: its low bits are an alignment's zeros).
+            ids: super::LookupMap<usize, u32>,
+            /// The pointers written or read, by number.
+            all: Vec<Kept>,
+            /// The last list of names written.
+            names: Vec<Rc<str>>,
+            /// The last interner read ([`read_last`]).
+            read: Option<Box<dyn Any>>,
+            states: bool,
+        }
 
         thread_local! {
             static TABLE: RefCell<Option<Table>> = const { RefCell::new(None) };
         }
 
-        /// `f` with a table of its own.
-        pub fn with<R>(f: impl FnOnce() -> R) -> R {
-            let outer = TABLE.with_borrow_mut(|t| t.replace(Table::default()));
+        fn within<R>(states: bool, f: impl FnOnce() -> R) -> R {
+            let outer = TABLE.with_borrow_mut(|t| t.replace(Table { states, ..Table::default() }));
             let result = f();
             TABLE.with_borrow_mut(|t| *t = outer);
             result
         }
 
+        /// `f` with a table of its own.
+        pub fn with<R>(f: impl FnOnce() -> R) -> R {
+            within(false, f)
+        }
+
+        /// [`with`] for whole run states: a list in chunks is written as its chunks and a
+        /// layered map as its layers, so states that share those write them once. The bytes
+        /// then depend on how each was built, not on its content alone.
+        pub fn with_states<R>(f: impl FnOnce() -> R) -> R {
+            within(true, f)
+        }
+
+        /// Whether this is inside [`with_states`].
+        pub fn states() -> bool {
+            TABLE.with_borrow(|t| t.as_ref().is_some_and(|t| t.states))
+        }
+
         #[derive(Serialize)]
-        enum Out<'a, T> {
+        enum Out<'a, T: ?Sized> {
             New(&'a T),
             Seen(u32),
         }
@@ -524,7 +645,7 @@ pub mod fixed {
         /// None outside a table.
         pub fn names_kept(names: &[Rc<str>]) -> usize {
             TABLE.with_borrow_mut(|t| {
-                let Some((_, _, last)) = t else { return 0 };
+                let Some(Table { names: last, .. }) = t else { return 0 };
                 let same = |(a, b): (&Rc<str>, &Rc<str>)| Rc::ptr_eq(a, b) || a == b;
                 let kept = match last.len() <= names.len() && last.iter().zip(names).all(same) {
                     true => last.len(),
@@ -535,85 +656,159 @@ pub mod fixed {
             })
         }
 
-        /// The names read as the first `kept` of the last list read in this table and `more`.
-        pub fn names_read(kept: usize, more: Vec<String>) -> Option<Vec<Rc<str>>> {
-            TABLE.with_borrow_mut(|t| {
-                let mut names: Vec<Rc<str>> = match t {
-                    Some((_, _, last)) => last.get(..kept)?.to_vec(),
-                    None if kept == 0 => Vec::new(),
-                    None => return None,
-                };
-                names.extend(more.into_iter().map(Rc::from));
-                if let Some((_, _, last)) = t {
-                    *last = names.clone();
-                }
-                Some(names)
-            })
+        /// What [`read_last`] kept in this table last, if it is a `T`. None outside a table.
+        pub fn last_read<T: Clone + 'static>() -> Option<T> {
+            TABLE.with_borrow(|t| t.as_ref()?.read.as_ref()?.downcast_ref().cloned())
         }
 
-        pub fn serialize<S: serde::Serializer, T: Serialize + 'static>(rc: &Rc<T>, s: S) -> Result<S::Ok, S::Error> {
-            let at = Rc::as_ptr(rc) as usize;
-            match TABLE.with_borrow(|t| t.as_ref().map(|(ids, _, _)| ids.get(&at).copied())) {
-                None => T::serialize(&**rc, s),
-                Some(Some(id)) => Out::<T>::Seen(id).serialize(s),
+        /// Keeps `value` for [`last_read`].
+        pub fn read_last<T: 'static>(value: T) {
+            TABLE.with_borrow_mut(|t| t.as_mut().map(|t| t.read = Some(Box::new(value))));
+        }
+
+        pub fn serialize<S: serde::Serializer, P: Ptr<Target: Serialize>>(p: &P, s: S) -> Result<S::Ok, S::Error> {
+            let at = p.addr().rotate_right(4);
+            match TABLE.with_borrow(|t| t.as_ref().map(|t| t.ids.get(&at).copied())) {
+                None => (**p).serialize(s),
+                Some(Some(id)) => Out::<P::Target>::Seen(id).serialize(s),
                 Some(None) => {
-                    let out = Out::New(&**rc).serialize(s)?;
+                    let out = Out::New(&**p).serialize(s)?;
                     // Numbered once written: what it holds is numbered first, as on reading.
-                    TABLE.with_borrow_mut(|t| t.as_mut().map(|(ids, _, _)| ids.insert(at, ids.len() as u32)));
+                    TABLE.with_borrow_mut(|t| {
+                        let t = t.as_mut().expect("the table it was not found in");
+                        t.ids.insert(at, t.all.len() as u32);
+                        t.all.push(p.keep());
+                    });
                     Ok(out)
                 }
             }
         }
 
-        pub fn deserialize<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + 'static>(
+        pub fn deserialize<'de, D: serde::Deserializer<'de>, P: Ptr<Read: Deserialize<'de>>>(
             d: D,
-        ) -> Result<Rc<T>, D::Error> {
+        ) -> Result<P, D::Error> {
             if TABLE.with_borrow(Option::is_none) {
-                return T::deserialize(d).map(Rc::new);
+                return P::Read::deserialize(d).map(P::new);
             }
-            match In::<T>::deserialize(d)? {
+            match In::<P::Read>::deserialize(d)? {
                 In::New(t) => {
-                    let rc = Rc::new(t);
-                    TABLE.with_borrow_mut(|t| t.as_mut().map(|(_, all, _)| all.push(rc.clone())));
-                    Ok(rc)
+                    let p = P::new(t);
+                    TABLE.with_borrow_mut(|t| t.as_mut().map(|t| t.all.push(p.keep())));
+                    Ok(p)
                 }
                 In::Seen(id) => TABLE
-                    .with_borrow(|t| t.as_ref().and_then(|(_, all, _)| all.get(id as usize).cloned()))
-                    .and_then(|rc| rc.downcast::<T>().ok())
+                    .with_borrow(|t| t.as_ref().and_then(|t| t.all.get(id as usize).and_then(P::kept)))
                     .ok_or_else(|| serde::de::Error::custom("a shared value out of order")),
             }
         }
 
-        /// [`shared`] for each of a list.
-        pub mod all {
+        /// A pointer as [`shared`](self) stores it, for use inside other types.
+        struct Item<P>(P);
+
+        impl<P: Ptr<Target: Serialize>> Serialize for Item<&P> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                serialize(self.0, s)
+            }
+        }
+
+        impl<'de, P: Ptr<Read: Deserialize<'de>>> Deserialize<'de> for Item<P> {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                deserialize(d).map(Item)
+            }
+        }
+
+        /// [`shared`](self) for an optional one.
+        pub mod opt {
+            use super::{Item, Ptr};
             use serde::{Deserialize, Serialize};
-            use std::rc::Rc;
 
-            struct Item<T: 'static>(Rc<T>);
-
-            impl<T: Serialize + 'static> Serialize for Item<T> {
-                fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                    super::serialize(&self.0, s)
-                }
-            }
-
-            impl<'de, T: Deserialize<'de> + 'static> Deserialize<'de> for Item<T> {
-                fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                    super::deserialize(d).map(Item)
-                }
-            }
-
-            pub fn serialize<S: serde::Serializer, T: Serialize + 'static>(
-                v: &[Rc<T>],
+            pub fn serialize<S: serde::Serializer, P: Ptr<Target: Serialize>>(
+                v: &Option<P>,
                 s: S,
             ) -> Result<S::Ok, S::Error> {
-                crate::fixed::seq(v.iter().map(|rc| Item(rc.clone())), s)
+                v.as_ref().map(Item).serialize(s)
             }
 
-            pub fn deserialize<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + 'static>(
+            pub fn deserialize<'de, D: serde::Deserializer<'de>, P: Ptr<Read: Deserialize<'de>>>(
                 d: D,
-            ) -> Result<Vec<Rc<T>>, D::Error> {
-                Ok(Vec::<Item<T>>::deserialize(d)?.into_iter().map(|i| i.0).collect())
+            ) -> Result<Option<P>, D::Error> {
+                Ok(Option::<Item<P>>::deserialize(d)?.map(|i| i.0))
+            }
+        }
+
+        /// [`shared`](self) for each of a list.
+        pub mod all {
+            use super::{Item, Ptr};
+            use serde::{Deserialize, Serialize};
+
+            /// A list to write so.
+            pub struct Of<'a, P>(pub &'a [P]);
+
+            impl<P: Ptr<Target: Serialize>> Serialize for Of<'_, P> {
+                fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                    s.collect_seq(self.0.iter().map(Item))
+                }
+            }
+
+            /// A list read so.
+            pub struct Read<P>(pub Vec<P>);
+
+            impl<'de, P: Ptr<Read: Deserialize<'de>>> Deserialize<'de> for Read<P> {
+                fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                    Ok(Read(Vec::<Item<P>>::deserialize(d)?.into_iter().map(|i| i.0).collect()))
+                }
+            }
+
+            pub fn serialize<S: serde::Serializer, P: Ptr<Target: Serialize>>(
+                v: &[P],
+                s: S,
+            ) -> Result<S::Ok, S::Error> {
+                Of(v).serialize(s)
+            }
+
+            pub fn deserialize<'de, D: serde::Deserializer<'de>, P: Ptr<Read: Deserialize<'de>>>(
+                d: D,
+            ) -> Result<Vec<P>, D::Error> {
+                Ok(Read::deserialize(d)?.0)
+            }
+        }
+
+        /// Serde for what only run states keep ([`with_states`]): its default elsewhere.
+        pub mod in_states {
+            use serde::{Deserialize, Serialize};
+
+            pub fn serialize<S: serde::Serializer, T: Serialize>(v: &T, s: S) -> Result<S::Ok, S::Error> {
+                super::states().then_some(v).serialize(s)
+            }
+
+            pub fn deserialize<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(
+                d: D,
+            ) -> Result<T, D::Error> {
+                Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+            }
+        }
+
+        /// [`all`] for the lists a map holds.
+        pub mod lists {
+            use super::{Ptr, all};
+            use serde::{Deserialize, Serialize};
+            type Map<K, P> = crate::fixed::LookupMap<K, Vec<P>>;
+
+            pub fn serialize<S: serde::Serializer, K: Serialize, P: Ptr<Target: Serialize>>(
+                v: &Map<K, P>,
+                s: S,
+            ) -> Result<S::Ok, S::Error> {
+                s.collect_map(v.iter().map(|(k, list)| (k, all::Of(list))))
+            }
+
+            pub fn deserialize<'de, D, K, P>(d: D) -> Result<Map<K, P>, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+                K: Deserialize<'de> + Eq + std::hash::Hash,
+                P: Ptr<Read: Deserialize<'de>>,
+            {
+                let read: crate::fixed::LookupMap<K, all::Read<P>> = Deserialize::deserialize(d)?;
+                Ok(read.into_iter().map(|(k, list)| (k, list.0)).collect())
             }
         }
     }
@@ -929,6 +1124,51 @@ pub mod fixed {
         assert!(back.0.iter().eq(plain.iter()));
     }
 
+    /// Among run states ([`shared::with_states`]) a list in chunks and a layered map are written
+    /// as their chunks and layers: a copy adds what it wrote since, and both read back sharing
+    /// the rest, each with its own content. In a plain table a list stays a `Vec`'s bytes.
+    /// Pins the checkpoints on disk: five states of a thesis were 763 MB, every list whole in
+    /// each, though in memory a state cost a fiftieth of that.
+    #[cfg(test)]
+    #[test]
+    fn run_states_write_what_they_share_once() {
+        use std::rc::Rc;
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct State(
+            #[serde(with = "flat")] Chunked<u32>,
+            #[serde(with = "flat")] Chunked<u32, std::sync::Arc<Vec<u32>>>,
+            HotMap<u32, u32>,
+            #[serde(with = "shared::opt")] Option<Rc<String>>,
+        );
+        let n = 4 * CHUNK as u32;
+        let mut map: HotMap<u32, u32> = HotMap::default();
+        (0..n).for_each(|i| map.insert_mut(i, i));
+        map.settle();
+        let text = Some(Rc::new("shared".repeat(CHUNK)));
+        let first = State((0..n).collect(), (0..n).collect(), map, text);
+        let mut second = State(first.0.clone(), first.1.clone(), first.2.clone(), first.3.clone());
+        second.0.push(n);
+        second.1.push(n);
+        second.2.insert_mut(n, n);
+        let one = shared::with_states(|| postcard::to_allocvec(&vec![&first])).expect("encodes").len();
+        let both = shared::with_states(|| postcard::to_allocvec(&vec![&first, &second])).expect("encodes");
+        assert!(both.len() < one + one / 2, "the copy is written whole: {} after {one}", both.len());
+        let back: Vec<State> = shared::with_states(|| postcard::from_bytes(&both)).expect("decodes");
+        for (read, wrote) in back.iter().zip([&first, &second]) {
+            assert!(read.0.iter().eq(wrote.0.iter()) && read.1.iter().eq(wrote.1.iter()));
+            assert!(read.2 == wrote.2 && read.3 == wrote.3);
+        }
+        assert!(Rc::ptr_eq(&back[0].0.0[0], &back[1].0.0[0]) && back[0].0.0.len() < back[1].0.0.len());
+        assert!(std::sync::Arc::ptr_eq(&back[0].1.0[0], &back[1].1.0[0]));
+        assert!(Rc::ptr_eq(&back[0].2.layers[0], &back[1].2.layers[0]));
+        assert!(Rc::ptr_eq(back[0].3.as_ref().expect("read"), back[1].3.as_ref().expect("read")));
+        #[derive(serde::Serialize)]
+        struct Flat<'a>(#[serde(with = "flat")] &'a Chunked<u32>);
+        let plain: Vec<u32> = first.0.iter().copied().collect();
+        let in_table = shared::with(|| postcard::to_allocvec(&Flat(&first.0))).expect("encodes");
+        assert_eq!(in_table, postcard::to_allocvec(&plain).expect("encodes"));
+    }
+
     /// Cutting a list back to a chunk border, or past the end, leaves the chunks a copy
     /// shares shared: a checkpoint's rewind would otherwise copy a full chunk for nothing.
     /// And a log kept in a `RefCell` (`Env`'s read log) writes a `Vec`'s bytes too.
@@ -955,23 +1195,32 @@ pub mod fixed {
     /// Serde for a [`Chunked`] as the plain sequence a `Vec` writes: a record
     /// list that checkpoints share is stored as it was before.
     pub mod flat {
-        pub fn serialize<S: serde::Serializer, T: serde::Serialize + Clone, P: super::Chunk<T>>(
-            v: &super::Chunked<T, P>,
-            s: S,
-        ) -> Result<S::Ok, S::Error> {
-            super::seq(v.iter(), s)
+        use super::{Chunk, Chunked, shared};
+
+        pub fn serialize<S: serde::Serializer, T, P>(v: &Chunked<T, P>, s: S) -> Result<S::Ok, S::Error>
+        where
+            T: serde::Serialize + Clone,
+            P: Chunk<T> + shared::Ptr<Target = Vec<T>, Read = Vec<T>>,
+        {
+            if shared::states() { v.shared(s) } else { super::seq(v.iter(), s) }
         }
-        pub fn deserialize<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de> + Clone, P: super::Chunk<T>>(
-            d: D,
-        ) -> Result<super::Chunked<T, P>, D::Error> {
+
+        pub fn deserialize<'de, D: serde::Deserializer<'de>, T, P>(d: D) -> Result<Chunked<T, P>, D::Error>
+        where
+            T: serde::Deserialize<'de> + Clone,
+            P: Chunk<T> + shared::Ptr<Target = Vec<T>, Read = Vec<T>>,
+        {
+            if shared::states() {
+                return Chunked::read_shared(d);
+            }
             struct Seq<T, P>(std::marker::PhantomData<(T, P)>);
-            impl<'de, T: serde::Deserialize<'de> + Clone, P: super::Chunk<T>> serde::de::Visitor<'de> for Seq<T, P> {
-                type Value = super::Chunked<T, P>;
+            impl<'de, T: serde::Deserialize<'de> + Clone, P: Chunk<T>> serde::de::Visitor<'de> for Seq<T, P> {
+                type Value = Chunked<T, P>;
                 fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
                     f.write_str("a sequence")
                 }
                 fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                    let mut out = super::Chunked::default();
+                    let mut out = Chunked::default();
                     while let Some(x) = seq.next_element()? {
                         out.push(x);
                     }
@@ -984,13 +1233,13 @@ pub mod fixed {
         /// `flat` inside a `RefCell`.
         pub mod cell {
             use std::cell::RefCell;
-            pub fn serialize<S: serde::Serializer, T: serde::Serialize + Clone>(
+            pub fn serialize<S: serde::Serializer, T: serde::Serialize + Clone + 'static>(
                 v: &RefCell<super::super::Chunked<T>>,
                 s: S,
             ) -> Result<S::Ok, S::Error> {
                 super::serialize(&v.borrow(), s)
             }
-            pub fn deserialize<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de> + Clone>(
+            pub fn deserialize<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de> + Clone + 'static>(
                 d: D,
             ) -> Result<RefCell<super::super::Chunked<T>>, D::Error> {
                 super::deserialize(d).map(RefCell::new)

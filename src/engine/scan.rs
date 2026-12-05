@@ -527,6 +527,8 @@ impl Machine<'_> {
                 next = self.next_x_token();
             }
             let mut from = token.cs();
+            // The few numbers a join left them, as a register's.
+            let mut exact = from.and_then(|sym| self.env.slot(sym)?.value.exact_ints());
             // Slices of one number's spelling, in order from its first
             // place: that number, or the number its first places make.
             if let Some((whole, mut k, i, mut j)) = token.cs().and_then(|sym| self.typed_slice(sym)) {
@@ -537,6 +539,7 @@ impl Machine<'_> {
                     (k, j) = (k.max(l), e);
                     next = self.next_x_token();
                 }
+                exact = None;
                 if let Some(n) = self.typed_digits_of(whole) {
                     num = places(n, (k, i, j));
                     from = (i == 0 && complete(k, j)).then_some(whole);
@@ -576,7 +579,7 @@ impl Machine<'_> {
             };
             // The test that reads it narrows it on each arm, as a register's.
             let from = from.map(|sym| (sym, crate::engine::value::Quantity::Int, 0));
-            (self.abs, self.abs_exact, self.abs_from, self.abs_odd) = (Some(num), None, from, None);
+            (self.abs, self.abs_exact, self.abs_from, self.abs_odd) = (Some(num), exact, from, None);
             return ((num.lo == num.hi).then_some(num.lo), backed_up);
         }
         let digits =
@@ -1528,6 +1531,12 @@ impl Machine<'_> {
     /// scan reading it back keeps ([`Machine::abs`]), so `\number\numexpr`
     /// of a bounded value stays bounded through text.
     pub(crate) fn digits_in(&mut self, num: Num, span: Span) -> Vec<Token> {
+        self.digits_set(num, None, span)
+    }
+
+    /// [`Machine::digits_in`] for a number that is one of the few values `set`, which
+    /// lie in `num`: the token keeps them for the scan that reads it back.
+    pub(crate) fn digits_set(&mut self, num: Num, set: Option<Value>, span: Span) -> Vec<Token> {
         if num.lo == num.hi {
             return self.text_tokens(&num.lo.to_string(), span);
         }
@@ -1545,18 +1554,25 @@ impl Machine<'_> {
             self.line_seq = (self.line_seq.0, self.line_seq.1 + 1, steps);
         }
         let (_, line, begun) = self.line_seq;
-        self.digits_of(num, &format!("{line}.{}.{n}", steps - begun), span)
+        self.digits_valued(num, set, &format!("{line}.{}.{n}", steps - begun), span)
     }
 
     /// One token of unknown digits in `num`, the number called `id`: every read of
     /// that number is this token, so a test of it against itself is decided
     /// ([`Machine::decide_numbers`]) and one that narrows it narrows every read.
     pub(crate) fn digits_of(&mut self, num: Num, id: &str, span: Span) -> Vec<Token> {
+        self.digits_valued(num, None, id, span)
+    }
+
+    /// [`Machine::digits_of`], made with the few values `set` where given. A number
+    /// made before stays as it is.
+    fn digits_valued(&mut self, num: Num, set: Option<Value>, id: &str, span: Span) -> Vec<Token> {
         let sym = self.intern(&format!("{TYPED_DIGITS}{}..{}#{id}", num.lo, num.hi));
         if self.env.slot(sym).is_none() {
             let mut binding =
                 crate::engine::env::Binding::builtin(Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other));
-            binding.value = Value::Num { quantity: crate::engine::value::Quantity::Int, num };
+            let whole = Value::Num { quantity: crate::engine::value::Quantity::Int, num };
+            binding.value = set.filter(|v| matches!(v, Value::OneOf(_))).unwrap_or(whole);
             self.env.constant(sym, binding);
         }
         vec![Token::new(Tok::Cs(sym), span)]

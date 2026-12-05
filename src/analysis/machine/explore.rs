@@ -70,6 +70,8 @@ struct Tag {
     prefixes: crate::analysis::machine::Prefixes,
     streams: Streams,
     after: Vec<Vec<Tok>>,
+    /// Whether a script and a math operand are awaited.
+    awaited: (bool, bool),
 }
 
 /// What [`Machine::closing`] counted per macro.
@@ -131,6 +133,7 @@ impl Tag {
             prefixes: state.prefixes,
             streams: state.streams.clone(),
             after: groups.into_iter().map(|g| g.2).collect(),
+            awaited: (state.script_pending.is_some(), state.math_operand.is_some()),
         }
     }
 }
@@ -213,10 +216,10 @@ struct Loop {
 /// allocation order. The list is held, so its address stays unique.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Level {
-    Tokens(Rc<[Token]>),
+    Tokens(#[serde(with = "crate::fixed::shared")] Rc<[Token]>),
     Returned(Vec<Token>),
     File(u32),
-    Pseudo(Rc<[char]>),
+    Pseudo(#[serde(with = "crate::fixed::shared")] Rc<[char]>),
     Boundary,
 }
 
@@ -1334,14 +1337,14 @@ impl Machine<'_> {
         // a twin, one that came through other calls is another call. Where the
         // text left to read is bounded, every loop over it shrinks along its own
         // path, so such an arrival is a path side by side, not a pass.
+        // A summary's continuation is unknown text both read alike: it bounds nothing apart.
         let bound = self.pass_bound(&here.state.input, &here.state.streams);
-        let near = bound as u32 == u32::MAX
-            && entered.map(|l| &paths.loops[l]).is_some_and(|l| {
-                let (n, same) = (l.places.len(), shared(l));
-                let twin =
-                    same == n && l.top.as_ref().zip(here.key.places.get(n)).is_some_and(|((_, at), p)| alike(at, p));
-                here.key.places.len() == n + 1 && same + 1 >= n && !twin
-            });
+        let unbounded = bound as u32 == u32::MAX && self.levels_bound(&here.state.input, true).is_none();
+        let near = entered.map(|l| &paths.loops[l]).is_some_and(|l| {
+            let (n, same) = (l.places.len(), shared(l));
+            let twin = same == n && l.top.as_ref().zip(here.key.places.get(n)).is_some_and(|((_, at), p)| alike(at, p));
+            here.key.places.len() == n + 1 && same + 1 >= n && !twin && unbounded
+        });
         if fresh && copied {
             *self.scratch.loop_copies.entry(id).or_default() += 1;
         }
@@ -2813,16 +2816,15 @@ impl Machine<'_> {
             }
         }
         // Texts that are all numbers become the typed digits of their hull,
-        // so the bounds survive the join.
+        // so the bounds survive the join. While few, the digits keep each
+        // number: a test reads the set, not the hull.
+        let numbers: Option<Vec<Num>> = members.iter().map(|t| self.number_text(t)).collect();
         if members.len() > 1
-            && let Some(hull) = members.iter().map(|t| self.number_text(t)).try_fold(None, |acc: Option<Num>, n| {
-                Some(Some(match acc {
-                    Some(acc) => acc.join(&n?),
-                    None => n?,
-                }))
-            })
-            && let Some(hull) = hull
-            && let [token] = self.digits_in(hull, span)[..]
+            && let Some(numbers) = numbers
+            && let Some(hull) = numbers.iter().copied().reduce(|a, b| a.join(&b))
+            && let Some(set) = (numbers.iter().map(|n| Value::from_num(crate::engine::value::Quantity::Int, *n)))
+                .reduce(|a, b| a.join(&b, self.env.sets))
+            && let [token] = self.digits_set(hull, Some(set), span)[..]
         {
             return token;
         }
@@ -3101,7 +3103,9 @@ impl Machine<'_> {
     /// any other token.
     pub(crate) fn one_of_members(&self, t: Token) -> Option<Vec<Rc<[Token]>>> {
         let sym = t.cs().filter(|&sym| {
-            self.name(sym).starts_with(UNKNOWN_NAME) && self.name(sym)[UNKNOWN_NAME.len()..].starts_with(ONE_OF)
+            self.out.interner.own(sym)
+                && self.name(sym).starts_with(UNKNOWN_NAME)
+                && self.name(sym)[UNKNOWN_NAME.len()..].starts_with(ONE_OF)
         })?;
         let may = self.env.slot(sym)?.may.as_ref()?;
         Some(may.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.clone())).collect())
@@ -3514,6 +3518,11 @@ impl Machine<'_> {
                 growth.parts.push("afterassignment");
             }
             x.after_assignment = Some(joined);
+        }
+        // Passes that differ in what they await of the next token await nothing:
+        // no path is charged another's missing operand.
+        if a.tag.awaited != b.tag.awaited {
+            (x.script_pending, x.math_operand) = (None, None);
         }
         x.halted = false;
         (Config::new(state, env, a.ended && b.ended), growth)
@@ -3960,9 +3969,10 @@ pub(crate) fn text_meaning(text: Rc<[Token]>) -> Meaning {
 
 /// Whether two paths will run the same code at their group ends and after
 /// the next assignment, which takes the same prefixes (`\global` on one path
-/// only is another assignment). If not, they are at different points.
+/// only is another assignment), and await the same of the next token (a
+/// script's operand). If not, they are at different points.
 fn same_code(a: &Tag, b: &Tag) -> bool {
-    (&a.after, a.after_assignment, a.prefixes) == (&b.after, b.after_assignment, b.prefixes)
+    (&a.after, a.after_assignment, a.prefixes, a.awaited) == (&b.after, b.after_assignment, b.prefixes, b.awaited)
 }
 
 /// The parked path that `config` joins at its place: one with the same tag,
