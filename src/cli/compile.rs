@@ -393,6 +393,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             ));
         }
     };
+    // a first line at once: what builds, before any check or tool runs
+    Board::new().say("build", &format!("{chosen} {file}"));
+    // only satex's own build has a line per step: the others keep the engine's output
+    QUIET.set(chosen == "satex");
     let status = match chosen {
         // each reads its own configuration and reruns as the document needs
         "arara" => build("arara", &["--verbose"], file, &dir)?,
@@ -870,6 +874,11 @@ fn warmed(
     None
 }
 
+thread_local! {
+    /// Whether this build's steps have their own lines, so the engine's output stays in its log.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The build's state on stderr, one labelled line per step: the plan and its estimate, the
 /// speedups in play, each pass with why the next runs, the tools run or skipped.
 struct Board {
@@ -1275,7 +1284,7 @@ fn open_viewer(viewer: &str, pdf: &Path) {
 /// Each run is named on stderr first, as a shell shows it (`$ latexmk …`).
 fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
     // on a terminal the engine's chatter stays in its log, whose findings satex reports
-    let tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let tty = std::io::IsTerminal::is_terminal(&std::io::stderr()) && QUIET.get();
     // on a terminal each step has its line already
     if !tty {
         eprintln!("$ {program} {} {file}", args.join(" "));
