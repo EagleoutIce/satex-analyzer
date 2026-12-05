@@ -389,3 +389,20 @@ test('sketchSvg: an arrow tip is solid, a node frame tinted, rectangles and circ
   const nodes = sketchSvg({ box: [-10, -8, 68, 16], paths: [rect, circle, { d: 'M 10 0 L 42 0', fill: false, stroke: true, width: 0.4 }], texts: [{ text: 'A', x: 0, y: 0 }, { text: 'B', x: 50, y: 0 }] });
   assert.equal((nodes.match(/class="ts-shape"/g) ?? []).length, 2, 'both frames tinted');
 });
+
+// Every landing claim's effect marks a word its text has: the ligature claim lost its "fi" and acted out nothing.
+test('landing claims: each effect finds its word', () => {
+  const html = readFileSync(new URL('../home.html', import.meta.url), 'utf8'), src = readFileSync(new URL('../site.ts', import.meta.url), 'utf8');
+  const block = src.slice(src.indexOf('const WRAPS'), src.indexOf('};', src.indexOf('const WRAPS')));
+  // a claim runs to the next one (its text may hold tags of its own)
+  const claims = new Map([...html.matchAll(/data-effect="(\w+)">([^]*?)(?=<span data-knows|<\/span><\/p>)/g)].map((m) => [m[1], m[2].replace(/Tik(?=Z|$)/g, 'Ti<i class="tk">k</i>')]));  // site.ts `tikz` runs first
+  let checked = 0;
+  for (const [, name, body] of block.matchAll(/^\s+(\w+): (\[\[[^\n]*)$/gm)) {
+    for (const [, re] of body.matchAll(/\[\/((?:\\.|[^/\\])+)\/,/g)) {
+      assert.ok(claims.has(name), `no claim with effect ${name}`);
+      assert.match(claims.get(name), new RegExp(re), `claim ${name} has no match for /${re}/`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 6, `only ${checked} effect patterns read`);
+});
