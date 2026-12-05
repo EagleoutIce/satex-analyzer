@@ -65,6 +65,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `perf` **Repeated calls in TikZ pictures replay more often**: a picture set again costs about 5 % fewer steps, a first one about 3 % fewer. A name that skipped text only passes over no longer parts two calls when its text changed.
 - `perf` **The kernel cache build is another 1.4× faster, the same kernel byte for byte.** The fast path now also runs `\string` and `\detokenize`, expands in front of a braced text (`\detokenize\expandafter{…}`), and no longer copies a long stretch of tokens per call to find its arguments. About 28 % fewer machine instructions on the kernel's read of `UnicodeData.txt`.
 - `perf` **Packages that read the date are served at every date.** datetime2's cache was rebuilt on every run (29 % reused). Its date's characters are now parameters of the cache, filled in where it is served: 100 % reused at another date.
 - `perf` **The first run builds the LaTeX kernel cache about 1.7× faster, the same kernel byte for byte.** Concrete macro calls take a fast path that runs TeX's expansion on known values (`fast`, on by default); everything else goes to the full analysis.

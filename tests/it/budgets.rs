@@ -162,6 +162,64 @@ fn tikz_cloud() {
     budget("cloud", &src, CLOUD);
 }
 
+/// A loop run again replays its kept effect although a scratch macro its passes only skip
+/// over, and one they only redefine, hold other texts by then: skipped text reads of a name
+/// whether it is a conditional (tex.web § 494), a definition whether the name was defined.
+/// A call met once is not recorded, so one of `MORE` further calls with the scratch macros
+/// changed between them may still run: together they must cost less than two runs. Pinned: each such
+/// name counted as read whole, so pgfkeys and pgfmath calls in a TikZ picture ran again
+/// for every other text of `\pgf@marshal` or `\pgfmathresult`.
+#[test]
+fn a_kept_effect_holds_when_a_skipped_or_redefined_name_changed() {
+    if !crate::support::installed() {
+        return;
+    }
+    const MORE: usize = 4;
+    let call = |i: usize| format!("\\def\\skipped{{s{i}}}\\def\\scratch{{t{i}}}\\work ");
+    let steps = |calls: usize| {
+        let src = format!(
+            "\\documentclass{{article}}\\newcount\\k\\begin{{document}}\
+             \\def\\work{{\\k=0 \\loop\\ifnum\\k<200 \\advance\\k1 \\ifnum\\k<0 \\skipped\\fi\\def\\scratch{{x}}\\repeat}}\
+             {}\\end{{document}}",
+            (0..calls).map(call).collect::<String>()
+        );
+        let analysis = run(&format!("kept-kind-{calls}"), &src);
+        without("kept-kind", &analysis, &["line-budget-cut", "budget-exhausted"]);
+        analysis_steps(&analysis)
+    };
+    let [none, one, two, all] = [0, 1, 2, 2 + MORE].map(steps);
+    let (run, more) = (one - none, all - two);
+    eprintln!("budget kept kind: one run {run}, {MORE} more calls {more}");
+    assert!(more < 2 * run, "{MORE} more calls cost {more} steps, one run {run}");
+}
+
+/// A TikZ picture in `\resizebox`, set twice: the second costs less than the first, since
+/// its key handlers and point computations replay ([`a_kept_effect_holds_when_a_skipped_or_redefined_name_changed`]),
+/// and neither forks. Compares the run's own numbers, so a faster engine keeps it green.
+#[test]
+fn a_resized_picture_set_again_replays_its_calls() {
+    if !crate::support::installed() {
+        return;
+    }
+    let picture = "\\noindent\\resizebox{\\linewidth}{!}{\\begin{tikzpicture}[node distance=5mm]\
+        \\node[draw, fill=white] (a) {Read};\\node[draw, right=of a] (b) {Build};\
+        \\foreach \\i in {1,2,3} \\node[draw, above=of b, xshift={(\\i-2)*2.2cm}, minimum width={8mm+\\i*2mm}] (n\\i) {item \\i};\
+        \\draw[->] (a) -- (b);\\draw (a) -- ($(n1.south)!0.5!(n2.south)$);\\end{tikzpicture}}\\par";
+    let doc = |n: usize| {
+        format!("{TIKZ}\\usetikzlibrary{{positioning,calc}}\\begin{{document}}{}\\end{{document}}", picture.repeat(n))
+    };
+    let steps = |n: usize| {
+        let analysis = run(&format!("resized-{n}"), &doc(n));
+        without("resized", &analysis, &["line-budget-cut", "budget-exhausted"]);
+        assert_eq!(analysis.forks, 0, "{n} pictures fork");
+        analysis_steps(&analysis)
+    };
+    let [none, once, twice] = [0, 1, 2].map(steps);
+    let (first, second) = (once - none, twice - once);
+    eprintln!("budget resized picture: first {first}, second {second}");
+    assert!(second < first, "the second picture costs {second} steps, the first {first}");
+}
+
 #[test]
 fn tikz_paragraph_node() {
     let src = format!(

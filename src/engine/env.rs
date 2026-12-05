@@ -309,7 +309,7 @@ impl Clone for Distinct {
 }
 
 impl Distinct {
-    /// The names of `reads` (`sym | value << 31`), each once, sorted, with the value bit
+    /// The names of `reads` (`sym | MORE | value << 31`), each once, sorted, with each bit
     /// set where any of its reads had it.
     fn of(&self, reads: impl Iterator<Item = u32>) -> Vec<u32> {
         let pass = self.pass.get().wrapping_add(1);
@@ -321,19 +321,19 @@ impl Distinct {
         let pass = pass.max(1);
         let mut out: Vec<u32> = Vec::new();
         for r in reads {
-            let sym = (r & !(1 << 31)) as usize;
+            let sym = (r & !PARTS) as usize;
             if sym >= met.len() {
                 met.resize(sym + 1, (0, 0));
             }
             match met[sym] {
-                (p, at) if p == pass => out[at as usize] |= r & 1 << 31,
+                (p, at) if p == pass => out[at as usize] |= r & PARTS,
                 _ => {
                     met[sym] = (pass, out.len() as u32);
                     out.push(r);
                 }
             }
         }
-        out.sort_unstable_by_key(|r| r & !(1 << 31));
+        out.sort_unstable_by_key(|r| r & !PARTS);
         out
     }
 }
@@ -435,6 +435,32 @@ pub struct MemoMark {
     globals: usize,
     locals: usize,
 }
+
+/// A binding's kind: whether it is an `\outer` macro, its primitive, and whether it is
+/// undefined (0), unknown (1) or anything else (2).
+pub type Kind = (bool, Option<crate::engine::builtins::Primitive>, u8);
+
+/// [`Env::kind`] of a slot. `None` where the binding is not one meaning for sure.
+pub fn kind_of(b: Option<&Binding>) -> Option<Kind> {
+    match b {
+        None => Some((false, None, 0)),
+        Some(b) if b.may.is_some() || !b.certain => None,
+        Some(b) => Some((
+            matches!(&b.meaning, Meaning::Macro(m) if m.outer),
+            b.meaning.prim(),
+            match b.meaning {
+                Meaning::Undefined => 0,
+                Meaning::Unknown => 1,
+                _ => 2,
+            },
+        )),
+    }
+}
+
+/// A read-log entry's bits beside the name: `MORE` when the read saw more than the name's
+/// kind ([`Env::kind`]), bit 31 when more than its meaning.
+const MORE: u32 = 1 << 30;
+const PARTS: u32 = MORE | 1 << 31;
 
 /// How many reads the log holds. A call that reads more cannot be summarized.
 pub const READ_LOG: usize = 1 << 22;
@@ -1252,6 +1278,32 @@ impl Env {
     /// [`Env::memo_read`] for the call memo alone: a read of the name's kind, noted apart.
     #[inline]
     fn memo_log(&self, sym: u32, value: bool) {
+        self.memo_log_part(sym, MORE | u32::from(value) << 31);
+    }
+
+    /// What a reader of `sym` sees that looks only for `\outer` (tex.web § 336), for the
+    /// conditionals in skipped text (§ 494) or for whether it is defined.
+    pub fn kind(&self, sym: u32) -> Option<Kind> {
+        kind_of(self.peek(sym))
+    }
+
+    /// The slot, for a reader of its [`Env::kind`] alone.
+    pub fn slot_kind(&self, sym: Sym) -> Option<&Binding> {
+        self.touch(sym.0);
+        self.memo_log_kind(sym.0);
+        self.peek(sym.0)
+    }
+
+    /// Logs a read of `sym`'s kind alone, for the call memo: a macro redefined as another
+    /// macro reads the same.
+    #[inline]
+    pub fn memo_log_kind(&self, sym: u32) {
+        if self.memo_on.get() {
+            self.memo_log_part(sym, if self.kind(sym).is_some() { 0 } else { PARTS });
+        }
+    }
+
+    fn memo_log_part(&self, sym: u32, part: u32) {
         if self.memo_on.get() {
             let mut memo = self.memo.borrow_mut();
             if memo.reads.len() >= READ_LOG {
@@ -1259,7 +1311,7 @@ impl Env {
                 memo.reads.clear();
                 memo.parts.clear();
             } else if !memo.full {
-                memo.reads.push(sym | u32::from(value) << 31);
+                memo.reads.push(sym | part);
             }
         }
     }
@@ -1278,7 +1330,11 @@ impl Env {
 
     /// A kept call effect is applied: the logs take the reads its run made,
     /// each log what that run gave it, so records around it see the same.
-    pub fn replay_reads(&self, memo: &[(u32, bool)], logged: &[Sym]) {
+    pub fn replay_reads(&self, memo: &[(u32, bool)], kinds: &[u32], logged: &[Sym]) {
+        for &sym in kinds {
+            self.kind_touched.note(sym as usize);
+            self.memo_log_kind(sym);
+        }
         for &(sym, value) in memo {
             self.memo_read(sym, value);
             if self.tracking.get() {
@@ -1357,13 +1413,13 @@ impl Env {
     }
 
     /// Since `from`: the names read, each once (`None` when the log ran
-    /// over), what each written slot held before, and the names written
-    /// globally and locally.
+    /// over), those read for their kind alone, what each written slot held
+    /// before, and the names written globally and locally.
     #[allow(clippy::type_complexity)]
     pub fn memo_since(
         &self,
         from: MemoMark,
-    ) -> Option<(Vec<(u32, bool)>, LookupMap<u32, Option<Binding>>, [Vec<u32>; 2])> {
+    ) -> Option<(Vec<(u32, bool)>, Vec<u32>, LookupMap<u32, Option<Binding>>, [Vec<u32>; 2])> {
         let mut memo = self.memo.borrow_mut();
         if memo.full {
             return None;
@@ -1384,7 +1440,9 @@ impl Env {
         }
         pieces.push(&memo.reads[at..end]);
         let logged = self.distinct.of(pieces.into_iter().flatten().copied());
-        let reads: Vec<(u32, bool)> = logged.iter().map(|r| (r & !(1 << 31), r >> 31 == 1)).collect();
+        let reads: Vec<(u32, bool)> =
+            logged.iter().filter(|&r| r & MORE != 0).map(|r| (r & !PARTS, r >> 31 == 1)).collect();
+        let kinds: Vec<u32> = logged.iter().filter(|&r| r & PARTS == 0).copied().collect();
         // The parts inside this one are in it.
         drop(memo.parts.split_off(&from.reads));
         memo.parts.insert(from.reads, (end, logged.into()));
@@ -1399,7 +1457,7 @@ impl Env {
             v
         };
         let globals = names(memo.globals.get(from.globals..).unwrap_or_default());
-        Some((reads, pre, [globals, names(memo.locals.get(from.locals..).unwrap_or_default())]))
+        Some((reads, kinds, pre, [globals, names(memo.locals.get(from.locals..).unwrap_or_default())]))
     }
 
     /// The group level a slot's binding was made at (0: global).
@@ -1519,7 +1577,7 @@ impl Env {
     /// nothing is recorded or cloned.
     pub fn is_outer(&self, sym: Sym) -> bool {
         self.kind_touched.note(sym.0 as usize);
-        self.memo_log(sym.0, false);
+        self.memo_log_kind(sym.0);
         self.peek(sym.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer))
     }
 
@@ -1530,7 +1588,7 @@ impl Env {
             self.note_read(sym, ReadKind::Skip);
         }
         self.kind_touched.note(sym.0 as usize);
-        self.memo_log(sym.0, true);
+        self.memo_log_kind(sym.0);
         self.peek(sym.0).and_then(|b| b.meaning.prim())
     }
 
@@ -1551,9 +1609,10 @@ impl Env {
 
     /// The name's definition sites, to link a dependency-graph edge to.
     /// Whatever they are, a package cache links the edge again on replay,
-    /// so this reads nothing.
+    /// so this reads nothing. Nor does a kept call effect compare them.
     pub fn link_defs(&self, sym: Sym) -> Defs {
-        self.slot(sym).map(|b| Defs::from_slice(&b.defs)).unwrap_or_default()
+        self.touch(sym.0);
+        self.peek(sym.0).map(|b| Defs::from_slice(&b.defs)).unwrap_or_default()
     }
 
     /// The name's definition sites, when what is done depends on whether
@@ -4380,6 +4439,43 @@ mod tests {
 
     use super::*;
 
+    /// tex.web §§ 336, 494: skipped text and the `\\outer` check see of a name only its
+    /// kind. So a record that met a name there holds when the name is another macro, and
+    /// does not when it became a conditional or undefined. A read of the meaning beside it
+    /// wins. Pins kept call effects lost to every scratch macro a skipped branch names.
+    #[test]
+    fn a_skipped_name_is_read_for_its_kind_alone() {
+        let mut env = Env::with_capacity(8);
+        let mac = |text: char| {
+            let t = Token::new(Tok::Chr(text, Catcode::Letter), Span::default());
+            Binding::builtin(Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
+                parameter_text: Default::default(),
+                arg_spec: None,
+                replacement_text: Rc::from([t]),
+                long: false,
+                outer: false,
+                protected: false,
+            })))
+        };
+        env.set(Sym(1), mac('a'), false);
+        env.set(Sym(2), mac('a'), false);
+        let mark = env.memo_open();
+        assert!(!env.is_outer(Sym(1)));
+        assert!(env.skip_prim(Sym(1)).is_none());
+        assert!(env.slot_kind(Sym(3)).is_none());
+        env.skip_prim(Sym(2));
+        env.kept(Sym(2));
+        let (reads, kinds, ..) = env.memo_since(mark).expect("not full");
+        assert_eq!(reads, [(2, false)]);
+        assert_eq!(kinds, [1, 3]);
+        let was = env.kind(1);
+        env.set(Sym(1), mac('b'), false);
+        assert_eq!(env.kind(1), was, "another macro is the same kind");
+        env.set(Sym(1), Binding::builtin(Meaning::Primitive(crate::engine::builtins::Primitive::Relax)), false);
+        assert_ne!(env.kind(1), was, "a primitive is not");
+        assert_ne!(env.kind(3), env.kind(2), "undefined is not a macro's kind");
+    }
+
     /// A record's reads are each name once, by name, a read of the whole value winning over
     /// a read of the meaning, whether the read was its own or an ended inner record's. Pins
     /// the merge of an inner record's sorted part into the outer one's raw reads.
@@ -4394,7 +4490,7 @@ mod tests {
         env.get(Sym(2));
         env.kept(Sym(7));
         env.kept(Sym(2));
-        let reads = |r: Option<(Vec<(u32, bool)>, _, _)>| r.expect("not full").0;
+        let reads = |r: Option<(Vec<(u32, bool)>, _, _, _)>| r.expect("not full").0;
         assert_eq!(reads(env.memo_since(inner)), [(2, true), (3, false), (7, false)]);
         env.memo_floor(Some(outer));
         env.kept(Sym(2));

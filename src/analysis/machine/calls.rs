@@ -159,6 +159,8 @@ pub(crate) struct Memo {
     stand: Stand,
     /// Each name read, whether more than its meaning, and what it held.
     reads: Vec<(u32, bool, Option<Binding>)>,
+    /// Each name read for its kind alone ([`crate::engine::env::Env::kind`]), and that kind.
+    kinds: Vec<(u32, crate::engine::env::Kind)>,
     /// The names the run gave the read log of enclosing records
     /// ([`crate::engine::env::Env::reads_since`]), a subset of `reads`: a replay logs these, no more.
     /// `None` when that log ran over: it replays only while the log is off.
@@ -193,6 +195,7 @@ impl Memo {
         size_of::<Memo>() + size_of::<Option<List>>() - size_of::<Option<Rc<List>>>()
             + self.args.iter().map(|a| tokens(a)).sum::<usize>()
             + size_of_val(&self.reads[..])
+            + size_of_val(&self.kinds[..])
             + self.logged.as_ref().map_or(0, |l| size_of_val(&l[..]))
             + size_of_val(&self.uses[..])
             + size_of_val(&self.writes[..])
@@ -1590,7 +1593,7 @@ impl Machine<'_> {
         if self.env.written_since(start.assignments).is_none() || self.facts_mine(start.facts) {
             return Err("written/facts");
         }
-        let Some((reads, pre, [globals, locals])) = self.env.memo_since(start.mark) else { return Err("full") };
+        let Some((reads, kinds, pre, [globals, locals])) = self.env.memo_since(start.mark) else { return Err("full") };
         let logged = self.env.reads_since(rec.reads);
         let mut writes = Vec::new();
         for sym in self.env.recent_since(rec.assigned) {
@@ -1624,6 +1627,11 @@ impl Machine<'_> {
             may: b.may.clone(),
             ..*b
         };
+        // A name read for its kind and written since: what it held before had that kind.
+        let kind = crate::engine::env::kind_of;
+        let Some(kinds) = kinds.into_iter().map(|sym| Some((sym, kind(held(sym))?))).collect::<Option<Vec<_>>>() else {
+            return Err("vague kind");
+        };
         let reads: Vec<_> = reads.into_iter().map(|(sym, value)| (sym, value, held(sym).map(part))).collect();
         // The user's tokens of its arguments that what it wrote carries:
         // such a call is the same only at the same place.
@@ -1649,6 +1657,7 @@ impl Machine<'_> {
                 ..start.stand.clone()
             },
             reads,
+            kinds,
             writes,
             rest,
             steps,
@@ -1683,7 +1692,8 @@ impl Machine<'_> {
         }
         // Records around this call read what its run read.
         let reads: Vec<(u32, bool)> = memo.reads.iter().map(|(sym, value, _)| (*sym, *value)).collect();
-        self.env.replay_reads(&reads, memo.logged.as_deref().unwrap_or_default());
+        let kinds: Vec<u32> = memo.kinds.iter().map(|k| k.0).collect();
+        self.env.replay_reads(&reads, &kinds, memo.logged.as_deref().unwrap_or_default());
         if let Some((_, said)) = &memo.said {
             for (kind, key, at) in said.iter() {
                 self.occurrence(*kind, key.clone(), None, *at);
@@ -1757,7 +1767,10 @@ impl Machine<'_> {
                 }
                 m.stand.fits(stand, m.rest.is_some())
             },
-            &|| m.reads.iter().all(|(sym, value, b)| crate::engine::env::same_part(env.peek(*sym), b.as_ref(), *value)),
+            &|| {
+                m.reads.iter().all(|(sym, value, b)| crate::engine::env::same_part(env.peek(*sym), b.as_ref(), *value))
+                    && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
+            },
             &|| m.logged.is_some() || !env.logging(),
             &|| {
                 m.rest.is_none()

@@ -168,7 +168,7 @@ impl<'a> Machine<'a> {
             // An engine parameter's value stays with the parameter: latex.ltx
             // makes `\everypar` a `\newtoks` and sets the primitive through
             // `\tex_everypar:D` from then on.
-            if let Some(old) = self.env.slot(name)
+            if let Some(old) = self.env.slot_kind(name)
                 && matches!(
                     old.meaning.prim(),
                     Some(

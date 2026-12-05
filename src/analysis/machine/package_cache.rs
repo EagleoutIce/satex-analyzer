@@ -3700,7 +3700,7 @@ impl Machine<'_> {
     pub(crate) fn redefines(&self, name: Sym) -> (bool, bool) {
         // Certainly defined only: a join that left it undefined or `\relax`
         // on some path, or an unknown meaning, redefines nothing for sure.
-        let defined = self.env.slot(name).is_some_and(|b| match (&b.meaning, &b.may) {
+        let defined = self.env.slot_kind(name).is_some_and(|b| match (&b.meaning, &b.may) {
             (_, Some(may)) => may.iter().all(crate::engine::tex::Meaning::latex_defined),
             (crate::engine::tex::Meaning::Unknown, None) => false,
             (meaning, None) => meaning.latex_defined(),
