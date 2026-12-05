@@ -160,9 +160,12 @@ pub fn watch(context: &Context, system: Option<&str>, show: &mut dyn FnMut(&[Rec
     let board = Board::new();
     let key = |r: &Record| format!("{:?}{:?}{:?}", r.get("file"), r.get("line"), r.get("message"));
     let mut last: Vec<String> = Vec::new();
-    let mut builds = 0u32;
+    let (mut builds, mut files) = (0u32, Vec::new());
     loop {
-        let files = watched(&place, context.analysis);
+        // a build that broke off read fewer files: the set only grows, so a fix there still rebuilds
+        files.extend(watched(&place, context.analysis));
+        files.sort_unstable();
+        files.dedup();
         let mut seen = contents(&files);
         let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
         board.fresh("watch", &format!("watching {count}, auto-rebuild"));
@@ -191,12 +194,24 @@ pub fn watch(context: &Context, system: Option<&str>, show: &mut dyn FnMut(&[Rec
             eprintln!("\x1b[2m{}\x1b[0m", "─".repeat(60));
         }
         board.say("changed", &format!("{} · build {builds}", names.join(", ")));
-        let built = build_only(context, system, false)?;
+        // a build that cannot run says why and the watch goes on: the next edit may fix it
+        let built = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_only(context, system, false)))
+        {
+            Ok(Ok(built)) => built,
+            Ok(Err(e)) => {
+                board.say("failed", &e);
+                continue;
+            }
+            Err(_) => {
+                board.say("failed", "the build crashed, waiting for the next change");
+                continue;
+            }
+        };
         let Output::Lint(records) = explained(built, context.analysis, false) else { continue };
         let now: Vec<String> = records.iter().map(key).collect();
         let (came, went) =
             (now.iter().filter(|k| !last.contains(k)).count(), last.iter().filter(|k| !now.contains(k)).count());
-        if builds > 1 || !last.is_empty() {
+        if came + went > 0 && (builds > 1 || !last.is_empty()) {
             board.say("findings", &format!("{} (+{came} new, −{went} fixed)", now.len()));
         }
         show(&records);
@@ -404,8 +419,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let at = out_dir.clone().unwrap_or_else(|| dir.clone());
             let c = &analysis.settings.compile;
             let warm = c.warm && cfg!(target_os = "linux");
+            // the file as the engine reads it now: the analysis may be of an older text (a watch)
+            let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
             let (status, dumped) =
-                own(program, latex, context.source, file, &job, &dir, &at, c.passes, warm, &c.clock, c.memoize)?;
+                own(program, latex, &now, file, &job, &dir, &at, c.passes, warm, &c.clock, c.memoize)?;
             preamble = dumped;
             status
         }
