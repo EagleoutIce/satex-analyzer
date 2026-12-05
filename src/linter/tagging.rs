@@ -3,9 +3,10 @@
 //! recorded and the installation's tagging-status list, never a table of names here.
 
 use super::{Category, Ref, Report, Rule, Severity, Source};
+use crate::analysis::machine::Analysis;
 use crate::analysis::tagging::{self, Val};
 use crate::engine::builtins::{LoadKind, OccKind};
-use crate::engine::tex::Span;
+use crate::engine::tex::{Span, Sym};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos};
 use crate::project::config::Engine;
 
@@ -67,14 +68,38 @@ and `actualtext=` stands for a graphic that shows text.
 The rule reports where the run itself raised that warning. A graphic set
 while tagging is suspended (`\\SuspendTagging`, `\\tag_stop:`) raises none.  There
 is no automatic fix: only the author knows what the graphic shows. The image
-dialog has a field for it.",
+dialog has a field for it.
+
+acmart's `\\Description{…}` takes the text and drops it, so it never reaches the
+tagged PDF.  In a figure with a `\\Description`, the fix copies its text into
+`alt={…}`.",
         references: &[
             Ref { source: Source::LatexLab, at: "latex-lab-graphic" },
             Ref { source: Source::PdfUa, at: "13" },
         ],
-        fixes: &[],
+        fixes: &[Applicability::Safe],
         engines: &[],
         run: graphics_without_alt,
+    },
+    Rule {
+        code: "figure-without-description",
+        since: "0.2.8",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "figure without a description",
+        explanation: "\
+ACM asks every figure for a description of what it shows, written with
+acmart's `\\Description{…}`, and acmart warns `A possible image without
+description` at the end of a figure that has none.  The rule reports where the
+run raised that warning, also for a figure without a graphic (a TikZ picture).
+
+Fix by adding `\\Description{…}` after the graphic, saying what it shows.  Under
+tagging, also give the graphic `alt={…}`: the description does not reach the
+tagged PDF.",
+        references: &[],
+        fixes: &[],
+        engines: &[],
+        run: figures_without_description,
     },
     Rule {
         code: "pdfua-without-title",
@@ -231,6 +256,7 @@ const ALT_MISSING: &str = "Alternative text for graphic is missing";
 
 fn graphics_without_alt(report: &mut Report) {
     let a = report.analysis();
+    let described = descriptions(a);
     let mut seen: Vec<Span> = Vec::new();
     for o in a.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message && o.key.contains(ALT_MISSING)) {
         if seen.contains(&o.span) || !report.wanted(o.span) {
@@ -239,9 +265,120 @@ fn graphics_without_alt(report: &mut Report) {
         seen.push(o.span);
         // `Using '⟨file⟩' instead.`
         let file = o.key.split('\'').nth(1).unwrap_or_default();
-        let message = format!("`{file}` has no alternative text: tagging reads out its file name");
-        let fix = "add `alt={…}` describing it, or `artifact` if it is decoration".to_string();
-        report.add(o.span, file, message, Some(fix));
+        let Some(call) = description_at(&described, o.span) else {
+            let message = format!("`{file}` has no alternative text: tagging reads out its file name");
+            let fix = "add `alt={…}` describing it, or `artifact` if it is decoration".to_string();
+            report.add(o.span, file, message, Some(fix));
+            continue;
+        };
+        let message =
+            format!("`{file}` has no alternative text: acmart's `\\Description` does not reach the tagged PDF");
+        let text = description_text(report, call).filter(|t| plain(t));
+        let edits = text.and_then(|t| alt_edit(report, o.span, &format!("alt={{{}}}", squeeze(&t))));
+        match edits {
+            Some(_) => {
+                let fix = Fix::new("copy the `\\Description` text into `alt={…}`", Applicability::Safe, edits);
+                report.add_fix(o.span, file, message, fix);
+            }
+            None => report.add(o.span, file, message, Some("write the `\\Description` text as `alt={…}`".into())),
+        }
+    }
+}
+
+/// acmart's warning at the end of a figure without `\Description`.
+const UNDESCRIBED: &str = "A possible image without description";
+
+fn figures_without_description(report: &mut Report) {
+    let a = report.analysis();
+    let mut seen: Vec<Span> = Vec::new();
+    for o in a.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message && o.key.contains(UNDESCRIBED)) {
+        if seen.contains(&o.span) || !report.wanted(o.span) {
+            continue;
+        }
+        seen.push(o.span);
+        let fix = "add `\\Description{…}` after the graphic, saying what the figure shows".to_string();
+        report.add(o.span, "Description", "the figure has no `\\Description`, which acmart asks for".into(), Some(fix));
+    }
+}
+
+/// The `\Description{…}` calls the run expanded inside a figure, of the macro the class defines
+/// (acmart's takes the text and drops it): each figure's begin and end and the call. Nothing
+/// where no class defines `\Description`.
+pub(crate) fn descriptions(a: &Analysis) -> Vec<(Span, Span, Span)> {
+    let Some(sym) = a.interner.lookup("Description") else { return Vec::new() };
+    let class = |p: Sym| {
+        let p = a.interner.name(p).trim_end_matches(".cls");
+        a.facts.loads.iter().any(|l| l.kind == LoadKind::Class && l.name.trim_end_matches(".cls") == p)
+    };
+    // every definition the class's own: a document that defines its own keeps its text
+    let mut defs = a.facts.defs.iter().filter(|d| d.name == sym).peekable();
+    if defs.peek().is_none() || !defs.all(|d| d.package.is_some_and(class)) {
+        return Vec::new();
+    }
+    let figures = super::shared::objects(a);
+    let mut out = Vec::new();
+    for e in a.facts.expansions.iter().filter(|e| e.name == sym) {
+        let inside = figures.iter().filter(|(b, end, kind)| *kind == "figure" && within(e.span, *b, *end)).last();
+        if let Some((b, end, _)) = inside {
+            out.push((*b, *end, e.span));
+        }
+    }
+    out
+}
+
+/// The `\Description` call in the innermost figure around `span`.
+pub(crate) fn description_at(described: &[(Span, Span, Span)], span: Span) -> Option<Span> {
+    described.iter().filter(|(b, e, _)| within(span, *b, *e)).last().map(|(.., c)| *c)
+}
+
+/// The text of the `\Description[…]{…}` call at `span`, as written.
+fn description_text(report: &Report, span: Span) -> Option<String> {
+    let edits = report.edits();
+    let (_, text, mut scan, cs) = edits.command(span)?;
+    (scan.name(&cs)? == "Description").then_some(())?;
+    scan.optional();
+    let group = scan.group()?;
+    Some(text.slice(group.inner_start, group.inner_end)?.to_string())
+}
+
+fn within(span: Span, begin: Span, end: Span) -> bool {
+    let at = |s: Span| (s.line, s.col);
+    span.file == begin.file && begin.file == end.file && at(begin) < at(span) && at(span) < at(end)
+}
+
+/// Text that reads the same as a key value: no commands, comments, parameters or unbalanced braces.
+pub(crate) fn plain(text: &str) -> bool {
+    let mut depth = 0i32;
+    !text.trim().is_empty()
+        && !text.contains(['\\', '%', '#'])
+        && text.chars().all(|c| {
+            depth += match c {
+                '{' => 1,
+                '}' => -1,
+                _ => 0,
+            };
+            depth >= 0
+        })
+        && depth == 0
+}
+
+/// Runs of white space as one space: the text on one line.
+pub(crate) fn squeeze(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `item` added to the options of the `\includegraphics` at `span`, or as new options; `None`
+/// where the options hold a comment or the call has a star.
+fn alt_edit(report: &Report, span: Span, item: &str) -> Option<Vec<Edit>> {
+    let edits = report.edits();
+    let (path, text, mut scan, cs) = edits.command(span)?;
+    if scan.name(&cs)? != "includegraphics" || scan.star() {
+        return None;
+    }
+    match scan.optional() {
+        Some(group) if text.slice(group.inner_start, group.inner_end)?.contains('%') => None,
+        Some(group) => append(path, &text, &group, item),
+        None => Some(vec![Edit { path, start: cs.end, end: cs.end, replacement: format!("[{item}]") }]),
     }
 }
 
@@ -333,7 +470,11 @@ fn tagging_without_language(report: &mut Report) {
 fn add_key(report: &Report, span: Span, item: &str) -> Option<Vec<Edit>> {
     let edits = report.edits();
     let (path, text, mut scan, _) = edits.command(span)?;
-    let group = scan.group()?;
+    append(path, &text, &scan.group()?, item)
+}
+
+/// `item` added to the end of the key list in `group`.
+fn append(path: String, text: &crate::text::Text, group: &crate::linter::fix::Group, item: &str) -> Option<Vec<Edit>> {
     let inner = text.slice(group.inner_start, group.inner_end)?;
     let sep = if inner.trim().is_empty() {
         ""

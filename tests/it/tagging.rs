@@ -581,3 +581,66 @@ fn packages_have_a_status_before_tagging_is_set_up() {
         satex::queries::query::run(&a, satex::queries::query::Query::Tagging, &satex::queries::query::Filter::Always);
     assert!(!rows.is_empty() && rows.iter().all(|r| r["kind"] == "status"), "{rows:?}");
 }
+
+/// `tests/fixtures/documents/acmart_description`: a class with acmart's `\Description` code, and
+/// two figures, the first with `\Description`, the second without. `tagged` keeps the
+/// `\DocumentMetadata` line. (acmart itself loads too much for a test: the fixture's
+/// `acmart.tex` is the real document.)
+fn described(tagged: bool) -> Option<Analysis> {
+    if !crate::support::tagging_installed() {
+        return None;
+    }
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/documents/acmart_description");
+    let dir = crate::support::tmp_root().join(format!("tagging-described-{tagged}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["describing.cls", "a.png"] {
+        std::fs::copy(from.join(f), dir.join(f)).unwrap();
+    }
+    let source = std::fs::read_to_string(from.join("main.tex")).unwrap();
+    let source = if tagged { source } else { source.lines().skip(1).map(|l| format!("{l}\n")).collect() };
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &source).unwrap();
+    Some(satex::analysis::machine::Machine::analyze(&source, Some(&main), &crate::support::config()))
+}
+
+/// acmart's `\Description` takes its text and drops it, so tagging warns for the graphic in the
+/// described figure as for the other. The finding there says the description does not reach
+/// the PDF, and its fix writes the text, on one line, as `alt`. Before, both findings read the
+/// same and the fix only said to add `alt`, though the text was there in the source.
+#[test]
+fn an_acmart_description_is_offered_as_alternative_text() {
+    let Some(a) = described(true) else { return };
+    let msgs = found(&a, "graphic-without-alt");
+    assert_eq!(msgs.len(), 2, "{msgs:?}");
+    let via = msgs.iter().filter(|m| m.contains("`\\Description` does not reach the tagged PDF"));
+    assert_eq!(via.count(), 1, "{msgs:?}");
+    assert_eq!(fixes(&a, "graphic-without-alt"), [", alt={A duck swimming on a pond}"]);
+}
+
+/// acmart warns `A possible image without description` at the end of a figure without
+/// `\Description`, with tagging or without. The rule reports that warning once, for the
+/// second figure only. Before, the run raised it and no rule said so.
+#[test]
+fn an_acmart_figure_without_description_is_reported() {
+    for tagged in [false, true] {
+        let Some(a) = described(tagged) else { return };
+        let msgs = found(&a, "figure-without-description");
+        assert_eq!(msgs.len(), 1, "tagged {tagged}: {msgs:?}");
+    }
+}
+
+/// A `\Description` the document defines itself is not acmart's: the finding and its advice stay
+/// as for any graphic. Pins that the convention reads the class's macro, not any of that name.
+#[test]
+fn a_description_of_the_document_is_not_acmarts() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let preamble = "\\usepackage{graphicx}\n\\newcommand\\Description[1]{}\n";
+    let body = "\\begin{figure}\\includegraphics{a}\\Description{A dot}\\end{figure}";
+    let a = analyze(&metadata("lang=en,tagging=on", preamble, body));
+    let msgs = found(&a, "graphic-without-alt");
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(!msgs[0].contains("Description"), "{msgs:?}");
+    assert_eq!(fixes(&a, "graphic-without-alt"), Vec::<String>::new());
+}

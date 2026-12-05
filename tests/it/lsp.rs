@@ -9282,3 +9282,37 @@ fn snapshot_later_writes_the_text_before_its_probed_loads() {
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// The accessibility manager's record of a graphic in a figure with acmart's `\Description`
+/// (`tests/fixtures/documents/acmart_description`): the description, whose text never reaches
+/// the tagged PDF, shows in the detail, and an action writes it as the call's `alt`. The figure
+/// without one offers no such action. Before, the record said only "no alternative text".
+#[test]
+fn tagging_manager_offers_the_description_as_alt_text() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/documents/acmart_description");
+    let read = |f: &str| std::fs::read_to_string(fixture.join(f)).unwrap();
+    let text = read("main.tex");
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-described-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(fixture.join("a.png"), dir.join("a.png")).unwrap();
+    let (mut server, uri, dir) = open_with("described", &text, &[("describing.cls", &read("describing.cls"))], &[]);
+    let view = manager(&mut server, &uri, "tagging");
+    let use_it = |r: &Value| {
+        r["actions"]
+            .as_array()
+            .and_then(|a| a.iter().find(|a| a["title"] == "Use the \\Description as alt text"))
+            .cloned()
+    };
+    let first = record(&view, "a · line 6");
+    assert!(first["detail"].as_str().unwrap_or_default().contains("A duck swimming on a pond"), "{first}");
+    let action = use_it(first).unwrap_or_else(|| panic!("{first}"));
+    let out = applied(&text, &uri, &action["edit"], &[]);
+    let line = out.lines().find(|l| l.contains("\\includegraphics[")).unwrap_or_default();
+    assert!(line.contains("alt=") && line.contains("A duck swimming on a pond") && line.contains("width=2cm"), "{out}");
+    assert_eq!(use_it(record(&view, "a · line 12")), None);
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}

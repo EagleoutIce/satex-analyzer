@@ -53,7 +53,8 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C026 | [`expl-syntax-left-on`](#expl-syntax-left-on) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | ExplSyntaxOn never turned off | 0.1.0 | — |
 | C027 | [`expl3-constant-set`](#expl3-constant-set) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 constant set again | 0.2.0 | — |
 | C028 | [`expl3-signature-mismatch`](#expl3-signature-mismatch) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 argument signature mismatch | 0.1.0 | — |
-| C057 | [`graphic-without-alt`](#graphic-without-alt) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | graphic without alternative text | 0.2.5 | — |
+| C072 | [`figure-without-description`](#figure-without-description) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | figure without a description | 0.2.8 | — |
+| C057 | [`graphic-without-alt`](#graphic-without-alt) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | graphic without alternative text | 0.2.5 | — |
 | C029 | [`ignored-verbatim-tail`](#ignored-verbatim-tail) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | text lost after verbatim end | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 31">chktex 31</a> |
 | C068 | [`invalid-bibliography-field-value`](#invalid-bibliography-field-value) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | value is not what the field takes | 0.2.6 | — |
 | C030 | [`math-script-braces`](#math-script-braces) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | script needs braces | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 3, 25">chktex 3, 25</a> |
@@ -254,7 +255,7 @@ In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fi
 One group per category, each with its first rules. A group's button shows the rest.
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (71 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (72 rules)</h3>
 
 ### already-defined
 
@@ -737,15 +738,27 @@ Fix by renaming the function to the signature it has, or its parameter text.
 
 See [interface3 § Naming conventions](https://ctan.org/pkg/l3kernel).
 
+### figure-without-description
+
+<p class="badges"><code class="num" title="rule number">C072</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**figure without a description**
+
+ACM asks every figure for a description of what it shows, written with acmart's `\Description{…}`, and acmart warns `A possible image without description` at the end of a figure that has none. The rule reports where the run raised that warning, also for a figure without a graphic (a TikZ picture).
+
+Fix by adding `\Description{…}` after the graphic, saying what it shows. Under tagging, also give the graphic `alt={…}`: the description does not reach the tagged PDF.
+
 ### graphic-without-alt
 
-<p class="badges"><code class="num" title="rule number">C057</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.5</span></p>
+<p class="badges"><code class="num" title="rule number">C057</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
 
 **graphic without alternative text**
 
 With tagging on, every `\includegraphics` becomes a `Figure` structure element, which needs alternative text (PDF/UA, ISO 14289-1 [§§ 7](https://github.com/TeX-Live/texlive-source/blob/aa25ef99712b0d281b8df62f0e288818b5169da7/texk/web2c/tex.web#L290), [3](https://github.com/TeX-Live/texlive-source/blob/aa25ef99712b0d281b8df62f0e288818b5169da7/texk/web2c/tex.web#L195)). Without `alt=`, latex-lab warns and uses the file name instead, which a screen reader then reads out. A purely decorative graphic is marked `artifact` instead, and `actualtext=` stands for a graphic that shows text.
 
 The rule reports where the run itself raised that warning. A graphic set while tagging is suspended (`\SuspendTagging`, `\tag_stop:`) raises none. There is no automatic fix: only the author knows what the graphic shows. The image dialog has a field for it.
+
+acmart's `\Description{…}` takes the text and drops it, so it never reaches the tagged PDF. In a figure with a `\Description`, the fix copies its text into `alt={…}`.
 
 See [latex-lab § latex-lab-graphic](https://ctan.org/pkg/latex-lab), [Matterhorn Protocol § 13](https://pdfa.org/resource/the-matterhorn-protocol/).
 

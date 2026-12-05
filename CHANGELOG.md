@@ -41,6 +41,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **The prompt no longer covers the page's last lines.** Its examples fold into one line.
 
+### Accessibility
+
+- `feat` **acmart's `\Description` becomes alternative text.** Under tagging the description never reaches the PDF: `graphic-without-alt` says so and copies its text into `alt={…}`, and the accessibility widget offers it with one click. The new rule `figure-without-description` reports acmart's warning for a figure without one.
+
 ### Contrast lint
 
 - `fix` **Text that never reaches the page gets no contrast finding.** A box title typeset on a path that was later dropped was checked against the white page.

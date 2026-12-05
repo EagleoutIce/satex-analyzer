@@ -184,7 +184,7 @@ pub fn document_start(analysis: &Analysis) -> Option<Span> {
 }
 
 /// The tables and figures the run entered and left, outermost first.
-fn objects(analysis: &Analysis) -> Vec<(Span, Span, &'static str)> {
+pub(crate) fn objects(analysis: &Analysis) -> Vec<(Span, Span, &'static str)> {
     let kind = |key: &str| match key.trim_end_matches('*') {
         "table" | "sidewaystable" | "longtable" | "tabular" | "tabularx" => Some("table"),
         "figure" | "sidewaysfigure" => Some("figure"),

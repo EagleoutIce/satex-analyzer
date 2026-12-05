@@ -9,6 +9,7 @@ use super::super::snapshot::{self, Arg, Key, Node};
 use super::{Cx, TypePlugin, page, span};
 use crate::analysis::roles::Ty;
 use crate::analysis::tagging::{self, Tagging, Val};
+use crate::engine::tex::Span;
 use crate::project::config::TypePlugins;
 use serde_json::{Value as Json, json};
 
@@ -51,8 +52,11 @@ impl TypePlugin for Tagged {
         items.extend(title(cx, t));
         let on = t.is_some_and(Tagging::active);
         if on {
+            let described = crate::linter::tagging::descriptions(cx.analysis);
             items.extend(
-                super::super::dialogs::figures(cx.analysis, cx.doc, cx.path).into_iter().map(|f| figure(cx, f)),
+                super::super::dialogs::figures(cx.analysis, cx.doc, cx.path)
+                    .into_iter()
+                    .map(|f| figure(cx, &described, f)),
             );
             if cx.analysis.defined("tagpdfsetup") {
                 items.extend(
@@ -194,8 +198,10 @@ fn title(cx: &Cx, t: Option<&Tagging>) -> Option<Json> {
     }))
 }
 
-/// A figure: its `alt` text in the call's options, or marked as decoration (`artifact`).
-fn figure(cx: &Cx, (at, end, file): (usize, usize, String)) -> Json {
+/// A figure: its `alt` text in the call's options, or marked as decoration (`artifact`). In a
+/// figure with acmart's `\Description`, whose text never reaches the tagged PDF, that text is
+/// offered as the `alt` text.
+fn figure(cx: &Cx, described: &[(Span, Span, Span)], (at, end, file): (usize, usize, String)) -> Json {
     let text = cx.doc.body();
     let line = cx.doc.pos(at).line;
     let node = snapshot::read(cx.doc, at, &[0], true);
@@ -205,6 +211,8 @@ fn figure(cx: &Cx, (at, end, file): (usize, usize, String)) -> Json {
     let has = |k: &str| keys.iter().any(|x| x.key == k);
     let alt = keys.iter().find(|k| k.key == "alt").and_then(|k| k.value.clone());
     let decorative = has("artifact");
+    let missing = alt.as_deref().is_none_or(|a| a.trim().is_empty()) && !decorative && !has("actualtext");
+    let description = missing.then(|| description(cx, described, at)).flatten();
     // the file as the call writes it, not the path the run resolved
     let written =
         node.as_ref().and_then(|n| n.args.iter().rev().find(|a| a.open == '{')).map(|a| a.text.trim().to_string());
@@ -226,13 +234,26 @@ fn figure(cx: &Cx, (at, end, file): (usize, usize, String)) -> Json {
             let edits = snapshot::edits(cx.analysis, cx.doc, cx.file(), &[d]);
             actions.push(json!({ "title": "Mark as decoration (artifact)", "edit": super::edit_of(cx.path, edits) }));
         }
+        if let Some(text) = &description {
+            let mut d = n.clone();
+            if let Some(list) = d.args.iter_mut().find_map(|a| a.keys.as_mut()) {
+                list.retain(|k| k.key != "alt");
+                list.push(Key { key: "alt".into(), value: Some(text.clone()) });
+            }
+            let edits = snapshot::edits(cx.analysis, cx.doc, cx.file(), &[d]);
+            actions
+                .push(json!({ "title": "Use the \\Description as alt text", "edit": super::edit_of(cx.path, edits) }));
+        }
     }
     let why = (!plain).then_some("The options come from a macro: edit them in the source.");
-    let missing = alt.as_deref().is_none_or(|a| a.trim().is_empty()) && !decorative && !has("actualtext");
     let snippet = text[at..end].lines().next().unwrap_or_default().to_string();
     json!({
         "title": format!("{name} · line {line}"),
-        "detail": if decorative { "decoration".to_string() } else { alt.clone().unwrap_or_else(|| "no alternative text".into()) },
+        "detail": match (&description, decorative) {
+            (_, true) => "decoration".to_string(),
+            (Some(d), _) => format!("no alternative text, \\Description: {d}"),
+            (None, _) => alt.clone().unwrap_or_else(|| "no alternative text".into()),
+        },
         "badge": missing.then_some("no alt text"),
         "search": format!("figure {name} {file} {} {snippet}", alt.unwrap_or_default()),
         "sort": { "line": format!("{line:06}") },
@@ -242,6 +263,18 @@ fn figure(cx: &Cx, (at, end, file): (usize, usize, String)) -> Json {
         "actions": actions,
         "why": why,
     })
+}
+
+/// The text of acmart's `\Description` in the figure around byte `at`, where it is plain.
+fn description(cx: &Cx, described: &[(Span, Span, Span)], at: usize) -> Option<String> {
+    use crate::linter::tagging::{description_at, plain, squeeze};
+    let file = super::super::type_at::file_of(cx.analysis, cx.path)?;
+    let pos = cx.doc.pos(at);
+    let call = description_at(described, Span { file, line: pos.line, col: pos.col })?;
+    let text = cx.doc.body();
+    let (_, groups, _) = super::call_at(text, cx.doc.offset(crate::text::Pos::of(call))?)?;
+    let inner = &text[groups.iter().rfind(|g| g.open == '{')?.inner.clone()];
+    plain(inner).then(|| squeeze(inner))
 }
 
 /// A table: its header rows, as `\tagpdfsetup{table/header-rows=…}` on the line before it (one

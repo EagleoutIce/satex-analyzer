@@ -269,6 +269,7 @@ warning   correctness  C024    duplicate-label                   label defined t
 warning   correctness  C026    expl-syntax-left-on               ExplSyntaxOn never turned off                       
 warning   correctness  C027    expl3-constant-set                expl3 constant set again                            
 warning   correctness  C028    expl3-signature-mismatch          expl3 argument signature mismatch                   
+warning   correctness  C072    figure-without-description        figure without a description                        
 warning   correctness  C057    graphic-without-alt               graphic without alternative text                    
 warning   correctness  C029    ignored-verbatim-tail             text lost after verbatim end                        
 warning   correctness  C068    invalid-bibliography-field-value  value is not what the field takes                   
@@ -606,8 +607,8 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx · 197.9k definitions · cached
-  packages   115 stored, 231.5 MiB
-  prepare    `satex cache build` builds 58 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +52
+  packages   113 stored, 293.4 MiB
+  prepare    `satex cache build` builds 55 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +49
 … 1 more line omitted
 ```
 
