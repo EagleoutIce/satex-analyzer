@@ -1,5 +1,6 @@
 //! The command line: one module per group of commands.
 
+pub mod board;
 pub mod cache;
 pub mod compile;
 mod graph;
@@ -276,6 +277,13 @@ pub enum Command {
         /// until Ctrl+C, and say which findings came and went.
         #[arg(short, long)]
         watch: bool,
+        /// A full-screen overview of the build (alternate screen): passes, progress, tools,
+        /// findings, history. The default of `--watch` on a terminal. q quits, r rebuilds.
+        #[arg(long, conflicts_with = "no_tui")]
+        tui: bool,
+        /// Labelled lines instead of the full screen, also with `--watch`.
+        #[arg(long)]
+        no_tui: bool,
     },
     /// Install the packages the document loads that this machine does not
     /// have.  Asks first, never elevates, and is never run by `lint --fix`.

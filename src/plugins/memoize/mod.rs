@@ -14,10 +14,92 @@ use std::path::Path;
 /// (memoize.sty `extract/no`). A document's own `extract=` option comes later and wins.
 pub const PRETEX: &str = r"\PassOptionsToPackage{extract=no}{memoize}";
 
-/// Whether the document may load memoize: its source names it, or the last pass read it (`fls`,
-/// pdfTeX's `-recorder`). [`PRETEX`] is harmless where memoize is never loaded, so a guess suffices.
-pub fn may_load(source: &str, fls: &Path) -> bool {
-    source.contains("memoize") || std::fs::read_to_string(fls).is_ok_and(|f| f.contains("/memoize.sty"))
+/// Loads memoize before the class, for a document that does not ([`auto`]). Its memos and
+/// externs go where memoize puts them by default (`JOB.memo.dir/`, `JOB.mmz`): TeX may not write
+/// into a hidden directory such as `.satex-build` (`openout_any = p`).
+pub const LOAD: &str = r"\RequirePackage{memoize}";
+
+/// What makes a picture's extern differ from the picture typeset in place: anywhere, a position
+/// on the page or an overlay class; in a picture, a reference, a counter, the date, a file.
+const PLACED: [&str; 5] = ["remember picture", "overlay", "current page", "\\tikzexternalize", "{beamer}"];
+const INSIDE: [&str; 10] =
+    ["\\label", "\\ref", "\\pageref", "\\cite", "\\the", "\\value", "\\arabic", "\\today", "\\input", "\\pgfmark"];
+
+/// The names the document defines (`\newcommand{\x}`, `\def\x` and the like): a picture that
+/// uses one may read what its code does not show.
+fn defined(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for at in [
+        "\\newcommand",
+        "\\renewcommand",
+        "\\providecommand",
+        "\\def",
+        "\\gdef",
+        "\\edef",
+        "\\xdef",
+        "\\let",
+        "\\NewDocumentCommand",
+        "\\DeclareRobustCommand",
+    ] {
+        for (i, _) in text.match_indices(at) {
+            let rest = text[i + at.len()..].trim_start_matches(['*', '{', ' ']);
+            let name: String = rest
+                .strip_prefix('\\')
+                .map(|r| r.chars().take_while(char::is_ascii_alphabetic).collect())
+                .unwrap_or_default();
+            if !name.is_empty() {
+                names.push(format!("\\{name}"));
+            }
+        }
+    }
+    names
+}
+
+/// The TikZ pictures of a document that does not load memoize itself, when there are at least
+/// `least` (0: never) and memoize gives each the output it gives typeset in place: no [`PLACED`]
+/// construct anywhere, no [`INSIDE`] one or name the document defines in a picture, no `\tikz`
+/// command (only environments are judged), and memoize is installed. The files are the main one
+/// (`source`, at `main`) and every other `.tex` file of `dir` the last pass read (`fls`): with no
+/// last pass none is known, and the answer is None.
+pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> Option<usize> {
+    let read = std::fs::read_to_string(fls).ok()?;
+    let root = dir.canonicalize().ok()?;
+    let mut paths: Vec<std::path::PathBuf> = read
+        .lines()
+        .filter_map(|l| l.strip_prefix("INPUT "))
+        .filter(|n| n.ends_with(".tex"))
+        .filter_map(|n| dir.join(n).canonicalize().ok())
+        .filter(|p| p.starts_with(&root) && main.canonicalize().ok().as_ref() != Some(p))
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    let mut texts = vec![source.to_string()];
+    texts.extend(paths.iter().map(|p| std::fs::read_to_string(p).unwrap_or_default()));
+    let all = texts.concat();
+    let bodies: Vec<&str> =
+        all.split("\\begin{tikzpicture}").skip(1).map(|b| b.split("\\end{tikzpicture}").next().unwrap_or(b)).collect();
+    let command =
+        all.match_indices("\\tikz").any(|(i, _)| !all[i + 5..].starts_with(|c: char| c.is_ascii_alphabetic()));
+    let names = defined(&all);
+    let inside = |b: &&str| {
+        INSIDE.iter().any(|p| b.contains(p))
+            || names.iter().any(|n| {
+                b.match_indices(n.as_str())
+                    .any(|(i, _)| !b[i + n.len()..].starts_with(|c: char| c.is_ascii_alphabetic()))
+            })
+    };
+    let fits = least > 0 && bodies.len() >= least && !command && !all.contains("memoize");
+    let installed =
+        || std::process::Command::new("kpsewhich").arg("memoize.sty").output().is_ok_and(|o| !o.stdout.is_empty());
+    (fits && !PLACED.iter().any(|p| all.contains(p)) && !bodies.iter().any(inside) && installed())
+        .then_some(bodies.len())
+}
+
+/// Whether the document may load memoize: its source names it, or the last pass loaded it (its
+/// `log` opens `memoize.sty`). Not the `.fls`: TikZ looks for `memoize.sty` without loading it.
+/// [`PRETEX`] is harmless where memoize is never loaded, so a guess suffices.
+pub fn may_load(source: &str, log: &Path) -> bool {
+    source.contains("memoize") || std::fs::read(log).is_ok_and(|l| l.windows(12).any(|w| w == b"/memoize.sty"))
 }
 
 /// The externs `.mmz` lists as new (`\mmzNewExtern{path}{page}{width}{height}`, memoize.sty
@@ -48,4 +130,40 @@ pub fn extractions(job: &str, at: &Path) -> Vec<([String; 3], String, String)> {
         Some((["-halt-on-error".into(), "-interaction=batchmode".into(), format!("-jobname={base}")], script, path))
     };
     wanted(&mmz, at).into_iter().filter_map(run).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// memoize is loaded by the build only where every picture's extern is the picture: enough
+    /// pictures, TikZ read by the last pass, and no reference, counter, page position or name the
+    /// document defines in one. Pins an extern that freezes a `\ref` or a `remember picture`.
+    #[test]
+    fn memoize_is_loaded_only_where_externs_equal_the_pictures() {
+        if std::process::Command::new("kpsewhich").arg("memoize.sty").output().map_or(true, |o| o.stdout.is_empty()) {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("satex-memo-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fls = dir.join("doc.fls");
+        std::fs::write(&fls, "INPUT /usr/share/texmf/tex/latex/pgf/frontendlayer/tikz.sty\n").unwrap();
+        let picture = |body: &str| format!("\\begin{{tikzpicture}}{body}\\end{{tikzpicture}}\n");
+        let doc = |body: &str, n: usize| {
+            let pictures: String = (0..n).map(|i| picture(&body.replace('N', &i.to_string()))).collect();
+            format!(
+                "\\documentclass{{article}}\n\\usepackage{{tikz}}\n\\newcommand\\mine{{x}}\n\\begin{{document}}\n{pictures}\\end{{document}}\n"
+            )
+        };
+        let least = 3;
+        let auto_in = |text: &str, fls: &Path, dir: &Path, least| auto(text, &dir.join("doc.tex"), fls, dir, least);
+        assert_eq!(auto_in(&doc("\\node{N};", least), &fls, &dir, least), Some(least));
+        assert_eq!(auto_in(&doc("\\node{N};", least - 1), &fls, &dir, least), None, "too few to gain");
+        assert_eq!(auto_in(&doc("\\node{N};", least), &fls, &dir, 0), None, "switched off");
+        for body in ["\\node{\\ref{a}};", "\\node{\\thepage};", "\\node{\\mine};", "\\node[remember picture]{N};"] {
+            assert_eq!(auto_in(&doc(body, least), &fls, &dir, least), None, "{body}");
+        }
+        assert_eq!(auto_in(&doc("\\node{N};", least), &dir.join("none.fls"), &dir, least), None, "no last pass");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

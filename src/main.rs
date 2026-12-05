@@ -659,10 +659,22 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     // A build runs on a sketch, the analysis after it: only where a logged message needs a
     // finding, and no stored explanation of that log has inputs as they are now.
     let mut compiled = None;
-    let analysis = if let Some(Command::Compile { system, incremental, view, .. }) = &cli.command {
+    let analysis = if let Some(Command::Compile { system, incremental, view, watch, tui, no_tui, .. }) = &cli.command {
         let system = if *incremental { Some("satex") } else { system.as_deref() };
         let sketch = Analysis::sketch(&source, &cli.file.iter().cloned().collect::<Vec<_>>(), &cfg, Vec::new());
         let context = Context { analysis: &sketch, source: &source, format: cli.format, links };
+        // the full screen: asked for, or a watch's on a terminal; it builds and rebuilds itself
+        let screen = (*tui || (*watch && !*no_tui))
+            && cli.format.is_text()
+            && std::env::var_os(satex::cli::compile::ASIDE).is_none();
+        if let Some(_screen) = screen.then(satex::cli::board::Screen::open).flatten() {
+            let mut out = anstream::stdout().lock();
+            let mut show = |records: &[satex::queries::query::Record]| {
+                let _ = write!(out, "{}", render::terminal_safe(&render::lint(records, links, !cli.no_group())));
+                let _ = out.flush();
+            };
+            return satex::cli::compile::watch(&context, system, &mut show, true, *watch);
+        }
         // a satex started aside explains the build its starter ran
         let build = match satex::cli::compile::Built::resumed(&context) {
             Some(None) => return Ok(()),
@@ -834,7 +846,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             let _ = write!(out, "{}", safe(&body));
             let _ = out.flush();
         };
-        satex::cli::compile::watch(&context, system, &mut show)?;
+        satex::cli::compile::watch(&context, system, &mut show, false, true)?;
     }
     Ok(())
 }

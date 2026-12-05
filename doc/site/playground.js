@@ -5757,26 +5757,36 @@
   /** A row's action button, its icon drawn: glyphs (◎ ✎ ×) came from fallback fonts, each on its own baseline. */
   const TACTS = { root: ['make this the root', '<circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.6"/>'], rename: ['rename', '<path d="M3 13l.6-2.6L10.8 3.2l2 2-7.2 7.2zM9.6 4.4l2 2"/>'], delete: ['delete', '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'] };
   const tact = (act, n) => `<button type="button" class="tact" data-act="${act}" title="${TACTS[act][0]}${act === 'root' ? '' : ` ${escape(n)}`}" aria-label="${TACTS[act][0]}"><svg viewBox="0 0 16 16" aria-hidden="true">${TACTS[act][1]}</svg></button>`;
-  const foldedDirs = new Set();
+  /** The folders opened by hand; the others start folded, but for the ones holding the open file and the root. */
+  const openDirs = new Set();
+  /** The files the project takes as given (`project.frozen`, another repository), as `satex gui` lists them. */
+  let frozenNames = new Set();
+  const FROZEN = 'frozen: read and analyzed, but no findings and no fixes (project.frozen in satex.yaml)';
   function drawTree() {
     // uploaded images and the like are listed too: they can be seen and deleted, not edited
     const names = [...new Set([...state.files, ...Object.keys(state.bins)])].sort((a, b) => a.localeCompare(b));
     const rows = [], seen = new Set();
+    const shut = (dir) => !openDirs.has(dir) && ![state.file, state.root].some((f) => f?.startsWith(dir + '/'));
+    const hidden = (n) => n.split('/').slice(0, -1).some((_, d, ps) => shut(ps.slice(0, d + 1).join('/')));
+    // a folder is frozen when every file in it is
+    const frozenDir = (dir) => names.every((n) => !n.startsWith(dir + '/') || frozenNames.has(n));
+    const ice = '<svg class="frozen" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v13M2.4 4.75l11.2 6.5M2.4 11.25l11.2-6.5"/></svg>';
     for (const n of names) {
       const parts = n.split('/');
       for (let d = 1; d < parts.length; d++) {
         const dir = parts.slice(0, d).join('/');
-        if (!seen.has(dir)) { seen.add(dir); if (![...foldedDirs].some((f) => dir.startsWith(f + '/'))) rows.push(`<div class="folder${foldedDirs.has(dir) ? ' folded' : ''}" role="treeitem" tabindex="0" data-folder="${escape(dir)}" style="--depth: ${d - 1}"><span class="tname">${escape(parts[d - 1])}</span></div>`); }
+        if (!seen.has(dir)) { seen.add(dir); if (!hidden(dir + '/')) { const ice_ = frozenDir(dir); rows.push(`<div class="folder${shut(dir) ? ' folded' : ''}${ice_ ? ' is-frozen' : ''}" role="treeitem" tabindex="0" aria-expanded="${!shut(dir)}" data-folder="${escape(dir)}" style="--depth: ${d - 1}"${ice_ ? ` title="${escape(dir)}, ${FROZEN}"` : ''}><span class="tname">${escape(parts[d - 1])}</span>${ice_ ? ice : ''}</div>`); } }
       }
-      if ([...foldedDirs].some((f) => n.startsWith(f + '/'))) continue;
+      if (hidden(n)) continue;
+      const cold = frozenNames.has(n);
       const root = n === state.root;
       if (!state.files.includes(n)) {
         rows.push(`<div class="file bin" role="treeitem" tabindex="0" data-name="${escape(n)}" style="--depth: ${parts.length - 1}" title="${escape(n)}, ${Math.ceil(state.bins[n].length / 1024)} KiB, read by the run, not editable here">` +
           `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span><span class="tacts">${tact('delete', n)}</span></div>`);
         continue;
       }
-      rows.push(`<div class="file${root ? ' root' : ''}" role="treeitem" tabindex="0" data-name="${escape(n)}" style="--depth: ${parts.length - 1}"${n === state.file ? ' aria-current="true"' : ''} title="${escape(n)}">` +
-        `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span>${root ? '<span class="rootmark" title="the root: runs and the language server read the project from here">root</span>' : ''}${tally(n)}` +
+      rows.push(`<div class="file${root ? ' root' : ''}${cold ? ' is-frozen' : ''}" role="treeitem" tabindex="0" data-name="${escape(n)}" style="--depth: ${parts.length - 1}"${n === state.file ? ' aria-current="true"' : ''} title="${escape(n)}${cold ? `, ${FROZEN}` : ''}">` +
+        `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span>${root ? '<span class="rootmark" title="the root: runs and the language server read the project from here">root</span>' : ''}${cold ? ice : ''}${tally(n)}` +
         `<span class="tacts">${!root && rootable(n) ? tact('root', n) : ''}${tact('rename', n)}${tact('delete', n)}</span></div>`);
     }
     treeBox.innerHTML = rows.join('');
@@ -5932,7 +5942,7 @@
   examplesBox.onclick = (e) => { const row = e.target.closest('[data-example]'); if (row) exampleAsked(row.dataset.example); };
   treeBox.onclick = (e) => {
     const folder = e.target.closest('[data-folder]');
-    if (folder) { const f = folder.dataset.folder; if (foldedDirs.has(f)) foldedDirs.delete(f); else foldedDirs.add(f); return drawTree(); }
+    if (folder) { const f = folder.dataset.folder; if (folder.classList.contains('folded')) openDirs.add(f); else { openDirs.delete(f); for (const d of [...openDirs]) if (d.startsWith(f + '/')) openDirs.delete(d); } return drawTree(); }
     const row = e.target.closest('[data-name]');
     if (!row || e.target.closest('.renaming')) return;
     const name = row.dataset.name, act = e.target.closest('.tact')?.dataset.act;
@@ -6087,6 +6097,15 @@
       const stem = name.replace(/\.tex$/, '');
       toast(/\.tex$/.test(name) ? `${name} added: \\input{${stem}} in ${state.root} reads it` : `${name} added`);
     });
+  }
+  /** A satex.yaml beside the root, for the project's own settings; the YAML checks it as it is typed. */
+  function newConfig() {
+    if ('satex.yaml' in state.texts) return choose('satex.yaml');
+    state.texts['satex.yaml'] = `# satex settings for this project, see satex --help and the configuration page\nproject:\n  frozen: []  # globs of files read and analyzed, but given no findings and no fixes\n`;
+    state.files.push('satex.yaml');
+    store(['satex.yaml']);
+    choose('satex.yaml');
+    toast('satex.yaml added: its settings apply to this project');
   }
   /** The project's references to a file (`\input{chapter}`, `\bibliography{refs}`), renamed with it. */
   function relink(from, to) {
@@ -7778,7 +7797,39 @@
   });
   /** The source of a point on a page opened in the editor, `word` (a word box) selected in its line when found there.
    * A word the line does not spell under a reference (its number) follows the reference, unless `follow` is false. */
+  /** A line number of the margin (lineno, a review copy): the first word of its row in the text beside it. */
+  function pdfLineNumbered(page, word) {
+    if (!word || !/^\d+$/.test(word[5])) return null;
+    const row = pdfWordsOn(page).filter((w) => w !== word && Math.abs(w[4] - word[4]) < 3 && /[\p{L}\p{N}]/u.test(w[5]));
+    const right = row.filter((w) => w[1] > word[3]).sort((a, b) => a[1] - b[1]), left = row.filter((w) => w[3] < word[1]).sort((a, b) => b[3] - a[3]);
+    // a number with text near on neither side is no margin number (a table's cell)
+    const near = right[0] && right[0][1] - word[3] < 40 ? right[0] : left[0] && word[1] - left[0][3] < 40 ? left[0] : null;
+    return near && !pdfWordsOn(page).some((w) => w[3] < word[1] && w[3] > word[1] - 30 && Math.abs(w[4] - word[4]) < 3 && w !== near) ? near : null;
+  }
+  /** Best effort, no analysis: the source line that spells the clicked word with most of its neighbours on the page,
+   * for text set away from where it was written (an abstract \maketitle sets, a caption a float moves); null if none
+   * spells two of them. Commands and braces are left out of the comparison. */
+  function pdfTextFind(page, word) {
+    const bare = (t) => t.normalize('NFKC').toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    const on = pdfWordsOn(page), i = on.indexOf(word), around = on.slice(Math.max(0, i - 4), i + 5).map((w) => bare(w[5])).filter((w) => w.length > 2);
+    const own = bare(word[5]);
+    if (!own) return null;
+    let best = null;
+    for (const file of Object.keys(state.texts)) {
+      const text = file === state.file ? editor.text() : state.texts[file];
+      if (typeof text !== 'string' || !/\.(tex|ltx|sty|cls|bib)$/.test(file)) continue;
+      text.split('\n').forEach((line, k) => {
+        const plain = line.replace(/(?<!\\)%.*/, '').replace(/\\[a-zA-Z@]+\*?/g, ' ').toLowerCase();
+        if (!plain.includes(own)) return;
+        const score = new Set(around.filter((w) => plain.includes(w))).size;
+        if (score >= 2 && (!best || score > best.score)) best = { file, line: k + 1, col: Math.max(0, line.toLowerCase().indexOf(own)), len: own.length, score };
+      });
+    }
+    return best;
+  }
   async function pdfGo(page, x, y, word, follow = true) {
+    const numbered = pdfLineNumbered(page, word);
+    if (numbered) { word = numbered; x = numbered[1] + 1; }
     const hit = pdfSource(page, x, y, word);
     if (!hit) return;
     const text = state.texts[hit.file]?.split('\n')[hit.line - 1] ?? '';
@@ -7793,6 +7844,12 @@
     const from = !span && word ? readAt(hit.file, hit.line, word[5]) : null;
     if (from) {
       await openPlace(from.file, { line: from.line - 1, character: from.col - 1 }, { line: from.end[0] - 1, character: from.end[1] });
+      return pdfFollow(true);
+    }
+    // the analysis has not said yet (or cannot): the text itself, found in the files
+    const found = !span && word ? pdfTextFind(page, word) : null;
+    if (found) {
+      await openPlace(found.file, { line: found.line - 1, character: found.col }, { line: found.line - 1, character: found.col + found.len });
       return pdfFollow(true);
     }
     let start = { line: hit.line - 1, character: span?.[0] ?? 0 };
@@ -14044,7 +14101,8 @@
     outBox.hidden = true;
   }
   /** `satex gui`: the project is the folder it serves, its texts read from there (src/cli/gui/mod.rs). */
-  async function openLocal({ dir, name, root, files }) {
+  async function openLocal({ dir, name, root, files, frozen = [] }) {
+    frozenNames = new Set(frozen);
     $('play-exsect').hidden = true;
     const names = files.filter(([n, bytes]) => TEXT.test(n) && bytes <= LIMIT).map(([n]) => n), texts = {};
     let shown = 0;
@@ -14116,11 +14174,12 @@
   // fixed, placed under its button: the tree clips and the editor's layers would cover an inner one
   $('play-upload').onclick = (e) => {
     upMenu.hidden = !upMenu.hidden;
+    upMenu.querySelector('[data-pick=config]').hidden = 'satex.yaml' in state.texts;
     if (upMenu.hidden) return;
     const r = e.currentTarget.getBoundingClientRect();
     Object.assign(upMenu.style, { left: `${Math.max(4, Math.min(r.left, innerWidth - upMenu.offsetWidth - 8))}px`, top: `${r.bottom + 4}px` });
   };
-  upMenu.onclick = (e) => { const b = e.target.closest('[data-pick]'); if (!b) return; upMenu.hidden = true; if (b.dataset.pick === 'new') newFile(); else if (b.dataset.pick === 'document') newDocument(); else $(`play-${b.dataset.pick}`).click(); };
+  upMenu.onclick = (e) => { const b = e.target.closest('[data-pick]'); if (!b) return; upMenu.hidden = true; if (b.dataset.pick === 'new') newFile(); else if (b.dataset.pick === 'config') newConfig(); else if (b.dataset.pick === 'document') newDocument(); else $(`play-${b.dataset.pick}`).click(); };
 
   // ---------------------------------------------------------------- new document
 

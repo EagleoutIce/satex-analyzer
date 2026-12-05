@@ -208,7 +208,11 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     for (file, name) in &copied {
         let to = dir.join(name);
         std::fs::create_dir_all(to.parent().unwrap_or(&dir)).map_err(|e| e.to_string())?;
-        std::fs::copy(file, &to).map_err(|e| format!("{}: {e}", file.display()))?;
+        match std::fs::copy(file, &to) {
+            // gone since the listing (a build or an editor renamed it): the build goes without it
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            r => _ = r.map_err(|e| format!("{}: {e}", file.display()))?,
+        }
     }
     for (name, text) in request["files"].as_object().into_iter().flatten() {
         let bytes = text.as_str().map(|t| t.as_bytes().to_vec()).or_else(|| Some(unb64(text["b64"].as_str()?)));
@@ -225,7 +229,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         ["compile.system=satex", "compile.explain=false"].iter().chain(&sets).flat_map(|s| ["--set", s]).collect();
     // the last build of this lineage seeds this one, as latexmk's directory would
     let lineage = request_key(&json!({ "main": main, "at": request["at"], "sets": sets }));
-    seed(root, &dir, &lineage);
+    seed(root, &dir, &lineage, base);
     // A slice is a project of its own: the main file cut down, the local files it needs.
     let work = match request["at"].as_str() {
         Some(at) => {
@@ -428,7 +432,7 @@ fn mirror(w: &Path, dir: &Path) -> std::io::Result<()> {
 }
 
 /// Copies the build files and satex's build state of the newest build of `lineage` into `dir`.
-fn seed(root: &Path, dir: &Path, lineage: &str) {
+fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>) {
     let mut builds: Vec<PathBuf> =
         std::fs::read_dir(root).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).collect();
     builds.sort();
@@ -437,7 +441,23 @@ fn seed(root: &Path, dir: &Path, lineage: &str) {
         .rev()
         .find(|b| b != dir && std::fs::read_to_string(b.join(LINEAGE)).is_ok_and(|l| l == lineage));
     let _ = std::fs::write(dir.join(LINEAGE), lineage);
-    let Some(last) = last else { return };
+    // a first build starts from the project's own (its .aux, .bbl, .toc): fewer passes, as latexmk
+    // gets from its directory. Not its build state: that names the project's files, not this copy's.
+    let Some(last) = last else {
+        let Some(base) = base else { return };
+        let out = crate::project::build_files::Project::discover(base)
+            .output_dir()
+            .map_or(base.to_path_buf(), |(d, _)| base.join(d));
+        for e in std::fs::read_dir(&out).into_iter().flatten().flatten() {
+            let (from, name) = (e.path(), e.file_name());
+            let ext = from.extension().and_then(|e| e.to_str()).unwrap_or_default();
+            if e.file_type().is_ok_and(|t| t.is_file()) && crate::cli::compile::rests(ext) && !dir.join(&name).exists()
+            {
+                let _ = std::fs::copy(&from, dir.join(&name));
+            }
+        }
+        return;
+    };
     for from in walkdir(&last) {
         let Ok(name) = from.strip_prefix(&last) else { continue };
         let ext = name.extension().and_then(|e| e.to_str()).unwrap_or_default();
@@ -706,9 +726,18 @@ pub fn inputs(dir: &Path) -> Vec<(PathBuf, String)> {
             || matches!(&*ext, "log" | "fls" | "fdb_latexmk" | "synctex" | "blg" | "bcf" | "ilg" | "glg" | "xdv")
             || name.ends_with(".synctex.gz")
             || name.ends_with(".run.xml")
+            // an engine's file in the making (`job.synctex(busy)`), renamed when its pass ends
+            || name.ends_with("(busy)")
     };
-    let hidden_dir = |e: &ignore::DirEntry| {
-        e.depth() > 0 && e.file_type().is_some_and(|t| t.is_dir()) && e.file_name().to_string_lossy().starts_with('.')
+    // another build's output directory (the latexmkrc's, or one satex's own build keeps state in):
+    // what it holds the build writes itself, and a build running there renames files under the copy
+    let out = crate::project::build_files::Project::discover(dir).output_dir().map(|(d, _)| dir.join(d));
+    let hidden_dir = move |e: &ignore::DirEntry| {
+        e.depth() > 0
+            && e.file_type().is_some_and(|t| t.is_dir())
+            && (e.file_name().to_string_lossy().starts_with('.')
+                || out.as_deref() == Some(e.path())
+                || e.path().join(crate::cli::compile::KEEP).is_dir())
     };
     let more =
         ignore::WalkBuilder::new(dir).standard_filters(false).filter_entry(move |e| !hidden_dir(e)).build().flatten();

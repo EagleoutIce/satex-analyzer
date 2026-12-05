@@ -107,9 +107,16 @@ fn arara_directives_pick_arara_and_unknown_systems_are_named() {
     assert!(!out.status.success() && stderr.contains("latexmk, arara, tectonic"), "{stderr}");
 }
 
+/// A cache of the project's own under its keep, gone with the project: its formats are made anew
+/// each test run (the suite's cache would keep them across runs).
+fn own_cache(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join(".satex-build/cache")
+}
+
 /// satex's own build (`--system satex`) in `dir`, explained by rules only: its findings and stderr.
 fn satex_build(dir: &std::path::Path, main: &str) -> (Vec<serde_json::Value>, String) {
     let out = crate::support::satex()
+        .env("SATEX_CACHE", own_cache(dir))
         .args(["compile", "-f", main, "--format", "json", "--system", "satex"])
         .args(["--set", "limits.seconds=0", "--set", "compile.explain=false"])
         .current_dir(dir)
@@ -123,7 +130,9 @@ fn satex_build(dir: &std::path::Path, main: &str) -> (Vec<serde_json::Value>, St
 /// when the dump and its proof are done. No build waits for it, so a test that wants the next
 /// build to read the format does.
 fn dumped(dir: &std::path::Path, job: &str) {
-    let key = dir.join(".satex-build").join(format!("{job}.key"));
+    // the build names its format's place (satex's cache) in the keep
+    let at = std::fs::read_to_string(dir.join(".satex-build").join(format!("{job}.format"))).unwrap();
+    let key = std::path::PathBuf::from(at).with_extension("key");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !key.is_file() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -452,7 +461,8 @@ fn a_build_returns_before_its_explanation_and_shows_it_later() {
 /// mylatexformat replays the preamble's `\\openout`s at `\\begin{document}`, and glossaries'
 /// `\\makeglossaries` before another package breaks that replay ("Extra \\fi" in `\\MYLATEX@opens`),
 /// though a plain run has no error. The dump proves its format on an empty body before any pass
-/// reads it. Pins: the format build reporting errors pdflatex has not, and a pass lost to finding out.
+/// reads it, and the board says it is unusable and why. Pins: the format build reporting errors
+/// pdflatex has not, and a pass lost to finding out.
 #[test]
 fn a_preamble_the_format_breaks_is_read_by_the_run() {
     let tools = ["pdflatex", "kpsewhich"];
@@ -473,6 +483,9 @@ fn a_preamble_the_format_breaks_is_read_by_the_run() {
         assert!(rows.iter().all(|r| r["severity"] != "error"), "build {build}: {rows:?}\n{said}");
         // the dump's proof found the break: no pass ever reads this format
         assert!(!said.contains("-fmt="), "build {build}: {said}");
+        // and the board says why, once the dump is done
+        let refused = said.contains("satex: format: unusable (breaks at \\begin{document})");
+        assert!(build == 0 || refused, "build {build}: {said}");
         dumped(&dir, "m");
         std::fs::write(dir.join("m.tex"), doc.replace("Hi.", "Ho.")).unwrap();
     }
@@ -839,4 +852,199 @@ fn a_warm_build_writes_what_a_fresh_build_writes() {
     };
     assert_eq!(said(&warm.1), said(&fresh.1), "the log differs");
     assert!(warm.2 == fresh.2 && !fresh.2.is_empty(), "the SyncTeX data differs");
+}
+
+/// Off a terminal the board says each step as `satex: label: text`: the plan, the format's state,
+/// every pass. The format lives in satex's cache, keyed by project and preamble: fresh it is
+/// dumped aside, then used, and a preamble edit dumps another beside it (a preamble switched back
+/// to finds its own). Each pass's output counts are stored for the next build's progress bar.
+/// Pins a format said to be used where it is not, one shared by two preambles, and lost stats.
+#[test]
+fn the_board_says_the_formats_state_build_by_build() {
+    if !crate::support::installed()
+        || satex::project::paths::which("pdflatex").is_err()
+        || std::process::Command::new("kpsewhich")
+            .arg("mylatexformat.ltx")
+            .output()
+            .map_or(true, |o| o.stdout.is_empty())
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-board"));
+    let doc = |preamble: &str, body: &str| {
+        format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    let format = || std::fs::read_to_string(dir.join(".satex-build/doc.format")).unwrap();
+    std::fs::write(dir.join("doc.tex"), doc("", "First.")).unwrap();
+    let (_, said) = satex_build(&dir, "doc.tex");
+    for line in
+        ["satex: plan: pdflatex doc.tex", "satex: format: dumping the preamble's format aside", "satex: pass 1: "]
+    {
+        assert!(said.contains(line), "no `{line}`: {said}");
+    }
+    let passes = said.matches("satex: pass ").count();
+    let stats = std::fs::read_to_string(dir.join(".satex-build/doc.stats")).unwrap();
+    assert_eq!(stats.lines().count(), passes, "one line of counts per pass: {stats}");
+    assert!(format().starts_with(own_cache(&dir).join("formats").to_str().unwrap()), "{}", format());
+    dumped(&dir, "doc");
+    std::fs::write(dir.join("doc.tex"), doc("", "Second.")).unwrap();
+    let (_, said) = satex_build(&dir, "doc.tex");
+    assert!(said.contains("satex: format: used") && said.contains("-fmt="), "{said}");
+    let first = format();
+    std::fs::write(dir.join("doc.tex"), doc("\\usepackage{amsmath}", "Second.")).unwrap();
+    let (_, said) = satex_build(&dir, "doc.tex");
+    assert!(said.contains("satex: format: dumping the preamble's format aside"), "{said}");
+    assert_ne!(format(), first, "another preamble, another format");
+    assert!(std::path::Path::new(&first).with_extension("fmt").is_file(), "the last preamble's format is kept");
+    dumped(&dir, "doc");
+}
+
+/// A `satex compile --watch` started in `dir` with `args`, its stderr and stdout read as they come.
+struct Watching {
+    child: std::process::Child,
+    said: std::sync::Arc<std::sync::Mutex<String>>,
+}
+
+impl Watching {
+    fn start(dir: &std::path::Path, args: &[&str]) -> Watching {
+        let mut child = crate::support::satex()
+            .args(["compile", "-f", "doc.tex", "--watch", "--no-tui", "--system", "satex"])
+            .args(["--set", "compile.explain=false"])
+            .args(args)
+            .current_dir(dir)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let said = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        for stream in [
+            Box::new(child.stderr.take().unwrap()) as Box<dyn std::io::Read + Send>,
+            Box::new(child.stdout.take().unwrap()),
+        ] {
+            let said = said.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut chunk = [0u8; 4096];
+                while let Ok(n @ 1..) = stream.read(&mut chunk) {
+                    said.lock().unwrap().push_str(&String::from_utf8_lossy(&chunk[..n]));
+                }
+            });
+        }
+        Watching { child, said }
+    }
+
+    /// Waits until what it said past `from` holds `what`: the end of that, for the next wait.
+    fn wait(&self, from: usize, what: &str) -> usize {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            let said = self.said.lock().unwrap().clone();
+            if let Some(at) = said.get(from..).and_then(|s| s.find(what)) {
+                return from + at + what.len();
+            }
+            assert!(std::time::Instant::now() < until, "no `{what}` after {from}: {said}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    fn said(&self) -> String {
+        self.said.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+use std::io::Read as _;
+
+/// A watch survives a build that fails and builds again at the edit that fixes it, saying what
+/// came and went. Pins a watch that ends at the first TeX error or misses the fix.
+#[test]
+fn a_watch_recovers_from_a_failing_build() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-watch"));
+    let doc = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    std::fs::write(dir.join("doc.tex"), doc("Fine.")).unwrap();
+    let watch = Watching::start(&dir, &[]);
+    let at = watch.wait(0, "satex: watch: watching");
+    std::fs::write(dir.join("doc.tex"), doc("Broken \\undefinedcommand.")).unwrap();
+    // the first rebuild shows its findings: the error, explained by its rule
+    let at = watch.wait(at, "Undefined control sequence");
+    let at = watch.wait(at, "satex: watch: watching");
+    std::fs::write(dir.join("doc.tex"), doc("Fixed.")).unwrap();
+    watch.wait(at, "satex: findings: 0 (+0 new, −1 fixed)");
+}
+
+/// A watch skips the build of an edit pdfTeX cannot read: inside a comment, by the analysis'
+/// incremental plugins (`comment_edit`). After a `\catcode` makes `%` a character, the same edit
+/// is text and is built. Pins a skip that keeps a stale PDF and a watch that builds for comments.
+#[test]
+fn a_watch_skips_only_edits_pdftex_cannot_read() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    for (live, body) in [(false, "Text. % NOTE\n"), (true, "\\catcode`\\%=12\nText % NOTE\n")] {
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-compile-skip-{live}")));
+        let doc = |note: &str| {
+            format!(
+                "\\documentclass{{article}}\n\\begin{{document}}\n{}\\end{{document}}\n",
+                body.replace("NOTE", note)
+            )
+        };
+        std::fs::write(dir.join("doc.tex"), doc("first")).unwrap();
+        let watch = Watching::start(&dir, &[]);
+        // the run that judges edits is made aside: the watch builds every edit until it is there
+        let at = watch.wait(0, "satex: skips: ready");
+        std::fs::write(dir.join("doc.tex"), doc("second")).unwrap();
+        let what = if live { "satex: changed: doc.tex" } else { "unchanged output, skipped (comment_edit)" };
+        let at = watch.wait(at, what);
+        assert!(!watch.said()[..at].contains(if live { "skipped" } else { "satex: changed:" }), "{}", watch.said());
+    }
+}
+
+/// `satex compile --tui` takes the terminal's alternate screen and gives it back at `q`: run
+/// in a pseudo-terminal (`script`), the screen shows its header, and the output ends on the
+/// main screen. Pins a terminal left in raw mode or on the alternate screen.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_full_screen_gives_the_terminal_back_at_q() {
+    if !crate::support::installed() || ["pdflatex", "script"].iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-tui"));
+    std::fs::write(dir.join("doc.tex"), "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n").unwrap();
+    let command =
+        format!("{} compile -f doc.tex --tui --system satex --set compile.explain=false", env!("CARGO_BIN_EXE_satex"));
+    let mut child = std::process::Command::new("script")
+        .args(["-qfec", &command, "/dev/null"])
+        .env("SATEX_CACHE", crate::support::test_cache())
+        .env("SATEX_NO_SETUP", "1")
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    let (enter, leave) = ("\x1b[?1049h", "\x1b[?1049l");
+    let mut seen = Vec::new();
+    let mut chunk = [0u8; 4096];
+    // the build's end on the screen, then q
+    while !String::from_utf8_lossy(&seen).contains("History") || !String::from_utf8_lossy(&seen).contains(" ok") {
+        let n = out.read(&mut chunk).unwrap();
+        assert!(n > 0, "the screen ended early: {}", String::from_utf8_lossy(&seen));
+        seen.extend_from_slice(&chunk[..n]);
+    }
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), b"q").unwrap();
+    out.read_to_end(&mut seen).unwrap();
+    let status = child.wait().unwrap();
+    let seen = String::from_utf8_lossy(&seen);
+    let (opened, closed) = (seen.find(enter), seen.rfind(leave));
+    assert!(status.success(), "{seen}");
+    assert!(opened.zip(closed).is_some_and(|(o, c)| o < c), "the screen was not left: {seen}");
+    assert!(seen.contains("satex compile  doc.tex"), "{seen}");
 }

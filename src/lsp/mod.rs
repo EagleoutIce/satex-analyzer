@@ -916,18 +916,8 @@ fn route(path: &Path, text: &str) -> String {
 /// holds for ([`Reuse::Fresh`] or [`Reuse::Shifted`]), so no read of it tokenized what they change
 /// (tex.web § 347) and pdfTeX runs alike on both. The project files it read must be the client's.
 fn holds(docs: &HashMap<Uri, Doc>, uri: &Uri, texts: &Holds) -> Option<&'static str> {
-    use plugins::incremental::{Edit, Reuse, decide};
     let doc = docs.get(uri)?;
     let (analysis, read) = (doc.analysis.as_deref()?, doc.analyzed.as_deref()?);
-    // A file read past the mouth (`\openin`, `\pdfmdfivesum file`: `Facts::found`, every one noted while
-    // under the limit) may show any byte of it in the PDF, comments too. LaTeX's `\IfFileExists` opens
-    // each `\input` file so: coarse, only the main file's edits skip then.
-    let raw = &analysis.facts.found;
-    if raw.len() >= analysis.settings.limits.facts
-        || raw.iter().any(|p| Path::new(p).file_name() == doc.path.file_name())
-    {
-        return None;
-    }
     // Every other project file the run read, as it read it, is the client's (the same in both builds,
     // which the client checks). Matched by base name: two files of one name must both be alike.
     let base = |p: &str| Path::new(p).file_name().map(|n| n.to_os_string());
@@ -945,13 +935,29 @@ fn holds(docs: &HashMap<Uri, Doc>, uri: &Uri, texts: &Holds) -> Option<&'static 
             return None;
         }
     }
-    let name = doc.path.display().to_string();
+    output_holds(analysis, &doc.path, read, &[&texts.built, &texts.now])
+}
+
+/// The incremental plugin by which pdfTeX runs alike on each of `texts` of the file `path` as on
+/// `read`, the text `analysis` read of it (every other file alike): each must be an edit that run
+/// holds for ([`Reuse::Fresh`] or [`Reuse::Shifted`]), so no read of it tokenized what it changes
+/// (tex.web § 347). `satex/holds` and `satex compile`'s skip ask it.
+pub fn output_holds(analysis: &Analysis, path: &Path, read: &str, texts: &[&str]) -> Option<&'static str> {
+    use plugins::incremental::{Edit, Reuse, decide};
+    // A file read past the mouth (`\openin`, `\pdfmdfivesum file`: `Facts::found`, every one noted while
+    // under the limit) may show any byte of it in the PDF, comments too. LaTeX's `\IfFileExists` opens
+    // each `\input` file so: coarse, only the main file's edits skip then.
+    let raw = &analysis.facts.found;
+    if raw.len() >= analysis.settings.limits.facts || raw.iter().any(|p| Path::new(p).file_name() == path.file_name()) {
+        return None;
+    }
+    let name = path.display().to_string();
     let mut by = "same";
-    for text in [&texts.built, &texts.now] {
-        if text == read {
+    for text in texts {
+        if *text == read {
             continue;
         }
-        if route(&doc.path, read) != route(&doc.path, text) {
+        if route(path, read) != route(path, text) {
             return None;
         }
         match decide(&Edit::new(analysis, &name, read, text)?)? {

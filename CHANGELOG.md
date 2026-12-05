@@ -41,6 +41,38 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **The prompt no longer covers the page's last lines.** Its examples fold into one line.
 
+### Links
+
+- `feat` **`dead-link` and `moved-link` check the document's and the cited entries' URLs and DOIs.** Off unless `lints.links.network` is on in your own config. Answers are cached, requests bounded per host, a moved link gets a fix to its new place.
+- `feat` **`malformed-doi` and `malformed-url` check links as written.** A DOI in any spelling (`doi:`, a resolver link, `%2F`) is fixed to the bare DOI. A URL without scheme, with a space or a `%` that breaks an argument is reported. `duplicate-bibliography-work` now matches a DOI in any spelling.
+- `feat` **`redundant-url`, `unprinted-link` and `doi-in-url-field` read what the bibliography style prints.** biblatex's `doi` and `url` options and the `.bst`'s functions come from the run: a link printed twice gets a fix, one never printed names the option that shows it.
+
+### Compile
+
+- `feat` **`satex compile` says what the build does, and `--watch` rebuilds on each change.** One labelled line per step: the plan with the passes it expects from the last build, the speedups in play (dumped preamble, warm engine), each pass with how it ran and why another follows, BibTeX, Biber and makeindex run or skipped, and the end. On a terminal TeX's own output stays in its log. `--watch` waits on the files the build read, rebuilds only when their contents change (a touch or a save of the same text does not), takes a burst of saves as one change, and says which findings came and went.
+- `feat` **`satex compile --tui`: a full-screen overview, the default of `--watch` on a terminal.** Header with document, engine, build system, format and warm engine, passes as a timeline with times and bars, the running pass's progress, tools, findings by file, the build history and a log. Redrawn on events and resizes, `q` quits and gives the terminal back (also on a panic), `r` rebuilds. `--no-tui` keeps the lines.
+- `feat` **A progress bar per pass on a terminal.** It follows the engine's output (files opened, pages shipped, also of the warm engine) against the last build's like pass, stored in `.satex-build`, and spins where there is none.
+- `feat` **The board says the format's state each build: used, being dumped, unusable and why, or none and why.** Formats live in satex's cache, keyed by project and preamble, so a preamble switched back to finds its own. `compile.formats` bounds how many stay.
+- `feat` **memoize where it helps.** With `compile.memoize`, a pdfLaTeX document with at least `compile.memoize_pictures` TikZ pictures, none with a reference, counter, page position or overlay, gets memoize loaded by the build: unchanged pictures come from their externs. A one-pass build is timed with and without it, and memoize stays off where it is slower (it costs the preamble format).
+- `fix` **A TikZ document keeps its preamble format.** TikZ looks for `memoize.sty`, which the build took for memoize being loaded and read the preamble every pass. Only a log that loads memoize counts now.
+- `fix` **The build's `.fls` is written when the format lives on another file system.** pdfTeX starts its recorder file beside the format and renames it at the job's start: passes now name the format through a link in `.satex-build`.
+- `perf` **A watch skips builds whose edit pdfTeX cannot read.** An edit inside a comment or a run of skipped spaces of the main file, as the analysis' incremental plugins judge it (`compile.skip`), says "unchanged output, skipped". A `%` made a character by `\catcode` is built.
+- `perf` **The up-to-date check reads a file only when its metadata changed** (device, inode, size, times, git's racy rule): an unchanged build no longer hashes every file it read.
+- `fix` **Builds of one document wait for each other.** A second `satex compile` (a watch, the gui, another shell) waits for the running one instead of writing the same `.aux` and SyncTeX file at once.
+- `fix` **A gui build no longer copies another build's output.** It skips the project's output directory and files still in the making (`job.synctex(busy)`); a file gone during the copy is left out instead of failing the build.
+- `perf` **The gui reuses the project's own build.** Its first build starts from the project's `.aux`, `.bbl` and `.toc`, and a preamble format dumped for the project serves its copies too: the format's key names the project's files by their place in it.
+
+### Site
+
+- `fix` **`satex gui` builds see the project's ignored files.** A style a script generates or a figure a `.gitignore` names was left out of the build's copy, and the build stopped at "File not found". Hidden folders and old build files stay out.
+- `fix` **`satex gui` opens a project without writing every file back.** It counts the files still loading ("Fetching 12 files…"), and a Compile asked for meanwhile builds once they are in.
+- `fix` **The file tree's row buttons line up.** Icons of one size sit on the row's middle, over its end while hovered; names use the whole width otherwise.
+- `feat` **Go to a file (Ctrl+P) and search the project (Ctrl+Shift+F).** Hits by file and line; Enter or a click opens the place. The magnifier in the file tree opens it too.
+- `feat` **The file tree starts with its folders folded** but for the ones holding the open file and the root.
+- `feat` **Frozen files and folders are marked in the file tree.** `satex gui` lists the files `project.frozen` and `freeze_other_repositories` take as given; a folder is marked when all its files are.
+- `feat` **The + menu adds a satex.yaml** when the project has none.
+- `feat` **A click in the PDF finds text set away from where it was written, without waiting for the analysis.** An abstract `\maketitle` sets opens in the file that holds it: the clicked word and its neighbours are looked up in the project's files. A click on a margin line number (lineno, a review copy) goes to that line's text.
+
 ### Accessibility
 
 - `feat` **acmart's `\Description` becomes alternative text.** Under tagging the description never reaches the PDF: `graphic-without-alt` says so and copies its text into `alt={…}`, and the accessibility widget offers it with one click. The new rule `figure-without-description` reports acmart's warning for a figure without one.
@@ -167,10 +199,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Site
 
-- `fix` **`satex gui` builds see the project's ignored files.** A style a script generates or a figure a `.gitignore` names was left out of the build's copy, and the build stopped at "File not found". Hidden folders and old build files stay out.
-- `fix` **`satex gui` opens a project without writing every file back.** It counts the files still loading ("Fetching 12 files…"), and a Compile asked for meanwhile builds once they are in.
-- `fix` **The file tree's row buttons line up.** Icons of one size sit on the row's middle, over its end while hovered; names use the whole width otherwise.
-- `feat` **Go to a file (Ctrl+P) and search the project (Ctrl+Shift+F).** Hits by file and line; Enter or a click opens the place. The magnifier in the file tree opens it too.
 - `feat` **The playground's examples compile without a download.** The site build runs each example with pdfLaTeX and ships every TeX Live file the build reads, fonts too, beside the playground. Compile in the browser now asks the site first and the package server only for the rest. What TeX Live lacks (a font's `.vf`) is asked of nobody, and an example whose build looks for a missing file is reported by the build.
 - `feat` **The font picker offers what the engine can set, each with a sample.** pdfLaTeX offers the font packages installed (EB Garamond, Fira Sans, Kp Fonts, STIX Two, XCharter and more), fontspec the OpenType fonts, plus the machine's own fonts as a list to filter. Each offer shows "Aa Bb 123" as TeX sets it, drawn into the preview sheet with the TikZ pictures (`font:` sprites), which the site ships.
 - `fix` **The showcase videos are recorded on an idle machine only, one compiling take at a time, at low priority.** Taken during a busy build they showed a compile five times as slow as it is and loaded the machine further (`SATEX_SHOTS=force` records anyway).
@@ -217,7 +245,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Compile
 
-- `feat` **`satex compile` says what the build does, and `--watch` rebuilds on each change.** One labelled line per step: the plan with the passes it expects from the last build, the speedups in play (dumped preamble, warm engine), each pass with how it ran and why another follows, BibTeX, Biber and makeindex run or skipped, and the end. On a terminal TeX's own output stays in its log. `--watch` waits on the files the build read, rebuilds only when their contents change (a touch or a save of the same text does not), takes a burst of saves as one change, and says which findings came and went.
 - `fix` **Compile in the browser finds packages again after downloads were switched off.** An empty source list now means the site's list, a build with downloads off no longer marks packages as missing for a week, and a missing file says that downloads are off.
 - `fix` `TL 2019` **`satex compile` rests on TeX Live 2019**: the first pass's `.aux` follows the installed kernel, which never writes `\@abspage@last`.
 - `perf` **`compile.warm` is on by default on Linux.** A build whose preamble has a format leaves one pdfTeX waiting for the next build in the same clock minute and says so; it ends a second after that minute. Small edits rebuild in about half the time.

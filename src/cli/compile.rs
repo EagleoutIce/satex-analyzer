@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::board::Board;
 use super::{Context, Output};
 use crate::queries::query::Record;
 use serde_json::json;
@@ -155,68 +156,235 @@ impl Place {
 /// contents (an editor's touch or a save of the same text rebuilds nothing), then build again
 /// and show the findings, with what came and went since the last build. Saves in a burst are one
 /// change, a change during a build is seen at its end, and the build's own files are not watched.
-pub fn watch(context: &Context, system: Option<&str>, show: &mut dyn FnMut(&[Record])) -> Result<(), String> {
+/// `first`: build before the first wait. `auto`: rebuild on changes (else only on the screen's
+/// `r`). On the full screen ([`super::board::Screen`]) the findings go to the screen, and to
+/// `show` once it quits.
+pub fn watch(
+    context: &Context,
+    system: Option<&str>,
+    show: &mut dyn FnMut(&[Record]),
+    first: bool,
+    auto: bool,
+) -> Result<(), String> {
+    use super::board::{QUIT, REBUILD, screen};
+    use std::sync::atomic::Ordering::SeqCst;
     let place = Place::of(context.analysis);
     let board = Board::new();
     let key = |r: &Record| format!("{:?}{:?}{:?}", r.get("file"), r.get("line"), r.get("message"));
     let mut last: Vec<String> = Vec::new();
+    let mut shown: Vec<Record> = Vec::new();
     let (mut builds, mut files) = (0u32, Vec::new());
+    let mut pending = first;
+    // the main file's text the PDF is of, and the run an edit of it is judged by ([`skips`])
+    // without `first` the caller built the file as it is now
+    let mut built: Option<String> = if first { None } else { std::fs::read_to_string(&place.main).ok() };
+    let mut judge: Option<Judge> = None;
+    // seconds of the last build: a run is made again only while it is the cheaper
+    let mut building = 0.0;
+    let ours = whole(context.analysis).then_some(context.source);
+    let skip = context.analysis.settings.compile.skip;
     loop {
-        // a build that broke off read fewer files: the set only grows, so a fix there still rebuilds
-        files.extend(watched(&place, context.analysis));
-        files.sort_unstable();
-        files.dedup();
-        let mut seen = contents(&files);
-        let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
-        board.fresh("watch", &format!("watching {count}, auto-rebuild"));
-        let changed = loop {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            let now = contents(&files);
-            if now != seen {
-                // a save in parts: wait until the files hold still
-                std::thread::sleep(std::time::Duration::from_millis(120));
-                let settled = contents(&files);
-                if settled == now {
-                    break files
-                        .iter()
-                        .zip(seen.iter().zip(&now))
-                        .filter(|(_, (a, b))| a != b)
-                        .map(|(f, _)| f.clone())
-                        .collect::<Vec<_>>();
-                }
-                seen = settled;
+        if !pending {
+            // an edit is judged by a run of the built text: the one given, else one made aside,
+            // again for a new text while the last one took less than a build
+            let stale = judge.as_ref().is_none_or(|j| Some(&j.text) != built.as_ref() && j.cheaper(building));
+            if skip
+                && ours.is_none()
+                && stale
+                && let Some(text) = &built
+            {
+                judge = Some(Judge::start(text.clone(), place.main.clone(), context.analysis.settings.clone()));
             }
-        };
-        builds += 1;
-        let names: Vec<String> =
-            changed.iter().map(|f| f.strip_prefix(&place.dir).unwrap_or(f).display().to_string()).collect();
-        if board.tty {
-            eprintln!("\x1b[2m{}\x1b[0m", "─".repeat(60));
+            // a build that broke off read fewer files: the set only grows, so a fix there still rebuilds
+            files.extend(watched(&place, context.analysis));
+            files.sort_unstable();
+            files.dedup();
+            let mut seen = contents(&files);
+            let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
+            let what = if auto { format!("watching {count}, auto-rebuild") } else { "idle, r rebuilds".into() };
+            super::board::set(|v| v.watch = what.clone());
+            board.fresh("watch", &what);
+            let mut forced = false;
+            let changed = loop {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if QUIT.load(SeqCst) {
+                    super::board::restore();
+                    show(&shown);
+                    return Ok(());
+                }
+                if REBUILD.swap(false, SeqCst) {
+                    forced = true;
+                    break vec![place.main.clone()];
+                }
+                let now = if auto { contents(&files) } else { seen.clone() };
+                if now != seen {
+                    // a save in parts: wait until the files hold still
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    let settled = contents(&files);
+                    if settled == now {
+                        break files
+                            .iter()
+                            .zip(seen.iter().zip(&now))
+                            .filter(|(_, (a, b))| a != b)
+                            .map(|(f, _)| f.clone())
+                            .collect::<Vec<_>>();
+                    }
+                    seen = settled;
+                }
+            };
+            let names: Vec<String> =
+                changed.iter().map(|f| f.strip_prefix(&place.dir).unwrap_or(f).display().to_string()).collect();
+            if board.tty && !screen() {
+                eprintln!("\x1b[2m{}\x1b[0m", "─".repeat(60));
+            }
+            // the PDF stands where the run proves pdfTeX reads no changed byte
+            let now = std::fs::read_to_string(&place.main).ok();
+            let alone = changed == std::slice::from_ref(&place.main) && skip && !forced;
+            let by = match (ours, &judge, built.as_deref().zip(now.as_deref())) {
+                _ if !alone => None,
+                (Some(read), _, Some((b, n))) => {
+                    let run = context.analysis;
+                    crate::lsp::output_holds(run, Path::new(run.file_name(run.main_file)), read, &[b, n])
+                }
+                (None, Some(judge), Some((b, n))) => judge.holds(b, n),
+                _ => None,
+            };
+            if let Some(by) = by {
+                board.say("skipped", &format!("{}: unchanged output, skipped ({by})", names.join(", ")));
+                super::board::build_started();
+                super::board::build_ended("skipped");
+                continue;
+            }
+            board.say("changed", &format!("{} · build {}", names.join(", "), builds + 1));
         }
-        board.say("changed", &format!("{} · build {builds}", names.join(", ")));
+        built = std::fs::read_to_string(&place.main).ok();
+        let started = std::time::Instant::now();
+        pending = false;
+        builds += 1;
+        super::board::build_started();
+        super::board::set(|v| v.watch = format!("building, build {builds}"));
         // a build that cannot run says why and the watch goes on: the next edit may fix it
-        let built = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_only(context, system, false)))
-        {
-            Ok(Ok(built)) => built,
+        let done = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_only(context, system, false))) {
+            Ok(Ok(done)) => done,
             Ok(Err(e)) => {
                 board.say("failed", &e);
+                super::board::build_ended("failed");
                 continue;
             }
             Err(_) => {
                 board.say("failed", "the build crashed, waiting for the next change");
+                super::board::build_ended("crashed");
                 continue;
             }
         };
-        let Output::Lint(records) = explained(built, context.analysis, false) else { continue };
+        building = started.elapsed().as_secs_f64();
+        let Output::Lint(records) = explained(done, context.analysis, false) else { continue };
         let now: Vec<String> = records.iter().map(key).collect();
         let (came, went) =
             (now.iter().filter(|k| !last.contains(k)).count(), last.iter().filter(|k| !now.contains(k)).count());
+        let delta = format!(" (+{came} new, −{went} fixed)");
         if came + went > 0 && (builds > 1 || !last.is_empty()) {
-            board.say("findings", &format!("{} (+{came} new, −{went} fixed)", now.len()));
+            board.say("findings", &format!("{}{delta}", now.len()));
         }
-        show(&records);
+        let (errors, warnings) = tally(&records);
+        let result = match (errors, warnings) {
+            (0, 0) => "ok".to_string(),
+            (0, w) => format!("ok, {}", super::board::count(w, "warning")),
+            (e, _) => super::board::count(e, "error"),
+        };
+        super::board::build_ended(&result);
+        super::board::set(|v| {
+            v.findings = by_file(&records);
+            v.delta = if came + went > 0 { delta } else { String::new() };
+        });
+        match screen() {
+            true => shown = records,
+            false => show(&records),
+        }
         last = now;
     }
+}
+
+/// Whether `run` read the document (a sketch reads nothing) to its end: what an edit is judged by.
+fn whole(run: &crate::analysis::machine::Analysis) -> bool {
+    !run.facts.lines.is_empty() && !run.stopped()
+}
+
+/// The question to a [`Judge`]: the built text, the text now, where to answer.
+type Asked = (String, String, std::sync::mpsc::Sender<Option<&'static str>>);
+
+/// A run of the main file's `text` made on a thread of its own, which then answers by which plugin
+/// a build of an edit gives the PDF the build of another gave (`lsp::output_holds`). The watch
+/// never waits for the run: until it is there, no edit is skipped.
+struct Judge {
+    text: String,
+    /// The run's seconds, once it is there and whole.
+    done: std::sync::Arc<std::sync::Mutex<Option<f64>>>,
+    ask: std::sync::mpsc::Sender<Asked>,
+}
+
+impl Judge {
+    fn start(text: String, main: PathBuf, cfg: crate::project::config::Config) -> Judge {
+        let (ask, asked) = std::sync::mpsc::channel::<Asked>();
+        let done = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let (read, ready) = (text.clone(), done.clone());
+        // the analysis' depth needs the stack a run gets (`limits.stack`)
+        let stack = cfg.limits.stack.as_u64() as usize;
+        let _ = std::thread::Builder::new().stack_size(stack).spawn(move || {
+            // aside: its progress bars would cut into the board's lines
+            crate::util::progress::disable();
+            let started = std::time::Instant::now();
+            let run = crate::analyze(&read, Some(&main), &cfg);
+            if !whole(&run) {
+                return;
+            }
+            *ready.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(started.elapsed().as_secs_f64());
+            Board::new().fresh("skips", "ready");
+            let name = PathBuf::from(run.file_name(run.main_file));
+            for (built, now, answer) in asked {
+                let _ = answer.send(crate::lsp::output_holds(&run, &name, &read, &[&built, &now]));
+            }
+        });
+        Judge { text, done, ask }
+    }
+
+    fn secs(&self) -> Option<f64> {
+        *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether a new run is worth it: this one is done and took less than a build.
+    fn cheaper(&self, build: f64) -> bool {
+        self.secs().is_some_and(|s| s <= build)
+    }
+
+    /// The plugin by which `now` builds the PDF `built` built, once the run is there.
+    fn holds(&self, built: &str, now: &str) -> Option<&'static str> {
+        self.secs()?;
+        let (answer, answered) = std::sync::mpsc::channel();
+        self.ask.send((built.into(), now.into(), answer)).ok()?;
+        answered.recv().ok().flatten()
+    }
+}
+
+/// Errors and warnings among `records`.
+fn tally(records: &[Record]) -> (usize, usize) {
+    let errors = records.iter().filter(|r| r["severity"] == "error").count();
+    (errors, records.len() - errors)
+}
+
+/// Errors and warnings per file, the most errors first.
+fn by_file(records: &[Record]) -> Vec<(String, usize, usize)> {
+    let mut files: Vec<(String, usize, usize)> = Vec::new();
+    for r in records {
+        let file = r.get("file").and_then(|f| f.as_str()).unwrap_or("?").to_string();
+        let error = r["severity"] == "error";
+        match files.iter_mut().find(|f| f.0 == file) {
+            Some(f) => *(if error { &mut f.1 } else { &mut f.2 }) += 1,
+            None => files.push((file, usize::from(error), usize::from(!error))),
+        }
+    }
+    files.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
+    files
 }
 
 /// What a watch waits on: the files the last build's engine read (its `.fls`) and the analysis
@@ -269,7 +437,7 @@ pub fn run(context: &Context, system: Option<&str>, view: bool) -> Result<Output
 /// the last analysis made of the same message, else by its rule. Stores what an analysis gave.
 pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, analyzed: bool) -> Output {
     if let Some(records) = built.stored {
-        eprintln!("satex: explained as the last build was, nothing the analysis read changed");
+        Board::new().note("satex: explained as the last build was, nothing the analysis read changed");
         return Output::Lint(records);
     }
     let wanted = built.needs_analysis() && analysis.settings.compile.explain;
@@ -317,7 +485,8 @@ fn store(built: &Built, analysis: &crate::analysis::machine::Analysis, records: 
 #[cfg(unix)]
 fn stored(keep: &Path, job: &str, head: &str) -> Option<Vec<Record>> {
     let key = std::fs::read_to_string(keep.join(format!("{job}.explained"))).ok()?;
-    holds(key.strip_prefix(head)?).then_some(())?;
+    let written = std::fs::metadata(keep.join(format!("{job}.explained"))).and_then(|m| m.modified()).ok();
+    holds(key.strip_prefix(head)?, written).then_some(())?;
     serde_json::from_slice(&std::fs::read(keep.join(format!("{job}.explained.json"))).ok()?).ok()
 }
 /// The stamps of where kpathsea finds a file the project does not hold: its file databases
@@ -357,6 +526,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let (main, dir, job, out_dir) = (main.clone(), dir.clone(), job.clone(), out_dir.clone());
     let file = main.file_name().and_then(|f| f.to_str()).ok_or("the document has no file name")?;
     let project = &analysis.project;
+    // one build at a time per output directory: a second (a watch, the gui, another shell) waits
+    let _lock = exclusive(&place.keep(), &job)?;
     // an explanation of an earlier text, still in the making, is of no use to this build
     supersede(&place.keep(), &job);
     let log_path = out_dir.clone().unwrap_or_else(|| dir.clone()).join(format!("{job}.log"));
@@ -397,6 +568,12 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     Board::new().say("build", &format!("{chosen} {file}"));
     // only satex's own build has a line per step: the others keep the engine's output
     QUIET.set(chosen == "satex");
+    super::board::set(|v| {
+        (v.doc, v.engine, v.system) = (file.to_string(), program.to_string(), chosen.to_string());
+        if chosen != "satex" {
+            (v.format, v.plan, v.warm, v.memoize) = ("-".into(), String::new(), String::new(), String::new());
+        }
+    });
     let status = match chosen {
         // each reads its own configuration and reruns as the document needs
         "arara" => build("arara", &["--verbose"], file, &dir)?,
@@ -426,7 +603,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             // the file as the engine reads it now: the analysis may be of an older text (a watch)
             let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
             let (status, dumped) =
-                own(program, latex, &now, file, &job, &dir, &at, c.passes, warm, &c.clock, c.memoize)?;
+                own(program, latex, &now, file, &job, &dir, &at, c, warm, &format_root(analysis, &place))?;
             preamble = dumped;
             status
         }
@@ -460,6 +637,12 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let keep = place.keep();
     let stored = stored(&keep, &job, &head).filter(|_| !logged.is_empty());
     Ok(Built { main, keep, job, logged, failed, head, stored, explaining: None })
+}
+
+/// Where preamble formats live: satex's cache (`cache.dir`), else the build's keep.
+fn format_root(analysis: &crate::analysis::machine::Analysis, place: &Place) -> PathBuf {
+    let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
+    cache.map(|c| c.join("formats")).unwrap_or_else(|| place.keep())
 }
 
 /// The build files a run reads back: equal before and after a pass, the references rest.
@@ -506,11 +689,11 @@ fn own(
     job: &str,
     dir: &Path,
     at: &Path,
-    passes: u32,
+    c: &crate::project::config::CompileConfig,
     warm: bool,
-    clock: &str,
-    memoize: bool,
+    store: &Path,
 ) -> Result<(std::process::ExitStatus, String), String> {
+    let (passes, clock, memoize) = (c.passes, c.clock.as_str(), c.memoize);
     let started = std::time::Instant::now();
     let keep = at.join(KEEP);
     std::fs::create_dir_all(&keep).map_err(|e| format!("{}: {e}", keep.display()))?;
@@ -530,9 +713,30 @@ fn own(
     // memoize's option goes before the file, as latexmk's -usepretex puts it; a dumped preamble
     // would not read it, so the passes read the preamble themselves.
     // pdfTeX reads a `%&format` line only from the file it is given: no code before it then
-    let memoize = memoize
-        && !source.starts_with("%&")
-        && crate::plugins::memoize::may_load(source, &at.join(format!("{job}.fls")));
+    let fls = at.join(format!("{job}.fls"));
+    let memoize = memoize && !source.starts_with("%&");
+    // the document's own memoize, else memoize loaded by the build where its pictures gain (`auto`):
+    // the last pass read memoize then because the build loaded it (the mark)
+    let mark = keep.join(format!("{job}.memoize"));
+    let log = at.join(format!("{job}.log"));
+    let own = crate::plugins::memoize::may_load(source, &log) && !(mark.is_file() && !source.contains("memoize"));
+    let pictures = match memoize && program == "pdflatex" && !own {
+        true => crate::plugins::memoize::auto(source, &dir.join(file), &fls, dir, c.memoize_pictures),
+        false => None,
+    };
+    // memoize gains only where its pictures cost more than its own work: a settled one-pass build's
+    // time with and without it (the mark) decides, without it first
+    let timed = |with: bool| -> Option<u64> {
+        let text = std::fs::read_to_string(&mark).ok()?;
+        text.lines().find_map(|l| l.strip_prefix(if with { "with " } else { "without " })?.parse().ok())
+    };
+    let slower = timed(true).zip(timed(false)).is_some_and(|(with, without)| with >= without);
+    let tried = pictures.is_some();
+    let pictures = pictures.filter(|_| !slower && timed(false).is_some());
+    if !tried {
+        let _ = std::fs::remove_file(&mark);
+    }
+    let memoize = memoize && (pictures.is_some() || own);
     // a warm engine reads a pipe in the main file's stead: its name stands where the file's would
     // only Linux has warm engines (cli::warm): elsewhere the pass reads the file itself
     #[cfg(target_os = "linux")]
@@ -540,7 +744,11 @@ fn own(
     #[cfg(not(target_os = "linux"))]
     let (main, piped) = (file, file.to_string());
     let given = |file: &str| match memoize {
-        true => format!("{}\\input{{{file}}}", crate::plugins::memoize::PRETEX),
+        true => format!(
+            "{}{}\\input{{{file}}}",
+            crate::plugins::memoize::PRETEX,
+            if pictures.is_some() { crate::plugins::memoize::LOAD } else { "" }
+        ),
         false => file.to_string(),
     };
     let (pretex, piped_arg) = (given(file), given(&piped));
@@ -548,8 +756,20 @@ fn own(
     if memoize {
         args.push(format!("-jobname={job}"));
     }
-    let mut dump =
-        if latex && program == "pdflatex" && !memoize { Dump::of(source, file, job, dir, &keep) } else { None };
+    // why no format is dumped, where none is
+    let none = match () {
+        _ if !latex => Some("plain TeX"),
+        _ if program != "pdflatex" => Some(program),
+        _ if memoize => Some("memoize option"),
+        _ if source.starts_with("%&") => Some("%& line"),
+        _ => None,
+    };
+    let mut dump = if none.is_none() { Dump::of(source, file, job, dir, store) } else { None };
+    let pointer = keep.join(format!("{job}.format"));
+    let _ = match &dump {
+        Some(d) => std::fs::write(&pointer, d.fmt.display().to_string()),
+        None => std::fs::remove_file(&pointer),
+    };
     let formats = |args: &[String]| args.iter().any(|a| a.starts_with("-fmt="));
     let read = |ext: &str| std::fs::read(at.join(format!("{job}.{ext}"))).unwrap_or_default();
     let rested = || -> Vec<Vec<u8>> { OWN.iter().map(|e| read(e)).collect() };
@@ -592,20 +812,35 @@ fn own(
         Some(n) if !fresh => format!("~{n} passes"),
         _ => "~2 passes (first build)".to_string(),
     };
-    let preamble = match &dump {
-        Some(d) if d.usable() => "preamble format",
-        Some(_) => "dumping preamble format",
-        None => "no preamble format",
+    let plan = format!("{program} {main}, {estimate} (max {passes})");
+    board.fresh("plan", &plan);
+    let memo_text = match pictures {
+        Some(n) => format!("memoize: auto, {n} TikZ pictures"),
+        None if memoize => "memoize externs".into(),
+        None if tried && slower => "memoize: off, slower here".into(),
+        None => String::new(),
     };
-    board.fresh("plan", &format!("{program} {main}, {estimate} (max {passes})"));
-    board.fresh("speedups", &format!("{preamble}{}", if warm { ", warm engine" } else { "" }));
+    let speedups: Vec<&str> = [(warm, "warm engine"), (!memo_text.is_empty(), memo_text.as_str())]
+        .iter()
+        .filter_map(|(on, what)| on.then_some(*what))
+        .collect();
+    if !speedups.is_empty() {
+        board.fresh("speedups", &speedups.join(", "));
+    }
+    // a stale format is dumped aside: the passes read the preamble until it is there
+    let format = match &dump {
+        None => format!("none ({})", none.unwrap_or("no preamble")),
+        Some(d) => d.state(),
+    };
+    board.fresh("format", &format);
+    prune(store, c.formats, dump.as_ref().and_then(|d| d.fmt.parent()));
+    let warm_text = if warm { "warm engine" } else { "" };
+    super::board::set(|v| (v.plan, v.format, v.warm, v.memoize) = (plan, format, warm_text.into(), memo_text));
     for t in tooled.drain(..) {
         board.say("tools", &t);
     }
-    // a stale format is dumped aside: the passes read the preamble until it is there
-    if let Some(d) = &dump {
-        d.start();
-    }
+    let stats_path = keep.join(format!("{job}.stats"));
+    let (last_stats, mut stats) = (super::board::Stats::load(&stats_path), Vec::new());
     let (mut status, mut ran, mut rest) = (None, 0, false);
     let command = |args: &[String]| -> Vec<String> {
         // web2c opens its input once before TeX does, to look for a `%&format` line: that open
@@ -620,9 +855,10 @@ fn own(
         ran += 1;
         let pass_started = std::time::Instant::now();
         if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
-            args.push(format!("-fmt={}", d.fmt.display()));
+            args.push(format!("-fmt={}", d.linked(&keep).display()));
         }
         formatted = formats(&args);
+        super::board::pass_started(ran, super::board::Stats::like(&last_stats, ran as usize, formatted));
         let pass_args: Vec<&str> = args.iter().map(String::as_str).collect();
         // the SyncTeX data names its inputs by their whole path
         let whole =
@@ -646,6 +882,7 @@ fn own(
             None => build(program, &pass_args, file, dir),
         };
         followed.finish();
+        stats.push(super::board::pass_ended(formatted));
         status = Some(ran_pass?);
         tooled = tools(job, dir, at, &keep)?;
         // an extern made now leaves its page in this pass's PDF: one more pass drops it
@@ -680,10 +917,13 @@ fn own(
             (_, true, true) => "rerun: log asks".to_string(),
             _ => "settled".to_string(),
         };
-        board.say(
-            &format!("pass {ran}"),
-            &format!("{:.2} s, {}, {why}", pass_started.elapsed().as_secs_f64(), how.join(", ")),
-        );
+        let how = how.join(", ");
+        board.say(&format!("pass {ran}"), &format!("{:.2} s, {how}, {why}", pass_started.elapsed().as_secs_f64()));
+        super::board::set(|v| {
+            if let Some(p) = v.passes.last_mut() {
+                (p.how, p.why) = (how, why);
+            }
+        });
         for t in tooled.drain(..) {
             board.say("tools", &t);
         }
@@ -704,8 +944,9 @@ fn own(
     }
     // the next build's passes read the format when it is there by now: its warm engine too
     if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
-        args.push(format!("-fmt={}", d.fmt.display()));
+        args.push(format!("-fmt={}", d.linked(&keep).display()));
     }
+    let read_fmt = dump.as_ref().filter(|_| formatted).map(|d| d.fmt.clone());
     let dumped = dump.filter(|_| formatted).map(|d| d.said()).unwrap_or_default();
     // waited for also when unused: a long-lived `satex gui` keeps no zombies
     let [databases, path] = asked.map(|c| c.and_then(|c| c.wait_with_output().ok()).map(|o| o.stdout));
@@ -714,13 +955,27 @@ fn own(
     #[cfg(unix)]
     if rest {
         let raw = std::os::unix::process::ExitStatusExt::into_raw(status);
-        let _ =
-            std::fs::write(&done, format!("{head}{raw}\n{}", reads(dir, at, job, &keep, formatted, &databases, &path)));
+        let _ = std::fs::write(
+            &done,
+            format!("{head}{raw}\n{}", reads(dir, at, job, &keep, read_fmt.as_deref(), &databases, &path)),
+        );
     }
     #[cfg(not(unix))]
     let _ = (rest, head, databases, path, clock);
     let secs = started.elapsed().as_secs_f64();
     let _ = std::fs::write(&counted, ran.to_string());
+    super::board::Stats::store(&stats_path, &stats);
+    // a candidate's settled one-pass time, by whether memoize was loaded
+    if tried
+        && rest
+        && ran == 1
+        && let Some(pass) = stats.last()
+    {
+        let with = pictures.is_some();
+        let other =
+            timed(!with).map(|t| format!("{} {t}\n", if with { "without" } else { "with" })).unwrap_or_default();
+        let _ = std::fs::write(&mark, format!("{}{} {}\n", other, if with { "with" } else { "without" }, pass.millis));
+    }
     let settled = if rest { "settled" } else { "pass limit hit, references may be stale (compile.passes)" };
     board.tell("done", &format!("{ran} pass{} in {secs:.2} s, {settled}", if ran == 1 { "" } else { "es" }));
     #[cfg(not(target_os = "linux"))]
@@ -731,7 +986,10 @@ fn own(
         let held = super::warm::start(&keep, dir, &command(&args), main, &[(PRINT_LINE.0, PRINT_LINE.1)]);
         if let Some(seconds) = held {
             match board.tty {
-                true => board.fresh("warm", "engine kept warm"),
+                true => {
+                    board.fresh("warm", "engine kept warm");
+                    super::board::set(|v| v.warm = format!("warm engine ready ({seconds} s)"));
+                }
                 false => eprintln!("satex: a pdfTeX waits {seconds} s for the next build, then ends (compile.warm)"),
             }
         }
@@ -763,7 +1021,7 @@ fn clock_key(clock: &str) -> String {
     format!("{grain} {}", env.join(" "))
 }
 
-/// A file's line of the key: its path and content hash. A directory's: its path with a slash (two
+/// A file's line of the key: its path, content hash and metadata ([`meta`]). A directory's: its path with a slash (two
 /// when `deep`) and the hash of the names in it, `deep` to every level (a file the build looked for and did not
 /// find appears there).
 #[cfg(unix)]
@@ -773,8 +1031,9 @@ fn stamp(path: &Path, deep: bool) -> String {
     if meta.as_ref().is_ok_and(|m| !m.is_file() && !m.is_dir()) {
         return format!("{}\t{:?}\n", path.display(), std::time::SystemTime::now());
     }
-    if !meta.is_ok_and(|m| m.is_dir()) {
-        return format!("{}\t{:016x}\n", path.display(), hash(&std::fs::read(path).unwrap_or_default()));
+    if !meta.as_ref().is_ok_and(|m| m.is_dir()) {
+        let said = meta.as_ref().map(|m| format!("\t{}", self::meta(m))).unwrap_or_default();
+        return format!("{}\t{:016x}{said}\n", path.display(), hash(&std::fs::read(path).unwrap_or_default()));
     }
     fn names(dir: &Path, deep: bool, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -796,20 +1055,21 @@ fn stamp(path: &Path, deep: bool) -> String {
     format!("{}{}\t{:016x}\n", path.display(), if deep { "//" } else { "/" }, hash(out.join("\n").as_bytes()))
 }
 
-/// The key of the build just run: every file its last pass and, when that read the format (`formatted`), the format's dump read or wrote
+/// The key of the build just run: every file its last pass and, when that read the format (`fmt`), the format's dump read or wrote
 /// (`-recorder`), the directories outside `dir` they are in, `dir` and the TeX search path's disk
 /// directories to every level, and kpathsea's file databases (`ls-R`): where a file found nowhere
 /// would appear.
 #[cfg(unix)]
-fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, formatted: bool, databases: &str, path: &str) -> String {
+fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, databases: &str, path: &str) -> String {
     // the dump's only when the pass read the format: one dumped aside is still being written
-    let fls = [Some(at.join(format!("{job}.fls"))), formatted.then(|| keep.join(format!("{job}.fls")))];
+    let fls = [Some(at.join(format!("{job}.fls"))), fmt.map(|f| f.with_extension("fls"))];
+    let store = fmt.and_then(Path::parent).unwrap_or(keep);
     let text: String = fls.iter().flatten().map(|f| std::fs::read_to_string(f).unwrap_or_default()).collect();
     let mut files: Vec<PathBuf> = text
         .lines()
         .filter_map(|l| l.strip_prefix("INPUT ").or_else(|| l.strip_prefix("OUTPUT ")))
         .map(|p| dir.join(p))
-        .filter(|p| !p.starts_with(keep) || p.extension().is_some_and(|e| e == "fmt"))
+        .filter(|p| !(p.starts_with(keep) || p.starts_with(store)) || p.extension().is_some_and(|e| e == "fmt"))
         .collect();
     files.extend(databases.lines().filter(|l| !l.is_empty()).map(PathBuf::from));
     // the PDF too, where a driver wrote it after the pass: a build without it is not the last one's
@@ -820,7 +1080,8 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, formatted: bool, databas
     let mut dirs: Vec<PathBuf> = files
         .iter()
         .filter_map(|f| f.canonicalize().ok()?.parent().map(Path::to_path_buf))
-        .filter(|d| !d.starts_with(&root))
+        // the format's own directory is read by no search: its `.fmt` is named whole (`-fmt=`)
+        .filter(|d| !d.starts_with(&root) && !store.canonicalize().is_ok_and(|s| *d == s))
         .collect();
     dirs.sort_unstable();
     dirs.dedup();
@@ -836,15 +1097,39 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, formatted: bool, databas
 fn current(done: &Path, head: &str) -> Option<i32> {
     let key = std::fs::read_to_string(done).ok()?;
     let (raw, rest) = key.strip_prefix(head)?.split_once('\n')?;
-    holds(rest).then(|| raw.parse().ok()).flatten()
+    let written = std::fs::metadata(done).and_then(|m| m.modified()).ok();
+    holds(rest, written).then(|| raw.parse().ok()).flatten()
 }
 
-/// Whether every line of a key (`stamp`) stamps as it did.
+/// A file's identity and change marks: device, inode, size, modification and change times in
+/// nanoseconds. Equal marks and an old enough change mean equal contents (git's index rule).
 #[cfg(unix)]
-fn holds(key: &str) -> bool {
+fn meta(m: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let ns = |s: i64, n: i64| s as i128 * 1_000_000_000 + n as i128;
+    format!("{}:{}:{}:{}:{}", m.dev(), m.ino(), m.size(), ns(m.mtime(), m.mtime_nsec()), ns(m.ctime(), m.ctime_nsec()))
+}
+
+/// Whether every line of a key (`stamp`) stamps as it did, `written` when the key was.
+#[cfg(unix)]
+fn holds(key: &str, written: Option<std::time::SystemTime>) -> bool {
     !key.is_empty()
         && key.lines().all(|l| {
             let path = l.split('\t').next().unwrap_or_default();
+            // a file whose metadata is as stamped holds unread, unless it may have changed within
+            // the clock's grain after the stamp was taken (git's racy rule): then its hash decides
+            if let [_, sum, was] = l.split('\t').collect::<Vec<_>>()[..] {
+                let now = std::fs::metadata(path);
+                let racy = |m: &std::fs::Metadata| {
+                    let at = m.modified().ok().zip(written);
+                    at.is_none_or(|(at, written)| at + std::time::Duration::from_secs(2) > written)
+                };
+                if now.as_ref().is_ok_and(|m| m.is_file() && meta(m) == was && !racy(m)) {
+                    return true;
+                }
+                let again = stamp(Path::new(path), false);
+                return again.split('\t').nth(1).map(|h| h.trim_end()) == Some(sum);
+            }
             let (path, deep) = match path.strip_suffix("//") {
                 Some(d) => (d, true),
                 None => (path.strip_suffix('/').unwrap_or(path), false),
@@ -865,7 +1150,31 @@ fn warmed(
 ) -> Option<std::process::ExitStatus> {
     #[cfg(target_os = "linux")]
     if warm {
-        let status = super::warm::take(keep, dir, command, file, log, &[PRINT_LINE])?;
+        // the engine writes its terminal to a file of the keep: followed, as a fresh one's pipe is
+        let out = keep.join("warm/out");
+        let from = std::fs::metadata(&out).map_or(0, |m| m.len());
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let tail = std::thread::spawn({
+            let done = done.clone();
+            move || {
+                use std::io::{Read, Seek};
+                let Ok(mut f) = std::fs::File::open(&out) else { return };
+                let _ = f.seek(std::io::SeekFrom::Start(from));
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let last = done.load(std::sync::atomic::Ordering::SeqCst);
+                    match f.read(&mut chunk) {
+                        Ok(n @ 1..) => super::board::feed(&chunk[..n]),
+                        _ if last => return,
+                        _ => std::thread::sleep(std::time::Duration::from_millis(30)),
+                    }
+                }
+            }
+        });
+        let status = super::warm::take(keep, dir, command, file, log, &[PRINT_LINE]);
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = tail.join();
+        let status = status?;
         if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
             eprintln!("$ {} (warm)", command.join(" "));
         }
@@ -877,41 +1186,6 @@ fn warmed(
 thread_local! {
     /// Whether this build's steps have their own lines, so the engine's output stays in its log.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// The build's state on stderr, one labelled line per step: the plan and its estimate, the
-/// speedups in play, each pass with why the next runs, the tools run or skipped.
-struct Board {
-    tty: bool,
-}
-
-impl Board {
-    fn new() -> Self {
-        Board { tty: std::io::IsTerminal::is_terminal(&std::io::stderr()) }
-    }
-    fn say(&self, label: &str, text: &str) {
-        match self.tty {
-            true => eprintln!("\x1b[1;36m{label:>9}\x1b[0m {text}"),
-            false => eprintln!("satex: {label}: {text}"),
-        }
-    }
-    /// A line said only where it differs from the last of its label (a watch's next build).
-    fn fresh(&self, label: &str, text: &str) {
-        static SAID: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-        let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !self.tty || !said.iter().any(|(l, t)| l == label && t == text) {
-            said.retain(|(l, _)| l != label);
-            said.push((label.into(), text.into()));
-            self.say(label, text);
-        }
-    }
-    /// A line scripts read as `satex: {text}` off a terminal.
-    fn tell(&self, label: &str, text: &str) {
-        match self.tty {
-            true => self.say(label, text),
-            false => eprintln!("satex: {text}"),
-        }
-    }
 }
 
 /// Unwrapped log lines keep paths and messages whole. BibTeX refuses 20000 and more ("3 is a bad bad").
@@ -966,6 +1240,7 @@ fn hash(bytes: &[u8]) -> u64 {
 /// a build that finds it stale has a `satex` of its own dump it aside ([`Dump::aside`]) and reads
 /// the preamble itself until the format is there and proven. A dump that fails, reports an error or
 /// breaks at `\begin{document}` leaves it unusable: then every pass reads the preamble.
+#[derive(Clone)]
 pub struct Dump {
     /// The format file, without its extension.
     fmt: PathBuf,
@@ -976,6 +1251,8 @@ pub struct Dump {
     main: Option<PathBuf>,
     dir: PathBuf,
     file: String,
+    /// Where the formats of all projects are.
+    root: PathBuf,
 }
 
 /// `satex`'s first argument for [`Dump::aside`], then the directory, the main file, the job and the keep.
@@ -983,7 +1260,9 @@ pub const DUMP: &str = "--compile-dump";
 
 impl Dump {
     /// The format of `source`'s preamble, None where it has none to dump.
-    fn of(source: &str, file: &str, job: &str, dir: &Path, keep: &Path) -> Option<Dump> {
+    /// It lives in `root`, in a directory of the project and preamble: another project or
+    /// preamble never takes its place, and a preamble switched back to finds its format.
+    fn of(source: &str, file: &str, job: &str, dir: &Path, root: &Path) -> Option<Dump> {
         let preamble = &source[..source.find("\\begin{document}")?];
         // a `%&format` line picks a format of its own
         if source.starts_with("%&") {
@@ -991,17 +1270,38 @@ impl Dump {
         }
         let head = format!("{:016x}\n", hash(preamble.as_bytes()));
         let main = dir.join(file).canonicalize().ok();
-        let (preamble, dir, file) = (preamble.to_string(), dir.to_path_buf(), file.to_string());
-        Some(Dump { fmt: keep.join(job), head, preamble, main, dir, file })
+        let project = format!("{}/{job}", dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).display());
+        let at = root.join(format!("{:016x}-{:016x}", hash(project.as_bytes()), hash(preamble.as_bytes())));
+        std::fs::create_dir_all(&at).ok()?;
+        let (preamble, dir, file, root) = (preamble.to_string(), dir.to_path_buf(), file.to_string(), root.into());
+        let own = Dump { fmt: at.join(job), head, preamble, main, dir, file, root };
+        // Another project's format of this preamble whose files are as here (a copy of this project,
+        // the gui's build directory) serves as well: its key names the files in the project by
+        // their place in it.
+        let suffix = format!("-{:016x}", hash(own.preamble.as_bytes()));
+        let ready = |d: &Dump| d.fresh().is_some() && d.fmt.with_file_name(format!("{job}.fmt")).is_file();
+        if ready(&own) {
+            return Some(own);
+        }
+        let other = std::fs::read_dir(&own.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path() != at && e.file_name().to_string_lossy().ends_with(&suffix))
+            .map(|e| Dump { fmt: e.path().join(job), ..own.clone() })
+            .find(ready);
+        Some(other.unwrap_or(own))
     }
 
     fn key(&self) -> PathBuf {
         self.fmt.with_extension("key")
     }
 
-    /// A file's line of the key: its path and content hash.
-    fn stamp(path: &str) -> String {
-        format!("{path}\t{:016x}\n", hash(&std::fs::read(path).unwrap_or_default()))
+    /// A file's line of the key: its path as the recorder wrote it (relative for the project's own
+    /// files, so a copy of the project in another place has the same key) and the content hash of
+    /// that path in `dir`.
+    fn stamp(dir: &Path, path: &str) -> String {
+        format!("{path}\t{:016x}\n", hash(&std::fs::read(dir.join(path)).unwrap_or_default()))
     }
 
     /// The key's lines after its head, when it is of this preamble and every file the dump read
@@ -1009,13 +1309,16 @@ impl Dump {
     fn fresh(&self) -> Option<String> {
         let stored = std::fs::read_to_string(self.key()).ok()?;
         let rest = stored.strip_prefix(&self.head)?;
-        let same = |l: &str| l == UNUSABLE || Self::stamp(l.split('\t').next().unwrap_or_default()) == format!("{l}\n");
+        let same = |l: &str| {
+            l.starts_with(UNUSABLE)
+                || Self::stamp(&self.dir, l.split('\t').next().unwrap_or_default()) == format!("{l}\n")
+        };
         rest.lines().all(same).then(|| rest.to_string())
     }
 
     /// Whether passes can read the format now: its key holds and no dump is writing it.
     fn usable(&self) -> bool {
-        self.fresh().is_some_and(|rest| !rest.lines().any(|l| l == UNUSABLE))
+        self.fresh().is_some_and(|rest| !rest.lines().any(|l| l.starts_with(UNUSABLE)))
             && self.fmt.with_extension("fmt").is_file()
             && self.lock().is_some()
     }
@@ -1025,38 +1328,89 @@ impl Dump {
         super::cache::background::try_lock(&self.fmt.with_extension("dumping")).ok().flatten()
     }
 
-    /// Has a detached `satex` dump a stale format ([`Dump::aside`]), unless one is at it.
-    fn start(&self) {
-        let Some(lock) = self.lock().filter(|_| self.fresh().is_none()) else { return };
-        drop(lock);
-        // no key until the dump is done: one that ends early is started again
-        let _ = std::fs::remove_file(self.key());
-        let Ok(satex) = std::env::current_exe() else { return };
-        let (job, keep) = (self.fmt.file_name().unwrap_or_default(), self.fmt.parent().unwrap_or(&self.dir));
-        let mut command = super::cache::background::detached(&satex, None, true);
-        command.arg(DUMP).args([self.dir.as_os_str(), self.file.as_ref(), job, keep.as_os_str()]);
-        command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-        command.stderr(std::process::Stdio::null());
-        eprintln!("satex: dumping the preamble's format aside, for the next passes");
-        // reaped by a thread: a long-lived caller (`satex gui`) keeps no zombie
-        if let Ok(mut child) = command.spawn() {
-            std::thread::spawn(move || child.wait());
+    /// The key, when it holds and its dump is done: a format, or a mark that there is none to use.
+    fn done(&self) -> Option<String> {
+        self.fresh().filter(|rest| self.fmt.with_extension("fmt").is_file() || rest.contains(UNUSABLE))
+    }
+
+    /// Why no pass may read the format, when the key says so.
+    fn refused(&self) -> Option<String> {
+        let rest = self.fresh()?;
+        let why = rest.lines().find_map(|l| l.strip_prefix(UNUSABLE))?;
+        Some(why.trim_start_matches(':').trim().to_string()).filter(|w| !w.is_empty())
+    }
+
+    /// The format as passes name it: a link in the keep. pdfTeX's recorder starts its file beside
+    /// the format and renames it into the output directory at the job's start, which fails from
+    /// another file system (a cache on disk, a project in tmpfs): the pass would leave no `.fls`.
+    fn linked(&self, keep: &Path) -> PathBuf {
+        let name = self.fmt.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let link = keep.join(format!("{name}.fmt"));
+        #[cfg(unix)]
+        {
+            let target = self.fmt.with_extension("fmt");
+            if std::fs::read_link(&link).ok().as_ref() != Some(&target) {
+                let _ = std::fs::remove_file(&link);
+                if std::os::unix::fs::symlink(&target, &link).is_err() {
+                    return self.fmt.clone();
+                }
+            }
+            keep.join(name)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = link;
+            self.fmt.clone()
         }
     }
 
-    /// `satex --compile-dump DIR FILE JOB KEEP`: dumps the format of `FILE`'s preamble and proves it,
+    /// The format's state for this build, short: used, unusable and why, or being dumped (a
+    /// stale one is dumped aside now).
+    fn state(&self) -> String {
+        if self.usable() {
+            let _ = std::fs::write(self.fmt.with_extension("used"), "");
+            return "used".into();
+        }
+        if let Some(why) = self.refused() {
+            return format!("unusable ({why})");
+        }
+        match self.start() {
+            true => "dumping the preamble's format aside".into(),
+            false => "dump in progress, passes read the preamble".into(),
+        }
+    }
+
+    /// Has a detached `satex` dump a stale format ([`Dump::aside`]), unless one is at it. Whether it started one.
+    fn start(&self) -> bool {
+        let Some(lock) = self.lock().filter(|_| self.done().is_none()) else { return false };
+        drop(lock);
+        // no key until the dump is done: one that ends early is started again
+        let _ = std::fs::remove_file(self.key());
+        let Ok(satex) = std::env::current_exe() else { return false };
+        let job = self.fmt.file_name().unwrap_or_default();
+        let mut command = super::cache::background::detached(&satex, None, true);
+        command.arg(DUMP).args([self.dir.as_os_str(), self.file.as_ref(), job, self.root.as_os_str()]);
+        command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+        command.stderr(std::process::Stdio::null());
+        // reaped by a thread: a long-lived caller (`satex gui`) keeps no zombie
+        let Ok(mut child) = command.spawn() else { return false };
+        std::thread::spawn(move || child.wait());
+        true
+    }
+
+    /// `satex --compile-dump DIR FILE JOB ROOT`: dumps the format of `FILE`'s preamble and proves it,
     /// then writes its key. One at a time per job (the lock).
     pub fn aside(dir: &Path, file: &str, job: &str, keep: &Path) {
         let Ok(source) = std::fs::read(dir.join(file)) else { return };
         let Some(dump) = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, keep) else { return };
-        let Some(_lock) = dump.lock().filter(|_| dump.fresh().is_none()) else { return };
+        let Some(_lock) = dump.lock().filter(|_| dump.done().is_none()) else { return };
         let run = |program: &str, args: &[&str]| {
             let mut command = Command::new(program);
             command.args(args).current_dir(dir).env(PRINT_LINE.0, PRINT_LINE.1);
             command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
             command.status().is_ok_and(|s| s.success())
         };
-        let out = format!("-output-directory={}", keep.display());
+        let out = format!("-output-directory={}", dump.fmt.parent().unwrap_or(keep).display());
         let name = format!("-jobname={job}");
         let ini = ["-ini", "-interaction=nonstopmode", "-file-line-error", "-recorder"];
         let dumped = run("pdftex", &[&ini[..], &[&out, &name, "&pdflatex", "mylatexformat.ltx", file]].concat());
@@ -1065,12 +1419,16 @@ impl Dump {
         inputs.sort_unstable();
         inputs.dedup();
         inputs.retain(|p| dir.join(p).canonicalize().ok() != dump.main);
-        let usable = dumped && !parse_log(&dump.said(), dir).iter().any(|l| l.error) && dump.proven(&run);
+        let refused = match () {
+            _ if !dumped => Some("dump failed"),
+            _ if parse_log(&dump.said(), dir).iter().any(|l| l.error) => Some("preamble error"),
+            _ if !dump.proven(&run) => Some("breaks at \\begin{document}"),
+            _ => None,
+        };
         let mut text = dump.head.clone();
-        text.extend(inputs.iter().map(|p| Self::stamp(&dir.join(p).display().to_string())));
-        if !usable {
-            text.push_str(UNUSABLE);
-            text.push('\n');
+        text.extend(inputs.iter().map(|p| Self::stamp(dir, p)));
+        if let Some(why) = refused {
+            text.push_str(&format!("{UNUSABLE}: {why}\n"));
         }
         let _ = std::fs::write(dump.key(), text);
     }
@@ -1105,12 +1463,57 @@ impl Dump {
 
     /// Marks the format unusable: a pass that read it broke where a pass on the preamble does not.
     fn refuse(&self) {
-        let _ = std::fs::write(self.key(), std::fs::read_to_string(self.key()).unwrap_or_default() + UNUSABLE + "\n");
+        let key = std::fs::read_to_string(self.key()).unwrap_or_default();
+        let _ = std::fs::write(self.key(), format!("{key}{UNUSABLE}: broke a pass\n"));
     }
 
     /// The dump's log: what the preamble said while the format was dumped.
     fn said(&self) -> String {
         std::fs::read_to_string(self.fmt.with_extension("log")).unwrap_or_default()
+    }
+}
+
+/// Removes all but the `most` formats used last under `root`, and all but the two last of each
+/// project: never `current`, one being dumped, or one used in the last minutes (a build reading it).
+fn prune(root: &Path, most: usize, current: Option<&Path>) {
+    const RECENT: std::time::Duration = std::time::Duration::from_secs(300);
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let used = |d: &Path| {
+        let file = std::fs::read_dir(d)
+            .ok()
+            .and_then(|mut e| e.find_map(|f| f.ok().filter(|f| f.path().extension().is_some_and(|x| x == "used"))));
+        let meta = file.and_then(|f| f.metadata().ok()).or_else(|| std::fs::metadata(d).ok());
+        meta.and_then(|m| m.modified().ok()).unwrap_or(std::time::UNIX_EPOCH)
+    };
+    // `PROJECT-PREAMBLE` directories, newest first
+    let mut all: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() == 33 && n.as_bytes()[16] == b'-')
+        })
+        .map(|p| (used(&p), p))
+        .collect();
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    let mut per: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (i, (when, dir)) in all.iter().enumerate() {
+        let project = dir.file_name().and_then(|n| n.to_str()).map(|n| n[..16].to_string()).unwrap_or_default();
+        let seen = per.entry(project).or_default();
+        *seen += 1;
+        let recent = when.elapsed().is_ok_and(|e| e < RECENT);
+        if (i < most && *seen <= 2) || recent || Some(dir.as_path()) == current {
+            continue;
+        }
+        // a dump at work holds its lock
+        let locks = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+        if locks
+            .filter(|p| p.extension().is_some_and(|x| x == "dumping"))
+            .any(|p| matches!(super::cache::background::try_lock(&p), Ok(None)))
+        {
+            continue;
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
@@ -1264,7 +1667,8 @@ fn open_viewer(viewer: &str, pdf: &Path) {
         "auto" | "none" | "" => "xdg-open",
         other => other,
     };
-    eprintln!("$ {program} {}", pdf.display());
+    let board = Board::new();
+    board.note(&format!("$ {program} {}", pdf.display()));
     let spawned = Command::new(program)
         .arg(pdf)
         .stdin(std::process::Stdio::null())
@@ -1272,35 +1676,63 @@ fn open_viewer(viewer: &str, pdf: &Path) {
         .stderr(std::process::Stdio::null())
         .spawn();
     if let Err(e) = spawned {
-        eprintln!("satex: cannot open the PDF with {program}: {e}");
+        board.note(&format!("satex: cannot open the PDF with {program}: {e}"));
     }
+}
+
+/// Holds `keep/job.lock` for as long as the returned file lives: builds of one job in one output
+/// directory run one after the other, as two engines writing the same `.aux` and `.synctex` would
+/// break each other's. The lock goes with the process, so a killed build never leaves one behind.
+fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(keep).map_err(|e| format!("{}: {e}", keep.display()))?;
+    let path = keep.join(format!("{job}.lock"));
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if file.try_lock().is_err() {
+        Board::new().say("wait", "another build of this document runs");
+        file.lock().map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(file)
+}
+
+/// One run of `program` on `file` in `dir`. Its output feeds the board's progress. It goes on
+/// to stderr off a terminal and, on one, for the systems without a line per step (latexmk, arara):
+/// only satex's own build and the full screen hide it.
+fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
+    let board = Board::new();
+    let quiet = board.tty && (QUIET.get() || super::board::screen());
+    if !quiet {
+        board.note(&format!("$ {program} {} {file}", args.join(" ")));
+    }
+    let mut child = Command::new(program)
+        .args(args)
+        .args((!file.is_empty()).then_some(file))
+        .current_dir(dir)
+        .env(PRINT_LINE.0, PRINT_LINE.1)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(if quiet { std::process::Stdio::null() } else { std::process::Stdio::inherit() })
+        .spawn()
+        .map_err(|e| format!("cannot run {program}: {e}"))?;
+    if let Some(mut piped) = child.stdout.take() {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n @ 1..) = std::io::Read::read(&mut piped, &mut chunk) {
+            super::board::feed(&chunk[..n]);
+            if !quiet {
+                let _ = std::io::Write::write_all(&mut std::io::stderr(), &chunk[..n]);
+            }
+        }
+    }
+    child.wait().map_err(|e| format!("cannot run {program}: {e}"))
 }
 
 /// The errors (`file:line: message`, as `-file-line-error` writes them) and
 /// the LaTeX, class and package warnings of a log, each with the file TeX
 /// was reading: the innermost `(file` the log opened and has not closed.
-/// One run of `program` on `file` in `dir`. Its output is progress on
-/// stderr; the findings are the result.
-/// Each run is named on stderr first, as a shell shows it (`$ latexmk …`).
-fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
-    // on a terminal the engine's chatter stays in its log, whose findings satex reports
-    let tty = std::io::IsTerminal::is_terminal(&std::io::stderr()) && QUIET.get();
-    // on a terminal each step has its line already
-    if !tty {
-        eprintln!("$ {program} {} {file}", args.join(" "));
-    }
-    let out = if tty { std::process::Stdio::null() } else { std::process::Stdio::from(std::io::stderr()) };
-    Command::new(program)
-        .args(args)
-        .args((!file.is_empty()).then_some(file))
-        .current_dir(dir)
-        .env(PRINT_LINE.0, PRINT_LINE.1)
-        .stdout(out)
-        .stderr(if tty { std::process::Stdio::null() } else { std::process::Stdio::inherit() })
-        .status()
-        .map_err(|e| format!("cannot run {program}: {e}"))
-}
-
 fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
     let mut out = Vec::new();
     let mut files: Vec<PathBuf> = Vec::new();
