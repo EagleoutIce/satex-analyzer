@@ -397,6 +397,79 @@ fn a_project_changed_between_build_runs_still_reads_the_aux() {
     );
 }
 
+/// Intuition: a float numbered per page reads its page from the `.aux` (a thesis template's
+/// `\curpgnum`). Run 1 has no page and numbers `0/n`, run 2 numbers by the pages run 1 wrote,
+/// run 3 writes the same `.aux`: three runs, as pdflatex takes. Pins that the build settles
+/// and does not flip between the page-less and the paged numbers (suspected on a thesis whose
+/// fourth run was only cut by `limits.seconds`).
+#[test]
+fn floats_numbered_per_page_settle_as_pdflatex_does() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-per-page-floats-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text = r"\documentclass{article}\usepackage{etoolbox}\makeatletter
+\newcounter{fl}\def\curpgnum{0}
+\def\countpage{\stepcounter{fl}%
+  \expandafter\providecommand\csname pg@\arabic{fl}\endcsname{0}%
+  \protected@write\@auxout{}{\csxdef{pg@\arabic{fl}}{\thepage}}%
+  \xdef\curpgnum{\csname pg@\arabic{fl}\endcsname}%
+  \ifcsname n@\curpgnum\endcsname\else\csxdef{n@\curpgnum}{0}\fi
+  \csxdef{n@\curpgnum}{\the\numexpr\csname n@\curpgnum\endcsname+1}%
+  \csxdef{c@lb}{\csname n@\curpgnum\endcsname}}
+\def\thefigure{\curpgnum/\csname c@lb\endcsname}
+\pretocmd\caption{\countpage}{}{}\makeatother
+\begin{document}
+\begin{figure}[h]\caption{A}\label{a}\end{figure}
+\begin{figure}[h]\caption{B}\label{b}\end{figure}
+\newpage
+\begin{figure}[h]\caption{C}\label{c}\end{figure}
+\end{document}
+";
+    std::fs::write(&main, text).unwrap();
+    let cfg = crate::support::config();
+    let analysis = Machine::build(&mut Checkpoints::new(&cfg), text, &main, &cfg, false);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(analysis.build_runs, 3);
+    assert!(text_of(&analysis, "r@b").starts_with("{1/2}{1}"), "{}", text_of(&analysis, "r@b"));
+    assert!(text_of(&analysis, "r@c").starts_with("{2/1}{2}"), "{}", text_of(&analysis, "r@c"));
+}
+
+/// Intuition: a build widens a written line to the join of its texts only once reruns
+/// changed it again (a page that keeps moving). Here run 2 writes a width measured from the
+/// list run 1 wrote, run 3 measures the renumbered list once more: one change, as in TeX's
+/// third run, so run 4 reads it exact. Bug pinned: any line run 3 changed was joined with
+/// run 2's, so a thesis's list of figures read a number width of `1<digit>pt` from then on.
+#[test]
+fn a_line_changed_once_after_the_second_run_stays_exact() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-changed-once-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text = r"\documentclass{article}\makeatletter
+\newdimen\mx
+\def\e#1{\setbox0\hbox{#1}\ifdim\wd0>\mx \global\mx\wd0 \fi}
+\begin{document}
+\InputIfFileExists{\jobname.lst}{}{}
+\immediate\write\@auxout{\string\gdef\string\PQ{\the\mx}}
+\newwrite\tf@lst\immediate\openout\tf@lst\jobname.lst
+\@ifundefined{PQ}{\immediate\write\tf@lst{\string\e{WW1}}}{\immediate\write\tf@lst{\string\e{1}}}
+\immediate\closeout\tf@lst
+\end{document}
+";
+    std::fs::write(&main, text).unwrap();
+    let cfg = crate::support::config();
+    let analysis = Machine::build(&mut Checkpoints::new(&cfg), text, &main, &cfg, false);
+    let _ = std::fs::remove_dir_all(&dir);
+    // pdflatex: 0.0pt, 25.55562pt, 5.00002pt, 5.00002pt
+    assert_eq!(analysis.build_runs, 4);
+    assert_eq!(text_of(&analysis, "PQ"), "5.00002pt");
+}
+
 /// A known document is one path however often the editor builds it: the
 /// second build reads the files the first left, which hold what it writes.
 #[test]

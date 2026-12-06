@@ -569,6 +569,8 @@ impl<'a> Machine<'a> {
         let mut widened: HashSet<PathBuf> = HashSet::default();
         // Each file's texts the runs wrote, to tell a cycle from growth.
         let mut written: HashMap<PathBuf, HashSet<String>> = HashMap::default();
+        // Each file's line keys the last run changed ([`line_changes`]).
+        let mut moved: HashMap<PathBuf, HashSet<String>> = HashMap::default();
         let mut run = 1;
         // `limits.seconds` bounds the build, not each run: a run starts only
         // while the time left would let one more as long as the last finish.
@@ -734,19 +736,21 @@ impl<'a> Machine<'a> {
                     // or anything before the last run, is read as the join of both
                     // texts: a widening, so the build settles. The first run read no
                     // file, so its lines changing is the usual second run. Lines only
-                    // added (`\bibcite`) stay exact. Once widened, a file is only
+                    // added (`\bibcite`), or changed once (a width measured from a list
+                    // the run before renumbered), stay exact. Once widened, a file is only
                     // joined, so its text only grows. A file the build before left joined stays
                     // so: this build's first run read the join, and a text the join holds ends
                     // the build as it ended that one.
                     let left_joined = || {
                         run == first && now.as_deref().is_some_and(|t| t.chars().any(crate::engine::tex::written_join))
                     };
+                    let changes = text.as_ref().map(|t| line_changes(now.as_deref().unwrap_or_default(), t));
+                    let before = moved.insert(at.clone(), changes.clone().unwrap_or_default()).unwrap_or_default();
                     let widen = widened.contains(&at)
                         || left_joined()
                         || run > u32::from(cfg.limits.build_widen_after)
-                            && text
-                                .as_ref()
-                                .is_some_and(|t| !line_changes(now.as_deref().unwrap_or_default(), t).is_empty());
+                            // The first run wrote every line anew: a second run's change is one again.
+                            && changes.is_some_and(|c| c.iter().any(|k| run == 2 || before.contains(k)));
                     if widen {
                         widened.insert(at.clone());
                     }

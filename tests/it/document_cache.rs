@@ -342,8 +342,8 @@ fn an_edited_document_builds_from_the_last_builds_files() {
 }
 
 /// Intuition: a build ends on the first run whose files lie in the ones it read. Where the runs
-/// kept moving a line, that line is a join when the build ends (`\qc` is 0, 0, 1 over three runs,
-/// so run 4 reads "0 or 1"). The next build starts from these files. Its first run reads the join
+/// kept moving a line, that line is a join when the build ends (`\qc` is 0, 1, 2 over three runs,
+/// changed twice, so run 4 reads "1 or 2"). The next build starts from these files. Its first run reads the join
 /// and writes a text the join holds, which is the same end. The bug it pins: the new build
 /// compared its exact text with the join, called the file changed and ran the whole body again
 /// (Lars: 150 s more for a typed word, and for opening a chapter in the editor). It also ended
@@ -362,7 +362,7 @@ fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
             \\providecommand\\qa{{0}}\\providecommand\\qb{{0}}\\providecommand\\qc{{0}}\
             \\AtEndDocument{{\\immediate\\write\\@auxout{{\\gdef\\string\\qa{{1}}}}\
             \\immediate\\write\\@auxout{{\\gdef\\string\\qb{{\\qa}}}}\
-            \\immediate\\write\\@auxout{{\\gdef\\string\\qc{{\\qb}}}}}}\\makeatother\
+            \\immediate\\write\\@auxout{{\\gdef\\string\\qc{{\\the\\numexpr\\qa+\\qb\\relax}}}}}}\\makeatother\
             \\begin{{document}}Value \\qc. {body}\\end{{document}}\n"
         )
     };

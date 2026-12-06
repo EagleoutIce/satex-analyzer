@@ -130,8 +130,9 @@ pub struct Limits {
     /// reach the files' fixpoint; past them what still changes is unknown.
     /// 1 runs once, with no file of an earlier run.
     pub build_runs: u16,
-    /// The build run after which a file whose lines a run changed again is read as the join of
-    /// both texts. 1 widens what the second run changed: a run fewer, less exact.
+    /// The build run after which a file whose lines two runs in a row changed is read as the join
+    /// of both texts (the first run's lines count as changed). 1 widens what the second run
+    /// changed: a run fewer, less exact.
     pub build_widen_after: u16,
     /// How deep a macro that calls itself while an `\if` is undecided is
     /// followed before the recursion is assumed to end there.

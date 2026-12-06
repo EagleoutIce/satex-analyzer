@@ -1396,7 +1396,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
     #! affects: precision, speed
     #! example: `1`: `\ref` and `\tableofcontents` read nothing from an earlier run
     #! plugin: build
-  build_widen_after: 2  # the build run after which a file whose lines a run changed again is read as the join of both texts. 1 widens what the second run changed: one run fewer, page numbers that moved are unknown digits
+  build_widen_after: 2  # the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens what the second run changed: one run fewer, page numbers that moved are unknown digits
     #! affects: precision, speed
     #! example: `1`: a page number that run 2 moved is read as any digit in run 3, and the build ends there if run 3 writes one it covers
     #! plugin: build
