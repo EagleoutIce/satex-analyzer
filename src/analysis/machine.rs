@@ -1972,6 +1972,9 @@ pub(crate) struct Scratch {
     /// The font name text the last lookup read, and the entry of `tfm` for it: the
     /// characters of a font read the same name value again and again.
     pub(crate) tfm_last: Option<(Rc<[crate::engine::tex::Token]>, Option<FoundFont>)>,
+    /// The last letterspaced metrics made: (file's, amount, spaced).
+    pub(crate) tfm_spaced:
+        Option<(Rc<crate::engine::tfm::Metrics>, crate::engine::value::Scaled, Rc<crate::engine::tfm::Metrics>)>,
     /// A widened conditional's code may leave text past the value being scanned.
     pub(crate) scan_left: bool,
     /// The call whose arguments are being read, and the typed rests each

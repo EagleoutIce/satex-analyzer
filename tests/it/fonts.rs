@@ -256,6 +256,28 @@ fn a_character_width_through_macros_is_assigned() {
     );
 }
 
+/// Intuition: `\letterspacefont` makes a copy whose every character is wider by the
+/// TFM quad times amount/1000 (rounded as pdfTeX rounds, a negative amount truncated);
+/// kerns and ligatures stay. Bug pinned: the amount was read and dropped, so microtype's
+/// tracked small caps measured exactly but too narrow (a thesis's list of figures
+/// wrote a number width 0.9pt below pdflatex's into its `.aux`).
+#[test]
+fn a_letterspaced_copy_widens_every_character() {
+    if !installed() {
+        return;
+    }
+    // pdftex -etex: `272711,208106,911113,370906,272711,9.30002pt`
+    assert_eq!(
+        out_in(
+            Engine::PdfTeX,
+            r"\font\a=cmr10 at 9.3pt \letterspacefont\b\a 53 \letterspacefont\c\a -53
+              \setbox0\hbox{\b s}\setbox2\hbox{\c s}\setbox4\hbox{\b AV}\setbox6\hbox{\b fi}
+              \edef\out{\number\wd0,\number\wd2,\number\wd4,\number\wd6,\number\fontcharwd\b`s,\the\fontdimen6\b}"
+        ),
+        "272711,208106,911113,370906,272711,9.30002pt"
+    );
+}
+
 #[test]
 fn character_codes_start_at_the_engine_default() {
     if !installed() {

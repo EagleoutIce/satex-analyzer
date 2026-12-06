@@ -161,6 +161,18 @@ pub fn xn_over_d(x: i64, n: i64, d: i64) -> (i64, i64) {
     if x >= 0 { (q, r) } else { (-q, -r) }
 }
 
+/// pdftex.web `round_xn_over_d`: x·n/d rounded half up, in C's truncating
+/// arithmetic, so a negative n truncates toward zero instead.
+pub fn round_xn_over_d(x: i64, n: i64, d: i64) -> i64 {
+    const B: i64 = 0o100000;
+    let a = x.abs();
+    let t = (a % B) * n;
+    let u = (a / B) * n + t / B;
+    let v = (u % d) * B + t % B;
+    let u = B * (u / d) + v / d + i64::from(2 * (v % d) >= d);
+    if x >= 0 { u } else { -u }
+}
+
 /// tex.web § 455 `found`: `nx_plus_y(n, v, xn_over_d(v, f, 2^16))` for
 /// `n.f` times the unit `v`; an overflow is "Dimension too large" at
 /// `attach_sign`, which gives `\maxdimen` before the sign is attached —

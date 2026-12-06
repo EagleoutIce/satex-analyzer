@@ -21,7 +21,7 @@ const SLANT: usize = 1;
 const Z_LIMIT: i64 = 1 << 23;
 
 /// The parts of a TFM file TeX's font tables hold.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Metrics {
     pub design_size: Scaled,
     first_char: usize,
@@ -34,6 +34,9 @@ pub struct Metrics {
     kerns: Vec<i64>,
     exten: Vec<[u8; 4]>,
     params: Vec<i64>,
+    /// pdfTeX's `\letterspacefont`: added to every character's width.
+    #[serde(default)]
+    pub letterspace: Scaled,
 }
 
 /// What a font's ligature/kerning program does between two characters
@@ -113,6 +116,7 @@ impl Metrics {
             kerns: words(kern_base, nk)?,
             exten,
             params: words(param_base, np)?,
+            letterspace: 0,
         })
     }
 
@@ -121,6 +125,11 @@ impl Metrics {
     pub fn char_range(&self) -> (i64, i64) {
         let bc = self.first_char as i64;
         (bc, bc + self.char_info.len() as i64 - 1)
+    }
+
+    /// A copy whose characters are `add` wider (`\letterspacefont`).
+    pub fn letterspaced(&self, add: Scaled) -> Metrics {
+        Metrics { letterspace: add, ..self.clone() }
     }
 
     pub fn param_count(&self) -> usize {
@@ -222,7 +231,7 @@ impl Metrics {
         let info = self.info(c)?;
         let pick = |table: &Vec<i64>, index: u8| table.get(usize::from(index)).copied().unwrap_or(0);
         Some(CharBox {
-            width: store_scaled(pick(&self.widths, info[0]), z),
+            width: store_scaled(pick(&self.widths, info[0]), z) + self.letterspace,
             height: store_scaled(pick(&self.heights, info[1] >> 4), z),
             depth: store_scaled(pick(&self.depths, info[1] & 0x0f), z),
             italic: store_scaled(pick(&self.italics, info[2] >> 2), z),

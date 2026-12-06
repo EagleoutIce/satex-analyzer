@@ -1222,7 +1222,33 @@ impl Machine<'_> {
         self.font_field(font, "size").as_dimen()
     }
 
+    /// The metrics characters of `font` take: a letterspaced copy's
+    /// widths grow by its amount, an amount not known leaves them unknown.
     pub(crate) fn font_metrics(&mut self, font: u32) -> Option<Rc<crate::engine::tfm::Metrics>> {
+        let base = self.file_metrics(font)?;
+        let add = match self.letterspace(font) {
+            None | Some(Some(0)) => return Some(base),
+            Some(add) => add?,
+        };
+        if let Some((b, a, spaced)) = &self.scratch.tfm_spaced
+            && Rc::ptr_eq(b, &base)
+            && *a == add
+        {
+            return Some(spaced.clone());
+        }
+        let spaced = Rc::new(base.letterspaced(add));
+        self.scratch.tfm_spaced = Some((base, add, spaced.clone()));
+        Some(spaced)
+    }
+
+    /// `\letterspacefont`'s width added to each character: `None` for a
+    /// font that is no such copy, `Some(None)` where it is not known.
+    fn letterspace(&mut self, font: u32) -> Option<Option<Scaled>> {
+        let sym = self.font_key(font, Key::Static("letterspace"));
+        self.env.get(sym).map(|b| b.value.as_dimen())
+    }
+
+    fn file_metrics(&mut self, font: u32) -> Option<Rc<crate::engine::tfm::Metrics>> {
         if font == 0 || self.font_native(font) != Some(false) {
             return None;
         }
@@ -2254,10 +2280,23 @@ impl Machine<'_> {
             Syntax::CopyFont { amount } => {
                 let Some(name_cs) = self.read_r_token() else { return };
                 let font = self.scan_font_ident();
-                if amount {
-                    self.scan_int();
-                }
+                let amount = amount.then(|| self.scan_int());
+                // pdftex.web `letter_space_font`: each width grows by the TFM quad
+                // times amount/1000; pdfTeX copies no letterspaced font, so that is unknown.
+                let add = font.map(|f| match (self.letterspace(f), amount) {
+                    (Some(_), _) => None,
+                    (None, None) => Some(0),
+                    (None, Some(e)) => {
+                        let quad = self.file_metrics(f).zip(self.font_size(f)).and_then(|(m, z)| m.param(6, z));
+                        quad.zip(e).map(|(q, e)| crate::engine::scan::round_xn_over_d(q, e, 1000))
+                    }
+                });
                 let copy = font.and_then(|font| self.copy_font(font));
+                if let (Some(copy), Some(add)) = (copy, add)
+                    && add != Some(0)
+                {
+                    self.set_font_field(copy, Key::Static("letterspace"), add.map_or(Value::Unknown, Value::Dimen));
+                }
                 // A copy of a font satex could not name is no font it
                 // knows, and not `\nullfont` either.
                 let Some(copy) = copy else {

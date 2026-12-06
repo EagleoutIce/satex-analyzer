@@ -104,6 +104,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Dimensions
 
+- `fix` **A letterspaced font is as wide as in pdfTeX.** `\letterspacefont` widens every character by its amount, as with microtype's tracked small caps.
 - `fix` **A typeset number of unknown value has a bounded width.** Its digits count from the fewest to the most the value may spell, so a box holding `\number` of a random value keeps a sound width and no longer raises false overflows or unbalanced-graphics errors.
 - `fix` **A square root has a size.** `\sqrt` and every `\radical` are sized as TeX sizes them (tex.web § 737), in every style, exact against pdfTeX. A formula with a root no longer makes its paragraph's lines unknown: soul's `\ul{abc$\sqrt{x}$defgh}` runs on one path, without a false possible "Reconstruction failed".
 - `fix` **A paragraph that cannot break is one line, whatever it holds.** A word soul sets whose formula satex cannot size (`\ul{$\sqrt{x}$}`, a long `\operatorname`) left its lines unknown, so soul's loop took about 1.5k forks per word and the run ended incomplete. The one line is now known with its height and depth as intervals: `\lastbox` takes it and leaves the list empty. Such a word takes 8 forks, with punctuation after it 12, and the run reaches its end. A formula inside a longer word still forks per letter. One possible "Reconstruction failed" stays, since the formula's width is not known.
