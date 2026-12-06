@@ -52,7 +52,7 @@ pub(crate) struct CallRec {
     /// Group depth at the start (a group standing for many counts once).
     depth: usize,
     /// [`Machine::learn_forks`] at the start of the run.
-    forks_at: u64,
+    pub(super) forks_at: u64,
     /// The definition it runs. Learning is keyed by the code, not the name.
     code: Rc<crate::engine::tex::MacroDef>,
     /// Where its effect may be kept from ([`Memo`]).
@@ -943,7 +943,8 @@ impl Machine<'_> {
             };
             // Only runs over unknown operands are recorded. What a run on
             // known values wrote holds only for those values.
-            if !rec.unknown && !reads.iter().any(|&sym| self.env.slot(sym).is_some_and(|b| self.imprecise(b))) {
+            // The names are read already: looking again reads nothing new.
+            if !rec.unknown && !reads.iter().any(|&sym| self.env.peek(sym.0).is_some_and(|b| self.imprecise(b))) {
                 continue;
             }
             let writes: Vec<_> =

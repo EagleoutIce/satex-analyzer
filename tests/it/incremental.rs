@@ -194,16 +194,22 @@ fn a_rerun_resumes_where_the_document_begins() {
 /// A build of a document whose preamble opens and sums a file the body writes (a note column's
 /// `.slnc`), with `between` on the line before `\begin{document}`, and whose body writes what it got from
 /// it to `\jobname.sum`: what that file held, and the steps the build's last run skipped. The
-/// file reads `a`, then `b` for good: three runs, the third the first to find the file the run
-/// before found too (one that appears adds a file to the run's table, which no rejoin bridges).
+/// file reads `a`, then `b` for good: three runs. With `steady` it reads `a` for good: two runs,
+/// the second the first to find the file.
 fn summed(between: &str, rejoin: bool) -> (Option<String>, u64) {
+    summed_as(between, rejoin, false)
+}
+
+/// [`summed`], the file `steady` or not.
+fn summed_as(between: &str, rejoin: bool, steady: bool) -> (Option<String>, u64) {
     let dir = crate::support::tmp_root().join(format!(
-        "incremental-rejoin-{rejoin}-{}-{}",
+        "incremental-rejoin-{rejoin}-{steady}-{}-{}",
         between.len(),
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
+    let written = if steady { "a" } else { r"\ifx\noteline\none a\else b\fi" };
     let text = format!(
         r"\documentclass{{article}}
 \newread\notes
@@ -223,7 +229,7 @@ Text.
 \newwrite\noteout
 \immediate\openout\noteout=\jobname.nts
 \def\none{{none}}
-\immediate\write\noteout{{\ifx\noteline\none a\else b\fi}}
+\immediate\write\noteout{{{written}}}
 \immediate\closeout\noteout
 \end{{document}}
 "
@@ -263,6 +269,47 @@ fn a_rerun_rejoins_the_last_run_where_the_preamble_left_the_build_file_alone() {
     let (sum, skipped) = summed(read, true);
     assert_eq!(skipped, 0, "the rerun skipped a stretch that read the build file's sum");
     assert_eq!((sum, 0), summed(read, false));
+}
+
+/// Intuition: a file's number in a run's table is where the run first looked for it, found or
+/// not. A build file the preamble looks for (a note column's `.slnc`) is missing in the first
+/// run and there in the second: both runs number it alike, so the second run's state equals the
+/// first one's past the read and goes on from the first run's state where the document begins.
+/// The stream the file is open on is the runs' only other difference: a rest of the preamble that
+/// reads another stream goes on from the last run too, one that tests this stream runs.
+/// Bug pinned: only a found file took a number, so the file that appeared shifted every later
+/// number and no rerun after it could rejoin: a thesis ran its whole preamble again in build run 2.
+/// Then the rest of a thesis' preamble read some stream, braces its package caches replayed left
+/// `align_state` apart, the first run's call graph had the sum call an unknown name, a hook's code
+/// that named the sum counted as a use, and so did a call's check of the names it had read.
+#[test]
+fn a_rerun_rejoins_the_last_run_after_a_build_file_appeared() {
+    if !installed() {
+        return;
+    }
+    let alone = r"\def\copied{none}";
+    let (sum, skipped) = summed_as(alone, true, true);
+    assert!(skipped > 0, "the rerun ran the preamble again");
+    assert_eq!((sum.clone(), 0), summed_as(alone, false, true), "a rejoined rerun writes what a full one writes");
+    assert!(sum.as_deref().is_some_and(|s| s.trim_end().ends_with(":none:a") && !s.starts_with(':')), "{sum:?}");
+    let other =
+        r"\newread\other\immediate\openin\other=\jobname.tex \ifeof\other\fi\immediate\closein\other\def\copied{none}";
+    let (sum, skipped) = summed_as(other, true, true);
+    assert!(skipped > 0, "a rest that reads another stream ran again");
+    assert_eq!((sum, 0), summed_as(other, false, true));
+    // A definition that names the sum only mentions it, one that expands it reads it.
+    let mention = r"\def\later{\notesum}\def\copied{none}";
+    let (sum, skipped) = summed_as(mention, true, true);
+    assert!(skipped > 0, "a rest that only mentions the sum ran again");
+    assert_eq!((sum, 0), summed_as(mention, false, true));
+    let expand = r"\edef\later{\notesum}\def\copied{none}";
+    let (sum, skipped) = summed_as(expand, true, true);
+    assert_eq!(skipped, 0, "the rerun skipped a rest that read the sum");
+    assert_eq!((sum, 0), summed_as(expand, false, true));
+    let same = r"\ifeof\notes\def\copied{none}\else\def\copied{none}\fi";
+    let (sum, skipped) = summed_as(same, true, true);
+    assert_eq!(skipped, 0, "the rerun skipped a rest that tested the build file's stream");
+    assert_eq!((sum, 0), summed_as(same, false, true));
 }
 
 /// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads

@@ -1750,6 +1750,7 @@ impl Machine<'_> {
             carried: _,
             // A count of uses: the store reads it, a replay keeps the run's.
             streams_used: _,
+            streams_read: _,
             outer_calls_used: _,
             recent_sites_used: _,
             stream_writes: _,

@@ -1746,6 +1746,14 @@ impl At {
 /// it may stand (tex.web § 480).
 type Streams = Rc<HashMap<i64, Rc<Vec<At>>>>;
 
+/// The `\read` streams 0 to 15, and one slot for any other number.
+const STREAM_SLOTS: usize = 17;
+
+/// The slot of stream `n` in [`Machine::streams_read`].
+fn stream_slot(n: i64) -> usize {
+    usize::try_from(n).ok().filter(|&n| n < STREAM_SLOTS - 1).unwrap_or(STREAM_SLOTS - 1)
+}
+
 /// The files this run opened with `\openout`, by name: the text written so
 /// far, or `None` once what they hold is unknown (a deferred `\write`, an
 /// unpinned stream).
@@ -2156,6 +2164,9 @@ pub struct Machine<'a> {
     /// How often the streams were read or written: a package recording
     /// that never moved it leaves its cache's stream key open.
     pub(super) streams_used: std::cell::Cell<u64>,
+    /// [`Machine::streams_used`] at each stream's last read, the last slot for a read of any:
+    /// what a stretch of the run left alone ([`Machine::rejoin`]).
+    pub(super) streams_read: [std::cell::Cell<u64>; STREAM_SLOTS],
     /// How often the calls below the innermost enclosing one were looked at: a package
     /// recording that never did leaves its cache's key on them open.
     pub(super) outer_calls_used: std::cell::Cell<u64>,

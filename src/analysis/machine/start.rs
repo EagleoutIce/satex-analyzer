@@ -222,6 +222,7 @@ impl<'a> Machine<'a> {
             section: None,
             streams: Rc::default(),
             streams_used: Default::default(),
+            streams_read: Default::default(),
             outer_calls_used: Default::default(),
             recent_sites_used: Default::default(),
             stream_writes: 0,

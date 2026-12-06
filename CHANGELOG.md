@@ -156,6 +156,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A package that reads a file its build writes (scrlayer-notecolumn's `.slnc`) is cached for every run.** It is stamped with the text it read, not a copy on disk.
 - `fix` **A served package counts as a read of the build file it stamped**, so a rerun no longer reuses a sum of a file that changed.
 - `perf` **A rerun resumes right before a build file its preamble reads**, and goes on from the last run's state where the document begins once nothing since depends on it (`cache.rejoin`).
+- `perf` **A rerun also goes on from the last run's state when the build file was missing in that run** and reading it now defines nothing the rest uses. A lookup answered from the cache now counts as a read of the files it looked at.
 - `perf` **A build that starts from joined build files ends on its first run**: opening a chapter file after a build no longer reruns the body.
 - `fix` **A run that resumes inside a file reads it as it is now.**
 - `perf` **Checkpoints on disk are written 4–8× and read 3–4× faster** on a large thesis. States share what they share in memory, so the encoding is 60% smaller.

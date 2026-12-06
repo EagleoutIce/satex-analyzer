@@ -933,6 +933,41 @@ impl CallGraph {
         }
     }
 
+    /// This graph, which a run made from `at` on, as a run from `new` instead makes it: `new`'s
+    /// calls, and what the run since `at` did to each name it touched. Names are only ever added
+    /// and a name's calls are only cleared or grown, so the first `at.nodes` are `at`'s.
+    /// `None` where the run touched a name whose calls `new` and `at` hold otherwise.
+    pub fn spliced(&self, new: &CallGraph, at: &CallGraph) -> Option<CallGraph> {
+        if new == at {
+            return Some(self.clone());
+        }
+        let n = at.nodes.len();
+        if self.nodes.len() < n || !self.nodes.iter().take(n).eq(at.nodes.iter()) {
+            return None;
+        }
+        let calls = |g: &CallGraph, i: usize| -> Vec<Sym> { g.edges[i].iter().map(|&j| g.nodes[j]).collect() };
+        let of = |g: &CallGraph, s: Sym| g.get(s).map_or_else(Vec::new, |i| calls(g, i));
+        let mut out = new.clone();
+        let log = out.log.take();
+        // The names the run made, in the order it made them.
+        for &s in self.nodes.iter().skip(n) {
+            out.node(s);
+        }
+        for (i, &s) in self.nodes.iter().enumerate() {
+            if i < n && self.edges[i] == at.edges[i] {
+                continue;
+            }
+            if of(new, s) != of(at, s) {
+                return None;
+            }
+            let to: Vec<usize> = calls(self, i).into_iter().map(|t| out.node(t)).collect();
+            let a = out.node(s);
+            out.edges[a] = to;
+        }
+        out.log = log;
+        Some(out)
+    }
+
     /// Collapse parallel edges once, after the run.
     pub fn finish(&mut self) {
         for targets in self.edges.iter_mut() {
@@ -1055,5 +1090,39 @@ mod vertices_only_tests {
         assert_eq!(full.0, lean.0);
         assert!(full.1 > 0 && full.2.is_some());
         assert_eq!((lean.1, lean.2), (0, None));
+    }
+}
+
+#[cfg(test)]
+mod call_splice_tests {
+    use super::CallGraph;
+    use crate::engine::tex::Sym;
+
+    /// A graph from `(from, to)` calls, in order.
+    fn graph(calls: &[(u32, u32)]) -> CallGraph {
+        let mut g = CallGraph::default();
+        calls.iter().for_each(|&(a, b)| g.add(Sym(a), Sym(b)));
+        g
+    }
+
+    /// Intuition: a rerun that goes on from the last run's state at a later place takes the
+    /// calls its own start recorded and what the last run's rest added. A name whose calls
+    /// the two starts recorded otherwise keeps this run's, where the rest left it alone.
+    /// Bug pinned: the splice wanted both starts' graphs equal. A build file missing in the
+    /// first run left a macro calling an unknown name there, so no rerun went on from it.
+    #[test]
+    fn a_spliced_call_graph_keeps_this_runs_start_and_the_rests_calls() {
+        let (at, new) = (graph(&[(1, 2), (3, 9)]), graph(&[(1, 2)]));
+        let mut rest = at.clone();
+        rest.add(Sym(4), Sym(1));
+        rest.add(Sym(1), Sym(5));
+        let spliced = rest.spliced(&new, &at).expect("the rest left 3 alone");
+        let mut full = new.clone();
+        full.add(Sym(4), Sym(1));
+        full.add(Sym(1), Sym(5));
+        assert!(spliced == full, "the splice is the graph the run from `new` makes");
+        // The rest adds to the name both starts recorded otherwise: what the run makes is unknown here.
+        rest.add(Sym(3), Sym(1));
+        assert!(rest.spliced(&new, &at).is_none());
     }
 }

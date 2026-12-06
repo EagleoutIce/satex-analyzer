@@ -1609,9 +1609,8 @@ impl Env {
 
     /// The name's definition sites, to link a dependency-graph edge to.
     /// Whatever they are, a package cache links the edge again on replay,
-    /// so this reads nothing. Nor does a kept call effect compare them.
+    /// so this reads nothing. Nor does a kept call effect compare them, nor a rerun's rejoin.
     pub fn link_defs(&self, sym: Sym) -> Defs {
-        self.touch(sym.0);
         self.peek(sym.0).map(|b| Defs::from_slice(&b.defs)).unwrap_or_default()
     }
 

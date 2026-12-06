@@ -129,6 +129,9 @@ impl Resolver {
 
     pub fn resolve(&mut self, name: &str, kind: LoadKind, base: &Path) -> Option<PathBuf> {
         if let Some(hit) = self.cache.get(&(name.to_string(), kind)) {
+            // A lookup answered from here looks at the files all the same: a run that went on
+            // from a state without this answer (a build's rerun) depends on them as the first did.
+            self.probe_again(name, kind, base, hit.as_deref());
             return hit.clone();
         }
         let found = self.search_uncached(name, kind, base);
@@ -146,28 +149,52 @@ impl Resolver {
         self.case_mismatches.borrow().get(&(name.to_string(), kind)).cloned()
     }
 
+    /// The places [`Resolver::search_uncached`] tries for a name, in order: each candidate
+    /// file name in the output directory, beside the document, then in the search paths.
+    fn places<'p>(
+        &'p self,
+        candidates: &'p [String],
+        base: &'p Path,
+    ) -> impl Iterator<Item = (&'p Path, &'p str)> + 'p {
+        candidates.iter().flat_map(move |file| {
+            let output = self.output.as_deref().filter(|_| !Path::new(file).is_absolute());
+            let dirs = output.into_iter().chain(std::iter::once(base)).chain(self.local.iter().map(PathBuf::as_path));
+            dirs.map(move |directory| (directory, file.as_str()))
+        })
+    }
+
+    /// Logs the looks of a search whose answer `hit` is kept: every place up to the hit.
+    fn probe_again(&self, name: &str, kind: LoadKind, base: &Path, hit: Option<&Path>) {
+        let candidates = candidates(name, kind);
+        for (directory, file) in self.places(&candidates, base) {
+            let at = directory.join(file);
+            match self.hidden(&at) && !crate::project::overlay::holds(&at) {
+                true => crate::project::overlay::probed_own(&at),
+                false => crate::project::overlay::probed(&at),
+            }
+            if hit == Some(at.as_path()) {
+                return;
+            }
+        }
+    }
+
     /// Look a name up afresh, bypassing what earlier lookups found.
     pub(crate) fn search_uncached(&self, name: &str, kind: LoadKind, base: &Path) -> Option<PathBuf> {
         let candidates = candidates(name, kind);
-        for file in &candidates {
-            let output = self.output.as_deref().filter(|_| !Path::new(file).is_absolute());
-            for directory in
-                output.into_iter().chain(std::iter::once(base)).chain(self.local.iter().map(PathBuf::as_path))
-            {
-                // A file of the build is the run's own (the overlay), never
-                // one an earlier engine run left on disk.
-                let at = directory.join(file);
-                if self.hidden(&at) && !crate::project::overlay::holds(&at) {
-                    // Looked for all the same: a later run that has it reads again from here.
-                    crate::project::overlay::probed_own(&at);
-                    continue;
-                }
-                if let Some(path) = exact_file(directory, file, HOST) {
-                    return Some(path);
-                }
-                if let Some(found_name) = case_folded_name(directory, file) {
-                    self.case_mismatches.borrow_mut().insert((name.to_string(), kind), (file.to_string(), found_name));
-                }
+        for (directory, file) in self.places(&candidates, base) {
+            // A file of the build is the run's own (the overlay), never
+            // one an earlier engine run left on disk.
+            let at = directory.join(file);
+            if self.hidden(&at) && !crate::project::overlay::holds(&at) {
+                // Looked for all the same: a later run that has it reads again from here.
+                crate::project::overlay::probed_own(&at);
+                continue;
+            }
+            if let Some(path) = exact_file(directory, file, HOST) {
+                return Some(path);
+            }
+            if let Some(found_name) = case_folded_name(directory, file) {
+                self.case_mismatches.borrow_mut().insert((name.to_string(), kind), (file.to_string(), found_name));
             }
         }
         if let Some((dtx, _)) = candidates.iter().find_map(|file| self.unpacked.get(file)) {

@@ -521,7 +521,13 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (more_names || new.interner.holds(&at.interner) && at.interner.holds(&new.interner) && interner.holds(&at.interner), "names"),
         // The edited line's nodes sit at other columns: the end takes this run's; the provisional one keeps the last run's.
         (new.graph.len() == at.graph.len() && (lax || graph.splice(&new.graph, &at.graph, span)), "graph"),
-        (new.calls == at.calls && new.observed == at.observed, "calls"),
+        (match (calls.spliced(&new.calls, &at.calls), observed.spliced(&new.observed, &at.observed)) {
+            (Some(c), Some(o)) => {
+                (*calls, *observed) = (c, o);
+                true
+            }
+            _ => false,
+        }, "calls"),
         (new.files == at.files, "files"),
         (same(&(new.main_file, &new.literate, &new.project, &new.plugins, &new.distribution, new.document_depth),
             &(at.main_file, &at.literate, &at.project, &at.plugins, &at.distribution, at.document_depth)), "setup"),
@@ -601,7 +607,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (keyed(&n.lines, &a.lines, line_reads, line), "lines read"),
     ];
     // Kept from the end: equal here, so the rest left them as the last run's end has them.
-    let _ = (interner, graph, calls, observed, files, main_file, literate, project, plugins, distribution, document_depth,
+    let _ = (interner, graph, files, main_file, literate, project, plugins, distribution, document_depth,
         preamble_cost, entry, format, config, settings, metadata, kernel_sites, fonts, font_states, env, catcodes,
         exhausted, journal_size, held_tokens_left, loop_heads, peak_paths, peak_output_paths, memory_reported,
         package_caches, written, written_runs, build_runs, class_caches, cached_files, preamble, kernel);

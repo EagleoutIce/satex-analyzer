@@ -137,8 +137,9 @@ pub(super) struct Taking<'a> {
     used: Option<Vec<u64>>,
     /// The main file, its text and [`RunHooks::provisional`], until it fires.
     pub(super) provisional: Option<(crate::engine::tex::FileId, Rc<str>, Lax)>,
-    /// The state this run goes on from once it halts ([`Machine::rejoin`]), and the steps it skips.
-    rejoined: Option<Box<(Machine<'a>, Drive)>>,
+    /// The state this run goes on from once it halts ([`Machine::rejoin`]), with what the last run
+    /// read in the stretch it skips, and the steps it skips.
+    rejoined: Option<Box<(Machine<'a>, Drive, Vec<crate::project::overlay::Read>)>>,
     skipped: u64,
     /// The main file's text, which a rejoined state rereads.
     source: Rc<str>,
@@ -650,17 +651,51 @@ impl Machine<'_> {
         if let Some(d) = self.differs_from(c, false) {
             return Err(d);
         }
-        // Streams the stretch never read nor set: it ran alike on any.
-        let streams = !super::same_streams(&self.streams, &c.streams);
-        let still = (t.streams_used.get(), t.stream_writes) == (c.streams_used.get(), c.stream_writes);
-        if streams && !still {
+        // Streams the runs hold otherwise here: the stretch neither read nor set them, so it ran
+        // alike on either, and the end holds this run's ([`Machine::streams_read`]).
+        let keys: std::collections::BTreeSet<i64> = self.streams.keys().chain(c.streams.keys()).copied().collect();
+        let differ: Vec<i64> = keys.into_iter().filter(|n| self.streams.get(n) != c.streams.get(n)).collect();
+        let (uses, writes) = (c.streams_used.get(), c.stream_writes);
+        let any = super::STREAM_SLOTS - 1;
+        let reads = |slot: usize| t.streams_read[slot].get() > uses;
+        let set = |n: i64| t.streams_written.get(&n).is_some_and(|&at| at > writes);
+        let touched = |n: i64| match n == super::ANY_STREAM {
+            true => t.streams_used.get() > uses || t.stream_writes > writes,
+            false => reads(super::stream_slot(n)) || reads(any) || set(n) || set(super::ANY_STREAM),
+        };
+        if differ.iter().any(|&n| touched(n)) {
             return Err("streams the stretch uses");
         }
+        let streams = !differ.is_empty();
         let (since, parted) = (taking.since, taking.parted);
+        let named = t.last_named_cs != c.last_named_cs;
         let view = |m: &Machine| {
             let mut p = provisional::comparable_state(m, false, parted);
             if streams {
                 p.streams = Rc::default();
+            }
+            // Outside a cell only its changes count (tex.web § 324): the runs may stand apart by
+            // braces their package caches replayed or read.
+            if p.cell_base.is_none() {
+                p.align_state = 0;
+            }
+            // Only a call's choices since its record count ([`Machine::learn_forks`]): the runs may
+            // have made more before. The path's id only labels the texts it gives definitions, and
+            // the end takes the last run's. The last name built is the stretch's own where it built one.
+            (p.learn_forks, p.path_id) = (0, 0);
+            p.call_recs = Rc::new(
+                p.call_recs
+                    .iter()
+                    .zip(m.call_recs.iter())
+                    .map(|(v, r)| {
+                        let mut v = (**v).clone();
+                        v.forks_at = m.learn_forks - r.forks_at;
+                        Rc::new(v)
+                    })
+                    .collect(),
+            );
+            if named {
+                p.last_named_cs = None;
             }
             format!("{p:?}")
         };
@@ -716,10 +751,9 @@ impl Machine<'_> {
             }
             return Err("bindings the stretch uses");
         }
-        // Lists and names: both runs hold the same here, the target those the stretch made.
-        let same_lists = self.kp.holds(&c.kp) && c.kp.holds(&self.kp) && t.kp.holds(&c.kp);
+        // Lists go by name: one run's lists that start the other's mean there what they meant.
         let more_lists = self.kp.holds(&t.kp);
-        if !(same_lists || more_lists) {
+        if !(more_lists || t.kp.holds(&self.kp)) {
             return Err("lists numbered apart");
         }
         let mut end = Box::new(t.clone());
@@ -730,10 +764,30 @@ impl Machine<'_> {
         if more_lists {
             end.kp = self.kp.clone();
         }
-        if streams || still {
-            (end.streams, end.streams_written) = (self.streams.clone(), self.streams_written.clone());
-            (end.stream_writes, end.streams_used) = (self.stream_writes, self.streams_used.clone());
+        // Counts go on from this run's: the stretch's own counted on top.
+        let shift = |v: u64, by: (u64, u64)| (v + by.0).saturating_sub(by.1);
+        let (by_uses, by_writes) = ((self.streams_used.get(), uses), (self.stream_writes, writes));
+        let mut table = (*t.streams).clone();
+        for n in &differ {
+            match self.streams.get(n) {
+                Some(s) => table.insert(*n, s.clone()),
+                None => table.remove(n),
+            };
         }
+        let mut written = (*self.streams_written).clone();
+        written.extend(
+            t.streams_written.iter().filter(|(_, at)| **at > writes).map(|(&n, &at)| (n, shift(at, by_writes))),
+        );
+        (end.streams, end.streams_written) = (Rc::new(table), Rc::new(written));
+        end.stream_writes = shift(t.stream_writes, by_writes);
+        end.streams_used.set(shift(t.streams_used.get(), by_uses));
+        for (slot, mark) in end.streams_read.iter().enumerate() {
+            mark.set(match reads(slot) {
+                true => shift(t.streams_read[slot].get(), by_uses),
+                false => self.streams_read[slot].get(),
+            });
+        }
+        end.align_state = t.align_state + self.align_state - c.align_state;
         // The kept effects of calls: this run's, which hold any it carried from the run before.
         (end.memos, end.memo_codes, end.memo_seen, end.memo_carry) =
             (self.memos.clone(), self.memo_codes.clone(), self.memo_seen.clone(), self.memo_carry.clone());
@@ -752,18 +806,16 @@ impl Machine<'_> {
             .map_err(|_| "a file open there changed")?;
         (end.input, drive.mark) = (input, end.out.steps);
         let Some(taking) = self.checkpoints.on.as_mut() else { return Err("no checkpoints") };
-        taking.log.extend(crate::project::overlay::log(true));
-        taking.log.extend(stretch);
         taking.prior.stale.clear();
-        (taking.rejoined, taking.skipped) = (Some(Box::new((*end, drive))), skipped);
-        self.halted = true;
+        // The drive loop keeps a checkpoint here and halts ([`Machine::spliced`]).
+        (taking.rejoined, taking.skipped) = (Some(Box::new((*end, drive, stretch))), skipped);
         Ok(())
     }
 
-    /// Whether the run just spliced the last run's rest: it then keeps a
-    /// checkpoint here, where the next edit's run may meet it, and halts.
+    /// Whether the run just spliced the last run's rest or rejoined it: it then keeps a
+    /// checkpoint here, where the next edit's run or rerun may meet it, and halts.
     pub(super) fn spliced(&self) -> bool {
-        self.checkpoints.on.as_ref().is_some_and(|t| t.spliced.is_some())
+        self.checkpoints.on.as_ref().is_some_and(|t| t.spliced.is_some() || t.rejoined.is_some())
     }
 
     /// The first part of the state that differs from `old`'s, a necessary
@@ -1345,9 +1397,14 @@ impl<'a> Checkpoints<'a> {
         let mut skipped = 0;
         // Halted where it rejoined the last run: it goes on from that run's state.
         while let Some(next) = m.checkpoints.on.as_mut().and_then(|t| t.rejoined.take()) {
-            let (on, stream) = (m.checkpoints.on.take(), m.checkpoints.stream.take());
-            let (next, drive) = *next;
+            let (mut on, stream) = (m.checkpoints.on.take(), m.checkpoints.stream.take());
+            let (next, drive, stretch) = *next;
             m = next;
+            // After the checkpoint kept where it rejoined: what the stretch read counts from there on.
+            if let Some(t) = on.as_mut() {
+                t.log.extend(crate::project::overlay::log(true));
+                t.log.extend(stretch);
+            }
             skipped += on.as_ref().map_or(0, |t| t.skipped);
             (m.checkpoints.on, m.checkpoints.stream, m.checkpoints.resume) = (on, stream, Some(Box::new(drive)));
             m.run_guarded();

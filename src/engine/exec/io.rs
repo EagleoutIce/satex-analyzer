@@ -162,8 +162,10 @@ impl Machine<'_> {
             Some(_) => Some(base.join(name.trim())),
             None => self.resolver_mut().resolve(&name, LoadKind::Input, &base),
         };
+        // The file takes its number in the run's table where its text is first read, not here:
+        // a build file missing at the first run's `\openin` numbers alike in every run.
         if let Some(path) = &path {
-            self.note_read_file(path);
+            self.note_opened(&path.display().to_string());
             if let Some(stream) = stream {
                 self.carried.stream_paths.insert(stream, path.display().to_string());
             }
@@ -184,6 +186,9 @@ impl Machine<'_> {
                 _ => self.unknown_stream(stream),
             };
         };
+        if let Some(path) = path.as_ref().filter(|_| bytes.is_some()) {
+            self.register_file(path.display().to_string(), LoadKind::Input);
+        }
         let text = bytes.map(|b| self.pick_text(by, span, crate::engine::source::decode(&b)));
         let lines = text.map(|t| t.lines().map(str::to_string).collect::<Vec<_>>());
         self.set_stream(stream, lines);

@@ -215,7 +215,14 @@ impl<'a> Machine<'a> {
     /// Counts a read or write of the `\read` streams: a package cache
     /// recorded without one serves every stream state ([`Machine::streams_used`]).
     pub(super) fn use_streams(&self) {
-        self.streams_used.set(self.streams_used.get() + 1);
+        self.read_stream(STREAM_SLOTS - 1);
+    }
+
+    /// Counts a read of the streams of `slot` ([`Machine::streams_read`]).
+    fn read_stream(&self, slot: usize) {
+        let n = self.streams_used.get() + 1;
+        self.streams_used.set(n);
+        self.streams_read[slot].set(n);
     }
 
     /// Reads stream `n`'s state: a use, unless the recording load set the stream itself
@@ -223,7 +230,7 @@ impl<'a> Machine<'a> {
     pub(super) fn use_stream(&self, n: i64) {
         let own = self.package_capture.as_ref().map(|c| c.stream_writes_from);
         if own.is_none_or(|from| self.streams_written.get(&n).is_none_or(|&at| at <= from)) {
-            self.use_streams();
+            self.read_stream(stream_slot(n));
         }
     }
 
@@ -377,6 +384,8 @@ impl<'a> Machine<'a> {
             _ => None,
         });
         let Some(path) = file else { return };
+        // The first `\read` takes the text: the file is one the run read from here ([`Machine::open_in`]).
+        self.register_file(path.display().to_string(), LoadKind::Input);
         let bytes = crate::project::overlay::read_bytes(&path).unwrap_or_default();
         let text = self.pick_text(by, span, crate::engine::source::decode(&bytes));
         let lines = text.lines().map(str::to_string).collect();
