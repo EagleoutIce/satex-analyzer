@@ -616,24 +616,64 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let command = project.setting("pdflatex").unwrap_or("pdflatex %O %S");
             let shell = command.contains("-shell-escape") || command.contains("--shell-escape");
             let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
-            let dump = match () {
+            let root = format_root(analysis, &place);
+            let mut dump = match () {
                 _ if !latex || program != "pdflatex" => None,
                 _ if !command.contains("%O") || now.contains("{memoize}") => None,
-                _ => Dump::of(&now, file, &job, &dir, &format_root(analysis, &place), shell),
+                _ => Dump::of(&now, file, &job, &dir, &root, shell),
             };
             let keep = place.keep();
             let _ = std::fs::create_dir_all(&keep);
+            // the dump reads the preamble as latexmk's passes do: with the paths its rc sets
+            if let Some(d) = dump.as_mut().filter(|d| !d.usable()) {
+                d.env = latexmk_env(&dir);
+            }
             let state = dump.as_ref().map_or_else(|| "none".to_string(), Dump::state);
-            let fmt = dump.as_ref().filter(|d| d.usable()).map(|d| d.linked(&keep).display().to_string());
-            let rule = fmt
-                .as_ref()
-                .filter(|f| !f.contains(['{', '}', '"']))
-                // the path a Perl string of its own: a `/` or `$` in it is never read as the substitution's
-                .map(|f| [format!("$satex_fmt = q{{{f}}}"), r#"$pdflatex =~ s/%O/-fmt="$satex_fmt" %O/"#.to_string()]);
+            // each pass asks for the format as it starts (unix: a shell runs the command), so one
+            // dumped while latexmk runs serves its next pass; elsewhere the build's start decides
+            let fmt = match cfg!(unix) {
+                true => dump.as_ref().and_then(|_| {
+                    let satex = std::env::current_exe().ok()?.display().to_string();
+                    let words = [satex.as_str(), FORMAT, &dir.display().to_string(), file, &job]
+                        .into_iter()
+                        .map(str::to_string)
+                        .chain([root.display().to_string(), keep.display().to_string()])
+                        .chain(shell.then(|| "shell".to_string()))
+                        .collect::<Vec<_>>();
+                    let plain = words.iter().all(|w| !w.contains(['\'', '%', '{', '}']));
+                    plain
+                        .then(|| format!("$({})", words.iter().map(|w| format!("'{w}'")).collect::<Vec<_>>().join(" ")))
+                }),
+                false => dump
+                    .as_ref()
+                    .filter(|d| d.usable())
+                    .map(|d| d.linked(&keep).display().to_string())
+                    .filter(|f| !f.contains(['{', '}', '"', '%']))
+                    .map(|f| format!("{PROGNAME} -fmt=\"{f}\"")),
+            };
+            // the option a Perl string of its own: a `/` or `$` in it is never read as the substitution's
+            let rule = fmt.map(|f| [format!("$satex_fmt = q{{{f}}}"), "$pdflatex =~ s/%O/$satex_fmt %O/".to_string()]);
+            // each engine pass latexmk starts goes through snapshots (cli::snap), where its command is
+            // one plain command (a `$(…)` asking for the format is one: the shell runs it first)
+            let c = &analysis.settings.compile;
+            let satex = std::env::current_exe().ok().map(|e| e.display().to_string());
+            let keep_at = keep.canonicalize().map(|k| k.display().to_string()).ok();
+            let snap_rule = satex
+                .zip(keep_at)
+                .filter(|_| cfg!(target_os = "linux") && latex && c.snapshots != "off" && snap_fits(&now, file))
+                .filter(|(s, k)| !format!("{s}{k}").contains(|ch: char| ch.is_whitespace() || "{}'\"".contains(ch)))
+                .map(|(s, k)| {
+                    let wrap = format!("{s} --compile-snap {k} {} {} ", c.snapshots, c.snapshot_hours);
+                    format!(
+                        r#"for my $c (\$pdflatex, \$lualatex, \$xelatex) {{ $$c = q{{{wrap}}} . $$c if $$c =~ /^[\w-]+ / && $$c !~ /[;&|<>`]/ }}"#
+                    )
+                });
             let mut args: Vec<&str> = args;
-            for e in rule.iter().flatten() {
+            for e in rule.iter().flatten().chain(snap_rule.iter()) {
                 args.extend(["-e", e.as_str()]);
             }
+            // a line only the aux's next reader reads: `\@writefile` of a list the pass writes itself
+            args.extend(["-e", HASH_IGNORE]);
             let counted = keep.join(format!("{job}.latexmk-stats"));
             let last = super::board::Stats::load(&counted);
             let runs = match last.len() {
@@ -650,7 +690,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 // the format broke a pass where the preamble does not: never again, the next build reads the preamble
                 if log.contains(BROKEN) {
                     d.refuse();
-                } else {
+                } else if log.contains(READ_FORMAT) {
                     preamble = d.said();
                 }
             }
@@ -708,6 +748,40 @@ fn format_root(analysis: &crate::analysis::machine::Analysis, place: &Place) -> 
 /// The build files a run reads back: equal before and after a pass, the references rest.
 const OWN: [&str; 16] =
     ["aux", "toc", "lof", "lot", "out", "bbl", "ind", "nav", "snm", "vrb", "gls", "acr", "nls", "loa", "lol", "thm"];
+/// A build file as the next pass reads it: an `.aux` without its `\@writefile` lines of lists in
+/// [`OWN`]. The pass writes those into the list itself, as it reads its own `.aux` at its end; the
+/// next pass's read at `\begin{document}` writes nothing (no list is open then), and the list
+/// is compared on its own.
+fn unread(ext: &str, text: Vec<u8>) -> Vec<u8> {
+    if ext != "aux" {
+        return text;
+    }
+    let listed = |l: &&[u8]| {
+        let rest = l.strip_prefix(b"\\@writefile{".as_slice());
+        let list = rest.and_then(|r| r.split(|&b| b == b'}').next());
+        list.is_some_and(|e| OWN.iter().any(|o| o.as_bytes() == e))
+    };
+    text.split_inclusive(|&b| b == b'\n').filter(|l| !listed(l)).flatten().copied().collect()
+}
+
+/// What latexmk's `-e` adds to its `.aux` hash: lines read only by the pass that wrote them
+/// ([`unread`]), whose lists latexmk compares on their own, joined to the rc's own pattern.
+const HASH_IGNORE: &str = r"$hash_calc_ignore_pattern{aux} = join q!|!, grep { length } ($hash_calc_ignore_pattern{aux} // q!!), q!^\\\@writefile[{]!";
+
+/// The environment latexmk runs its passes in, where it differs from satex's: its rc files run
+/// first (`ensure_path('TEXINPUTS', …)` sets the variable there).
+fn latexmk_env(dir: &Path) -> Vec<(String, String)> {
+    let print = r#"print STDOUT map { "$_=$ENV{$_}\0" } sort keys %ENV; exit 0;"#;
+    let out = Command::new("latexmk").args(["-e", print]).current_dir(dir).stdin(std::process::Stdio::null()).output();
+    let out = out.map(|o| o.stdout).unwrap_or_default();
+    String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter_map(|pair| pair.split_once('='))
+        .filter(|(k, v)| !k.is_empty() && std::env::var(k).ok().as_deref() != Some(*v))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
 /// Whether a file of this extension is a build file a run reads back.
 pub fn rests(ext: &str) -> bool {
     OWN.contains(&ext)
@@ -797,6 +871,9 @@ fn own(
         let _ = std::fs::remove_file(&mark);
     }
     let memoize = memoize && (pictures.is_some() || own);
+    // engine snapshots at each `\include` (cli::snap) take the warm engine's place
+    let snaps = cfg!(target_os = "linux") && latex && !memoize && c.snapshots != "off" && snap_fits(source, file);
+    let warm = warm && !snaps;
     // a warm engine reads a pipe in the main file's stead: its name stands where the file's would
     // only Linux has warm engines (cli::warm): elsewhere the pass reads the file itself
     #[cfg(target_os = "linux")]
@@ -831,8 +908,11 @@ fn own(
         None => std::fs::remove_file(&pointer),
     };
     let formats = |args: &[String]| args.iter().any(|a| a.starts_with("-fmt="));
+    // the program's name only under an output directory: without one the recorder's first file
+    // lands beside the format, in the keep, where a warm engine's stays out of the stamped directories
+    let named = (at != dir).then_some(PROGNAME);
     let read = |ext: &str| std::fs::read(at.join(format!("{job}.{ext}"))).unwrap_or_default();
-    let rested = || -> Vec<Vec<u8>> { OWN.iter().map(|e| read(e)).collect() };
+    let rested = || -> Vec<Vec<u8>> { OWN.iter().map(|e| unread(e, read(e))).collect() };
     // The build files the last pass read (its `.fls`): latexmk reruns for a change of those
     // only, so a `.toc` no `\tableofcontents` reads lets the build rest.
     let read_back = || -> Vec<bool> {
@@ -880,10 +960,11 @@ fn own(
         None if tried && slower => "memoize: off, slower here".into(),
         None => String::new(),
     };
-    let speedups: Vec<&str> = [(warm, "warm engine"), (!memo_text.is_empty(), memo_text.as_str())]
-        .iter()
-        .filter_map(|(on, what)| on.then_some(*what))
-        .collect();
+    let speedups: Vec<&str> =
+        [(warm, "warm engine"), (snaps, "snapshots"), (!memo_text.is_empty(), memo_text.as_str())]
+            .iter()
+            .filter_map(|(on, what)| on.then_some(*what))
+            .collect();
     if !speedups.is_empty() {
         board.fresh("speedups", &speedups.join(", "));
     }
@@ -901,6 +982,7 @@ fn own(
     }
     let stats_path = keep.join(format!("{job}.stats"));
     let (last_stats, mut stats) = (super::board::Stats::load(&stats_path), Vec::new());
+    super::board::previous(last_stats.clone());
     let (mut status, mut ran, mut rest) = (None, 0, false);
     let command = |args: &[String]| -> Vec<String> {
         // web2c opens its input once before TeX does, to look for a `%&format` line: that open
@@ -915,7 +997,7 @@ fn own(
         ran += 1;
         let pass_started = std::time::Instant::now();
         if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
-            args.push(format!("-fmt={}", d.linked(&keep).display()));
+            args.extend(named.iter().map(|p| p.to_string()).chain([format!("-fmt={}", d.linked(&keep).display())]));
         }
         formatted = formats(&args);
         super::board::pass_started(ran, super::board::Stats::like(&last_stats, ran as usize, formatted));
@@ -924,7 +1006,11 @@ fn own(
         let whole =
             |name: &str| format!("{}/./{name}", dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).display());
         let followed = follow(at, job, warm.then(|| (piped.clone(), whole(main))));
-        let ran_warm = warmed(warm && formatted, &keep, dir, &command(&args), main, &at.join(format!("{job}.log")));
+        let snapped = snaps.then(|| snapped(program, &args, &keep, dir, at, main, job, c)).flatten();
+        let ran_warm = snapped
+            .is_none()
+            .then(|| warmed(warm && formatted, &keep, dir, &command(&args), main, &at.join(format!("{job}.log"))))
+            .flatten();
         if ran_warm.is_some() {
             // what the engine wrote of its input's name is the main file's, as a fresh pass writes it
             // (the log's command line is the name as given, without the `./` of an opened file,
@@ -937,9 +1023,9 @@ fn own(
                 let _ = std::fs::write(&path, replaced(&text, piped.as_bytes(), name.as_bytes()));
             }
         }
-        let ran_pass = match ran_warm {
-            Some(status) => Ok(status),
-            None => build(program, &pass_args, file, dir),
+        let ran_pass = match (snapped.as_ref().map(|s| s.0), ran_warm) {
+            (Some(status), _) | (_, Some(status)) => Ok(status),
+            _ => build(program, &pass_args, file, dir),
         };
         followed.finish();
         stats.push(super::board::pass_ended(formatted));
@@ -959,7 +1045,7 @@ fn own(
         // the proof's case in a pass, should a body ever break what an empty one does not
         if let Some(d) = dump.take_if(|_| formatted && log.contains(BROKEN)) {
             d.refuse();
-            args.retain(|a| !a.starts_with("-fmt="));
+            args.retain(|a| !a.starts_with("-fmt=") && a != PROGNAME);
             continue;
         }
         // one not there before the pass may be read by the next (a first `.toc`)
@@ -969,8 +1055,9 @@ fn own(
             .map(|((e, _), _)| format!("{job}.{e}"))
             .collect();
         let asked = log.contains("Rerun to get") || log.contains("Label(s) may have changed");
+        let resumed = snapped.as_ref().and_then(|s| s.1.clone());
         let how = [(ran_warm.is_some(), "warm"), (formatted, "format"), (!formatted, "full preamble")];
-        let how: Vec<&str> = how.iter().filter(|h| h.0).map(|h| h.1).collect();
+        let how: Vec<&str> = how.iter().filter(|h| h.0).map(|h| h.1).chain(resumed.as_deref()).collect();
         let why = match (extracted, moved.is_empty(), asked) {
             (true, ..) => "rerun: memoize externs".to_string(),
             (_, false, _) => format!("rerun: {} changed", moved.join(", ")),
@@ -1004,7 +1091,7 @@ fn own(
     }
     // the next build's passes read the format when it is there by now: its warm engine too
     if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
-        args.push(format!("-fmt={}", d.linked(&keep).display()));
+        args.extend(named.iter().map(|p| p.to_string()).chain([format!("-fmt={}", d.linked(&keep).display())]));
     }
     let read_fmt = dump.as_ref().filter(|_| formatted).map(|d| d.fmt.clone());
     let dumped = dump.filter(|_| formatted).map(|d| d.said()).unwrap_or_default();
@@ -1055,6 +1142,51 @@ fn own(
         }
     }
     Ok((status, dumped))
+}
+
+#[cfg(target_os = "linux")]
+fn snap_fits(source: &str, file: &str) -> bool {
+    super::snap::fits(source, file)
+}
+#[cfg(not(target_os = "linux"))]
+fn snap_fits(_: &str, _: &str) -> bool {
+    false
+}
+
+/// A pass of `program` with `args` through engine snapshots (`cli::snap`): its status and the
+/// snapshot it resumed. None where they cannot run.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn snapped(
+    program: &str,
+    args: &[String],
+    keep: &Path,
+    dir: &Path,
+    at: &Path,
+    file: &str,
+    job: &str,
+    c: &crate::project::config::CompileConfig,
+) -> Option<(std::process::ExitStatus, Option<String>)> {
+    #[cfg(target_os = "linux")]
+    {
+        let command: Vec<String> = [program.to_string()].into_iter().chain(args.iter().cloned()).collect();
+        let (grain, hours) = (c.snapshots.as_str(), c.snapshot_hours);
+        let pass = super::snap::Pass { keep, dir, at, command: &command, file, job, grain, hours, env: &[PRINT_LINE] };
+        let echo = !std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let out = |b: &[u8]| {
+            super::board::feed(b);
+            if echo {
+                let _ = std::io::Write::write_all(&mut std::io::stderr(), b);
+            }
+        };
+        let ran = super::snap::run(&pass, &out)?;
+        return Some((
+            ran.status,
+            ran.resumed.map(|(k, n)| format!("resumed at snapshot {k}/{n} (its clock, same {grain})")),
+        ));
+    }
+    #[allow(unreachable_code)]
+    None
 }
 
 /// Whether the engine or kpathsea may read the environment variable `key`: TeX's own, and every
@@ -1122,7 +1254,7 @@ fn stamp(path: &Path, deep: bool) -> String {
 #[cfg(unix)]
 fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, databases: &str, path: &str) -> String {
     // the dump's only when the pass read the format: one dumped aside is still being written
-    let fls = [Some(at.join(format!("{job}.fls"))), fmt.map(|f| f.with_extension("fls"))];
+    let fls = [Some(at.join(format!("{job}.fls"))), fmt.map(|f| PathBuf::from(format!("{}.fls", f.display())))];
     let store = fmt.and_then(Path::parent).unwrap_or(keep);
     let text: String = fls.iter().flatten().map(|f| std::fs::read_to_string(f).unwrap_or_default()).collect();
     let mut files: Vec<PathBuf> = text
@@ -1315,10 +1447,20 @@ pub struct Dump {
     root: PathBuf,
     /// Dumped with shell escape, as the build's engine runs: a preamble's `\\write18` runs then.
     shell: bool,
+    /// The environment the dump runs in: latexmk's, where its rc sets `TEXINPUTS` (`ensure_path`).
+    env: Vec<(String, String)>,
 }
 
 /// `satex`'s first argument for [`Dump::aside`], then the directory, the main file, the job and the keep.
 pub const DUMP: &str = "--compile-dump";
+/// `satex`'s first argument for [`Dump::ask`], then as [`DUMP`]'s and the build's keep.
+pub const FORMAT: &str = "--compile-format";
+/// The engine's name beside `-fmt`: web2c names the program after the format otherwise, a whole
+/// path then, and the recorder's first file (`out/⟨program⟩⟨pid⟩.fls` under `-output-directory`)
+/// cannot be opened.
+const PROGNAME: &str = "-progname=pdflatex";
+/// What a pass's log says when it read a format of mylatexformat's.
+const READ_FORMAT: &str = "(mylatexformat)Info: start reading document";
 
 impl Dump {
     /// The format of `source`'s preamble, None where it has none to dump.
@@ -1336,12 +1478,12 @@ impl Dump {
         let at = root.join(format!("{:016x}-{:016x}", hash(project.as_bytes()), hash(head.as_bytes())));
         std::fs::create_dir_all(&at).ok()?;
         let (preamble, dir, file, root) = (preamble.to_string(), dir.to_path_buf(), file.to_string(), root.into());
-        let own = Dump { fmt: at.join(job), head, preamble, main, dir, file, root, shell };
+        let own = Dump { fmt: at.join(job), head, preamble, main, dir, file, root, shell, env: Vec::new() };
         // Another project's format of this preamble whose files are as here (a copy of this project,
         // the gui's build directory) serves as well: its key names the files in the project by
         // their place in it.
         let suffix = format!("-{:016x}", hash(own.head.as_bytes()));
-        let ready = |d: &Dump| d.fresh().is_some() && d.fmt.with_file_name(format!("{job}.fmt")).is_file();
+        let ready = |d: &Dump| d.fresh().is_some() && d.at("fmt").is_file();
         if ready(&own) {
             return Some(own);
         }
@@ -1356,7 +1498,12 @@ impl Dump {
     }
 
     fn key(&self) -> PathBuf {
-        self.fmt.with_extension("key")
+        self.at("key")
+    }
+
+    /// The format's file of extension `ext`: appended, a job `a.b` keeps its dot.
+    fn at(&self, ext: &str) -> PathBuf {
+        PathBuf::from(format!("{}.{ext}", self.fmt.display()))
     }
 
     /// A file's line of the key: its path as the recorder wrote it (relative for the project's own
@@ -1372,7 +1519,8 @@ impl Dump {
         let stored = std::fs::read_to_string(self.key()).ok()?;
         let rest = stored.strip_prefix(&self.head)?;
         let same = |l: &str| {
-            l.starts_with(UNUSABLE)
+            // a note, not a file's line: those have a tab
+            ((l.starts_with(UNUSABLE) || l.starts_with(CUT)) && !l.contains('\t'))
                 || Self::stamp(&self.dir, l.split('\t').next().unwrap_or_default()) == format!("{l}\n")
         };
         rest.lines().all(same).then(|| rest.to_string())
@@ -1381,18 +1529,18 @@ impl Dump {
     /// Whether passes can read the format now: its key holds and no dump is writing it.
     fn usable(&self) -> bool {
         self.fresh().is_some_and(|rest| !rest.lines().any(|l| l.starts_with(UNUSABLE)))
-            && self.fmt.with_extension("fmt").is_file()
+            && self.at("fmt").is_file()
             && self.lock().is_some()
     }
 
     /// The dump's lock, None while a dump holds it.
     fn lock(&self) -> Option<std::fs::File> {
-        super::cache::background::try_lock(&self.fmt.with_extension("dumping")).ok().flatten()
+        super::cache::background::try_lock(&self.at("dumping")).ok().flatten()
     }
 
     /// The key, when it holds and its dump is done: a format, or a mark that there is none to use.
     fn done(&self) -> Option<String> {
-        self.fresh().filter(|rest| self.fmt.with_extension("fmt").is_file() || rest.contains(UNUSABLE))
+        self.fresh().filter(|rest| self.at("fmt").is_file() || rest.contains(UNUSABLE))
     }
 
     /// Why no pass may read the format, when the key says so.
@@ -1410,7 +1558,7 @@ impl Dump {
         let link = keep.join(format!("{name}.fmt"));
         #[cfg(unix)]
         {
-            let target = self.fmt.with_extension("fmt");
+            let target = self.at("fmt");
             if std::fs::read_link(&link).ok().as_ref() != Some(&target) {
                 let _ = std::fs::remove_file(&link);
                 if std::os::unix::fs::symlink(&target, &link).is_err() {
@@ -1430,8 +1578,10 @@ impl Dump {
     /// stale one is dumped aside now).
     fn state(&self) -> String {
         if self.usable() {
-            let _ = std::fs::write(self.fmt.with_extension("used"), "");
-            return "used".into();
+            let _ = std::fs::write(self.at("used"), "");
+            let cut = self.fresh().and_then(|rest| rest.lines().find_map(|l| Some(l.strip_prefix(CUT)?.to_string())));
+            return cut
+                .map_or_else(|| "used".into(), |c| format!("used, preamble {}", c.trim_start_matches(':').trim()));
         }
         if let Some(why) = self.refused() {
             return format!("unusable ({why})");
@@ -1453,6 +1603,7 @@ impl Dump {
         let mut command = super::cache::background::detached(&satex, None, true);
         command.arg(DUMP).args([self.dir.as_os_str(), self.file.as_ref(), job, self.root.as_os_str()]);
         command.args(self.shell.then_some("shell"));
+        command.envs(self.env.iter().map(|(k, v)| (k, v)));
         command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
         command.stderr(std::process::Stdio::null());
         // reaped by a thread: a long-lived caller (`satex gui`) keeps no zombie
@@ -1462,7 +1613,9 @@ impl Dump {
     }
 
     /// `satex --compile-dump DIR FILE JOB ROOT`: dumps the format of `FILE`'s preamble and proves it,
-    /// then writes its key. One at a time per job (the lock).
+    /// then writes its key. One at a time per job (the lock). A preamble that does not dump whole
+    /// dumps its longest prefix that does (a bisection over its lines, the first error's line
+    /// first): the passes read the rest. The first failure's log stays beside the format.
     pub fn aside(dir: &Path, file: &str, job: &str, keep: &Path, shell: bool) {
         let Ok(source) = std::fs::read(dir.join(file)) else { return };
         let Some(dump) = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, keep, shell) else { return };
@@ -1473,57 +1626,141 @@ impl Dump {
             command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
             command.status().is_ok_and(|s| s.success())
         };
-        let out = format!("-output-directory={}", dump.fmt.parent().unwrap_or(keep).display());
-        let name = format!("-jobname={job}");
-        let ini = ["-ini", "-interaction=nonstopmode", "-file-line-error", "-recorder"];
-        let shell: &[&str] = if shell { &["-shell-escape"] } else { &[] };
-        let dumped = run("pdftex", &[&ini[..], shell, &[&out, &name, "&pdflatex", "mylatexformat.ltx", file]].concat());
-        let fls = std::fs::read_to_string(dump.fmt.with_extension("fls")).unwrap_or_default();
+        let whole = dump.attempt(None, &run);
+        let mut note = None;
+        if let Some(why) = &whole {
+            let _ = std::fs::copy(dump.at("log"), dump.at("failed.log"));
+            let lines = cuts(&dump.preamble);
+            // the cut before the first error's line, else the bisection: prefixes that dump are downward closed
+            let hint = dump.erred_at().and_then(|l| lines.iter().rposition(|&c| c as u64 <= l));
+            let mut good = hint.filter(|&i| dump.attempt(Some(lines[i]), &run).is_none());
+            if good.is_none() {
+                let (mut lo, mut hi, mut last) = (-1isize, lines.len() as isize, None);
+                while hi - lo > 1 {
+                    let mid = (lo + hi) / 2;
+                    last = Some(mid);
+                    match dump.attempt(Some(lines[mid as usize]), &run) {
+                        None => lo = mid,
+                        Some(_) => hi = mid,
+                    }
+                }
+                // the format on disk is the last attempt's
+                good = (lo >= 0)
+                    .then_some(lo as usize)
+                    .filter(|&i| last == Some(i as isize) || dump.attempt(Some(lines[i]), &run).is_none());
+            }
+            note = Some(match good {
+                Some(i) => format!("{CUT}: cut at line {}: {why}", lines[i]),
+                None => format!("{UNUSABLE}: {why}"),
+            });
+        }
+        let fls = std::fs::read_to_string(dump.at("fls")).unwrap_or_default();
         let mut inputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).collect();
         inputs.sort_unstable();
         inputs.dedup();
-        inputs.retain(|p| dir.join(p).canonicalize().ok() != dump.main);
-        let refused = match () {
-            _ if !dumped => Some("dump failed"),
-            _ if parse_log(&dump.said(), dir).iter().any(|l| l.error) => Some("preamble error"),
-            _ if !dump.proven(&run) => Some("breaks at \\begin{document}"),
-            _ => None,
-        };
+        let own = dump.fmt.parent().map(Path::to_path_buf).unwrap_or_default();
+        inputs.retain(|p| dir.join(p).canonicalize().ok() != dump.main && !Path::new(p).starts_with(&own));
         let mut text = dump.head.clone();
         text.extend(inputs.iter().map(|p| Self::stamp(dir, p)));
-        if let Some(why) = refused {
-            text.push_str(&format!("{UNUSABLE}: {why}\n"));
-        }
+        text.extend(note.map(|n| format!("{n}\n")));
         let _ = std::fs::write(dump.key(), text);
+    }
+
+    /// Dumps the preamble, or its lines before `cut` (a copy that ends in [`SKIP`]), and proves the
+    /// format. None when it is usable, else why not: the log's first error, terse.
+    fn attempt(&self, cut: Option<usize>, run: &dyn Fn(&str, &[&str]) -> bool) -> Option<String> {
+        let _ = std::fs::remove_file(self.at("fmt"));
+        let input = match cut {
+            Some(line) => {
+                let copy = self.at("cut.tex");
+                let head: Vec<&str> = self.preamble.split('\n').take(line - 1).collect();
+                let text = format!("{}\n{}", head.join("\n"), SKIP.replace("LINES", &(line - 1).to_string()));
+                std::fs::write(&copy, text).ok()?;
+                format!("\"{}\"", copy.display())
+            }
+            // a name with a space is TeX's file name only quoted
+            None if self.file.contains(' ') => format!("\"{}\"", self.file),
+            None => self.file.clone(),
+        };
+        let out = format!("-output-directory={}", self.fmt.parent().unwrap_or(&self.root).display());
+        let job = self.fmt.file_name().map(|j| j.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = format!("-jobname={job}");
+        let ini = ["-ini", "-interaction=nonstopmode", "-file-line-error", "-recorder"];
+        let shell: &[&str] = if self.shell { &["-shell-escape"] } else { &[] };
+        let dumped =
+            run("pdftex", &[&ini[..], shell, &[&out, &name, "&pdflatex", "mylatexformat.ltx", &input]].concat());
+        let first = parse_log(&self.said(), &self.dir).into_iter().find(|l| l.error).map(|l| {
+            let place = l.path.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().into_owned());
+            let place = place.zip(l.line).map(|(f, n)| format!("{f}:{n}: ")).unwrap_or_default();
+            let message: String = l.message.chars().take(72).collect();
+            format!("{place}{message}")
+        });
+        match first {
+            Some(why) => Some(why),
+            None if !dumped || !self.at("fmt").is_file() => Some("dump failed, its log names no error".into()),
+            None if !self.proven(cut.is_some(), run) => Some("breaks at \\begin{document}".into()),
+            None => None,
+        }
+    }
+
+    /// The main file's line of the dump's first error, where it is in the main file.
+    fn erred_at(&self) -> Option<u64> {
+        let first = parse_log(&self.said(), &self.dir).into_iter().find(|l| l.error)?;
+        (first.path?.canonicalize().ok() == self.main).then_some(first.line).flatten()
     }
 
     /// Whether the format reads on into a document: mylatexformat replays the preamble's `\openout`
     /// at `\begin{document}` and can break there (an `\openout` under `\if`, glossaries'
     /// `\makeglossaries`), which a pass on the preamble does not. The proof is a draft pass of the
     /// preamble with an empty body on the format, in a directory of its own with an `.aux` of its own.
-    fn proven(&self, run: &dyn Fn(&str, &[&str]) -> bool) -> bool {
-        let at = self.fmt.with_extension("proof");
+    fn proven(&self, cut: bool, run: &dyn Fn(&str, &[&str]) -> bool) -> bool {
+        let at = self.at("proof");
         let probe = at.join(&self.file);
         let text = format!("{}\\begin{{document}}\\end{{document}}\n", self.preamble);
         let job = self.fmt.file_name().map(|j| j.to_string_lossy().into_owned()).unwrap_or_default();
-        // its own `.aux`, found before the build's: a pass may be writing that one
-        let written = std::fs::create_dir_all(probe.parent().unwrap_or(&at)).is_ok()
-            && std::fs::write(&probe, text).is_ok()
-            && std::fs::write(at.join(format!("{job}.aux")), seed()).is_ok();
-        let args = [
-            "-interaction=nonstopmode".to_string(),
-            "-file-line-error".into(),
-            "-draftmode".into(),
-            format!("-output-directory={}", at.display()),
-            format!("-jobname={job}"),
-            format!("-fmt={}", self.fmt.display()),
-            probe.display().to_string(),
-        ];
-        let args: Vec<String> = self.shell.then(|| "-shell-escape".to_string()).into_iter().chain(args).collect();
-        let ran = written && run("pdflatex", &args.iter().map(String::as_str).collect::<Vec<_>>());
-        let log = std::fs::read_to_string(at.join(format!("{job}.log"))).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&at);
-        ran && !log.contains(BROKEN) && !parse_log(&log, &self.dir).iter().any(|l| l.error)
+        // the errors of a pass on the probe, with the format or without; None where the replay broke
+        let errors = |format: bool| -> Option<Vec<String>> {
+            // its own `.aux`, found before the build's: a pass may be writing that one
+            let written = std::fs::create_dir_all(probe.parent().unwrap_or(&at)).is_ok()
+                && std::fs::write(&probe, &text).is_ok()
+                && std::fs::write(at.join(format!("{job}.aux")), seed()).is_ok();
+            let mut args = vec![
+                "-interaction=nonstopmode".to_string(),
+                "-file-line-error".into(),
+                "-draftmode".into(),
+                format!("-output-directory={}", at.display()),
+                format!("-jobname={job}"),
+            ];
+            args.extend(
+                format.then(|| [PROGNAME.to_string(), format!("-fmt={}", self.fmt.display())]).into_iter().flatten(),
+            );
+            args.extend(self.shell.then(|| "-shell-escape".to_string()));
+            args.push(probe.display().to_string());
+            let ran = written && run("pdflatex", &args.iter().map(String::as_str).collect::<Vec<_>>());
+            let log = std::fs::read_to_string(at.join(format!("{job}.log"))).unwrap_or_default();
+            let _ = std::fs::remove_dir_all(&at);
+            let errors: Vec<String> =
+                parse_log(&log, &self.dir).into_iter().filter(|l| l.error).map(|l| l.message).collect();
+            (written && !log.contains(BROKEN) && (ran || !errors.is_empty())).then_some(errors)
+        };
+        match errors(true) {
+            Some(e) if e.is_empty() => true,
+            // a prefix's passes read the rest of the preamble: its errors are the plain pass's own
+            Some(e) if cut => errors(false).is_some_and(|plain| e.iter().all(|m| plain.contains(m))),
+            _ => false,
+        }
+    }
+
+    /// `satex --compile-format DIR FILE JOB ROOT KEEP [shell]`: the engine's option that reads the
+    /// format, when a pass may now. A latexmk pass asks as it starts.
+    pub fn ask(dir: &Path, file: &str, job: &str, root: &Path, keep: &Path, shell: bool) -> Option<String> {
+        let source = std::fs::read(dir.join(file)).ok()?;
+        let dump = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, root, shell)?;
+        let link = dump.linked(keep).display().to_string();
+        (dump.usable() && !link.contains(char::is_whitespace)).then(|| {
+            let _ = std::fs::write(dump.at("used"), "");
+            format!("{PROGNAME} -fmt={link}")
+        })
     }
 
     /// Marks the format unusable: a pass that read it broke where a pass on the preamble does not.
@@ -1534,7 +1771,7 @@ impl Dump {
 
     /// The dump's log: what the preamble said while the format was dumped.
     fn said(&self) -> String {
-        std::fs::read_to_string(self.fmt.with_extension("log")).unwrap_or_default()
+        std::fs::read_to_string(self.at("log")).unwrap_or_default()
     }
 }
 
@@ -1584,6 +1821,57 @@ fn prune(root: &Path, most: usize, current: Option<&Path>) {
 
 /// The key's line of a format no pass may read.
 const UNUSABLE: &str = "unusable";
+/// The key's line of a format of a prefix of the preamble: where the passes read on, and why.
+const CUT: &str = "cut";
+/// The end of a prefix's copy, the skip of `LINES` lines in its stead: the format's job starts by
+/// reading that many lines of the main file as characters of their own (no brace or `%` makes two
+/// lines one), then reads on from the next line as TeX does, where mylatexformat would look for
+/// an `\endofdump` the main file does not have.
+const SKIP: &str = r"\catcode`\@=11 %
+\begingroup\catcode`\^^M=13 %
+\gdef\MYLATEX@scanpreamble{\begingroup\count@=0 %
+\loop\catcode\count@=12 \ifnum\count@<255 \advance\count@ by 1 \repeat%
+\catcode`\^^M=13 \count@=LINES\relax\SATEX@skip}%
+\gdef\SATEX@skip{\ifnum\count@>0 \advance\count@ by -1 \expandafter\SATEX@line\else\expandafter\SATEX@start\fi}%
+\long\gdef\SATEX@line#1^^M{\SATEX@skip}%
+\endgroup
+\gdef\SATEX@start{\MYLATEX@start0{}}%
+\endofdump
+";
+
+/// The lines (from 1) of a preamble a prefix may end before: after the `\documentclass` line,
+/// outside braces, environments and `\makeatletter`, as `%` comments and `\{` leave them.
+fn cuts(preamble: &str) -> Vec<usize> {
+    let (mut depth, mut out, mut class) = (0i64, Vec::new(), false);
+    for (i, line) in preamble.split('\n').enumerate() {
+        if class && depth == 0 {
+            out.push(i + 1);
+        }
+        let bytes = line.as_bytes();
+        let mut k = 0;
+        while k < bytes.len() {
+            match bytes[k] {
+                b'%' => break,
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                b'\\' => {
+                    let word: String =
+                        line[k + 1..].chars().take_while(|c| c.is_ascii_alphabetic() || *c == '@').collect();
+                    depth += match word.as_str() {
+                        "begin" | "makeatletter" | "ExplSyntaxOn" => 1,
+                        "end" | "makeatother" | "ExplSyntaxOff" => -1,
+                        _ => 0,
+                    };
+                    class |= word == "documentclass" || word == "documentstyle";
+                    k += word.len().max(1);
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+    }
+    out
+}
 /// What a log names when the format's replay of the preamble broke.
 const BROKEN: &str = "\\MYLATEX@";
 
@@ -1780,9 +2068,23 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
         .env(PRINT_LINE.0, PRINT_LINE.1)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(if quiet { std::process::Stdio::null() } else { std::process::Stdio::inherit() })
+        // under the screen its stderr (latexmk's notes) goes to the log pane, not across the screen
+        .stderr(match (quiet, super::board::SCREEN.load(std::sync::atomic::Ordering::SeqCst)) {
+            (true, _) => std::process::Stdio::null(),
+            (false, true) => std::process::Stdio::piped(),
+            (false, false) => std::process::Stdio::inherit(),
+        })
         .spawn()
         .map_err(|e| format!("cannot run {program}: {e}"))?;
+    super::board::ENGINE.store(child.id(), std::sync::atomic::Ordering::SeqCst);
+    let errors = child.stderr.take().map(|mut piped| {
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n @ 1..) = std::io::Read::read(&mut piped, &mut chunk) {
+                super::board::feed(&chunk[..n]);
+            }
+        })
+    });
     super::board::ECHO.store(!quiet, std::sync::atomic::Ordering::SeqCst);
     if let Some(mut piped) = child.stdout.take() {
         let mut chunk = [0u8; 4096];
@@ -1794,7 +2096,10 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
             }
         }
     }
-    child.wait().map_err(|e| format!("cannot run {program}: {e}"))
+    let status = child.wait().map_err(|e| format!("cannot run {program}: {e}"));
+    super::board::ENGINE.store(0, std::sync::atomic::Ordering::SeqCst);
+    errors.map(|t| t.join());
+    status
 }
 
 /// The errors (`file:line: message`, as `-file-line-error` writes them) and

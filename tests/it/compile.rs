@@ -461,8 +461,10 @@ fn a_build_returns_before_its_explanation_and_shows_it_later() {
 /// mylatexformat replays the preamble's `\\openout`s at `\\begin{document}`, and glossaries'
 /// `\\makeglossaries` before another package breaks that replay ("Extra \\fi" in `\\MYLATEX@opens`),
 /// though a plain run has no error. The dump proves its format on an empty body before any pass
-/// reads it, and the board says it is unusable and why. Pins: the format build reporting errors
-/// pdflatex has not, and a pass lost to finding out.
+/// reads it; the whole preamble fails, so the format holds the lines before the one that breaks
+/// and the passes read on from there. The board says where and why. Pins: the format build
+/// reporting errors pdflatex has not, a pass lost to finding out, and a preamble whose format is
+/// all or nothing.
 #[test]
 fn a_preamble_the_format_breaks_is_read_by_the_run() {
     let tools = ["pdflatex", "kpsewhich"];
@@ -481,14 +483,17 @@ fn a_preamble_the_format_breaks_is_read_by_the_run() {
     for build in 0..2 {
         let (rows, said) = satex_build(&dir, "m.tex");
         assert!(rows.iter().all(|r| r["severity"] != "error"), "build {build}: {rows:?}\n{said}");
-        // the dump's proof found the break: no pass ever reads this format
-        assert!(!said.contains("-fmt="), "build {build}: {said}");
-        // and the board says why, once the dump is done
-        let refused = said.contains("satex: format: unusable (breaks at \\begin{document})");
-        assert!(build == 0 || refused, "build {build}: {said}");
+        // the proof found the break of the whole preamble: the format is its first line, the board says so
+        let cut = said.contains("satex: format: used, preamble cut at line 2: breaks at \\begin{document}");
+        assert_eq!(said.contains("-fmt="), build == 1, "build {build}: {said}");
+        assert!(build == 0 || cut, "build {build}: {said}");
+        let text = pdf_text(&dir.join("m.pdf"));
+        assert!(text.contains(["Hi.", "Ho."][build]), "build {build}: {text}\n{said}");
         dumped(&dir, "m");
         std::fs::write(dir.join("m.tex"), doc.replace("Hi.", "Ho.")).unwrap();
     }
+    // the passes still ran the cut-off lines: the glossary file is written
+    assert!(dir.join("m.glo").is_file());
 }
 
 /// An error and a warning in the preamble are reported though the preamble comes from a
@@ -518,7 +523,8 @@ fn the_satex_build_reports_what_the_preamble_says() {
         .unwrap();
     let (rows, said) = satex_build(&dir, "bad.tex");
     assert!(rows.iter().any(|r| r["severity"] == "error" && r["line"] == 2), "{rows:?}\n{said}");
-    assert!(!said.contains("-fmt="), "a preamble with an error is read from a format: {said}");
+    // the format ends before the line with the error, which each pass reads and reports itself
+    assert!(said.contains("-fmt=") && said.contains("preamble cut at line 2: bad.tex:2:"), "{said}");
     let warned = "\\documentclass{article}\n\\makeatletter\\PackageWarningNoLine{demo}{said in the preamble}\n\
                   \\begin{document}\nHi.\n\\end{document}\n";
     for build in 0..2 {
@@ -1008,7 +1014,7 @@ fn a_watch_skips_only_edits_pdftex_cannot_read() {
 }
 
 /// `satex compile --tui` takes the terminal's alternate screen and gives it back at `q`: run
-/// in a pseudo-terminal (`script`), the screen shows its header, and the output ends on the
+/// in a pseudo-terminal (`script`, which reports no size), the screen shows its header, and the output ends on the
 /// main screen. Pins a terminal left in raw mode or on the alternate screen.
 #[test]
 #[cfg(target_os = "linux")]
@@ -1033,8 +1039,8 @@ fn the_full_screen_gives_the_terminal_back_at_q() {
     let (enter, leave) = ("\x1b[?1049h", "\x1b[?1049l");
     let mut seen = Vec::new();
     let mut chunk = [0u8; 4096];
-    // the build's end on the screen, then q
-    while !String::from_utf8_lossy(&seen).contains("History") || !String::from_utf8_lossy(&seen).contains(" ok") {
+    // the output file on the screen (the screen redraws changed cells only, so a longer text is not one run), then q
+    while !String::from_utf8_lossy(&seen).contains("doc.pdf") {
         let n = out.read(&mut chunk).unwrap();
         assert!(n > 0, "the screen ended early: {}", String::from_utf8_lossy(&seen));
         seen.extend_from_slice(&chunk[..n]);
@@ -1046,5 +1052,281 @@ fn the_full_screen_gives_the_terminal_back_at_q() {
     let (opened, closed) = (seen.find(enter), seen.rfind(leave));
     assert!(status.success(), "{seen}");
     assert!(opened.zip(closed).is_some_and(|(o, c)| o < c), "the screen was not left: {seen}");
-    assert!(seen.contains("satex compile  doc.tex"), "{seen}");
+    assert!(seen.contains("satex compile") && seen.contains("doc.tex"), "{seen}");
+}
+
+/// Whether `kpsewhich` finds each of `files`: the tests of the format need mylatexformat.
+fn found(files: &[&str]) -> bool {
+    files.iter().all(|f| std::process::Command::new("kpsewhich").arg(f).output().is_ok_and(|o| !o.stdout.is_empty()))
+}
+
+/// Waits until a format of `job` under `dir`'s own cache has its key: the dump and its proof are
+/// done. The latexmk build names no format in its keep, so the cache is searched.
+fn dumped_in_cache(dir: &std::path::Path, job: &str) -> String {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let key = std::fs::read_dir(own_cache(dir).join("formats"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().join(format!("{job}.key")))
+            .find(|k| k.is_file());
+        if let Some(key) = key {
+            return std::fs::read_to_string(key).unwrap();
+        }
+        assert!(std::time::Instant::now() < until, "no format key after a minute");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// A latexmkrc's `ensure_path('TEXINPUTS', …)` finds a package of the project's own: the dump
+/// runs in latexmk's environment, so the format holds the package. Each latexmk pass asks for the
+/// format as it starts (`--compile-format`): the build after the dump reads the preamble from it.
+/// The passes write to an aux directory: `-progname` keeps web2c from naming the program after the
+/// format's path, whose recorder file under `-output-directory` could not be opened. Pins the dump
+/// failing on `File … not found` where latexmk's passes find the file (a bare "dump failed"), a
+/// format used only from the build after the one that saw it done, and a pass lost to the recorder.
+#[test]
+fn a_latexmk_build_dumps_with_its_rc_paths_and_asks_for_the_format_each_pass() {
+    if !crate::support::installed()
+        || ["pdflatex", "latexmk", "pdftotext"].iter().any(|t| satex::project::paths::which(t).is_err())
+        || !found(&["mylatexformat.ltx"])
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-latexmk-fmt"));
+    std::fs::create_dir_all(dir.join("lib/own")).unwrap();
+    std::fs::write(
+        dir.join(".latexmkrc"),
+        "use Cwd;\nensure_path('TEXINPUTS', getcwd() . '/lib/own');\n$aux_dir = 'build';\n$out_dir = '.';\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("lib/own/ownpkg.sty"), "\\ProvidesPackage{ownpkg}\\newcommand\\own{Own}\n").unwrap();
+    let doc = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{ownpkg}}\n\\begin{{document}}\n\\own{{}} {body}\n\\end{{document}}\n"
+        )
+    };
+    let build = || {
+        let out = crate::support::satex()
+            .env("SATEX_CACHE", own_cache(&dir))
+            .args(["compile", "-f", "doc.tex", "--format", "json", "--system", "latexmk"])
+            .args(["--set", "limits.seconds=0", "--set", "compile.explain=false"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    std::fs::write(dir.join("doc.tex"), doc("First.")).unwrap();
+    let said = build();
+    assert!(said.contains(satex::cli::compile::FORMAT), "the passes never ask for the format: {said}");
+    let key = dumped_in_cache(&dir, "doc");
+    assert!(!key.contains("unusable") && !key.contains("cut"), "{key}");
+    std::fs::write(dir.join("doc.tex"), doc("Second.")).unwrap();
+    let said = build();
+    let log = std::fs::read_to_string(dir.join("build/doc.log")).unwrap();
+    assert!(log.contains("(mylatexformat)Info: start reading document"), "no pass read the format: {said}\n{log}");
+    assert!(pdf_text(&dir.join("doc.pdf")).contains("Own Second."), "{said}");
+}
+
+/// A main file with a space in its name: TeX takes a file name only up to a space unless it is
+/// quoted, so mylatexformat was given `m` and the dump failed. Pins the quoted name.
+#[test]
+fn a_main_file_with_a_space_dumps_its_format() {
+    if !crate::support::installed()
+        || satex::project::paths::which("pdflatex").is_err()
+        || !found(&["mylatexformat.ltx"])
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-space"));
+    let doc = |body: &str| {
+        format!("\\documentclass{{article}}\n\\usepackage{{amsmath}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    std::fs::write(dir.join("my doc.tex"), doc("One.")).unwrap();
+    satex_build(&dir, "my doc.tex");
+    let key = dumped_in_cache(&dir, "my doc");
+    assert!(!key.contains("unusable") && !key.contains("cut"), "{key}");
+    std::fs::write(dir.join("my doc.tex"), doc("Two.")).unwrap();
+    let (rows, said) = satex_build(&dir, "my doc.tex");
+    assert!(rows.iter().all(|r| r["severity"] != "error") && said.contains("-fmt="), "{rows:?}\n{said}");
+}
+
+/// A preamble's `filecontents` writes its file with an `\\immediate\\openout`, which mylatexformat
+/// defers to the job: the dump fails ("Missing number"). The format holds the lines before it, the
+/// passes write the file, and the board names the first error and its line, while the dump's log
+/// stays beside the format. Pins the bare "dump failed" and a log overwritten by the next dump.
+#[test]
+fn a_preamble_that_does_not_dump_whole_dumps_its_prefix() {
+    if !crate::support::installed()
+        || ["pdflatex", "pdftotext"].iter().any(|t| satex::project::paths::which(t).is_err())
+        || !found(&["mylatexformat.ltx"])
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-prefix"));
+    let doc = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{amsmath}}\n\\begin{{filecontents}}[overwrite]{{loc.sty}}\n\
+             \\ProvidesPackage{{loc}}\\newcommand\\loc{{Loc}}\n\\end{{filecontents}}\n\\usepackage{{loc}}\n\
+             \\begin{{document}}\n\\loc{{}} {body}\n\\end{{document}}\n"
+        )
+    };
+    std::fs::write(dir.join("p.tex"), doc("One.")).unwrap();
+    satex_build(&dir, "p.tex");
+    let key = dumped_in_cache(&dir, "p");
+    assert!(key.contains("cut: cut at line 3: p.tex:"), "{key}");
+    std::fs::write(dir.join("p.tex"), doc("Two.")).unwrap();
+    let (rows, said) = satex_build(&dir, "p.tex");
+    assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
+    assert!(said.contains("satex: format: used, preamble cut at line 3: p.tex:") && said.contains("-fmt="), "{said}");
+    assert!(pdf_text(&dir.join("p.pdf")).contains("Loc Two."), "{said}");
+    let logs = std::fs::read_dir(own_cache(&dir).join("formats")).unwrap().flatten();
+    assert!(logs.into_iter().any(|e| e.path().join("p.failed.log").is_file()), "the failed dump's log is gone");
+}
+
+/// The `\\@writefile` lines of the `.aux` go to their lists (`.toc`, `.lof`) when the pass reads
+/// its own `.aux` at its end; the next pass's read writes nothing (no list is open then). A
+/// caption edit in a document without a list of figures changes only such a line: the build
+/// rests after one pass, and its `.aux` and PDF are byte for byte those of a full latexmk build
+/// (dates fixed; a `%&` line keeps the preamble format out, whose preloaded fonts number the
+/// PDF's font resources otherwise). Pins a second pass for a change no pass reads, and a rest the
+/// full build would not reach.
+#[test]
+fn a_change_only_the_writing_pass_reads_needs_no_second_pass() {
+    if !crate::support::installed() || ["pdflatex", "latexmk"].iter().any(|t| satex::project::paths::which(t).is_err())
+    {
+        return;
+    }
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-unread"));
+    let (ours, theirs) = (root.join("ours"), root.join("theirs"));
+    let doc = |caption: &str| {
+        format!(
+            "%&pdflatex\n\\documentclass{{article}}\n\\begin{{document}}\n\\section{{One}}\\label{{one}}\nSee \\ref{{one}}.\n\
+             \\begin{{figure}}\\centering x\\caption{{{caption}}}\\end{{figure}}\n\\end{{document}}\n"
+        )
+    };
+    let fixed = [("SOURCE_DATE_EPOCH", "1700000000"), ("FORCE_SOURCE_DATE", "1")];
+    let build = |caption: &str| {
+        std::fs::write(ours.join("doc.tex"), doc(caption)).unwrap();
+        let out = crate::support::satex()
+            .env("SATEX_CACHE", own_cache(&ours))
+            .envs(fixed)
+            .args(["compile", "-f", "doc.tex", "--format", "json", "--system", "satex"])
+            .args(["--set", "limits.seconds=0", "--set", "compile.explain=false", "--set", "compile.warm=false"])
+            .current_dir(&ours)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    std::fs::create_dir_all(&ours).unwrap();
+    std::fs::create_dir_all(&theirs).unwrap();
+    build("First caption.");
+    let said = build("Second caption.");
+    assert_eq!(said.matches("$ pdflatex").count(), 1, "a caption no list prints needs one pass: {said}");
+    std::fs::write(theirs.join("doc.tex"), doc("Second caption.")).unwrap();
+    let out = std::process::Command::new("latexmk")
+        .args(["-pdf", "-interaction=nonstopmode", "-gg", "doc.tex"])
+        .envs(fixed)
+        .current_dir(&theirs)
+        .output()
+        .unwrap();
+    assert!(theirs.join("doc.pdf").is_file(), "{}", String::from_utf8_lossy(&out.stdout));
+    let read = |dir: &std::path::Path, ext: &str| std::fs::read(dir.join(format!("doc.{ext}"))).unwrap();
+    assert_eq!(read(&ours, "aux"), read(&theirs, "aux"));
+    assert!(read(&ours, "pdf") == read(&theirs, "pdf"), "the PDFs differ: {said}");
+}
+
+/// A book of three `\include`d chapters, its main file's text after the last `\include` as `tail`.
+#[cfg(target_os = "linux")]
+fn chapters(dir: &std::path::Path, edits: [&str; 3], tail: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    let main = format!(
+        "\\documentclass{{book}}\n\\begin{{document}}\n\\tableofcontents\n\\include{{c1}}\n\\include{{c2}}\n\\include{{c3}}\n{tail}\n\\end{{document}}\n"
+    );
+    std::fs::write(dir.join("doc.tex"), main).unwrap();
+    for (i, edit) in edits.iter().enumerate() {
+        let words = "Some words that fill a page of this chapter. ".repeat(120);
+        let text = format!("\\chapter{{Part {i}}}\\label{{c{i}}}\n{words}\n{edit} See page~\\pageref{{c2}}.\n");
+        std::fs::write(dir.join(format!("c{}.tex", i + 1)), text).unwrap();
+    }
+}
+
+/// Engine snapshots (`compile.snapshots`, src/cli/snap.rs): a build after an edit resumes the
+/// engine forked as it opened the edited chapter's `.aux` (its `\include`), or the last `.aux` before
+/// an edit of the main file, and puts back what the pass had written there. With the clock fixed
+/// its PDF, log (up to the memory statistics) and SyncTeX data are a fresh build's, byte for byte.
+/// Pins: an input resumed at the wrong length, a snapshot resumed past a changed file, chapters
+/// saved again with the same text taken as changed, and holders that kept a descriptor of the
+/// caller (a `flock` lock held for hours).
+#[test]
+#[cfg(satex_snap)]
+fn a_build_resumed_from_a_snapshot_writes_what_a_fresh_build_writes() {
+    if !crate::support::installed() || ["pdflatex", "gzip"].iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap")).join("proj");
+    let build = |snapshots: &str| {
+        // the build holds descriptor 7 open, as `flock` does for its command
+        let satex = crate::support::satex();
+        let out = std::process::Command::new("sh")
+            .args(["-c", "exec 7>>../held; exec \"$@\"", "sh"])
+            .arg(satex.get_program())
+            .envs(satex.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .env("SATEX_CACHE", own_cache(&dir))
+            .args(["compile", "-f", "doc.tex", "--format", "json", "--system", "satex"])
+            .args(["--set", "limits.seconds=0", "--set", "compile.explain=false", "--set"])
+            .arg(format!("compile.snapshots={snapshots}"))
+            .env("SOURCE_DATE_EPOCH", "1700000000")
+            .env("FORCE_SOURCE_DATE", "1")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let wrote = || {
+        let synctex = std::process::Command::new("gzip").arg("-dc").arg(dir.join("doc.synctex.gz")).output().unwrap();
+        let log = String::from_utf8_lossy(&std::fs::read(dir.join("doc.log")).unwrap()).into_owned();
+        let log = log.split("Here is how much of TeX's memory you used").next().unwrap_or_default().to_string();
+        (std::fs::read(dir.join("doc.pdf")).unwrap(), log, synctex.stdout)
+    };
+    chapters(&dir, ["", "", ""], "The end.");
+    let said = build("day");
+    assert!(!said.contains("resumed at"), "a first build has no snapshot: {said}");
+    // the passes on the preamble's format are another command: their snapshots start anew
+    dumped(&dir, "doc");
+    chapters(&dir, ["", "", "Format."], "The end.");
+    build("day");
+    // (edits, tail, the snapshot to resume of `\begin{document}` and three `\include`s)
+    let steps = [
+        (["", "", "Edited."], "The end.", "4/4"),
+        (["", "", "Edited."], "The new end.", "4/4"),
+        (["Early.", "", "Edited."], "The new end.", "2/4"),
+    ];
+    for (edits, tail, at) in steps {
+        chapters(&dir, edits, tail);
+        let said = build("day");
+        assert!(said.contains(&format!("resumed at snapshot {at}")), "{said}");
+        let resumed = wrote();
+        let _ = std::fs::remove_file(dir.join(".satex-build/doc.done"));
+        let said = build("off");
+        assert!(!said.contains("resumed at"), "{said}");
+        let fresh = wrote();
+        assert!(resumed.0 == fresh.0, "the PDF differs at {tail}");
+        assert_eq!(resumed.1, fresh.1, "the log differs");
+        assert!(resumed.2 == fresh.2 && !fresh.2.is_empty(), "the SyncTeX data differs");
+        assert!(pdf_text(&dir.join("doc.pdf")).contains(tail));
+    }
+    let held = dir.join("../held").canonicalize().unwrap();
+    let holders = std::fs::read_dir("/proc").unwrap().flatten().filter(|p| {
+        let env = std::fs::read(p.path().join("environ")).unwrap_or_default();
+        String::from_utf8_lossy(&env).contains(&format!("SX_SNAP_DIR={}", dir.display()))
+    });
+    for p in holders.collect::<Vec<_>>() {
+        let fds = std::fs::read_dir(p.path().join("fd")).into_iter().flatten().flatten();
+        assert!(
+            fds.into_iter().all(|f| std::fs::read_link(f.path()).ok() != Some(held.clone())),
+            "a holder keeps the caller's descriptor"
+        );
+    }
 }

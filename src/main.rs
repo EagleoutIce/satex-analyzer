@@ -177,8 +177,26 @@ fn main() {
     {
         return satex::cli::warm::reap(Path::new(&keep));
     }
+    // an engine pass latexmk starts through snapshots (src/cli/snap.rs)
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).is_some_and(|f| f == satex::cli::snap::WRAP) {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(satex::cli::snap::wrap(&args));
+    }
     // a format dumped aside of a build (src/cli/compile.rs): not a command of the user's
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(6).collect();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(7).collect();
+    // a latexmk pass asking for the format (src/cli/compile.rs): the option on stdout, or nothing
+    if let [flag, dir, file, job, root, keep, rest @ ..] = &args[..]
+        && flag == satex::cli::compile::FORMAT
+    {
+        let text = |s: &std::ffi::OsString| s.to_string_lossy().into_owned();
+        let shell = rest.first().is_some_and(|s| s == "shell");
+        let (dir, root, keep) = (Path::new(dir), Path::new(root), Path::new(keep));
+        if let Some(option) = satex::cli::compile::Dump::ask(dir, &text(file), &text(job), root, keep, shell) {
+            println!("{option}");
+        }
+        return;
+    }
     if let [flag, dir, file, job, keep, rest @ ..] = &args[..]
         && flag == satex::cli::compile::DUMP
     {
@@ -664,11 +682,11 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let system = if *incremental { Some("satex") } else { system.as_deref() };
         let sketch = Analysis::sketch(&source, &cli.file.iter().cloned().collect::<Vec<_>>(), &cfg, Vec::new());
         let context = Context { analysis: &sketch, source: &source, format: cli.format, links };
-        // the full screen: asked for, or a watch's on a terminal; it builds and rebuilds itself
-        let screen = (*tui || (*watch && !*no_tui))
-            && cli.format.is_text()
-            && std::env::var_os(satex::cli::compile::ASIDE).is_none();
-        if let Some(_screen) = screen.then(satex::cli::board::Screen::open).flatten() {
+        // the full screen: asked for, a watch's, or the default on a capable terminal. A one-shot
+        // build closes it with the build; `--tui` and `--watch` keep it until q.
+        let screen = !*no_tui && cli.format.is_text() && std::env::var_os(satex::cli::compile::ASIDE).is_none();
+        let linger = *tui || *watch;
+        if let Some(_screen) = (screen && linger).then(|| satex::cli::board::Screen::open(true)).flatten() {
             let mut out = anstream::stdout().lock();
             let mut show = |records: &[satex::queries::query::Record]| {
                 let _ = write!(out, "{}", render::terminal_safe(&render::lint(records, links, !cli.no_group())));
@@ -680,7 +698,15 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let build = match satex::cli::compile::Built::resumed(&context) {
             Some(None) => return Ok(()),
             Some(Some(build)) => build,
-            None => satex::cli::compile::build_only(&context, system, *view)?,
+            None => {
+                let transient = (screen && !linger).then(|| satex::cli::board::Screen::open(false)).flatten();
+                let built = satex::cli::compile::build_only(&context, system, *view);
+                if transient.is_some() {
+                    drop(transient);
+                    satex::cli::board::replay();
+                }
+                built?
+            }
         };
         let needed = cfg.compile.explain && build.needs_analysis();
         // the PDF is there: the analysis is waited for only where asked, else it runs aside

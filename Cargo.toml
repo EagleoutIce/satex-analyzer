@@ -155,3 +155,8 @@ cc = "1.4.7"
 stacker = "0.1.25"
 mimalloc = { version = "0.1", default-features = false, optional = true }
 clap_complete = { version = "4", features = ["unstable-dynamic"] }
+# The full-screen view of `satex compile` (cli/screen.rs) and what the terminal can show.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+supports-color = "3"
+supports-hyperlinks = "3"
+supports-unicode = "3"

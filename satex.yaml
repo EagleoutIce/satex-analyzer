@@ -817,6 +817,10 @@ compile:  # what satex compile runs and shows
     #! affects: output
   warm: true  # keep pdfTeX started on the next build's format (Linux), waiting on a named pipe under .satex-build that it reads in the main file's stead: the next build within the same clock minute feeds it and saves the engine's start. The engine ends with its minute. false starts none
     #! affects: speed
+  snapshots: day  # engine snapshots at each .aux the engine opens to write (\begin{document}, each \include; Linux on x86-64): a build after an edit resumes the engine at the last snapshot whose past reads the same, also under latexmk. day: a resumed pass keeps the snapshot's clock within the day (\today exact, \time and PDF dates the snapshot's). minute: within the minute. off
+    #! affects: speed
+  snapshot_hours: 8  # hours a snapshot waits for a build before it ends
+    #! affects: speed
   timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it with every process it started. 0: no limit
     #! affects: speed
   clock: minute  # the clock a document may read: a satex build whose read files, searched directories and clock are as the last rested build left them runs no pass. minute (TeX's \time, sound) or day (assumes only \today reads it). A fixed clock (SOURCE_DATE_EPOCH with FORCE_SOURCE_DATE=1) never parts builds

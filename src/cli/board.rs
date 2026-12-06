@@ -1,6 +1,6 @@
 //! What `satex compile` shows while it builds. Off a terminal: `satex: label: text` lines, which
-//! scripts and tests read. On a terminal: labelled lines and one progress line per pass, redrawn
-//! in place. With `--tui`: a full-screen overview on the alternate screen ([`render`]).
+//! scripts and tests read. On a terminal: the full screen (`cli/screen.rs`, ratatui), or with
+//! `--no-tui` labelled lines and one progress line per pass, redrawn in place.
 //! All three read one state ([`View`]): the screen is a pure function of its snapshot and size.
 use std::io::Write;
 use std::sync::Mutex;
@@ -104,6 +104,17 @@ impl Stats {
         same.map(|(_, s)| s).or(all.get(at)).or(all.last()).copied()
     }
 
+    /// How far the build is in pass `pass` (from 1) at share `f` of it, against the last build's
+    /// passes, each weighing what its time was. Never 1: a pass beyond the last build's is unknown.
+    pub fn overall(prev: &[Stats], pass: u32, f: Option<f64>) -> Option<f64> {
+        let w = |s: &Stats| s.millis.max(1) as f64;
+        let k = pass.checked_sub(1)? as usize;
+        let total: f64 = prev.iter().map(w).sum();
+        let done: f64 = prev.iter().take(k).map(w).sum();
+        let this = prev.get(k).map_or(0.0, |s| w(s) * f.unwrap_or(0.0));
+        (!prev.is_empty()).then(|| ((done + this) / total).min(0.99))
+    }
+
     /// How far a pass is that printed `now`, against a like pass of the last build: the mean of
     /// its pages', files' and bytes' shares, below 1 until it ends. None: nothing to go by.
     pub fn fraction(last: Option<&Stats>, now: &Meter) -> Option<f64> {
@@ -126,6 +137,8 @@ pub struct Pass {
     pub secs: f64,
     pub how: String,
     pub why: String,
+    /// What the pass printed.
+    pub stats: Stats,
 }
 
 /// The pass running now.
@@ -138,6 +151,14 @@ pub struct Now {
     pub fraction: Option<f64>,
     pub page: Option<i64>,
     pub file: String,
+    /// What the pass printed so far, and what the like pass of the last build did.
+    pub meter: Stats,
+    pub last: Option<Stats>,
+    /// Passes the last build ran (at least this one), the share of the whole build done, and the
+    /// seconds this pass still needs at the rate so far.
+    pub of: Option<u32>,
+    pub overall: Option<f64>,
+    pub eta: Option<f64>,
 }
 
 /// A snapshot of the board: all the screen shows.
@@ -160,12 +181,12 @@ pub struct View {
     /// Each build: when, passes, seconds, result. Newest first.
     pub history: Vec<[String; 4]>,
     pub log: Vec<String>,
-    /// The build tools' own output, last lines ([`OUTPUT`]): the `l` pane.
+    /// The build tools' own output, last lines ([`OUTPUT`]): the log pane.
     pub output: Vec<String>,
-    /// Each finding as `file:line  message`, the most severe first: the `i` pane.
+    /// Each finding as `file:line  code  message`, errors first: the diagnostics pane.
     pub messages: Vec<String>,
-    /// The pane shown: 0 the board, 1 the output, 2 the findings.
-    pub pane: u8,
+    /// The files the engine wrote (`Output written on x.pdf (3 pages, 12 bytes)`): name, pages, bytes.
+    pub files: Vec<(String, u32, u64)>,
     /// Advances each frame: the spinner.
     pub tick: usize,
 }
@@ -176,6 +197,8 @@ struct Live {
     build: Option<Instant>,
     meter: Meter,
     last: Option<Stats>,
+    /// The share shown so far: a bar never moves back within a pass.
+    peak: f64,
     /// A progress line is on the terminal (lines mode).
     drawn: bool,
     /// A line of output not ended yet.
@@ -209,13 +232,14 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
         log: Vec::new(),
         output: Vec::new(),
         messages: Vec::new(),
-        pane: 0,
+        files: Vec::new(),
         tick: 0,
     },
     started: None,
     build: None,
     meter: Meter { bytes: 0, files: 0, pages: 0, page: None, open: Vec::new(), tail: String::new() },
     last: None,
+    peak: 0.0,
     drawn: false,
     line: String::new(),
     reasons: Vec::new(),
@@ -230,7 +254,7 @@ fn live() -> std::sync::MutexGuard<'static, Live> {
 }
 
 /// The full screen is up ([`Screen::open`]).
-static SCREEN: AtomicBool = AtomicBool::new(false);
+pub(super) static SCREEN: AtomicBool = AtomicBool::new(false);
 /// Keys of the screen: a rebuild asked for, the screen to quit.
 pub static REBUILD: AtomicBool = AtomicBool::new(false);
 pub static QUIT: AtomicBool = AtomicBool::new(false);
@@ -238,10 +262,40 @@ pub static QUIT: AtomicBool = AtomicBool::new(false);
 const LOG: usize = 200;
 /// The tools' output goes to the terminal too: the progress line waits for its line ends.
 pub static ECHO: AtomicBool = AtomicBool::new(false);
+/// The engine or driver a pass runs now (0: none), for a stop to end it with its children.
+pub static ENGINE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Interrupts the running pass's process and every process below it, deepest first: raw mode
+/// keeps Ctrl-C from the terminal's process group, and latexmk's engine runs below latexmk.
+pub fn stop_engine() {
+    let root = ENGINE.swap(0, Ordering::SeqCst);
+    if root == 0 {
+        return;
+    }
+    // parents from /proc (Linux); elsewhere only the pass's own process
+    let parents: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+            let ppid = stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()?;
+            Some((pid, ppid))
+        })
+        .collect();
+    let mut tree = vec![root];
+    let mut i = 0;
+    while let Some(&p) = tree.get(i) {
+        tree.extend(parents.iter().filter(|(_, pp)| *pp == p).map(|(c, _)| *c));
+        i += 1;
+    }
+    for pid in tree.iter().rev() {
+        let _ = std::process::Command::new("kill").args(["-INT", &pid.to_string()]).status();
+    }
+}
 /// Lines of the tools' output kept for the screen.
 const OUTPUT: usize = 2000;
-/// The screen's pane: the board, the tools' output (`l`), the findings (`i`).
-static PANE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 fn stderr_tty() -> bool {
     crate::util::progress::terminal(std::io::stderr())
@@ -284,8 +338,8 @@ impl Board {
             live.drawn = false;
         }
         match self.tty {
-            true => eprintln!("\x1b[1;36m{label:>9}\x1b[0m {text}"),
-            false => eprintln!("satex: {label}: {text}"),
+            true => eprintln!("\x1b[1;36m{label:>9}\x1b[0m {}", linkify(text, links())),
+            false => eprintln!("{}", plain_line(label, text)),
         }
     }
     /// A line said only where it differs from the last of its label (a watch's next build).
@@ -325,6 +379,48 @@ impl Board {
     }
 }
 
+/// A line as scripts read it off a terminal.
+pub fn plain_line(label: &str, text: &str) -> String {
+    format!("satex: {label}: {text}")
+}
+
+/// Whether the terminal takes OSC 8 links.
+#[cfg(not(target_os = "emscripten"))]
+fn links() -> bool {
+    super::screen::caps().links
+}
+#[cfg(target_os = "emscripten")]
+fn links() -> bool {
+    false
+}
+
+/// The `file://` address of `path`, made absolute.
+pub fn file_url(path: &std::path::Path) -> String {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    const KEEP: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'.').remove(b'-').remove(b'_');
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    format!("file://{}", utf8_percent_encode(&abs.to_string_lossy(), KEEP))
+}
+
+/// `text`, its words that name a file (`a.tex`, `a.tex:12`) as OSC 8 links when `on`.
+pub fn linkify(text: &str, on: bool) -> String {
+    if !on {
+        return text.to_string();
+    }
+    let word = |w: &str| {
+        let core = w.trim_end_matches([',', ';', ')', ':']);
+        let path = core.split_once(':').map_or(core, |(p, _)| p);
+        let real = path.contains('.') && std::path::Path::new(path).is_file();
+        real.then(|| format!("\x1b]8;;{}\x1b\\{core}\x1b]8;;\x1b\\{}", file_url(path.as_ref()), &w[core.len()..]))
+    };
+    text.split_inclusive(' ')
+        .map(|w| {
+            let bare = w.trim_end_matches(' ');
+            word(bare).map_or(w.to_string(), |l| format!("{l}{}", &w[bare.len()..]))
+        })
+        .collect()
+}
+
 /// Changes the snapshot: the screen shows it at its next frame.
 pub fn set(change: impl FnOnce(&mut View)) {
     change(&mut live().view);
@@ -347,6 +443,11 @@ pub fn last_stats(all: Vec<Stats>) {
     if live.prev.is_empty() {
         live.prev = all;
     }
+}
+
+/// The passes of the last build of a tool the board follows itself: the estimate's denominators.
+pub fn previous(all: Vec<Stats>) {
+    live().prev = all;
 }
 
 /// The passes this build ran, as [`last_stats`] reads them.
@@ -441,7 +542,7 @@ pub fn build_ended(result: &str) {
 pub fn pass_started(n: u32, last: Option<Stats>) {
     {
         let mut l = live();
-        (l.started, l.meter, l.last) = (Some(Instant::now()), Meter::default(), last);
+        (l.started, l.meter, l.last, l.peak) = (Some(Instant::now()), Meter::default(), last, 0.0);
         l.view.now = Some(Now { pass: n, last_secs: last.map(|l| l.millis as f64 / 1000.0), ..Now::default() });
     }
     if !SCREEN.load(Ordering::SeqCst) && stderr_tty() {
@@ -468,12 +569,23 @@ pub fn feed(bytes: &[u8]) {
             let line: String = live.line.drain(..=i).collect();
             let line = line.trim_end().to_string();
             steps.extend(latexmk_line(&mut live, &line));
+            if let Some(file) = output_written(&line) {
+                live.view.files.retain(|f| f.0 != file.0);
+                live.view.files.push(file);
+            }
             live.view.output.push(line);
         }
         let over = live.view.output.len().saturating_sub(OUTPUT);
         live.view.output.drain(..over);
     }
     steps.into_iter().for_each(apply);
+}
+
+/// `Output written on x.pdf (3 pages, 12345 bytes).`: the file, its pages and bytes.
+fn output_written(line: &str) -> Option<(String, u32, u64)> {
+    let (name, rest) = line.strip_prefix("Output written on ")?.rsplit_once(" (")?;
+    let mut n = rest.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse::<u64>().ok());
+    Some((name.to_string(), n.next()? as u32, n.next().unwrap_or(0)))
 }
 
 /// The pass ended: what it printed, for the next build's estimate, and it as a row (its how and
@@ -484,7 +596,7 @@ pub fn pass_ended(format: bool) -> Stats {
     let n = live.view.now.take().map_or(0, |p| p.pass);
     let m = &live.meter;
     let stats = Stats { pages: m.pages, files: m.files, bytes: m.bytes, millis, format };
-    live.view.passes.push(Pass { n, secs: millis as f64 / 1000.0, ..Pass::default() });
+    live.view.passes.push(Pass { n, secs: millis as f64 / 1000.0, stats, ..Pass::default() });
     stats
 }
 
@@ -492,13 +604,21 @@ pub fn pass_ended(format: bool) -> Stats {
 pub fn snapshot() -> View {
     let mut live = live();
     live.view.tick += 1;
-    live.view.pane = PANE.load(Ordering::SeqCst);
-    let (started, meter, last) = (live.started, live.meter.clone(), live.last);
+    let (started, meter, last, peak, prev) =
+        (live.started, live.meter.clone(), live.last, live.peak, live.prev.clone());
+    let mut shown = peak;
     if let Some(now) = live.view.now.as_mut() {
         now.secs = started.map_or(0.0, |s| s.elapsed().as_secs_f64());
-        now.fraction = Stats::fraction(last.as_ref(), &meter);
+        let f = Stats::fraction(last.as_ref(), &meter).map(|f| f.max(peak));
+        (now.fraction, shown) = (f, f.unwrap_or(peak));
+        now.eta = f.filter(|&f| f > 0.02 && now.secs > 0.2).map(|f| now.secs * (1.0 - f) / f);
+        now.of = (!prev.is_empty()).then(|| (prev.len() as u32).max(now.pass));
+        now.overall = Stats::overall(&prev, now.pass, f);
         (now.page, now.file) = (meter.page, meter.file());
+        now.meter = Stats { pages: meter.pages, files: meter.files, bytes: meter.bytes, millis: 0, format: false };
+        now.last = last;
     }
+    live.peak = shown;
     live.view.clone()
 }
 
@@ -520,16 +640,36 @@ pub fn bar(fraction: Option<f64>, width: usize, tick: usize) -> String {
     format!("[{cells}]")
 }
 
-/// The progress of the running pass in one line: bar, share, page, file, time against the last.
+/// `eta 1.2 s` for a pass's rest, else its time so far.
+pub fn timing(now: &Now) -> String {
+    match (now.eta, now.last_secs) {
+        (Some(e), _) => format!("{:.1} s, eta {e:.1} s", now.secs),
+        (None, Some(l)) => format!("{:.1}/{l:.1} s", now.secs),
+        (None, None) => format!("{:.1} s", now.secs),
+    }
+}
+
+/// `pass 2/3`: the pass, of as many as the last build ran.
+pub fn pass_of(now: &Now) -> String {
+    now.of.map_or(format!("pass {}", now.pass), |n| format!("pass {}/{n}", now.pass))
+}
+
+/// The progress of the running pass in one line: pass k/n, bar and share (`?` before a build
+/// to go by: then counts), the whole build's share, page, time, file.
 pub fn progress_line(now: &Now, width: usize, tick: usize) -> String {
     let share = now.fraction.map_or("  ?%".to_string(), |f| format!("{:>3}%", (f * 100.0) as u32));
-    let page = now.page.map(|p| format!(" p.{p}")).unwrap_or_default();
-    let time = match now.last_secs {
-        Some(l) => format!(" {:.1}/{l:.1} s", now.secs),
-        None => format!(" {:.1} s", now.secs),
+    let all = now.overall.map_or(String::new(), |o| format!(" ({}% of all)", (o * 100.0) as u32));
+    let counts = match now.fraction {
+        None => format!(
+            " {} {}",
+            crate::util::plural(now.meter.files as usize, "file"),
+            crate::util::plural(now.meter.pages as usize, "page")
+        ),
+        Some(_) => String::new(),
     };
-    let head = format!("pass {} ", now.pass);
-    let text = format!(" {share}{page}{time} {}", now.file);
+    let page = now.page.map(|p| format!(" p.{p}")).unwrap_or_default();
+    let head = format!("{} ", pass_of(now));
+    let text = format!(" {share}{all}{counts}{page} {} {}", timing(now), now.file);
     let room = width.saturating_sub(head.chars().count() + text.chars().count()).clamp(8, 32);
     cut(&format!("{head}{}{text}", bar(now.fraction, room, tick)), width)
 }
@@ -567,291 +707,43 @@ pub fn clear_line() {
     }
 }
 
-/// The screen of `view` at `width` x `height`: exactly `height` rows of exactly `width` characters.
-pub fn render(view: &View, width: usize, height: usize) -> Vec<String> {
-    let pad = |s: String| {
-        let s = cut(&s, width);
-        let n = s.chars().count();
-        s + &" ".repeat(width - n)
-    };
-    let rule = |title: &str| {
-        let head = cut(&format!("-- {title} "), width);
-        let n = head.chars().count();
-        head + &"-".repeat(width - n)
-    };
-    let state = match (&view.now, view.history.first()) {
-        (Some(now), _) => format!("pass {}", now.pass),
-        (None, Some(last)) => last[3].clone(),
-        (None, None) => "starting".into(),
-    };
-    let format = match view.format.as_str() {
-        "" | "-" => String::new(),
-        f => format!("  format: {f}"),
-    };
-    let mut top = vec![
-        pad(format!(" satex compile  {}  [{state}]", view.doc)),
-        pad(format!(" {} via {}{format}", view.engine, view.system)),
-    ];
-    let speedups: Vec<&str> =
-        [view.plan.as_str(), view.warm.as_str(), view.memoize.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
-    if !speedups.is_empty() {
-        top.push(pad(format!(" {}", speedups.join("  "))));
-    }
-    // passes: a bar each, long as its time against the longest
-    let longest = view.passes.iter().map(|p| p.secs).fold(0.0, f64::max).max(1e-3);
-    let span = (width / 4).clamp(8, 30);
-    let mut passes: Vec<String> = view
-        .passes
-        .iter()
-        .map(|p| {
-            let full = ((p.secs / longest) * span as f64).round().max(1.0) as usize;
-            let bar = "#".repeat(full.min(span)) + &" ".repeat(span - full.min(span));
-            format!(" {:>2} {bar} {:>6.2} s  {}  {}", p.n, p.secs, p.how, p.why)
-        })
-        .collect();
-    if let Some(now) = &view.now {
-        passes.push(format!(" {}", progress_line(now, width.saturating_sub(2), view.tick)));
-    }
-    let wide = view.findings.iter().map(|(f, ..)| f.chars().count()).max().unwrap_or(0).min(40);
-    let findings: Vec<String> = view
-        .findings
-        .iter()
-        .map(|(file, e, w)| {
-            let parts: Vec<String> =
-                [(*e, "error"), (*w, "warning")].iter().filter(|(n, _)| *n > 0).map(|(n, t)| count(*n, t)).collect();
-            format!(" {file:<wide$}  {}", parts.join(", "))
-        })
-        .collect();
-    let (errors, warnings) = view.findings.iter().fold((0, 0), |(a, b), (_, e, w)| (a + e, b + w));
-    let found = format!("Findings: {}, {}{}", count(errors, "error"), count(warnings, "warning"), view.delta);
-    // oldest first, as the log: the newest stay in view
-    let history: Vec<String> =
-        view.history.iter().rev().map(|[at, n, s, r]| format!(" {at}  {n:<10} {s:>9}  {r}")).collect();
-    let tools: Vec<String> = view.tools.iter().map(|t| format!(" {t}")).collect();
-    let footer = pad(format!(" {}", if view.watch.is_empty() { "single build" } else { &view.watch }));
-    let pane = view.pane;
-    let keys = match pane {
-        0 => "l log  i findings  r rebuild  q quit ",
-        _ => "esc back  r rebuild  q quit ",
-    };
-    let footer = cut(&footer, width.saturating_sub(keys.len())) + keys;
-    // sections in order, the log takes the rest
-    let tall = height >= 30;
-    // each up to its share: the last lines, the findings' first (the most errors)
-    let sections: [(&str, &[String], usize, bool); 4] = [
-        ("Passes", &passes, if tall { 10 } else { 5 }, true),
-        ("Tools", &tools, 3, true),
-        (&found, &findings, if tall { 8 } else { 3 }, false),
-        ("History", &history, if tall { 8 } else { 3 }, true),
-    ];
-    let mut rows = top;
-    // `l` and `i`: one list in all the room, the output's last lines, the findings' first
-    let full: Option<(&str, &[String], bool)> = match pane {
-        1 => Some(("Output (l)", &view.output, true)),
-        2 => Some(("Findings (i)", &view.messages, false)),
-        _ => None,
-    };
-    if let Some((title, lines, last)) = full {
-        rows.push(rule(title));
-        let room = height.saturating_sub(rows.len() + 1);
-        let from = if last { lines.len().saturating_sub(room) } else { 0 };
-        rows.extend(lines[from..].iter().take(room).map(|l| pad(format!(" {l}"))));
-        if lines.is_empty() {
-            rows.push(pad(" none".into()));
-        }
-    } else {
-        // an empty section is left out: what is not there takes no rows
-        for (title, lines, most, last) in sections {
-            if lines.is_empty() && title != "Passes" {
-                continue;
-            }
-            rows.push(rule(title));
-            let shown = lines.len().min(most);
-            let from = if last { lines.len() - shown } else { 0 };
-            rows.extend(lines[from..from + shown].iter().map(|l| pad(l.clone())));
-            if lines.is_empty() {
-                rows.push(pad(" waiting for the first pass".into()));
-            }
-        }
-        rows.push(rule("Log"));
-        let room = height.saturating_sub(rows.len() + 1);
-        let log = &view.log[view.log.len().saturating_sub(room)..];
-        rows.extend(log.iter().map(|l| pad(format!(" {}", l.trim_start()))));
-    }
-    rows.truncate(height.saturating_sub(1));
-    while rows.len() + 1 < height {
-        rows.push(pad(String::new()));
-    }
-    rows.push(pad(footer));
-    rows
-}
-
-/// The full screen: the alternate screen of the terminal, in raw mode, redrawn about ten times a
-/// second and at a resize. Ended by [`Screen::close`], its drop, a panic, or `q` and Ctrl+C.
+#[cfg(not(target_os = "emscripten"))]
+pub use super::screen::{Screen, holds_signals, restore, wanted};
+/// The wasm build has no terminal to take.
+#[cfg(target_os = "emscripten")]
 pub struct Screen;
-
-/// The terminal as it was (`stty -g`), for the restore.
-static SAVED: Mutex<Option<String>> = Mutex::new(None);
-/// The terminal's settings and descriptor as they were, for a signal's restore: no lock, no
-/// allocation there.
-#[cfg(unix)]
-static RAW: std::sync::OnceLock<(libc::c_int, libc::termios)> = std::sync::OnceLock::new();
-
-/// SIGTERM or SIGHUP while the screen is up: the terminal back as it was, then the signal's own
-/// end (the whole group where this process leads it, as [`super::group::die_together`] has it).
-#[cfg(unix)]
-extern "C" fn on_signal(sig: libc::c_int) {
-    // SAFETY: `write`, `tcsetattr`, `getpgrp`, `getpid`, `kill`, `signal` and `raise` are
-    // async-signal-safe; RAW is set once before this handler is installed.
-    unsafe {
-        if let Some((fd, saved)) = RAW.get() {
-            libc::write(*fd, LEAVE.as_ptr().cast(), LEAVE.len());
-            libc::tcsetattr(*fd, libc::TCSANOW, saved);
-        }
-        if libc::getpgrp() == libc::getpid() {
-            libc::kill(0, libc::SIGKILL);
-        }
-        libc::signal(sig, libc::SIG_DFL);
-        libc::raise(sig);
+#[cfg(target_os = "emscripten")]
+impl Screen {
+    pub fn open(_explicit: bool) -> Option<Screen> {
+        None
     }
 }
-
-/// Whether the full screen's signal handler is installed ([`Screen::open`]).
+#[cfg(target_os = "emscripten")]
+pub fn restore() {}
+#[cfg(target_os = "emscripten")]
 pub fn holds_signals() -> bool {
-    #[cfg(unix)]
-    return RAW.get().is_some();
-    #[cfg(not(unix))]
     false
 }
-
-/// Enters and leaves the alternate screen, hides and shows the cursor.
-const ENTER: &str = "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J";
-const LEAVE: &str = "\x1b[?25h\x1b[?1049l";
-
-fn stty(args: &[&str]) -> Option<String> {
-    let tty = std::fs::File::open("/dev/tty").ok()?;
-    let out = std::process::Command::new("stty").args(args).stdin(tty).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-impl Screen {
-    /// Takes the terminal, when stderr is one (Unix). None: the board stays on lines.
-    pub fn open() -> Option<Screen> {
-        if !cfg!(unix) || !stderr_tty() {
-            return None;
-        }
-        let saved = stty(&["-g"])?;
-        let mut tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
-        #[cfg(unix)]
-        if let Ok(own) = tty.try_clone() {
-            use std::os::fd::IntoRawFd;
-            let fd = own.into_raw_fd();
-            // SAFETY: a zeroed termios is plain data that `tcgetattr` fills; `signal` installs a
-            // handler that only makes async-signal-safe calls.
-            unsafe {
-                let mut t: libc::termios = std::mem::zeroed();
-                if libc::tcgetattr(fd, &mut t) == 0 && RAW.set((fd, t)).is_ok() {
-                    let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
-                    libc::signal(libc::SIGTERM, handler);
-                    libc::signal(libc::SIGHUP, handler);
-                }
-            }
-        }
-        stty(&["raw", "-echo"])?;
-        *SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(saved);
-        let _ = tty.write_all(ENTER.as_bytes());
-        SCREEN.store(true, Ordering::SeqCst);
-        crate::util::progress::disable();
-        let hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            restore();
-            hook(info);
-        }));
-        let (Ok(mut keys), Ok(mut out)) = (tty.try_clone(), tty.try_clone()) else { return Some(Screen) };
-        std::thread::spawn(move || {
-            let mut key = [0u8];
-            while SCREEN.load(Ordering::SeqCst) && std::io::Read::read(&mut keys, &mut key).is_ok_and(|n| n == 1) {
-                let busy = {
-                    let live = live();
-                    live.view.now.is_some() || live.build.is_some()
-                };
-                match key[0] {
-                    b'r' | b'R' => REBUILD.store(true, Ordering::SeqCst),
-                    // a pane toggles; Esc (alone or opening an arrow key's sequence) and `b` go back
-                    b'l' | b'L' => toggle(1),
-                    b'i' | b'I' => toggle(2),
-                    27 | b'b' | b'B' => PANE.store(0, Ordering::SeqCst),
-                    // Ctrl+C and Ctrl+D: raw mode sends them as bytes
-                    b'q' | b'Q' | 3 | 4 if busy => {
-                        restore();
-                        std::process::exit(if key[0] == 3 { 130 } else { 0 });
-                    }
-                    b'q' | b'Q' | 3 | 4 => QUIT.store(true, Ordering::SeqCst),
-                    _ => {}
-                }
-            }
-        });
-        std::thread::spawn(move || {
-            let mut shown: (Vec<String>, (usize, usize)) = (Vec::new(), (0, 0));
-            while SCREEN.load(Ordering::SeqCst) {
-                let size = terminal_size::terminal_size_of(&out).map(|(w, h)| (usize::from(w.0), usize::from(h.0)));
-                let size = size.filter(|&(w, h)| w > 0 && h > 0).unwrap_or((80, 24));
-                // the last column stays free: a terminal wraps a row that fills it (VS Code's does)
-                let rows = render(&snapshot(), size.0.saturating_sub(1).max(1), size.1);
-                if (&rows, size) != (&shown.0, shown.1) {
-                    let mut frame = String::new();
-                    // a resize leaves old rows: the screen is cleared first
-                    if size != shown.1 {
-                        frame.push_str("\x1b[2J");
-                    }
-                    for (i, row) in rows.iter().enumerate() {
-                        let style = if i == 0 {
-                            "\x1b[7m"
-                        } else if row.starts_with("--") {
-                            "\x1b[1;36m"
-                        } else {
-                            ""
-                        };
-                        frame.push_str(&format!("\x1b[{};1H{style}{row}\x1b[0m", i + 1));
-                    }
-                    let _ = out.write_all(frame.as_bytes()).and_then(|_| out.flush());
-                    shown = (rows, size);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        });
-        Some(Screen)
-    }
-}
-
-impl Drop for Screen {
-    fn drop(&mut self) {
-        restore();
-    }
-}
-
-/// Gives the terminal back as it was: main screen, cursor, cooked mode. Once.
-pub fn restore() {
-    if !SCREEN.swap(false, Ordering::SeqCst) {
-        return;
-    }
-    if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty") {
-        let _ = tty.write_all(LEAVE.as_bytes());
-    }
-    if let Some(saved) = SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
-        stty(&[&saved]);
-    }
-}
-
-/// Shows pane `p`, or the board when it is up.
-fn toggle(p: u8) {
-    let was = PANE.load(Ordering::SeqCst);
-    PANE.store(if was == p { 0 } else { p }, Ordering::SeqCst);
+#[cfg(target_os = "emscripten")]
+pub fn wanted() -> bool {
+    false
 }
 
 /// Whether the full screen is up.
 pub fn screen() -> bool {
     SCREEN.load(Ordering::SeqCst)
+}
+
+/// Whether a build runs now (a pass, or latexmk between its passes).
+pub fn busy() -> bool {
+    let live = live();
+    live.view.now.is_some() || live.build.is_some()
+}
+
+/// After a transient screen closed: the labelled lines it showed, as the line mode says them.
+pub fn replay() {
+    let lines = live().view.log.clone();
+    lines.iter().for_each(|l| eprintln!("{l}"));
 }
 
 #[cfg(test)]
@@ -900,104 +792,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn sample() -> View {
-        let pass = |n, secs, how: &str, why: &str| Pass { n, secs, how: how.into(), why: why.into() };
-        View {
-            doc: "thesis.tex".into(),
-            engine: "pdflatex".into(),
-            system: "satex".into(),
-            format: "used".into(),
-            warm: "warm engine".into(),
-            memoize: "memoize: 3 pictures".into(),
-            plan: "~2 passes (max 4)".into(),
-            passes: vec![pass(1, 2.0, "format", "rerun: thesis.aux changed")],
-            now: Some(Now {
-                pass: 2,
-                secs: 0.5,
-                last_secs: Some(1.0),
-                fraction: Some(0.5),
-                page: Some(12),
-                file: "chap3.tex".into(),
-            }),
-            tools: vec!["bibtex skipped (unchanged)".into()],
-            findings: vec![("chap3.tex".into(), 1, 2), ("thesis.tex".into(), 0, 1)],
-            delta: " (+1 new, -2 fixed)".into(),
-            watch: "watching 22 files, auto-rebuild".into(),
-            history: vec![["12:00:00".into(), "2 passes".into(), "3.10 s".into(), "1 error".into()]],
-            log: (1..=30).map(|i| format!("line {i}")).collect(),
-            ..View::default()
-        }
-    }
-
-    /// The screen is a pure function of the snapshot and the size: every row as wide as the
-    /// terminal, as many as it is high, header first and keys last, the newest log lines at the
-    /// bottom of the room left. Pins a frame that wraps or scrolls the terminal.
-    #[test]
-    fn the_screen_fills_its_grid_exactly() {
-        for (width, height) in [(80, 24), (120, 40), (40, 10)] {
-            let rows = render(&sample(), width, height);
-            assert_eq!(rows.len(), height);
-            assert!(rows.iter().all(|r| r.chars().count() == width), "{rows:#?}");
-            assert!(rows[0].contains("thesis.tex") && rows[0].contains("[pass 2]"), "{rows:#?}");
-            assert!(rows[height - 1].ends_with("r rebuild  q quit "), "{rows:#?}");
-        }
-    }
-
-    /// The whole screen at 80x24 and 120x40, as a user sees it. Pins the layout: a change here is
-    /// a change of what users read, made on purpose.
-    #[test]
-    fn the_screen_at_two_sizes() {
-        let small = render(&sample(), 80, 24).iter().map(|r| r.trim_end().to_string()).collect::<Vec<_>>().join("\n");
-        let golden = " satex compile  thesis.tex  [pass 2]
- pdflatex via satex  format: used
- ~2 passes (max 4)  warm engine  memoize: 3 pictures
--- Passes ----------------------------------------------------------------------
-  1 ####################   2.00 s  format  rerun: thesis.aux changed
- pass 2 [###############---------------]  50% p.12 0.5/1.0 s chap3.tex
--- Tools -----------------------------------------------------------------------
- bibtex skipped (unchanged)
--- Findings: 1 error, 3 warnings (+1 new, -2 fixed) ----------------------------
- chap3.tex   1 error, 2 warnings
- thesis.tex  1 warning
--- History ---------------------------------------------------------------------
- 12:00:00  2 passes      3.10 s  1 error
--- Log -------------------------------------------------------------------------
- line 22
- line 23
- line 24
- line 25
- line 26
- line 27
- line 28
- line 29
- line 30
- watching 22 files, auto-rebuild           l log  i findings  r rebuild  q quit";
-        assert_eq!(small, golden);
-        let big = render(&sample(), 120, 40);
-        // the taller screen shows more of the log, newest last, above the keys
-        let log = big.iter().position(|r| r.starts_with("-- Log")).unwrap();
-        let lines: Vec<&str> = big[log + 1..big.len() - 1].iter().map(|r| r.trim()).collect();
-        let shown = sample().log;
-        assert_eq!(lines, shown[shown.len() - lines.len()..].iter().map(String::as_str).collect::<Vec<_>>());
-        assert!(lines.len() > small.matches("line ").count());
-    }
-
-    /// A section over its share keeps what matters: the newest builds, the files with the most
-    /// errors. Pins a history that shows the oldest builds once it fills.
-    #[test]
-    fn a_full_section_keeps_the_newest_builds_and_the_worst_files() {
-        let mut view = sample();
-        let builds = 6;
-        view.history =
-            (0..builds).rev().map(|i| [format!("12:00:0{i}"), "1 pass".into(), "1.00 s".into(), "ok".into()]).collect();
-        view.findings = (0..builds).map(|i| (format!("f{i}.tex"), builds - i, 0)).collect();
-        let rows = render(&view, 80, 24);
-        let at = |title: &str| rows.iter().position(|r| r.starts_with(&format!("-- {title}"))).unwrap();
-        let history = &rows[at("History") + 1..at("Log")];
-        assert!(history.last().unwrap().contains(&format!("12:00:0{}", builds - 1)), "{history:#?}");
-        assert!(rows[at("Findings") + 1].starts_with(" f0.tex"), "{rows:#?}");
-    }
-
     /// Without a last build there is no share: the bar is a block moving to and fro, within the
     /// bar at every tick. Pins a spinner that leaves its bar or stands still.
     #[test]
@@ -1034,17 +828,74 @@ mod tests {
         assert!(v.output.iter().any(|l| l == "Run number 2 of rule 'pdflatex'"));
     }
 
-    /// Intuition: `l` and `i` give one list all the rows. Pins the board without the tools'
-    /// output or the findings' messages.
+    /// The estimate is the mean share of the last build's like pass, so it moves with the output,
+    /// never decreases through the bar's peak, stays below 1 whatever the pass prints, and is
+    /// unknown (a spinner and counts) without a last build. The whole build weighs each pass by
+    /// its time. Pins a bar that jumps back, reaches 100% early, or invents a percentage.
     #[test]
-    fn a_pane_fills_the_screen_with_its_list() {
-        let mut view = sample();
-        view.messages = (0..50).map(|i| format!("a.tex:{i}  W1  word")).collect();
-        view.pane = 2;
-        let rows = render(&view, 60, 20);
-        assert_eq!(rows.len(), 20);
-        assert!(rows.iter().any(|r| r.starts_with("-- Findings (i)")));
-        assert!(rows.iter().filter(|r| r.contains("W1")).count() >= 15);
-        assert!(rows[19].contains("esc back"));
+    fn the_estimate_is_monotone_bounded_and_falls_back() {
+        let last = Stats { pages: 10, files: 10, bytes: 1000, millis: 3000, format: false };
+        let mut m = Meter::default();
+        let mut seen = Vec::new();
+        for _ in 0..30 {
+            m.pages += 1;
+            m.files += 1;
+            m.bytes += 100;
+            seen.push(Stats::fraction(Some(&last), &m).unwrap());
+        }
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+        assert!(seen.iter().all(|&f| f > 0.0 && f < 1.0), "{seen:?}");
+        let empty = Stats::default();
+        assert_eq!(Stats::fraction(Some(&empty), &m), None, "no totals: unknown");
+        assert_eq!(Stats::fraction(None, &m), None);
+        let prev = [Stats { millis: 1000, ..last }, Stats { millis: 3000, ..last }];
+        assert_eq!(Stats::overall(&prev, 1, Some(0.5)), Some(0.125));
+        assert_eq!(Stats::overall(&prev, 2, Some(0.5)), Some(0.625));
+        assert_eq!(Stats::overall(&prev, 3, Some(1.0)), Some(0.99), "a pass the last build did not run");
+        assert_eq!(Stats::overall(&[], 1, Some(0.5)), None);
+    }
+
+    /// The progress line names the pass of the expected number, shows no invented percentage on
+    /// a first build (counts instead) and an eta when the share is known. Pins `pass 2` alone
+    /// and `0%` on a build nothing is known of.
+    #[test]
+    fn the_progress_line_shows_pass_k_of_n_counts_or_eta() {
+        let first =
+            Now { pass: 1, secs: 1.0, meter: Stats { files: 4, pages: 2, ..Stats::default() }, ..Now::default() };
+        let line = progress_line(&first, 100, 0);
+        assert!(line.starts_with("pass 1 ") && line.contains("?%") && line.contains("4 files 2 pages"), "{line}");
+        let known = Now {
+            pass: 2,
+            of: Some(3),
+            fraction: Some(0.5),
+            overall: Some(0.6),
+            eta: Some(1.0),
+            secs: 1.0,
+            ..Now::default()
+        };
+        let line = progress_line(&known, 100, 0);
+        assert!(
+            line.starts_with("pass 2/3 ")
+                && line.contains("50%")
+                && line.contains("60% of all")
+                && line.contains("eta 1.0 s"),
+            "{line}"
+        );
+    }
+
+    /// Off a terminal the lines are `satex: label: text`, byte for byte, with no escape code:
+    /// scripts and tests read them. Links exist only where asked for, and only for files that
+    /// exist. Pins a line a script cannot parse any more.
+    #[test]
+    fn off_a_terminal_the_lines_are_plain_and_links_need_a_real_file() {
+        assert_eq!(
+            plain_line("watch", "watching 22 files, auto-rebuild"),
+            "satex: watch: watching 22 files, auto-rebuild"
+        );
+        let text = "changed Cargo.toml:3, nothing.zzz and words";
+        assert_eq!(linkify(text, false), text);
+        let linked = linkify(text, true);
+        assert!(linked.contains("\x1b]8;;file://") && linked.contains("Cargo.toml:3\x1b]8;;\x1b\\,"), "{linked:?}");
+        assert!(linked.contains(" nothing.zzz ") && !linked.contains("zzz\x1b"), "{linked:?}");
     }
 }

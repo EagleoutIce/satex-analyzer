@@ -34,6 +34,28 @@ Every command reads the same layers: built-in defaults, the global config, each 
 - `1`: the command could not run. The message on stderr starts with `satex:`.
 - `2`: the command line did not parse.
 
+## The build view of `satex compile`
+
+Off a terminal `compile` prints `satex: label: text` lines, which scripts read. On a capable terminal (stderr is one, `TERM` is not `dumb`, `CI` is unset, at least 60x16) it opens a full-screen view for the build and closes it with the build. `--tui` and `--watch` keep it until `q`. `--no-tui` gives labelled lines and one progress line per pass instead.
+
+The view has four panes. **Passes** shows a gauge per pass (time, files, pages, bytes against the last build of the same document) and the tools run. **Log** is the engine's output and follows its end. **Diagnostics** lists errors, then warnings, as `file:line code message`. **Files** lists what the engine wrote. A wide terminal shows all four, a tall one stacks them, a short one shows the focused pane.
+
+The bars estimate from the last build of the document, which `.satex-build` keeps (files opened, pages shipped, bytes printed, seconds per pass). The pass shows `pass k/n` of the passes that build ran, its share, an eta and the whole build's share. A first build has no estimate: a moving block and counts.
+
+| Key | Action |
+| --- | --- |
+| `Tab`, `Shift-Tab`, `1`-`4` | focus a pane |
+| `j` `k`, arrows, mouse wheel | scroll, or move the diagnostics' selection |
+| `PgUp`, `PgDn` | a page |
+| `Home`, `End` | top, bottom (`End` follows the log again) |
+| `Enter` | open the selected `file:line` in `$VISUAL` or `$EDITOR`, else print it when the view closes |
+| `r` | rebuild |
+| `?` | key help |
+| `q`, `Esc` | quit |
+| `Ctrl-C` | stop the build |
+
+The look follows the terminal, as the `supports-unicode`, `supports-color` and `supports-hyperlinks` crates read it: Unicode glyphs or ASCII, 16/256/true colour or none (`NO_COLOR`, `CLICOLOR_FORCE`), and OSC 8 links on file names and `file:line` (`FORCE_HYPERLINK` forces them). The labelled-line mode links file names the same way. Off a terminal there are no escape codes.
+
 ## Shell completion
 
 `satex completions install` sets completion up for the current shell (bash, zsh or fish). It adds one line to the shell's startup file, and running it again changes nothing.

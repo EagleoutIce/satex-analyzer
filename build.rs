@@ -6,6 +6,7 @@ use std::process::Command;
 fn main() {
     lua();
     lpeg();
+    snap();
     // The playground's status callback (src/lsp/wasm.rs).
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "emscripten") {
         let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lsp/wasm-status.js");
@@ -170,6 +171,31 @@ fn lua() {
     files.sort();
     compile(build.files(files), "lua53", dir);
     println!("cargo:rerun-if-changed=vendor/lua");
+}
+
+/// The engine snapshots' preload library (src/cli/snap.c) as a shared object in `OUT_DIR`, embedded
+/// by src/cli/snap.rs under `cfg(satex_snap)`: only for Linux on x86-64 with a C compiler, else the
+/// build runs its passes plainly.
+fn snap() {
+    println!("cargo:rustc-check-cfg=cfg(satex_snap)");
+    println!("cargo:rerun-if-changed=src/cli/snap.c");
+    let var = |k: &str| std::env::var(k).unwrap_or_default();
+    if var("CARGO_CFG_TARGET_OS") != "linux" || var("CARGO_CFG_TARGET_ARCH") != "x86_64" {
+        return;
+    }
+    let out = std::path::PathBuf::from(var("OUT_DIR")).join("satex-snap.so");
+    let Ok(cc) = cc::Build::new().try_get_compiler() else { return };
+    let built = cc
+        .to_command()
+        .args(["-O2", "-w", "-shared", "-fPIC", "-o"])
+        .arg(&out)
+        .arg("src/cli/snap.c")
+        .arg("-ldl")
+        .status()
+        .is_ok_and(|s| s.success());
+    if built {
+        println!("cargo:rustc-cfg=satex_snap");
+    }
 }
 
 /// LPeg, which LuaTeX builds in, compiled against the Lua 5.3 headers of

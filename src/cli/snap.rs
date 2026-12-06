@@ -1,0 +1,486 @@
+//! Engine snapshots for the passes of a build (`compile.snapshots`, Linux; after tenkana). A pass
+//! runs the unmodified engine and command with a small library preloaded (`snap.c`, built into the
+//! binary by build.rs). Before each `.aux` it opens to write (at `\begin{document}` and
+//! each `\include`) the engine flushes its output and forks: the copy (a holder, `satex-snap-K`)
+//! stays frozen, the build copies the files the pass wrote so far, and the pass goes on. The next pass resumes the last holder
+//! whose past still holds: a fork of it reopens every file by name at its position.
+//!
+//! Sound because a pass is a function of what it reads, the names it looked for, the command, its
+//! environment and the clock. A holder holds while every file read before its pause reads the same
+//! now: by metadata, by content where the pass wrote it later (its hash before the write, `H`), by
+//! prefix for a file still open there (the main file: an edit past the pause re-reads), and every
+//! name looked for in vain (`access`, `stat`, a failed open) is still missing. The files written
+//! before the pause are put back as they were there. A shell escape (`runsystem`), another
+//! command, environment, format, engine or clock grain (`day` or `minute`: what a resumed pass keeps of the
+//! pause's clock) part a pass from every holder. Anything off runs the pass plainly.
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
+
+/// One pass: `command` (engine and options) on `file` in `dir`, writing `job` into `at`.
+pub struct Pass<'a> {
+    pub keep: &'a Path,
+    pub dir: &'a Path,
+    pub at: &'a Path,
+    pub command: &'a [String],
+    pub file: &'a str,
+    pub job: &'a str,
+    /// `day` or `minute`: how long a holder may stand for a fresh pass's clock.
+    pub grain: &'a str,
+    /// Hours a holder waits for a build.
+    pub hours: u32,
+    pub env: &'a [(&'a str, &'a str)],
+}
+
+/// How a pass ran: its status and the snapshot it resumed (index, of how many).
+pub struct Ran {
+    pub status: ExitStatus,
+    pub resumed: Option<(usize, usize)>,
+}
+
+/// Whether snapshots serve a LaTeX document: one with an `\include` and its file named.
+pub fn fits(source: &str, file: &str) -> bool {
+    source.contains("\\include") && !file.starts_with(['\\', '&'])
+}
+
+/// FNV-1a, as `snap.c` hashes.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(14695981039346656037, |h, &b| (h ^ b as u64).wrapping_mul(1099511628211))
+}
+
+/// A file's metadata as `snap.c` logs it.
+fn meta(path: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).map_or_else(
+        |_| "-".into(),
+        |m| {
+            let (ms, mn, cs, cn) = (m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+            format!("{} {} {} {ms}.{mn:09} {cs}.{cn:09}", m.dev(), m.ino(), m.size())
+        },
+    )
+}
+
+/// One line of the library's log; reads, writes and open inputs name their descriptor.
+enum Rec {
+    Read(String, String, i32),
+    /// An input a resumed run reopened by name: from here its text is the file's now.
+    Reopen(String, String, i32),
+    Hash(String, String),
+    Wrote(String, i32),
+    Open(usize, i32),
+    /// A name looked for and not found.
+    Missing(String),
+    /// A pause: its index, holder and the log's length after it.
+    Pause(usize, u32, u64),
+}
+
+fn parse(log: &str) -> Vec<Rec> {
+    let mut at = 0;
+    let mut out = Vec::new();
+    for line in log.split_inclusive('\n') {
+        at += line.len() as u64;
+        let f: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+        out.push(match f[..] {
+            ["R", p, m, fd] => Rec::Read(p.into(), m.into(), fd.parse().unwrap_or(-1)),
+            ["U", p, m, fd] => Rec::Reopen(p.into(), m.into(), fd.parse().unwrap_or(-1)),
+            ["H", p, h] => Rec::Hash(p.into(), h.into()),
+            ["W", p, fd] => Rec::Wrote(p.into(), fd.parse().unwrap_or(-1)),
+            ["M", p] => Rec::Missing(p.into()),
+            ["O", _, n, fd] => Rec::Open(n.parse().unwrap_or(usize::MAX), fd.parse().unwrap_or(-1)),
+            ["P", k, pid] if line.ends_with('\n') => Rec::Pause(k.parse().unwrap_or(0), pid.parse().unwrap_or(0), at),
+            _ => break,
+        });
+    }
+    out
+}
+
+/// Whether holder `pid` of snapshot `k` lives.
+fn holds(pid: u32, k: usize) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == format!("satex-snap-{k}"))
+}
+
+fn kill(pid: u32) {
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+}
+
+/// What parts this pass from every holder but files: command, environment, format, clock grain.
+fn session(p: &Pass) -> String {
+    let mut env: Vec<String> = std::env::vars()
+        .filter(|(k, _)| super::compile::read_by_tex(k))
+        .map(|(k, v)| format!("{k}={v}"))
+        .chain(p.env.iter().map(|(k, v)| format!("{k}={v}")))
+        .collect();
+    env.sort_unstable();
+    let fmt = p.command.iter().find_map(|a| a.strip_prefix("-fmt=")).map(|f| meta(&p.dir.join(format!("{f}.fmt"))));
+    let program = crate::project::paths::which(&p.command[0]).map(|w| meta(&w)).unwrap_or_default();
+    let format = if p.grain == "minute" { "+%F %R" } else { "+%F" };
+    let clock = Command::new("date").arg(format).output().map(|o| o.stdout).unwrap_or_default();
+    let clock = String::from_utf8_lossy(&clock);
+    format!("{}\n{}\n{}\n{fmt:?}\n{program}\n{clock}", p.command.join(" "), p.file, env.join(" "))
+}
+
+/// The last snapshot of `recs` whose past reads as it did, with its position among the pauses.
+fn usable(recs: &[Rec], ctl: &Path, dir: &Path) -> Option<(usize, usize)> {
+    let pauses: Vec<usize> =
+        recs.iter().enumerate().filter(|(_, r)| matches!(r, Rec::Pause(..))).map(|(i, _)| i).collect();
+    // a pause holds only where every earlier one does: the reads before it are theirs too
+    let mut found = None;
+    for (n, &i) in pauses.iter().enumerate() {
+        let Rec::Pause(k, pid, _) = recs[i] else { continue };
+        if !(holds(pid, k) && holds_past(recs, i, &ctl.join(k.to_string()), dir)) {
+            break;
+        }
+        found = Some((i, n));
+    }
+    found
+}
+
+/// Whether the files read before pause `i` read the same now ([`Rec`]); `snap` is its directory.
+fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
+    let said = |name: &str| std::fs::read_to_string(snap.join(name)).ok();
+    // a name looked for in vain before the pause: still not there
+    if recs[..i].iter().any(|r| matches!(r, Rec::Missing(p) if dir.join(p).exists())) {
+        return false;
+    }
+    // the reads still open at the pause (by their record): their prefix up to the position
+    let Some(prefix) = said("prefix") else { return false };
+    let open: Vec<(usize, usize, &str)> = prefix
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?))
+        })
+        .collect();
+    if open.len() != prefix.lines().count() {
+        return false;
+    }
+    let prefix_holds = |j: usize, n: usize, hash: &str| {
+        let (Rec::Read(path, ..) | Rec::Reopen(path, ..)) = &recs[j] else { return false };
+        let bytes = std::fs::read(dir.join(path)).unwrap_or_default();
+        bytes.len() >= n && format!("{:016x}", fnv(&bytes[..n])) == hash
+    };
+    if !open.iter().all(|&(j, n, h)| prefix_holds(j, n, h)) {
+        return false;
+    }
+    recs[..i].iter().enumerate().all(|(j, r)| {
+        let Rec::Read(path, was, fd) = r else { return true };
+        let earlier = &recs[..j];
+        // reopened by a resumed run before the pause: its prefix there covers what was read here
+        if recs[j + 1..i].iter().any(|e| matches!(e, Rec::Reopen(p, _, f) if p == path && f == fd)) {
+            return true;
+        }
+        // written by the pass before it read it: the pass's own text
+        if earlier.iter().any(|e| matches!(e, Rec::Wrote(w, _) if w == path)) {
+            return true;
+        }
+        // still open at the pause: its prefix decided
+        if open.iter().any(|o| o.0 == j) {
+            return true;
+        }
+        // web2c's look for a `%&` line, the main file's read before TeX's own: its first line, in the prefix
+        let probe = !earlier.iter().any(|e| matches!(e, Rec::Read(p, ..) if p == path));
+        let main = |o: &&(usize, usize, &str)| o.1 > 0 && matches!(&recs[o.0], Rec::Read(p, ..) if p == path);
+        if probe && open.iter().any(|o| o.0 > j && main(&o)) {
+            return true;
+        }
+        let file = dir.join(path);
+        // a later write of it logged its content as read
+        let later = recs[j + 1..].iter().find_map(|e| match e {
+            Rec::Hash(p, h) if p == path => Some(Some(h)),
+            Rec::Wrote(p, _) if p == path => Some(None),
+            _ => None,
+        });
+        match later.flatten() {
+            Some(h) => std::fs::read(&file).is_ok_and(|b| format!("{:016x}", fnv(&b)) == *h),
+            // a project file saved again with the same text: its hash at the pause decides
+            None => {
+                meta(&file) == *was
+                    || said("hashes").is_some_and(|h| {
+                        h.lines().any(|l| *l == format!("{j}\t{:016x}", fnv(&std::fs::read(&file).unwrap_or_default())))
+                    })
+            }
+        }
+    })
+}
+
+/// What the build keeps of a pause: the files written so far and the open files' prefixes.
+/// `memo`: content hashes of the project's files by path and metadata, kept across the pass's pauses.
+fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::collections::HashMap<String, String>) {
+    let snap = ctl.join(k.to_string());
+    let _ = std::fs::remove_dir_all(&snap);
+    let _ = std::fs::create_dir_all(&snap);
+    let mut written: Vec<&str> =
+        recs.iter().filter_map(|r| if let Rec::Wrote(p, _) = r { Some(p.as_str()) } else { None }).collect();
+    written.sort_unstable();
+    written.dedup();
+    let mut list = String::new();
+    for (n, path) in written.iter().enumerate() {
+        if std::fs::copy(dir.join(path), snap.join(n.to_string())).is_ok() {
+            list += &format!("{n}\t{path}\n");
+        }
+    }
+    // the open inputs: the read that opened each descriptor last, and its prefix up to the position
+    let open: Vec<(usize, i32)> = recs
+        .iter()
+        .rev()
+        .skip(1)
+        .map_while(|r| if let Rec::Open(n, fd) = r { Some((*n, *fd)) } else { None })
+        .collect();
+    let mut prefix = String::new();
+    for (n, fd) in open {
+        let opened = recs
+            .iter()
+            .rposition(|r| matches!(r, Rec::Read(.., f) | Rec::Reopen(.., f) | Rec::Wrote(_, f) if *f == fd));
+        let Some((j, Rec::Read(path, was, _) | Rec::Reopen(path, was, _))) = opened.map(|j| (j, &recs[j])) else {
+            return;
+        };
+        let bytes = std::fs::read(dir.join(path)).unwrap_or_default();
+        // changed since its open: no prefix of it is known, the snapshot never holds
+        if *was != meta(&dir.join(path)) || bytes.len() < n {
+            return;
+        }
+        prefix += &format!("{j}\t{n}\t{:016x}\n", fnv(&bytes[..n]));
+    }
+    let _ = std::fs::write(snap.join("written"), list);
+    let _ = std::fs::write(snap.join("prefix"), prefix);
+    // the project's inputs unchanged since read: their text, for a save of the same text
+    let mut hashes = String::new();
+    for (j, r) in recs.iter().enumerate() {
+        let Rec::Read(path, was, _) = r else { continue };
+        if Path::new(path).is_absolute() || meta(&dir.join(path)) != *was {
+            continue;
+        }
+        let key = format!("{path}\t{was}");
+        let hash = memo
+            .entry(key)
+            .or_insert_with(|| format!("{:016x}", fnv(&std::fs::read(dir.join(path)).unwrap_or_default())));
+        hashes += &format!("{j}\t{hash}\n");
+    }
+    let _ = std::fs::write(snap.join("hashes"), hashes);
+}
+
+/// The preload library, built into the binary by build.rs where the target has a C compiler and is
+/// Linux on x86-64; empty elsewhere, where every pass runs plainly.
+#[cfg(satex_snap)]
+const LIBRARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/satex-snap.so"));
+#[cfg(not(satex_snap))]
+const LIBRARY: &[u8] = &[];
+
+/// The preload library on disk beside the keep, one per build of it.
+fn library(keep: &Path) -> Option<PathBuf> {
+    if LIBRARY.is_empty() {
+        return None;
+    }
+    let lib = keep.join(format!("snap-{:016x}.so", fnv(LIBRARY)));
+    if !lib.is_file() {
+        let next = lib.with_extension("so.next");
+        std::fs::write(&next, LIBRARY).ok()?;
+        std::fs::rename(&next, &lib).ok()?;
+    }
+    Some(lib)
+}
+
+/// Runs pass `p`, resumed from the last snapshot that holds, else whole with new snapshots. The
+/// engine's terminal goes to `out`. None where snapshots cannot run: the caller runs the pass.
+pub fn run(p: &Pass, out: &(dyn Fn(&[u8]) + Sync)) -> Option<Ran> {
+    use std::io::{BufRead, Write};
+    if std::env::var_os("LD_PRELOAD").is_some() {
+        return None;
+    }
+    let ctl = p.keep.join(format!("snap-{}", p.job));
+    std::fs::create_dir_all(&ctl).ok()?;
+    let lib = library(p.keep)?;
+    let ctl = ctl.canonicalize().ok()?;
+    for fifo in ["ev", "go"] {
+        if !ctl.join(fifo).exists() && !Command::new("mkfifo").arg(ctl.join(fifo)).status().ok()?.success() {
+            return None;
+        }
+    }
+    let log_path = ctl.join("log");
+    let recs = parse(&std::fs::read_to_string(&log_path).unwrap_or_default());
+    let session = session(p);
+    let job_log = p.at.join(format!("{}.log", p.job));
+    let shell = std::fs::read_to_string(&job_log).is_ok_and(|l| l.contains("runsystem("));
+    let same = std::fs::read_to_string(ctl.join("session")).is_ok_and(|s| s == session) && !shell;
+    let pick = same.then(|| usable(&recs, &ctl, p.dir)).flatten();
+    // a resumed run of an earlier build still going writes what this pass writes
+    let ours = |pid: &u32| {
+        let env = std::fs::read_to_string(format!("/proc/{pid}/environ"));
+        env.is_ok_and(|e| e.contains(&format!("SX_SNAP_DIR={}\0", ctl.display())))
+    };
+    if let Some(pid) =
+        std::fs::read_to_string(ctl.join("running")).ok().and_then(|t| t.trim().parse().ok()).filter(ours)
+    {
+        kill(pid);
+    }
+    // the holders past the one resumed end, with what the build kept of them
+    let keep_to = pick.map_or(0, |(i, _)| i + 1);
+    for r in &recs[keep_to..] {
+        if let Rec::Pause(k, pid, _) = r {
+            if holds(*pid, *k) {
+                kill(*pid);
+            }
+            let _ = std::fs::remove_dir_all(ctl.join(k.to_string()));
+        }
+    }
+    let total = recs.iter().filter(|r| matches!(r, Rec::Pause(..))).count();
+    let resumed = pick.and_then(|(i, n)| {
+        let Rec::Pause(k, _, end) = recs[i] else { return None };
+        let snap = ctl.join(k.to_string());
+        let list = std::fs::read_to_string(snap.join("written")).ok()?;
+        let log = std::fs::OpenOptions::new().write(true).open(&log_path).ok()?;
+        log.set_len(end).ok()?;
+        for (n, path) in list.lines().filter_map(|l| l.split_once('\t')) {
+            std::fs::copy(snap.join(n), p.dir.join(path)).ok()?;
+        }
+        Some((k, n))
+    });
+    if resumed.is_none() {
+        let _ = std::fs::write(&log_path, "");
+    }
+    std::fs::write(ctl.join("session"), &session).ok()?;
+    let term = ctl.join("out");
+    // a fresh pass starts the terminal file anew; resumed runs append to it
+    let from = if resumed.is_some() { std::fs::metadata(&term).map_or(0, |m| m.len()) } else { 0 };
+    let ev = std::fs::OpenOptions::new().read(true).write(true).open(ctl.join("ev")).ok()?;
+    let mut events = std::io::BufReader::new(ev.try_clone().ok()?);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waiter = match resumed {
+        Some((k, _)) => {
+            use std::os::unix::fs::OpenOptionsExt;
+            let cmd = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(ctl.join(format!("cmd{k}")));
+            cmd.and_then(|mut c| c.write_all(b"resume\n")).ok()?;
+            let (Rec::Pause(_, pid, _), mut tell) = (&recs[pick?.0], ev.try_clone().ok()?) else { return None };
+            let (pid, stop) = (*pid, stop.clone());
+            // a holder killed while its run goes (out of memory) says nothing more: the pass ends
+            std::thread::spawn(move || {
+                while holds(pid, k) && !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                if !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = writeln!(tell, "X {k} dead");
+                }
+            })
+        }
+        None => {
+            let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()
+                + 3600 * p.hours as u64;
+            let term_file = std::fs::OpenOptions::new().create(true).append(true).open(&term).ok()?;
+            term_file.set_len(0).ok()?;
+            let mut engine = Command::new(&p.command[0]);
+            engine.args(&p.command[1..]).arg(p.file);
+            engine.current_dir(p.dir).envs(p.env.iter().copied()).env("LD_PRELOAD", &lib);
+            engine.env("SX_SNAP_DIR", &ctl).env("SX_SNAP_UNTIL", until.to_string());
+            engine.stdin(std::process::Stdio::null()).stdout(term_file.try_clone().ok()?).stderr(term_file);
+            let mut child = engine.spawn().ok()?;
+            let mut tell = ev.try_clone().ok()?;
+            std::thread::spawn(move || {
+                use std::os::unix::process::ExitStatusExt;
+                let raw = child.wait().map_or(1 << 8, |s| s.into_raw());
+                let _ = writeln!(tell, "X f {raw}");
+            })
+        }
+    };
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let mut memo = std::collections::HashMap::new();
+    let status = std::thread::scope(|s| {
+        s.spawn(|| tail(&term, from, &done, out));
+        let mut line = String::new();
+        let status = loop {
+            line.clear();
+            if events.read_line(&mut line).map_or(true, |n| n == 0) {
+                break None;
+            }
+            let f: Vec<&str> = line.split_whitespace().collect();
+            match f[..] {
+                ["P", k, _] => {
+                    let recs = parse(&std::fs::read_to_string(&log_path).unwrap_or_default());
+                    keep_pause(&recs, &ctl, k.parse().unwrap_or(0), p.dir, &mut memo);
+                    let _ = std::fs::write(ctl.join("go"), "go\n");
+                }
+                ["S", _, pid] => {
+                    let _ = std::fs::write(ctl.join("running"), pid);
+                }
+                // a holder gone mid-resume (`dead`): the pass is run plainly
+                ["X", _, raw] => break raw.parse().ok(),
+                _ => {}
+            }
+        };
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        status
+    });
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    // a run whose holder is gone still writes: ended before the pass runs plainly
+    if let Some(pid) = std::fs::read_to_string(ctl.join("running"))
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+        .filter(|_| status.is_none())
+    {
+        kill(pid);
+    }
+    let _ = std::fs::remove_file(ctl.join("running"));
+    let _ = waiter.join();
+    let status = std::os::unix::process::ExitStatusExt::from_raw(status?);
+    Some(Ran { status, resumed: resumed.map(|(_, n)| (n + 1, total)) })
+}
+
+/// Feeds what the engine writes to `term` from `from` on to `out`, until `done`.
+fn tail(term: &Path, from: u64, done: &std::sync::atomic::AtomicBool, out: &(dyn Fn(&[u8]) + Sync)) {
+    use std::io::{Read, Seek};
+    let Ok(mut f) = std::fs::File::open(term) else { return };
+    let _ = f.seek(std::io::SeekFrom::Start(from));
+    let mut chunk = [0u8; 4096];
+    loop {
+        let last = done.load(std::sync::atomic::Ordering::SeqCst);
+        match f.read(&mut chunk) {
+            Ok(n @ 1..) => out(&chunk[..n]),
+            _ if last => return,
+            _ => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+}
+
+/// `satex --compile-snap KEEP GRAIN HOURS ENGINE OPTIONS... FILE`: one engine pass as latexmk (or any
+/// driver) starts it, through snapshots where they fit, else plainly. Exits with the engine's code.
+pub fn wrap(args: &[String]) -> i32 {
+    let [keep, grain, hours, command @ .., file] = args else { return 2 };
+    let plain =
+        || Command::new(&command[0]).args(&command[1..]).arg(file).status().ok().and_then(|s| s.code()).unwrap_or(1);
+    let dir = std::env::current_dir().unwrap_or_default();
+    let named = |opt: &str| command.iter().find_map(|a| a.strip_prefix(opt).or_else(|| a.strip_prefix(&opt[1..])));
+    let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+    let job = named("--jobname=").map_or(stem, str::to_string);
+    let at = named("--output-directory=").map_or(dir.clone(), |d| dir.join(d));
+    let source = std::fs::read_to_string(dir.join(file)).unwrap_or_default();
+    if command.is_empty() || !fits(&source, file) || file.starts_with(['\\', '&']) {
+        return plain();
+    }
+    let pass = Pass {
+        keep: Path::new(keep),
+        dir: &dir,
+        at: &at,
+        command,
+        file,
+        job: &job,
+        grain,
+        hours: hours.parse().unwrap_or(8),
+        env: &[],
+    };
+    let out = |b: &[u8]| {
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), b);
+    };
+    match run(&pass, &out) {
+        Some(ran) => {
+            if let Some((k, n)) = ran.resumed {
+                eprintln!("satex: resumed at snapshot {k}/{n} (its clock, same {grain})");
+            }
+            ran.status.code().unwrap_or(1)
+        }
+        None => plain(),
+    }
+}
+
+/// `satex`'s first argument for [`wrap`].
+pub const WRAP: &str = "--compile-snap";

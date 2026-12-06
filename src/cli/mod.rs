@@ -15,6 +15,10 @@ pub mod lsp;
 pub mod new;
 pub mod query;
 pub mod render;
+#[cfg(not(target_os = "emscripten"))]
+pub mod screen;
+#[cfg(target_os = "linux")]
+pub mod snap;
 mod summary;
 mod tokens;
 pub mod updates;
@@ -277,11 +281,11 @@ pub enum Command {
         /// until Ctrl+C, and say which findings came and went.
         #[arg(short, long)]
         watch: bool,
-        /// A full-screen overview of the build (alternate screen): passes, progress, tools,
-        /// findings, history. The default of `--watch` on a terminal. q quits, r rebuilds.
+        /// The full-screen view of the build (alternate screen): passes, log, diagnostics, files.
+        /// The default on a capable terminal; with it a one-shot build stays up until q. ? lists the keys.
         #[arg(long, conflicts_with = "no_tui")]
         tui: bool,
-        /// Labelled lines instead of the full screen, also with `--watch`.
+        /// Labelled lines instead of the full screen.
         #[arg(long)]
         no_tui: bool,
     },

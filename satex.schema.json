@@ -460,6 +460,23 @@
             "speed"
           ]
         },
+        "snapshot_hours": {
+          "default": 8,
+          "description": "hours a snapshot waits for a build before it ends",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ]
+        },
+        "snapshots": {
+          "default": "day",
+          "description": "engine snapshots at each .aux the engine opens to write (\\begin{document}, each \\include; Linux on x86-64): a build after an edit resumes the engine at the last snapshot whose past reads the same, also under latexmk. day: a resumed pass keeps the snapshot's clock within the day (\\today exact, \\time and PDF dates the snapshot's). minute: within the minute. off",
+          "type": "string",
+          "x-affects": [
+            "speed"
+          ]
+        },
         "system": {
           "default": "auto",
           "description": "the build system: auto (arara directives, then Tectonic.toml, then a latexmkrc's latexmk, then satex's own build for LaTeX, the engine for plain TeX), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)",
@@ -2994,7 +3011,7 @@
         },
         "build_widen_after": {
           "default": 2,
-          "description": "the build run after which a file whose lines a run changed again is read as the join of both texts. 1 widens what the second run changed: one run fewer, page numbers that moved are unknown digits",
+          "description": "the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens what the second run changed: one run fewer, page numbers that moved are unknown digits",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

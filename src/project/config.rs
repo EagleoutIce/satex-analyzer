@@ -812,6 +812,14 @@ pub struct CompileConfig {
     /// (`src/cli/warm.rs`). No file of the project is touched. The engine is of use to a build in
     /// the clock minute it started in and ends with that minute.
     pub warm: bool,
+    /// Engine snapshots at each `.aux` the engine opens to write (`\begin{document}`, each
+    /// `\include`; Linux on x86-64): a build after an edit resumes the engine at the last one whose
+    /// past reads the same (`src/cli/snap.rs`), also under latexmk.
+    /// `day`: a resumed pass keeps the snapshot's clock within the day (`\today` exact, `\time` and
+    /// PDF dates the snapshot's); `minute`: within the minute; `off`.
+    pub snapshots: String,
+    /// Hours a snapshot waits for a build before it ends.
+    pub snapshot_hours: u32,
     /// The clock a document may read, for the `satex` build's skip: a build whose read files, the
     /// directories it looked in and this clock are as its last one left them is not run again.
     /// `minute` (TeX's `\time`, sound), `day` (assumes only `\today` reads it). A fixed clock
@@ -849,6 +857,8 @@ impl Default for CompileConfig {
             wait: false,
             passes: 4,
             warm: true,
+            snapshots: "day".into(),
+            snapshot_hours: 8,
             timeout: 600,
             clock: "minute".into(),
             memoize: true,

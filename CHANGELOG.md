@@ -7,6 +7,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+### The build on a terminal
+
+- `feat` **`satex compile` opens a full-screen view on a terminal.** Panes for passes, log, diagnostics and files scroll with keys and mouse, `Enter` opens `file:line` in `$EDITOR`, `?` lists the keys. Unicode, colour and links follow the terminal, and bars estimate from the last build with `pass k/n` and an eta. `--no-tui` keeps the lines.
+
 ### Findings while a run goes on
 
 - `feat` **A long run shows its findings as it reads.** After a second the editor, the playground and `satex lint` show what the lines read so far gave, dimmed until the run ends. `stream` in `satex.yaml` sets the pace or switches it off.
@@ -49,6 +53,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Compile
 
+- `fix` **A preamble format dumps where pdflatex builds.** The dump runs in latexmk's environment (a latexmkrc's `ensure_path` finds the project's own packages), quotes a main file with a space, and a preamble that does not dump whole (`filecontents`, glossaries before cleveref, an error) dumps its lines before the first that fails: the passes read the rest. The board names where it cut and the first error, and the failed dump's log stays beside the format.
+- `perf` **latexmk reads the format as soon as it is dumped.** Each latexmk pass asks for it as it starts, so the build that starts the dump uses it from its next pass on.
+- `perf` **A caption or heading edit without its list is one pass.** The `.aux` lines only a list reads (`\@writefile` for the table of contents, figures, tables) no longer rerun the build when the list compares alike, in satex's build and in latexmk's.
 - `feat` **`satex compile` says what the build does, and `--watch` rebuilds on each change.** One labelled line per step: the plan with the passes it expects from the last build, the speedups in play (dumped preamble, warm engine), each pass with how it ran and why another follows, BibTeX, Biber and makeindex run or skipped, and the end. On a terminal TeX's own output stays in its log. `--watch` waits on the files the build read, rebuilds only when their contents change (a touch or a save of the same text does not), takes a burst of saves as one change, and says which findings came and went.
 - `feat` **`satex compile --tui`: a full-screen overview, the default of `--watch` on a terminal.** Header with document, engine, build system, format and warm engine, passes as a timeline with times and bars, the running pass's progress, tools, findings by file, the build history and a log. Redrawn on events and resizes, `q` quits and gives the terminal back (also on a panic), `r` rebuilds. `--no-tui` keeps the lines.
 - `feat` **A progress bar per pass on a terminal.** It follows the engine's output (files opened, pages shipped, also of the warm engine) against the last build's like pass, stored in `.satex-build`, and spins where there is none.
@@ -66,6 +73,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A full screen ended by a signal gives the terminal back**: `kill` or a closed window no longer leaves it raw.
 - `fix` **Packages a latexmkrc adds with `ensure_path('TEXINPUTS', getcwd() . '/lib/pkg')` are found.** Paths joined from strings and `getcwd()` were not read, so their packages were reported as not installed.
 - `perf` **The gui reuses the project's own build.** Its first build starts from the project's `.aux`, `.bbl` and `.toc`, and a preamble format dumped for the project serves its copies too: the format's key names the project's files by their place in it.
+- `perf` **An edit in one chapter rebuilds from that chapter on.** The build forks the engine as it opens each `.aux` to write (`\begin{document}`, every `\include`) and keeps those snapshots. The next pass resumes the last one whose past still reads the same, also for latexmk's passes: an edit in the last of 12 chapters ran in a ninth of a pass's time. `compile.snapshots` (Linux on x86-64) sets how long a resumed pass may keep the snapshot's clock, or switches it off.
 
 ### Site
 
