@@ -84,13 +84,14 @@ pub(super) fn comparable_state(m: &Machine, lax: bool, since: Parted) -> super::
             (at.1, at.2) = (ago(groups, at.1, since.1), ago(assigned, at.2, since.2));
         }
     }
+    // `align_state` counts only inside an alignment cell (tex.web § 342): an alignment reads
+    // it against its own base ([`Machine::cell_base`]), so outside one its value is no state.
+    if p.cell_base.is_none() {
+        p.align_state = 0;
+    }
     if lax {
         // the output routines fired so far, and the braces they read: the page builder's.
-        // `align_state` counts only inside an alignment cell (tex.web § 342).
         p.pages = 0;
-        if p.cell_base.is_none() {
-            p.align_state = 0;
-        }
     }
     p
 }

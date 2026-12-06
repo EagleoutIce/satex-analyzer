@@ -481,9 +481,13 @@ impl Machine<'_> {
         }
         if self.cfg.verbose >= 2 {
             crate::util::progress::note!(
-                "satex: state at {path}:{line} vs the last run's: {}{} at its step {} of {total} ({:.3}s, of it comparing {:.3}s)",
+                "satex: state at {path}:{line} vs the last run's: {}{}{} at its step {} of {total} ({:.3}s, of it comparing {:.3}s)",
                 differs.unwrap_or("alike"),
                 all.get(1..).unwrap_or_default().iter().map(|d| format!(", {d}")).collect::<String>(),
+                match all.contains(&"graph") {
+                    true => format!(" ({} vertices, {} in the last run)", self.out.graph.len(), old.out.graph.len()),
+                    false => String::new(),
+                },
                 old.out.steps,
                 clock.elapsed().as_secs_f64(),
                 compared.as_secs_f64()
