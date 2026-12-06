@@ -99,6 +99,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Dimensions
 
+- `fix` **A square root has a size.** `\sqrt` and every `\radical` are sized as TeX sizes them (tex.web § 737), in every style, exact against pdfTeX. A formula with a root no longer makes its paragraph's lines unknown: soul's `\ul{abc$\sqrt{x}$defgh}` runs on one path, without a false possible "Reconstruction failed".
 - `fix` **A paragraph that cannot break is one line, whatever it holds.** A word soul sets whose formula satex cannot size (`\ul{$\sqrt{x}$}`, a long `\operatorname`) left its lines unknown, so soul's loop took about 1.5k forks per word and the run ended incomplete. The one line is now known with its height and depth as intervals: `\lastbox` takes it and leaves the list empty. Such a word takes 8 forks, with punctuation after it 12, and the run reaches its end. A formula inside a longer word still forks per letter. One possible "Reconstruction failed" stays, since the formula's width is not known.
 - `fix` **A word a box follows is not hyphenated.** TeX gives up the word after glue when a box, a rule or a formula follows its letters directly. satex counted a breakpoint per letter there, so `\prevgraf` and the lines of such a paragraph were unknown where its sizes were.
 - `fix` **Each line of a broken paragraph is known to `\lastbox`.** Only a one-line paragraph kept its line, so soul's `\ul` over a hyphenated word forked per syllable. A thesis part with one underlined word now reaches its end with 0 forks, where it hit the time limit with over 100 paths. An MWE of it is 26× faster.
@@ -140,6 +141,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `perf` **A joined token register is read on one path.** `\the\toks` of a register that holds one of several lists gives one token for all of them; only a test that tells the lists apart parts paths. soul over a formula of unknown size takes about 40% fewer paths.
 - `fix` **A loop around a page clear on an assumed arm takes its exit instead of a cut, and a cut widens only its own recursion.** At the end of a thesis the `\@killglue` of a page background repeated, and its cut widened the page counters and font sizes written earlier on the same `\end{document}` line, so the paths never met again.
 - `fix` **A saved position is assumed at the page's middle, not its corner.** A note column (scrlayer-notecolumn) carried a note to the next page from the corner, and every build run added a page.
 - `fix` **A build whose run writes lines of a file it does not know ends at that run.** The next run read less than this one and never settled: a thesis spent most of its time there.

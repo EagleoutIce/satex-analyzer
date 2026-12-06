@@ -613,6 +613,27 @@ fn soul_underlines_a_formula_it_cannot_size_in_a_few_paths() {
     }
 }
 
+/// Intuition: soul sets each token of a word alone and adds the widths up until they equal the
+/// syllable's (`\ifdim\SOUL@syllwidth=\SOUL@syllgoal`). Both sides hold the formula's width, so
+/// the test decides only where that width is a number: a radical is sized as TeX sizes it
+/// (tex.web § 737). pdflatex: no error.
+/// Bug: `\sqrt` left its formula of unknown size, the test parted paths at every letter beside
+/// it (612 and 1k forks, runs cut short), and "Reconstruction failed" stayed possible.
+#[test]
+fn soul_underlines_letters_around_a_radical_on_one_path() {
+    if !crate::support::installed() {
+        return;
+    }
+    for word in ["abc$\\sqrt{x}$defgh", "a$\\sqrt{x}$b", "$\\sqrt{x}$"] {
+        let analysis = crate::support::analyze_latex(&format!(
+            "\\documentclass{{article}}\\usepackage{{amsmath,soul}}\\begin{{document}}Some \\ul{{{word}}} end.\\end{{document}}"
+        ));
+        assert_eq!(analysis.forks, 0, "{word}");
+        let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "raised-error").collect();
+        assert!(raised.is_empty(), "{word}: {raised:?}");
+    }
+}
+
 /// soul's width test `\ifdim\SOUL@syllwidth=\SOUL@syllgoal` stays undecided once per token of the
 /// word and once at its end, each with a few follow-up choices: far below the 1.5k of the bug.
 #[cfg(test)]

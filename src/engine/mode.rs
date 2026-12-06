@@ -659,7 +659,8 @@ pub struct Natural {
     /// In inline math: the last atom is a box, the nucleus a script after it sits on (tex.web
     /// § 756).
     pub math_box: Option<Nucleus>,
-    /// In math: the code of the `\mathaccent` whose nucleus comes next (tex.web § 1165);
+    /// In math: the code of the `\mathaccent` or `\radical` ([`RADICAL`]) whose nucleus comes
+    /// next (tex.web §§ 1163, 1165);
     /// [`UNKNOWN_CODE`] where paths differ.
     #[serde(default)]
     pub accent: Option<u32>,
@@ -775,6 +776,9 @@ fn half(x: Scaled) -> Scaled {
 
 /// The family of an accented character ([`Natural::math_prev`]): no text with the next (§ 752).
 const ACCENTED: i64 = -1;
+
+/// Marks [`Natural::accent`] as a `\radical`'s delimiter code (24 bits) rather than an accent's.
+const RADICAL: u32 = 1 << 24;
 
 /// A math code paths joined with different values: the construct waiting on it loses its size.
 const UNKNOWN_CODE: u32 = u32::MAX;

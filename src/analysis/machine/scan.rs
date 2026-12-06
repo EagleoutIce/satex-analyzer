@@ -168,7 +168,8 @@ impl<'a> Machine<'a> {
             // adds, and so are `\mathchar` and `\delimiter` in inline math.
             Meaning::Register(crate::engine::tex::RegKind::MathChar, _) => true,
             Meaning::Primitive(P::Command(crate::engine::builtins::Syntax::Number))
-                if self.math_char_command(sym).is_some() || self.name(self.env.identity(sym)) == "mathaccent" =>
+                if self.math_char_command(sym).is_some()
+                    || matches!(self.name(self.env.identity(sym)), "mathaccent" | "radical") =>
             {
                 true
             }

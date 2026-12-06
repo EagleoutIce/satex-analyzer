@@ -548,7 +548,7 @@ impl Machine<'_> {
         // `\pdfrefximage` adds its box once its number is read, and so do
         // `\mathchar` and `\delimiter` their atom in inline math.
         if p == Primitive::Command(Syntax::Number)
-            && (matches!(self.name(self.env.identity(by)), "pdfrefximage" | "mathaccent")
+            && (matches!(self.name(self.env.identity(by)), "pdfrefximage" | "mathaccent" | "radical")
                 || self.math_char_command(by).is_some())
         {
             return;

@@ -2109,8 +2109,8 @@ impl Machine<'_> {
             Syntax::Number if matches!(self.name(self.env.identity(by)), "mathaccent" | "radical") => {
                 let accent = self.name(self.env.identity(by)) == "mathaccent";
                 let code = self.scan_int();
-                if accent && self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
-                    self.math_accent(code);
+                if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
+                    self.math_accent(code, accent);
                 }
                 self.await_math_operand(span);
             }

@@ -1,6 +1,7 @@
 //! Path restore and splits of one-of values.
 
 use super::*;
+use crate::engine::value::Value;
 
 impl<'a> Machine<'a> {
     // A path's state, and the same written over a start saved before
@@ -457,6 +458,17 @@ impl<'a> Machine<'a> {
     /// name agrees (TeX reads one value twice).
     pub(super) fn narrow_owner(&mut self, sym: Sym, texts: &[Rc<[Token]>]) {
         let Some(owner) = self.one_of_owner(sym) else { return };
+        // a token register a join left several lists
+        if let Some(lists) = self.env.slot(owner).and_then(|b| b.value.token_lists()).filter(|l| l.len() > 1) {
+            let kept: Vec<Value> = (lists.iter().filter(|l| texts.iter().any(|t| explore::same_text(t, l))))
+                .map(|l| Value::Toks(l.clone()))
+                .collect();
+            if !kept.is_empty() && kept.len() < lists.len() && self.code_apart(&lists) {
+                let one = kept.len() == 1;
+                self.refine_value(owner, if one { kept[0].clone() } else { Value::OneOf(kept.into()) });
+            }
+            return;
+        }
         let Some(may) = self.env.slot(owner).and_then(|b| b.may.clone()) else { return };
         let all: Vec<Rc<[Token]>> = may.iter().filter_map(|m| Some(m.as_macro()?.replacement_text.clone())).collect();
         if !self.code_apart(&all) {

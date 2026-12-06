@@ -48,6 +48,21 @@ fn joined_edef_body_acts_as_either_arm() {
     assert!(defined.contains(&"gotA".to_string()) && defined.contains(&"gotB".to_string()), "{defined:?}");
 }
 
+/// Intuition: a token register a join left one of two lists is one value. Copying it, printing
+/// it in an `\edef` or storing it again decides nothing, so no path parts: the read is one token
+/// standing for both lists.
+/// Bug: every `\the\toks` of such a register parted a path per list. soul's syllable loop,
+/// whose registers joined at an undecided width test, made about 1k paths for one word.
+#[test]
+fn joined_token_register_is_read_on_one_path() {
+    let joined = r"\ifnum\pdfuniformdeviate2=0 \toks0={\a}\else\toks0={\b}\fi ";
+    let reads = r"\toks2=\toks0 \edef\x{\the\toks0}\toks4=\expandafter{\the\toks2}\edef\y{\the\toks4}";
+    let (alone, read) = (analyze(joined), analyze(&format!("{joined}{reads}")));
+    assert_eq!(read.forks, alone.forks);
+    let y = body(&read, "y");
+    assert!(y.contains("one of:"), "{y}");
+}
+
 /// An undecided test whose arms make different text before and after a
 /// common part: the join keeps the common text as it is.
 #[test]

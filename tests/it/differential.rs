@@ -458,6 +458,51 @@ const TYPESET_CASES: &[(&str, &str)] = &[
     ("lastskip-par-start", "\\noindent\\xdef\\r{\\the\\lastskip}\\par"),
     ("lastkern-par", "\\noindent a\\kern3pt\\xdef\\r{\\the\\lastkern}\\par"),
     ("lastpenalty-par", "\\noindent a\\penalty7 \\xdef\\r{\\the\\lastpenalty}\\par"),
+    // tex.web § 737 `make_radical`: the sign is the delimiter that covers the cramped nucleus and
+    // its clearance, raised to hang from the rule; the rule is as thick as the sign is high.
+    // Once a radical was no noad at all: its formula had no size, and a word with `$\sqrt{x}$`
+    // under soul parted paths per letter.
+    (
+        "math-radical",
+        concat!(math_setup!(), r#"\setbox0=\hbox{$\radical"270370{x}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
+    ),
+    // § 1163: the operand is one character; scripts sit on the radical's box (§ 756).
+    (
+        "math-radical-char",
+        concat!(math_setup!(), r#"\setbox0=\hbox{$x\radical"270370 y^2_1x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
+    ),
+    (
+        "math-radical-list",
+        concat!(math_setup!(), r#"\setbox0=\hbox{$x\radical"270370{xy_1}^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
+    ),
+    // § 737: display style clears a quarter of the x-height more.
+    (
+        "math-radical-display",
+        concat!(
+            math_setup!(),
+            r#"\setbox0=\hbox{$\displaystyle\radical"270370{x^2}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
+        ),
+    ),
+    // A radical in a radical takes the next larger sign, one over an operator a larger one still.
+    (
+        "math-radical-nested",
+        concat!(
+            math_setup!(),
+            r#"\setbox0=\hbox{$\radical"270370{\radical"270370{x}y}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
+        ),
+    ),
+    (
+        "math-radical-tall",
+        concat!(
+            math_setup!(),
+            r#"\setbox0=\hbox{$\radical"270370{\displaystyle\mathchar"1350_1}_1$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
+        ),
+    ),
+    // In a script the sign and the rule come from the script fonts.
+    (
+        "math-radical-script",
+        concat!(math_setup!(), r#"\setbox0=\hbox{$x^{\radical"270370{x}}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
+    ),
     // tex.web § 1105: `\unskip` takes the tail away.
     ("unskip-par", "\\noindent a\\hskip3pt\\unskip\\xdef\\r{\\the\\lastskip}\\par"),
     ("unskip-hbox", r"\setbox0=\hbox{\kern3pt\hskip5pt\unskip}\xdef\r{\the\wd0}"),

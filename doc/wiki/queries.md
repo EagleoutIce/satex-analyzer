@@ -216,7 +216,7 @@ style      /demo/c…  \pgfkey…  red                                          
 is if      /demo/d…  \pgfkey…  true                                                    keys.tex  @ keys.tex:5:1
 initial    /demo/f…  /demo                                                             keys.tex  @ keys.tex:5:1
 code args  /demo/l…  \def \d…                                                          keys.tex  @ keys.tex:5:1
-… 1933 more lines omitted
+… 1932 more lines omitted
 ```
 
 ## plugins

@@ -597,27 +597,39 @@ impl Machine<'_> {
             *self.natural = self.math_op(n, &m, z, ch, by);
             return;
         }
-        n.along = n.along.extended_by(Dim::exact(b.width));
-        n.height = n.height.max(Dim::exact(b.height));
-        n.depth = n.depth.max(Dim::exact(b.depth));
-        n.math_prev = Some(Some((fam, font, ch)));
+        let (mut size, mut prev) = ([b.width, b.height, b.depth], Some((fam, font, ch)));
         n.atoms.push(t, fam, ch);
         if let Some(a) = accent {
             let italic = self.math_italic(font, ch, false).known();
-            let Some(top) = italic.and_then(|i| self.accent_top(n.style, a, b.width + i, b.height.max(0))) else {
+            let x = italic.map(|i| [b.width + i, b.height.max(0), b.depth.max(0)]);
+            let Some(over) = x.and_then(|x| self.over_box(n.style, n.display, a, x)) else {
                 *self.natural = None;
                 return;
             };
-            n.height = n.height.max(Dim::exact(top));
-            n.math_prev = Some(Some((ACCENTED, font, ch)));
+            // The accent sits on the character; a radical's box takes its place (§ 737).
+            (size, prev) = match a & RADICAL {
+                0 => ([b.width, over[1].max(b.height), b.depth], Some((ACCENTED, font, ch))),
+                _ => (over, None),
+            };
         }
+        n.along = n.along.extended_by(Dim::exact(size[0]));
+        n.height = n.height.max(Dim::exact(size[1]));
+        n.depth = n.depth.max(Dim::exact(size[2]));
+        n.math_prev = prev.map(Some);
+        n.math_box = prev.is_none().then_some(Nucleus::plain(size[1], size[2]));
         *self.natural = Some(n);
     }
 
     /// `\mathaccent` (tex.web § 1165): its character, from `\fam` for class 7, waits for
-    /// its nucleus.
-    pub(crate) fn math_accent(&mut self, code: Option<i64>) {
+    /// its nucleus. `\radical` (§ 1163): its delimiter does, marked [`RADICAL`].
+    pub(crate) fn math_accent(&mut self, code: Option<i64>, accent: bool) {
         let Some(mut n) = *self.natural else { return };
+        if !accent {
+            let waits = n.script.is_none() && n.accent.is_none() && n.math_pending.is_none();
+            n.accent = code.filter(|c| waits && (0..1 << 27).contains(c)).map(|c| RADICAL | (c & 0xff_ffff) as u32);
+            *self.natural = n.accent.map(|_| n);
+            return;
+        }
         let fam = self.intern("fam");
         let fam = match (code, self.env.value(fam)) {
             (Some(c), Value::Int(f)) if c >> 12 == 7 && (0..16).contains(&f) => Some(f),
@@ -634,17 +646,33 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 738 `make_math_accent` over a nucleus `w` wide and `h` high in `style`: the
-    /// accent's largest successor no wider, set on it less the smaller of `h` and the accent
-    /// font's x-height. The box's height is at least this. A character nucleus keeps its
-    /// scripts below the accent (the swap), which this does not depend on; the character
-    /// takes its italic correction before the next atom, as no text (§ 752).
-    pub(super) fn accent_top(&mut self, style: u8, accent: u32, w: Scaled, h: Scaled) -> Option<Scaled> {
+    /// The box over a cramped nucleus `x` (width, height, depth) in `style`: its size.
+    /// tex.web § 738 `make_math_accent`: the accent's largest successor no wider, set on the
+    /// nucleus less the smaller of its height and the accent font's x-height. A character
+    /// nucleus keeps its scripts below the accent (the swap), which this does not depend on; the
+    /// character takes its italic correction before the next atom, as no text (§ 752).
+    /// § 737 `make_radical` ([`RADICAL`]): the delimiter that covers the nucleus, its clearance
+    /// and the rule, raised to hang from a rule as thick as the sign is high.
+    pub(super) fn over_box(&mut self, style: u8, display: bool, code: u32, x: [Scaled; 3]) -> Option<[Scaled; 3]> {
         const CHAIN: usize = 256;
+        let [w, h, d] = x;
         let by = self.size_font(style >> 1);
-        let f = self.family_font(by, i64::from(accent >> 8 & 0xf))?;
+        if code == UNKNOWN_CODE {
+            return None;
+        }
+        if code & RADICAL != 0 {
+            let (sy, ex) = (self.family_font(by, 2)?, self.family_font(by, 3)?);
+            let rule = self.font_dimen(ex, 8)?.as_dimen()?;
+            let mut clr = rule + if display { self.font_dimen(sy, 5)?.as_dimen()? } else { rule }.abs() / 4;
+            let v = h + d + clr + rule;
+            let [yw, yh, yd] = self.var_delimiter(code & !RADICAL, style >> 1, [v, v], false)?.map(Dim::known);
+            let (yw, yh, yd) = (yw?, yh?, yd?);
+            clr += half((yd - (h + d + clr)).max(0));
+            return Some([yw + w.max(0), (h + clr + yh + yh.max(0)).max(0), (yd - h - clr).max(d)]);
+        }
+        let f = self.family_font(by, i64::from(code >> 8 & 0xf))?;
         let (m, at) = (self.font_metrics(f)?, self.font_size(f)?);
-        let mut c = Some(accent & 0xff).filter(|&c| m.has_char(c))?;
+        let mut c = Some(code & 0xff).filter(|&c| m.has_char(c))?;
         for _ in 0..CHAIN {
             match m.successor(c).filter(|&y| m.has_char(y)) {
                 Some(y) if m.char_box(y, at)?.width <= w => c = y,
@@ -653,14 +681,15 @@ impl Machine<'_> {
         }
         let x_height = self.font_dimen(f, 5)?.as_dimen()?;
         let b = m.char_box(c, at)?;
-        Some(b.height + b.depth - h.min(x_height) + h)
+        Some([w, (b.height + b.depth - h.min(x_height) + h).max(h), d])
     }
 
     /// The end of an accent's `{…}` nucleus (tex.web § 1186): one character alone is that
     /// character; any other list is a box, which a script sits on.
     pub(super) fn close_accent_group(&mut self, mut inner: Natural, mut outer: Natural) -> Option<Natural> {
         let accent = outer.accent.take()?;
-        let single = inner.tail[0] == Last::Node(NOAD)
+        let single = accent & RADICAL == 0
+            && inner.tail[0] == Last::Node(NOAD)
             && inner.tail[1] == Last::Empty
             && matches!(inner.math_prev, Some(Some(_)))
             && inner.atoms.codes().is_some_and(|c| c.len() == 1 && c[0] >> 12 == 0);
@@ -671,7 +700,7 @@ impl Machine<'_> {
         Self::end_atoms(&mut inner);
         let w = inner.along.extended_by(italic).known()?;
         let (h, d) = (inner.height.known()?, inner.depth.known()?);
-        let top = self.accent_top(outer.style, accent, w, h)?.max(h);
+        let [w, top, d] = self.over_box(outer.style, outer.display, accent, [w, h, d])?;
         outer.along = outer.along.extended_by(if single { inner.along } else { Dim::exact(w) });
         outer.depth = outer.depth.max(Dim::exact(d));
         outer.height = outer.height.max(Dim::exact(top));
@@ -701,7 +730,7 @@ impl Machine<'_> {
         };
         let (h, d) = (inner.height, inner.depth);
         let v = [reach(h.lo, d.lo), reach(h.hi, d.hi)];
-        let [l, r] = [left, right].map(|c| self.var_delimiter(c, size, v));
+        let [l, r] = [left, right].map(|c| self.var_delimiter(c, size, v, true));
         let (l, r) = (l?, r?);
         let mut n = outer;
         n.along =
@@ -723,8 +752,9 @@ impl Machine<'_> {
     /// on the axis: its width, height and depth in the list. The box is the first variant at
     /// least `v` high and deep, its small one then its large one, each from the size's font
     /// down to the text font along its successors; else an extensible one built to `v`, else
-    /// the largest. `v` an interval: every box a length of it takes, hulled.
-    pub(super) fn var_delimiter(&mut self, code: u32, size: u8, v: [Scaled; 2]) -> Option<[Dim; 3]> {
+    /// the largest. `v` an interval: every box a length of it takes, hulled. Not `centred`: the
+    /// box as it is, for a radical to raise (§ 737).
+    pub(super) fn var_delimiter(&mut self, code: u32, size: u8, v: [Scaled; 2], centred: bool) -> Option<[Dim; 3]> {
         const CHAIN: usize = 256;
         if code == UNKNOWN_CODE || v[1] > crate::engine::value::MAX_DIMEN {
             return None;
@@ -763,7 +793,7 @@ impl Machine<'_> {
         }
         let axis = self.axis_height(size)?;
         let centred = |w: Scaled, h: Scaled, d: Scaled| {
-            let shift = half(h - d) - axis;
+            let shift = if centred { half(h - d) - axis } else { 0 };
             [w, h - shift, d + shift]
         };
         let mut boxes = Vec::new();

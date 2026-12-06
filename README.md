@@ -64,7 +64,7 @@ plugins: 48 in 11 kinds
   build system        5  latexmk, make, tectonic, arara, l3build
   tools               7  biber, bibtex, makeindex, xindy, makeglossaries, dvips, ps2pdf
   magic comments      3  % !TeX, % !BIB, % arara:
-… 18 more lines omitted
+… 17 more lines omitted
 ```
 
 <details>
@@ -614,8 +614,8 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     /usr/local/texlive/YYYY/texmf-dist/tex/latex/base/latex.ltx · 197.9k definitions · cached
-  packages   187 stored, 672.6 MiB
-  prepare    `satex cache build` builds 94 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +88
+  packages   217 stored, 716.0 MiB
+  prepare    `satex cache build` builds 95 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +89
 … 1 more line omitted
 ```
 

@@ -562,27 +562,20 @@ impl Machine<'_> {
         }
     }
 
-    /// One of the lists a join left a token register: a path for each
-    /// when `sym` names the register, so later reads agree, else one
-    /// token standing for them all ([`Machine::one_of`]), still exact.
+    /// The lists a join left a token register, as one token standing for them all
+    /// ([`Machine::one_of`]), still exact. Where `sym` names the register it owns the token: the
+    /// read that tells the lists apart keeps the register at the ones it took, so later reads
+    /// agree ([`Machine::narrow_owner`]).
     pub(super) fn toks_member(&mut self, sym: Sym, set: Rc<[Value]>, span: Span) -> Vec<Token> {
         let Some(lists) = Value::OneOf(set.clone()).token_lists() else {
             return vec![self.unknown_text(Unk::Any, span)];
         };
         let storage = self.storage(sym);
         let named = self.env.slot(storage).is_some_and(|b| matches!(&b.value, Value::OneOf(s) if Rc::ptr_eq(s, &set)));
-        let mut chosen = None;
-        if named
-            && self.split(storage, span, lists.len(), |m, arm| {
-                m.refine_value(storage, Value::Toks(lists[arm].clone()));
-                chosen = Some(lists[arm].to_vec());
-                true
-            })
-            && let Some(list) = chosen
-        {
-            return list;
-        }
-        vec![self.one_of(lists, span)]
+        self.scratch.owning = named.then(|| (storage, self.env.stamp_of(storage)));
+        let token = self.one_of(lists, span);
+        self.scratch.owning = None;
+        vec![token]
     }
 
     /// The tokens a token register holds. One never assigned holds none
