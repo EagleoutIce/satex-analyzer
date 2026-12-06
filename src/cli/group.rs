@@ -69,6 +69,10 @@ pub fn die_together() {
                 libc::kill(0, libc::SIGKILL);
             }
         }
+        // The full screen's handler does this too, after giving the terminal back.
+        if super::board::holds_signals() {
+            return;
+        }
         // SAFETY: plain libc calls. The handler only calls `kill`.
         unsafe {
             if libc::getpgrp() == libc::getpid() {

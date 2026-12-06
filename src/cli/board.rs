@@ -692,6 +692,37 @@ pub struct Screen;
 
 /// The terminal as it was (`stty -g`), for the restore.
 static SAVED: Mutex<Option<String>> = Mutex::new(None);
+/// The terminal's settings and descriptor as they were, for a signal's restore: no lock, no
+/// allocation there.
+#[cfg(unix)]
+static RAW: std::sync::OnceLock<(libc::c_int, libc::termios)> = std::sync::OnceLock::new();
+
+/// SIGTERM or SIGHUP while the screen is up: the terminal back as it was, then the signal's own
+/// end (the whole group where this process leads it, as [`super::group::die_together`] has it).
+#[cfg(unix)]
+extern "C" fn on_signal(sig: libc::c_int) {
+    // SAFETY: `write`, `tcsetattr`, `getpgrp`, `getpid`, `kill`, `signal` and `raise` are
+    // async-signal-safe; RAW is set once before this handler is installed.
+    unsafe {
+        if let Some((fd, saved)) = RAW.get() {
+            libc::write(*fd, LEAVE.as_ptr().cast(), LEAVE.len());
+            libc::tcsetattr(*fd, libc::TCSANOW, saved);
+        }
+        if libc::getpgrp() == libc::getpid() {
+            libc::kill(0, libc::SIGKILL);
+        }
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+}
+
+/// Whether the full screen's signal handler is installed ([`Screen::open`]).
+pub fn holds_signals() -> bool {
+    #[cfg(unix)]
+    return RAW.get().is_some();
+    #[cfg(not(unix))]
+    false
+}
 
 /// Enters and leaves the alternate screen, hides and shows the cursor.
 const ENTER: &str = "\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J";
@@ -711,6 +742,21 @@ impl Screen {
         }
         let saved = stty(&["-g"])?;
         let mut tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
+        #[cfg(unix)]
+        if let Ok(own) = tty.try_clone() {
+            use std::os::fd::IntoRawFd;
+            let fd = own.into_raw_fd();
+            // SAFETY: a zeroed termios is plain data that `tcgetattr` fills; `signal` installs a
+            // handler that only makes async-signal-safe calls.
+            unsafe {
+                let mut t: libc::termios = std::mem::zeroed();
+                if libc::tcgetattr(fd, &mut t) == 0 && RAW.set((fd, t)).is_ok() {
+                    let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                    libc::signal(libc::SIGTERM, handler);
+                    libc::signal(libc::SIGHUP, handler);
+                }
+            }
+        }
         stty(&["raw", "-echo"])?;
         *SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(saved);
         let _ = tty.write_all(ENTER.as_bytes());

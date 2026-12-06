@@ -63,6 +63,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `feat` **A latexmk build shows its passes, tools and progress too.** latexmk's runs are the board's passes with why the next one runs, BibTeX, Biber and makeindex its tools with their times, and the progress bar follows each run against the last build's.
 - `perf` **latexmk builds read the preamble from a format.** The latexmkrc's own engine command (a `flock`, `-shell-escape`) gets the format, dumped with shell escape where that command has it.
 - `feat` **Keys on the full screen: `l` shows the tools' output, `i` every finding, Esc goes back.** Empty sections take no rows, the last column stays free so no row wraps, and the findings by file name only what there is.
+- `fix` **A full screen ended by a signal gives the terminal back**: `kill` or a closed window no longer leaves it raw.
 - `fix` **Packages a latexmkrc adds with `ensure_path('TEXINPUTS', getcwd() . '/lib/pkg')` are found.** Paths joined from strings and `getcwd()` were not read, so their packages were reported as not installed.
 - `perf` **The gui reuses the project's own build.** Its first build starts from the project's `.aux`, `.bbl` and `.toc`, and a preamble format dumped for the project serves its copies too: the format's key names the project's files by their place in it.
 
