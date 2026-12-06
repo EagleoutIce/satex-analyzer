@@ -247,6 +247,37 @@ impl Edges {
         }
     }
 
+    /// After a run joined the last one's end (`self`): where its edges (`new`) differ from the
+    /// last run's at the same place (`at`), its own, plus what the last run added since. A
+    /// vertex's edges are only added or given kinds, so that is the edge or the kind bits its
+    /// end has and `at` had not.
+    pub(crate) fn splice(&mut self, new: &Edges, at: &Edges) {
+        let (n, a) = (new.table(), at.table());
+        let changed = n.differing(a, |x, y| x == y);
+        if changed.is_empty() {
+            return;
+        }
+        self.sync();
+        let out = &mut self.here;
+        for i in changed {
+            let (Some(mine), Some(was), Some(end)) = (n.get(i), a.get(i), out.table.get(i)) else { continue };
+            let mut slot = mine.clone();
+            for &(to, kind) in end {
+                let had = was.iter().find(|(t, _)| *t == to).map_or(0, |(_, k)| k.0);
+                let added = EdgeKind(kind.0 & !had);
+                if added == EdgeKind::default() {
+                    continue;
+                }
+                match slot.iter_mut().find(|(t, _)| *t == to) {
+                    Some((_, k)) => *k |= added,
+                    None => slot.push((to, added)),
+                }
+            }
+            out.table[i] = slot;
+            out.wide.remove(&(i as NodeId));
+        }
+    }
+
     /// The table as every write so far left it.
     pub(crate) fn table(&self) -> &Table {
         match &self.remote {
@@ -340,5 +371,26 @@ mod tests {
         let mut last = there.into_iter().last().expect("kept");
         last.sync();
         assert!(last.remote.is_none() && last.table() == here.last().expect("kept").table());
+    }
+
+    /// Intuition: a rerun that joins the last run's end keeps its own edges up to there and
+    /// what the last run's rest added. Here the last run read `1` at the meeting point, this run
+    /// reads `2` instead (a build file read anew), and the rest then added `3` and a kind to `1`'s
+    /// edge. Bug pinned: a rerun whose edges differed from the last run's was refused ("graph")
+    /// and ran the whole preamble again; taking the end's edges whole would keep the last run's `1`.
+    #[test]
+    fn a_splice_keeps_this_runs_edges_and_what_the_rest_added() {
+        use_worker(false);
+        let (r, x) = (EdgeKind::READS, EdgeKind::EXPANDS);
+        let graph = |edges: &[(NodeId, NodeId, EdgeKind)]| {
+            let mut e = Edges::default();
+            (0..4).for_each(|_| e.push_vertex());
+            edges.iter().for_each(|&(f, t, k)| e.add(f, t, k));
+            e
+        };
+        let (at, new) = (graph(&[(0, 1, r)]), graph(&[(0, 2, r)]));
+        let mut end = graph(&[(0, 1, r), (0, 1, x), (0, 3, x), (2, 3, r)]);
+        end.splice(&new, &at);
+        assert!(end == graph(&[(0, 2, r), (0, 1, x), (0, 3, x), (2, 3, r)]));
     }
 }

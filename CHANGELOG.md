@@ -157,6 +157,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Build reruns
 
+- `perf` **A rerun goes on from the last run's state also where the build file it read anew linked its reads otherwise.** The end takes this run's links and what the last run added after the meeting point.
 - `fix` **A package that reads a file its build writes (scrlayer-notecolumn's `.slnc`) is cached for every run.** It is stamped with the text it read, not a copy on disk.
 - `fix` **A served package counts as a read of the build file it stamped**, so a rerun no longer reuses a sum of a file that changed.
 - `perf` **A rerun resumes right before a build file its preamble reads**, and goes on from the last run's state where the document begins once nothing since depends on it (`cache.rejoin`).

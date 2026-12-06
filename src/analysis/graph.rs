@@ -233,8 +233,10 @@ const SCRATCH_DEFS: u32 = 16;
 impl DependencyGraph {
     /// After an edit: `self`, the last run's graph at its end, takes this run's vertices up
     /// to where both runs met (`new`) for the ones the last run had there (`at`). The runs made
-    /// the same vertices and edges up to there, apart from where on the `edited` lines a vertex
-    /// sits, and the rest changed none of those. `false`, with `self` unchanged, otherwise.
+    /// the same vertices up to there, apart from where on the `edited` lines a vertex sits, and
+    /// the rest changed none of those. `false`, with `self` unchanged, otherwise. Edges may
+    /// differ (a build file read anew links its reads otherwise): the end takes this run's and
+    /// what the rest added ([`edges::Edges::splice`]).
     ///
     /// `sites` and `wide` are not compared: both follow from what is. A site is its vertex's
     /// span, name and tag ([`DependencyGraph::push_site`], vertices are never removed or renamed),
@@ -253,10 +255,8 @@ impl DependencyGraph {
         let alike =
             moves.iter().all(|&i| moved(&new.vertices[i], &at.vertices[i]) && self.vertices[i] == at.vertices[i])
                 && (new.cap, new.overflow, new.reader) == (at.cap, at.overflow, at.reader)
-                && new.edges == at.edges
                 && new.made_by == at.made_by
                 && new.defs_of == at.defs_of
-                && new.ends == at.ends
                 && new.touched == at.touched
                 && new.touched_readers == at.touched_readers
                 && new.log == at.log
@@ -274,6 +274,12 @@ impl DependencyGraph {
             self.vertices[i].span = new.vertices[i].span;
             self.sites.insert_mut(site(&new.vertices[i]), i as NodeId);
         }
+        // Edges and the reads' ends: this run's, and what the last run's rest added to them.
+        self.edges.splice(&new.edges, &at.edges);
+        let rest: Vec<(NodeId, NodeId)> =
+            self.ends.iter().filter(|(k, v)| at.ends.get(*k) != Some(*v)).map(|(k, v)| (*k, *v)).collect();
+        self.ends = new.ends.clone();
+        self.ends.extend(rest);
         self.extents.retain(|k, _| !edited(k));
         self.extents.extend(new.extents.iter().filter(|(k, _)| edited(k)).map(|(k, v)| (*k, *v)));
         true

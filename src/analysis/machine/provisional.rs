@@ -535,8 +535,6 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
             &(at.preamble_cost, &at.entry, &at.format, &at.config, &at.metadata))
             && new.kernel_sites == at.kernel_sites, "preamble"),
         ((&new.fonts, &new.font_states, &new.catcodes, new.exhausted) == (&at.fonts, &at.font_states, &at.catcodes, at.exhausted), "fonts"),
-        ((new.journal_size, new.held_tokens_left, new.loop_heads, new.peak_paths, new.peak_output_paths, new.memory_reported)
-            == (at.journal_size, at.held_tokens_left, at.loop_heads, at.peak_paths, at.peak_output_paths, at.memory_reported), "peaks"),
         ((&new.written, &new.written_runs, new.build_runs, &new.class_caches)
             == (&at.written, &at.written_runs, at.build_runs, &at.class_caches), "caches"),
         // Which loads were served or recorded is a report: only a rejoined run may have met them otherwise.
@@ -560,6 +558,11 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     let at_literals: crate::fixed::Chunked<_> = (a.literals.iter().cloned()).map(|l| crate::analysis::facts::Literal { chars: moved(l.chars), ..l }).collect();
     for (i, l) in literals.iter_mut().enumerate() {
         l.chars = match i < a.literals.len() { true => moved(l.chars), false => shift(l.chars, by).ok_or("literals")? };
+    }
+    // Reports: the working sets' final sizes are the end's; a peak is the higher of both runs'.
+    for (end, new) in [(loop_heads, new.loop_heads), (peak_paths, new.peak_paths),
+        (peak_output_paths, new.peak_output_paths), (memory_reported, new.memory_reported)] {
+        *end = (*end).max(new);
     }
     // Counts: the rest's share added to this run's.
     for (end, new, at) in [(justified_text, new.justified_text, at.justified_text), (steps, new.steps, at.steps),
@@ -609,7 +612,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     // Kept from the end: equal here, so the rest left them as the last run's end has them.
     let _ = (interner, graph, files, main_file, literate, project, plugins, distribution, document_depth,
         preamble_cost, entry, format, config, settings, metadata, kernel_sites, fonts, font_states, env, catcodes,
-        exhausted, journal_size, held_tokens_left, loop_heads, peak_paths, peak_output_paths, memory_reported,
+        exhausted, journal_size, held_tokens_left,
         package_caches, written, written_runs, build_runs, class_caches, cached_files, preamble, kernel);
     checks.into_iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, what)| Err(what))
 }
