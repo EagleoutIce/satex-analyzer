@@ -3160,6 +3160,13 @@
   /** The views at `p`, the one of `plugin` opened at once (`focus`: what it shows first). */
   var viewFocus = null;
   async function openViews(p, plugin, focus = null) {
+    // a plugin's own view answers from the last run at once: the code actions wait for a fresh one
+    const quick = plugin && (await lsp('satex/view', { textDocument: { uri: uri() }, position: p }).catch(() => []) ?? []).find((v) => v.plugin === plugin);
+    if (quick) {
+      tools = [{ view: quick, target: uri() }];
+      viewFocus = focus;
+      return runTool(0);
+    }
     const rows = await typedTools(p);
     const i = tools.findIndex((t) => t.view?.plugin === plugin);
     viewFocus = i >= 0 ? focus : null;
@@ -7809,6 +7816,9 @@
   /** A line number of the margin (lineno, a review copy): the first word of its row in the text beside it. */
   function pdfLineNumbered(page, word) {
     if (!word || !/^\d+$/.test(word[5])) return null;
+    // in the margin: past the text block's edges, which the page's other words span (a date's year is inside)
+    const text = pdfWordsOn(page).filter((w) => !/^\d+$/.test(w[5]));
+    if (text.some((w) => w[1] < word[3]) && text.some((w) => w[3] > word[1])) return null;
     const row = pdfWordsOn(page).filter((w) => w !== word && Math.abs(w[4] - word[4]) < 3 && /[\p{L}\p{N}]/u.test(w[5]));
     const right = row.filter((w) => w[1] > word[3]).sort((a, b) => a[1] - b[1]), left = row.filter((w) => w[3] < word[1]).sort((a, b) => b[3] - a[3]);
     // a number with text near on neither side is no margin number (a table's cell)
