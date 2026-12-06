@@ -10,3 +10,25 @@ pub mod timing;
 pub(crate) fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
+
+/// `f` of each item, on a thread each where one starts, else here: the browser's build has none,
+/// and `std::thread::scope`'s `spawn` panicked there ("failed to spawn thread"). The results in order.
+pub(crate) fn spread<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    use std::sync::{Mutex, PoisonError};
+    let cells: Vec<Mutex<Option<T>>> = items.into_iter().map(|t| Mutex::new(Some(t))).collect();
+    let f = &f;
+    let take = |cell: &Mutex<Option<T>>| cell.lock().unwrap_or_else(PoisonError::into_inner).take();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (cells.iter())
+            .map(|cell| std::thread::Builder::new().spawn_scoped(scope, || take(cell).map(f)).ok())
+            .collect();
+        (handles.into_iter().zip(&cells))
+            .map(|(handle, cell)| match handle {
+                Some(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                // no thread started: the item is still in its cell
+                None => take(cell).map(f),
+            })
+            .map(|r| r.expect("each item runs once"))
+            .collect()
+    })
+}

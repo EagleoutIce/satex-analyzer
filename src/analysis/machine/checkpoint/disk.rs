@@ -33,10 +33,8 @@ fn pack(raw: &[u8], out: &mut impl std::io::Write) -> Result<(), Failure> {
         std::io::Write::write_all(&mut packed, block)?;
         Ok(packed.finish()?)
     };
-    let packed: Vec<Vec<u8>> = std::thread::scope(|scope| {
-        let threads: Vec<_> = raw.chunks(BLOCK).map(|block| scope.spawn(move || one(block))).collect();
-        threads.into_iter().map(|t| t.join().map_err(|_| "a packing thread failed")?).collect::<Result<_, Failure>>()
-    })?;
+    let packed: Vec<Vec<u8>> =
+        crate::util::spread(raw.chunks(BLOCK).collect(), one).into_iter().collect::<Result<_, _>>()?;
     let sizes: Vec<(u64, u64)> =
         raw.chunks(BLOCK).zip(&packed).map(|(r, p)| (r.len() as u64, p.len() as u64)).collect();
     postcard::to_io(&sizes, &mut *out)?;
@@ -50,21 +48,20 @@ fn unpack(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
     let total = sizes.iter().try_fold(0usize, |sum, s| sum.checked_add(usize::try_from(s.0).ok()?));
     let mut raw = vec![0; total.ok_or("sizes")?];
     let mut left = &mut raw[..];
-    std::thread::scope(|scope| {
-        let mut threads = Vec::new();
-        for &(size, packed) in &sizes {
-            let (block, after) = left.split_at_mut(size as usize);
-            let (from, behind) = rest.split_at_checked(packed as usize).ok_or("a block cut short")?;
-            (left, rest) = (after, behind);
-            threads.push(scope.spawn(move || -> Result<(), Failure> {
-                let mut decoder = zstd::Decoder::new(from)?;
-                decoder.window_log_max(WINDOW_LOG)?;
-                std::io::Read::read_exact(&mut decoder, block)?;
-                Ok(())
-            }));
-        }
-        threads.into_iter().try_for_each(|t| t.join().map_err(|_| "an unpacking thread failed")?)
-    })?;
+    let mut blocks = Vec::new();
+    for &(size, packed) in &sizes {
+        let (block, after) = left.split_at_mut(usize::try_from(size)?);
+        let (from, behind) = rest.split_at_checked(usize::try_from(packed)?).ok_or("a block cut short")?;
+        (left, rest) = (after, behind);
+        blocks.push((from, block));
+    }
+    let one = |(from, block): (&[u8], &mut [u8])| -> Result<(), Failure> {
+        let mut decoder = zstd::Decoder::new(from)?;
+        decoder.window_log_max(WINDOW_LOG)?;
+        std::io::Read::read_exact(&mut decoder, block)?;
+        Ok(())
+    };
+    crate::util::spread(blocks, one).into_iter().collect::<Result<(), _>>()?;
     Ok(raw)
 }
 

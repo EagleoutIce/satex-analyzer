@@ -69,6 +69,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Site
 
+- `fix` **A check in the browser no longer stops with "failed to spawn thread".** Work spread over threads runs in one where the browser starts none.
+- `fix` **The playground's first visit uses the shipped kernel cache again.** The bundle lacked files the kernel only looks for (`atbegshi-ltx.sty`), so the browser built the kernel itself for minutes and the Typeset view stayed empty meanwhile. `query files` now lists them.
 - `fix` **Completion no longer adds a package the preamble already loads but the run has not read yet**, as `color` after `xcolor` was just added.
 - `fix` **`satex gui` builds see the project's ignored files.** A style a script generates or a figure a `.gitignore` names was left out of the build's copy, and the build stopped at "File not found". Hidden folders and old build files stay out.
 - `fix` **`satex gui` opens a project without writing every file back.** It counts the files still loading ("Fetching 12 files…"), and a Compile asked for meanwhile builds once they are in.

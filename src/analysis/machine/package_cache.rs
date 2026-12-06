@@ -797,7 +797,9 @@ fn decode_effect(bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &Relocated
         work()
     } else {
         std::thread::scope(|sc| {
-            let helpers: Vec<_> = (1..threads).map(|_| sc.spawn(work)).collect();
+            // where no thread starts (the browser's build), this one does all the work
+            let helpers: Vec<_> =
+                (1..threads).filter_map(|_| std::thread::Builder::new().spawn_scoped(sc, work).ok()).collect();
             let mut all = work();
             for h in helpers {
                 all.extend(h.join().ok()?);

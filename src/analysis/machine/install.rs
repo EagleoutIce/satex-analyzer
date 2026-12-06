@@ -430,6 +430,10 @@ impl<'a> Machine<'a> {
                         .map(|&(sym, file, line, col)| (Sym(sym), Span::new(file, line, col)))
                         .collect();
                     self.wild = cached.wild().clone();
+                    // What the kernel looked for and found: the run depends on it as on what it read,
+                    // and whoever ships the kernel's files ships these (the playground's bundle).
+                    let found = cached.lookups(&roots).filter_map(|(_, _, hit)| hit);
+                    self.out.facts.found.extend(found.map(|p| p.display().to_string()));
                     // The cache carries what the kernel build diagnosed.
                     self.restore_format_diagnostics(&cached);
                     let definers = cached.definers().to_vec();
@@ -621,6 +625,12 @@ will look undefined",
                     .with_catcodes(kernel.clone())
                     .with_lookups(self.resolver.lookups().filter(|(key, _)| !asked.contains(*key)), &roots)
             });
+        // What the kernel looked for and found, as a cached kernel has it ([`Format::lookups`]).
+        let found: Vec<String> = (self.resolver.lookups())
+            .filter(|(key, _)| !asked.contains(*key))
+            .filter_map(|(_, hit)| Some(hit.as_ref()?.display().to_string()))
+            .collect();
+        self.out.facts.found.extend(found);
         // A kernel that read a file outside the TeX trees is this project's own.
         let preload_key = keys[usize::from(!captured.as_ref().is_some_and(Format::shared))];
         if let (Some(format), Some(dir)) = (&mut self.out.format, &cache_dir) {
@@ -712,12 +722,15 @@ will look undefined",
             let loaded = Format::load(dir, source, self.out.plugins.engine.as_str(), key, bound, &roots);
             let other = loaded.as_ref().ok().and_then(|format| {
                 let mut all = format.lookups(&roots);
-                all.find(|(name, kind, found)| self.resolver.resolve(name, *kind, &base) != *found)
-                    .map(|l| l.0.to_string())
+                all.find_map(|(name, kind, found)| {
+                    let here = self.resolver.resolve(name, kind, &base);
+                    let shown = |p: Option<PathBuf>| p.map_or("none".into(), |p| p.display().to_string());
+                    (here != found).then(|| format!("{name} is {} here, {} in the cache", shown(here), shown(found)))
+                })
             });
             match (loaded, other) {
                 (Ok(format), None) => return Ok((format, key)),
-                (Ok(_), Some(name)) => miss = Some(format!("{name} is another file here")),
+                (Ok(_), Some(why)) => miss = Some(why),
                 (Err(reason), _) => miss = miss.or(Some(reason)),
             }
         }
