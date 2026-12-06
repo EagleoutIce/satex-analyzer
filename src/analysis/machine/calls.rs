@@ -262,17 +262,29 @@ impl Memos {
 
 /// `uses` once each with how often, in the order first met.
 fn counted(uses: &[Use]) -> Rc<[(Use, u32)]> {
-    let mut at: crate::fixed::HashMap<Use, usize> = Default::default();
+    type At = std::collections::HashMap<Use, usize, crate::engine::tex::NameHash>;
+    thread_local!(static AT: std::cell::RefCell<At> = Default::default());
     let mut out: Vec<(Use, u32)> = Vec::new();
-    for &u in uses {
-        match at.get(&u) {
-            Some(&i) => out[i].1 = out[i].1.saturating_add(1),
-            None => {
-                at.insert(u, out.len());
-                out.push((u, 1));
+    AT.with_borrow_mut(|at| {
+        at.clear();
+        for &u in uses {
+            // A loop repeats the same use back to back: no lookup.
+            if let Some(last) = out.last_mut().filter(|l| l.0 == u) {
+                last.1 = last.1.saturating_add(1);
+                continue;
+            }
+            match at.entry(u) {
+                std::collections::hash_map::Entry::Occupied(e) => out[*e.get()].1 = out[*e.get()].1.saturating_add(1),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(out.len());
+                    out.push((u, 1));
+                }
             }
         }
-    }
+        if at.capacity() > 1 << 12 {
+            *at = Default::default();
+        }
+    });
     out.into()
 }
 
@@ -1606,20 +1618,28 @@ impl Machine<'_> {
 
     /// The variant kept for `key` that stands for a call on `args`, used last now. Only one
     /// whose digest is the state's now is compared; the state's digest is taken once per
-    /// set of names read. `stand` is taken when first needed.
-    fn native_memo(&mut self, key: u64, args: &[Vec<Token>], stand: &mut Option<Stand>) -> Option<Rc<Memo>> {
+    /// set of names read (a lone variant is compared outright: its digest says no more than
+    /// the comparison, which stops at the first read that differs). `stand` is taken when
+    /// first needed.
+    fn native_memo(&mut self, key: u64, args: &[Vec<Token>], stand: &std::cell::OnceCell<Stand>) -> Option<Rc<Memo>> {
         let kept = self.memos.map.get(&key)?;
         let mut now: Vec<(u64, u64)> = Vec::new();
+        let lone = kept.len() == 1;
         let at = kept.iter().rposition(|m| {
-            let print = match now.iter().find(|p| p.0 == m.shape) {
-                Some(p) => p.1,
-                None => {
-                    let p = self.print_now(m);
-                    now.push((m.shape, p));
-                    p
+            if !lone {
+                let print = match now.iter().find(|p| p.0 == m.shape) {
+                    Some(p) => p.1,
+                    None => {
+                        let p = self.print_now(m);
+                        now.push((m.shape, p));
+                        p
+                    }
+                };
+                if print != m.print {
+                    return false;
                 }
-            };
-            print == m.print && self.misfit(m, args, stand.get_or_insert_with(|| self.stand())).is_none()
+            }
+            self.misfit(m, args, stand).is_none()
         })?;
         let memo = kept[at].clone();
         self.memos.use_variant(key, at);
@@ -1827,12 +1847,9 @@ impl Machine<'_> {
         if !self.memos.map.contains_key(&key) && !self.memo_carry.as_ref().is_some_and(|c| c.memos.contains_key(&key)) {
             return false;
         }
-        let mut stand = None;
-        let native = self.native_memo(key, args, &mut stand);
-        let Some(memo) = native.or_else(|| {
-            let stand = stand.unwrap_or_else(|| self.stand());
-            self.import_memo(key, code, args, &stand)
-        }) else {
+        let stand = std::cell::OnceCell::new();
+        let native = self.native_memo(key, args, &stand);
+        let Some(memo) = native.or_else(|| self.import_memo(key, code, args, &stand)) else {
             return false;
         };
         if self.limits.call_memo_verify > 0 {
@@ -1896,7 +1913,7 @@ impl Machine<'_> {
     }
 
     /// Why `m` does not stand for a call on `args` in `stand` ([`MISFITS`]), if it does not.
-    fn misfit(&self, m: &Memo, args: &[Vec<Token>], stand: &Stand) -> Option<usize> {
+    fn misfit(&self, m: &Memo, args: &[Vec<Token>], stand: &std::cell::OnceCell<Stand>) -> Option<usize> {
         let env = &self.env;
         // A run that wrote the user's tokens of its arguments holds
         // only at the same place: a replay writes them as they stood.
@@ -1916,6 +1933,7 @@ impl Machine<'_> {
             // Comparing the list is a look at it: the caller's run now hangs on it too. Last
             // of the cheap checks: reads that differ already say no without a look.
             &|| {
+                let stand = stand.get_or_init(|| self.stand());
                 if m.stand.natural.is_some() {
                     self.natural.touch();
                 }
@@ -1966,7 +1984,7 @@ impl Machine<'_> {
         key: u64,
         code: &Rc<crate::engine::tex::MacroDef>,
         args: &[Vec<Token>],
-        stand: &Stand,
+        stand: &std::cell::OnceCell<Stand>,
     ) -> Option<Rc<Memo>> {
         let carry = self.memo_carry.clone()?;
         for m in carry.memos.get(&key)? {
