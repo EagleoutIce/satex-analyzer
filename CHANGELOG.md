@@ -115,6 +115,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `perf` **Kept call effects share what they read.** A computation-heavy TikZ picture takes about 20 % less peak memory.
 - `perf` **Kept call effects are checked with less work.** About 5 % less time per step in long computations.
 - `perf` **Repeated TikZ pictures keep their replays.** A full store of kept call effects drops the least recently used, not all, a call keeps up to 64 states, and a kept effect holds each site it expanded once with a count: a document with 8 copies of one picture takes about 10 % fewer steps and 23 % less peak memory.
 - `perf` **Repeated calls in TikZ pictures replay more often**: a picture set again costs about 5 % fewer steps, a first one about 3 % fewer. A name that skipped text only passes over no longer parts two calls when its text changed.

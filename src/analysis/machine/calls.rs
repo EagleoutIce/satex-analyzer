@@ -158,7 +158,7 @@ pub(crate) struct Memo {
     own: bool,
     stand: Stand,
     /// Each name read, whether more than its meaning, and what it held.
-    reads: Vec<(u32, bool, Option<Binding>)>,
+    reads: Vec<(u32, bool, Option<Part>)>,
     /// Each name read for its kind alone ([`crate::engine::env::Env::kind`]), and that kind.
     kinds: Vec<(u32, crate::engine::env::Kind)>,
     /// The names the run gave the read log of enclosing records
@@ -197,7 +197,7 @@ impl Memo {
         type List = Option<crate::engine::mode::Natural>;
         size_of::<Memo>() + size_of::<Option<List>>() - size_of::<Option<Rc<List>>>()
             + self.args.iter().map(|a| tokens(a)).sum::<usize>()
-            + size_of_val(&self.reads[..])
+            + self.reads.len() * size_of::<(u32, bool, Option<Binding>)>()
             + size_of_val(&self.kinds[..])
             + self.logged.as_ref().map_or(0, |l| size_of_val(&l[..]))
             + size_of_val(&self.uses[..])
@@ -286,6 +286,60 @@ fn counted(uses: &[Use]) -> Rc<[(Use, u32)]> {
         }
     });
     out.into()
+}
+
+/// What a kept effect holds of a name it read ([`crate::engine::env::same_part`]), shared.
+#[derive(Debug, Clone)]
+pub(crate) struct Part(Rc<Binding>);
+
+impl std::ops::Deref for Part {
+    type Target = Binding;
+    fn deref(&self) -> &Binding {
+        &self.0
+    }
+}
+
+impl serde::Serialize for Part {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        crate::fixed::shared::serialize(&self.0, s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Part {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        crate::fixed::shared::deserialize(d).map(Part)
+    }
+}
+
+/// `b` as a kept effect holds it. A name still bound as the run found it (`current`) is
+/// looked up by its assignment: another kept effect that read the same copy shares it.
+/// A found copy is used only where it is the same part.
+fn part_of(
+    env: &crate::engine::env::Env,
+    sym: u32,
+    b: &Binding,
+    current: bool,
+    part: &dyn Fn(&Binding) -> Binding,
+) -> Part {
+    type Parts = std::collections::HashMap<(u32, u64), Part, crate::engine::tex::NameHash>;
+    thread_local!(static PARTS: std::cell::RefCell<Parts> = Default::default());
+    if !current {
+        return Part(Rc::new(part(b)));
+    }
+    let key = (sym, env.stamp_of(Sym(sym)));
+    PARTS.with_borrow_mut(|parts| {
+        if let Some(p) =
+            parts.get(&key).filter(|p| p.global == b.global && crate::engine::env::same_part(Some(&**p), Some(b), true))
+        {
+            return p.clone();
+        }
+        if parts.len() >= 1 << 16 {
+            parts.clear();
+        }
+        let p = Part(Rc::new(part(b)));
+        parts.insert(key, p.clone());
+        p
+    })
 }
 
 /// What a replay compares of the names a run read ([`Machine::misfit`]), hashed: equal
@@ -1786,8 +1840,15 @@ impl Machine<'_> {
         let Some(kinds) = kinds.into_iter().map(|sym| Some((sym, kind(held(sym))?))).collect::<Option<Vec<_>>>() else {
             return Err("vague kind");
         };
-        let reads: Vec<_> = reads.into_iter().map(|(sym, value)| (sym, value, held(sym).map(part))).collect();
-        let print = digest(reads.iter().map(|r| (r.1, r.2.as_ref())), kinds.iter().map(|k| Some(k.1)));
+        // One copy per name and assignment, shared by every kept effect that read it so.
+        let reads: Vec<_> = reads
+            .into_iter()
+            .map(|(sym, value)| {
+                let own = pre.contains_key(&sym);
+                (sym, value, held(sym).map(|b| part_of(&self.env, sym, b, !own, &part)))
+            })
+            .collect();
+        let print = digest(reads.iter().map(|r| (r.1, r.2.as_deref())), kinds.iter().map(|k| Some(k.1)));
         let shape = {
             use std::hash::{BuildHasher, Hash, Hasher};
             let mut h = crate::engine::tex::NameHash.build_hasher();
@@ -1927,7 +1988,9 @@ impl Machine<'_> {
                         .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)))
             },
             &|| {
-                m.reads.iter().all(|(sym, value, b)| crate::engine::env::same_part(env.peek(*sym), b.as_ref(), *value))
+                m.reads
+                    .iter()
+                    .all(|(sym, value, b)| crate::engine::env::same_part(env.peek(*sym), b.as_deref(), *value))
                     && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
             },
             // Comparing the list is a look at it: the caller's run now hangs on it too. Last
