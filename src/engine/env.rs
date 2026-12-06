@@ -230,6 +230,10 @@ pub struct Env {
     /// Entries the last fold kept, 0 since a clear.
     #[serde(skip)]
     recent_kept: usize,
+    /// Which history the stamps count in: a fresh environment (a run, a snapshot, a loaded
+    /// cache) starts one, its clones share it.
+    #[serde(skip)]
+    epoch: Epoch,
     /// Per slot, [`Env::assignments`] at the write its binding came from.
     /// A group end puts back the old one, so a name whose write a group
     /// end undid is not widened.
@@ -795,6 +799,17 @@ fn distinct_sorted(names: &[u32]) -> Vec<u32> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// A history of writes ([`Env::write_of`]): each default one is new.
+#[derive(Debug, Clone)]
+struct Epoch(u64);
+
+impl Default for Epoch {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Epoch(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
 }
 
 impl Env {
@@ -2317,6 +2332,11 @@ impl Env {
     }
 
     /// The assignment that last wrote `sym` on this path (0: none).
+    /// [`Env::stamp_of`] with its history: equal only for the same write of one history.
+    pub fn write_of(&self, sym: Sym) -> (u64, u64) {
+        (self.epoch.0, self.stamp_of(sym))
+    }
+
     pub fn stamp_of(&self, sym: Sym) -> u64 {
         self.stamp.get(sym.0 as usize).copied().unwrap_or(0)
     }

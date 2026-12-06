@@ -321,12 +321,13 @@ fn part_of(
     current: bool,
     part: &dyn Fn(&Binding) -> Binding,
 ) -> Part {
-    type Parts = std::collections::HashMap<(u32, u64), Part, crate::engine::tex::NameHash>;
+    type Parts = std::collections::HashMap<(u32, (u64, u64)), Part, crate::engine::tex::NameHash>;
     thread_local!(static PARTS: std::cell::RefCell<Parts> = Default::default());
     if !current {
         return Part(Rc::new(part(b)));
     }
-    let key = (sym, env.stamp_of(Sym(sym)));
+    // a write of this run's history: another run's (a kernel built before) is not shared
+    let key = (sym, env.write_of(Sym(sym)));
     PARTS.with_borrow_mut(|parts| {
         if let Some(p) =
             parts.get(&key).filter(|p| p.global == b.global && crate::engine::env::same_part(Some(&**p), Some(b), true))
