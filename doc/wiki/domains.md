@@ -141,7 +141,7 @@ A widened macro whose members all hold a token holds one too, so `\ifx` can stil
 `Dim { lo, hi }` is one length: box sizes, added up as `hpack` ([tex.web § 649](https://github.com/TeX-Live/texlive-source/blob/aa25ef99712b0d281b8df62f0e288818b5169da7/texk/web2c/tex.web#L12910)) and `vpack` ([tex.web § 668](https://github.com/TeX-Live/texlive-source/blob/aa25ef99712b0d281b8df62f0e288818b5169da7/texk/web2c/tex.web#L13152)) do. An item `satex` cannot follow widens the size to `Dim::ANY`. It is never left out.
 
 - **Join.** Each length joins to its hull. A word still being set on one path keeps its last character pending (it may kern or form a ligature with the next one, [§ 1034](https://github.com/TeX-Live/texlive-source/blob/aa25ef99712b0d281b8df62f0e288818b5169da7/texk/web2c/tex.web#L20114)). If the paths differ there, each pending character is settled first: its box plus every kern the font may put after it, from any character or the boundary (`settled_for_join`). One that may form a ligature cannot be settled, and the sizes widen.
-- **Unknown digits.** A digit the run wrote as unknown is a box from the narrowest to the widest of its candidates, plus every kern the font may put on either side. One that may form a ligature is unmetered.
+- **Unknown digits.** A digit the run wrote as unknown is a box from the narrowest to the widest of its candidates, plus every kern the font may put on either side. One that may form a ligature is unmetered. A typeset number of unknown value is as many such digits as it may have, from the fewest its interval spells to the most: a sign only where it may be negative.
 
 The list's tail (`Last`) is what `\lastskip`, `\lastkern`, `\lastpenalty` and `\lastnodetype` read:
 

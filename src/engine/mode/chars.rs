@@ -3,16 +3,17 @@
 use super::*;
 
 impl Machine<'_> {
-    /// A character that is one of `chars` (an unknown digit): a box as wide
-    /// as the widest and as narrow as the narrowest, each with any kern a
-    /// character of the font may put before or after it. A ligature it may
-    /// form leaves it unmetered.
+    /// `count` characters (at least one), each one of `chars` (unknown
+    /// digits): each as wide as the widest and as narrow as the narrowest,
+    /// with any kern a character of the font may put before or after it.
+    /// A ligature one may form leaves them unmetered.
     pub(super) fn unknown_number_char(
         &mut self,
         c: u32,
         metrics: &crate::engine::tfm::Metrics,
         size: Scaled,
         chars: &str,
+        count: (u32, u32),
     ) {
         let mut kern = (0, 0);
         let mut boxes = Vec::new();
@@ -32,8 +33,10 @@ impl Machine<'_> {
         };
         let (w, h, d) = (span(|b| b.width), span(|b| b.height), span(|b| b.depth));
         let sf = n.space_factor;
-        n.character([Dim::range(w.0 + kern.0, w.1 + kern.1), Dim::range(h.0, h.1), Dim::range(d.0, d.1)]);
-        n.para.breakpoints = n.para.breakpoints.saturating_add(1);
+        let (each, few, many) = ((w.0 + kern.0, w.1 + kern.1), i64::from(count.0), i64::from(count.1));
+        let width = Dim::range((each.0 * few).min(each.0 * many), (each.1 * few).max(each.1 * many));
+        n.character([width, Dim::range(h.0, h.1), Dim::range(d.0, d.1)]);
+        n.para.breakpoints = n.para.breakpoints.saturating_add(count.1);
         n.pushed(Last::Char(None));
         n.space_factor = self.space_factor_after(c, sf);
         *self.natural = Some(n);

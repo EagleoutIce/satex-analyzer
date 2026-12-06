@@ -622,6 +622,12 @@ impl Machine<'_> {
     /// same word, or with the font's left boundary at the word's start.
     /// Other ligatures, missing characters and native fonts are not followed.
     pub(crate) fn append_char(&mut self, c: u32) {
+        self.append_chars(c, (1, 1))
+    }
+
+    /// [`Machine::append_char`] `count` times; more than once only for an
+    /// unknown number character `c` (typed digits).
+    pub(crate) fn append_chars(&mut self, c: u32, count: (u32, u32)) {
         self.spaces_followed();
         self.material = MATERIAL | BOXED;
         // The lines a paragraph breaks into are boxes, so a character set
@@ -645,7 +651,7 @@ impl Machine<'_> {
         let Some((font, metrics, size)) = known else { return self.unmetered_char(c) };
         if !metrics.has_char(c) {
             return match char::from_u32(c).and_then(crate::engine::tex::unknown_number_chars) {
-                Some(chars) => self.unknown_number_char(c, &metrics, size, chars),
+                Some(chars) => self.unknown_number_char(c, &metrics, size, chars, count),
                 None => self.unmetered_char(c),
             };
         }

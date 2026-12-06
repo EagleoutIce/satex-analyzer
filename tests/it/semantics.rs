@@ -4095,3 +4095,21 @@ fn a_printed_fraction_keeps_its_bound_only_after_its_own_digits() {
         assert_eq!(crate::support::presence(&analysis, "hit"), expected, "{test}");
     }
 }
+
+/// A number of unknown value typeset in a box is characters: one to five
+/// digits of cmr10, each 5pt wide, so the box is 5pt to 25pt wide (and a
+/// little room for kerns a neighbour may add). Pins:
+/// typed digits were set as one character that may be `-`, which forms a
+/// ligature in cmr10, so the box had any width (even negative): `\the
+/// \dimexpr\wd0+7pt` overflowed and tikz shifts by it raised false errors.
+/// One character also stood for up to five.
+#[test]
+fn typeset_unknown_digits_keep_the_box_width_bounded() {
+    let source = "\\font\\r=cmr10 \\r\\setbox0\\hbox{\\number\\pdfuniformdeviate 100000}\n\
+                  \\ifdim\\wd0>26pt \\errmessage{wide}\\fi\n\\ifdim\\wd0<5pt \\errmessage{narrow}\\fi\n\
+                  \\ifdim\\wd0>20pt \\errmessage{five}\\fi\n\\ifdim\\wd0<10pt \\errmessage{one}\\fi\n";
+    let found = problems(&analyze(source));
+    let raised = |m: &str| found.iter().any(|p| p.0 == "raised-error" && p.4.contains(m));
+    assert!(!raised("wide") && !raised("narrow"), "the width lies in 5pt..26pt: {found:?}");
+    assert!(raised("five") && raised("one"), "five digits and one digit both happen: {found:?}");
+}

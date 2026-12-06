@@ -282,14 +282,21 @@ impl<'a> Machine<'a> {
                     if let Some(c) = self.typeset_code(token).and_then(char::from_u32) {
                         self.note_text(c, token.span);
                     }
-                    match self.typeset_code(token) {
-                        Some(c) => self.append_char(c),
-                        None => self.append_item(crate::engine::mode::Item::Unknown),
+                    match (self.digit_chars(token), self.typeset_code(token)) {
+                        (Some((c, count)), _) => self.append_chars(c, count),
+                        (_, Some(c)) => self.append_char(c),
+                        _ => self.append_item(crate::engine::mode::Item::Unknown),
                     }
                 }
             }
             // A command whose meaning is unknown may do anything to the mode.
             None if token.cs().is_some_and(|sym| matches!(self.env.meaning(sym), Meaning::Unknown)) => {
+                // Number text in a paragraph or a box is only characters (§ 1034).
+                if self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
+                    && let Some((c, count)) = self.digit_chars(token)
+                {
+                    return self.append_chars(c, count);
+                }
                 // Characters put no penalty on a list (§ 1090), but a math
                 // shift among them may set a display (§ 1145).
                 let breaks = match self.typed_text_of(token) {
@@ -305,6 +312,25 @@ impl<'a> Machine<'a> {
                 self.end_word()
             }
         }
+    }
+
+    /// Typed text of digits, maybe a sign: the unknown character each one
+    /// is and how few and how many there are, when bounded and never none.
+    fn digit_chars(&self, token: Token) -> Option<(u32, (u32, u32))> {
+        let (TextClass::DIGIT, true) = self.typed_text_of(token)? else { return None };
+        // A slice of a number's spelling may be short of its digits.
+        if crate::engine::scan::slice_of(self.name(token.cs()?)).is_some() {
+            return None;
+        }
+        let many = self.text_len(token)?;
+        let digits = |n: i64| n.unsigned_abs().checked_ilog10().unwrap_or(0) + 1;
+        let (c, few) = match self.typed_digits_of(token.cs()?) {
+            Some(n) if n.hi < 0 => (crate::engine::tex::UNKNOWN_CHAR, digits(n.hi) + 1),
+            Some(n) if n.lo < 0 => (crate::engine::tex::UNKNOWN_CHAR, 1),
+            Some(n) => (crate::engine::tex::UNKNOWN_DIGIT, digits(n.lo)),
+            None => (crate::engine::tex::UNKNOWN_DIGIT, 1),
+        };
+        Some((u32::from(c), (few.min(many), many)))
     }
 
     /// The code of a character token, or of the character a control
