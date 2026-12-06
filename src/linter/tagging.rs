@@ -318,7 +318,7 @@ pub(crate) fn descriptions(a: &Analysis) -> Vec<(Span, Span, Span)> {
     let figures = super::shared::objects(a);
     let mut out = Vec::new();
     for e in a.facts.expansions.iter().filter(|e| e.name == sym) {
-        let inside = figures.iter().filter(|(b, end, kind)| *kind == "figure" && within(e.span, *b, *end)).last();
+        let inside = figures.iter().rfind(|(b, end, kind)| *kind == "figure" && within(e.span, *b, *end));
         if let Some((b, end, _)) = inside {
             out.push((*b, *end, e.span));
         }
@@ -328,7 +328,7 @@ pub(crate) fn descriptions(a: &Analysis) -> Vec<(Span, Span, Span)> {
 
 /// The `\Description` call in the innermost figure around `span`.
 pub(crate) fn description_at(described: &[(Span, Span, Span)], span: Span) -> Option<Span> {
-    described.iter().filter(|(b, e, _)| within(span, *b, *e)).last().map(|(.., c)| *c)
+    described.iter().rfind(|(b, e, _)| within(span, *b, *e)).map(|(.., c)| *c)
 }
 
 /// The text of the `\Description[…]{…}` call at `span`, as written.

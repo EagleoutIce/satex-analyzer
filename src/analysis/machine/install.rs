@@ -212,7 +212,7 @@ impl<'a> Machine<'a> {
             let source = AMBIENT[(tag as usize / AMBIENT_SPAN).min(AMBIENT.len() - 1)];
             let sym = self.intern(source);
             let len = self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map_or(0, |m| m.replacement_text.len());
-            let whole = tag as usize % AMBIENT_SPAN == 0
+            let whole = (tag as usize).is_multiple_of(AMBIENT_SPAN)
                 && len > 0
                 && (0..len).all(|i| tags.get(k + i) == Some(&(at + i, tag + i as u32)));
             if whole {

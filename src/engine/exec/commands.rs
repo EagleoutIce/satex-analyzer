@@ -685,7 +685,7 @@ impl Machine<'_> {
         let mut bodies = match expand {
             true => vec![self.scan_expanded_body(true)],
             false => {
-                let moving = std::mem::replace(&mut self.moving, Some(0));
+                let moving = self.moving.replace(0);
                 let body = self.read_group_body();
                 self.moving = moving;
                 vec![body]

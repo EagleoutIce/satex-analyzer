@@ -317,7 +317,7 @@ fn printed(analysis: &Analysis, bib: &Bib, e: &Entry, field: &str) -> Option<(bo
         let read = model.types.is_empty() || model.reads(kind, field);
         return Some((on && read, how));
     }
-    if model.bibtex && model.types.iter().any(|t| *t == e.kind) {
+    if model.bibtex && model.types.contains(&e.kind) {
         return Some((model.reads(&e.kind, field), "a style that prints it".into()));
     }
     None
@@ -344,9 +344,7 @@ fn option(options: &str, key: &str) -> Option<bool> {
 fn toggle(analysis: &Analysis, name: &str) -> Option<bool> {
     let meaning = |n: &str| analysis.interner.lookup(n).map(|s| analysis.env.meaning(s));
     let now = meaning(name)?;
-    if now.as_macro().is_none() {
-        return None;
-    }
+    now.as_macro()?;
     if Some(&now) == meaning("@firstoftwo").as_ref() {
         Some(true)
     } else if Some(&now) == meaning("@secondoftwo").as_ref() {

@@ -824,7 +824,7 @@ impl Machine<'_> {
                 self.diagnose(crate::analysis::facts::Severity::Assumption, "position-assumed", at, text.into());
                 let size =
                     self.dimen_parameter(if matches!(item, L::LastXPos) { "pdfpagewidth" } else { "pdfpageheight" });
-                int(if size.lo == size.hi && size.lo > 0 { i64::from(size.lo) / 2 } else { 0 })
+                int(if size.lo == size.hi && size.lo > 0 { size.lo / 2 } else { 0 })
             }
             // a mark may sit off the page too, so any number
             L::LastXPos | L::LastYPos => None,

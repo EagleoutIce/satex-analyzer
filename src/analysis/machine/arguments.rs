@@ -23,7 +23,7 @@ impl<'a> Machine<'a> {
                         _ => None,
                     })
                     .collect();
-                let moving = std::mem::replace(&mut self.moving, Some(super::delimited::cat_bits(&lits)));
+                let moving = self.moving.replace(super::delimited::cat_bits(&lits));
                 let arguments = self.match_parameter_text(&m.parameter_text);
                 self.moving = moving;
                 self.scratch.rejoined = outer;
