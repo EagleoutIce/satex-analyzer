@@ -971,11 +971,11 @@ fn a_watch_recovers_from_a_failing_build() {
     let doc = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     std::fs::write(dir.join("doc.tex"), doc("Fine.")).unwrap();
     let watch = Watching::start(&dir, &[]);
-    let at = watch.wait(0, "satex: watch: watching");
+    let at = watch.wait(0, "watch: watching");
     std::fs::write(dir.join("doc.tex"), doc("Broken \\undefinedcommand.")).unwrap();
     // the first rebuild shows its findings: the error, explained by its rule
     let at = watch.wait(at, "Undefined control sequence");
-    let at = watch.wait(at, "satex: watch: watching");
+    let at = watch.wait(at, "watch: watching");
     std::fs::write(dir.join("doc.tex"), doc("Fixed.")).unwrap();
     watch.wait(at, "satex: findings: 0 (+0 new, −1 fixed)");
 }
