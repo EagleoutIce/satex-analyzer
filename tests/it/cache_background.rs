@@ -104,6 +104,48 @@ fn a_second_builder_ends_at_once_and_stop_holds_until_resumed() {
     assert_eq!(background::status(&cache).0, "done");
 }
 
+/// Intuition: builders for the default cache directory share one lock per user on the machine,
+/// so runs under many `XDG_CACHE_HOME`s (scripts, probes) start one builder, not one each.
+/// With that lock held, a run that would start one starts none and leaves no state, so a later
+/// run starts it. Pins one detached builder per cache directory: 29 of them at once took the
+/// machine's cores.
+#[test]
+fn builders_of_other_default_directories_wait_for_the_one_that_runs() {
+    let dir = scratch("machine");
+    tree(&dir);
+    std::fs::write(dir.join("doc.tex"), "\\usepackage{demo}\n\\demomacro\n").unwrap();
+    let machine = dir.join("machine.lock");
+    let held = std::fs::File::create(&machine).unwrap();
+    held.lock().expect("the lock");
+    let mut run = command(&dir, &global(&dir, "yes"));
+    run.env_remove("SATEX_CACHE").env("XDG_CACHE_HOME", dir.join("xdg")).env("SATEX_BACKGROUND_LOCK", &machine);
+    let out = run.args(["-f", "doc.tex", "lint"]).output().expect("satex");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("in the background"), "{out:?}");
+    let logs = walk(&dir.join("xdg")).into_iter().filter(|p| p.ends_with("background.log")).count();
+    assert_eq!(logs, 0, "a builder started beside the running one");
+    drop(held);
+    let mut run = command(&dir, &global(&dir, "yes"));
+    run.env_remove("SATEX_CACHE").env("XDG_CACHE_HOME", dir.join("xdg")).env("SATEX_BACKGROUND_LOCK", &machine);
+    let out = run.args(["-f", "doc.tex", "lint"]).output().expect("satex");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("in the background"), "released, it starts: {out:?}");
+    let log = walk(&dir.join("xdg")).into_iter().find(|p| p.ends_with("background.log")).expect("its log");
+    assert_eq!(settle(log.parent().unwrap()), "done");
+}
+
+/// Every file under `dir`.
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
 /// The global config of a run in `dir`, under its own HOME and XDG dirs.
 fn command(dir: &Path, global: &str) -> std::process::Command {
     let config = dir.join("config");

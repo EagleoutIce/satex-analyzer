@@ -2,7 +2,10 @@
 //! the kernels and the installed packages in a detached, low-priority
 //! `satex cache build --background`, so later runs start from caches.
 //!
-//! One builder per cache directory. It holds no build lock, so a foreground
+//! One builder per cache directory, and one per user on the machine for the
+//! default directories: such a builder takes [`machine_lock`] too, so runs
+//! under other `XDG_CACHE_HOME`s never start a builder each. A `cache.dir`
+//! or `SATEX_CACHE` keeps its builder to itself. It holds no build lock, so a foreground
 //! run never waits on it: a run missing a cache builds it itself, and of two
 //! writers one stores (`StoreLock`). Its files in the cache directory, none
 //! named `.lock` or `.postcard` so pruning and `cache clear` leave them:
@@ -169,6 +172,31 @@ pub(crate) fn try_lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
 }
 
 /// Whether a builder holds `dir`'s `background.run`.
+/// The lock every builder of this user holds while it runs, whatever its cache directory:
+/// in the runtime directory (`XDG_RUNTIME_DIR`), else the system's temporary one.
+/// `SATEX_BACKGROUND_LOCK` names another (a test's own).
+pub(crate) fn machine_lock() -> PathBuf {
+    if let Some(path) = std::env::var_os("SATEX_BACKGROUND_LOCK").filter(|p| !p.is_empty()) {
+        return PathBuf::from(path);
+    }
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
+    dir.join(format!("satex-background-{user}.run"))
+}
+
+/// Whether the caches go to the default directory: neither `cache.dir` nor `SATEX_CACHE` names one.
+fn default_dir(cfg: &Config) -> bool {
+    cfg.cache.dir.is_none() && std::env::var_os("SATEX_CACHE").is_none_or(|d| d.is_empty())
+}
+
+/// Whether a builder of this user runs, for any cache directory.
+fn machine_busy() -> bool {
+    matches!(try_lock(&machine_lock()), Ok(None))
+}
+
 pub fn running(dir: &Path) -> bool {
     file(dir, "run").exists() && matches!(try_lock(&file(dir, "run")), Ok(None))
 }
@@ -190,7 +218,12 @@ fn set_state(dir: &Path, state: &str) {
 /// runs never both start one. `Ok(Some(pid))` when it was started.
 pub fn start(cfg: &Config, dir: &Path, exe: &Path) -> Result<Option<u32>, String> {
     let dir = &std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    if file(dir, "stop").exists() || state(dir).is_some_and(|s| s != "stopped") || running(dir) {
+    let shared = default_dir(cfg);
+    if file(dir, "stop").exists()
+        || state(dir).is_some_and(|s| s != "stopped")
+        || running(dir)
+        || (shared && machine_busy())
+    {
         return Ok(None);
     }
     if !exe.is_file() {
@@ -219,6 +252,7 @@ pub fn start(cfg: &Config, dir: &Path, exe: &Path) -> Result<Option<u32>, String
             .env("SATEX_CACHE", dir)
             .env(NO_SETUP, "1")
             .env(STARTED_BY_RUN, "1")
+            .envs(shared.then(|| ("SATEX_BACKGROUND_LOCK", machine_lock())))
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log.try_clone()?);
@@ -322,11 +356,25 @@ pub fn run(
     by_hand: bool,
     out: &mut impl Write,
 ) -> Result<(), String> {
+    // A builder a run started was told by it ([`start`]).
+    let shared = match std::env::var_os(STARTED_BY_RUN) {
+        Some(_) => std::env::var_os("SATEX_BACKGROUND_LOCK").is_some(),
+        None => default_dir(cfg),
+    };
     let dir = cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir).ok_or("no cache directory")?;
     let dir = std::path::absolute(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let Some(lock) = try_lock(&file(&dir, "run")).map_err(|e| e.to_string())? else {
         let _ = writeln!(out, "a background build runs already");
+        return Ok(());
+    };
+    // Its state stays as it was: a later run starts it again.
+    let machine = match shared {
+        true => try_lock(&machine_lock()).map_err(|e| e.to_string())?.map(Some),
+        false => Some(None),
+    };
+    let Some(machine) = machine else {
+        let _ = writeln!(out, "a background build for another cache runs already");
         return Ok(());
     };
     if by_hand {
@@ -362,7 +410,7 @@ pub fn run(
     set_state(&dir, end);
     // Unlocked before the file closes: a child another thread forks meanwhile shares the open file
     // until it execs, and would hold the lock past this return (`status` would say "running").
-    let _ = lock.unlock();
+    let _ = (lock.unlock(), machine.map(|m| m.unlock()));
     let _ = writeln!(out, "{end}: {built} built of {} item(s)", prepared.len());
     Ok(())
 }
