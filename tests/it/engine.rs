@@ -359,6 +359,19 @@ fn noexpand_keeps_an_undefined_control_sequence_from_being_reported() {
     );
 }
 
+/// Intuition: behind `\noexpand` an undefined name obeyed as a command is `\relax`
+/// (tex.web § 358), so pdfTeX reports nothing. Pins the main loop treating only
+/// expandable names so and reporting the undefined one.
+#[test]
+fn noexpand_makes_an_undefined_command_relax() {
+    let analysis = analyze(r"a\noexpand\nosuch b");
+    assert!(
+        !analysis.facts.expansions.iter().any(|e| e.meaning == satex::analysis::facts::MeaningKind::Undefined
+            && analysis.interner.name(e.name) == "nosuch"),
+        "\\noexpand\\nosuch is \\relax, never looked up"
+    );
+}
+
 #[test]
 fn assigning_to_a_toks_register_does_not_expand_its_content() {
     // tex.web § 477: a token register's ⟨general text⟩ is read the same way

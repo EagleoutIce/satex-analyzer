@@ -30,10 +30,11 @@ impl<'a> Machine<'a> {
         if self.probe_reached(token) {
             return false;
         }
-        // tex.web § 358: behind a `\noexpand` marker an expandable token
-        // acts as `\relax`, which does nothing.
+        // tex.web § 358: behind a `\noexpand` marker an expandable or undefined
+        // token acts as `\relax`, which does nothing.
         if self.read_noexpanded(token)
-            && token.cs().or_else(|| self.active_cs(token)).is_some_and(|sym| self.expandable(sym))
+            && let Some(sym) = token.cs().or_else(|| self.active_cs(token))
+            && self.relax_when_noexpanded(&self.env.meaning_to_move(sym))
         {
             return true;
         }
