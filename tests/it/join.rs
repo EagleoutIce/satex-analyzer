@@ -6,6 +6,9 @@ use crate::support::{PRELUDE, broken_gaps, names};
 use crate::support::{body, installed};
 use satex::analysis::machine::{Analysis, Machine};
 
+/// Steps a loop that reaches its fixpoint may take.
+const LOOP_STEPS: u64 = 100_000;
+
 fn analyze(source: &str) -> Analysis {
     // `\\pdflastypos` stands for any number here.
     let cfg =
@@ -592,7 +595,7 @@ fn alternating_heads_of_a_tail_loop_meet_again() {
     let analysis = Machine::analyze(source, None, &cfg);
     let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
     assert!(!codes.contains(&"limit-reached") && !codes.contains(&"budget-exhausted"), "{codes:?}");
-    assert!(analysis.steps < 100_000, "{} steps", analysis.steps);
+    assert!(analysis.steps < LOOP_STEPS, "{} steps", analysis.steps);
 }
 
 /// Arms of a `\csname` that end its name at different places in the

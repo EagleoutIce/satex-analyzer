@@ -10,6 +10,18 @@ use satex::analysis::machine::Machine;
 use satex::plugins::Kernel;
 use satex::project::config::{Config, Engine};
 
+/// Steps a run cut after a few rounds may take.
+const CUT_STEPS: u64 = 2_000;
+
+/// Steps a loop whose body repeats may take before it is cut.
+const REPEAT_CUT_STEPS: u64 = 5_000;
+
+/// Steps a loop that reaches its fixpoint may take.
+const LOOP_STEPS: u64 = 100_000;
+
+/// Steps a recursion that converges under a small budget may take.
+const CONVERGE_STEPS: u64 = 10_000;
+
 /// Each input, with a budget small enough that a run reading tokens at any
 /// sane rate reaches it in well under the bound.
 const INPUTS: &[(&str, &str)] = &[
@@ -217,6 +229,7 @@ mod repeated_failures {
 /// `limits.recursion_depth` rounds instead, the same cheap way a repeated gap
 /// is (`repeated-failure`).
 mod self_referential_macros {
+    use super::{CUT_STEPS, REPEAT_CUT_STEPS};
     use satex::analysis::facts::Severity;
     use satex::analysis::machine::{Analysis, Machine};
     use satex::plugins::Kernel;
@@ -275,7 +288,7 @@ mod self_referential_macros {
         );
         let widened = messages(&analysis, "recursion-widened");
         assert!(widened.iter().any(|m| m.contains("it meets the state it was in before")), "{widened:?}");
-        assert!(analysis.steps < 2_000, "{} steps", analysis.steps);
+        assert!(analysis.steps < CUT_STEPS, "{} steps", analysis.steps);
     }
 
     /// LaTeX's `\@whilesw` with a body that never clears its switch, as
@@ -298,7 +311,7 @@ mod self_referential_macros {
         let widened = messages(&analysis, "recursion-widened");
         assert!(widened.iter().any(|m| m.contains("\\iw: it")), "{widened:?}");
         assert!(crate::support::defined(&analysis, "done"));
-        assert!(analysis.steps < 5_000, "{} steps", analysis.steps);
+        assert!(analysis.steps < REPEAT_CUT_STEPS, "{} steps", analysis.steps);
     }
 
     /// With the cycle cut off (`cycle_after: 0`), the quark rule bounds the
@@ -538,7 +551,7 @@ fn digit_consuming_recursion_with_an_accumulator_converges() {
         .map(|d| d.message.as_str())
         .collect();
     assert!(limits.is_empty(), "{limits:?}");
-    assert!(analysis.steps < 10_000, "{} steps", analysis.steps);
+    assert!(analysis.steps < CONVERGE_STEPS, "{} steps", analysis.steps);
 }
 
 /// hyperref's `\HyPsd@CheckCatcodes` shape over one of two texts: a scan
@@ -563,7 +576,7 @@ fn char_loop_over_text_that_may_be_empty_ends() {
         .map(|d| d.message.as_str())
         .collect();
     assert!(limits.is_empty(), "{limits:?}");
-    assert!(analysis.steps < 100_000, "{} steps", analysis.steps);
+    assert!(analysis.steps < LOOP_STEPS, "{} steps", analysis.steps);
 }
 
 /// A call re-entered with the same arguments and input, one conditional
@@ -574,7 +587,7 @@ fn reentry_nested_deeper_each_round_is_cut_early() {
     let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \def\x{0}\let\expandafter\x
         \def\a#1{\ifx\stop#1\relax\else\expandafter\a\fi}\a\fi\stop";
     let analysis = Machine::analyze(source, None, &cfg(200_000));
-    assert!(analysis.steps < 2_000, "{} steps", analysis.steps);
+    assert!(analysis.steps < CUT_STEPS, "{} steps", analysis.steps);
     assert!(analysis.facts.diagnostics.iter().any(|d| d.message.contains("nested deeper each time")));
 }
 
@@ -598,7 +611,7 @@ fn reentry_deeper_on_the_input_stack_is_cut_early() {
             analysis.facts.diagnostics.iter().any(|d| d.message.contains("nested deeper each time")),
             "{source}: {codes:?}"
         );
-        assert!(analysis.steps < 2_000, "{source}: {} steps", analysis.steps);
+        assert!(analysis.steps < CUT_STEPS, "{source}: {} steps", analysis.steps);
     }
 }
 
@@ -613,7 +626,7 @@ fn a_cut_inside_each_round_hides_no_outer_nesting() {
     let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
     assert!(!codes.contains(&"limit-reached"), "{codes:?}");
     assert!(analysis.facts.diagnostics.iter().any(|d| d.message.contains("TeX stops here")), "{codes:?}");
-    assert!(analysis.steps < 2_000, "{} steps", analysis.steps);
+    assert!(analysis.steps < CUT_STEPS, "{} steps", analysis.steps);
 }
 
 /// A recursion that nests deeper while assigning is getting somewhere:
