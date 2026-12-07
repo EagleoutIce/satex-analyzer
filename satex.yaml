@@ -817,7 +817,7 @@ compile:  # what satex compile runs and shows
     #! affects: output
   warm: true  # keep pdfTeX started on the next build's format (Linux), waiting on a named pipe under .satex-build that it reads in the main file's stead: the next build within the same clock minute feeds it and saves the engine's start. The engine ends with its minute. false starts none
     #! affects: speed
-  snapshots: day  # engine snapshots at each .aux the engine opens to write (\begin{document}, each \include; Linux on x86-64): a build after an edit resumes the engine at the last snapshot whose past reads the same, also under latexmk. day: a resumed pass keeps the snapshot's clock within the day (\today exact, \time and PDF dates the snapshot's). minute: within the minute. off
+  snapshots: day  # engine snapshots at each .aux the engine opens to write (\begin{document}, each \include, Linux on x86-64 only): a build after an edit resumes the engine at the last snapshot whose past reads the same, also under latexmk. day: a resumed pass keeps the snapshot's clock within the day (\today exact, \time and PDF dates the snapshot's). minute: within the minute. off
     #! affects: speed
   snapshot_hours: 8  # hours a snapshot waits for a build before it ends
     #! affects: speed

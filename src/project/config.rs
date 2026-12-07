@@ -813,10 +813,10 @@ pub struct CompileConfig {
     /// the clock minute it started in and ends with that minute.
     pub warm: bool,
     /// Engine snapshots at each `.aux` the engine opens to write (`\begin{document}`, each
-    /// `\include`; Linux on x86-64): a build after an edit resumes the engine at the last one whose
+    /// `\include`, Linux on x86-64 only): a build after an edit resumes the engine at the last one whose
     /// past reads the same (`src/cli/snap.rs`), also under latexmk.
     /// `day`: a resumed pass keeps the snapshot's clock within the day (`\today` exact, `\time` and
-    /// PDF dates the snapshot's); `minute`: within the minute; `off`.
+    /// PDF dates the snapshot's). `minute`: within the minute. `off`.
     pub snapshots: String,
     /// Hours a snapshot waits for a build before it ends.
     pub snapshot_hours: u32,

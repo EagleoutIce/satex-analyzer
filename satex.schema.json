@@ -471,7 +471,7 @@
         },
         "snapshots": {
           "default": "day",
-          "description": "engine snapshots at each .aux the engine opens to write (\\begin{document}, each \\include; Linux on x86-64): a build after an edit resumes the engine at the last snapshot whose past reads the same, also under latexmk. day: a resumed pass keeps the snapshot's clock within the day (\\today exact, \\time and PDF dates the snapshot's). minute: within the minute. off",
+          "description": "engine snapshots at each .aux the engine opens to write (\\begin{document}, each \\include, Linux on x86-64 only): a build after an edit resumes the engine at the last snapshot whose past reads the same, also under latexmk. day: a resumed pass keeps the snapshot's clock within the day (\\today exact, \\time and PDF dates the snapshot's). minute: within the minute. off",
           "type": "string",
           "x-affects": [
             "speed"
