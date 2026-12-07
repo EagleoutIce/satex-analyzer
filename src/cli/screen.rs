@@ -205,6 +205,8 @@ const LOG: usize = 1;
 const DIAG: usize = 2;
 const FILES: usize = 3;
 const NAMES: [&str; 4] = ["Passes", "Log", "Diagnostics", "Files"];
+/// The key that opens each pane.
+const KEYS: [char; 4] = ['p', 'l', 'd', 'f'];
 
 /// One pane's scroll: its first row, whether it follows the newest, and what the last frame drew.
 #[derive(Clone, Copy, Debug, Default)]
@@ -219,6 +221,8 @@ struct Pane {
 /// The view's own state: focus, scrolling, selection, help.
 #[derive(Clone, Debug, Default)]
 pub struct Ui {
+    /// The pane shown over the whole body; none: the summary.
+    open: Option<usize>,
     focus: usize,
     pane: [Pane; 4],
     sel: usize,
@@ -256,6 +260,18 @@ impl Ui {
         self.pane[n].rows.saturating_sub(1).max(1) as isize
     }
 
+    fn show(&mut self, n: usize) {
+        (self.open, self.focus) = (Some(n), n);
+    }
+
+    /// Opens pane `n`, or closes it when it is open.
+    fn toggle(&mut self, n: usize) {
+        match self.open == Some(n) {
+            true => self.open = None,
+            false => self.show(n),
+        }
+    }
+
     fn say(&mut self, text: String) {
         self.flash = Some((text, Instant::now()));
     }
@@ -281,11 +297,13 @@ impl Ui {
         match k.code {
             KeyCode::Char('c' | 'd') if ctrl => return Act::Stop,
             KeyCode::Esc if self.help => self.help = false,
+            KeyCode::Esc if self.open.is_some() => self.open = None,
             KeyCode::Char('q') | KeyCode::Esc => return Act::Quit,
             KeyCode::Char('?') => self.help = !self.help,
-            KeyCode::Tab => self.focus = (n + 1) % 4,
-            KeyCode::BackTab => self.focus = (n + 3) % 4,
-            KeyCode::Char(c @ '1'..='4') => self.focus = c as usize - '1' as usize,
+            KeyCode::Tab => self.show((n + 1) % 4),
+            KeyCode::BackTab => self.show((n + 3) % 4),
+            KeyCode::Char(c @ '1'..='4') => self.toggle(c as usize - '1' as usize),
+            KeyCode::Char(c @ ('p' | 'l' | 'd' | 'f')) => self.toggle(KEYS.iter().position(|&k| k == c).unwrap_or(0)),
             KeyCode::Char('r') => REBUILD.store(true, std::sync::atomic::Ordering::SeqCst),
             KeyCode::Up | KeyCode::Char('k') => self.scroll(n, -1),
             KeyCode::Down | KeyCode::Char('j') => self.scroll(n, 1),
@@ -301,7 +319,7 @@ impl Ui {
 
     fn mouse(&mut self, m: event::MouseEvent) {
         let at = Position::new(m.column, m.row);
-        let Some(n) = (0..4).find(|&n| self.pane[n].rect.contains(at)) else { return };
+        let Some(n) = self.open.filter(|&n| self.pane[n].rect.contains(at)) else { return };
         match m.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 self.focus = n;
@@ -526,27 +544,65 @@ fn pane(
     }
 }
 
-/// The panes' places in `body`: two columns when wide, a stack when tall, else only the focused.
-fn places(body: Rect, focus: usize) -> [Rect; 4] {
+/// The open pane over the whole body; the others are not drawn.
+fn places(body: Rect, open: Option<usize>) -> [Rect; 4] {
     let mut at = [Rect::default(); 4];
-    if body.width >= 100 && body.height >= 12 {
-        let [left, right] = Layout::horizontal([Constraint::Percentage(50); 2]).areas(body);
-        let [passes, diag] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
-        let [log, files] = Layout::vertical([Constraint::Percentage(70), Constraint::Percentage(30)]).areas(right);
-        at = [passes, log, diag, files];
-    } else if body.height >= 18 {
-        let rows = Layout::vertical([
-            Constraint::Percentage(30),
-            Constraint::Percentage(30),
-            Constraint::Min(4),
-            Constraint::Length(3),
-        ])
-        .split(body);
-        at = [rows[0], rows[1], rows[2], rows[3]];
-    } else {
-        at[focus] = body;
+    if let Some(n) = open {
+        at[n] = body;
     }
     at
+}
+
+/// The summary: the running pass (or the last build's passes and files), the findings, the
+/// newest log line.
+fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
+    let mut rows: Vec<Row> = match &v.now {
+        Some(now) => now_rows(now, v.tick, g, th).into_iter().take(2).collect(),
+        None => {
+            let longest = v.passes.iter().map(|p| p.secs).fold(0.0, f64::max).max(1e-3);
+            let passes = v.passes.iter().rev().take(4).map(|p| pass_row(p, longest, g, th));
+            // what the build made: the PDF first
+            let made = file_pane(v, g, th).into_iter().take(if v.files.is_empty() { 0 } else { 2 });
+            passes.chain(made).collect()
+        }
+    };
+    rows.push(Line::default().into());
+    let (errors, warnings) = v.findings.iter().fold((0, 0), |(a, b), f| (a + f.1, b + f.2));
+    if !v.history.is_empty() || errors + warnings > 0 {
+        let head = format!("{}, {}{}", board::count(errors, "error"), board::count(warnings, "warning"), v.delta);
+        rows.push(Line::from(Span::styled(head, th.bold)).into());
+        let diags = diag_pane(v, g, th);
+        let more = diags.len().saturating_sub(SHOWN);
+        if !v.messages.is_empty() {
+            rows.extend(diags.into_iter().take(SHOWN));
+        }
+        if more > 0 && !v.messages.is_empty() {
+            rows.push(Line::from(Span::styled(format!("… {more} more: d"), th.dim)).into());
+        }
+    }
+    if let (Some(_), Some(last)) = (&v.now, v.output.last().or(v.log.last()).filter(|l| !l.trim().is_empty())) {
+        rows.push(Line::default().into());
+        rows.push(Line::from(Span::styled(last.trim().to_string(), th.dim)).into());
+    }
+    rows
+}
+
+/// Findings the summary lists before it points at the pane.
+const SHOWN: usize = 5;
+
+/// `rows` from the top of `area`, without a frame; their links to `links`.
+fn bare(f: &mut Frame, area: Rect, rows: Vec<Row>, links: &mut Vec<Link>) {
+    let mut lines = Vec::new();
+    for (i, row) in rows.into_iter().take(usize::from(area.height)).enumerate() {
+        if let Some((col, width, url)) = row.link {
+            let room = usize::from(area.width).saturating_sub(col);
+            if room > 0 {
+                links.push(Link { x: area.x + col as u16, y: area.y + i as u16, len: width.min(room) as u16, url });
+            }
+        }
+        lines.push(row.line);
+    }
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 /// The whole screen for `v`. Returns the links to lay over what was drawn ([`overlay`]).
@@ -584,7 +640,10 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
     let info_area = Rect { y: head.y + 1, height: 1, ..head };
     f.render_widget(Paragraph::new(Span::styled(info.join(&sep), th.dim)), info_area);
 
-    let at = places(body, ui.focus);
+    let at = places(body, ui.open);
+    if ui.open.is_none() {
+        bare(f, body.inner(Margin::new(1, 1)), summary(v, g, &th), &mut links);
+    }
     let pass_info = match v.now {
         Some(_) => String::new(),
         None => v.history.first().map(|h| format!("{}  {}", h[1], h[2])).unwrap_or_default(),
@@ -596,18 +655,21 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
         false => format!("{}/{}", ui.pane[LOG].pos + ui.pane[LOG].rows, ui.pane[LOG].len),
     };
     let style = (g, &th);
-    pane(f, (at[PASSES], PASSES), pass_info, pass_pane(v, g, &th), ui, style, &mut links);
-    pane(f, (at[LOG], LOG), log_info, log_pane(v, &th), ui, style, &mut links);
-    pane(f, (at[DIAG], DIAG), diag_info, diag_pane(v, g, &th), ui, style, &mut links);
     let files = format!("{}", v.files.len());
-    pane(f, (at[FILES], FILES), files, file_pane(v, g, &th), ui, style, &mut links);
+    match ui.open {
+        Some(PASSES) => pane(f, (at[PASSES], PASSES), pass_info, pass_pane(v, g, &th), ui, style, &mut links),
+        Some(LOG) => pane(f, (at[LOG], LOG), log_info, log_pane(v, &th), ui, style, &mut links),
+        Some(DIAG) => pane(f, (at[DIAG], DIAG), diag_info, diag_pane(v, g, &th), ui, style, &mut links),
+        Some(_) => pane(f, (at[FILES], FILES), files, file_pane(v, g, &th), ui, style, &mut links),
+        None => {}
+    }
 
     let flash = ui.flash.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(4)).map(|(t, _)| t.clone());
     let left = flash.unwrap_or_else(|| if v.watch.is_empty() { "single build".into() } else { v.watch.clone() });
-    let keys = if usize::from(foot.width) >= left.chars().count() + 44 {
-        "Tab pane  j/k PgUp/PgDn scroll  r rebuild  ? help  q quit"
-    } else {
-        "? help  q quit"
+    let keys = match (ui.open.is_some(), usize::from(foot.width) >= left.chars().count() + 50) {
+        (true, true) => "j/k scroll  Tab next  Esc back  ? help  q quit",
+        (false, true) => "d diagnostics  l log  p passes  f files  ? help  q quit",
+        _ => "? help  q quit",
     };
     let [l, r] = Layout::horizontal([Constraint::Min(0), Constraint::Length(keys.len() as u16 + 1)]).areas(foot);
     f.render_widget(Paragraph::new(Span::raw(left)), l);
@@ -627,7 +689,9 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
 /// The keys, over the middle of the screen.
 fn help(f: &mut Frame, g: &Glyphs, th: &Theme) {
     let keys = [
-        ("Tab  S-Tab  1-4", "focus a pane"),
+        ("d l p f", "diagnostics, log, passes, files"),
+        ("Tab  S-Tab  1-4", "next pane, previous, by number"),
+        ("Esc", "back to the summary"),
         ("j k  Up Down", "scroll, or move the selection"),
         ("PgUp PgDn", "scroll a page"),
         ("Home  End", "top, bottom (End follows the log)"),
@@ -635,7 +699,7 @@ fn help(f: &mut Frame, g: &Glyphs, th: &Theme) {
         ("Enter", "open file:line in $EDITOR"),
         ("r", "rebuild"),
         ("?", "this help"),
-        ("q  Esc", "quit"),
+        ("q", "quit"),
         ("Ctrl-C", "stop the build"),
     ];
     let lines: Vec<Line> = keys
@@ -909,6 +973,7 @@ mod tests {
                 of: Some(3),
                 overall: Some(0.4),
                 eta: Some(0.5),
+                stall: None,
             }),
             tools: vec!["bibtex skipped (unchanged)".into()],
             findings: vec![("chap3.tex".into(), 1, 2), ("thesis.tex".into(), 0, 1)],
@@ -948,17 +1013,17 @@ mod tests {
         assert_eq!(text, want.trim_end_matches('\n'), "{text}");
     }
 
-    /// The wide layout at 120x30 with Unicode: two columns, passes with their three gauges, the
-    /// log followed to its end, the diagnostics with errors first, the file written. Pins the
-    /// layout users see: a change here is a change made on purpose.
+    /// The summary at 120x30 with Unicode, as a build starts: the running pass with its bar, the
+    /// findings with errors first, the newest log line, the keys that open the panes. Pins the
+    /// screen users see first: a change here is a change made on purpose.
     #[test]
     fn the_wide_screen_in_unicode() {
         let (text, _) = show(&sample(), &mut Ui::new(), Caps { links: false, ..ALL }, (120, 30));
         golden("screen_wide", &text);
     }
 
-    /// The narrow layout at 70x26 in ASCII: a stack of the four panes, no box-drawing or braille
-    /// glyph anywhere. Pins the fallback of a terminal without Unicode.
+    /// The summary at 70x26 in ASCII: no box-drawing or braille glyph anywhere. Pins the
+    /// fallback of a terminal without Unicode.
     #[test]
     fn the_stacked_screen_in_ascii() {
         let (text, _) = show(&sample(), &mut Ui::new(), Caps::PLAIN, (70, 26));
@@ -966,16 +1031,24 @@ mod tests {
         golden("screen_ascii", &text);
     }
 
-    /// A short terminal shows the focused pane alone and Tab moves to the next. A tiny one says
-    /// so. Pins a screen that draws outside its buffer or hides all panes.
+    /// Panes open on demand: the summary shows none, `l` opens the log over the whole body, Tab
+    /// the next pane, `l` again or Esc goes back. A tiny terminal says it is too small. Pins a
+    /// pane drawn unasked, a key that opens another pane, and an Esc that quits from a pane.
     #[test]
-    fn a_small_terminal_shows_one_pane_and_the_tiniest_none() {
+    fn panes_open_on_demand_and_the_tiniest_screen_shows_none() {
         let mut ui = Ui::new();
-        let (one, _) = show(&sample(), &mut ui, ALL, (60, 14));
-        assert!(one.contains("1 Passes") && !one.contains("2 Log"), "{one}");
+        let (none, _) = show(&sample(), &mut ui, ALL, (60, 14));
+        assert!(!none.contains("1 Passes") && !none.contains("2 Log"), "{none}");
+        ui.key(KeyEvent::from(KeyCode::Char('l')));
+        let (log, _) = show(&sample(), &mut ui, ALL, (60, 14));
+        assert!(log.contains("2 Log") && log.contains("(./chap60.tex [60]"), "{log}");
         ui.key(KeyEvent::from(KeyCode::Tab));
-        let (two, _) = show(&sample(), &mut ui, ALL, (60, 14));
-        assert!(two.contains("2 Log") && two.contains("(./chap60.tex [60]"), "{two}");
+        let (diag, _) = show(&sample(), &mut ui, ALL, (60, 14));
+        assert!(diag.contains("3 Diagnostics") && !diag.contains("2 Log"), "{diag}");
+        assert_eq!(ui.key(KeyEvent::from(KeyCode::Esc)), Act::None);
+        let (back, _) = show(&sample(), &mut ui, ALL, (60, 14));
+        assert!(!back.contains("3 Diagnostics"), "{back}");
+        assert_eq!(ui.key(KeyEvent::from(KeyCode::Esc)), Act::Quit);
         let (tiny, _) = show(&sample(), &mut ui, ALL, (20, 5));
         assert!(tiny.contains("too small"), "{tiny}");
     }
@@ -986,7 +1059,7 @@ mod tests {
     #[test]
     fn the_log_follows_scrolls_and_follows_again() {
         let (mut ui, v) = (Ui::new(), sample());
-        ui.focus = LOG;
+        ui.show(LOG);
         let size = (120, 30);
         let (end, _) = show(&v, &mut ui, ALL, size);
         assert!(end.contains("chap60.tex") && end.contains("follow"), "{end}");
@@ -1006,7 +1079,7 @@ mod tests {
     #[test]
     fn the_selection_moves_within_the_diagnostics_and_enter_opens_it() {
         let (mut ui, v) = (Ui::new(), sample());
-        ui.focus = DIAG;
+        ui.show(DIAG);
         show(&v, &mut ui, ALL, (120, 30));
         let key = |ui: &mut Ui, c| ui.key(KeyEvent::from(KeyCode::Char(c)));
         (0..10).for_each(|_| {
@@ -1020,7 +1093,7 @@ mod tests {
     }
 
     /// With links on, the names of files that exist are links to their `file://` address and
-    /// lie within the pane; without, there are none. Pins links that point at nothing or are
+    /// lie within the screen, in the summary's findings and in the files pane; without, there are none. Pins links that point at nothing or are
     /// drawn off a terminal that cannot show them.
     #[test]
     fn existing_files_are_links_where_the_terminal_has_them() {
@@ -1033,7 +1106,10 @@ mod tests {
         let (_, links) = show(&v, &mut Ui::new(), ALL, (120, 30));
         let urls: Vec<&str> = links.iter().map(|l| l.url.as_str()).collect();
         assert!(urls.iter().any(|u| u.starts_with("file://") && u.ends_with("/chap3.tex")), "{urls:?}");
-        assert!(urls.iter().any(|u| u.ends_with("/thesis.pdf")), "{urls:?}");
+        let mut files = Ui::new();
+        files.show(FILES);
+        let (_, written) = show(&v, &mut files, ALL, (120, 30));
+        assert!(written.iter().any(|l| l.url.ends_with("/thesis.pdf")), "{written:?}");
         assert!(links.iter().all(|l| l.x + l.len <= 120 && l.y < 30));
         let mut ui = Ui::new();
         ui.help = true;

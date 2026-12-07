@@ -159,6 +159,8 @@ pub struct Now {
     pub of: Option<u32>,
     pub overall: Option<f64>,
     pub eta: Option<f64>,
+    /// Seconds without output and what the pass waits on then (a lock, a shell-escape tool).
+    pub stall: Option<(f64, String)>,
 }
 
 /// A snapshot of the board: all the screen shows.
@@ -211,6 +213,8 @@ struct Live {
     /// The passes of this build and of the last one, for a build whose passes another tool runs.
     stats: Vec<Stats>,
     prev: Vec<Stats>,
+    /// The last output of the running pass.
+    heard: Option<Instant>,
 }
 
 static LIVE: Mutex<Live> = Mutex::new(Live {
@@ -247,6 +251,7 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
     tool: None,
     stats: Vec::new(),
     prev: Vec::new(),
+    heard: None,
 });
 
 fn live() -> std::sync::MutexGuard<'static, Live> {
@@ -561,6 +566,7 @@ pub fn feed(bytes: &[u8]) {
     let mut steps = Vec::new();
     {
         let mut live = live();
+        live.heard = Some(Instant::now());
         if live.view.now.is_some() {
             live.meter.feed(bytes);
         }
@@ -604,15 +610,23 @@ pub fn pass_ended(format: bool) -> Stats {
 pub fn snapshot() -> View {
     let mut live = live();
     live.view.tick += 1;
-    let (started, meter, last, peak, prev) =
-        (live.started, live.meter.clone(), live.last, live.peak, live.prev.clone());
+    let (started, meter, last, peak, prev, heard) =
+        (live.started, live.meter.clone(), live.last, live.peak, live.prev.clone(), live.heard);
     let mut shown = peak;
     if let Some(now) = live.view.now.as_mut() {
         now.secs = started.map_or(0.0, |s| s.elapsed().as_secs_f64());
         let f = Stats::fraction(last.as_ref(), &meter).map(|f| f.max(peak));
         (now.fraction, shown) = (f, f.unwrap_or(peak));
         now.eta = f.filter(|&f| f > 0.02 && now.secs > 0.2).map(|f| now.secs * (1.0 - f) / f);
-        now.of = (!prev.is_empty()).then(|| (prev.len() as u32).max(now.pass));
+        // quiet a while: no estimate, but what the pass waits on
+        let since = |i: Option<Instant>| i.map_or(f64::MAX, |h| h.elapsed().as_secs_f64());
+        let quiet = since(heard).min(since(started)).min(now.secs);
+        now.stall = (quiet >= STALL).then(|| (quiet, waiting_on()));
+        if now.stall.is_some() {
+            now.eta = None;
+        }
+        // a count of the last build only while this one has not passed it
+        now.of = (!prev.is_empty() && (prev.len() as u32) > now.pass).then_some(prev.len() as u32);
         now.overall = Stats::overall(&prev, now.pass, f);
         (now.page, now.file) = (meter.page, meter.file());
         now.meter = Stats { pages: meter.pages, files: meter.files, bytes: meter.bytes, millis: 0, format: false };
@@ -620,6 +634,61 @@ pub fn snapshot() -> View {
     }
     live.peak = shown;
     live.view.clone()
+}
+
+/// Seconds without output after which the board says what the pass waits on.
+const STALL: f64 = 3.0;
+
+/// What the running pass waits on: the newest process of it that is not the engine, by its
+/// command (`flock` names its lock). Empty where nothing below it is known (no /proc).
+fn waiting_on() -> String {
+    let root = ENGINE.load(Ordering::SeqCst);
+    if root == 0 {
+        return String::new();
+    }
+    let parent = |pid: u32| -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+    };
+    let pids: Vec<u32> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .collect();
+    let below = |pid: u32| {
+        let mut at = pid;
+        while let Some(p) = parent(at).filter(|&p| p > 1) {
+            if p == root {
+                return true;
+            }
+            at = p;
+        }
+        false
+    };
+    let argv = |pid: u32| -> Vec<String> {
+        let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        raw.split(|&b| b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
+    };
+    let name = |a: &[String]| a.first().map(|c| c.rsplit('/').next().unwrap_or(c).to_string()).unwrap_or_default();
+    let engines = ["pdflatex", "pdftex", "lualatex", "luatex", "xelatex", "xetex", "latexmk", "perl", "sh", "satex"];
+    let mut found: Vec<(u32, Vec<String>)> =
+        pids.into_iter().filter(|&p| p == root || below(p)).map(|p| (p, argv(p))).collect();
+    found.sort_by_key(|f| f.0);
+    // flock waits only while its command has not started: none of its children is an engine yet
+    if let Some((pid, a)) = found.iter().find(|(_, a)| name(a) == "flock") {
+        let started = found.iter().any(|(p, _)| parent(*p) == Some(*pid));
+        if !started {
+            return format!("waiting for the lock {}", a.get(1).cloned().unwrap_or_default());
+        }
+    }
+    match found.iter().rev().find(|(_, a)| !engines.contains(&name(a).as_str()) && name(a) != "flock") {
+        Some((_, a)) => {
+            let text = a.iter().map(|w| w.rsplit('/').next().unwrap_or(w)).collect::<Vec<_>>().join(" ");
+            format!("running {}", cut(&text, 48))
+        }
+        None => String::new(),
+    }
 }
 
 /// `[#####-----]` for a share, a block moving to and fro without one.
@@ -642,6 +711,10 @@ pub fn bar(fraction: Option<f64>, width: usize, tick: usize) -> String {
 
 /// `eta 1.2 s` for a pass's rest, else its time so far.
 pub fn timing(now: &Now) -> String {
+    if let Some((quiet, on)) = &now.stall {
+        let on = if on.is_empty() { "no output".to_string() } else { on.clone() };
+        return format!("{:.0} s, {on} ({quiet:.0} s)", now.secs);
+    }
     match (now.eta, now.last_secs) {
         (Some(e), _) => format!("{:.1} s, eta {e:.1} s", now.secs),
         (None, Some(l)) => format!("{:.1}/{l:.1} s", now.secs),
@@ -870,6 +943,7 @@ mod tests {
             fraction: Some(0.5),
             overall: Some(0.6),
             eta: Some(1.0),
+            stall: None,
             secs: 1.0,
             ..Now::default()
         };
@@ -897,5 +971,39 @@ mod tests {
         let linked = linkify(text, true);
         assert!(linked.contains("\x1b]8;;file://") && linked.contains("Cargo.toml:3\x1b]8;;\x1b\\,"), "{linked:?}");
         assert!(linked.contains(" nothing.zzz ") && !linked.contains("zzz\x1b"), "{linked:?}");
+    }
+
+    /// A pass whose command waits on a lock another build holds (px-27's `flock build/.lock
+    /// pdflatex`) is named by its lock, and a stop ends the waiting process. Pins a board that
+    /// shows a pass stuck at its last share with no word why, and a Ctrl-C that leaves it waiting.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_pass_waiting_on_a_lock_is_named_by_it() {
+        use std::process::{Command, Stdio};
+        if Command::new("flock").arg("-V").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("satex-board-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("held.lock");
+        let quiet = || Stdio::null();
+        let mut holder = Command::new("flock").arg(&lock).args(["sleep", "30"]).stdout(quiet()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut pass =
+            Command::new("sh").arg("-c").arg(format!("flock {} true", lock.display())).stdout(quiet()).spawn().unwrap();
+        ENGINE.store(pass.id(), Ordering::SeqCst);
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        let mut said = waiting_on();
+        while !said.contains("lock") && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            said = waiting_on();
+        }
+        assert!(said.contains("waiting for the lock") && said.contains("held.lock"), "{said:?}");
+        stop_engine();
+        let ended = pass.wait().unwrap();
+        let _ = holder.kill();
+        let _ = holder.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ended.success(), "the stopped pass ran on: {ended:?}");
     }
 }

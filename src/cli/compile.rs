@@ -2098,7 +2098,8 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
     }
     let status = child.wait().map_err(|e| format!("cannot run {program}: {e}"));
     super::board::ENGINE.store(0, std::sync::atomic::Ordering::SeqCst);
-    errors.map(|t| t.join());
+    // not joined: an engine snapshot waiting for the next build holds the pipe open for hours
+    drop(errors);
     status
 }
 

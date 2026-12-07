@@ -1,30 +1,30 @@
 satex compile thesis.tex                                                                                        ⠋ pass 2
 pdflatex via satex · format used · ~2 passes (max 4) · warm engine · memoize: 3 pictures
-╭ 1 Passes ────────────────────────────────────────────────╮╭ 2 Log ─────────────────────────────────────────── follow ╮
-│⠋ pass 2/3 ████░░░░  50% 0.5 s, eta 0.5 s p.12 chap3.tex  ││(./chap44.tex [44]                                        │
-│      build ██████░░░░░░░░ 40%                            ││(./chap45.tex [45]                                        │
-│      files ███████░░░░░░░ 20/40                          ││(./chap46.tex [46]                                        │
-│      pages ███████░░░░░░░ 5/10                           ││(./chap47.tex [47]                                        │
-│      bytes ███████░░░░░░░ 58.6 KiB/117.2 KiB             ││(./chap48.tex [48]                                        │
-│✓  1 ████████   2.00 s 41 files 9 pages 117.2 KiB  format ││(./chap49.tex [49]                                        │
-│· bibtex skipped (unchanged)                              ││(./chap50.tex [50]                                        │
-│                                                          ││(./chap51.tex [51]                                        │
-│                                                          ││(./chap52.tex [52]                                        │
-│                                                          ││(./chap53.tex [53]                                        │
-╰──────────────────────────────────────────────────────────╯│(./chap54.tex [54]                                        │
-╭ 3 Diagnostics ───────────── 1 error, 3 warnings (+1 new) ╮│(./chap55.tex [55]                                        │
-│✗ chap3.tex:12 E001  Undefined control sequence           ││(./chap56.tex [56]                                        ┃
-│! chap3.tex:40 W004  Overfull hbox (3.2pt too wide)       ││(./chap57.tex [57]                                        ┃
-│! chap3.tex:77 W010  Citation `knuth' undefined           ││(./chap58.tex [58]                                        ┃
-│! thesis.tex:5 W002  Font shape not available             ││(./chap59.tex [59]                                        ┃
-│                                                          ││(./chap60.tex [60]                                        ┃
-│                                                          │╰──────────────────────────────────────────────────────────╯
-│                                                          │╭ 4 Files ────────────────────────────────────────────── 1 ╮
-│                                                          ││✓ thesis.pdf  9 pages  117.2 KiB                          │
-│                                                          ││                                                          │
-│                                                          ││                                                          │
-│                                                          ││                                                          │
-│                                                          ││                                                          │
-│                                                          ││                                                          │
-╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
-watching 22 files, auto-rebuild                                Tab pane  j/k PgUp/PgDn scroll  r rebuild  ? help  q quit
+
+ ⠋ pass 2/3 ████░░░░  50% 0.5 s, eta 0.5 s p.12 chap3.tex
+       build ██████░░░░░░░░ 40%
+
+ 1 error, 3 warnings (+1 new)
+ ✗ chap3.tex:12 E001  Undefined control sequence
+ ! chap3.tex:40 W004  Overfull hbox (3.2pt too wide)
+ ! chap3.tex:77 W010  Citation `knuth' undefined
+ ! thesis.tex:5 W002  Font shape not available
+
+ (./chap60.tex [60]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+watching 22 files, auto-rebuild                                  d diagnostics  l log  p passes  f files  ? help  q quit
