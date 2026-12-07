@@ -706,7 +706,9 @@ fn timings_name_the_costly_line_and_macro() {
     let sites = analysis.timings.top_sites(1);
     assert_eq!(sites.first().map(|((_, line), _)| *line), Some(2), "{sites:?}");
     let calls = analysis.timings.top_calls(1);
-    assert_eq!(calls.first().map(|(sym, count)| (analysis.interner.name(*sym), *count)), Some(("x", 21)));
+    // `\x` runs once at the top, then four times per level for two levels.
+    let runs = 1 + 4 + 4 * 4;
+    assert_eq!(calls.first().map(|(sym, count)| (analysis.interner.name(*sym), *count)), Some(("x", runs)));
 }
 
 /// A run a budget stops before a LaTeX document's body began has not read what

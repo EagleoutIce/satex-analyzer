@@ -1037,11 +1037,14 @@ fixtures! {
 /// gives a bounded result (`\the` of a dimension in an interval keeps it
 /// through text, tex.web §§ 103, 448). One test per document, so the
 /// failing one is named.
+/// Steps one rounding document may take over its control.
+const ROUND_STEPS: u64 = 1_000_000;
+
 fn rounding_ends_bounded(main: &str) {
     let Some(control) = check("round_unknown_dimension", "control.tex", &[]) else { return };
     let Some(a) = check("round_unknown_dimension", main, &[]) else { return };
     assert!(a.peak_paths <= 3, "{main}: {} paths", a.peak_paths);
-    assert!(a.steps <= control.steps + 1_000_000, "{main}: {} steps over {}", a.steps, control.steps);
+    assert!(a.steps <= control.steps + ROUND_STEPS, "{main}: {} steps over {}", a.steps, control.steps);
     assert!(a.limits.is_empty(), "{main}: limits hit");
     for name in ["NegativeRound", "NegativeFloor", "NegativeInt", "HugeRound"] {
         assert!(undefined(&a, name), "{main}: \\{name} is defined: the result is not bounded");
