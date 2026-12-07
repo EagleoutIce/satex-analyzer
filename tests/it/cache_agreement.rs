@@ -632,11 +632,7 @@ fn the_fast_path_builds_the_kernel_the_full_machine_builds() {
     let format = |a: &Analysis| a.format.clone().filter(|f| !f.cached).expect("a kernel built here");
     let bytes = |a: &Analysis| std::fs::read(format(a).cache.expect("a kernel cache")).expect("the kernel cache");
     assert!(format(&a).fast > 0, "the fast path expanded nothing");
-    // A drift of a step here and there in expl3 is still open (~/satex-plan.md): bounded, so a
-    // construct counted otherwise on every use shows. The constructs found are pinned exactly
-    // ([`the_fast_path_counts_the_tokens_tex_reads`]).
-    let (x, y) = (format(&a).steps, format(&b).steps);
-    assert!(x.abs_diff(y) * DRIFT <= y, "the two count steps otherwise: {x} / {y}");
+    assert_eq!(format(&a).steps, format(&b).steps, "the two count steps otherwise");
     assert!(bytes(&a) == bytes(&b), "the fast path built another kernel");
     let _ = (std::fs::remove_dir_all(fast), std::fs::remove_dir_all(full));
 }
@@ -669,21 +665,22 @@ fn own_kernel_by(defs: &str, piece: &str, n: usize, used: &str, uses: usize, fas
 /// How often the tests below repeat their piece.
 const PIECES: usize = 8;
 
-/// The LaTeX kernel's build may differ by one step in this many between the tiers.
-const DRIFT: u64 = 2000;
-
 /// Intuition: TeX reads each token once, and both tiers count what TeX reads, so a kernel
 /// built with the fast tier or without it takes the same steps. Each piece once cost one tier
 /// a step more per use: an operand test's own step counted twice (`\ifdefined`, `\ifnum`,
 /// `\ifcsname`), a token given back by the tier and read again, a general text's brace read
-/// again, the `\relax` ending `\numexpr` read three times, `\the`'s operand read twice, and an
-/// `\if` operand that expands read twice.
+/// again, the `\relax` ending `\numexpr` read three times, `\the`'s operand read twice, an
+/// `\if` operand that expands read twice, the full machine's look past `\endcsname` (is
+/// `\ifx` comparing with `\relax`?) counted again once tokens went back in front of it, a
+/// macro in a `\csname` name read twice, and a test the tier gives back keeping the step of a
+/// token its scan read twice (`\numexpr` looking for `(`). Run as commands, `\xdef\l{\l,x}`
+/// once counted `\l` twice and its copied text not at all.
 #[test]
 fn the_fast_path_counts_the_tokens_tex_reads() {
     if !installed() {
         return;
     }
-    let defs = "\\def\\a{\\b}\\def\\b{}\\countdef\\c=10 \\c=3 \\def\\r#1{\\if#1\\string^3\\fi}";
+    let defs = "\\def\\a{\\b}\\def\\b{}\\countdef\\c=10 \\c=3 \\def\\r#1{\\if#1\\string^3\\fi}\\def\\l{ab}";
     let pieces = [
         "\\ifdefined\\a\\fi",
         "\\ifnum1<2 \\fi",
@@ -695,10 +692,14 @@ fn the_fast_path_counts_the_tokens_tex_reads() {
         "\\ifnum\\c=0\\a\\fi",
         "\\number\\the\\c",
         "\\r a",
+        "\\expandafter\\ifx\\csname zz\\endcsname\\relax\\a\\fi",
+        "\\csname z\\a\\endcsname",
+        "\\ifnum\\numexpr\\tolerance=1 \\a\\fi",
     ];
-    for piece in pieces {
+    let edef = pieces.map(|p| (p, "\\edef\\y{\\pieces}"));
+    for (piece, used) in edef.into_iter().chain([("\\xdef\\l{\\l,x}", "\\pieces")]) {
         let count = |fast| {
-            let (full, tier) = own_kernel_by(defs, piece, PIECES, "\\edef\\y{\\pieces}", 1, fast);
+            let (full, tier) = own_kernel_by(defs, piece, PIECES, used, 1, fast);
             full + tier
         };
         assert_eq!(count(true), count(false), "{piece}");

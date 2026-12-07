@@ -854,10 +854,19 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The next token, left where it is. A look, not a read of TeX's: it takes no step, so
+    /// tokens put back in front of it later do not make its read count twice.
     pub fn peek(&mut self) -> Option<Token> {
+        let (steps, read) = (self.out.steps, self.read);
         let t = self.next_token()?;
-        // a look, not a read of TeX's: the read that follows is its one step
-        self.unread_uncounted(t);
+        let again = self.out.steps == steps;
+        (self.out.steps, self.read) = (steps, read);
+        // one read without a step already stays so
+        if again {
+            self.unread_uncounted(t)
+        } else {
+            self.unread(t)
+        }
         Some(t)
     }
 

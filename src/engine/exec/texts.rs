@@ -1113,8 +1113,15 @@ impl Machine<'_> {
             self.undefined(sym, t.span, false);
             return false;
         }
-        self.unread(t);
-        if !self.expandable(sym) || {
+        // tex.web § 372: `get_x_token` reads it once and expands it; one that stops the name is
+        // read again (§ 373).
+        let expandable = self.expandable(sym);
+        if expandable {
+            self.unread_uncounted(t)
+        } else {
+            self.unread(t)
+        }
+        if !expandable || {
             self.fast.many = true;
             !self.step()
         } {

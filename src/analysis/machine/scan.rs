@@ -1004,7 +1004,8 @@ impl<'a> Machine<'a> {
         }
         let fresh = self.env.meaning_fresh(sym);
         self.env.set_copying(Some(sym));
-        self.unread(token);
+        // TeX reads the name once (tex.web § 478), and each token of its text
+        self.unread_uncounted(token);
         let going = self.step();
         self.env.set_copying(None);
         let pushed = matches!(
@@ -1019,6 +1020,8 @@ impl<'a> Machine<'a> {
             return Some(going);
         }
         self.pop_frame();
+        self.out.steps += text.len() as u64;
+        self.read += text.len() as u64;
         self.copies.push(CopyEvent { sym, at: out.len(), len: text.len(), room, fresh });
         out.extend(text.iter().copied());
         Some(going)

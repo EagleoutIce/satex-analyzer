@@ -76,6 +76,14 @@ impl Lists {
     }
 }
 
+/// What an operation's scan read: the tokens it holds, and how many it read and gave back
+/// to read again. Given back whole, the full machine reads them all again.
+#[derive(Default)]
+struct Taken {
+    toks: Vec<Token>,
+    again: u64,
+}
+
 /// A place in the stack: list and position in it.
 #[derive(Clone, Copy)]
 struct Cur {
@@ -817,7 +825,7 @@ impl Machine<'_> {
         }
         lists.cut(cur);
         *steps += 1;
-        let mut taken = Vec::new();
+        let mut taken = Taken::default();
         let Some(n) = self.fast_int(lists, steps, &mut taken) else {
             return self.fast_give_back(lists, t, taken, steps);
         };
@@ -862,7 +870,7 @@ impl Machine<'_> {
     fn fast_detokenize(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
         lists.cut(cur);
         *steps += 1;
-        let mut taken = Vec::new();
+        let mut taken = Taken::default();
         loop {
             match self.fast_read(lists, steps, &mut taken) {
                 Some(Token { tok: Tok::Chr(_, Catcode::Space), .. }) => {}
@@ -918,7 +926,7 @@ impl Machine<'_> {
     fn fast_csname(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
         lists.cut(cur);
         *steps += 1;
-        let mut taken = Vec::new();
+        let mut taken = Taken::default();
         let Some((name, at, files, written_from)) = self.fast_name(lists, steps, &mut taken) else {
             return self.fast_give_back(lists, t, taken, steps);
         };
@@ -944,7 +952,7 @@ impl Machine<'_> {
     ) -> Option<bool> {
         lists.cut(cur);
         *steps += 1;
-        let mut taken = Vec::new();
+        let mut taken = Taken::default();
         lists.testing += 1;
         let holds = (|| {
             match cond {
@@ -958,7 +966,7 @@ impl Machine<'_> {
                     }
                     lists.cut(at);
                     *steps += 1;
-                    taken.push(x);
+                    taken.toks.push(x);
                     return self.fast_defined(sym);
                 }
                 // e-TeX: a name read as `\csname` reads it, looked up (the full machine interns it too).
@@ -1025,8 +1033,9 @@ impl Machine<'_> {
 
     /// Puts `op` and what its scan read back in front, and takes back their steps: the full machine
     /// reads them again. What the scan expanded stays expanded, as TeX had it.
-    fn fast_give_back(&mut self, lists: &mut Lists, op: Token, mut taken: Vec<Token>, steps: &mut u64) -> bool {
-        *steps -= 1 + taken.len() as u64;
+    fn fast_give_back(&mut self, lists: &mut Lists, op: Token, taken: Taken, steps: &mut u64) -> bool {
+        let Taken { toks: mut taken, again } = taken;
+        *steps -= 1 + taken.len() as u64 + again;
         lists.align -= taken.iter().map(brace).sum::<i64>();
         taken.insert(0, op);
         lists.stack.push(List { toks: Toks::Own(taken), pos: 0 });
@@ -1040,7 +1049,7 @@ impl Machine<'_> {
 
     /// The next token as `get_x_token` reads it: the tier expands what it handles, and gives up
     /// (`None`) at anything else that expands or is unknown. The token is taken.
-    fn fast_read(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>) -> Option<Token> {
+    fn fast_read(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken) -> Option<Token> {
         loop {
             let top = lists.stack.len() - 1;
             let (t, cur) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })?;
@@ -1049,7 +1058,7 @@ impl Machine<'_> {
                     lists.cut(cur);
                     *steps += 1;
                     lists.align += brace(&t);
-                    taken.push(t);
+                    taken.toks.push(t);
                     return Some(t);
                 }
                 // TeX pushed the test's conditional before its operands (§ 498): one opened or closed
@@ -1059,7 +1068,7 @@ impl Machine<'_> {
                 Kind::No if matches!(self.fast_meaning(t), Some(Meaning::Primitive(P::Expr(RegKind::Count)))) => {
                     lists.cut(cur);
                     *steps += 1;
-                    taken.push(t);
+                    taken.toks.push(t);
                     return Some(t);
                 }
                 Kind::No => return None,
@@ -1077,16 +1086,18 @@ impl Machine<'_> {
         self.fast_sym(t).and_then(|s| self.env.peek(s.0)).filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
     }
 
-    /// Gives the token just read back: it is read again, so its step stands, as the full machine counts it.
-    fn fast_unread(&mut self, lists: &mut Lists, t: Token, taken: &mut Vec<Token>) {
-        taken.pop();
+    /// Gives the token just read back: it is read again, so its step stands, as the full machine counts
+    /// it. A scan given back whole takes it back ([`Taken`]).
+    fn fast_unread(&mut self, lists: &mut Lists, t: Token, taken: &mut Taken) {
+        taken.toks.pop();
+        taken.again += 1;
         lists.align -= brace(&t);
         lists.stack.push(List { toks: Toks::Own(vec![t]), pos: 0 });
     }
 
     /// ⟨number⟩ (tex.web §§ 440-445): signs, then decimal digits, a `` ` `` character code, a count
     /// register, a `\chardef` constant or `\numexpr`. `None` where any part is something else.
-    fn fast_int(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>) -> Option<i64> {
+    fn fast_int(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken) -> Option<i64> {
         const WORD: i64 = (1 << 31) - 1;
         let mut negative = false;
         let t = loop {
@@ -1172,7 +1183,7 @@ impl Machine<'_> {
                 };
                 lists.cut(cur);
                 *steps += 1;
-                taken.push(c);
+                taken.toks.push(c);
                 match self.fast_read(lists, steps, taken)? {
                     x if self.fast_space(x) => {}
                     x => self.fast_unread(lists, x, taken),
@@ -1193,7 +1204,7 @@ impl Machine<'_> {
     }
 
     /// `\numexpr` (e-TeX § 3.5): terms of factors, `*` and `/` rounding, ended by an optional `\relax`.
-    fn fast_numexpr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>) -> Option<i64> {
+    fn fast_numexpr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken) -> Option<i64> {
         let (n, end) = self.fast_expr(lists, steps, taken, 0)?;
         if !matches!(self.fast_meaning(end), Some(Meaning::Primitive(P::Relax))) {
             self.fast_unread(lists, end, taken);
@@ -1202,13 +1213,7 @@ impl Machine<'_> {
     }
 
     /// An expression and the token that ends it, read once as e-TeX reads it.
-    fn fast_expr(
-        &mut self,
-        lists: &mut Lists,
-        steps: &mut u64,
-        taken: &mut Vec<Token>,
-        depth: u32,
-    ) -> Option<(i64, Token)> {
+    fn fast_expr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken, depth: u32) -> Option<(i64, Token)> {
         const WORD: i128 = (1 << 31) - 1;
         if depth > 64 {
             return None;
@@ -1255,7 +1260,7 @@ impl Machine<'_> {
     }
 
     /// A factor: a number, or an expression in parentheses (signs before either).
-    fn fast_factor(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>, depth: u32) -> Option<i64> {
+    fn fast_factor(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken, depth: u32) -> Option<i64> {
         let (mut negative, mut signed) = (false, false);
         loop {
             let t = self.fast_read(lists, steps, taken)?;
@@ -1286,7 +1291,7 @@ impl Machine<'_> {
     fn fast_the(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {
         lists.cut(cur);
         *steps += 1;
-        let mut taken = Vec::new();
+        let mut taken = Taken::default();
         let made = (|| {
             let operand = self.fast_read(lists, steps, &mut taken)?;
             let sym = self.fast_sym(operand)?;
@@ -1327,7 +1332,7 @@ impl Machine<'_> {
         &mut self,
         lists: &mut Lists,
         steps: &mut u64,
-        taken: &mut Vec<Token>,
+        taken: &mut Taken,
     ) -> Option<(String, Option<Span>, Vec<crate::engine::tex::FileId>, Option<usize>)> {
         let (mut name, mut files, mut at, mut at_written, mut written_from) =
             (String::new(), Vec::new(), None, false, None);
@@ -1374,7 +1379,7 @@ impl Machine<'_> {
         use crate::analysis::machine::{CondFrame, CondLimit};
         lists.cut(cur);
         *steps += 1;
-        let mut taken = Vec::new();
+        let mut taken = Taken::default();
         lists.testing += 1;
         let n = self.fast_int(lists, steps, &mut taken);
         lists.testing -= 1;
