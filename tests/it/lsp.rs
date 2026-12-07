@@ -7545,6 +7545,11 @@ fn yes_in_the_editor_records_yes_and_starts_the_builder() {
     server.response(id);
     let written = std::fs::read_to_string(config.join("satex/satex.yaml")).unwrap_or_default();
     assert!(written.contains("background: yes"), "{written}");
+    // The server starts the builder on a thread of its own: it may not hold its lock yet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while satex::cli::cache::background::status(&cache).0 == "not started" && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     assert_eq!(crate::cache_background::settle(&cache), "done");
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);

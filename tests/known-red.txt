@@ -6,8 +6,6 @@
 # == soundness ==
 
 # == precision ==
-# owner main session (round 2 2026-12-05, root B): pages widened to intervals in run 3 reach biblatex's back reference dedup lists (\ifstrequal on overlapping typed pages); readers then cut arguments in typed text holes, 7.7k forks, false raised-error and unterminated-conditional/missing-endcsname. Join-as-repetition tried, no effect (S/th1204/patches/b1-repeat-join.patch). Report S/th1204/round2/report.md.
-documents::back_references_of_moving_pages_raise_no_error
 # owner pgf (opus 2026-11-26, digit walk): with scan_fraction reading an unknown-digit char as a place (no stray `?pt` text), pgfmath's walk over `\w`'s printed fraction (tied to its dimen 1..5pt) spells it one plain unknown digit at a time, so the tie is lost and `\w*2+3` may reach 14.99999. Needs fraction places as slices of the printed fraction (like slice_token for integers). MWE S/lars-now/m5/pk.tex.
 termination::convergence::pgfmath_keeps_the_bound_of_a_random_operand
 # owner pgf (found by night 2026-11-22, root of the digit-walk cluster): `\csname` over a typed digit in a small interval parts a path per value (exec.rs name_step) and per name (scan_csname_chars) at every lookup, though the names hold one meaning: 40 forks for 3 lookups of a digit in 0..3, 0 for one in 0..9. Keeping such names one token (one_of_spelled) takes the ledger's signed count from 2548 to 259 forks but lets arms join earlier and lose their pairing (tikz_bend 7 s -> 58 s). Experiment + traces: S/night/p2-experiment.patch, S/night/LAND.md.
@@ -21,6 +19,7 @@ documents::four_pgfmath_divides_of_two_intervals_stay_on_few_forks
 # owner reds (one-of class): parting a one-of at `#1.#2` by dark/far/inside (sound, tagfix) forks on every pass, 1109 forks against 439. Log S/reds/log.md.
 documents::pgfmath_divides_learn_past_their_scratch_names
 # owner lua (precision land-03, 2026-11-21): string compares of unknown text now have their three results under LuaTeX (a run per outcome), Lua stops 966 -> 95 on the document, no run is out of step. Left: luaotfload.lua:103 stops at `status.safer_option ~= 0` after it wrote, so `fonts` is missing, tagpdf.lua:119 (`fonts.hashes`) stops the module and `ltx.__tag` is never made: 61 `alloctag` runs are unknown text, garbage props and messages (9.7k forks at expl3 12205 `\__iow_wrap_do:`), limits.seconds at tagpdf.sty:1770. Next: `status` values the engine fixes (safer_option), then what luaotfload meets next; reading a tainted global as the unknown value hangs lua::luacode_environments (tried). MWE S/precision/mwe/lua, log S/precision/log.md.
+# audit 2026-12-07: the failing assert is the missing finding tagged-math-without-mathml (tagging.rs:416, 0 vs 1).
 tagging::lualatex_without_unicode_math_writes_no_mathml
 # owner reds (speed): l3backend-pdftex.def is an `\input`, not a package, so no cache serves it; caching library inputs needs body-time facts in the segment (12 tests differed cold vs cached).
 package_cache::the_backend_loaded_by_begin_document_is_served_from_a_cache
@@ -32,12 +31,15 @@ documents::tcolorbox_of_unknown_height_keeps_its_anchors_local
 # owner pgf (Root D): the parser's digit rests keep forking.
 documents::graph_arrow_to_a_node_of_unknown_width_joins_its_digit_arms
 # owner Root M (2026-12-01): ends in 10.5M steps on 12 paths (sibling passes no longer counted, see the bound test beside it). Left: false errors. A path that drew its last part (horizontal mode, \tcb@split@next = \relax) joins one still splitting (vertical, \tcb@split@start) at \tcb@split@next; the join loses which mode went with which meaning, \tcb@before@unbroken then errs (missing number, tcbbreakable 298), contain_fault cuts the call with 2 groups open. 2026-12-02: paths in other modes no longer merge (partner), and a test of two printed dimensions teaches their difference (relate_typed); left: pdflatex raises nothing at any height, but \tcb@h@total prints as a sign-straddling dimension (no fraction link, so no narrowing), and joins of printed dimensions become untyped text (text of: dso+), so \tcb@check@for@final@box reaches \enlargethispage with any height. Next: link straddling prints (sign-aware fraction_of) and join printed dimensions into the print of their hull.
+# audit 2026-12-07: new messages: "\AfterBoxGroupsClosed is undefined", script-outside-math latex.ltx:595:33; missing-number tcbbreakable.code.tex:298; 8.66M steps.
 documents::a_breakable_blanker_box_around_a_rule_of_unknown_height_ends
 # owner pgf (Root A): 14 paths remain, arms of xcolor's clamps meet only at the line's end.
 termination::convergence::colorlet_of_an_unknown_pgfmath_result
 # owner loophead (was pgf; crashfix 2026-11-22: no longer aborts, now slow): in the second build run thirty nodes end with 27 paths waiting at `\clearpage`, past any time; stack samples: path switching (Env::resume under loop_head) and Env::unfold -> widen_in_place.
+# audit 2026-12-07: now fails in 90 s with "the end was not reached" (file-ended, \fi inserted; paths-widened >8 paths waited), no longer the slow 27 paths at \clearpage.
 termination::convergence::tikz_nodes_of_unknown_width
 # owner pgf (precision land-01, 2026-11-21): the printed fraction now keeps its dimen when read back whole (semantics::a_printed_interval_dimen_read_back_keeps_its_bound green). Left here: pgfmath's parser walks the printed digits (2.5k forks, 39 paths for one signed count), so the result is cut to any number text. MWE S/precision/mwe/c1.
 documents::pgfmath_signed_random_count_plus_a_constant_stays_in_range
 # owner pgf: pgfmath's operation stack is joined at a loop head as a one-of, a pop takes `neg` or the empty operator (missing-number at pgfmathparser:803).
+# audit 2026-12-07: now ends on limits.seconds (600 s, 28.6M steps); missing-number still at pgfmathparser.code.tex:830/831/200, runaway-argument :299/:856.
 documents::tikz_bend_to_a_point_of_unknown_width_closes_the_picture
