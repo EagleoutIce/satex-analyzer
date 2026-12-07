@@ -36,7 +36,7 @@ documents::a_breakable_blanker_box_around_a_rule_of_unknown_height_ends
 # owner pgf (Root A): 14 paths remain, arms of xcolor's clamps meet only at the line's end.
 termination::convergence::colorlet_of_an_unknown_pgfmath_result
 # owner loophead (was pgf; crashfix 2026-11-22: no longer aborts, now slow): in the second build run thirty nodes end with 27 paths waiting at `\clearpage`, past any time; stack samples: path switching (Env::resume under loop_head) and Env::unfold -> widen_in_place.
-# audit 2026-12-07: now fails in 90 s with "the end was not reached" (file-ended, \fi inserted; paths-widened >8 paths waited), no longer the slow 27 paths at \clearpage.
+# audit 2026-12-07 (bisect: same at 4a2c2312, not a regression): `\colorlet{c1}{blue!\pgfmathresult!red}` drops the call at xcolor.sty:122 (`\XC@sdef`, argument-ends-in-unknown x8 via `\XC@c@lcR` at :479), so `fill=c\i` reads 5 args of unknown text in `\pgf@setfillcolor` (pgfcoregraphicstate.code.tex:168) and `\csname pgfsys@color@#4@fill` gives missing-endcsname x15; conditionals lost, file-ended, paths-widened at the \foreach, end not reached. Same root as colorlet_of_an_unknown_pgfmath_result. Doc S/tikzn-doc.
 termination::convergence::tikz_nodes_of_unknown_width
 # owner pgf (precision land-01, 2026-11-21): the printed fraction now keeps its dimen when read back whole (semantics::a_printed_interval_dimen_read_back_keeps_its_bound green). Left here: pgfmath's parser walks the printed digits (2.5k forks, 39 paths for one signed count), so the result is cut to any number text. MWE S/precision/mwe/c1.
 documents::pgfmath_signed_random_count_plus_a_constant_stays_in_range
