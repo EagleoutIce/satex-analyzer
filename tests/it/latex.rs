@@ -2948,6 +2948,28 @@ fn a_replayed_call_logs_only_the_reads_its_run_logged() {
     assert_eq!(body(&analysis, "a"), "1");
 }
 
+/// Intuition: a kept effect replays a call's assignments, not the hooks its run fed, so a call
+/// that made a fact in the user's files keeps nothing. Three lists with one item each: every
+/// `\item` meets the same state, and each is a list item fact with its number. Pins kept effects
+/// that checked only definition and expansion facts: a replayed `\item` lost its list item (and a
+/// carried one its label), so `hand-written-reference` offered nothing for "see item 1".
+#[test]
+fn a_call_that_made_a_fact_in_the_document_is_not_replayed_without_it() {
+    if !installed() {
+        return;
+    }
+    let mut cfg = crate::support::config();
+    cfg.limits.call_memo_steps = 1;
+    let list = "\\begin{enumerate}\n\\item a\n\\end{enumerate}\n";
+    let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\\end{{document}}\n", list.repeat(3));
+    let path = crate::support::tmp_root().join(format!("memo-items-{}.tex", std::process::id()));
+    std::fs::write(&path, &source).unwrap();
+    let analysis = Machine::analyze(&source, Some(&path), &cfg);
+    let _ = std::fs::remove_file(&path);
+    let values: Vec<_> = analysis.facts.items.iter().map(|i| i.value).collect();
+    assert_eq!(values, [Some((1, 1)); 3], "{:?}", analysis.call_memo);
+}
+
 /// A PDF file of `objects` (numbered from 1, the first the catalog) with
 /// its cross-reference table.
 fn pdf_file(objects: &[&str]) -> Vec<u8> {

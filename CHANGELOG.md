@@ -9,7 +9,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### The build on a terminal
 
-- `feat` **`satex compile` opens a full-screen view on a terminal.** Panes for passes, log, diagnostics and files scroll with keys and mouse, `Enter` opens `file:line` in `$EDITOR`, `?` lists the keys. Unicode, colour and links follow the terminal, and bars estimate from the last build with `pass k/n` and an eta. `--no-tui` keeps the lines.
+- `feat` **`satex compile` opens a full-screen view on a terminal.** It shows the running pass, the findings and the files written. `d`, `l`, `p` and `f` open the diagnostics, log, passes and files, which scroll with keys and mouse, `Enter` opens `file:line` in `$EDITOR`, `?` lists the keys. Unicode, colour and links follow the terminal, and bars estimate from the last build with `pass k/n` and an eta. `--no-tui` keeps the lines.
+- `feat` **A pass that prints nothing says what it waits on.** After 3 s without output the view names the lock a `flock` waits for or the tool a shell escape runs, and drops the estimate.
 
 ### Findings while a run goes on
 
@@ -123,6 +124,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `fix` **A call kept for replay keeps the facts it made in the document.** A replayed `\item` lost its list item, so the reference fix had nothing to offer for "see item 1" in a second list.
 - `perf` **Kept call effects share what they read.** A computation-heavy TikZ picture takes about 20 % less peak memory.
 - `perf` **Kept call effects are checked with less work.** About 5 % less time per step in long computations.
 - `perf` **Repeated TikZ pictures keep their replays.** A full store of kept call effects drops the least recently used, not all, a call keeps up to 64 states, and a kept effect holds each site it expanded once with a count: a document with 8 copies of one picture takes about 10 % fewer steps and 23 % less peak memory.

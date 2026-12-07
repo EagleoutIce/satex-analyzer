@@ -120,7 +120,7 @@ pub(crate) struct MemoStart {
     stand: Stand,
     /// [`Machine::natural`]'s looks at the start.
     looks: u64,
-    facts: [usize; 5],
+    facts: [usize; 12],
     /// The kept effect this run checks (`limits.call_memo_verify`).
     verify: Option<(Rc<Memo>, Sym)>,
     /// [`Machine::memo_said`]'s length at the start.
@@ -1605,20 +1605,45 @@ impl Machine<'_> {
         }
     }
 
-    fn fact_lens(&self) -> [usize; 5] {
+    fn fact_lens(&self) -> [usize; 12] {
         let f = &self.out.facts;
-        [f.defs.len(), f.expansions.len(), f.vars.len(), f.literals.len(), f.letters.len()]
+        [
+            f.defs.len(),
+            f.expansions.len(),
+            f.vars.len(),
+            f.literals.len(),
+            f.letters.len(),
+            f.occurrences.len(),
+            f.items.len(),
+            f.quantities.len(),
+            f.colors.len(),
+            f.color_uses.len(),
+            f.groups.len(),
+            f.label_counters.len(),
+        ]
     }
 
     /// Whether a fact since `from` lies in the user's files: a kept effect
     /// does not say it again at another call's place.
-    fn facts_mine(&mut self, from: [usize; 5]) -> bool {
+    /// Every table a run's hooks fill is here: a replay runs no hook ([`crate::analysis::observe`]),
+    /// so a fact the call made in the user's files would be lost where it replays.
+    fn facts_mine(&mut self, from: [usize; 12]) -> bool {
         let f = &self.out.facts;
+        // a counter named for labels has no place: any is the user's
+        if f.label_counters.len() > from[11] {
+            return true;
+        }
         let mut files: Vec<_> = (f.defs.iter_from(from[0]).map(|d| d.span.file))
             .chain(f.expansions.iter_from(from[1]).map(|e| e.span.file))
             .chain(f.vars[from[2]..].iter().map(|v| v.span.file))
             .chain(f.literals.iter_from(from[3]).map(|l| l.at.file))
             .chain(f.letters[from[4]..].iter().map(|l| l.0.file))
+            .chain(f.occurrences.iter_from(from[5]).map(|o| o.span.file))
+            .chain(f.items[from[6]..].iter().map(|i| i.span.file))
+            .chain(f.quantities[from[7]..].iter().map(|q| q.span.file))
+            .chain(f.colors.iter_from(from[8]).map(|c| c.span.file))
+            .chain(f.color_uses.iter_from(from[9]).map(|c| c.span.file))
+            .chain(f.groups[from[10]..].iter().map(|g| g.0.file))
             .collect();
         files.sort_unstable();
         files.dedup();
