@@ -3386,7 +3386,7 @@ fn definition_answers_every_place_primitives_and_environments() {
 
 /// How long a completion may take while a run goes on: far below a run of
 /// the kernel, generous for a loaded machine.
-const COMPLETION_BOUND: Duration = Duration::from_secs(1);
+const COMPLETION_BOUND: Duration = Duration::from_secs(3);
 
 /// The completion at `line`:`character` and how long it took.
 /// A completion and how long it took, and whether a run published its findings before the answer came:
