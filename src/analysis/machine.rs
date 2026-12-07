@@ -2421,6 +2421,10 @@ pub struct Machine<'a> {
     /// A cell's `&` or `\cr` read where it is as at the cell's start ends
     /// the cell there (§ 342): [`Machine::template_end_read`].
     pub(crate) align_state: i64,
+    /// Tokens given back last that are read again without a step ([`Machine::unread_uncounted`]).
+    pub(crate) uncounted: Vec<Token>,
+    /// Such a token was read since the driver last charged ([`Machine::charge`]).
+    pub(crate) reread: bool,
     /// The `align_state` the cell being read began with, while its `v`
     /// part is still to come: where a read may end the cell.
     pub(crate) cell_base: Option<i64>,

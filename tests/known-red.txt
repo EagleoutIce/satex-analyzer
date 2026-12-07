@@ -4,6 +4,8 @@
 # entry: owner, root guess, MWE. S = target/scratch. Clean with target/scratch/reds/ledger-clean.py.
 
 # == soundness ==
+# owner main session (2026-12-07, found by step parity): a line-budget cut at a paragraph's start (inside the kernel's hooks, expl3-code.tex:8181 \begingroup left open) makes `\newcommand\foo` after it leave `\foo` undefined on an exact path. Was hidden by step counts (HEAD shows it at budget 1000). MWE in the test.
+termination::a_cut_where_a_paragraph_starts_keeps_later_definitions
 
 # == precision ==
 # owner main session (round 2 2026-12-05, root B): pages widened to intervals in run 3 reach biblatex's back reference dedup lists (\ifstrequal on overlapping typed pages); readers then cut arguments in typed text holes, 7.7k forks, false raised-error and unterminated-conditional/missing-endcsname. Join-as-repetition tried, no effect (S/th1204/patches/b1-repeat-join.patch). Report S/th1204/round2/report.md.

@@ -1342,31 +1342,66 @@ Some text with microtype protrusion and expansion.
     }
 }
 
-/// A line-budget cut that drops no list (the lists left called the
-/// document's text: a `\@ifstar`/`\@ifnextchar` look ahead) widens only
-/// what was written since that text, never every name: `\newcommand` stays
-/// the kernel's, so `\foo` is defined after the cut.
-#[test]
-fn cut_after_a_look_ahead_keeps_earlier_definitions() {
+/// The names expanded as undefined on an exact path, and where each cut fell, when the
+/// look-ahead document below runs with `budget` steps a line.
+fn look_ahead_cut(budget: u64) -> (Vec<String>, Vec<(u32, u32)>) {
     let mut cfg = Config {
         load: satex::project::config::Load { packages: false, classes: false, ..Default::default() },
         ..crate::support::config()
     };
-    cfg.limits.line_steps = 300;
+    cfg.limits.line_steps = budget;
     let analysis = Machine::analyze(
         "\\makeatletter\\def\\h{\\@ifstar\\hh\\hh}\\def\\hh#1{\\@ifnextchar[\\relax\\relax}\\makeatother\n\
          \\h*{T}\\h{U}\\h{V} x \\newcommand\\foo{x}\\foo\n",
         None,
         &cfg,
     );
-    let never: Vec<_> = analysis
+    let never = analysis
         .facts
         .expansions
         .iter()
         .filter(|e| e.meaning == satex::analysis::facts::MeaningKind::Undefined)
         .map(|e| analysis.interner.name(e.name).to_string())
         .collect();
+    let cuts = analysis
+        .facts
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "line-budget-cut")
+        .map(|d| (d.span.line, d.span.col))
+        .collect();
+    (never, cuts)
+}
+
+/// The look-ahead line of [`look_ahead_cut`].
+const LOOK_AHEAD_LINE: u32 = 2;
+
+/// A budget whose cut on the look-ahead line falls in `\h{V}`'s look-ahead.
+const LOOK_AHEAD_BUDGET: u64 = 200;
+
+/// A budget whose cut on the look-ahead line falls where the paragraph starts, at `x`.
+const PARAGRAPH_BUDGET: u64 = 300;
+
+/// Intuition: a line-budget cut that drops no list (the lists left called the document's text:
+/// a `\@ifstar`/`\@ifnextchar` look ahead) widens only what was written since that text, never
+/// every name: `\newcommand` stays the kernel's, so `\foo` is defined after the cut. Pins a cut
+/// that widened every name.
+#[test]
+fn cut_after_a_look_ahead_keeps_earlier_definitions() {
+    let (never, cuts) = look_ahead_cut(LOOK_AHEAD_BUDGET);
+    assert!(cuts.iter().any(|&(line, _)| line == LOOK_AHEAD_LINE), "no cut in the look-ahead: {cuts:?}");
     assert!(never.is_empty(), "undefined on an exact path: {never:?}");
+}
+
+/// Intuition: a cut where a paragraph starts (`\everypar` and the kernel's hooks, an expl3
+/// group open) leaves the run approximate, not exact: `\newcommand\foo` after it still defines
+/// `\foo`, or the path is marked as approximated. Pins `\foo` expanded as undefined on an exact
+/// path after such a cut (a false error).
+#[test]
+fn a_cut_where_a_paragraph_starts_keeps_later_definitions() {
+    let (never, cuts) = look_ahead_cut(PARAGRAPH_BUDGET);
+    assert!(cuts.iter().any(|&(line, _)| line == LOOK_AHEAD_LINE), "no cut on the line: {cuts:?}");
+    assert!(never.is_empty(), "undefined on an exact path: {never:?} (cuts {cuts:?})");
 }
 
 /// Lint probes share the run's clock: past `limits.seconds` they stop at

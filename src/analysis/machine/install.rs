@@ -546,6 +546,12 @@ impl<'a> Machine<'a> {
         };
         self.forget_facts();
         (self.halted, self.out.exhausted) = (stopped, stopped);
+        if self.cfg.verbose >= 2 {
+            crate::util::progress::note!(
+                "satex: kernel built in {kernel_steps} steps, {} by the fast tier",
+                self.fast.read
+            );
+        }
         let format = FormatInfo {
             source: source.display().to_string(),
             definitions: self.env.meaning_count(),

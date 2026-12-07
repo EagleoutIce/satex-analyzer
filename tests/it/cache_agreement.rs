@@ -618,9 +618,9 @@ fn a_kernel_cache_serves_every_document_setting_and_only_where_its_files_are_fou
 
 /// Intuition: the fast path is TeX on concrete input, which is what the full machine does
 /// there, so the kernel is the same kernel whichever read it: byte for byte the same cache
-/// file. It counts the tokens TeX reads, never more than the full machine, which reads a
-/// token it put back a second time. Pins a fast path that binds an argument or leaves a
-/// name otherwise than the full machine.
+/// file. Both count the tokens TeX reads: a token the full machine gives back only to read it
+/// again for expansion is one step, as in TeX. Pins a fast path that binds an argument or
+/// leaves a name otherwise than the full machine, and a step count that depends on which one ran.
 #[test]
 fn the_fast_path_builds_the_kernel_the_full_machine_builds() {
     if !installed() {
@@ -631,7 +631,12 @@ fn the_fast_path_builds_the_kernel_the_full_machine_builds() {
     let (a, b) = (analyze(&fast, "\\relax\n", &config(&fast)), analyze(&full, "\\relax\n", &off));
     let format = |a: &Analysis| a.format.clone().filter(|f| !f.cached).expect("a kernel built here");
     let bytes = |a: &Analysis| std::fs::read(format(a).cache.expect("a kernel cache")).expect("the kernel cache");
-    assert!(format(&a).steps < format(&b).steps, "the fast path expanded nothing");
+    assert!(format(&a).fast > 0, "the fast path expanded nothing");
+    // A drift of a step here and there in expl3 is still open (~/satex-plan.md): bounded, so a
+    // construct counted otherwise on every use shows. The constructs found are pinned exactly
+    // ([`the_fast_path_counts_the_tokens_tex_reads`]).
+    let (x, y) = (format(&a).steps, format(&b).steps);
+    assert!(x.abs_diff(y) * DRIFT <= y, "the two count steps otherwise: {x} / {y}");
     assert!(bytes(&a) == bytes(&b), "the fast path built another kernel");
     let _ = (std::fs::remove_dir_all(fast), std::fs::remove_dir_all(full));
 }
@@ -640,14 +645,22 @@ fn the_fast_path_builds_the_kernel_the_full_machine_builds() {
 /// as `piece` `n` times, then `used` `uses` times. The tier reads token lists, not files, so
 /// the pieces stand in a macro. What the full machine read of the build, and the fast tier.
 fn own_kernel(defs: &str, piece: &str, n: usize, used: &str, uses: usize) -> (u64, u64) {
-    let dir = project(&format!("own-kernel-{}-{n}-{uses}", piece.len() + used.len() + defs.len()));
+    own_kernel_by(defs, piece, n, used, uses, true)
+}
+
+/// [`own_kernel`], with the fast tier on or off.
+fn own_kernel_by(defs: &str, piece: &str, n: usize, used: &str, uses: usize, fast: bool) -> (u64, u64) {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    (defs, piece, used, fast).hash(&mut h);
+    let dir = project(&format!("own-kernel-{:x}-{n}-{uses}", h.finish()));
     let kernel = format!(
         "\\catcode`\\{{=1 \\catcode`\\}}=2 \\catcode`\\#=6\n{defs}\n\\def\\pieces{{{}}}\n{}\n",
         piece.repeat(n),
         used.repeat(uses)
     );
     std::fs::write(dir.join("plain.tex"), kernel).expect("plain.tex");
-    let cfg = Config { kernel: Some(satex::plugins::Kernel::Plain), ..config(&dir) };
+    let cfg = Config { kernel: Some(satex::plugins::Kernel::Plain), fast, ..config(&dir) };
     let format = analyze(&dir, "\\relax\n", &cfg).format.filter(|f| !f.cached).expect("a kernel built here");
     let _ = std::fs::remove_dir_all(dir);
     (format.steps - format.fast, format.fast)
@@ -655,6 +668,42 @@ fn own_kernel(defs: &str, piece: &str, n: usize, used: &str, uses: usize) -> (u6
 
 /// How often the tests below repeat their piece.
 const PIECES: usize = 8;
+
+/// The LaTeX kernel's build may differ by one step in this many between the tiers.
+const DRIFT: u64 = 2000;
+
+/// Intuition: TeX reads each token once, and both tiers count what TeX reads, so a kernel
+/// built with the fast tier or without it takes the same steps. Each piece once cost one tier
+/// a step more per use: an operand test's own step counted twice (`\ifdefined`, `\ifnum`,
+/// `\ifcsname`), a token given back by the tier and read again, a general text's brace read
+/// again, the `\relax` ending `\numexpr` read three times, `\the`'s operand read twice, and an
+/// `\if` operand that expands read twice.
+#[test]
+fn the_fast_path_counts_the_tokens_tex_reads() {
+    if !installed() {
+        return;
+    }
+    let defs = "\\def\\a{\\b}\\def\\b{}\\countdef\\c=10 \\c=3 \\def\\r#1{\\if#1\\string^3\\fi}";
+    let pieces = [
+        "\\ifdefined\\a\\fi",
+        "\\ifnum1<2 \\fi",
+        "\\ifcsname a\\endcsname\\a\\fi",
+        "\\romannumeral-`0\\a",
+        "\\expandafter\\a\\the\\c",
+        "\\expandafter\\a\\detokenize{\\a}",
+        "\\ifnum\\numexpr(1+1)*2\\relax>1 \\a\\fi",
+        "\\ifnum\\c=0\\a\\fi",
+        "\\number\\the\\c",
+        "\\r a",
+    ];
+    for piece in pieces {
+        let count = |fast| {
+            let (full, tier) = own_kernel_by(defs, piece, PIECES, "\\edef\\y{\\pieces}", 1, fast);
+            full + tier
+        };
+        assert_eq!(count(true), count(false), "{piece}");
+    }
+}
 
 /// Intuition: `\string` and `\detokenize` are expansion as a macro call is: on concrete
 /// input the fast tier does what TeX does (tex.web §§ 472, 1370). So an `\edef` over

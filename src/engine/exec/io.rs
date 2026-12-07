@@ -308,7 +308,7 @@ impl Machine<'_> {
                     if let Some(sym) = t.cs()
                         && self.expandable(sym)
                     {
-                        self.unread(t);
+                        self.unread_uncounted(t);
                         if !self.step() {
                             break;
                         }

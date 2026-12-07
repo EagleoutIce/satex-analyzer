@@ -344,6 +344,16 @@ impl Machine<'_> {
             self.fast = lists;
             return false;
         }
+        // The token given back was read once already ([`Machine::unread_uncounted`]); one only
+        // given back again keeps that for the full machine's read of it.
+        if returned
+            && !(ops == 0 && lists.gave_back)
+            && self.uncounted.last().is_some_and(|u| u.tok == t.tok && u.span == t.span)
+        {
+            self.uncounted.pop();
+            self.reread = true;
+            steps = steps.saturating_sub(1);
+        }
         // What the reads leave: the token given back is taken, the base list stands further on,
         // the lists pushed since go on the input stack.
         if returned {
@@ -421,8 +431,9 @@ impl Machine<'_> {
                     return false;
                 }
                 match self.fast_kind(b) {
+                    // tex.web § 368: `b` is read, then put back for its read to come.
                     Kind::Plain => {
-                        *steps += 2;
+                        *steps += 3;
                         pre.push(a);
                         self.fast_commit(lists, c1, pre);
                         true
@@ -1004,8 +1015,10 @@ impl Machine<'_> {
         let holds = holds.filter(|&h| {
             h || self.fast_skip(&lists.stack, Cur { f: top, i: lists.stack[top].pos }, Skip::Else).is_some()
         });
-        if holds.is_none() {
-            self.fast_give_back(lists, t, taken, steps);
+        match holds {
+            None => _ = self.fast_give_back(lists, t, taken, steps),
+            // the test's own step is the caller's, as for `\iftrue`
+            Some(_) => *steps -= 1,
         }
         holds
     }
@@ -1181,16 +1194,21 @@ impl Machine<'_> {
 
     /// `\numexpr` (e-TeX § 3.5): terms of factors, `*` and `/` rounding, ended by an optional `\relax`.
     fn fast_numexpr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>) -> Option<i64> {
-        let n = self.fast_expr(lists, steps, taken, 0)?;
-        match self.fast_read(lists, steps, taken) {
-            Some(x) if matches!(self.fast_meaning(x), Some(Meaning::Primitive(P::Relax))) => {}
-            Some(x) => self.fast_unread(lists, x, taken),
-            None => return None,
+        let (n, end) = self.fast_expr(lists, steps, taken, 0)?;
+        if !matches!(self.fast_meaning(end), Some(Meaning::Primitive(P::Relax))) {
+            self.fast_unread(lists, end, taken);
         }
         Some(n)
     }
 
-    fn fast_expr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Vec<Token>, depth: u32) -> Option<i64> {
+    /// An expression and the token that ends it, read once as e-TeX reads it.
+    fn fast_expr(
+        &mut self,
+        lists: &mut Lists,
+        steps: &mut u64,
+        taken: &mut Vec<Token>,
+        depth: u32,
+    ) -> Option<(i64, Token)> {
         const WORD: i128 = (1 << 31) - 1;
         if depth > 64 {
             return None;
@@ -1231,10 +1249,7 @@ impl Machine<'_> {
             match op.tok {
                 Tok::Chr('+', Catcode::Other) => add = 1,
                 Tok::Chr('-', Catcode::Other) => add = -1,
-                _ => {
-                    self.fast_unread(lists, op, taken);
-                    return Some(sum as i64);
-                }
+                _ => return Some((sum as i64, op)),
             }
         }
     }
@@ -1251,13 +1266,9 @@ impl Machine<'_> {
                 // e-TeX: a sign belongs to a number, so `-(` is "Missing number", the full machine's.
                 Tok::Chr('(', Catcode::Other) if signed => return None,
                 Tok::Chr('(', Catcode::Other) => {
-                    let n = self.fast_expr(lists, steps, taken, depth + 1)?;
-                    loop {
-                        match self.fast_read(lists, steps, taken)? {
-                            x if self.fast_space(x) => {}
-                            Token { tok: Tok::Chr(')', Catcode::Other), .. } => break,
-                            _ => return None,
-                        }
+                    let (n, end) = self.fast_expr(lists, steps, taken, depth + 1)?;
+                    if !matches!(end.tok, Tok::Chr(')', Catcode::Other)) {
+                        return None;
                     }
                     return Some(if negative { -n } else { n });
                 }

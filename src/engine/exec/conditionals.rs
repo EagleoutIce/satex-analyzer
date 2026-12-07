@@ -364,7 +364,7 @@ impl Machine<'_> {
         // A look-ahead TeX does not make: both operands go back as they
         // were read, behind their markers.
         let back = |m: &mut Self, t: Token, marked: bool| {
-            if marked { m.unread_noexpanded(t) } else { m.unread(t) }
+            if marked { m.unread_noexpanded(t) } else { m.unread_uncounted(t) }
         };
         if let Some(b) = b
             && !split_b
@@ -1143,7 +1143,7 @@ impl Machine<'_> {
                 // `\let\bgroup={` makes the control sequence that character.
                 Meaning::Char(c, cat) => return one((c as u32, cat as u8)),
                 meaning if self.expandable_meaning(&meaning) => {
-                    self.unread(token);
+                    self.unread_uncounted(token);
                     if !self.step() {
                         return None;
                     }

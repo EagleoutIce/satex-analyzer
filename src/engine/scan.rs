@@ -210,7 +210,8 @@ impl Machine<'_> {
             if !self.expandable_meaning(&meaning) {
                 return Some(token);
             }
-            self.unread(token);
+            // read again to be expanded: one step, as in TeX
+            self.unread_uncounted(token);
             self.fast.many = true;
             if !self.step() {
                 return None;
@@ -237,7 +238,7 @@ impl Machine<'_> {
             if !self.expandable_meaning(&meaning) || matches!(&meaning, Meaning::Macro(m) if m.protected) {
                 return Some(token);
             }
-            self.unread(token);
+            self.unread_uncounted(token);
             if !self.step() {
                 return None;
             }

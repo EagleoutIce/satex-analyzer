@@ -109,7 +109,8 @@ impl<'a> Machine<'a> {
     pub fn skip_spaces(&mut self) {
         while let Some(t) = self.next_token() {
             if !t.is_space() {
-                self.unread(t);
+                // TeX keeps it as the token read (tex.web § 393): one step
+                self.unread_uncounted(t);
                 return;
             }
         }

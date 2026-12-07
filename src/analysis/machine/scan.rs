@@ -975,7 +975,8 @@ impl<'a> Machine<'a> {
                         return true;
                     }
                 }
-                self.unread(token);
+                // Read again to be expanded: TeX reads it once (tex.web § 478), so one step stands.
+                self.unread_uncounted(token);
                 self.fast.many = true;
                 return self.step();
             }

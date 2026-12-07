@@ -246,6 +246,8 @@ impl<'a> Machine<'a> {
             stream_lines: HashMap::default(),
             held_tokens: 0,
             align_state: 0,
+            uncounted: Vec::new(),
+            reread: false,
             cell_base: None,
             noexpanded: None,
             read_at: Span::default(),

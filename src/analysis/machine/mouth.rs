@@ -119,6 +119,11 @@ impl<'a> Machine<'a> {
             return None;
         }
         let timed = self.out.timings.is_enabled();
+        let again = match self.input.last() {
+            Some(Frame::Returned(_)) => !timed && self.reread_now(),
+            Some(Frame::Tokens { .. }) => self.reread_now(),
+            _ => false,
+        };
         let t = match self.input.last_mut()? {
             Frame::Tokens { toks, pos, expanding, .. } => {
                 let t = *toks.get(*pos)?;
@@ -137,8 +142,10 @@ impl<'a> Machine<'a> {
             }
             _ => return None,
         };
-        self.out.steps += 1;
-        self.read += 1;
+        if !again {
+            self.out.steps += 1;
+            self.read += 1;
+        }
         if self.out.timings.is_enabled() {
             self.out.timings.count_token();
         }
@@ -183,8 +190,10 @@ impl<'a> Machine<'a> {
         if self.over_budget() || self.scan_stop.is_some_and(|j| self.scans.len() > j) {
             return None;
         }
-        self.out.steps += 1;
-        self.read += 1;
+        if !self.reread_now() {
+            self.out.steps += 1;
+            self.read += 1;
+        }
         // a language server answers from its last analysis meanwhile, even inside one long command
         if self.out.steps & PAUSE_MASK == 0 {
             crate::util::progress::pause_if_due();
@@ -684,6 +693,32 @@ impl<'a> Machine<'a> {
         self.unread(Token::new(Tok::Cs(self.dont_expand), token.span));
     }
 
+    /// [`Machine::unread`] of a token read only to be handed to what reads it next, where TeX
+    /// reads it once: its read is taken back, so the read that follows is its one step.
+    pub(crate) fn unread_uncounted(&mut self, token: Token) {
+        self.unread(token);
+        self.uncounted.push(token);
+    }
+
+    /// Whether the read about to be made takes a token [`Machine::unread_uncounted`] gave back:
+    /// it is then no step. Any other read forgets them: what took them read none again.
+    pub(super) fn reread_now(&mut self) -> bool {
+        let Some(&want) = self.uncounted.last() else { return false };
+        let next = match self.input.last() {
+            Some(Frame::Returned(back)) => back.last(),
+            Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos),
+            _ => None,
+        };
+        let same = next.is_some_and(|t| t.tok == want.tok && t.span == want.span);
+        if same {
+            self.uncounted.pop();
+            self.reread = true;
+        } else {
+            self.uncounted.clear();
+        }
+        same
+    }
+
     /// `back_input` (tex.web § 325). A token read from behind `\noexpand`'s
     /// marker goes back without the marker, since the read consumed it. So
     /// `\count1=1\noexpand\x` expands `\x` afterwards.
@@ -821,7 +856,8 @@ impl<'a> Machine<'a> {
 
     pub fn peek(&mut self) -> Option<Token> {
         let t = self.next_token()?;
-        self.unread(t);
+        // a look, not a read of TeX's: the read that follows is its one step
+        self.unread_uncounted(t);
         Some(t)
     }
 

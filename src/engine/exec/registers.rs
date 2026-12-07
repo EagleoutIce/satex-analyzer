@@ -513,7 +513,8 @@ impl Machine<'_> {
             match token.tok {
                 Tok::Chr(_, Catcode::Space) => continue,
                 Tok::Chr(_, Catcode::Begin) => {
-                    self.unread(token);
+                    // read again as the text's brace: TeX reads it once
+                    self.unread_uncounted(token);
                     let body = self.read_undelimited();
                     // Token list overflow ends run (tex.web § 120).
                     if body.len() >= self.cfg.limits.held_tokens {
@@ -525,7 +526,7 @@ impl Machine<'_> {
                     Meaning::Primitive(Primitive::Relax) => continue,
                     // tex.web §§ 473, 403: `scan_left_brace` takes an implicit `{`.
                     Meaning::Char(c, Catcode::Begin) => {
-                        self.unread(Token::new(Tok::Chr(c, Catcode::Begin), token.span));
+                        self.unread_uncounted(Token::new(Tok::Chr(c, Catcode::Begin), token.span));
                         continue;
                     }
                     // `\toks1=\toks0` copies the other register, by number or `\toksdef` name.
@@ -543,7 +544,7 @@ impl Machine<'_> {
                         return self.toks_of(storage, token.span);
                     }
                     meaning if self.expandable_meaning(&meaning) => {
-                        self.unread(token);
+                        self.unread_uncounted(token);
                         self.fast.many = true;
                         if !self.step() {
                             return Vec::new();

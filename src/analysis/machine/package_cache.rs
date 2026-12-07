@@ -1976,6 +1976,9 @@ impl Machine<'_> {
             // (as a cell is) is cached.
             align_state: _,
             cell_base: _,
+            // set only between a give-back and the read that follows it
+            uncounted: _,
+            reread: _,
             held_tokens,
             noexpanded,
             def_body_depth,

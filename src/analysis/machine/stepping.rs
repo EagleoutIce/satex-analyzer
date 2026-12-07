@@ -408,12 +408,16 @@ impl<'a> Machine<'a> {
 
     /// The one place work besides reading tokens is paid: a driver
     /// iteration that read no token (a re-meet, a summary pass, a join, a
-    /// resume) costs one step. So `limits.steps` bounds every loop.
+    /// resume) costs one step's walk. So the line guard bounds every loop.
     /// The map entries a join, compare or resume walks are paid too, to the
     /// line, so many paths waiting at one line cannot stall it.
     pub(in crate::analysis) fn charge(&mut self, mark: &mut u64) {
-        if self.out.steps == *mark {
-            self.out.steps += 1;
+        // A token read again without a step ([`Machine::unread_uncounted`]) was a read.
+        let reread = std::mem::take(&mut self.reread);
+        // Paid as work, not as a read: the steps count the tokens TeX reads, the same
+        // whichever tier read them, and the line pays for both ([`Machine::guard_line`]).
+        if self.out.steps == *mark && !reread {
+            self.walked += self.walk_per_step();
         }
         *mark = self.out.steps;
         self.walked += self.env.walked.take();

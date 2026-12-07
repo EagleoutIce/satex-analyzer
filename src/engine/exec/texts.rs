@@ -13,7 +13,8 @@ impl Machine<'_> {
         };
         match cs {
             Some(sym) if self.expandable(sym) && !self.read_noexpanded(token) => {
-                self.unread(token);
+                // read again to be expanded: one step, as in TeX
+                self.unread_uncounted(token);
                 self.step();
             }
             // An unknown meaning may expand to anything, unless every meaning a
@@ -327,7 +328,8 @@ impl Machine<'_> {
                     }
                     (TextOf::Meaning, Tok::Chr(c, cat)) => char_meaning_text(c, cat),
                     (TextOf::The, _) => {
-                        self.unread(token);
+                        // read again by `the_tokens`: TeX reads it once
+                        self.unread_uncounted(token);
                         let tokens = self.the_tokens(span);
                         self.unread_all(&tokens);
                         return;
@@ -359,7 +361,7 @@ impl Machine<'_> {
                 }
                 break sym;
             }
-            self.unread(token);
+            self.unread_uncounted(token);
             if !self.step() {
                 return Vec::new();
             }
