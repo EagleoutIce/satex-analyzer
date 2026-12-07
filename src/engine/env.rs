@@ -2826,6 +2826,14 @@ impl Env {
         self.slots.get(sym as usize).cloned().flatten()
     }
 
+    /// [`Env::slot_at`] for a record of what a call did: a copy the run's rest does not depend
+    /// on, so no use ([`Env::touched`]). Whoever takes the record must drop it where the name
+    /// may differ ([`crate::analysis::machine::Machine::records_onto`]).
+    pub fn slot_recorded(&self, sym: u32) -> Option<Binding> {
+        self.memo_log(sym, true);
+        self.slots.get(sym as usize).cloned().flatten()
+    }
+
     /// Continues as if `sym` held `slot`, e.g. a loop head's state joined with
     /// what the loop reached there, which is more than this path knows. Not an
     /// assignment, so the save stack is not involved.

@@ -202,23 +202,34 @@ fn summed(between: &str, rejoin: bool) -> (Option<String>, u64) {
 
 /// [`summed`], the file `steady` or not.
 fn summed_as(between: &str, rejoin: bool, steady: bool) -> (Option<String>, u64) {
+    summed_in(between, rejoin, steady, false)
+}
+
+/// [`summed_as`], the lines that open and sum the file in a file of their own the main file
+/// `\input`s when `inputs`: the call of `\input` is open where the build file is read.
+fn summed_in(between: &str, rejoin: bool, steady: bool, inputs: bool) -> (Option<String>, u64) {
     let dir = crate::support::tmp_root().join(format!(
-        "incremental-rejoin-{rejoin}-{steady}-{}-{}",
+        "incremental-rejoin-{rejoin}-{steady}-{inputs}-{}-{}",
         between.len(),
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
     let written = if steady { "a" } else { r"\ifx\noteline\none a\else b\fi" };
+    let head = r"\immediate\openin\notes=\jobname.nts
+\edef\notesum{\pdfmdfivesum file {\jobname.nts}}
+\def\one{1}\relax
+\def\two{2}\relax
+\def\three{3}\relax
+";
+    if inputs {
+        std::fs::write(dir.join("part.tex"), head).unwrap();
+    }
+    let head = if inputs { "\\input{part}\n" } else { head };
     let text = format!(
         r"\documentclass{{article}}
 \newread\notes
-\immediate\openin\notes=\jobname.nts
-\edef\notesum{{\pdfmdfivesum file {{\jobname.nts}}}}
-\def\one{{1}}\relax
-\def\two{{2}}\relax
-\def\three{{3}}\relax
-{between}\relax
+{head}{between}\relax
 \begin{{document}}
 Text.
 \ifeof\notes \def\noteline{{none}}\else \read\notes to\noteline \fi
@@ -310,6 +321,29 @@ fn a_rerun_rejoins_the_last_run_after_a_build_file_appeared() {
     let (sum, skipped) = summed_as(same, true, true);
     assert_eq!(skipped, 0, "the rerun skipped a rest that tested the build file's stream");
     assert_eq!((sum, 0), summed_as(same, false, true));
+}
+
+/// Intuition: a build file read inside a call (a package or an `\input` file that sums it) is
+/// read while the call's record is open. The runs read it otherwise (the first one found no file,
+/// so its sum is unknown), so their logs of that call differ. The call's record then holds what
+/// each run read before they met: the rerun keeps none of it and goes on from the last run's state
+/// where the document begins. A rest that reads the sum still runs.
+/// Bug pinned: the open call's read log differed in length by the unknown sum's read, so no rerun
+/// rejoined inside an `\input` file or a package that sums a build file.
+#[test]
+fn a_rerun_rejoins_inside_a_call_that_read_the_build_file() {
+    if !installed() {
+        return;
+    }
+    let alone = r"\def\copied{none}";
+    let (sum, skipped) = summed_in(alone, true, true, true);
+    assert!(skipped > 0, "the rerun ran the rest of the call again");
+    assert_eq!((sum.clone(), 0), summed_in(alone, false, true, true), "a rejoined rerun writes what a full one writes");
+    assert!(sum.as_deref().is_some_and(|s| s.trim_end().ends_with(":none:a") && !s.starts_with(':')), "{sum:?}");
+    let expand = r"\edef\later{\notesum}\def\copied{none}";
+    let (sum, skipped) = summed_in(expand, true, true, true);
+    assert_eq!(skipped, 0, "the rerun skipped a rest that read the sum");
+    assert_eq!((sum, 0), summed_in(expand, false, true, true));
 }
 
 /// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads

@@ -801,7 +801,7 @@ impl Machine<'_> {
     /// The names a run read but did not write, with their precise values.
     fn read_values(&self, reads: &[Sym], writes: &[(Sym, Option<Binding>)]) -> Vec<(Sym, Option<Binding>)> {
         let held = |&sym: &Sym| {
-            Some((sym, self.env.slot_at(sym.0))).filter(|(_, b)| b.as_ref().is_some_and(|b| !self.imprecise(b)))
+            Some((sym, self.env.slot_recorded(sym.0))).filter(|(_, b)| b.as_ref().is_some_and(|b| !self.imprecise(b)))
         };
         reads.iter().filter(|&&sym| !writes.iter().any(|w| w.0 == sym)).filter_map(held).collect()
     }
@@ -1014,8 +1014,12 @@ impl Machine<'_> {
             if !rec.unknown && !reads.iter().any(|&sym| self.env.peek(sym.0).is_some_and(|b| self.imprecise(b))) {
                 continue;
             }
-            let writes: Vec<_> =
-                self.env.recent_since(rec.assigned).into_iter().map(|sym| (sym, self.env.slot_at(sym.0))).collect();
+            let writes: Vec<_> = self
+                .env
+                .recent_since(rec.assigned)
+                .into_iter()
+                .map(|sym| (sym, self.env.slot_recorded(sym.0)))
+                .collect();
             // A run that wrote nothing acted only through the tokens it left
             // or consumed, which a summary cannot replay.
             if writes.is_empty() {
@@ -1073,7 +1077,7 @@ impl Machine<'_> {
         // which costs as much as the run wrote.
         let writes: Vec<_> = match whole {
             true => (self.env.recent_within(rec.assigned, self.env.depth() as u32).into_iter())
-                .map(|sym| (sym, self.env.slot_at(sym.0)))
+                .map(|sym| (sym, self.env.slot_recorded(sym.0)))
                 .collect(),
             false => Vec::new(),
         };
@@ -1447,6 +1451,50 @@ impl Machine<'_> {
                 rec.leaky = true;
                 rec.memo = None;
             }
+        }
+    }
+
+    /// The call records of `end`, the last run's later state, as this run would hold them there.
+    /// `at` is the last run's state here, where both runs meet. A record holds what its run
+    /// read and wrote, as it stood then. Before the meeting point the runs may have bound
+    /// names otherwise (a build file read anew), so a record from then is this run's own. A
+    /// record the rest made of a call open here holds the last run's part from before: it goes.
+    /// Records of calls inside the rest hold none of those names, which the rest never used.
+    pub(super) fn records_onto(&self, at: &Machine, end: &mut Machine) {
+        let mark = |r: &CallRec| (r.key, r.assigned, r.reads);
+        let open = (at.call_recs.iter().zip(end.call_recs.iter())).take_while(|(a, e)| mark(a) == mark(e)).count();
+        // Still open at the end: what they log came partly from the last run, so they keep nothing.
+        if open > 0 {
+            for rec in &mut Rc::make_mut(&mut end.call_recs)[..open] {
+                let rec = Rc::make_mut(rec);
+                (rec.leaky, rec.memo) = (true, None);
+            }
+            let floor = end.call_recs.iter().rev().find_map(|r| r.memo_mark());
+            end.set_memo_floor(floor);
+        }
+        let ended: Vec<CallKey> = at.call_recs[open..].iter().flat_map(|r| [r.key, learned_key(&r.code)]).collect();
+        let same = |a: Option<&Rc<CallRuns>>, b: Option<&Rc<CallRuns>>| match (a, b) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b) || super::provisional::same(&**a, &**b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let keys: crate::fixed::HashSet<CallKey> =
+            end.call_runs.iter().chain(self.call_runs.iter()).map(|(k, _)| *k).collect();
+        for key in keys {
+            let (mine, was, then) = (self.call_runs.get(&key), at.call_runs.get(&key), end.call_runs.get(&key));
+            let untouched = match (was, then) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            };
+            let runs = match untouched {
+                true => mine.cloned().unwrap_or_default(),
+                false if !ended.contains(&key) && same(mine, was) => continue,
+                false => {
+                    let mut runs = then.map(|r| (**r).clone()).unwrap_or_default();
+                    (runs.runs, runs.shaped) = (Vec::new(), None);
+                    Rc::new(runs)
+                }
+            };
+            end.call_runs.insert_mut(key, runs);
         }
     }
 

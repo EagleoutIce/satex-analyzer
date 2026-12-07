@@ -605,6 +605,7 @@ impl Machine<'_> {
         laps.lap("record");
         provisional::splice_records(self, old, &mut end, Some(window))?;
         end.env.carry(&self.env, &delta);
+        self.records_onto(old, &mut end);
         laps.lap("records, carry");
         end.kp = self.kp.clone();
         end.started = self.started;
@@ -726,7 +727,9 @@ impl Machine<'_> {
         {
             return Err("diagnostics raised");
         }
-        if self.env.logging() != c.env.logging() || self.env.read_log_len() != c.env.read_log_len() {
+        // The open records' logs may differ in length by what the runs read before: those
+        // records keep nothing past here ([`Machine::records_onto`]).
+        if self.env.logging() != c.env.logging() {
             return Err("read log");
         }
         // The names bound otherwise, the stretch never used ([`crate::engine::env::Env::touched`]).
@@ -765,6 +768,7 @@ impl Machine<'_> {
         provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false)?;
         provisional::splice_records(self, c, &mut end, window)?;
         end.env.carry(&self.env, &delta);
+        self.records_onto(c, &mut end);
         if more_lists {
             end.kp = self.kp.clone();
         }

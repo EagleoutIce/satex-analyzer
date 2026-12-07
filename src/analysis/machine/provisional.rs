@@ -102,7 +102,7 @@ fn bytes<T: serde::Serialize + ?Sized>(t: &T) -> Option<Vec<u8>> {
 }
 
 /// Equal bytes: only for values without hash maps, whose order differs between equal maps.
-fn same<T: serde::Serialize + ?Sized>(a: &T, b: &T) -> bool {
+pub(super) fn same<T: serde::Serialize + ?Sized>(a: &T, b: &T) -> bool {
     matches!((bytes(a), bytes(b)), (Some(x), Some(y)) if x == y)
 }
 
