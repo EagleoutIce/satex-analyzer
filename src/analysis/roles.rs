@@ -13,7 +13,7 @@
 
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind};
-use crate::engine::tex::{Catcode, MacroDef, ParamItem, RegKind, Sym, Tok, Token};
+use crate::engine::tex::{Catcode, MacroDef, ParamItem, RegKind, Sym, Tok, Token, group_end};
 use std::rc::Rc;
 
 /// What one argument is.
@@ -1113,19 +1113,9 @@ fn body_groups(tokens: &[Token]) -> Vec<&[Token]> {
                 i += end + 1;
             }
             Tok::Chr(_, Catcode::Begin) => {
-                let mut depth = 0;
-                let Some(end) = tokens[i..].iter().position(|t| {
-                    match t.tok {
-                        Tok::Chr(_, Catcode::Begin) => depth += 1,
-                        Tok::Chr(_, Catcode::End) => depth -= 1,
-                        _ => {}
-                    }
-                    depth == 0
-                }) else {
-                    break;
-                };
-                out.push(&tokens[i + 1..i + end]);
-                i += end + 1;
+                let Some(end) = group_end(tokens, i + 1) else { break };
+                out.push(&tokens[i + 1..end]);
+                i = end + 1;
             }
             _ => break,
         }

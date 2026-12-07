@@ -1314,6 +1314,25 @@ impl PartialEq for Token {
 
 impl Eq for Token {}
 
+/// The index of the `}` that closes a group, for `from` just after its
+/// opening `{`. Counts only `Begin`/`End` characters; `None` when unclosed.
+pub fn group_end(toks: &[Token], from: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    for (i, t) in toks.iter().enumerate().skip(from) {
+        match t.tok {
+            Tok::Chr(_, Catcode::Begin) => depth += 1,
+            Tok::Chr(_, Catcode::End) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 impl Token {
     pub fn new(tok: Tok, span: Span) -> Self {
         Self { tok, span }

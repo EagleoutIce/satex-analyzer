@@ -6,7 +6,7 @@ use crate::analysis::facts::CsnameRole;
 use crate::analysis::machine::Machine;
 use crate::analysis::roles::Ty;
 use crate::engine::builtins::{Cond, OccKind, PdfOp, Primitive};
-use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Sym, Tok, Token};
+use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Sym, Tok, Token, group_end};
 
 /// TeX read the token at `span` as `ty`: a fact of the user's own files.
 pub fn arg_type(m: &mut Machine, span: Span, ty: Ty) {
@@ -273,17 +273,9 @@ fn brace_groups(toks: &[Token], n: usize) -> Option<Vec<&[Token]>> {
             return None;
         }
         let start = i + 1;
-        let mut depth = 1;
-        i = start;
-        while depth > 0 {
-            match toks.get(i)?.tok {
-                Tok::Chr(_, Catcode::Begin) => depth += 1,
-                Tok::Chr(_, Catcode::End) => depth -= 1,
-                _ => {}
-            }
-            i += 1;
-        }
-        out.push(&toks[start..i - 1]);
+        let end = group_end(toks, start)?;
+        out.push(&toks[start..end]);
+        i = end + 1;
     }
     Some(out)
 }
@@ -1406,22 +1398,8 @@ fn group_span(tokens: &[Token], start: usize) -> Option<(Vec<Token>, usize)> {
     if !tokens[at].is_cat(Catcode::Begin) {
         return None;
     }
-    let mut depth = 1usize;
-    let mut out = Vec::new();
-    for (i, token) in tokens.iter().enumerate().skip(at + 1) {
-        match token.tok {
-            Tok::Chr(_, Catcode::Begin) => depth += 1,
-            Tok::Chr(_, Catcode::End) => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((out, i + 1));
-                }
-            }
-            _ => {}
-        }
-        out.push(*token);
-    }
-    None
+    let end = group_end(tokens, at + 1)?;
+    Some((tokens[at + 1..end].to_vec(), end + 1))
 }
 
 /// An image the call places, read now or before (`\pdfrefximage`): an
