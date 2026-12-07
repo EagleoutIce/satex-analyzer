@@ -540,7 +540,7 @@ impl<'a> Machine<'a> {
     /// reads from always goes, since its rest is mid-command. Returns the
     /// groups and conditionals closed.
     pub(super) fn give_up_lists(&mut self, own: bool, called: bool, whole: bool) -> (usize, usize) {
-        let mut at = None;
+        let (mut at, mut dropped) = (None, Vec::new());
         // The list the cut command read from is cut mid-command, so it always goes.
         let mut reading = true;
         loop {
@@ -575,12 +575,22 @@ impl<'a> Machine<'a> {
             let output = matches!(self.input.last(), Some(Frame::Tokens { expanding: Some(s), upper: false, .. }) if *s == self.output_sym)
                 && self.output_active();
             at = explore::lower(at, self.input.last());
+            // Names the dropped text holds it may have defined.
+            let rest = match self.input.last() {
+                Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos..).unwrap_or_default(),
+                Some(Frame::Returned(back)) => back,
+                _ => &[],
+            };
+            dropped.extend(rest.iter().filter_map(Token::cs));
             self.pop_frame();
             if output {
                 break;
             }
         }
         self.mark_cut_scans();
+        for sym in dropped {
+            self.env.may_define(sym);
+        }
         // Nothing dropped. The cut still left the expansions since the
         // document's last token unfinished, so only their writes become unknown.
         let Some(at) = at else {

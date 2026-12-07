@@ -2400,6 +2400,20 @@ impl Env {
     /// Makes `sym` hold anything, at the group level of its last write. A
     /// group end still restores what it saved, and a local write never becomes
     /// global (`binding.global` only says that some write was global).
+    /// A name a dropped text may define: undefined here, of unknown meaning after.
+    pub fn may_define(&mut self, sym: Sym) {
+        if self.peek(sym.0).is_some_and(|b| b.meaning != Meaning::Undefined || b.may.is_some()) {
+            return;
+        }
+        let i = sym.0 as usize;
+        self.grow(sym);
+        self.log(i);
+        self.wrote_in_place(i);
+        self.note_write(sym.0, ReadKind::Meaning.bit() | ReadKind::Value.bit());
+        self.slots[i] = Some(Binding { certain: false, global: false, ..Binding::builtin(Meaning::Unknown) });
+        self.changed(i);
+    }
+
     fn widen_in_place(&mut self, sym: Sym, typed: &Typed) {
         let i = sym.0 as usize;
         let Some(Some(binding)) = self.slots.get(i).cloned() else { return };
