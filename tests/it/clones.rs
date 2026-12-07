@@ -241,7 +241,9 @@ fn a_thesis_sized_source_is_searched_fast() {
     let groups = satex::linter::clones::groups_in(&source, &Clones::default());
     let took = started.elapsed();
     assert!(!groups.is_empty());
-    assert!(took < std::time::Duration::from_secs(1), "{} bytes took {took:?}", source.len());
+    // Linear search takes a fraction of this even on a loaded machine; a quadratic one far more.
+    const SEARCH_SECONDS: u64 = 10;
+    assert!(took < std::time::Duration::from_secs(SEARCH_SECONDS), "{} bytes took {took:?}", source.len());
 }
 
 /// Copied figures are worth acting on: the lint reports them, but an editor

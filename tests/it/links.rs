@@ -237,6 +237,11 @@ fn malformed_urls_in_the_document_and_the_database() {
 }
 
 /// A local HTTP server: what each path answers, and how many connections it took.
+/// The checker's wait per request: long enough for a loaded machine to answer.
+const TIMEOUT_SECONDS: u32 = 5;
+/// How long `/slow` keeps its answer: past the timeout.
+const SLOW_SECONDS: u32 = 4 * TIMEOUT_SECONDS;
+
 struct Server {
     port: u16,
     connections: Arc<AtomicUsize>,
@@ -273,7 +278,7 @@ fn serve() -> Server {
                     "/nohead" if method == "HEAD" => ("405 Method Not Allowed", None),
                     "/nohead" => ("200 OK", None),
                     "/slow" => {
-                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        std::thread::sleep(std::time::Duration::from_secs(u64::from(SLOW_SECONDS)));
                         ("200 OK", None)
                     }
                     "/doi/10.1234/known" => ("302 Found", Some(format!("{here}/gone"))),
@@ -316,7 +321,7 @@ fn the_hosts_answers_make_the_findings() {
         &format!("{bib}@misc{{c, title={{T}}}}\n"),
         |cfg| {
             let links = &mut cfg.lints.links;
-            (links.network, links.timeout, links.host_interval_ms, links.wait) = (true, 1, 0, 60);
+            (links.network, links.timeout, links.host_interval_ms, links.wait) = (true, TIMEOUT_SECONDS, 0, 60);
             links.doi_resolver = resolver.clone();
         },
     );

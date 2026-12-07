@@ -364,9 +364,17 @@ fn memoize_pictures(name: &str, edits: &[(&str, &str)], drop: &[&str]) -> Option
     std::fs::write(&path, &source).unwrap();
     let mut cfg = crate::support::config();
     // one cache for all cases: the packages are the same, the document cache keys on the source
-    cfg.cache.dir = Some(crate::support::scratch_dir(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/documents-memoize_pictures"),
-    ));
+    // Wiped once per process: the cases run in parallel and share it.
+    static CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    cfg.cache.dir = Some(
+        CACHE
+            .get_or_init(|| {
+                crate::support::scratch_dir(
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/documents-memoize_pictures"),
+                )
+            })
+            .clone(),
+    );
     crate::support::seed_kernel(&cfg);
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     assert!(defined(&analysis, "SatexReachedEnd"), "the end was not reached");
