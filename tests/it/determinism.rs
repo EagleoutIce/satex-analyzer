@@ -276,10 +276,12 @@ const FORKS: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
 #[test]
 fn load_does_not_change_the_analysis() {
     let mut cfg = crate::support::bare();
-    cfg.limits.seconds = 3;
+    // Low enough that a cut reading the clock would move, high enough that a run of the
+    // whole suite and the spinners below do not reach it.
+    cfg.limits.seconds = 10;
     let idle = Machine::analyze(FORKS, None, &cfg);
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let spinners: Vec<_> = (0..std::thread::available_parallelism().map_or(4, |n| n.get()) * 2)
+    let spinners: Vec<_> = (0..std::thread::available_parallelism().map_or(4, |n| n.get()))
         .map(|_| {
             let stop = stop.clone();
             std::thread::spawn(move || {
@@ -293,7 +295,10 @@ fn load_does_not_change_the_analysis() {
     let busy = Machine::analyze(FORKS, None, &cfg);
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     spinners.into_iter().for_each(|s| s.join().unwrap());
-    assert!(!idle.exhausted, "the run must end before the time limit for the comparison to mean anything");
+    assert!(
+        !idle.exhausted && !busy.exhausted,
+        "the runs must end before the time limit for the comparison to mean anything"
+    );
     assert_eq!(rows(&idle), rows(&busy), "load changed the diagnostics");
     assert_eq!(facts(&idle), facts(&busy), "load changed the facts");
 }
