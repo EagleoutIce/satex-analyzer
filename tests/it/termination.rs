@@ -983,6 +983,35 @@ mod convergence {
         assert!(a.peak_paths <= FEW_PATHS, "{} paths", a.peak_paths);
     }
 
+    /// (2a'') A learned effect must not turn a bounded `\pgfmathresult` into
+    /// a color error. Intuition: after two `\pgfmathparse` on constants,
+    /// the call on `(1+\pdfuniformdeviate 5)*2+3` forks, so it is cut and
+    /// replaced by what the earlier runs left, each name widened to its type
+    /// (`call-learned-effect`). `\pgfmathresult` then holds any dimension
+    /// (-16384..16383) instead of 5..14, and xcolor's `\XC@c@lcR#1.#2.#3:`
+    /// (xcolor.sty 477-480) and `\XC@vec` (430) read text of no known
+    /// shape: missing number, runaway argument, unit errors, and the
+    /// text of other files run as code. pdflatex compiles this without any
+    /// error and defines `\color@c1`. Bug (2026-12-08): inside a
+    /// `tikzpicture` the same chain drops `\XC@sdef` (xcolor.sty 122,
+    /// argument-ends-in-unknown) and `fill=c1` reads no color. Red until the
+    /// learned effect keeps a bound or xcolor's parts accept a typed decimal.
+    #[test]
+    fn colorlet_of_a_learned_pgfmath_result() {
+        let body = r"\pgfmathparse{1+2}\pgfmathparse{3*4}
+\pgfmathparse{(1+\pdfuniformdeviate 5)*2+3}
+\colorlet{c1}{blue!\pgfmathresult!red}";
+        let Some(a) = latex("colorlet-learned", &document("\\usepackage{pgfmath,xcolor}", body), |_| {}) else {
+            return;
+        };
+        let bad: Vec<String> = (a.facts.diagnostics.iter())
+            .filter(|d| d.severity == satex::analysis::facts::Severity::Unsupported)
+            .map(|d| format!("{}:{} {} {}", d.span.line, d.span.col, d.code, d.message))
+            .collect();
+        assert!(bad.is_empty(), "{bad:#?}");
+        assert!(crate::support::defined(&a, "color@c1"), "the color was not defined");
+    }
+
     /// (2a') The number of (2a) keeps its bound through pgfmath: parse,
     /// operand stack and print of `1+\pdfuniformdeviate 5`, then `*2+3`,
     /// stay within their intervals, so no test past them parts on a wider

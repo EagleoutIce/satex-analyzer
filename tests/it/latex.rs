@@ -2490,6 +2490,34 @@ x\label{after}
     }
 }
 
+/// xcolor's rounding (`\XC@calcR`, xcolor.sty 476-480) over a decimal of unknown digits:
+/// `\strip@pt` of a dimension in 0..199pt, split at its points, then five undelimited digits
+/// and the rest up to `:`. pdflatex runs it without error for every value. Bug (2026-12-08):
+/// satex reports "Argument of \C has an extra }" and a runaway argument, the root of xcolor's
+/// false errors for `\colorlet{c}{blue!\pgfmathresult!red}` and pgf's fill colors after it.
+#[test]
+fn digits_of_unknown_decimals_split_like_tex() {
+    let analysis = analyze(
+        r"\documentclass{article}
+\makeatletter
+\dimen0=\pdfuniformdeviate 200pt
+\edef\y{\strip@pt\dimen0}
+\def\R#1.#2.#3:{\ifnum#10>0 1.00000\else 0.\ifnum#11<0 00000\else\C#200000:\fi\fi}
+\def\C#1#2#3#4#5#6:{#1#2#3#4#5}
+\edef\x{\expandafter\R\y.0.:}
+\makeatother
+\begin{document}x\end{document}",
+    );
+    let bad: Vec<_> = (analysis.facts.diagnostics.iter())
+        .filter(|d| {
+            use satex::analysis::facts::Severity::*;
+            matches!(d.severity, Unsupported | Warning)
+        })
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
 /// An error the document makes is recovered as TeX recovers it: a flag
 /// raised without `\flag_new:n` makes `\cs:w \relax` (tex.web § 373:
 /// `\endcsname` is inserted and the run goes on), then an extra
