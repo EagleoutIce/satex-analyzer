@@ -690,10 +690,12 @@ impl<'a> Machine<'a> {
         // A capture logs a definition as it is made, so the retag above
         // would not reach it: a run that loaded the cache would call the
         // half the macro it was first taken for.
+        // Nested loads replayed between the halves log more, so it goes by index, not by
+        // a window.
         if let Some(capture) = &mut self.package_capture {
-            let log = &mut capture.log.definitions;
-            let from = log.len().saturating_sub(WINDOW);
-            for (def, _) in log[from..].iter_mut().filter(|(d, _)| d.name == partner && d.span == span) {
+            let log = &mut capture.log;
+            for &i in log.defined_at.get(&(partner, span)).map_or(&[][..], Vec::as_slice) {
+                let def = &mut log.definitions[i].0;
                 if matches!(def.tag, "macro" | "alias" | "environment") {
                     def.tag = "environment";
                 }

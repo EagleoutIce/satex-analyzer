@@ -286,7 +286,7 @@ impl<'a> Machine<'a> {
                     stated: self.file_call.is_some_and(|(_, at)| at == span) || self.after_file_call(span),
                 };
                 if let Some(capture) = &mut self.package_capture {
-                    capture.log.definitions.push((fact.clone(), relative));
+                    capture.log.define(fact.clone(), relative);
                 }
                 let declared = self.name(by);
                 if fact.mac.is_none()

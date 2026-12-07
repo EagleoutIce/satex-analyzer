@@ -867,6 +867,8 @@ struct CacheFile<'a> {
 pub(super) struct Log {
     /// Definition facts in order, including pre-existing sites; whether redefinition was in initial state.
     pub(super) definitions: Vec<(Definition, bool)>,
+    /// Where each name's definitions at one site stand in `definitions`.
+    pub(super) defined_at: HashMap<(Sym, Span), Vec<usize>>,
     /// Nested loads served whole while this one is recorded ([`Effect::children`]).
     children: Vec<(String, String)>,
     /// Call sites this run already had: the fact and count.
@@ -895,6 +897,14 @@ pub(super) struct Log {
     def_splices: HashMap<usize, (usize, usize)>,
     /// Definitions whose text holds values the load only passes on ([`Machine::keep_holes`]).
     def_holes: HashMap<usize, Vec<crate::engine::env::Hole>>,
+}
+
+impl Log {
+    /// Logs a definition fact.
+    pub(super) fn define(&mut self, fact: Definition, relative: bool) {
+        self.defined_at.entry((fact.name, fact.span)).or_default().push(self.definitions.len());
+        self.definitions.push((fact, relative));
+    }
 }
 
 /// Initial state of a load; reads are compared against it.
@@ -3143,7 +3153,7 @@ impl Machine<'_> {
                 crate::analysis::facts::Definition::rerun(&mut self.out.facts.defs, i, d.certain, mac);
                 let fact = self.out.facts.defs[i].clone();
                 if let Some(rec) = self.package_capture.as_mut() {
-                    rec.log.definitions.push((fact, d.relative));
+                    rec.log.define(fact, d.relative);
                 }
                 continue;
             }
@@ -3184,7 +3194,7 @@ impl Machine<'_> {
                 let fact = self.out.facts.defs.last().cloned().expect("pushed");
                 let holes = (!d.holes.is_empty() && self.env.amb(d.name).is_some()).then(|| d.holes.clone());
                 let Some(rec) = self.package_capture.as_mut() else { unreachable!("checked") };
-                rec.log.definitions.push((fact, d.relative));
+                rec.log.define(fact, d.relative);
                 if let Some(holes) = holes {
                     rec.log.def_holes.insert(rec.log.definitions.len() - 1, holes);
                 }
