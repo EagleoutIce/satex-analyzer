@@ -273,7 +273,11 @@ pub static ENGINE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 /// Interrupts the running pass's process and every process below it, deepest first: raw mode
 /// keeps Ctrl-C from the terminal's process group, and latexmk's engine runs below latexmk.
 pub fn stop_engine() {
-    let root = ENGINE.swap(0, Ordering::SeqCst);
+    stop_tree(ENGINE.swap(0, Ordering::SeqCst));
+}
+
+/// Interrupts `root` and every process below it, deepest first (0: none).
+fn stop_tree(root: u32) {
     if root == 0 {
         return;
     }
@@ -642,7 +646,11 @@ const STALL: f64 = 3.0;
 /// What the running pass waits on: the newest process of it that is not the engine, by its
 /// command (`flock` names its lock). Empty where nothing below it is known (no /proc).
 fn waiting_on() -> String {
-    let root = ENGINE.load(Ordering::SeqCst);
+    waiting_under(ENGINE.load(Ordering::SeqCst))
+}
+
+/// [`waiting_on`] for the pass `root` (0: none).
+fn waiting_under(root: u32) -> String {
     if root == 0 {
         return String::new();
     }
@@ -988,18 +996,23 @@ mod tests {
         let lock = dir.join("held.lock");
         let quiet = || Stdio::null();
         let mut holder = Command::new("flock").arg(&lock).args(["sleep", "30"]).stdout(quiet()).spawn().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // until the holder holds it: `flock -n` gives up on a held lock
+        let held = || Command::new("flock").args(["-n", "-E", "3"]).arg(&lock).arg("true").status();
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        while held().is_ok_and(|s| s.code() != Some(3)) && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let mut pass =
             Command::new("sh").arg("-c").arg(format!("flock {} true", lock.display())).stdout(quiet()).spawn().unwrap();
-        ENGINE.store(pass.id(), Ordering::SeqCst);
-        let until = Instant::now() + std::time::Duration::from_secs(5);
-        let mut said = waiting_on();
+        // not through `ENGINE`: other tests run passes of their own
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let mut said = waiting_under(pass.id());
         while !said.contains("lock") && Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(50));
-            said = waiting_on();
+            said = waiting_under(pass.id());
         }
         assert!(said.contains("waiting for the lock") && said.contains("held.lock"), "{said:?}");
-        stop_engine();
+        stop_tree(pass.id());
         let ended = pass.wait().unwrap();
         let _ = holder.kill();
         let _ = holder.wait();
