@@ -3933,12 +3933,21 @@ fn place_text(p: &Place) -> Option<&[Token]> {
 
 /// Whether `x` and `y` read the same text, ignoring unknown digits.
 fn same_place(x: &Place, y: &Place, typed: &crate::engine::env::Typed) -> bool {
-    let text = |p: &Place| match p {
-        Place::Tokens(toks, pos) => Some(crate::engine::env::unknown_runs(&toks[*pos..], typed)),
-        Place::Returned(toks) => Some(crate::engine::env::unknown_runs(toks, typed)),
-        _ => None,
-    };
-    x == y || matches!((text(x), text(y)), (Some(p), Some(q)) if same_text(&p, &q))
+    if x == y {
+        return true;
+    }
+    let (Some(p), Some(q)) = (place_text(x), place_text(y)) else { return false };
+    // Before the first unknown text the runs are the texts: two known tokens apart there
+    // set them apart without building either (a loop head compares its key with every head).
+    let plain = |t: &Token| typed.classify(t).is_none();
+    let first = p.iter().zip(q).position(|(a, b)| a.tok != b.tok || !plain(a) || !plain(b));
+    match first {
+        Some(k) if plain(&p[k]) && plain(&q[k]) => return false,
+        None if p.len() == q.len() => return true,
+        _ => {}
+    }
+    let runs = |t| crate::engine::env::unknown_runs(t, typed);
+    same_text(&runs(p), &runs(q))
 }
 
 /// Whether `key` has moved past a frame below the head `head`: at the first
@@ -4250,6 +4259,40 @@ mod order_tests {
         assert_eq!(natural_order("a1", "a"), Ordering::Greater);
         assert_eq!(natural_order("a1b", "a1c"), Ordering::Less);
         assert_eq!(natural_order("x", "x"), Ordering::Equal);
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use crate::engine::env::{TYPED_NAMES, Typed, unknown_runs};
+    use crate::engine::tex::{Catcode, Interner, Span, Sym, Tok, Token};
+
+    /// Intuition: two token lists are the same place when their texts agree
+    /// with every run of unknown text as one typed token. Telling known
+    /// tokens apart before any unknown text, or equal texts, needs no runs
+    /// built: the answer is the one the runs give, for every pair.
+    #[test]
+    fn places_compare_as_their_runs() {
+        let mut interner = Interner::default();
+        let a = Token::new(Tok::Cs(interner.intern("a")), Span::default());
+        let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
+        let minted = Default::default();
+        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let c = |c: char| {
+            Token::new(Tok::Chr(c, if c.is_ascii_digit() { Catcode::Other } else { Catcode::Letter }), Span::default())
+        };
+        let texts: Vec<Vec<Token>> = ["", "x", "xy", "xz", "1", "12", "x1", "x12", "x1y", "x2y", "y1", "1x", "12x"]
+            .iter()
+            .map(|t| t.chars().map(c).collect())
+            .chain([vec![a], vec![a, c('1')], vec![c('x'), a]])
+            .collect();
+        for p in &texts {
+            for q in &texts {
+                let (x, y) = (super::Place::Returned(p.clone()), super::Place::Returned(q.clone()));
+                let want = super::same_text(&unknown_runs(p, &typed), &unknown_runs(q, &typed));
+                assert_eq!(super::same_place(&x, &y, &typed), want, "{p:?} vs {q:?}");
+            }
+        }
     }
 }
 
