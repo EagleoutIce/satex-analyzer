@@ -679,6 +679,7 @@ pub fn environment_opened(m: &mut Machine, outer: Option<String>, span: Span) {
         m.out.document_depth = Some(m.env.group_level().saturating_sub(1) as u16);
         m.out.preamble_cost = Some((m.out.files.len(), m.out.tex_steps()));
         m.out.preamble = Some(Box::new((m.env.snapshot(), m.catcodes.clone())));
+        m.line_sandbox = None;
     } else {
         // `document` itself is not on the stack: `document_depth` already
         // answers the preamble/document axis. This is only user
@@ -1023,11 +1024,15 @@ fn head(m: &Machine, tokens: &[Token]) -> Option<(String, usize)> {
 }
 
 /// The names running `text` defines, in a copy of the kernel's state at
-/// `\begin{document}` kept for the whole run.
+/// `\begin{document}` kept for the whole run. Before it the state still changes
+/// (latex.ltx defines `\newlabel` late), so each line gets a copy of its own.
 fn sandbox_run(m: &mut Machine, text: &str) -> Vec<String> {
+    let fragment = m.out.preamble.is_none();
+    if fragment {
+        m.line_sandbox = None;
+    }
     if m.line_sandbox.is_none() {
         // A fragment has no `\begin{document}`: its state as it stands.
-        let fragment = m.out.preamble.is_none();
         if fragment {
             m.out.preamble = Some(Box::new((m.env.snapshot(), m.catcodes.clone())));
         }

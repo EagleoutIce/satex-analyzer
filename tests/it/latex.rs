@@ -2455,6 +2455,35 @@ x\label{after}
     assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "clock-assumed"));
 }
 
+/// A written line is replayed in a sandbox at the state the run is in when the line is
+/// written, and before `\begin{document}` that state still changes: the first line written
+/// must not fix it for the lines after. A cold kernel build under `clock: unknown` writes
+/// lines while latex.ltx is still being read, and `\newlabel` (defined later in latex.ltx)
+/// was missing for the whole run.
+/// Pins: `\label{after}` was recorded as an aux entry, not a label, and
+/// `unknown_clock_keeps_the_date_digit_shaped` failed once in a parallel run (when it built
+/// the kernel), then passed alone on the warm cache.
+#[test]
+fn written_lines_before_the_document_each_see_the_state_they_are_written_in() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\makeatletter
+\def\w#1{\immediate\write1{#1}}
+\let\keptnl\newlabel
+\let\newlabel\@undefined
+\w{\string\relax}
+\let\newlabel\keptnl
+\makeatother
+\begin{document}
+x\label{after}
+\end{document}",
+    );
+    assert_eq!(keys(&analysis, OccKind::Label), vec!["after"], "{:?}", broken_gaps(&analysis));
+}
+
 /// An expl3 flag raised an unknown number of times, then cleared: the
 /// height loop keeps its counter in its own argument, so every pass once
 /// stood at a new place and made one more name (`\flag test 12`) that no
