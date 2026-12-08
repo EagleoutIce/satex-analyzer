@@ -468,69 +468,57 @@ impl<'a> Machine<'a> {
         }
         // Each level's hash is chained onto the levels under it and kept with its frame
         // ([`Shapes`]): only the frames read or pushed since the last call are hashed.
-        // The loose hash reads every level, so an approximated path keeps none.
+        // The loose hashes chain and are kept the same way, filled by approximated calls.
         let mut shapes = self.input.1.0.borrow_mut();
-        if vague {
-            shapes.clear();
-        }
         for (i, frame) in self.input.iter().enumerate().skip(shapes.len()) {
             let (under, levels) = i.checked_sub(1).map_or((0, 0), |i| shapes[i]);
-            let level = match frame {
-                Frame::Tokens { toks, pos, .. } => *pos < toks.len(),
-                Frame::Returned(t) => !t.is_empty(),
-                _ => true,
-            };
-            if !level {
+            if !shape_level(frame) {
                 shapes.push((under, levels));
                 continue;
             }
             let mut g = crate::engine::tex::NameHash.build_hasher();
             g.write_u64(under);
             match frame {
-                // By content, never by address: a freed list's address is
-                // reused, and where depends on allocation order.
-                Frame::Tokens { toks, pos, .. } => {
-                    // The memo holds the list, so its address names this content.
-                    let slot = ((toks.as_ptr() as usize / 8) ^ pos.wrapping_mul(0x9e37)) % SHAPE_MEMO;
-                    let mut memo = self.shape_memo.borrow_mut();
-                    let rest = &toks[*pos..];
-                    let window = &rest[..rest.len().min(SHAPE_TOKENS)];
-                    let entry = match &mut memo[slot] {
-                        Some(e) if e.1 == *pos && Rc::ptr_eq(&e.0, toks) => e,
-                        e => {
-                            let mut g = crate::engine::tex::NameHash.build_hasher();
-                            rest.len().hash(&mut g);
-                            window.iter().for_each(|t| g.write_u64(t.key_word()));
-                            e.insert((toks.clone(), *pos, g.finish(), None))
-                        }
-                    };
-                    entry.2.hash(&mut g);
-                    // Only an approximated path reads the loose hash. It is a function of the
-                    // window alone, so computing it at the first such read gives what an
-                    // eager one would.
-                    if vague {
-                        let loose = *entry.3.get_or_insert_with(|| {
-                            // Without the length: a pile of rests in front grows every round.
-                            let mut g = crate::engine::tex::NameHash.build_hasher();
-                            self.vague_hash(window, &mut g).then(|| g.finish())
-                        });
-                        loose.unwrap_or(entry.2).hash(&mut v);
-                    }
-                }
-                Frame::Returned(t) => {
-                    t.iter().for_each(|t| g.write_u64(t.key_word()));
-                    if vague {
-                        self.vague_hash(t, &mut v);
-                    }
-                }
+                Frame::Tokens { toks, pos, .. } => self.list_shape(toks, *pos, false).0.hash(&mut g),
+                Frame::Returned(t) => t.iter().for_each(|t| g.write_u64(t.key_word())),
                 Frame::File { mouth, .. } => (mouth.file, mouth.offset()).hash(&mut g),
                 Frame::Pseudo { mouth, at, pos, .. } => (at, mouth.offset() + pos).hash(&mut g),
                 Frame::Boundary => 0u8.hash(&mut g),
             }
-            if let Frame::File { mouth, .. } | Frame::Pseudo { mouth, .. } = frame {
-                (mouth.file, mouth.offset()).hash(&mut v);
-            }
             shapes.push((g.finish(), levels + 1));
+        }
+        if vague {
+            let mut loose = self.input.1.1.borrow_mut();
+            // Each level hashed reads up to SHAPE_TOKENS tokens: paid like a walk.
+            self.env.walked.add(self.input.len() - loose.len());
+            for (i, frame) in self.input.iter().enumerate().skip(loose.len()) {
+                let (under, held) = i.checked_sub(1).map_or((0, false), |i| loose[i]);
+                if !shape_level(frame) {
+                    loose.push((under, held));
+                    continue;
+                }
+                let mut g = crate::engine::tex::NameHash.build_hasher();
+                g.write_u64(under);
+                let rests = match frame {
+                    Frame::Tokens { toks, pos, .. } => {
+                        let (hash, rests) = self.list_shape(toks, *pos, true);
+                        hash.hash(&mut g);
+                        rests
+                    }
+                    Frame::Returned(t) => self.vague_hash(t, &mut g),
+                    Frame::File { mouth, .. } | Frame::Pseudo { mouth, .. } => {
+                        (mouth.file, mouth.offset()).hash(&mut g);
+                        false
+                    }
+                    Frame::Boundary => false,
+                };
+                loose.push((g.finish(), held || rests));
+            }
+            // Rests waiting in the input count as walked: a loop that cut a call over unknown
+            // text meets fresh rests of the cut each round, though its arguments hold none.
+            let (top, held) = loose.last().copied().unwrap_or_default();
+            walks |= held;
+            v.write_u64(top);
         }
         let (all, levels) = shapes.last().copied().unwrap_or((0, 0));
         // The arguments with the levels of hash `under`.
@@ -543,6 +531,46 @@ impl<'a> Machine<'a> {
         };
         let lowest = |below| if below == 0 { 0 } else { shapes[shapes.partition_point(|s| s.1 < below)].0 };
         (on(all), levels, (levels > below).then(|| on(lowest(below))), walks.then(|| v.finish()))
+    }
+
+    /// The loop a call's rounds repeat with: the outermost expansion opened since the
+    /// call's last round, whose assignment count was `since`.
+    fn loop_carrier(&self, since: u64) -> Option<Sym> {
+        self.input.iter().find_map(|f| match f {
+            Frame::Tokens { expanding: Some(s), upper: false, at, .. } if at.2 > since => Some(*s),
+            _ => None,
+        })
+    }
+
+    /// The hash of what list `toks` holds from `pos` on: its length and first
+    /// [`SHAPE_TOKENS`] tokens, or with `loose` the window as [`Machine::vague_hash`] sees
+    /// it (without the length: a pile of rests in front grows every round), where it holds
+    /// rests. Memoized by list and position ([`Machine::shape_memo`]), by content, never by
+    /// address: the memo holds the list, so its address names this content.
+    /// Also whether the loose hash came from rests.
+    fn list_shape(&self, toks: &Rc<[Token]>, pos: usize, loose: bool) -> (u64, bool) {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let slot = ((toks.as_ptr() as usize / 8) ^ pos.wrapping_mul(0x9e37)) % SHAPE_MEMO;
+        let mut memo = self.shape_memo.borrow_mut();
+        let rest = &toks[pos..];
+        let window = &rest[..rest.len().min(SHAPE_TOKENS)];
+        let entry = match &mut memo[slot] {
+            Some(e) if e.1 == pos && Rc::ptr_eq(&e.0, toks) => e,
+            e => {
+                let mut g = crate::engine::tex::NameHash.build_hasher();
+                rest.len().hash(&mut g);
+                window.iter().for_each(|t| g.write_u64(t.key_word()));
+                e.insert((toks.clone(), pos, g.finish(), None))
+            }
+        };
+        if !loose {
+            return (entry.2, false);
+        }
+        let vague = *entry.3.get_or_insert_with(|| {
+            let mut g = crate::engine::tex::NameHash.build_hasher();
+            self.vague_hash(window, &mut g).then(|| g.finish())
+        });
+        (vague.unwrap_or(entry.2), vague.is_some())
     }
 
     /// Hashes `toks` into `v` as a loop over unknown text sees them: a rest
@@ -981,10 +1009,7 @@ impl<'a> Machine<'a> {
             // the outermost expansion opened since this call's last round. A
             // carrier that is not called again leaves the cut to the next
             // round here.
-            let carrier = self.input.iter().find_map(|f| match f {
-                Frame::Tokens { expanding: Some(s), upper: false, at, .. } if at.2 > since => Some(*s),
-                _ => None,
-            });
+            let carrier = self.loop_carrier(since);
             match (alone, carrier) {
                 (true, Some(carrier)) if carrier != sym && cycled == u32::from(self.limits.cycle_after) => {
                     self.loop_cut = Some(carrier)
@@ -1006,9 +1031,18 @@ impl<'a> Machine<'a> {
         // that need not fork. Cut like a loop (forced convergence), never an
         // endless loop: TeX may end it.
         // At least one repeat: `widen_after: 0` must not cut calls that never recurred.
-        if !flipped && vagued >= u32::from(self.limits.widen_after).max(1) {
-            let reason = "re-entered in the state it was in but for which unknown text it walks".into();
-            return self.cut_call(sym, span, "widen_after", false, reason);
+        // A call in a loop's body is cut through its loop, as above: cut alone, it is cut
+        // again each pass and the loop never ends (an `\ior_map_inline:Nn` over lines of
+        // unknown text).
+        let after = u32::from(self.limits.widen_after).max(1);
+        if !flipped && vagued >= after {
+            match self.loop_carrier(since) {
+                Some(carrier) if carrier != sym && vagued == after => self.loop_cut = Some(carrier),
+                _ => {
+                    let reason = "re-entered in the state it was in but for which unknown text it walks".into();
+                    return self.cut_call(sym, span, "widen_after", false, reason);
+                }
+            }
         }
         // Same arguments and input, only deeper in conditionals or groups each
         // time: every round repeats the last, so none ends it.
@@ -1373,6 +1407,15 @@ impl<'a> Machine<'a> {
 
 /// The topmost input level that holds anything, with [`input_at`]'s mark of
 /// it: what the arguments of a call were read from.
+/// Whether `frame` is a level of the input: a list with tokens left, a file or a boundary.
+fn shape_level(frame: &Frame) -> bool {
+    match frame {
+        Frame::Tokens { toks, pos, .. } => *pos < toks.len(),
+        Frame::Returned(t) => !t.is_empty(),
+        _ => true,
+    }
+}
+
 fn input_mark(input: &Input) -> (u32, u64) {
     let at = input.iter().rposition(|f| match f {
         Frame::Tokens { toks, pos, .. } => *pos < toks.len(),

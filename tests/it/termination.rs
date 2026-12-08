@@ -2315,6 +2315,84 @@ fn a_number_nest_past_the_nesting_bound_forks_within_one_scan_budget() {
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
 
+/// Intuition: every definition looks at each number's own name made so far (a name built
+/// around the digits of an unknown number), since the defined name may be one of them. That
+/// list only grows, so a loop that defines such names and others pays more per pass, though
+/// its steps do not: here about `STEPS` per pass, while the looks grow to thousands. The look
+/// is paid like a walk, so the line's budget sees it and cuts the loop; the run reads on.
+/// Pins the hang of `tagging::lualatex_without_unicode_math_writes_no_mathml`: tagpdf.sty's
+/// loop at :1770 made thousands of numbered names and ran hours inside `limits.steps`.
+#[test]
+fn definitions_pay_for_the_numbered_names_they_look_at() {
+    /// Passes of the loop, and a bound on the steps of one.
+    const PASSES: u64 = 3_000;
+    const STEPS: u64 = 100;
+    let mut cfg = crate::support::bare();
+    cfg.limits.line_steps = STEPS * PASSES;
+    let source = format!(
+        "{}\\count1=\\pdfelapsedtime \\count3=0 \\def\\b{{\\advance\\count3 1 \\advance\\count1 1 \
+         \\expandafter\\def\\csname n\\the\\count1\\endcsname{{x}}\\def\\y{{z}}\\ifnum\\count3<{PASSES} \\expandafter\\b\\fi}}\n\
+         \\b\n\\def\\after{{1}}\n",
+        crate::support::PRELUDE
+    );
+    let a = Machine::analyze(&source, None, &cfg);
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(a.steps < cfg.limits.line_steps, "{} steps: the loop's steps alone stay under the budget", a.steps);
+    assert!(codes.contains(&"line-budget-cut"), "the looks are paid: {codes:?}");
+    assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
+}
+
+/// Intuition: a definition looks only at the numbered names of the families its name may
+/// share. `\y` shares none with `n…`, so a loop defining it after many numbered names were
+/// made pays per pass about what a pass of `\y` alone pays, far below the line's budget.
+/// Bug pinned: every definition walked all numbered names the run made, so this loop cost
+/// `NAMES` looks a pass and was cut once those looks were paid.
+#[test]
+fn other_definitions_look_at_no_numbered_name() {
+    /// Numbered names made on the first line, passes of the second line's loop, and a
+    /// bound on one pass' steps and looks.
+    const NAMES: u64 = 500;
+    const PASSES: u64 = 3_000;
+    const STEPS: u64 = 100;
+    let mut cfg = crate::support::bare();
+    cfg.limits.line_steps = STEPS * PASSES;
+    let source = format!(
+        "{}\\count1=\\pdfelapsedtime \\count3=0 \\def\\b{{\\advance\\count3 1 \\advance\\count1 1 \
+         \\expandafter\\def\\csname n\\the\\count1\\endcsname{{x}}\\ifnum\\count3<{NAMES} \\expandafter\\b\\fi}}\n\
+         \\b\n\\count3=0 \\def\\c{{\\advance\\count3 1 \\def\\y{{z}}\\ifnum\\count3<{PASSES} \\expandafter\\c\\fi}}\\c\n\
+         \\def\\after{{1}}\n",
+        crate::support::PRELUDE
+    );
+    let a = Machine::analyze(&source, None, &cfg);
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"unknown-name"), "numbered names were made: {codes:?}");
+    assert!(!codes.contains(&"line-budget-cut"), "{codes:?}");
+    assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
+}
+
+/// Intuition: `\inner` splits unknown digits at a `0` each pass of the endless `\l`, so it
+/// is re-entered in the state of its last round but for fresh rests, and is cut
+/// (`limits.widen_after`). Cut alone, the loop carrying it went on and it was cut again on
+/// every pass, forever (millions of cuts, no step budget near). The cut goes through the
+/// loop, as a cycle's does: `\l` is cut and the run reads on. Pins the stall of
+/// `tagging::lualatex_without_unicode_math_writes_no_mathml`: `\__ior_map_1:n` at tagpdf's
+/// namespace reader was cut 175k times in 60M steps.
+#[test]
+fn a_loop_whose_body_is_cut_for_its_unknown_text_is_cut_itself() {
+    /// The line's budget: the loop ends far below it.
+    const LINE: u64 = 1_000_000;
+    let mut cfg = crate::support::bare();
+    cfg.limits.line_steps = LINE;
+    let source = format!(
+        "{}\\count1=\\pdfuniformdeviate 100000\n\\def\\inner#10#2\\stop{{\\def\\got{{#1}}}}\n\
+         \\def\\l{{\\expandafter\\inner\\the\\count1 0\\stop\\l}}\n\\l\n\\def\\after{{1}}\n",
+        crate::support::PRELUDE
+    );
+    let a = Machine::analyze(&source, None, &cfg);
+    assert!(a.steps < LINE / 10, "{} steps", a.steps);
+    assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
+}
+
 /// Intuition: an undelimited argument over text that may be empty takes the argument after it,
 /// and that read may meet such text again: argument reads nest, one Rust frame each. They count
 /// with the steps around them against `limits.nesting`. Past it the argument is unknown text and

@@ -148,9 +148,7 @@ impl<'a> Machine<'a> {
                 let mut binding = Binding::new(meaning.clone(), node);
                 binding.certain = false;
                 self.env.set(name, binding, global);
-                if !self.scratch.numbered.contains(&name) {
-                    self.scratch.numbered.push(name);
-                }
+                self.scratch.numbered.add(name, (prefix.clone(), suffix.clone()));
             }
             self.wild.add(prefix, suffix, digits, Some(meaning.clone()));
             self.widen_wild();

@@ -1252,8 +1252,10 @@ pub(crate) struct Input(Vec<Rc<Frame>>, Shapes);
 /// Per frame of an [`Input`], the hash of the levels up to it and their
 /// number ([`Machine::call_shape_hash`]), for the lowest frames unchanged
 /// since: a call hashes the frames above them only. A copy starts without.
+/// The second list is the same chain of loose hashes, filled by approximated calls, each
+/// with whether a level up to it holds rests of unknown text.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-struct Shapes(std::cell::RefCell<Vec<(u64, usize)>>);
+struct Shapes(std::cell::RefCell<Vec<(u64, usize)>>, std::cell::RefCell<Vec<(u64, bool)>>);
 
 impl Clone for Shapes {
     fn clone(&self) -> Shapes {
@@ -1265,6 +1267,7 @@ impl Shapes {
     /// The frames from `frames` on may have changed.
     fn keep(&mut self, frames: usize) {
         self.0.get_mut().truncate(frames);
+        self.1.get_mut().truncate(frames);
     }
 }
 
@@ -2062,6 +2065,27 @@ pub(crate) struct PageArm {
     pub(crate) choices: usize,
 }
 
+/// Numbers' own names by family (prefix and suffix around the digits), in the order
+/// first defined: a definition looks at the families its name may share, then only at
+/// their names, never at every numbered name the run made.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Numbered {
+    families: Vec<(String, String, Vec<Sym>)>,
+    all: HashSet<Sym>,
+}
+
+impl Numbered {
+    pub(crate) fn add(&mut self, sym: Sym, (prefix, suffix): (String, String)) {
+        if !self.all.insert(sym) {
+            return;
+        }
+        match self.families.iter_mut().find(|f| f.0 == prefix && f.1 == suffix) {
+            Some(f) => f.2.push(sym),
+            None => self.families.push((prefix, suffix, vec![sym])),
+        }
+    }
+}
+
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Scratch {
     /// The lines the last paragraph broke into, whole (height, depth, natural width, broken at
@@ -2145,9 +2169,9 @@ pub(crate) struct Scratch {
     /// Per definition fact run by a path besides the first, the text each
     /// path last gave it, by [`Machine::path_id`].
     pub(crate) site_texts: HashMap<usize, SiteRuns>,
-    /// The families of names built from unknown digits whose number's own
-    /// name was defined ([`Machine::unknown_name_token`]).
-    pub(crate) numbered: Vec<Sym>,
+    /// The names built from unknown digits whose number's own name was
+    /// defined ([`Machine::unknown_name_token`]), by family.
+    pub(crate) numbered: Numbered,
     /// The typed numbers a read split into digit arms, with how many
     /// ([`Machine::digit_arms`]): paths apart on one join late.
     pub(crate) split_digits: HashMap<Sym, usize>,
@@ -4631,16 +4655,40 @@ impl Machine<'_> {
         };
         // Serials cycle, skipping one still waiting to be read.
         self.mints += 1;
-        let pending = self.pending_lists();
+        let waiting = self.serials_waiting(&pool);
         let mut rest = pool[0];
         for _ in 0..REST_SERIALS {
             self.carried.rest_serial = (self.carried.rest_serial + 1) % REST_SERIALS as u32;
             rest = pool[self.carried.rest_serial as usize];
-            if !pending.iter().any(|t| t.tok == Tok::Cs(rest)) {
+            if waiting & (1 << self.carried.rest_serial) == 0 {
                 break;
             }
         }
         Token::new(Tok::Cs(rest), span)
+    }
+
+    /// The serials of `pool` that a token list waiting above the nearest file holds, as
+    /// bits. The lists are read in place, paid like a walk: they may hold many tokens.
+    fn serials_waiting(&self, pool: &[Sym]) -> u64 {
+        let (lo, hi) = pool.iter().fold((u32::MAX, 0), |(lo, hi), s| (lo.min(s.0), hi.max(s.0)));
+        let mut waiting = 0u64;
+        for frame in self.input.iter().rev() {
+            let toks: &[Token] = match frame {
+                Frame::Tokens { toks, pos, .. } => &toks[*pos..],
+                Frame::Returned(t) => t,
+                _ => break,
+            };
+            self.env.walked.add(toks.len());
+            for t in toks {
+                if let Tok::Cs(s) = t.tok
+                    && (lo..=hi).contains(&s.0)
+                    && let Some(i) = pool.iter().position(|&p| p == s)
+                {
+                    waiting |= 1 << i;
+                }
+            }
+        }
+        waiting
     }
 
     /// Puts back the rest of unknown text `t` a scan took `delimiter` to
@@ -4968,12 +5016,21 @@ impl Machine<'_> {
     /// `name` was defined as `meaning`: a number's own name of a family it
     /// may be (`shares` its prefix and suffix) may now mean that, too.
     fn numbered_may_be(&mut self, name: Sym, meaning: &Meaning, shares: impl Fn(&str, &str) -> bool) {
-        for i in 0..self.scratch.numbered.len() {
-            let sym = self.scratch.numbered[i];
-            let Some((p, s)) = self.name_pattern(sym).filter(|_| sym != name) else { continue };
-            let Some(b) = self.env.slot(sym).filter(|b| !b.defs.is_empty() && shares(&p, &s)).cloned() else {
+        let families = &self.scratch.numbered.families;
+        let met: Vec<Sym> = (families.iter().filter(|f| shares(&f.0, &f.1)))
+            .flat_map(|f| f.2.iter().copied().filter(|&s| s != name))
+            .collect();
+        // Paid like a walk: a family met is walked whole.
+        self.env.walked.add(families.len() + met.len());
+        for sym in met {
+            let Some(b) = self.env.slot(sym).filter(|b| !b.defs.is_empty()).cloned() else { continue };
+            // A name that may mean it already is what the update would leave.
+            if !b.certain
+                && matches!(b.meaning, Meaning::Unknown)
+                && b.may.as_deref().is_some_and(|m| m.contains(meaning))
+            {
                 continue;
-            };
+            }
             let global = b.global;
             self.may_also(sym, b, meaning, global);
         }
@@ -5086,6 +5143,8 @@ impl Machine<'_> {
                 None => break b,
             }
         };
+        // The narrower family is walked: paid like a walk, families grow with the run.
+        self.env.walked.add(found.len());
         found.retain(|&s| {
             let name = &*names[s as usize];
             name.len() >= prefix.len() + suffix.len()
@@ -5102,7 +5161,9 @@ impl Machine<'_> {
     /// as read and not swept.
     fn bound_names<'s>(&'s self, prefix: &str, suffix: &str) -> Box<dyn Iterator<Item = Sym> + 's> {
         if prefix.is_empty() && suffix.is_empty() {
-            return Box::new((0..self.out.interner.len() as u32).map(Sym).filter(|&s| self.env.slot(s).is_some()));
+            // Every name is walked as far as read: paid like a walk.
+            let names = (0..self.out.interner.len() as u32).map(Sym).inspect(|_| self.env.walked.add(1));
+            return Box::new(names.filter(|&s| self.env.slot(s).is_some()));
         }
         Box::new(self.bound_shaped(prefix, suffix).into_iter())
     }
@@ -6888,9 +6949,14 @@ mod shape_tests {
         let list = |from: char| -> std::rc::Rc<[Token]> {
             (from..).take(4).map(|c| Token::new(Tok::Chr(c, Catcode::Letter), Default::default())).collect()
         };
+        // An approximated path reads the loose hash too, kept the same way.
         let shape = |m: &mut Machine, below: usize| {
             let kept = m.call_shape_hash(&[], below);
+            m.approximated = !m.approximated;
+            let other = m.call_shape_hash(&[], below);
             m.input = m.input.clone();
+            assert_eq!(other, m.call_shape_hash(&[], below), "kept hashes against a fresh copy's");
+            m.approximated = !m.approximated;
             assert_eq!(kept, m.call_shape_hash(&[], below), "kept hashes against a fresh copy's");
             kept
         };
