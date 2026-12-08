@@ -1966,7 +1966,8 @@ impl Machine<'_> {
         let Some(at) = kept.iter().rposition(|m| {
             fits.as_ref().is_none_or(|f| f.contains(&Rc::as_ptr(m))) && self.misfit(m, args, stand).is_none()
         }) else {
-            if self.cfg.verbose >= 2 {
+            // It compares every variant on every miss: about 8% of a long run, so only at -vvvv.
+            if self.cfg.verbose >= 4 {
                 self.memo_inline_probe(key, args);
             }
             return None;
@@ -1977,7 +1978,7 @@ impl Machine<'_> {
         Some(memo)
     }
 
-    /// Counts a miss an inlined trace of the call would stand for (`-vv` only): one variant met
+    /// Counts a miss an inlined trace of the call would stand for (`-vvvv` only): one variant met
     /// the same arguments and categories and read every name it read for its meaning or kind
     /// alike, so only data (values) told them apart. [`MemoStat::Inline`].
     fn memo_inline_probe(&mut self, key: u64, args: &[Vec<Token>]) {
@@ -2434,7 +2435,7 @@ pub(crate) enum MemoStat {
     /// New effects merged into a variant, and variants that gave way to one.
     Merged,
     Evicted,
-    /// Misses an inlined trace would stand for ([`Machine::memo_inline_probe`]).
+    /// Misses an inlined trace would stand for ([`Machine::memo_inline_probe`]), counted at `-vvvv`.
     Inline,
     /// Steps of the runs kept, and the macro expansions among them.
     KeptSteps,
