@@ -75,7 +75,12 @@ pub(crate) fn items(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Op
 
 /// The byte where the body of the listing around `pos` starts, and the run's ids of its
 /// `\begin` and `\end`: an environment whose `\begin` stopped `\` being an escape.
-fn listing_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<(usize, (u32, u32))> {
+fn listing_at(
+    analysis: &Analysis,
+    doc: &Text,
+    path: &str,
+    pos: Pos,
+) -> Option<(usize, (crate::engine::env::NodeId, crate::engine::env::NodeId))> {
     let file = super::super::type_at::file_of(analysis, path)?;
     let verbatim = |s: crate::engine::tex::Span| {
         analysis.facts.occurrences.iter().any(|o| o.kind == OccKind::Catcode && o.key == "\\" && o.span == s)
@@ -87,7 +92,7 @@ fn listing_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<(
     names.dedup();
     // listings ran there: it set its own state between `\begin` and `\end`, which a frame's or a
     // verbatim environment's body never does
-    let listings = |(b, e): (u32, u32)| {
+    let listings = |(b, e): (crate::engine::env::NodeId, crate::engine::env::NodeId)| {
         let ran = |d: &crate::analysis::facts::Definition| b < d.node && d.node < e;
         analysis.facts.defs.iter().any(|d| ran(d) && analysis.interner.name(d.name).starts_with("lst@"))
     };
@@ -99,7 +104,11 @@ fn listing_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<(
 
 /// The run's definition of `name` made inside the listing (its own options), else the meaning
 /// it had when the run ended: what the listing reads.
-fn setting(analysis: &Analysis, name: &str, ids: (u32, u32)) -> Option<String> {
+fn setting(
+    analysis: &Analysis,
+    name: &str,
+    ids: (crate::engine::env::NodeId, crate::engine::env::NodeId),
+) -> Option<String> {
     let text = |m: &crate::engine::tex::MacroDef| detokenize(&m.replacement_text, &analysis.interner);
     match defined_in(analysis, name, ids) {
         Some(d) => d.mac.as_deref().map(text),
@@ -111,7 +120,7 @@ fn setting(analysis: &Analysis, name: &str, ids: (u32, u32)) -> Option<String> {
 fn defined_in<'a>(
     analysis: &'a Analysis,
     name: &str,
-    (begin, end): (u32, u32),
+    (begin, end): (crate::engine::env::NodeId, crate::engine::env::NodeId),
 ) -> Option<&'a crate::analysis::facts::Definition> {
     let sym: Sym = analysis.interner.lookup(name)?;
     analysis.facts.defs.iter().filter(|d| d.name == sym && begin < d.node && d.node < end).max_by_key(|d| d.node)

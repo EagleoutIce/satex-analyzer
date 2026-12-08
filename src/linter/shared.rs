@@ -451,7 +451,7 @@ impl<'a> Index<'a> {
     /// Whether what `def` made may be read: its graph vertex is live.
     pub fn used_definition(&self, def: &crate::analysis::facts::Definition) -> bool {
         let live = self.live.get_or_init(|| live_vertices(self));
-        live.get(def.node as usize).copied().unwrap_or(true)
+        live.get(def.node.index()).copied().unwrap_or(true)
     }
 
     /// Whether another name the same call defined calls `def`, which makes
@@ -508,33 +508,34 @@ fn live_vertices(index: &Index) -> Vec<bool> {
     let graph = &index.analysis.graph;
     let own: HashSet<crate::engine::env::NodeId> =
         index.analysis.facts.defs.iter().filter(|def| index.own_definition(def)).map(|def| def.node).collect();
-    let tag = |v: u32| graph.vertex(v).map(|v| v.tag);
-    let definition = |v: u32| tag(v) == Some(VertexTag::VariableDefinition);
+    let tag = |v: crate::engine::env::NodeId| graph.vertex(v).map(|v| v.tag);
+    let definition = |v: crate::engine::env::NodeId| tag(v) == Some(VertexTag::VariableDefinition);
     // The reads a definition is made of: live only with it.
     let mut made_of = vec![false; graph.len()];
-    for v in (0..graph.len() as u32).filter(|&v| definition(v)) {
+    for v in (0..graph.len()).map(crate::engine::env::NodeId::at).filter(|&v| definition(v)) {
         for &(to, kind) in graph.outgoing(v) {
             if kind.intersects(EdgeKind::DEFINED_BY) {
-                made_of[to as usize] = true;
+                made_of[to.index()] = true;
             }
         }
     }
     let mut live = vec![false; graph.len()];
-    let mut work: Vec<u32> = (0..graph.len() as u32)
+    let mut work: Vec<crate::engine::env::NodeId> = (0..graph.len())
+        .map(crate::engine::env::NodeId::at)
         .filter(|&v| match tag(v) {
             Some(VertexTag::VariableDefinition) => !own.contains(&v),
             Some(VertexTag::MacroDefinition) | None => false,
-            Some(_) => !made_of[v as usize],
+            Some(_) => !made_of[v.index()],
         })
         .collect();
     for &v in &work {
-        live[v as usize] = true;
+        live[v.index()] = true;
     }
     while let Some(v) = work.pop() {
         // A definition passes life on to what makes it, a reader to what it reads.
         let follow = if definition(v) { EdgeKind::DEFINED_BY } else { EdgeKind::READS };
         for &(to, kind) in graph.outgoing(v) {
-            if kind.intersects(follow) && !std::mem::replace(&mut live[to as usize], true) {
+            if kind.intersects(follow) && !std::mem::replace(&mut live[to.index()], true) {
                 work.push(to);
             }
         }

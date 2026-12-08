@@ -14,7 +14,35 @@ pub use changed::Walked;
 /// No trail entry.
 const NONE: u32 = u32::MAX;
 
-pub type NodeId = u32;
+/// A vertex of the dependency graph: its index there. A type of its own, so a run's state can
+/// be renumbered whole (every id is found by its type, none hides as a plain number).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct NodeId(pub u32);
+
+impl NodeId {
+    /// The vertex at `i`.
+    pub fn at(i: usize) -> Self {
+        Self(i as u32)
+    }
+
+    /// Its index into the graph's vertices.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl std::fmt::Debug for NodeId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::fmt::Display for NodeId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 /// A name's definition sites, in its binding and as a macro call or a reference reads
 /// them: nearly always one or two, so a copy (of the list, or of the binding with every

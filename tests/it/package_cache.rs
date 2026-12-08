@@ -222,8 +222,8 @@ fn loads(analysis: &Analysis) -> Vec<(String, &'static str, Option<String>)> {
 fn edges(a: &Analysis) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     for (i, v) in a.graph.vertices.iter().enumerate() {
-        for (to, kind) in a.graph.outgoing(i as u32) {
-            let t = &a.graph.vertices[*to as usize];
+        for (to, kind) in a.graph.outgoing(satex::engine::env::NodeId::at(i)) {
+            let t = &a.graph.vertices[to.index()];
             out.insert(format!(
                 "{} {}:{}:{} {:?} -> {} {}:{}:{} {:?} {:?}",
                 a.interner.name(v.name),

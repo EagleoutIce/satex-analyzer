@@ -2395,7 +2395,7 @@ impl Machine<'_> {
         if let Some(&id) = moved.get(&old) {
             return Some(id);
         }
-        let v = carry.vertices.get(old as usize)?;
+        let v = carry.vertices.get(old.index())?;
         let file = usize::from(v.span.file);
         if self.out.files.get(file).map(|f| f.path.as_str()) != carry.paths.get(file).map(|p| &**p) {
             return None;

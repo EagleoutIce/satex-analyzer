@@ -53,7 +53,7 @@ fn keyed(analysis: &Analysis) -> Vec<String> {
     out.sort();
     let graph = &analysis.graph;
     let lost = (graph.vertices.iter().enumerate())
-        .filter(|(i, v)| graph.find(v.span, v.name, v.tag).map(|id| id as usize) != Some(*i))
+        .filter(|(i, v)| graph.find(v.span, v.name, v.tag).map(|id| id.index()) != Some(*i))
         .map(|(i, v)| format!("vertex {i} not at its site {}", self::at(analysis, v.span)));
     out.extend(lost);
     out
@@ -1968,7 +1968,7 @@ fn the_edge_worker_keeps_the_graph_the_run_keeps() {
     type Graphs = Vec<(String, Vec<u8>, Vec<String>)>;
     let graph = |a: &Analysis| {
         let g = &a.graph;
-        let edges: Vec<_> = (0..g.len() as u32).map(|v| g.outgoing(v).to_vec()).collect();
+        let edges: Vec<_> = (0..g.len()).map(|v| g.outgoing(satex::engine::env::NodeId::at(v)).to_vec()).collect();
         (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"), said(a))
     };
     let runs = |on: bool| -> Graphs {
@@ -1988,7 +1988,9 @@ fn the_edge_worker_keeps_the_graph_the_run_keeps() {
         std::fs::write(&main, &text).unwrap();
         last = checkpoints.analyze(&text, &main);
         out.push(graph(&last));
-        let at = (0..last.graph.len() as u32).rev().find_map(|v| last.graph.vertex(v).filter(|v| !v.cds.is_empty()));
+        let at = (0..last.graph.len())
+            .rev()
+            .find_map(|v| last.graph.vertex(satex::engine::env::NodeId::at(v)).filter(|v| !v.cds.is_empty()));
         let v = at.expect("a vertex under a control dependency").clone();
         last.graph.push(v.tag, v.name, satex::engine::tex::Span { line: v.span.line + 1, ..v.span }, v.within, &v.cds);
         let copy = last.clone();
@@ -2027,7 +2029,7 @@ fn call_rows_keep_the_graph_the_run_keeps() {
     assert_ne!(doc, PARAGRAPHS, "the calls are in the document");
     let graph = |a: &Analysis| {
         let g = &a.graph;
-        let edges: Vec<_> = (0..g.len() as u32).map(|v| g.outgoing(v).to_vec()).collect();
+        let edges: Vec<_> = (0..g.len()).map(|v| g.outgoing(satex::engine::env::NodeId::at(v)).to_vec()).collect();
         (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"), said(a))
     };
     let runs = |on: bool| {

@@ -571,7 +571,11 @@ fn a_global_definition_is_a_side_effect_of_the_expansion() {
         .iter()
         .enumerate()
         .filter(|(id, _)| {
-            analysis.graph.outgoing(*id as u32).iter().any(|(_, kind)| kind.intersects(EdgeKind::SIDE_EFFECT_ON_CALL))
+            analysis
+                .graph
+                .outgoing(satex::engine::env::NodeId::at(*id))
+                .iter()
+                .any(|(_, kind)| kind.intersects(EdgeKind::SIDE_EFFECT_ON_CALL))
         })
         .map(|(_, vertex)| analysis.interner.name(vertex.name).to_string())
         .collect::<Vec<_>>();
@@ -588,7 +592,7 @@ fn dependency_graph_links_a_call_to_its_definition() {
         .iter()
         .position(|v| v.tag == VertexTag::MacroCall && analysis.interner.name(v.name) == "greet")
         .expect("a call vertex");
-    let edges = analysis.graph.outgoing(call as u32);
+    let edges = analysis.graph.outgoing(satex::engine::env::NodeId::at(call));
     assert!(edges.iter().any(|(_, kind)| kind.intersects(EdgeKind::READS)));
 }
 

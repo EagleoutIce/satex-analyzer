@@ -785,7 +785,7 @@ fn a_job_name_a_package_only_stores_is_filled_in_where_it_is_served() {
 /// The graph a run ends with: its edges in order and its stored bytes.
 fn graph_of(a: &Analysis) -> (String, Vec<u8>) {
     let g = &a.graph;
-    let edges: Vec<_> = (0..g.len() as u32).map(|v| g.outgoing(v).to_vec()).collect();
+    let edges: Vec<_> = (0..g.len()).map(|v| g.outgoing(satex::engine::env::NodeId::at(v)).to_vec()).collect();
     (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"))
 }
 

@@ -59,7 +59,7 @@ fn occurrence(kind: OccKind, key: &str, detail: Option<&str>, span: Span) -> Occ
         call: None,
         site: None,
         package: None,
-        node: 0,
+        node: crate::engine::env::NodeId(0),
         section: None,
         // The sketch follows one path: the run's findings replace its own.
         certain: true,

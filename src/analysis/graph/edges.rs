@@ -20,7 +20,7 @@ type Slot = Vec<(NodeId, EdgeKind)>;
 pub(crate) type Table = Chunked<Slot, Arc<Vec<Slot>>>;
 /// An edge, or a new vertex's empty slot (`from` is [`VERTEX`]).
 type Item = (NodeId, NodeId, EdgeKind);
-const VERTEX: NodeId = NodeId::MAX;
+const VERTEX: NodeId = NodeId(u32::MAX);
 /// A vertex with this many targets gets an index of them: a call that runs a long loop
 /// reaches every vertex the loop makes, and finding an edge by scanning would be quadratic.
 const WIDE: usize = 32;
@@ -43,7 +43,7 @@ impl Out {
         if from == VERTEX {
             return self.table.push(Vec::new());
         }
-        let Some(slot) = self.table.get(from as usize) else { return };
+        let Some(slot) = self.table.get(from.index()) else { return };
         let (len, at) = match slot.len() < WIDE {
             true => (slot.len(), slot.iter().position(|(t, _)| *t == to)),
             false => {
@@ -54,12 +54,12 @@ impl Out {
                 (slot.len(), index.get(&to).map(|&i| i as usize))
             }
         };
-        let from = from as usize;
+        let from = from.index();
         match at {
             Some(i) if self.table[from][i].1 | kind == self.table[from][i].1 => {}
             Some(i) => self.table[from][i].1 |= kind,
             None => {
-                if let Some(index) = self.wide.get_mut(&(from as NodeId)) {
+                if let Some(index) = self.wide.get_mut(&NodeId::at(from)) {
                     index.insert(to, len as u32);
                 }
                 self.table[from].push((to, kind));
@@ -232,7 +232,7 @@ impl Edges {
     }
 
     pub(crate) fn push_vertex(&mut self) {
-        self.write((VERTEX, 0, EdgeKind::default()));
+        self.write((VERTEX, NodeId(0), EdgeKind::default()));
     }
 
     pub(crate) fn add(&mut self, from: NodeId, to: NodeId, kind: EdgeKind) {
@@ -274,7 +274,7 @@ impl Edges {
                 }
             }
             out.table[i] = slot;
-            out.wide.remove(&(i as NodeId));
+            out.wide.remove(&NodeId::at(i));
         }
     }
 
@@ -349,11 +349,11 @@ mod tests {
             for v in 0..200u32 {
                 e.push_vertex();
                 for t in 0..v {
-                    e.add(v, (t * 7) % (v + 1), EdgeKind(1 << (t % 3)));
+                    e.add(NodeId(v), NodeId((t * 7) % (v + 1)), EdgeKind(1 << (t % 3)));
                 }
                 if v % 50 == 0 {
                     let mut copy = e.clone();
-                    copy.add(v, 0, EdgeKind(8));
+                    copy.add(NodeId(v), NodeId(0), EdgeKind(8));
                     copies.push(copy);
                 }
             }
@@ -382,10 +382,10 @@ mod tests {
     fn a_splice_keeps_this_runs_edges_and_what_the_rest_added() {
         use_worker(false);
         let (r, x) = (EdgeKind::READS, EdgeKind::EXPANDS);
-        let graph = |edges: &[(NodeId, NodeId, EdgeKind)]| {
+        let graph = |edges: &[(u32, u32, EdgeKind)]| {
             let mut e = Edges::default();
             (0..4).for_each(|_| e.push_vertex());
-            edges.iter().for_each(|&(f, t, k)| e.add(f, t, k));
+            edges.iter().for_each(|&(f, t, k)| e.add(NodeId(f), NodeId(t), k));
             e
         };
         let (at, new) = (graph(&[(0, 1, r)]), graph(&[(0, 2, r)]));

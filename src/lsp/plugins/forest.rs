@@ -96,7 +96,7 @@ fn nodes(cx: &Cx, b: &super::Body) -> Vec<Json> {
     let begins: Vec<&crate::analysis::facts::Occurrence> =
         super::pairs(a, cx.path, ENV).into_iter().map(|(b, _)| b).collect();
     let Some(from) = begins.iter().find(|o| o.span.line == b.lines.0).map(|o| o.node) else { return Vec::new() };
-    let to = begins.iter().map(|o| o.node).filter(|&n| n > from).min().unwrap_or(u32::MAX);
+    let to = begins.iter().map(|o| o.node).filter(|&n| n > from).min().unwrap_or(crate::engine::env::NodeId(u32::MAX));
     let mut out: std::collections::BTreeMap<u64, serde_json::Map<String, Json>> = Default::default();
     for d in &a.facts.defs {
         if d.node <= from || d.node >= to {

@@ -2072,7 +2072,7 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
             Cause::Choice(on, set, arms) => {
                 let mark = format!("{{{}|{}}}", arms[0], arms[1]);
                 switch = Some((on, arms));
-                let vertex = analysis.graph.vertices.get(on as usize);
+                let vertex = analysis.graph.vertices.get(on.index());
                 let site = vertex.map(|v| v.span).unwrap_or_default();
                 let (test, reads) = test_text(analysis, site);
                 // A test in library code is named by what it tested, at the user's line that led there.
@@ -2478,7 +2478,7 @@ fn dependency_graph(analysis: &Analysis) -> Vec<Record> {
                 json!(
                     analysis
                         .graph
-                        .outgoing(id as NodeId)
+                        .outgoing(NodeId::at(id))
                         .iter()
                         .map(|(to, kind)| json!({ "to": to, "types": kind.names() }))
                         .collect::<Vec<_>>()
@@ -2625,7 +2625,7 @@ fn side_effects(analysis: &Analysis) -> Vec<Record> {
         .filter_map(|(id, vertex)| {
             let caller = analysis
                 .graph
-                .outgoing(id as NodeId)
+                .outgoing(NodeId::at(id))
                 .iter()
                 .find(|(_, kind)| kind.intersects(EdgeKind::SIDE_EFFECT_ON_CALL))
                 .map(|(to, _)| *to)?;
@@ -2889,7 +2889,7 @@ fn resolve(analysis: &Analysis, names: &[String], at: Option<&At>) -> Vec<NodeId
         .iter()
         .enumerate()
         .filter(|(_, vertex)| named(analysis.interner.name(vertex.name)))
-        .map(|(id, _)| id as NodeId)
+        .map(|(id, _)| NodeId::at(id))
         .collect();
     if let Some(at) = at {
         out.extend(at_position(analysis, at));
@@ -2913,7 +2913,7 @@ fn at_position(analysis: &Analysis, at: &At) -> Vec<NodeId> {
         };
         let inside: Vec<NodeId> = (0..analysis.graph.vertices.len())
             .filter(|&id| pos(id).is_some_and(|p| p >= start && p <= end))
-            .map(|id| id as NodeId)
+            .map(NodeId::at)
             .collect();
         if !inside.is_empty() {
             return inside;
@@ -2922,7 +2922,7 @@ fn at_position(analysis: &Analysis, at: &At) -> Vec<NodeId> {
         let last = (0..analysis.graph.vertices.len()).filter_map(pos).filter(|&p| p < start).max();
         return (0..analysis.graph.vertices.len())
             .filter(|&id| last.is_some() && pos(id) == last)
-            .map(|id| id as NodeId)
+            .map(NodeId::at)
             .collect();
     }
     let on_line = || {
@@ -2936,7 +2936,7 @@ fn at_position(analysis: &Analysis, at: &At) -> Vec<NodeId> {
     else {
         return Vec::new();
     };
-    on_line().filter(|(_, v)| v.span.col == col).map(|(id, _)| id as NodeId).collect()
+    on_line().filter(|(_, v)| v.span.col == col).map(|(id, _)| NodeId::at(id)).collect()
 }
 
 pub fn slice(analysis: &Analysis, names: &[String], at: Option<&At>, direction: Direction) -> Vec<Record> {
@@ -2995,7 +2995,7 @@ pub fn slice_matching(analysis: &Analysis, filter: &Filter, direction: Direction
         .chain(definitions(analysis))
         .filter(|record| filter.accepts(record))
         .filter_map(|record| record.get("node").and_then(Json::as_u64))
-        .map(|node| node as NodeId)
+        .map(|node| NodeId(node as u32))
         .collect();
     slice_from(analysis, criteria, direction)
 }
@@ -3007,7 +3007,7 @@ fn slice_limit(analysis: &Analysis, criteria: &[NodeId]) -> NodeId {
     let main = analysis.main_file;
     let spans: Vec<_> = criteria.iter().filter_map(|&id| analysis.graph.vertex(id)).map(|v| v.span).collect();
     if spans.is_empty() || spans.len() != criteria.len() || spans.iter().any(|s| s.file != main) {
-        return NodeId::MAX;
+        return NodeId(u32::MAX);
     }
     // Whole lines: what stands after a criterion on its line is part of the same statement.
     let last = spans.iter().map(|s| s.line).max().unwrap_or(0);
@@ -3016,7 +3016,7 @@ fn slice_limit(analysis: &Analysis, criteria: &[NodeId]) -> NodeId {
         .vertices
         .iter()
         .position(|v| v.span.file == main && v.span.line > last)
-        .map_or(NodeId::MAX, |first| (first as NodeId).saturating_sub(1));
+        .map_or(NodeId(u32::MAX), |first| NodeId((first as u32).saturating_sub(1)));
     // A token stored on its line and run later (a key's value) is reached past that line: its run bounds it.
     criteria.iter().copied().fold(limit, NodeId::max)
 }
@@ -3046,9 +3046,10 @@ fn slice_bound(analysis: &Analysis, limit: NodeId, home: Option<FileId>) -> crat
             .filter(|span| span.file == main)
             .collect();
         opaque.extend(
-            (0..analysis.graph.vertices.len() as NodeId)
-                .filter(|&id| straight(analysis, &analysis.graph.vertices[id as usize]))
-                .filter(|&id| calls.contains(&analysis.graph.vertices[id as usize].span)),
+            (0..analysis.graph.vertices.len())
+                .map(NodeId::at)
+                .filter(|&id| straight(analysis, &analysis.graph.vertices[id.index()]))
+                .filter(|&id| calls.contains(&analysis.graph.vertices[id.index()].span)),
         );
         opaque.extend(frame_construct(analysis, &frame(analysis, &[])));
     }
@@ -3063,9 +3064,10 @@ fn frame_construct(analysis: &Analysis, frame: &Frame) -> crate::fixed::HashSet<
         .filter_map(|&id| analysis.graph.vertex(id))
         .filter_map(|v| Some((v.span, *frame.widths.get(&v.span)?)))
         .collect();
-    (0..analysis.graph.vertices.len() as NodeId)
+    (0..analysis.graph.vertices.len())
+        .map(NodeId::at)
         .filter(|&id| {
-            let v = &analysis.graph.vertices[id as usize];
+            let v = &analysis.graph.vertices[id.index()];
             straight(analysis, v)
                 && spans.iter().any(|(s, w)| {
                     s.file == v.span.file && s.line == v.span.line && (s.col..s.col + w).contains(&v.span.col)
@@ -3103,7 +3105,7 @@ fn runs(analysis: &Analysis, criteria: &[NodeId]) -> Vec<NodeId> {
     criteria
         .iter()
         .copied()
-        .chain(vertices.filter(|(_, v)| files.contains(&v.span.file)).map(|(id, _)| id as NodeId))
+        .chain(vertices.filter(|(_, v)| files.contains(&v.span.file)).map(|(id, _)| NodeId::at(id)))
         .collect()
 }
 
@@ -3111,7 +3113,7 @@ fn slice_from(analysis: &Analysis, criteria: Vec<NodeId>, direction: Direction) 
     let forward = direction == Direction::Forward;
     let bound = slice_bound(
         analysis,
-        if forward { NodeId::MAX } else { slice_limit(analysis, &criteria) },
+        if forward { NodeId(u32::MAX) } else { slice_limit(analysis, &criteria) },
         (!forward).then_some(analysis.main_file),
     );
     let criteria = runs(analysis, &criteria);
@@ -3153,7 +3155,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     let mut nodes: BTreeSet<NodeId> = slice
         .iter()
         .filter_map(|record| record.get("node").and_then(Json::as_u64))
-        .map(|node| node as NodeId)
+        .map(|node| NodeId(node as u32))
         .collect();
     let mut texts: BTreeMap<FileId, Vec<String>> = BTreeMap::new();
     texts.insert(analysis.main_file, source.lines().map(str::to_string).collect());
@@ -3174,10 +3176,10 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
             Some((id, last)) => analysis
                 .graph
                 .vertices
-                .iter_from(id as usize)
+                .iter_from(id.index())
                 .position(|v| v.span.file == last.span.file && v.span.line > last.span.line)
-                .map_or(NodeId::MAX, |next| (id + next as NodeId).saturating_sub(1)),
-            None => NodeId::MAX,
+                .map_or(NodeId(u32::MAX), |next| NodeId((id.0 + next as u32).saturating_sub(1))),
+            None => NodeId(u32::MAX),
         }
     };
     // Trimmed, the frame keeps its lines but not what it reads: what only
@@ -3187,7 +3189,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     // every later line reads. A package's stay inside its load.
     let trim = analysis.settings.slice.trim;
     let construct = frame_construct(analysis, &frame);
-    let loads = slice_bound(analysis, NodeId::MAX, None).opaque;
+    let loads = slice_bound(analysis, NodeId(u32::MAX), None).opaque;
     let from: Vec<NodeId> =
         frame.nodes.iter().copied().filter(|n| !trim || !construct.contains(n) && !loads.contains(n)).collect();
     let limit = reach(&mut nodes.iter().chain(&from).copied());
@@ -3523,7 +3525,7 @@ fn option_lines(analysis: &Analysis) -> Vec<u32> {
     }
     let options: Vec<NodeId> =
         analysis.facts.defs.iter().filter(|d| d.tag == "option" && d.span.file == main).map(|d| d.node).collect();
-    let bound = crate::analysis::graph::SliceBound { limit: NodeId::MAX, home: None, opaque: Default::default() };
+    let bound = crate::analysis::graph::SliceBound { limit: NodeId(u32::MAX), home: None, opaque: Default::default() };
     analysis
         .graph
         .slice_until(&options, SLICE_EDGES, true, &bound)
@@ -3549,7 +3551,7 @@ fn on_kept_lines(analysis: &Analysis, lines: &BTreeMap<FileId, BTreeSet<u32>>, e
             !(v.span.file == main && ends.contains(&v.span.line))
                 && lines.get(&v.span.file).is_some_and(|kept| kept.contains(&v.span.line))
         })
-        .map(|(id, _)| id as NodeId)
+        .map(|(id, _)| NodeId::at(id))
         .collect()
 }
 
@@ -3573,9 +3575,10 @@ fn written_back(analysis: &Analysis, nodes: &BTreeSet<NodeId>) -> Vec<NodeId> {
         .filter_map(|o| o.call.map(|(_, span)| span))
         .filter(|span| inlined(analysis, span.file))
         .collect();
-    (0..analysis.graph.vertices.len() as NodeId)
-        .filter(|&id| straight(analysis, &analysis.graph.vertices[id as usize]))
-        .filter(|&id| calls.contains(&analysis.graph.vertices[id as usize].span))
+    (0..analysis.graph.vertices.len())
+        .map(NodeId::at)
+        .filter(|&id| straight(analysis, &analysis.graph.vertices[id.index()]))
+        .filter(|&id| calls.contains(&analysis.graph.vertices[id.index()].span))
         .collect()
 }
 
@@ -3743,10 +3746,11 @@ fn kept_lines(
 /// reads is whichever token comes next, not the line it stands on.
 fn peeks(analysis: &Analysis) -> crate::fixed::HashSet<NodeId> {
     let graph = &analysis.graph;
-    (0..graph.vertices.len() as NodeId)
+    (0..graph.vertices.len())
+        .map(NodeId::at)
         .flat_map(|from| graph.outgoing(from).iter().map(move |&(to, kind)| (from, to, kind)))
         .filter(|&(from, to, kind)| {
-            let (by, read) = (&graph.vertices[from as usize], &graph.vertices[to as usize]);
+            let (by, read) = (&graph.vertices[from.index()], &graph.vertices[to.index()]);
             kind.intersects(EdgeKind::DEFINED_BY)
                 && by.tag == crate::analysis::graph::VertexTag::VariableDefinition
                 && read.tag == crate::analysis::graph::VertexTag::Use
@@ -5875,7 +5879,7 @@ fn redefinition_chain(analysis: &Analysis, def: &crate::analysis::facts::Definit
     let saved = |from: Option<&Definition>, to: &Definition| -> Vec<String> {
         let mut names: Vec<String> = copies
             .iter()
-            .filter(|c| c.node > from.map_or(0, |f| f.node) && c.span.file == to.span.file && c.node < to.node)
+            .filter(|c| c.node > from.map_or(NodeId(0), |f| f.node) && c.span.file == to.span.file && c.node < to.node)
             .filter(|c| {
                 let b = &c.mac.as_ref().expect("filtered").replacement_text;
                 let original = match from {
@@ -7574,7 +7578,7 @@ pub(crate) fn defined_at(analysis: &Analysis, sym: Sym) -> Span {
     analysis
         .graph
         .maker(def.node)
-        .and_then(|call| analysis.graph.vertices.get(call as usize))
+        .and_then(|call| analysis.graph.vertices.get(call.index()))
         .map_or(def.span, |vertex| vertex.span)
 }
 

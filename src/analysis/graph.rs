@@ -272,7 +272,7 @@ impl DependencyGraph {
         }
         for i in moves {
             self.vertices[i].span = new.vertices[i].span;
-            self.sites.insert_mut(site(&new.vertices[i]), i as NodeId);
+            self.sites.insert_mut(site(&new.vertices[i]), NodeId::at(i));
         }
         // Edges and the reads' ends: this run's, and what the last run's rest added to them.
         self.edges.splice(&new.edges, &at.edges);
@@ -378,7 +378,7 @@ impl DependencyGraph {
         if let Some(&id) = self.sites.get(&(vertex.span, vertex.name, vertex.tag)) {
             return id;
         }
-        let id = self.vertices.len() as NodeId;
+        let id = NodeId::at(self.vertices.len());
         self.sites.insert_mut((vertex.span, vertex.name, vertex.tag), id);
         self.edges.push_vertex();
         self.vertices.push(vertex);
@@ -396,8 +396,8 @@ impl DependencyGraph {
     ) -> NodeId {
         if let Some(id) = self.sites.get_mut(&(span, name, tag)).map(|id| *id) {
             // Only a change unshares the vertex's chunk.
-            if self.vertices[id as usize].cds != cds {
-                let vertex = &mut self.vertices[id as usize];
+            if self.vertices[id.index()].cds != cds {
+                let vertex = &mut self.vertices[id.index()];
                 if cds.len() > 16 {
                     let keep: crate::fixed::HashSet<(NodeId, bool)> = cds.iter().map(|c| (c.on, c.taken)).collect();
                     vertex.cds.retain(|c| keep.contains(&(c.on, c.taken)));
@@ -413,7 +413,7 @@ impl DependencyGraph {
         if let Some(id) = self.overflow {
             return id;
         }
-        let id = self.vertices.len() as NodeId;
+        let id = NodeId::at(self.vertices.len());
         if self.cap > 0 && self.vertices.len() + 1 >= self.cap {
             self.overflow = Some(id);
         }
@@ -437,7 +437,7 @@ impl DependencyGraph {
     /// Charge what follows to `reader`, noting when the one before stopped.
     pub fn set_reader(&mut self, reader: Option<NodeId>) {
         if let Some(old) = self.reader.filter(|old| reader != Some(*old)) {
-            let now = self.vertices.len() as NodeId;
+            let now = NodeId::at(self.vertices.len());
             let end = self.ends.entry(old).or_insert(now);
             *end = (*end).max(now);
         }
@@ -496,7 +496,7 @@ impl DependencyGraph {
             // this call, one before it to the one before.
             log.edges.push((def, call, EdgeKind::default(), None));
         }
-        if let Some(v) = self.vertices.get(def as usize) {
+        if let Some(v) = self.vertices.get(def.index()) {
             *self.defs_of.entry(v.name).or_default() += 1;
         }
         if self.made_by.insert(def, call) != Some(call) {
@@ -523,7 +523,7 @@ impl DependencyGraph {
     ) -> NodeId {
         let rows = ROWS.get() && cds.is_empty() && defs.len() <= 2 && !self.vertices_only;
         let rows = rows && self.log.is_none() && self.touched.is_none();
-        let mut read = [0; 2];
+        let mut read = [NodeId(0); 2];
         if rows {
             read[..defs.len()].copy_from_slice(defs);
         }
@@ -564,7 +564,7 @@ impl DependencyGraph {
             && !mention
             && let Some(&call) = self.made_by.get(&to)
             && call != reader
-            && self.defs_of.get(&self.vertices[to as usize].name).copied().unwrap_or(0) < SCRATCH_DEFS
+            && self.defs_of.get(&self.vertices[to.index()].name).copied().unwrap_or(0) < SCRATCH_DEFS
         {
             self.add_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
         }
@@ -634,11 +634,11 @@ impl DependencyGraph {
     }
 
     pub fn vertex(&self, id: NodeId) -> Option<&Vertex> {
-        self.vertices.get(id as usize)
+        self.vertices.get(id.index())
     }
 
     pub fn outgoing(&self, id: NodeId) -> &[(NodeId, EdgeKind)] {
-        self.edges.table().get(id as usize).map(|v| &v[..]).unwrap_or(&[])
+        self.edges.table().get(id.index()).map(|v| &v[..]).unwrap_or(&[])
     }
 
     pub fn edge_count(&self) -> usize {
@@ -650,7 +650,7 @@ impl DependencyGraph {
         let mut out = vec![Vec::new(); self.vertices.len()];
         for (from, targets) in self.edges.table().iter().enumerate() {
             for (to, kind) in targets {
-                out[*to as usize].push((from as NodeId, *kind));
+                out[to.index()].push((NodeId::at(from), *kind));
             }
         }
         out
@@ -674,8 +674,8 @@ impl DependencyGraph {
         // from: a body vertex stands for every expansion, and only the call
         // this one came through made what it defines.
         let scratch = self.scratch_names();
-        let is_scratch = |id: NodeId| scratch.contains(&self.vertices[id as usize].name);
-        let file_of = |id: NodeId| self.vertices[id as usize].span.file;
+        let is_scratch = |id: NodeId| scratch.contains(&self.vertices[id.index()].name);
+        let file_of = |id: NodeId| self.vertices[id.index()].span.file;
         // Each vertex also travels with the last vertex it may be: what an
         // expansion read was made before it ended (`ends`), and a body
         // vertex's edges from later expansions point past that.
@@ -683,13 +683,13 @@ impl DependencyGraph {
             criteria.iter().map(|&c| (c, None, bound.limit)).collect();
         let mut seen: crate::fixed::HashMap<(NodeId, Option<NodeId>), NodeId> = Default::default();
         while let Some((node, entry, last)) = stack.pop() {
-            let index = node as usize;
+            let index = node.index();
             if index >= kept.len() || node > last || seen.get(&(node, entry)).is_some_and(|&l| l >= last) {
                 continue;
             }
             seen.insert((node, entry), last);
             kept[index] = true;
-            let at_home = |id: NodeId| bound.home.is_some_and(|h| self.vertices[id as usize].span.file == h);
+            let at_home = |id: NodeId| bound.home.is_some_and(|h| self.vertices[id.index()].span.file == h);
             let next = match &transposed {
                 Some(incoming) => &incoming[index],
                 None => self.outgoing(node),
@@ -707,7 +707,7 @@ impl DependencyGraph {
                     && made_by
                     && !at_home(node)
                     && at_home(*other)
-                    && self.vertices[*other as usize].tag == VertexTag::MacroCall
+                    && self.vertices[other.index()].tag == VertexTag::MacroCall
                     && entry.is_some_and(|e| e != *other)
                 {
                     continue;
@@ -734,13 +734,13 @@ impl DependencyGraph {
                     (false, _) => entry,
                 };
                 let last = match self.ends.get(&node) {
-                    Some(&end) if expands && !forward => last.min(end.saturating_sub(1)),
+                    Some(&end) if expands && !forward => last.min(NodeId(end.0.saturating_sub(1))),
                     _ => last,
                 };
                 stack.push((*other, entry, last));
             }
         }
-        (0..kept.len() as NodeId).filter(|&id| kept[id as usize]).collect()
+        (0..kept.len()).map(NodeId::at).filter(|&id| kept[id.index()]).collect()
     }
 
     pub fn to_dot(&self, it: &Interner, files: &[String]) -> String {

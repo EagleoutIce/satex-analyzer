@@ -308,7 +308,7 @@ fn consumed_names(
     let document = |kind| analysis.facts.occurrences.iter().find(|o| o.kind == kind && o.key == "document");
     let begun = document(crate::engine::builtins::OccKind::BeginEnvironment);
     let ended = document(crate::engine::builtins::OccKind::EndEnvironment);
-    let typeset = begun.map_or(crate::engine::env::NodeId::MAX, |o| o.node);
+    let typeset = begun.map_or(crate::engine::env::NodeId(u32::MAX), |o| o.node);
     // the body's own calls, not those `\begin{document}` and `\end{document}` make: their hooks are the packages'
     let in_frame =
         |s: &Span| [begun, ended].into_iter().flatten().any(|o| within_command(s, &o.span, "\\begin{document}"));
@@ -331,8 +331,10 @@ fn consumed_names(
         analysis.graph.vertex(from).is_some_and(|v| !read_by_packages.contains(&v.span.file))
     };
     let register = |sym: Sym| matches!(analysis.env.meaning(sym), crate::engine::tex::Meaning::Register(..));
-    let read =
-        (typeset..analysis.graph.len() as crate::engine::env::NodeId).filter(|&from| outside(from)).flat_map(|from| {
+    let read = (typeset.index()..analysis.graph.len())
+        .map(crate::engine::env::NodeId::at)
+        .filter(|&from| outside(from))
+        .flat_map(|from| {
             analysis
                 .graph
                 .outgoing(from)

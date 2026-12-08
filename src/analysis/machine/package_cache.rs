@@ -2682,7 +2682,7 @@ impl Machine<'_> {
             lists: None,
             lookups,
             seg_gaps: self.gaps.clone(),
-            seg_vertices: 0,
+            seg_vertices: NodeId(0),
             seg_call: None,
             seg_call_finished: false,
             seg_start: HashMap::default(),
@@ -3535,7 +3535,7 @@ impl Machine<'_> {
             let nodes: Vec<Option<NodeId>> = (refs.iter())
                 .map(|r| self.resolve_vertex(&st, &mut ids, &reached, before, site, *r, 0).first().copied())
                 .collect();
-            left.map_nodes(|i| nodes.get(i as usize).copied().flatten());
+            left.map_nodes(|i| nodes.get(i.index()).copied().flatten());
             left.give(self);
         }
         for (span, kind, global, expand) in &st.csnames {
@@ -3720,7 +3720,7 @@ impl Machine<'_> {
                 cds.push(ControlDep { on, taken: *taken });
             }
         }
-        let fresh = self.out.graph.len() as NodeId;
+        let fresh = NodeId::at(self.out.graph.len());
         let id = self.out.graph.push_vertex(Vertex { tag, name: v.name, key: v.key, span, cds: cds.clone(), within });
         // Pre-existing vertices lack edges; new ones get them as if read.
         if id == fresh && !v.new {
@@ -3800,7 +3800,7 @@ impl Machine<'_> {
             steps: self.out.steps,
         };
         let seg_gaps = self.gaps.clone();
-        let seg_vertices = self.out.graph.len() as NodeId;
+        let seg_vertices = NodeId::at(self.out.graph.len());
         let seg_call = self.call_shape.as_deref().map(|(sym, span, ..)| (*sym, *span));
         let _ = self.env.take_read_marks();
         let dirty = self.env.take_dirty();
@@ -4373,7 +4373,7 @@ impl Machine<'_> {
         let table: std::cell::RefCell<(HashMap<NodeId, u32>, Vec<NodeId>)> = Default::default();
         let reached_all: HashSet<NodeId> = graph.touches().iter().copied().collect();
         let vref = |id: NodeId| -> VRef {
-            if (id as usize) < before.vertices
+            if id.index() < before.vertices
                 && !reached_all.contains(&id)
                 && let Some(owner) = before.def_owner().get(&id)
             {
@@ -4487,9 +4487,7 @@ impl Machine<'_> {
                             .iter()
                             .map(|d| match own {
                                 Some(own)
-                                    if (*d as usize) < before.vertices
-                                        && own.contains(d)
-                                        && !reached_all.contains(d) =>
+                                    if d.index() < before.vertices && own.contains(d) && !reached_all.contains(d) =>
                                 {
                                     VRef::Before(*sym)
                                 }
@@ -4780,7 +4778,7 @@ impl Machine<'_> {
         let mut i = 0;
         while i < table.borrow().1.len() {
             let id = table.borrow().1[i];
-            let v = &graph.vertices[id as usize];
+            let v = &graph.vertices[id.index()];
             vertices.push(CachedVertex {
                 tag: index_of(&TAGS, &v.tag),
                 name: v.name,
@@ -4837,7 +4835,7 @@ impl Machine<'_> {
                 let (mut left, mut refs) = (crate::analysis::observe::Left::since(self, m.left), Vec::new());
                 left.map_nodes(|node| {
                     refs.push(vref(node));
-                    Some(refs.len() as NodeId - 1)
+                    Some(NodeId::at(refs.len() - 1))
                 });
                 (left, refs)
             }),

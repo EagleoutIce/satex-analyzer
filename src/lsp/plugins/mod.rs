@@ -342,7 +342,7 @@ pub(super) fn pairs<'a>(analysis: &'a Analysis, path: &str, name: &str) -> Vec<(
 pub(super) struct Body {
     pub lines: (u32, u32),
     /// The run's ids of `\begin` and `\end`: what the run made in between, in its order.
-    pub ids: (u32, u32),
+    pub ids: (crate::engine::env::NodeId, crate::engine::env::NodeId),
     pub range: Range,
 }
 

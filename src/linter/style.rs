@@ -284,7 +284,7 @@ fn group_local_definition(report: &mut Report) {
         // A macro that defines a scratch name while it runs inside a group is
         // how TeX code keeps its work local.  Only a definition written
         // straight in the document can be meant to outlive the group.
-        let from_macro = analysis.graph.vertices.get(def.node as usize).is_some_and(|v| v.within.is_some());
+        let from_macro = analysis.graph.vertices.get(def.node.index()).is_some_and(|v| v.within.is_some());
         // Read before the group closes (`\begingroup\edef\x{…\endgroup…}\x`): it did its work.
         if from_macro || report.index().used_definition(def) {
             continue;
