@@ -1520,6 +1520,34 @@ fn memo_runs(source: &str) -> [satex::analysis::machine::Analysis; 2] {
     })
 }
 
+/// Intuition: a call whose run passed `limits.call_memo_longest` keeps no effect, also when
+/// the record stack is full. A tail-recursive loop keeps its first records open to its end
+/// (each call's text ends where the next begins), so no new record is pushed. Bug pinned:
+/// the limit was checked only when a record could be pushed, so these records logged every
+/// read and expansion to the loop's end (a 1M-round loop: 300 MB, a third of its time) and
+/// still kept their effects.
+#[test]
+fn a_full_record_stack_still_stops_long_runs() {
+    let source = format!(
+        "{}\\countdef\\n=10
+\\def\\step{{\\advance\\n 1 \\ifnum\\n<3000 \\expandafter\\step\\fi}}
+\\def\\upto#1{{\\n=0 \\step\\xdef\\got{{\\the\\n}}}}
+\\upto{{a}}\\upto{{a}}\\upto{{a}}\\upto{{a}}
+",
+        crate::support::PRELUDE
+    );
+    let run = |longest: u64| {
+        let mut cfg = cfg(1_000_000_000);
+        (cfg.limits.call_rec_depth, cfg.limits.call_memo_longest) = (2, longest);
+        Machine::analyze(&source, None, &cfg)
+    };
+    // Each run of `\upto` takes some 30k steps: under the default limit its effect is kept.
+    let (long, short) = (run(1_000_000), run(1_000));
+    assert!(long.call_memo[0] > 0, "{:?} kept, replayed, saved", long.call_memo);
+    assert_eq!(short.call_memo[0], 0, "{:?} kept, replayed, saved", short.call_memo);
+    assert!(crate::support::defined(&short, "got"));
+}
+
 /// A long call met again on the same text, reading the same values, makes
 /// the assignments its first run left instead of running. The kept writes
 /// are every write the run left, also one that left the old value: the
