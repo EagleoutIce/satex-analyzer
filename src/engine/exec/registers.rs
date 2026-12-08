@@ -759,7 +759,11 @@ impl Machine<'_> {
     /// while a join left it few exact values, those (the set lift, for
     /// [`Machine::abs_arith`] to apply the operation member by member).
     /// Never assigned holds zero; unknown is any number of its kind.
-    pub(super) fn current_abs(&mut self, target: Sym, current: &Value) -> (Option<Num>, Option<Vec<i64>>) {
+    pub(super) fn current_abs(
+        &mut self,
+        target: Sym,
+        current: &Value,
+    ) -> (Option<Num>, Option<crate::engine::value::Exacts>) {
         let (num, exact) = match self.env.get(target) {
             Some(_) => (self.env.num(target).map(|(_, n)| n), self.env.get(target).and_then(|b| b.value.exact_ints())),
             None => (current.num().map(|(_, n)| n), current.exact_ints()),
@@ -772,9 +776,9 @@ impl Machine<'_> {
     /// A scanned `\advance`/`\multiply`/`\divide` operand: a literal number
     /// exactly, or the interval (and, while it is a register a join left
     /// few exact values, those) [`Machine::scanned_abs`] read.
-    pub(super) fn scanned_abs_num(&mut self, n: Option<i64>) -> (Option<Num>, Option<Vec<i64>>) {
+    pub(super) fn scanned_abs_num(&mut self, n: Option<i64>) -> (Option<Num>, Option<crate::engine::value::Exacts>) {
         match n {
-            Some(n) => (Some(Num::exact(n)), Some(vec![n])),
+            Some(n) => (Some(Num::exact(n)), Some(smallvec::smallvec![n])),
             None => (self.abs.take(), self.abs_exact.take()),
         }
     }

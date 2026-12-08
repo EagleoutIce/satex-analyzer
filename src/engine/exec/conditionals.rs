@@ -56,7 +56,7 @@ impl Machine<'_> {
         if cond == Cond::IfX {
             self.split_ifx();
         }
-        let mut operands = vec![by];
+        let mut operands = smallvec::smallvec![by];
         // tex.web § 498: the conditional is on the stack while its test is
         // read, below any the test starts.
         let base = self.conds.len();
@@ -455,9 +455,9 @@ impl Machine<'_> {
         // A path per arm the selector may reach: the values past the last
         // `\or` (or below 0) all take the same one.
         let ors = self.case_arms();
-        let selectors: Option<Vec<i64>> = ors.map(|ors| {
+        let selectors: Option<crate::engine::value::Exacts> = ors.map(|ors| {
             let last = ors as i64;
-            let mut values: Vec<i64> = (lo.max(0)..=hi.min(last)).collect();
+            let mut values: crate::engine::value::Exacts = (lo.max(0)..=hi.min(last)).collect();
             if lo < 0 || hi > last {
                 values.push(if lo < 0 { -1 } else { last + 1 });
             }
@@ -513,12 +513,12 @@ impl Machine<'_> {
                 }
                 // a path for an arm of commands: its value alone
                 let arm = joined.expect("taken") - 1;
-                selectors = Some(vec![rest[arm].0]);
+                selectors = Some(smallvec::smallvec![rest[arm].0]);
             } else {
                 self.unread_all(&read);
             }
         }
-        let arms = selectors.as_ref().map_or(usize::MAX, Vec::len);
+        let arms = selectors.as_ref().map_or(usize::MAX, crate::engine::value::Exacts::len);
         let Some(arm) = self.branch(by, arms, span) else {
             return self.widen_conditional(by, span, base);
         };
@@ -1311,7 +1311,7 @@ impl Machine<'_> {
     /// `operands` collects the names the test compares.  tex.web § 495
     /// pushes the conditional before its test is read, so
     /// `\currentiflevel` counts it while the test runs.
-    pub fn eval_condition(&mut self, cond: Cond, operands: &mut Vec<Sym>) -> Option<bool> {
+    pub fn eval_condition(&mut self, cond: Cond, operands: &mut smallvec::SmallVec<[Sym; 4]>) -> Option<bool> {
         let depth = crate::engine::commands::enter_test();
         let result = self.eval_test(cond, operands);
         crate::engine::commands::leave_test(depth);

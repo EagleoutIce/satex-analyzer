@@ -355,7 +355,7 @@ impl Machine<'_> {
             m.testing.push(conds);
             m.testing_kind.push(None);
             m.narrowing = None;
-            let holds = m.eval_condition(cond, &mut vec![by]);
+            let holds = m.eval_condition(cond, &mut smallvec::smallvec![by]);
             m.testing_kind.pop();
             m.testing.pop();
             (holds, m.narrowing.take())

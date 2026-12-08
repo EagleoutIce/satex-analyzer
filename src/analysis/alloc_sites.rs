@@ -15,6 +15,11 @@ thread_local! {
 }
 
 static SEEN: AtomicU64 = AtomicU64::new(0);
+static BYTES: AtomicU64 = AtomicU64::new(0);
+
+extern "C" fn report() {
+    eprintln!("allocs {} bytes {}", SEEN.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed));
+}
 
 fn every() -> u64 {
     static EVERY: OnceLock<u64> = OnceLock::new();
@@ -23,11 +28,15 @@ fn every() -> u64 {
 
 /// Called by the global allocator for each allocation of `size` bytes.
 pub fn note(size: usize) {
+    if SEEN.fetch_add(1, Ordering::Relaxed) == 0 && std::env::var_os("SATEX_ALLOC_COUNT").is_some() {
+        unsafe { libc::atexit(report) };
+    }
+    BYTES.fetch_add(size as u64, Ordering::Relaxed);
     // A thread being torn down has no flag left: its allocations go unsampled.
     if INSIDE.try_with(|i| i.replace(true)).unwrap_or(true) {
         return;
     }
-    if SEEN.fetch_add(1, Ordering::Relaxed).is_multiple_of(every())
+    if SEEN.load(Ordering::Relaxed).is_multiple_of(every())
         && let Some(path) = std::env::var_os("SATEX_ALLOC_SITES")
     {
         let trace = std::backtrace::Backtrace::force_capture().to_string();

@@ -1462,6 +1462,12 @@ impl NameAccum {
     /// The names as one: what they all begin with, an unknown part, and
     /// what they all end with after it.
     pub(crate) fn collapse(&mut self) {
+        // One name is its own join: nothing to rebuild.
+        if let [_] = self.names[..] {
+            self.took.clear();
+            self.took.push(Took::new());
+            return;
+        }
         let names = std::mem::take(&mut self.names);
         if names.len() > 1 {
             self.number = None;
@@ -1667,6 +1673,11 @@ impl Accum {
     /// The name built, or the text around its unknown part and whether
     /// that part is digits.
     pub(crate) fn built(&self) -> Result<String, Gapped> {
+        if let Some(NameAccum { names, .. }) = self.name.as_deref()
+            && let [(None, name)] = &names[..]
+        {
+            return Ok(name.clone());
+        }
         let mut n = self.name.as_deref().cloned().unwrap_or_default();
         n.collapse();
         match n.names.remove(0) {
@@ -2305,7 +2316,7 @@ pub struct Machine<'a> {
     /// (the set lift): `\advance`/`\multiply`/`\divide`, `\ifnum`/`\ifodd`
     /// and `\numexpr` apply the operation member by member before falling
     /// back to the interval. Always set or cleared together with `abs`.
-    pub(crate) abs_exact: Option<Vec<i64>>,
+    pub(crate) abs_exact: Option<crate::engine::value::Exacts>,
     /// Whether the constant the last digit scan read is odd, when its
     /// value is unknown but its last digit is not (`?14` is even).
     pub(crate) abs_odd: Option<bool>,

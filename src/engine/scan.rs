@@ -684,7 +684,7 @@ impl Machine<'_> {
 
     /// The codes a token that stands for one character may have: their
     /// hull, and each code while every member is one known character.
-    fn char_codes(&self, token: Token) -> Option<(Num, Option<Vec<i64>>)> {
+    fn char_codes(&self, token: Token) -> Option<(Num, Option<crate::engine::value::Exacts>)> {
         let digit = |t: &Token| {
             let num = self.typed_digits_of(t.cs()?)?;
             ((0..=9).contains(&num.lo) && num.hi <= 9).then(|| Num::range(48 + num.lo, 48 + num.hi))
@@ -702,7 +702,7 @@ impl Machine<'_> {
             return Some((codes, None));
         }
         let mut hull: Option<Num> = None;
-        let mut exact = Some(Vec::new());
+        let mut exact = Some(crate::engine::value::Exacts::new());
         for text in self.one_of_members(token)? {
             let n = match &*text {
                 [Token { tok: Tok::Chr(c, _), .. }] if !crate::engine::tex::is_unknown_char(*c) => {
@@ -711,7 +711,7 @@ impl Machine<'_> {
                 [t] => digit(t)?,
                 _ => return None,
             };
-            exact = exact.filter(|_| n.lo == n.hi).map(|mut e: Vec<i64>| {
+            exact = exact.filter(|_| n.lo == n.hi).map(|mut e: crate::engine::value::Exacts| {
                 e.push(n.lo);
                 e
             });
@@ -1867,7 +1867,7 @@ impl Machine<'_> {
     /// skipped only before the first letter. On a mismatch everything read
     /// goes back.
     pub fn scan_keyword(&mut self, keyword: &str) -> bool {
-        let mut read: Vec<Token> = Vec::new();
+        let mut read: smallvec::SmallVec<[Token; 4]> = smallvec::SmallVec::new();
         let mut wanted = keyword.chars();
         let mut want = wanted.next();
         while let Some(letter) = want {
@@ -2072,14 +2072,14 @@ fn step(
     exact: impl Fn(&[i64]) -> Option<i64>,
     ideal: impl Fn(&[i64]) -> Option<i64>,
     err: &mut (bool, bool),
-) -> (Num, Option<Vec<i64>>) {
+) -> (Num, Option<crate::engine::value::Exacts>) {
     if let Some(sets) = points.iter().copied().collect::<Option<smallvec::SmallVec<[&[i64]; 4]>>>()
         && let Some((mut out, any_err)) = Num::lift_points(&sets, members, &exact)
     {
         err.0 |= any_err;
         if out.len() <= members {
             out.sort_unstable();
-            return (Num::range(out[0], out[out.len() - 1]), Some(out));
+            return (Num::range(out[0], out[out.len() - 1]), Some(out.into()));
         }
     }
     (settle(Num::lift(nums, range, wrap, exact, ideal), err), None)
@@ -2105,9 +2105,9 @@ impl Machine<'_> {
             ea: Num,
             ta: Num,
             na: Num,
-            ea_x: Option<Vec<i64>>,
-            ta_x: Option<Vec<i64>>,
-            na_x: Option<Vec<i64>>,
+            ea_x: Option<crate::engine::value::Exacts>,
+            ta_x: Option<crate::engine::value::Exacts>,
+            na_x: Option<crate::engine::value::Exacts>,
             ef: Form,
             tf: Form,
         }
@@ -2127,7 +2127,8 @@ impl Machine<'_> {
         let (e, ea, ea_x, ef) = 'restart: loop {
             let (mut r, mut e, mut s, mut t, mut n) = (ExprOp::None, zero, ExprOp::None, zero, 0i64);
             let (mut ea, mut ta, mut na) = (Num::exact(0), Num::exact(0), Num::exact(0));
-            let (mut ea_x, mut ta_x, mut na_x) = (Some(vec![0i64]), Some(vec![0i64]), Some(vec![0i64]));
+            let (mut ea_x, mut ta_x, mut na_x) =
+                (Some(smallvec::smallvec![0i64]), Some(smallvec::smallvec![0i64]), Some(smallvec::smallvec![0i64]));
             let (mut ef, mut tf) = (Form::None, Form::None);
             'next: loop {
                 let o_level = if s == ExprOp::None { l } else { RegKind::Count };
@@ -2152,7 +2153,7 @@ impl Machine<'_> {
                 // sub-expression) a join left one of a few exact values
                 // keeps them (`fa_x`), the set lift for the arithmetic below.
                 let mut fa_x = match &f {
-                    Some(g) => Some(vec![g.width]),
+                    Some(g) => Some(smallvec::smallvec![g.width]),
                     None => self.abs_exact.take(),
                 };
                 let mut fa = match &f {

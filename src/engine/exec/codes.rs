@@ -198,7 +198,7 @@ impl Machine<'_> {
             let value = self.code_value(table, c);
             let most = usize::from(self.limits.value_set);
             let codes = match value {
-                Value::Int(code) => vec![code],
+                Value::Int(code) => smallvec::smallvec![code],
                 Value::Num { num, .. } if num.hi.saturating_sub(num.lo) < most as i64 => (num.lo..=num.hi).collect(),
                 _ => value.exact_ints().filter(|v| v.len() <= most).unwrap_or_default(),
             };

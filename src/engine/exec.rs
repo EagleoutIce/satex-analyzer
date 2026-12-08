@@ -34,8 +34,14 @@ type Learn = (
 /// (character, category) pairs per text, and the rest of a one-of text to
 /// put back.
 type Operands = (Vec<Vec<(u32, u8)>>, Option<Token>);
-pub(crate) type Narrowing =
-    (Sym, crate::engine::value::Quantity, crate::engine::value::Num, Option<Vec<i64>>, char, (i64, i64));
+pub(crate) type Narrowing = (
+    Sym,
+    crate::engine::value::Quantity,
+    crate::engine::value::Num,
+    Option<crate::engine::value::Exacts>,
+    char,
+    (i64, i64),
+);
 /// A constant spelled as known digits (their value, none for 0) and then
 /// typed digits ([`Machine::abs_spell`]).
 pub(crate) type Spell = (i64, Sym);
@@ -242,9 +248,9 @@ impl Machine<'_> {
         &mut self,
         quantity: Quantity,
         current: Option<Num>,
-        current_x: Option<Vec<i64>>,
+        current_x: Option<crate::engine::value::Exacts>,
         operand: Option<Num>,
-        operand_x: Option<Vec<i64>>,
+        operand_x: Option<crate::engine::value::Exacts>,
         op: Arith,
         span: Span,
     ) -> Value {
@@ -259,7 +265,7 @@ impl Machine<'_> {
             // member that erred for some operand joins in the whole of
             // `current` (its abstract value before the operation), the way
             // the interval fallback below joins in the whole interval.
-            let mut out: Vec<i64> = Vec::new();
+            let mut out: smallvec::SmallVec<[i64; 4]> = smallvec::SmallVec::new();
             let mut any_err = false;
             for &x in xs {
                 for &y in ys {
@@ -335,10 +341,10 @@ impl Machine<'_> {
     /// The members a register's set holds as intervals: its exact values,
     /// or the intervals a join left ([`Value::member_nums`]).
     /// Only when their hull is `whole`, the operand the test read.
-    fn members_of(&self, sym: Sym, exact: Option<&[i64]>, whole: Num) -> Option<Vec<Num>> {
-        let members = match exact {
+    fn members_of(&self, sym: Sym, exact: Option<&[i64]>, whole: Num) -> Option<smallvec::SmallVec<[Num; 2]>> {
+        let members: smallvec::SmallVec<[Num; 2]> = match exact {
             Some(exact) => exact.iter().map(|&n| Num::exact(n)).collect(),
-            None => self.env.get(sym).and_then(|b| b.value.member_nums())?,
+            None => self.env.get(sym).and_then(|b| b.value.member_nums())?.into(),
         };
         (members.iter().copied().reduce(|a, b| a.join(&b)) == Some(whole)).then_some(members)
     }
@@ -351,10 +357,10 @@ impl Machine<'_> {
     fn decide_numbers(
         &mut self,
         xs: Option<Num>,
-        xs_exact: Option<Vec<i64>>,
+        xs_exact: Option<crate::engine::value::Exacts>,
         relation: Option<char>,
         ys: Option<Num>,
-        ys_exact: Option<Vec<i64>>,
+        ys_exact: Option<crate::engine::value::Exacts>,
         (a, b): (Option<i64>, Option<i64>),
         (from_a, from_b): (Option<From>, Option<From>),
     ) -> Option<bool> {
@@ -376,9 +382,11 @@ impl Machine<'_> {
         }
         // A register a join left a set of values or intervals is decided
         // member by member: every pair of members gives the same answer.
-        let members = |exact: &Option<Vec<i64>>, from: Option<From>, whole: Option<Num>| {
+        let members = |exact: &Option<crate::engine::value::Exacts>, from: Option<From>, whole: Option<Num>| {
             let from = from.filter(|f| f.2 == 0);
-            whole.and_then(|w| from.and_then(|(sym, ..)| self.members_of(sym, exact.as_deref(), w)).or(Some(vec![w])))
+            whole.and_then(|w| {
+                from.and_then(|(sym, ..)| self.members_of(sym, exact.as_deref(), w)).or(Some(smallvec::smallvec![w]))
+            })
         };
         if let (Some(xm), Some(ym)) = (members(&xs_exact, from_a, xs), members(&ys_exact, from_b, ys))
             && let Some(Some(answer)) =
@@ -409,7 +417,7 @@ impl Machine<'_> {
             _ => None,
         };
         // `x+c` against a bound is `x` against the bound less `c`.
-        let less = |c: i64, n: Num, exact: Option<Vec<i64>>, (p, q): (i64, i64)| {
+        let less = |c: i64, n: Num, exact: Option<crate::engine::value::Exacts>, (p, q): (i64, i64)| {
             let d = |v: i64| v.saturating_sub(c);
             (Num::range(d(n.lo), d(n.hi)), exact.map(|e| e.into_iter().map(d).collect()), (d(p), d(q)))
         };
@@ -467,7 +475,7 @@ impl Machine<'_> {
 }
 
 /// An operand of a comparison: its interval, exact members, value and register.
-type Operand = (Option<Num>, Option<Vec<i64>>, Option<i64>, Option<From>);
+type Operand = (Option<Num>, Option<crate::engine::value::Exacts>, Option<i64>, Option<From>);
 
 /// pdfTeX's `\ifpdfabsnum`/`\ifpdfabsdim`: both operands as absolute
 /// values; the register is dropped, so no arm narrows it.

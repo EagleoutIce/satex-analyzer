@@ -3,7 +3,7 @@
 use super::*;
 
 impl Machine<'_> {
-    pub(super) fn eval_test(&mut self, cond: Cond, operands: &mut Vec<Sym>) -> Option<bool> {
+    pub(super) fn eval_test(&mut self, cond: Cond, operands: &mut smallvec::SmallVec<[Sym; 4]>) -> Option<bool> {
         match cond {
             Cond::True => Some(true),
             Cond::False => Some(false),
@@ -67,7 +67,7 @@ impl Machine<'_> {
                 // A register (or sub-expression) a join left one of a few
                 // exact values keeps them, the set lift for the decision
                 // below.
-                let xs_exact = a.map(|n| vec![n]).or_else(|| self.abs_exact.take());
+                let xs_exact = a.map(|n| smallvec::smallvec![n]).or_else(|| self.abs_exact.take());
                 if cond == Cond::Odd {
                     let exact = xs_exact.as_ref().and_then(|xs| {
                         let mut odds = xs.iter().map(|n| n % 2 != 0);
@@ -80,7 +80,7 @@ impl Machine<'_> {
                 let b = self.scan_number();
                 let ys = b.map(Num::exact).or_else(|| self.abs.take());
                 let from_b = self.abs_from.take();
-                let ys_exact = b.map(|n| vec![n]).or_else(|| self.abs_exact.take());
+                let ys_exact = b.map(|n| smallvec::smallvec![n]).or_else(|| self.abs_exact.take());
                 if self.cfg.trace {
                     let shown = |n: Option<i64>, set: &Option<Num>| {
                         n.map_or_else(|| set.map_or("?".into(), |x| format!("{}..{}", x.lo, x.hi)), |n| n.to_string())

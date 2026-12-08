@@ -2315,7 +2315,8 @@ impl Env {
     /// The names written after assignment `at`, sorted and deduplicated,
     /// including writes undone since. `None` when the log was cleared since.
     pub fn written_since(&self, at: u64) -> Option<Vec<Sym>> {
-        let names: Vec<u32> = self.logged_since(at).then(|| self.recent_after(at).iter().map(|w| w.sym).collect())?;
+        let names: smallvec::SmallVec<[u32; 32]> =
+            self.logged_since(at).then(|| self.recent_after(at).iter().map(|w| w.sym).collect())?;
         Some(distinct_sorted(&names).into_iter().map(Sym).collect())
     }
 

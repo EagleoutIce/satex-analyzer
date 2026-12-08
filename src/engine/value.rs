@@ -763,6 +763,9 @@ impl PartialEq for Value {
     }
 }
 
+/// A few exact numbers a register may hold: one inline in the common case.
+pub(crate) type Exacts = smallvec::SmallVec<[i64; 2]>;
+
 impl Value {
     pub fn as_int(&self) -> Option<i64> {
         match self {
@@ -801,8 +804,13 @@ impl Value {
 
     /// [`Value::exacts`], as plain numbers: a count or dimension's exact
     /// members. `None` for anything that is not a bounded set of numbers.
-    pub(crate) fn exact_ints(&self) -> Option<Vec<i64>> {
-        self.exacts()?.iter().map(Value::as_dimen).collect()
+    pub(crate) fn exact_ints(&self) -> Option<Exacts> {
+        match self {
+            Value::OneOf(set) => set.iter().map(Value::as_dimen).collect(),
+            Value::Unknown | Value::Num { .. } | Value::GlueNum { .. } => None,
+            Value::Color(c) if c.hull.exact().is_none() => None,
+            other => other.as_dimen().map(|n| smallvec::smallvec![n]),
+        }
     }
 
     /// A [`Value::OneOf`] of numbers as its members' intervals, exact ones
