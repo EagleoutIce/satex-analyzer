@@ -2455,7 +2455,7 @@ impl Machine<'_> {
                                 }
                             };
                             if adopting {
-                                self.adopt_keys(node, &base);
+                                self.adopt_keys(node, &base, &moved, from, &origins);
                             }
                             if self.out.steps + node.steps >= self.cfg.limits.steps {
                                 reason = Some("the run could not afford it within its budgets".into());
@@ -2698,7 +2698,14 @@ impl Machine<'_> {
     /// as a read of the nested file would. The files and lookups it checked, the names
     /// it read with their parts, the gaps it relied on, and the leaves its value tests,
     /// passed-on values and copied texts depend on, which the recording keys exactly.
-    fn adopt_keys(&mut self, node: &Node, base: &Path) {
+    fn adopt_keys(
+        &mut self,
+        node: &Node,
+        base: &Path,
+        moved: &Relocated,
+        from: &Before,
+        origins: &[((RegKind, u16), u8)],
+    ) {
         let roots = self.cache_roots();
         for (path, _) in &node.stamps {
             self.note_opened(&roots.decode(path));
@@ -2712,7 +2719,11 @@ impl Machine<'_> {
             postcard::from_bytes::<Reads>(&node.reads)
         });
         let Ok(reads) = decoded else { return self.spoil_recording("a nested segment cannot be decoded") };
-        let here = |m: &Self, sym: Sym| node.names.get(sym.0 as usize).and_then(|n| m.out.interner.lookup(n));
+        // A name the served segment reads first is made here, as its replay makes it: a read
+        // of a name no run had yet keys on its being undefined.
+        // A segment whose names cannot be made is not served: its replay fails the same way.
+        let Ok((.., syms)) = self.segment_syms(node, moved, from, origins) else { return };
+        let here = |_: &Self, sym: Sym| syms.get(sym.0 as usize).copied();
         const PARTS: [ReadKind; 8] = [
             ReadKind::Meaning,
             ReadKind::Value,
@@ -2744,8 +2755,7 @@ impl Machine<'_> {
             exprs.iter().for_each(|e| e.leaves(&mut leaves));
             let here: Vec<Sym> = leaves.iter().filter_map(|sym| here(m, *sym)).collect();
             if here.len() == leaves.len() && here.iter().all(|sym| !m.env.written_part(*sym, ReadKind::Value)) {
-                let names = &node.names;
-                let rename = |sym: Sym| names.get(sym.0 as usize).and_then(|n| m.out.interner.lookup(n));
+                let rename = |sym: Sym| syms.get(sym.0 as usize).copied();
                 return exprs.iter().map(|e| e.renamed(&rename)).collect();
             }
             exact.extend(here);
@@ -2800,16 +2810,17 @@ impl Machine<'_> {
     /// Install one segment: names, files, vertices, edges, bindings, facts, state.
     /// Returns names written and their parts, or why not and whether it changed state first.
     #[allow(clippy::too_many_arguments)]
-    fn apply_segment(
+    /// A segment's names as its replay makes them, in its order: registers renumbered to
+    /// where this run allocates, first the ones its head reads. Keying a served segment
+    /// makes them in this same order, so a warm run numbers its names as a cold one.
+    #[allow(clippy::type_complexity)]
+    fn segment_syms(
         &mut self,
         node: &Node,
-        site: Span,
         moved: &Relocated,
         before: &Before,
-        origins: &mut Vec<((RegKind, u16), u8)>,
-        carried: &mut Vec<Sym>,
-        ambs: &mut HashMap<Sym, Amb>,
-    ) -> Result<Vec<(Sym, u8)>, (&'static str, bool)> {
+        origins: &[((RegKind, u16), u8)],
+    ) -> Result<(EffectHead, HashMap<u8, i64>, Vec<((RegKind, u16), u8)>, Vec<Sym>), (&'static str, bool)> {
         // Read with segment's numbers (for allocations and name order).
         let local: Vec<Sym> = (0..node.names.len() as u32).map(Sym).collect();
         let mode = Mode::Decode { syms: local, files: self.lookup_files(&node.paths), moved: moved.clone() };
@@ -2828,7 +2839,7 @@ impl Machine<'_> {
                 .ok_or(("an allocation counter is unknown", false))?;
             shift.insert(*counter, now - from);
         }
-        let mut known = origins.clone();
+        let mut known = origins.to_vec();
         known.extend(provisional.origins.iter().copied());
         let relocate = |kind: RegKind, index: i64| -> i64 {
             match origin_of(&known, kind, index) {
@@ -2856,6 +2867,26 @@ impl Machine<'_> {
             .enumerate()
             .map(|(i, s)| s.unwrap_or_else(|| self.out.interner.intern(&names[i])))
             .collect();
+        Ok((provisional, shift, known, syms))
+    }
+
+    fn apply_segment(
+        &mut self,
+        node: &Node,
+        site: Span,
+        moved: &Relocated,
+        before: &Before,
+        origins: &mut Vec<((RegKind, u16), u8)>,
+        carried: &mut Vec<Sym>,
+        ambs: &mut HashMap<Sym, Amb>,
+    ) -> Result<Vec<(Sym, u8)>, (&'static str, bool)> {
+        let (provisional, shift, known, syms) = self.segment_syms(node, moved, before, origins)?;
+        let relocate = |kind: RegKind, index: i64| -> i64 {
+            match origin_of(&known, kind, index) {
+                Some(counter) => index + shift.get(&counter).copied().unwrap_or(0),
+                None => index,
+            }
+        };
         let roots = self.cache_roots();
         for (path, kind, _) in &provisional.files {
             self.register_file(roots.decode(path), *kind);

@@ -1676,6 +1676,35 @@ fn a_kept_variant_in_use_outlives_older_ones() {
     assert_eq!(a.call_memo[1], 2, "{:?} kept, replayed, saved", a.call_memo);
 }
 
+/// Intuition: the variants of one call are looked up by a tree of what they read, each name
+/// peeked once on the paths the state agrees with. `\\work` reads `\\x` in odd states only,
+/// so its variants read different names. Each call must still take the variant of its own state,
+/// also after older variants gave way (room for three of five states) and the tree dropped
+/// them. Bug pinned: a lookup that took the state's print once per variant cost more than
+/// the runs it saved (Lars: a thousand names peeked per lookup).
+#[test]
+fn many_variants_of_a_call_each_replay_their_own_state() {
+    let states = [0, 1, 2, 3, 4, 0, 1, 4, 3, 2, 1, 0];
+    let calls: String = states.iter().map(|m| format!("\\m={m} {}", "\\upto ".repeat(3))).collect();
+    // Each call logs 600 + its state, plus `\\x` (5) in odd states.
+    let want: String = states.iter().map(|m| format!("{},", 600 + m + 5 * (m % 2)).repeat(3)).collect();
+    let source = format!(
+        "{}\\countdef\\m=11 \\countdef\\r=12 \\def\\x{{5}}\\def\\log{{}}
+\\def\\cnt#1{{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{{\\the\\numexpr#1+1\\expandafter}}\\else#1+\\m\\ifodd\\m+\\x\\fi\\fi}}
+\\def\\work{{{{\\global\\r=\\numexpr\\cnt\\m\\relax}}}}\\def\\upto{{\\work\\xdef\\log{{\\log\\the\\r,}}}}
+{calls}
+\\edef\\want{{{want}}}\\ifx\\log\\want \\def\\Kept{{}}\\else\\def\\Lost{{}}\\fi
+",
+        crate::support::PRELUDE,
+    );
+    let mut cfg = cfg(1_000_000_000);
+    cfg.limits.call_memo_steps = 500;
+    cfg.limits.call_memo_variants = 3;
+    let a = Machine::analyze(&source, None, &cfg);
+    assert!(crate::support::defined(&a, "Kept") && !crate::support::maybe_defined(&a, "Lost"));
+    assert!(a.call_memo[1] > 0, "{:?} kept, replayed, saved", a.call_memo);
+}
+
 /// Misses of a definition in one place say little of its calls elsewhere:
 /// short `\upto{1}` runs (below `call_memo_steps`) used up its probes,
 /// and the many long `\upto{300}` calls after them were never recorded

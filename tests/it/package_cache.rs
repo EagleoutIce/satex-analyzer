@@ -1522,6 +1522,33 @@ fn the_cache_directory_stays_within_its_size_bound() {
     );
 }
 
+/// Intuition: a warm run of an unchanged document reads no package again. Each
+/// package here asks for the next on its own line, as scrbase asks for scrlfile
+/// and then keyval. Bug pinned: the cold run reads the nested loads live, so the
+/// parent's recording stops at each request line and goes on a line later; the
+/// next run serves the nested load whole, asks for the request line, finds no
+/// segment for it and records one more. So caches grow one nesting level a run
+/// (Lars: 76, 22, 8, 3 caches stored in warm runs 1-4), and every such run reads
+/// the rest of the parent live.
+#[test]
+fn a_second_run_of_nested_loads_stores_no_cache() {
+    let dir = project("nested-requests");
+    for (name, next) in [("lvla", Some("lvlb")), ("lvlb", Some("lvlc")), ("lvlc", None)] {
+        let ask = next.map_or(String::new(), |n| format!("\\RequirePackage{{{n}}}\n"));
+        let text = format!("\\ProvidesPackage{{{name}}}\n\\def\\{name}x{{1}}\n{ask}\\def\\{name}y{{2}}\n");
+        std::fs::write(dir.join(format!("{name}.sty")), text).expect("package");
+    }
+    let source = "\\documentclass{article}\n\\usepackage{lvla}\n\\begin{document}x\\end{document}\n";
+    let stored = |a: &Analysis| -> Vec<String> {
+        a.package_caches.iter().filter(|(.., s)| s.ends_with("stored")).map(|(n, _, s)| format!("{n}: {s}")).collect()
+    };
+    let cold = run(&dir, source);
+    assert!(!stored(&cold).is_empty(), "the cold run stores: {:?}", cold.package_caches);
+    let warm = run(&dir, source);
+    assert_eq!(stored(&warm), Vec::<String>::new(), "{:?}", warm.package_caches);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A class that assigns only the value of a register (a box, an uccode) is
 /// read again by the next segment from the state replayed so far: the
 /// replay agrees with the live run, so runs after the first reuse the cache
@@ -2323,4 +2350,67 @@ fn a_rerun_counts_the_caching_of_the_runs_before() {
     assert!(last.caching >= first, "the rerun counts {:?} of run 1's {first:?}", last.caching);
     // The rerun caches nothing (run 1 cached xcolor): the build's caching stays run 1's.
     assert!(last.caching < first * 3 / 2, "the rerun counts {:?} for run 1's {first:?}", last.caching);
+}
+
+/// Warm runs until no package cache is stored any more, so every request line of a
+/// nested load has its bridge: a segment over the line that serves the load whole.
+fn converge(dir: &Path, source: &str) -> Analysis {
+    for _ in 0..8 {
+        let warm = run(dir, source);
+        if warm.package_caches.iter().all(|(.., s)| !s.ends_with("stored")) {
+            return warm;
+        }
+    }
+    panic!("the caches still grow after 8 runs");
+}
+
+/// Intuition: a bridge serves a nested load inside its parent's segment, so it
+/// must key on every read of the segments it serves. Bug pinned: graphics asks
+/// `\providecommand\Gin@driver{}`, a read of whether a name no run had made yet is
+/// defined. The bridge dropped reads of names this run had not made, so a preamble
+/// that defines `\Gin@driver` first still served graphicx whole, and the run defined
+/// `\Gin@driver` at graphics.sty as if it had been undefined.
+#[test]
+fn a_bridge_keys_on_the_reads_of_the_load_it_serves() {
+    if !installed() {
+        return;
+    }
+    let dir = project("bridge-reads");
+    run_latex(&dir, "\\relax\n", true);
+    for _ in 0..8 {
+        let warm = run_latex(&dir, &BASE.join("\n"), true);
+        if warm.package_caches.iter().all(|(.., s)| !s.ends_with("stored")) {
+            break;
+        }
+    }
+    let source = edit(BASE, 1, 0, &["\\makeatletter\\def\\Gin@driver{dvips.def}\\makeatother"]).join("\n");
+    let warm = run_latex(&dir, &source, true);
+    same_facts(&run_cold(&dir, &source), &warm);
+}
+
+/// Intuition: a document whose class reads a file that asks for a package, and
+/// whose preamble inputs a file that asks for another, reports the same once every
+/// request line has its bridge as when it reads every file. Bug pinned: after the
+/// bridges exist, the kernel's file-hook pop after a load lost its edges to
+/// `\@currname`, `\@currext` and the rest it assigns, and the call of
+/// `\RequirePackage` in the input file gained edges to it.
+#[test]
+fn bridges_over_input_lines_keep_the_edges_of_the_read() {
+    if !installed() {
+        return;
+    }
+    let dir = project("bridge-edges");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).expect(name);
+    write(
+        "viaclass.cls",
+        "\\ProvidesClass{viaclass}\n\\LoadClass{article}\n\\input{viasetup.tex}\n\\def\\afterinput{}\n",
+    );
+    write("viasetup.tex", "\\RequirePackage{vialocal}\n\\def\\setupdone{}\n");
+    write("vialocal.sty", "\\ProvidesPackage{vialocal}\n\\def\\localmacro{L}\n\\newcount\\localcount\n");
+    write("viadoc.tex", "\\RequirePackage{viaother}\n");
+    write("viaother.sty", "\\ProvidesPackage{viaother}\n\\def\\othermacro{O}\n");
+    let document =
+        "\\documentclass{viaclass}\n\\input{viadoc.tex}\n\\begin{document}\\localmacro\\othermacro\\end{document}\n";
+    let read = run(&dir, document);
+    same_facts(&read, &converge(&dir, document));
 }

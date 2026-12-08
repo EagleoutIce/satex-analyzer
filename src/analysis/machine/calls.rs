@@ -183,9 +183,6 @@ pub(crate) struct Memo {
     minted: bool,
     /// Whether the run was one of the build run before ([`MemoCarry`]).
     carried: bool,
-    /// [`digest`] of what it read, and of which names: a lookup compares these first.
-    print: u64,
-    shape: u64,
 }
 
 impl Memo {
@@ -218,6 +215,10 @@ pub(crate) struct Memos {
     used: crate::fixed::LookupMap<u64, u64>,
     order: std::collections::BTreeMap<u64, u64>,
     tick: u64,
+    /// Keys with more than one variant, as looked up since ([`Sieve`]): built on the first
+    /// lookup, kept in step with `map`.
+    #[serde(skip)]
+    sieves: crate::fixed::LookupMap<u64, Sieve>,
 }
 
 impl Memos {
@@ -236,15 +237,23 @@ impl Memos {
         while self.bytes + bytes > cap {
             let Some((_, old)) = self.order.pop_first() else { break };
             self.used.remove(&old);
+            self.sieves.remove(&old);
             let gone: usize = self.map.remove(&old).unwrap_or_default().iter().map(|m| m.bytes()).sum();
             self.bytes = self.bytes.saturating_sub(gone);
         }
         let kept = self.map.entry(key).or_default();
+        let mut sieve = self.sieves.remove(&key);
         while kept.len() >= variants.max(1) {
-            self.bytes = self.bytes.saturating_sub(kept.remove(0).bytes());
+            let old = kept.remove(0);
+            sieve.iter_mut().for_each(|s| s.remove(&old));
+            self.bytes = self.bytes.saturating_sub(old.bytes());
         }
         let memo = Rc::new(memo);
         kept.push(memo.clone());
+        if let Some(mut sieve) = sieve.filter(|s| s.gone <= kept.len()) {
+            sieve.insert(&memo);
+            self.sieves.insert(key, sieve);
+        }
         self.bytes += bytes;
         self.touch(key);
         memo
@@ -343,13 +352,10 @@ fn part_of(
     })
 }
 
-/// What a replay compares of the names a run read ([`Machine::misfit`]), hashed: equal
-/// wherever that comparison holds, so a variant of another digest is passed over unread.
+/// What a replay compares of one name a run read ([`Machine::misfit`]), hashed: equal
+/// wherever that comparison holds, so a variant that read otherwise is passed over unread.
 /// Texts hash by length and three tokens: a cheap filter, the comparison decides.
-fn digest<'a>(
-    reads: impl Iterator<Item = (bool, Option<&'a Binding>)>,
-    kinds: impl Iterator<Item = Option<crate::engine::env::Kind>>,
-) -> u64 {
+fn read_print(value: bool, b: Option<&Binding>) -> u64 {
     use crate::engine::value::Value;
     use std::hash::{BuildHasher, Hash, Hasher};
     let mut h = crate::engine::tex::NameHash.build_hasher();
@@ -357,10 +363,9 @@ fn digest<'a>(
         t.len().hash(h);
         [t.first(), t.get(t.len() / 2), t.last()].map(|t| t.map(|t| t.tok)).hash(h);
     };
-    for (value, b) in reads {
+    {
         let Some(b) = b else {
-            0u8.hash(&mut h);
-            continue;
+            return 0;
         };
         (b.certain, b.may.as_ref().map(|m| m.len())).hash(&mut h);
         std::mem::discriminant(&b.meaning).hash(&mut h);
@@ -384,8 +389,77 @@ fn digest<'a>(
             }
         }
     }
-    kinds.for_each(|k| k.hash(&mut h));
     h.finish()
+}
+
+/// A key's variants as a tree of their reads: an edge is a name read and the
+/// [`read_print`] of what it held. A lookup peeks each name once on the paths the state
+/// agrees with, not once per variant. A filter only: [`Machine::misfit`] decides.
+#[derive(Debug, Clone)]
+struct Sieve {
+    /// Per node: its edges (name, read for more than its meaning, print, child), and the
+    /// variants whose reads end there.
+    nodes: Vec<(Vec<(u32, bool, u64, usize)>, Vec<Rc<Memo>>)>,
+    /// Variants taken out: past the ones left the tree is built anew.
+    gone: usize,
+}
+
+impl Sieve {
+    fn of(kept: &[Rc<Memo>]) -> Sieve {
+        let mut sieve = Sieve { nodes: vec![Default::default()], gone: 0 };
+        kept.iter().for_each(|m| sieve.insert(m));
+        sieve
+    }
+
+    /// The node `m`'s reads end at, made where missing.
+    fn end(&mut self, m: &Memo) -> usize {
+        let mut at = 0;
+        for (sym, value, b) in &m.reads {
+            let edge = (*sym, *value, read_print(*value, b.as_deref()));
+            at = match self.nodes[at].0.iter().find(|e| (e.0, e.1, e.2) == edge) {
+                Some(e) => e.3,
+                None => {
+                    self.nodes.push(Default::default());
+                    let child = self.nodes.len() - 1;
+                    self.nodes[at].0.push((edge.0, edge.1, edge.2, child));
+                    child
+                }
+            };
+        }
+        at
+    }
+
+    fn insert(&mut self, m: &Rc<Memo>) {
+        let at = self.end(m);
+        self.nodes[at].1.push(m.clone());
+    }
+
+    fn remove(&mut self, m: &Rc<Memo>) {
+        let at = self.end(m);
+        self.nodes[at].1.retain(|n| !Rc::ptr_eq(n, m));
+        self.gone += 1;
+    }
+
+    /// The variants whose every read prints as `now` prints that name.
+    fn candidates(&self, now: impl Fn(u32, bool) -> u64) -> Vec<*const Memo> {
+        let (mut found, mut todo) = (Vec::new(), vec![0]);
+        while let Some(at) = todo.pop() {
+            let (edges, ends) = &self.nodes[at];
+            found.extend(ends.iter().map(Rc::as_ptr));
+            let mut last: Option<(u32, bool, u64)> = None;
+            for &(sym, value, print, child) in edges {
+                let p = match last {
+                    Some((s, v, p)) if (s, v) == (sym, value) => p,
+                    _ => now(sym, value),
+                };
+                last = Some((sym, value, p));
+                if p == print {
+                    todo.push(child);
+                }
+            }
+        }
+        found
+    }
 }
 
 impl CallRec {
@@ -1738,36 +1812,22 @@ impl Machine<'_> {
         self.memos.hold(key, memo, usize::from(variants), usize::try_from(cap).unwrap_or(usize::MAX))
     }
 
-    /// The digest of what `m`'s run read as it stands now ([`digest`]).
-    fn print_now(&self, m: &Memo) -> u64 {
-        let env = &self.env;
-        digest(m.reads.iter().map(|(sym, value, _)| (*value, env.peek(*sym))), m.kinds.iter().map(|k| env.kind(k.0)))
-    }
-
     /// The variant kept for `key` that stands for a call on `args`, used last now. Only one
-    /// whose digest is the state's now is compared; the state's digest is taken once per
-    /// set of names read (a lone variant is compared outright: its digest says no more than
-    /// the comparison, which stops at the first read that differs). `stand` is taken when
-    /// first needed.
+    /// whose reads all print as the state's now is compared ([`Sieve`]); a lone variant is
+    /// compared outright: the comparison stops at the first read that differs. `stand` is
+    /// taken when first needed.
     fn native_memo(&mut self, key: u64, args: &[Vec<Token>], stand: &std::cell::OnceCell<Stand>) -> Option<Rc<Memo>> {
         let kept = self.memos.map.get(&key)?;
-        let mut now: Vec<(u64, u64)> = Vec::new();
-        let lone = kept.len() == 1;
-        let at = kept.iter().rposition(|m| {
-            if !lone {
-                let print = match now.iter().find(|p| p.0 == m.shape) {
-                    Some(p) => p.1,
-                    None => {
-                        let p = self.print_now(m);
-                        now.push((m.shape, p));
-                        p
-                    }
-                };
-                if print != m.print {
-                    return false;
-                }
+        let fits = match kept.len() {
+            1 => None,
+            _ => {
+                let env = &self.env;
+                let sieve = self.memos.sieves.entry(key).or_insert_with(|| Sieve::of(kept));
+                Some(sieve.candidates(|sym, value| read_print(value, env.peek(sym))))
             }
-            self.misfit(m, args, stand).is_none()
+        };
+        let at = kept.iter().rposition(|m| {
+            fits.as_ref().is_none_or(|f| f.contains(&Rc::as_ptr(m))) && self.misfit(m, args, stand).is_none()
         })?;
         let memo = kept[at].clone();
         self.memos.use_variant(key, at);
@@ -1922,14 +1982,6 @@ impl Machine<'_> {
                 (sym, value, held(sym).map(|b| part_of(&self.env, sym, b, !own, &part)))
             })
             .collect();
-        let print = digest(reads.iter().map(|r| (r.1, r.2.as_deref())), kinds.iter().map(|k| Some(k.1)));
-        let shape = {
-            use std::hash::{BuildHasher, Hash, Hasher};
-            let mut h = crate::engine::tex::NameHash.build_hasher();
-            reads.iter().for_each(|r| (r.0, r.1).hash(&mut h));
-            kinds.iter().for_each(|k| k.0.hash(&mut h));
-            h.finish()
-        };
         // The user's tokens of its arguments that what it wrote carries:
         // such a call is the same only at the same place.
         let mut spans: Vec<Span> = Vec::new();
@@ -1961,8 +2013,6 @@ impl Machine<'_> {
             approximated: self.approximated,
             minted: self.mints != start.mints,
             carried: false,
-            print,
-            shape,
         })
     }
 
