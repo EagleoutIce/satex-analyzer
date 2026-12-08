@@ -2101,8 +2101,9 @@ fn a_font_keeps_its_number_when_a_rerun_loads_it_earlier() {
 
 /// Intuition: a rerun meets the run before at a checkpoint where both read the same files at
 /// the same places. A file is the same file by its path, whatever number either run gave it.
-/// Here the second run reads `early.tex` before the chapter (behind a label only the first
-/// run's `.aux` defines), the first run only inside it, so the chapter is numbered apart.
+/// Here the third run reads `early.tex` before the chapter (behind a label only the second
+/// run's `.aux` defines), the second run only inside it, so the chapter is numbered apart.
+/// Runs 2 and 3: run 1 reads no `.aux`, and a state lacking a file the rerun read is never met.
 /// Bug pinned: the probe compared the open files by number. A thesis' second and third build
 /// runs never met in any chapter, so nothing of the third could be measured as reusable.
 #[test]
@@ -2113,10 +2114,12 @@ fn a_rerun_meets_the_run_before_in_a_file_it_numbered_apart() {
     let dir = crate::support::tmp_root().join(format!("incremental-file-order-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let late = "\\makeatletter\\@ifundefined{r@one}{\\input{early}}{}\\makeatother\n";
+    let late = "\\makeatletter\\@ifundefined{r@two}{\\input{early}}{}\\makeatother\n";
     let soon = late.replace("{\\input{early}}{}", "{}{\\input{early}}");
+    // `two` is labelled once `one` is known: run 2's `.aux` is the first to define it.
+    let two = "\\makeatletter\\@ifundefined{r@one}{}{\\label{two}}\\makeatother\n";
     let paragraphs: String = (0..40).map(|i| format!("Paragraph {i} of the chapter.\n\n")).collect();
-    std::fs::write(dir.join("chap.tex"), format!("\\section{{One}}\\label{{one}}\n{late}\n{paragraphs}")).unwrap();
+    std::fs::write(dir.join("chap.tex"), format!("\\section{{One}}\\label{{one}}\n{two}{late}\n{paragraphs}")).unwrap();
     std::fs::write(dir.join("early.tex"), "\\relax\n").unwrap();
     let main = format!("\\documentclass{{article}}\n\\begin{{document}}\n{soon}\\input{{chap}}\n\\end{{document}}\n");
     std::fs::write(dir.join("main.tex"), &main).unwrap();
@@ -2127,7 +2130,7 @@ fn a_rerun_meets_the_run_before_in_a_file_it_numbered_apart() {
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(err.contains("satex: build run 1 took"), "the build ran once: {err}");
+    assert!(err.contains("satex: build run 2 took"), "the build ran no third run: {err}");
     let met = err.lines().filter(|l| l.contains(" vs the last run") && l.contains("chap.tex:")).count();
     assert!(met > 0, "no checkpoint in the chapter compared with the run before");
 }

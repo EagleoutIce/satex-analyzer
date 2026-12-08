@@ -205,6 +205,8 @@ pub(super) struct Taking<'a> {
     /// read in the stretch it skips, and the steps it skips.
     rejoined: Option<Box<(Machine<'a>, Drive, Vec<crate::project::overlay::Read>)>>,
     skipped: u64,
+    /// How many of this run's files the last run's states were matched against ([`Machine::probe_convergence`]).
+    met_files: usize,
     /// The main file's text, which a rejoined state rereads.
     source: Rc<str>,
 }
@@ -527,6 +529,22 @@ impl Machine<'_> {
             }
             return;
         }
+        // The file tables only grow, and states meet where both runs read the same files: a state
+        // of the last run that lacks a file this run read is never met. It goes, with its memory
+        // (a run 2 that read the `.aux` run 1 found none of).
+        // Only the files read since the last match are new: the check runs once per file, not per step.
+        if taking.prior.end.is_none() && self.cfg.cache.rejoin && taking.met_files < self.out.files.len() {
+            let ours = &self.out.files[taking.met_files..];
+            let meets = |c: &Checkpoint| {
+                let theirs = &c.machine.out.files;
+                ours.iter().all(|a| theirs.iter().any(|b| a.path == b.path))
+            };
+            if let Some(t) = self.checkpoints.on.as_mut() {
+                t.prior.stale.retain(meets);
+                t.met_files = self.out.files.len();
+            }
+        }
+        let Some(taking) = &self.checkpoints.on else { return };
         let Some((mouth, false)) = reading_file(&self.input) else { return };
         if !mouth.quiet_line_mark(&self.catcodes).is_some_and(|m| !m.ended) {
             return;
@@ -543,16 +561,6 @@ impl Machine<'_> {
         let Some(old) = old.pop() else { return };
         if taking.prior.end.is_none() && self.cfg.cache.rejoin {
             let rejoined = self.rejoin(&old);
-            // The file tables only grow, and a later state is compared with the whole table: where
-            // the runs read different files under one number, no later state of the last run
-            // meets this run (a run after one that found no `.aux`). They go, with their memory.
-            let apart = self.out.files.iter().zip(&old.machine.out.files).any(|(a, b)| a.path != b.path);
-            if rejoined.is_err()
-                && apart
-                && let Some(t) = self.checkpoints.on.as_mut()
-            {
-                t.prior.stale.clear();
-            }
             if self.cfg.verbose >= 2 {
                 let why = rejoined.err().unwrap_or("goes on from a later state of the last run");
                 crate::util::progress::note!("satex: rerun at {path}:{line} vs the last run's state: {why}");
@@ -1529,6 +1537,7 @@ impl<'a> Checkpoints<'a> {
             provisional: self.hooks.provisional.take().map(|then| (id, Rc::from(source), then)),
             rejoined: None,
             skipped: 0,
+            met_files: 0,
             source: Rc::from(source),
         };
         m.checkpoints.on = Some(Box::new(taking));
@@ -1547,6 +1556,8 @@ impl<'a> Checkpoints<'a> {
             if let Some(t) = on.as_mut() {
                 t.log.extend(crate::project::overlay::log(true));
                 t.log.extend(stretch);
+                // The state gone on from has its own file table.
+                t.met_files = 0;
             }
             skipped += on.as_ref().map_or(0, |t| t.skipped);
             (m.checkpoints.on, m.checkpoints.stream, m.checkpoints.resume) = (on, stream, Some(Box::new(drive)));
@@ -1745,6 +1756,7 @@ impl<'a> Checkpoints<'a> {
             provisional: None,
             rejoined: None,
             skipped: 0,
+            met_files: 0,
             source: Rc::from(source),
         }));
         m.run_guarded();
