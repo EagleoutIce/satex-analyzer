@@ -1089,6 +1089,100 @@ pub(crate) type LoopId = (Span, Sym, u64);
 /// the same head made none.
 pub(crate) type PassOf = (u64, u32);
 
+/// Per loop, what a path's last pass began with ([`Machine::pass_bound`]) and its lineage.
+/// Every loop keeps its entry (thousands in a thesis), and each head and fork copies the
+/// table: a persistent map makes that O(log n), not O(n). Written out sorted, so equal
+/// tables serialize alike.
+#[derive(Clone, PartialEq)]
+pub(crate) struct LoopBounds(
+    rpds::HashTrieMap<LoopId, (Option<u64>, PassOf), archery::RcK, crate::engine::tex::NameHash>,
+);
+
+impl Default for LoopBounds {
+    fn default() -> Self {
+        LoopBounds(rpds::HashTrieMap::new_with_hasher_and_ptr_kind(crate::engine::tex::NameHash))
+    }
+}
+
+impl LoopBounds {
+    pub(crate) fn get(&self, id: &LoopId) -> Option<(Option<u64>, PassOf)> {
+        self.0.get(id).copied()
+    }
+
+    pub(crate) fn contains(&self, id: &LoopId) -> bool {
+        self.0.contains_key(id)
+    }
+
+    pub(crate) fn insert(&mut self, id: LoopId, bound: Option<u64>, of: PassOf) {
+        self.0.insert_mut(id, (bound, of));
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (LoopId, Option<u64>, PassOf)> + '_ {
+        self.0.iter().map(|(&id, &(b, of))| (id, b, of))
+    }
+
+    /// The same table, not only equal entries: a copy shares it whole.
+    fn same(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+
+    /// For each loop the larger bound and pass count of the two: the join made as many passes as either.
+    fn join(&mut self, other: &Self) {
+        if self.same(other) {
+            return;
+        }
+        for (id, b, of) in other.iter() {
+            let new = match self.get(&id) {
+                Some((a, mine)) => (a.max(b), mine.max(of)),
+                None => (b, of),
+            };
+            if self.get(&id) != Some(new) {
+                self.insert(id, new.0, new.1);
+            }
+        }
+    }
+
+    fn sorted(&self) -> Vec<(LoopId, Option<u64>, PassOf)> {
+        let mut all: Vec<_> = self.iter().collect();
+        all.sort_unstable_by_key(|e| e.0);
+        all
+    }
+}
+
+impl FromIterator<(LoopId, Option<u64>, PassOf)> for LoopBounds {
+    fn from_iter<I: IntoIterator<Item = (LoopId, Option<u64>, PassOf)>>(iter: I) -> Self {
+        let mut map = LoopBounds::default();
+        iter.into_iter().for_each(|(id, b, of)| map.insert(id, b, of));
+        map
+    }
+}
+
+impl std::fmt::Debug for LoopBounds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.sorted().fmt(f)
+    }
+}
+
+impl serde::Serialize for LoopBounds {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.sorted().serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for LoopBounds {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Vec::<(LoopId, Option<u64>, PassOf)>::deserialize(d)?.into_iter().collect())
+    }
+}
+
+impl Refresh for LoopBounds {
+    fn refresh(&mut self, live: &LoopBounds) {
+        if !self.same(live) {
+            self.clone_from(live);
+        }
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Frame {
     /// A file being read. `depth` is the group nesting the file started
@@ -2034,7 +2128,7 @@ pub(crate) struct Scratch {
     pub(crate) summary_of: Rc<Vec<LoopId>>,
     /// Per loop, what this path's last pass began with
     /// ([`Machine::pass_bound`]), and its lineage ([`PassOf`]).
-    pub(crate) loop_bounds: Rc<Vec<(LoopId, Option<u64>, PassOf)>>,
+    pub(crate) loop_bounds: LoopBounds,
     /// Loops cut with no path waiting since source was last read: the source
     /// progress, each head with the text left to read there, and how often
     /// one was met again ([`Machine::end_covered`]).
@@ -2923,12 +3017,42 @@ macro_rules! path_fields {
     (@copy $mine:ident, $live:expr) => { *$mine = $live };
     (@share $mine:ident, $live:expr) => { $mine.refresh(&$live) };
     (@own $mine:ident, $live:expr) => { $mine.clone_from(&$live) };
+    (@pool $mine:ident, $live:expr) => { own_scans($mine, &$live) };
     (@stack $mine:ident, $live:expr) => {
         match Rc::ptr_eq($mine, &$live) {
             true => *$mine = Rc::new((*$live).clone()),
             false => Rc::make_mut($mine).clone_from(&$live),
         }
     };
+}
+
+thread_local! {
+    /// Scans a start state let go, for the next save that needs one ([`own_scans`]).
+    static SPARE_SCANS: std::cell::RefCell<Vec<Accum>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The saved scans brought up to `live` in the buffers they have. A scan opened per command
+/// (`\csname`) is saved into one an earlier save let go, not copied anew. The spares
+/// keep no tokens, and there are never more than the saves once held.
+fn own_scans(mine: &mut Vec<Accum>, live: &[Accum]) {
+    SPARE_SCANS.with_borrow_mut(|spare| {
+        while mine.len() > live.len() {
+            let mut a = mine.pop().expect("longer");
+            (a.chunks.clear(), a.tail.clear(), a.paired.clear());
+            spare.push(a);
+        }
+        let n = mine.len();
+        mine.iter_mut().zip(live).for_each(|(m, l)| m.clone_from(l));
+        for l in &live[n..] {
+            match spare.pop() {
+                Some(mut a) => {
+                    a.clone_from(l);
+                    mine.push(a);
+                }
+                None => mine.push(l.clone()),
+            }
+        }
+    });
 }
 
 /// A saved value brought up to the live one. What it still shares costs no
@@ -2987,14 +3111,42 @@ impl Refresh for Input {
         for (i, frame) in live.0.iter().enumerate() {
             match self.0.get_mut(i) {
                 Some(mine) if i == top => match Rc::get_mut(mine) {
-                    Some(own) => own.clone_from(frame),
-                    None => *mine = Rc::new(Frame::clone(frame)),
+                    Some(own) => save_top(own, frame),
+                    None => *mine = Rc::new(own_top(frame)),
                 },
                 Some(mine) => mine.refresh(frame),
-                None if i == top => self.0.push(Rc::new(Frame::clone(frame))),
+                None if i == top => self.0.push(Rc::new(own_top(frame))),
                 None => self.0.push(frame.clone()),
             }
         }
+    }
+}
+
+/// A copy of the top frame with its own mouth: shared, the command's first read would
+/// copy the whole mouth for the live frame.
+fn own_top(frame: &Frame) -> Frame {
+    let mut copy = Frame::clone(frame);
+    if let Frame::File { mouth, .. } = &mut copy {
+        *mouth = Rc::new(Mouth::clone(mouth));
+    }
+    copy
+}
+
+/// [`own_top`] into the frame a start state already holds, its lists reused.
+fn save_top(own: &mut Frame, live: &Frame) {
+    match (own, live) {
+        (
+            Frame::File { mouth: m, package: p, depth: d, conds: c, eof_seen: e, ends_at: a, calls: k },
+            Frame::File { mouth, package, depth, conds, eof_seen, ends_at, calls },
+        ) => {
+            match Rc::get_mut(m) {
+                Some(mine) => mine.clone_from(mouth),
+                None => *m = Rc::new(Mouth::clone(mouth)),
+            }
+            (*p, *d, *c, *e, *a, *k) = (*package, *depth, *conds, *eof_seen, *ends_at, *calls);
+        }
+        (Frame::Returned(mine), Frame::Returned(toks)) => mine.clone_from(toks),
+        (own, live) => *own = own_top(live),
     }
 }
 
@@ -3036,7 +3188,7 @@ struct PathState {
     pub(crate) summary_of: Rc<Vec<LoopId>>,
     /// Per loop, what this path's last pass began with
     /// ([`Machine::pass_bound`]), and its lineage ([`PassOf`]).
-    pub(crate) loop_bounds: Rc<Vec<(LoopId, Option<u64>, PassOf)>>,
+    pub(crate) loop_bounds: LoopBounds,
     edef_depth: usize,
     pdf_string: bool,
     last_file: Option<FileId>,
@@ -6837,5 +6989,40 @@ mod wild_tests {
         assert_eq!(state.meanings("a@b"), Some(vec![Meaning::Char('x', Catcode::Letter)]));
         let cached: Wild = postcard::from_bytes(&postcard::to_allocvec(&wild).expect("encodes")).expect("decodes");
         assert_eq!(cached.meanings("a@b"), None, "a cache keeps no meanings");
+    }
+}
+
+#[cfg(test)]
+mod loop_bounds_tests {
+    use super::{LoopBounds, LoopId};
+    use crate::engine::tex::{Span, Sym};
+
+    fn id(n: u32) -> LoopId {
+        (Span::default(), Sym(n), u64::from(n))
+    }
+
+    /// Intuition: every head writes its loop's entry and every fork copies the table, and a run
+    /// meets thousands of loops, so a copy must share the table (no O(n) per head) and a join
+    /// of two copies that wrote nothing must see that at once. Pins the join (per loop the
+    /// larger bound and pass count, entries of either side kept) and that the written form
+    /// does not depend on the order entries came in, since states are compared written out.
+    #[test]
+    fn loop_bounds_join_by_maximum_share_copies_and_write_out_in_one_order() {
+        const N: u32 = 1000;
+        let up: LoopBounds = (0..N).map(|n| (id(n), Some(u64::from(n)), (1, n))).collect();
+        let down: LoopBounds = (0..N).rev().map(|n| (id(n), Some(u64::from(n)), (1, n))).collect();
+        assert_eq!(postcard::to_allocvec(&up).unwrap(), postcard::to_allocvec(&down).unwrap());
+        let (mut x, mut y) = (up.clone(), up.clone());
+        assert!(x.same(&y));
+        x.join(&y);
+        assert!(x.same(&up), "a join of shared tables copies nothing");
+        x.insert(id(1), Some(0), (1, 9));
+        y.insert(id(1), Some(7), (0, 2));
+        y.insert(id(N), None, (3, 0));
+        x.join(&y);
+        assert_eq!(x.get(&id(1)), Some((Some(7), (1, 9))));
+        assert_eq!(x.get(&id(N)), Some((None, (3, 0))));
+        assert_eq!(x.iter().count(), N as usize + 1);
+        assert_eq!(up.get(&id(1)), Some((Some(1), (1, 1))), "copies leave the original alone");
     }
 }

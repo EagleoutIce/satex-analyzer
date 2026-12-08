@@ -1344,12 +1344,12 @@ impl Machine<'_> {
         // An entry belongs to the path that descends from it, else to one that
         // shares its input but for the last level. A path on other input (the
         // next call on a sibling path) is no pass of it: it enters afresh.
-        let mine = here.state.loop_bounds.iter().find(|b| b.0 == id).copied();
+        let mine = here.state.loop_bounds.get(&id);
         // Levels are compared by their text: a sibling path holds its own copy of a list.
         let syms = self.typed_syms();
         let alike = |a: &Place, b: &Place| same_place(a, b, &crate::engine::env::typed!(self, syms));
         let shared = |l: &Loop| l.places.iter().zip(&here.key.places).take_while(|(a, b)| alike(a, b)).count();
-        let own = |l: &Loop| l.id == id && mine.is_some_and(|b| b.2.0 == l.recent);
+        let own = |l: &Loop| l.id == id && mine.is_some_and(|b| b.1.0 == l.recent);
         let belongs = |l: &Loop| own(l) || (l.id == id && shared(l) + 1 >= l.places.len());
         let copied = copies && paths.loops.iter().any(|l| belongs(l) && reentry_by(l, false));
         // Forget entries whose call ended: they are never unwound to.
@@ -1398,11 +1398,11 @@ impl Machine<'_> {
                 // A pass with strictly less left to read (stream lines, then
                 // bounded text) is not counted: such loops end by construction,
                 // with every state exact.
-                let before = mine.and_then(|b| b.1);
+                let before = mine.and_then(|b| b.0);
                 self.compare_bounds(before, bound);
                 let shrinks = before.is_some_and(|a| bound < a);
                 let l = &mut paths.loops[l];
-                let own = mine.filter(|_| own(l)).map(|b| b.2.1 + u32::from(!shrinks));
+                let own = mine.filter(|_| own(l)).map(|b| b.1.1 + u32::from(!shrinks));
                 of = (l.recent, own.unwrap_or(0));
                 l.pages = pages;
                 // The deepest pass any path made: once one made `k`, every later
@@ -1441,10 +1441,14 @@ impl Machine<'_> {
         };
         // The arms carry the pass on, and so does a join made here, run again from the head.
         let mut here = here;
+        // States that share one table share the new one too, so their join compares nothing.
+        let (was, mut now) = (here.state.loop_bounds.clone(), here.state.loop_bounds.clone());
+        now.insert(id, Some(bound), of);
         for state in outcomes.iter_mut().map(|c| &mut c.state).chain([&mut here.state]) {
-            let bounds = Rc::make_mut(&mut state.loop_bounds);
-            bounds.retain(|b| b.0 != id);
-            bounds.push((id, Some(bound), of));
+            match state.loop_bounds.same(&was) {
+                true => state.loop_bounds = now.clone(),
+                false => state.loop_bounds.insert(id, Some(bound), of),
+            }
         }
         // A path that differs from a head in code it will still run (pgfmath
         // with or without a unary minus on its stack) is a separate head.
@@ -1800,7 +1804,7 @@ impl Machine<'_> {
         cut: bool,
     ) -> Next {
         // The entry of this path's lineage.
-        let stamp = here.state.loop_bounds.iter().find(|b| b.0 == id).map(|b| b.2.0);
+        let stamp = here.state.loop_bounds.get(&id).map(|b| b.1.0);
         let of_id = |l: &Loop| l.id == id;
         let entry = paths.loops.iter().position(|l| of_id(l) && Some(l.recent) == stamp);
         let Some(l) = entry.or_else(|| paths.loops.iter().position(of_id)) else { return Next::None };
@@ -2016,7 +2020,7 @@ impl Machine<'_> {
             .filter(|&i| {
                 let c = &paths.done[i];
                 c.key.progress == progress
-                    && c.state.loop_bounds.iter().any(|b| b.0 == id)
+                    && c.state.loop_bounds.contains(&id)
                     && c.state.scans.last().map(made_toks) == before
             })
             .collect();
@@ -3463,24 +3467,8 @@ impl Machine<'_> {
             p.1 |= q.1;
         }
         // For each loop, keep the larger bound its last pass started with, so a
-        // pass counts as shrinking only if it is below both. Use an index: every
-        // loop keeps its entry (thousands in a thesis), and a linear search per
-        // entry made each join quadratic.
-        if y.loop_bounds != x.loop_bounds {
-            let bounds = Rc::make_mut(&mut x.loop_bounds);
-            let mut at: crate::fixed::LookupMap<_, usize> =
-                bounds.iter().enumerate().map(|(i, (l, ..))| (*l, i)).collect();
-            for &(id, b, of) in y.loop_bounds.iter() {
-                match at.get(&id) {
-                    // The join made as many passes as either: the newer entry's.
-                    Some(&i) => (bounds[i].1, bounds[i].2) = (bounds[i].1.max(b), bounds[i].2.max(of)),
-                    None => {
-                        at.insert(id, bounds.len());
-                        bounds.push((id, b, of));
-                    }
-                }
-            }
-        }
+        // pass counts as shrinking only if it is below both.
+        x.loop_bounds.join(&y.loop_bounds);
         x.cut_taint = match (x.cut_taint, y.cut_taint) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),

@@ -3122,12 +3122,15 @@ impl Env {
                 seen.len()
             };
             let drop = (0..corr.syms.len()).max_by_key(|&n| distinct(n)).expect("names");
-            let keep: Vec<usize> = (0..corr.syms.len()).filter(|&n| n != drop).collect();
-            corr = corr.project(&keep);
+            // The name goes from each row in place: a copy per round was most of a join's cost.
+            corr.syms.remove(drop);
             let mut rows: Vec<Vec<Option<Binding>>> = Vec::new();
-            for row in corr.arms {
+            for mut row in std::mem::take(&mut corr.arms) {
+                row.remove(drop);
                 match rows.iter_mut().find(|r| r.iter().zip(&row).all(|(x, y)| same_slot(x, y))) {
-                    Some(r) => *r = r.iter().zip(row).map(|(x, y)| join(x.clone(), y, self.sets, None)).collect(),
+                    Some(r) => {
+                        *r = std::mem::take(r).into_iter().zip(row).map(|(x, y)| join(x, y, self.sets, None)).collect()
+                    }
                     None => rows.push(row),
                 }
             }
@@ -4345,10 +4348,7 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
             // Top on one side only is not the other side's set (D1).
             let same = x.meaning == y.meaning
                 && set.as_ref().map_or(members(&x).is_none() && members(&y).is_none(), |s| s.len() == 1);
-            let mut defs = x.defs;
-            defs.extend(y.defs.iter().copied());
-            defs.sort_unstable();
-            defs.dedup();
+            let defs = union_defs(x.defs, &y.defs);
             let mut value = x.value.clone().join(&y.value, sets);
             if matches!(value, Value::Unknown)
                 && let Some(typed) = typed
@@ -4387,6 +4387,32 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
             Some(Binding { meaning, may, value, defs, certain: x.certain && y.certain, global: x.global && y.global })
         }
     }
+}
+
+/// The definitions of either side, sorted, each once. Sides kept so are merged: a name
+/// redefined in many arms holds thousands, and a sort per join made a run quadratic.
+fn union_defs(a: Defs, b: &Defs) -> Defs {
+    let sorted = |d: &[NodeId]| d.is_sorted_by(|x, y| x < y);
+    if !sorted(&a) || !sorted(b) {
+        let mut d = a;
+        d.extend(b.iter().copied());
+        d.sort_unstable();
+        d.dedup();
+        return d;
+    }
+    if a == *b || b.is_empty() {
+        return a;
+    }
+    let mut d = Defs::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        let next = a[i].min(b[j]);
+        i += usize::from(a[i] == next);
+        j += usize::from(b[j] == next);
+        d.push(next);
+    }
+    d.extend(a[i..].iter().chain(&b[j..]).copied());
+    d
 }
 
 /// Whether a saved slot is a control sequence's meaning, not a register's
@@ -4554,6 +4580,38 @@ pub fn copied_text(meaning: &Meaning) -> Option<&std::rc::Rc<[Token]>> {
 
 #[cfg(test)]
 mod tests {
+    /// Intuition: a join keeps every definition either side may hold, sorted and each once,
+    /// and merges sides already kept so rather than sorting thousands per join. Pins that
+    /// the merge gives what sorting everything gives, on sorted, unsorted, equal, empty and
+    /// overlapping sides.
+    #[test]
+    fn a_join_unites_definitions_as_sorting_everything_does() {
+        let mut seed = 7u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let side = |next: &mut dyn FnMut(u64) -> u64| {
+            let mut d: super::Defs = (0..next(6)).map(|_| next(12) as u32).collect();
+            if next(4) != 0 {
+                d.sort_unstable();
+                d.dedup();
+            }
+            d
+        };
+        let normal = |mut d: super::Defs| {
+            d.sort_unstable();
+            d.dedup();
+            d
+        };
+        for _ in 0..2000 {
+            let (a, b) = (side(&mut next), side(&mut next));
+            let want = normal(a.iter().chain(&b).copied().collect());
+            assert_eq!(super::union_defs(a.clone(), &b), want, "{a:?} {b:?}");
+            assert_eq!(super::union_defs(a.clone(), &a), normal(a.clone()));
+        }
+    }
+
     /// Bug guard for the fast path: the same set as sorting everything.
     #[test]
     fn distinct_sorted_is_sort_and_dedup() {

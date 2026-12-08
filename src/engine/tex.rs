@@ -1643,7 +1643,7 @@ enum LineState {
 /// The mouth of tex.web's three-stage model: turns source characters into
 /// [`Token`]s under a [`CatcodeTable`] the caller supplies, since catcodes are
 /// group-local and the mouth itself is not.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Mouth {
     /// Shared, so that a path through an undecided conditional copies the
     /// position and not the file.
@@ -1700,6 +1700,25 @@ pub struct Mouth {
 /// the column its comment began at and the columns (below 129) whose space
 /// it skipped in state N or S without a token (tex.web §§ 347, 354).
 /// All but the text, which [`Mouth::source`] gives: the place as what is left to read.
+/// Field by field, so that [`Clone::clone_from`] writes into the lists a copy already holds:
+/// a command's start state copies the mouth it reads ([`crate::analysis::machine`]'s `Refresh`)
+/// without an allocation.
+macro_rules! mouth_clone {
+    ($($field:ident)*) => {
+        impl Clone for Mouth {
+            fn clone(&self) -> Self {
+                Mouth { $($field: self.$field.clone(),)* }
+            }
+
+            fn clone_from(&mut self, src: &Self) {
+                $(self.$field.clone_from(&src.$field);)*
+            }
+        }
+    };
+}
+
+mouth_clone!(src pos line col state force_eof line_end last_unknown undecided written digit number choices reduced file directives lines reading starts);
+
 impl std::fmt::Debug for Mouth {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let Mouth {
@@ -1942,11 +1961,14 @@ impl Mouth {
         if !quiet {
             return None;
         }
-        let mut next = self.clone();
-        next.pos = at;
-        next.peek_at(0)?;
-        next.end_line();
-        (next.col == 1).then(|| next.line_mark()).flatten()
+        // Where [`Mouth::end_line`] from `at` stands, without a copy of the mouth: asked before
+        // every command ([`crate::analysis::machine::checkpoint`]), a copy was most of its allocations.
+        let pos = match (self.src.get(at)?, self.src.get(at + 1)) {
+            ('\r', Some('\n')) => at + 2,
+            ('\n', _) => at + 1,
+            _ => return None,
+        };
+        Some(LineMark { pos, line: self.line + 1, col: 1, force_eof: self.force_eof, ended: pos >= self.src.len() })
     }
 
     /// A mouth over the file `src`: its last line ends even without a

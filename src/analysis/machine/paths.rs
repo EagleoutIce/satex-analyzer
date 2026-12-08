@@ -58,7 +58,7 @@ impl<'a> Machine<'a> {
         own recent_file_spans: recent_file_spans;
         own file_calls: file_calls;
         copy reader: out.graph.reader;
-        own scans: scans;
+        pool scans: scans;
         copy at_join: at_join;
         copy fi_mark: fi_mark;
         copy mode_split: mode_split;

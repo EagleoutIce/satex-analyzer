@@ -306,6 +306,7 @@ pub mod fixed {
     pub trait Chunk<T>: Clone + std::ops::Deref<Target = Vec<T>> {
         fn new(v: Vec<T>) -> Self;
         fn make_mut(c: &mut Self) -> &mut Vec<T>;
+        fn get_mut(c: &mut Self) -> Option<&mut Vec<T>>;
         fn ptr_eq(a: &Self, b: &Self) -> bool;
     }
 
@@ -317,6 +318,9 @@ pub mod fixed {
                 }
                 fn make_mut(c: &mut Self) -> &mut Vec<T> {
                     <$p>::make_mut(c)
+                }
+                fn get_mut(c: &mut Self) -> Option<&mut Vec<T>> {
+                    <$p>::get_mut(c)
                 }
                 fn ptr_eq(a: &Self, b: &Self) -> bool {
                     <$p>::ptr_eq(a, b)
@@ -332,7 +336,7 @@ pub mod fixed {
         where
             T: serde::Serialize,
         {
-            serde::Serialize::serialize(&(shared::all::Of(&self.0), self.1), s)
+            serde::Serialize::serialize(&(shared::all::Of(&self.0[..self.1.div_ceil(CHUNK)]), self.1), s)
         }
 
         fn read_shared<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error>
@@ -893,7 +897,7 @@ pub mod fixed {
         /// Grows to `n` with `value`; never shrinks.
         pub fn resize(&mut self, n: usize, value: T) {
             while self.1 < n {
-                if self.1.is_multiple_of(CHUNK) {
+                if !self.room() {
                     self.0.push(P::new(Vec::with_capacity(CHUNK)));
                 }
                 let last = P::make_mut(self.0.last_mut().expect("pushed"));
@@ -916,9 +920,15 @@ pub mod fixed {
             (i < self.1).then(|| &mut self[i])
         }
 
+        /// Whether the last chunk has room: every chunk but the last is full, and an empty
+        /// list may keep one empty chunk ([`Chunked::clear`]).
+        fn room(&self) -> bool {
+            self.0.len() * CHUNK > self.1
+        }
+
         /// Appends; a chunk a copy still shares is copied first (one chunk at most).
         pub fn push(&mut self, value: T) {
-            if self.1.is_multiple_of(CHUNK) {
+            if !self.room() {
                 self.0.push(P::new(Vec::new()));
             }
             P::make_mut(self.0.last_mut().expect("pushed")).push(value);
@@ -926,9 +936,13 @@ pub mod fixed {
         }
 
         pub fn pop(&mut self) -> Option<T> {
+            if self.1 == 0 {
+                return None;
+            }
             let last = P::make_mut(self.0.last_mut()?);
             let value = last.pop();
-            if last.is_empty() {
+            // An empty list keeps its one chunk ([`Chunked::clear`]).
+            if last.is_empty() && self.0.len() > 1 {
                 self.0.pop();
             }
             self.1 -= 1;
@@ -939,6 +953,9 @@ pub mod fixed {
         pub fn truncate(&mut self, n: usize) {
             if n >= self.1 {
                 return;
+            }
+            if n == 0 {
+                return self.clear();
             }
             self.0.truncate(n.div_ceil(CHUNK));
             let keep = n - n.saturating_sub(1) / CHUNK * CHUNK;
@@ -956,8 +973,15 @@ pub mod fixed {
             }
         }
 
+        /// Empties the list. Its first chunk stays when no copy shares it: a list filled and
+        /// emptied again and again (a fork's trail per command) allocates nothing.
         pub fn clear(&mut self) {
-            *self = Chunked::default();
+            self.0.truncate(1);
+            match self.0.first_mut().and_then(P::get_mut) {
+                Some(first) => first.clear(),
+                None => self.0.clear(),
+            }
+            self.1 = 0;
         }
 
         /// Whether `prefix`'s elements are this one's first ones. Chunks both share are equal unread.
@@ -1190,6 +1214,27 @@ pub mod fixed {
         assert_eq!(bytes, postcard::to_allocvec(&plain).expect("encodes"));
         let back: Log = postcard::from_bytes(&bytes).expect("decodes");
         assert!(back.0.borrow().iter().eq(plain.iter()));
+    }
+
+    /// A list emptied and filled again per command (a fork's write trail) keeps its one
+    /// chunk, so a push allocates nothing. A chunk a copy shares is let go instead, and
+    /// the kept empty chunk is invisible: equal, alike, no difference, written as empty.
+    #[cfg(test)]
+    #[test]
+    fn chunked_clear_keeps_an_unshared_chunk_unseen() {
+        let mut c: Chunked<u32> = (0..3).collect();
+        let first = std::rc::Rc::as_ptr(&c.0[0]);
+        c.clear();
+        c.push(7);
+        assert_eq!(std::rc::Rc::as_ptr(&c.0[0]), first, "the chunk is reused");
+        assert_eq!((c.pop(), c.pop(), c.len(), c.0.len()), (Some(7), None, 0, 1));
+        let empty = Chunked::<u32>::default();
+        assert!(c == empty && c.alike(&empty, |a, b| a == b) && c.differing(&empty, |a, b| a == b).is_empty());
+        assert_eq!(postcard::to_allocvec(&c).expect("encodes"), postcard::to_allocvec(&empty).expect("encodes"));
+        c.extend([1, 2]);
+        let copy = c.clone();
+        c.truncate(0);
+        assert!((c.0.is_empty(), copy.iter().copied().eq([1, 2])) == (true, true), "a shared chunk is let go");
     }
 
     /// Serde for a [`Chunked`] as the plain sequence a `Vec` writes: a record
