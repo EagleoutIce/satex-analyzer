@@ -830,6 +830,11 @@ impl<'a> Machine<'a> {
                 });
                 break analysis;
             }
+            // A rerun of build files this run read may rejoin this run's states past their reads
+            // ([`Machine::rejoin`]): it costs the stretches it cannot skip, not this run's time.
+            // It starts while time is left. A cut ends it soundly: the report is this run's,
+            // and a later process goes on from the files.
+            let rejoins = cfg.cache.rejoin && changed.iter().filter(|c| c.2).all(|(at, ..)| !missing(at));
             for (at, text, _) in changed {
                 match text {
                     Some(text) => crate::project::overlay::set(&at, text),
@@ -837,9 +842,10 @@ impl<'a> Machine<'a> {
                 }
                 placed.push(at);
             }
-            // No time for a run as long as the last: the build stops between
-            // two runs, and a later process goes on from its files.
-            if cfg.limits.seconds > 0 && (elapsed(checkpoints) + took > budget || BUILD_CUT.get() == run) {
+            // No time for a run as long as the last (or none left for one that may rejoin): the
+            // build stops between two runs, and a later process goes on from its files.
+            let next = if rejoins { std::time::Duration::ZERO } else { took };
+            if cfg.limits.seconds > 0 && (elapsed(checkpoints) + next >= budget || BUILD_CUT.get() == run) {
                 analysis.limits.push(LimitHit {
                     key: "seconds",
                     value: cfg.limits.seconds,

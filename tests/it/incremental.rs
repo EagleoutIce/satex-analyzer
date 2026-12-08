@@ -351,7 +351,17 @@ fn a_rerun_rejoins_inside_a_call_that_read_the_build_file() {
 /// `late` on its middle line, then writes `\seen` to `\jobname.sum`: three runs, the third
 /// reading `two` as `1`. Its last run, the steps that run skipped, and what it wrote to `.sum`.
 fn relabeled(late: &str, rejoin: bool) -> (Analysis, u64, Option<String>) {
-    let dir = crate::support::tmp_root().join(format!("incremental-relabel-{}-{}", late.len(), std::process::id()));
+    labeled(r"\immediate\write\@auxout{\string\newlabel{two}{{\ifx\r@one\undefined 0\else 1\fi}{1}}}", late, rejoin)
+}
+
+/// [`relabeled`] with `two` the line that writes label `two`.
+fn labeled(two: &str, late: &str, rejoin: bool) -> (Analysis, u64, Option<String>) {
+    let dir = crate::support::tmp_root().join(format!(
+        "incremental-relabel-{}-{}-{}",
+        two.len(),
+        late.len(),
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
     let lines: Vec<String> = (1..=12).map(|i| format!("Paragraph {i} has words in it.\n")).collect();
@@ -361,7 +371,7 @@ fn relabeled(late: &str, rejoin: bool) -> (Analysis, u64, Option<String>) {
 \makeatletter
 \def\seen{{none}}
 \begin{{document}}
-\immediate\write\@auxout{{\string\newlabel{{two}}{{{{\ifx\r@one\undefined 0\else 1\fi}}{{1}}}}}}
+{two}
 \immediate\write\@auxout{{\string\newlabel{{one}}{{{{1}}{{1}}}}}}
 Text.
 
@@ -417,6 +427,27 @@ fn a_rerun_rejoins_the_last_run_in_the_body_until_it_reads_a_changed_label() {
     assert_eq!(sum.as_deref().map(str::trim_end), Some("{1}{1}"), "the line that reads the label ran");
     let (said, sum_full) = full(late);
     assert_eq!((first_difference(&said_but_steps(&a), &said), sum), (None, sum_full));
+}
+
+/// Intuition: a rerun's `.aux` may hold more lines than the last run's (a label written once
+/// another is known). Reading them makes more vertices and fact rows, so every later one is
+/// numbered higher by the same count in the rerun. Its states past the `.aux` are the last
+/// run's renumbered: the rest runs alike and the rerun may go on from a later state of the
+/// last run, as a full run would end. Bug pinned: states were compared by their counts of
+/// vertices and rows ("graph", "facts"), so a thesis whose chapter `.aux` files grew ran its
+/// whole body again in build run 3 (500M steps) and never rejoined.
+#[test]
+fn a_rerun_rejoins_the_last_run_past_an_aux_with_more_lines() {
+    if !installed() {
+        return;
+    }
+    let two = r"\ifx\r@one\undefined\else\immediate\write\@auxout{\string\newlabel{two}{{1}{1}}}\fi";
+    let (full, skipped, sum) = labeled(two, "", false);
+    assert_eq!((full.build_runs, skipped), (3, 0), "without rejoining");
+    let (a, skipped, rejoined) = labeled(two, "", true);
+    assert_eq!(a.build_runs, 3);
+    assert!(skipped > 0, "the rerun ran its body again");
+    assert_eq!((first_difference(&said_but_steps(&a), &said_but_steps(&full)), rejoined), (None, sum));
 }
 
 /// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads

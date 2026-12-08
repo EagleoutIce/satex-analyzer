@@ -543,6 +543,16 @@ impl Machine<'_> {
         let Some(old) = old.pop() else { return };
         if taking.prior.end.is_none() && self.cfg.cache.rejoin {
             let rejoined = self.rejoin(&old);
+            // The file tables only grow, and a later state is compared with the whole table: where
+            // the runs read different files under one number, no later state of the last run
+            // meets this run (a run after one that found no `.aux`). They go, with their memory.
+            let apart = self.out.files.iter().zip(&old.machine.out.files).any(|(a, b)| a.path != b.path);
+            if rejoined.is_err()
+                && apart
+                && let Some(t) = self.checkpoints.on.as_mut()
+            {
+                t.prior.stale.clear();
+            }
             if self.cfg.verbose >= 2 {
                 let why = rejoined.err().unwrap_or("goes on from a later state of the last run");
                 crate::util::progress::note!("satex: rerun at {path}:{line} vs the last run's state: {why}");
