@@ -16,9 +16,40 @@ const NONE: u32 = u32::MAX;
 
 /// A vertex of the dependency graph: its index there. A type of its own, so a run's state can
 /// be renumbered whole (every id is found by its type, none hides as a plain number).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, serde::Deserialize)]
 #[serde(transparent)]
 pub struct NodeId(pub u32);
+
+thread_local! {
+    /// While [`renumbered`] writes a value: each vertex's number in the other numbering.
+    static RENUMBER: std::cell::RefCell<Option<(Vec<u32>, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Written as its number, or as the number `map` gives it while [`renumbered`] writes.
+impl serde::Serialize for NodeId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let id = RENUMBER.with_borrow_mut(|r| match r {
+            Some((map, lost)) if self.0 != u32::MAX => match map.get(self.0 as usize).copied() {
+                Some(id) if id != u32::MAX => id,
+                _ => {
+                    *lost = true;
+                    self.0
+                }
+            },
+            _ => self.0,
+        });
+        s.serialize_u32(id)
+    }
+}
+
+/// `write` run with every [`NodeId`] it serializes renumbered by `map` (`u32::MAX`: the vertex has
+/// no number there). `None` where it wrote one that has none: the result is not that value renumbered.
+pub(crate) fn renumbered<T>(map: Vec<u32>, write: impl FnOnce() -> T) -> Option<T> {
+    RENUMBER.set(Some((map, false)));
+    let out = write();
+    let lost = RENUMBER.take().is_none_or(|(_, lost)| lost);
+    (!lost).then_some(out)
+}
 
 impl NodeId {
     /// The vertex at `i`.
@@ -1849,8 +1880,15 @@ impl Env {
 
     /// The slots `other` binds differently, in order.
     pub fn differing(&self, other: &Env) -> Vec<u32> {
+        self.differing_by(other, false)
+    }
+
+    /// [`Env::differing`], with `defs`: a name bound alike by other definitions differs too
+    /// (where two runs numbered their vertices apart, a full run's reads name this run's).
+    pub fn differing_by(&self, other: &Env, defs: bool) -> Vec<u32> {
+        let defs_of = |b: &Option<Binding>| b.as_ref().map(|b| b.defs.clone());
         let same = |a: Option<&Option<Binding>>, b: Option<&Option<Binding>>| match (a, b) {
-            (Some(a), Some(b)) => same_slot(a, b),
+            (Some(a), Some(b)) => same_slot(a, b) && (!defs || defs_of(a) == defs_of(b)),
             (a, b) => a.is_none_or(Option::is_none) && b.is_none_or(Option::is_none),
         };
         self.slots.differing(&other.slots, same).into_iter().map(|i| i as u32).collect()

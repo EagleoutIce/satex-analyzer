@@ -144,6 +144,26 @@ pub(super) fn roundtrip(m: Machine<'_>) -> Machine<'_> {
     back
 }
 
+/// `m` with every vertex numbered as `map` gives ([`crate::engine::env::renumbered`]). `None`
+/// where one has no number there.
+/// Its graph is left empty: a graph's places are its vertices' numbers ([`crate::analysis::graph::DependencyGraph::rejoined`]).
+pub(super) fn renumbered<'a>(m: &Machine<'a>, map: Vec<u32>) -> Option<Machine<'a>> {
+    let mut m = m.clone();
+    m.out.graph = Default::default();
+    let mut back: Machine = renumbered_value(&m, map)?;
+    settle(&mut back, m.base_cfg);
+    if let std::borrow::Cow::Borrowed(cfg) = m.cfg {
+        back.cfg = std::borrow::Cow::Borrowed(cfg);
+    }
+    Some(back)
+}
+
+/// [`renumbered`] for any value.
+pub(super) fn renumbered_value<T: serde::Serialize + serde::de::DeserializeOwned>(v: &T, map: Vec<u32>) -> Option<T> {
+    let bytes = crate::engine::env::renumbered(map, || crate::fixed::shared::with_states(|| postcard::to_allocvec(v)))?;
+    crate::fixed::shared::with_states(|| postcard::from_bytes(&bytes.ok()?).ok())
+}
+
 /// What a listing reads first.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Label {

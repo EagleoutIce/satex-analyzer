@@ -8,7 +8,7 @@ pub(crate) mod disk;
 use super::explore::Drive;
 use super::provisional;
 use super::{Analysis, Frame, Machine};
-use crate::engine::tex::Mouth;
+use crate::engine::tex::{FileId, Mouth};
 use crate::fixed::HashMap;
 use crate::project::config::Config;
 use std::hash::{Hash, Hasher};
@@ -567,7 +567,18 @@ impl Machine<'_> {
             let rejoined = self.rejoin(&old);
             if self.cfg.verbose >= 2 {
                 let why = rejoined.err().unwrap_or("goes on from a later state of the last run");
-                crate::util::progress::note!("satex: rerun at {path}:{line} vs the last run's state: {why}");
+                let (a, b) = (&self.out, &old.machine.out);
+                crate::util::progress::note!(
+                    "satex: rerun at {path}:{line} vs the last run's state: {why} (pages {}/{}, vertices {}/{}, expansions {}/{}, defs {}/{})",
+                    self.pages,
+                    old.machine.pages,
+                    a.graph.len(),
+                    b.graph.len(),
+                    a.facts.expansions.len(),
+                    b.facts.expansions.len(),
+                    a.facts.defs.len(),
+                    b.facts.defs.len()
+                );
             }
             return;
         }
@@ -577,7 +588,7 @@ impl Machine<'_> {
         let differs = all.first().copied();
         let compared = clock.elapsed();
         let differs = differs.or_else(|| self.splice(&old, reads, at).err());
-        if matches!(differs, Some("page so far" | "mode or pages" | "path state")) {
+        if matches!(differs, Some("page so far" | "mode" | "pages" | "path state")) {
             self.lax_splice(&old, reads);
         }
         if self.cfg.verbose >= 2 {
@@ -706,7 +717,7 @@ impl Machine<'_> {
         laps.lap("record");
         provisional::splice_records(self, old, &mut end, Some(window))?;
         end.env.carry(&self.env, &delta);
-        self.records_onto(old, &mut end);
+        self.records_onto(old, &mut end, false);
         laps.lap("records, carry");
         end.kp = self.kp.clone();
         end.started = self.started;
@@ -742,11 +753,39 @@ impl Machine<'_> {
     /// records up to here and its bindings of those names.
     fn rejoin(&mut self, old: &Checkpoint) -> Result<(), &'static str> {
         let taking = self.checkpoints.on.as_ref().ok_or("no checkpoints")?;
-        let c = &old.machine;
+        // Numbered apart (the run made other vertices before): the last run's state is compared,
+        // and gone on from, with each vertex renumbered by its site ([`DependencyGraph::renumbering`]).
+        let was = &old.machine.out.graph;
+        let apart = self.out.graph.len() != was.len();
+        let loose = |f: crate::engine::tex::FileId| {
+            self.out.files.get(usize::from(f)).is_some_and(|f| self.out.build_file(Path::new(&f.path)))
+        };
+        let renumbered = match apart {
+            true => {
+                let map = self.out.graph.renumbering(was, was, loose).ok_or("vertices numbered apart")?;
+                let reader = match was.reader {
+                    Some(r) => Some(crate::engine::env::NodeId(
+                        map.get(r.index()).copied().filter(|&a| a != u32::MAX).ok_or("vertices numbered apart")?,
+                    )),
+                    None => None,
+                };
+                let mut c = disk::renumbered(&old.machine, map).ok_or("state numbered apart")?;
+                // Its graph is this run's: the stretch's is added to it ([`DependencyGraph::rejoined`]).
+                c.out.graph = self.out.graph.clone();
+                c.out.graph.reader = reader;
+                Some(c)
+            }
+            false => None,
+        };
+        let c = renumbered.as_ref().unwrap_or(&old.machine);
         if self.recording_package().is_some() || self.cacheable_load.is_some() || self.mode != c.mode {
             return Err("inside a load");
         }
-        if let Some(d) = self.differs_from(c, false) {
+        // The count of pages broken is the machine's own: no TeX code reads it (the page number
+        // is a binding), only relative to an earlier count. The end goes on with the target's count
+        // and its paths' loops counted alike.
+        // Numbered apart, rows came or went too: each table's are told apart where they are spliced.
+        if let Some(d) = self.differences(c, false).into_iter().find(|&d| d != "pages" && !(apart && d == "facts")) {
             return Err(d);
         }
         let keys: std::collections::BTreeSet<i64> = self.streams.keys().chain(c.streams.keys()).copied().collect();
@@ -769,7 +808,7 @@ impl Machine<'_> {
             // Only a call's choices since its record count ([`Machine::learn_forks`]): the runs may
             // have made more before. The path's id only labels the texts it gives definitions, and
             // the end takes the last run's.
-            (p.learn_forks, p.path_id) = (0, 0);
+            (p.learn_forks, p.path_id, p.pages) = (0, 0, 0);
             p.call_recs = Rc::new(
                 p.call_recs
                     .iter()
@@ -815,7 +854,7 @@ impl Machine<'_> {
             return Err("read log");
         }
         // The names bound otherwise ([`crate::engine::env::Env::touched`]).
-        let mut delta = self.env.differing(&c.env);
+        let mut delta = self.env.differing_by(&c.env, apart);
         let aliased = (self.env.aliases.iter().chain(&c.env.aliases))
             .filter(|(k, _)| self.env.aliases.get(k) != c.env.aliases.get(k))
             .map(|(k, _)| k.0);
@@ -893,7 +932,20 @@ impl Machine<'_> {
         }
         let (i, u) = found.ok_or(why)?;
         let target = &taking.prior.stale[i];
-        let t = &target.machine;
+        let (t, drive) = match apart {
+            true => {
+                let then = &target.machine.out.graph;
+                let map = self.out.graph.renumbering(was, then, loose).ok_or("vertices numbered apart")?;
+                let graph = self.out.graph.rejoined(was, then, &map).ok_or("graph numbered apart")?;
+                let drive = disk::renumbered_value(&target.drive, map.clone()).ok_or("state numbered apart")?;
+                let mut t = disk::renumbered(&target.machine, map).ok_or("state numbered apart")?;
+                t.out.graph = graph;
+                self.rows_renumbered(&old.machine, &mut t, loose)?;
+                (std::borrow::Cow::Owned(t), drive)
+            }
+            false => (std::borrow::Cow::Borrowed(&target.machine), target.drive.clone()),
+        };
+        let t = &*t;
         let stretch = taking.prior.log.get(old.reads..target.reads).ok_or("read log")?.to_vec();
         let more_lists = self.kp.holds(&t.kp);
         let mut end = Box::new(t.clone());
@@ -901,7 +953,7 @@ impl Machine<'_> {
         provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false)?;
         provisional::splice_records(self, c, &mut end, window)?;
         end.env.carry(&self.env, &delta);
-        self.records_onto(c, &mut end);
+        self.records_onto(c, &mut end, apart);
         if more_lists {
             end.kp = self.kp.clone();
         }
@@ -946,7 +998,7 @@ impl Machine<'_> {
         let after = now + target.clock.saturating_sub(was);
         end.env.touched.track(joined(self.env.touched.times(), &u.all), after, end.out.steps);
         end.env.kind_touched.track(joined(self.env.kind_touched.times(), &u.kind), after, end.out.steps);
-        let (mut input, mut drive) = (t.input.clone(), target.drive.clone());
+        let (mut input, mut drive) = (t.input.clone(), drive);
         let source = self.checkpoints.on.as_ref().map(|t| t.source.clone()).ok_or("no checkpoints")?;
         reread(&t.out, &mut input, &mut drive, &stretch, &source, &mut HashMap::default())
             .map_err(|_| "a file open there changed")?;
@@ -962,6 +1014,86 @@ impl Machine<'_> {
         taking.prior.stale.drain(..=i);
         // The drive loop keeps a checkpoint here and halts ([`Machine::spliced`]).
         (taking.rejoined, taking.skipped) = (Some(Box::new((*end, drive, stretch))), skipped);
+        Ok(())
+    }
+
+    /// `t`'s places of its sites' rows in the facts tables, which a run made from `c` on, as this
+    /// run's: a row `c` holds is the one this run holds for the site, one made since comes after
+    /// this run's ([`provisional::splice_out`] lays them out so). A site in a `loose` file (whose
+    /// lines move from run to run) is this run's, where the stretch left it alone. `Err` where a
+    /// site's row is one this run lacks or the stretch moved.
+    fn rows_renumbered(
+        &self,
+        c: &Machine,
+        t: &mut Machine,
+        loose: impl Fn(FileId) -> bool,
+    ) -> Result<(), &'static str> {
+        let (f, g) = (&c.out.facts, &self.out.facts);
+        let at = |n: usize, a: usize, r: usize, was: Option<usize>, mine: Option<usize>| match r >= n {
+            true => Some(a + r - n),
+            false => mine.filter(|_| was == Some(r)),
+        };
+        let (n, a) = (f.expansions.len(), g.expansions.len());
+        let (mut moved, mut gone) = (Vec::new(), Vec::new());
+        for (k, s) in t.expansion_sites.iter() {
+            if loose(k.0.file) {
+                match provisional::same(&Some(s), &c.expansion_sites.get(k)) {
+                    true => gone.push(*k),
+                    false => return Err("expansion rows numbered apart"),
+                }
+                continue;
+            }
+            let fact =
+                at(n, a, s.fact, c.expansion_sites.get(k).map(|s| s.fact), self.expansion_sites.get(k).map(|s| s.fact));
+            match fact.ok_or("expansion rows numbered apart")? {
+                fact if fact != s.fact => moved.push((*k, super::Site { fact, ..s.clone() })),
+                _ => {}
+            }
+        }
+        for k in gone {
+            t.expansion_sites.remove(&k);
+        }
+        let mine = self.expansion_sites.iter().filter(|(k, _)| loose(k.0.file));
+        moved.extend(mine.map(|(k, s)| (*k, s.clone())).collect::<Vec<_>>());
+        for (k, s) in moved {
+            t.expansion_sites.insert_mut(k, s);
+        }
+        let (n, a) = (f.defs.len(), g.defs.len());
+        let mut rows: HashMap<usize, usize> = HashMap::default();
+        let (mut moved, mut gone) = (Vec::new(), Vec::new());
+        for (k, &r) in t.definition_sites.iter() {
+            if loose(k.0.file) {
+                match c.definition_sites.get(k) == Some(&r) {
+                    true => gone.push(*k),
+                    false => return Err("definition rows numbered apart"),
+                }
+                continue;
+            }
+            let row = at(n, a, r, c.definition_sites.get(k).copied(), self.definition_sites.get(k).copied());
+            let row = row.ok_or("definition rows numbered apart")?;
+            rows.insert(r, row);
+            if row != r {
+                moved.push((*k, row));
+            }
+        }
+        for k in gone {
+            t.definition_sites.remove(&k);
+        }
+        moved.extend(self.definition_sites.iter().filter(|(k, _)| loose(k.0.file)).map(|(k, r)| (*k, *r)));
+        for (k, row) in moved {
+            t.definition_sites.insert_mut(k, row);
+        }
+        // Keyed by a definition's row: each one a site names.
+        if n != a {
+            let texts = std::mem::take(&mut t.scratch.site_texts);
+            for (r, runs) in texts {
+                let row = match r >= n {
+                    true => a + r - n,
+                    false => *rows.get(&r).ok_or("definition rows numbered apart")?,
+                };
+                t.scratch.site_texts.insert(row, runs);
+            }
+        }
         Ok(())
     }
 
@@ -991,7 +1123,8 @@ impl Machine<'_> {
             (self.conds.len() != old.conds.len(), "conditionals"),
             (!Rc::ptr_eq(&self.outputs, &old.outputs) && self.outputs != old.outputs, "files written"),
             (!Rc::ptr_eq(&self.pending, &old.pending) && self.pending != old.pending, "writes held"),
-            ((self.mode, self.list) != (old.mode, old.list) || !lax && self.pages != old.pages, "mode or pages"),
+            ((self.mode, self.list) != (old.mode, old.list), "mode"),
+            (!lax && self.pages != old.pages, "pages"),
             (!lax && self.natural.peek() != old.natural.peek(), "page so far"),
             (self.out.graph.len() != old.out.graph.len(), "graph"),
             // In one order: the rest's records name files by number.

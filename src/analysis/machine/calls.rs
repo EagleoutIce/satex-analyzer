@@ -1648,12 +1648,15 @@ impl Machine<'_> {
     /// names otherwise (a build file read anew), so a record from then is this run's own. A
     /// record the rest made of a call open here holds the last run's part from before: it goes.
     /// Records of calls inside the rest hold none of those names, which the rest never used.
-    pub(super) fn records_onto(&self, at: &Machine, end: &mut Machine) {
+    /// `apart`: the runs numbered rows and vertices apart, so a record opened since (its start
+    /// counts the last run's) keeps nothing either.
+    pub(super) fn records_onto(&self, at: &Machine, end: &mut Machine, apart: bool) {
         let mark = |r: &CallRec| (r.key, r.assigned, r.reads);
         let open = (at.call_recs.iter().zip(end.call_recs.iter())).take_while(|(a, e)| mark(a) == mark(e)).count();
         // Still open at the end: what they log came partly from the last run, so they keep nothing.
-        if open > 0 {
-            for rec in &mut Rc::make_mut(&mut end.call_recs)[..open] {
+        let kept = if apart { end.call_recs.len() } else { open };
+        if kept > 0 {
+            for rec in &mut Rc::make_mut(&mut end.call_recs)[..kept] {
                 let rec = Rc::make_mut(rec);
                 (rec.leaky, rec.memo) = (true, None);
             }

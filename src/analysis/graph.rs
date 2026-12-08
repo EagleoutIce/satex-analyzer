@@ -7,7 +7,7 @@ pub(crate) mod edges;
 use serde::Serialize;
 
 use crate::engine::env::NodeId;
-use crate::engine::tex::{Interner, Span, Sym};
+use crate::engine::tex::{FileId, Interner, Span, Sym};
 
 named_enum! {
     /// What kind of program point a [`Vertex`] stands for: a value, a use, a
@@ -283,6 +283,128 @@ impl DependencyGraph {
         self.extents.retain(|k, _| !edited(k));
         self.extents.extend(new.extents.iter().filter(|(k, _)| edited(k)).map(|(k, v)| (*k, *v)));
         true
+    }
+
+    /// Each vertex of `t`, which a run made from `c` on, by the number this graph's run gives it.
+    /// That run met `c`'s state numbered apart. A vertex is its site, so one `c` holds is the one
+    /// here at its site. In a `loose` file (one the build writes, whose lines move from run to
+    /// run) it is the one of its name and tag there that comes as often before, where both runs
+    /// made as many of them. One made since is made anew past this graph's, in the same order.
+    /// A vertex of `c` with none here maps to `u32::MAX`: any state or edge naming it refuses
+    /// later. `None` where two have one, or one made since has a site here.
+    pub(crate) fn renumbering(&self, c: &Self, t: &Self, loose: impl Fn(FileId) -> bool) -> Option<Vec<u32>> {
+        let n = c.vertices.len();
+        if t.vertices.len() < n || [self, c, t].iter().any(|g| g.overflow.is_some()) {
+            return None;
+        }
+        let site = |v: &Vertex| (v.span, v.name, v.tag);
+        let kin = |v: &Vertex| (v.span.file, v.name, v.tag);
+        let mut here: HashMap<_, Vec<u32>> = HashMap::default();
+        for (a, v) in self.vertices.iter().enumerate().filter(|(_, v)| loose(v.span.file)) {
+            here.entry(kin(v)).or_default().push(a as u32);
+        }
+        let mut there: HashMap<_, usize> = HashMap::default();
+        for v in c.vertices.iter().filter(|v| loose(v.span.file)) {
+            *there.entry(kin(v)).or_default() += 1;
+        }
+        let mut seen: HashMap<_, usize> = HashMap::default();
+        let mut taken = vec![false; self.vertices.len()];
+        let mut map = Vec::with_capacity(t.vertices.len());
+        for v in c.vertices.iter() {
+            let a = match loose(v.span.file) {
+                true => {
+                    let k = seen.entry(kin(v)).or_default();
+                    *k += 1;
+                    let mine = here.get(&kin(v)).filter(|h| h.len() == there[&kin(v)]);
+                    mine.map(|h| h[*k - 1])
+                }
+                false => self.sites.get(&site(v)).map(|s| s.0),
+            };
+            let Some(a) = a else {
+                map.push(u32::MAX);
+                continue;
+            };
+            if std::mem::replace(&mut taken[a as usize], true) {
+                return None;
+            }
+            map.push(a);
+        }
+        for (k, v) in t.vertices.iter_from(n).enumerate() {
+            if self.sites.get(&site(v)).is_some() {
+                return None;
+            }
+            map.push((self.vertices.len() + k) as u32);
+        }
+        Some(map)
+    }
+
+    /// This graph, at the state a run met numbered apart (`c`), with what the run went on to
+    /// make from `c` to `t` added under the numbers `map` gives ([`DependencyGraph::renumbering`]).
+    /// A vertex, edge kind, maker or end the stretch added is added here. `None` where the
+    /// stretch changed a vertex this graph holds otherwise, or ends a read before `c`'s last vertex.
+    pub(crate) fn rejoined(&self, c: &Self, t: &Self, map: &[u32]) -> Option<Self> {
+        let n = c.vertices.len();
+        let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
+        if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) {
+            return None;
+        }
+        let get = |b: NodeId| map.get(b.index()).copied().filter(|&a| a != u32::MAX).map(NodeId);
+        let vertex = |v: &Vertex| {
+            let cds =
+                v.cds.iter().map(|d| Some(ControlDep { on: get(d.on)?, taken: d.taken })).collect::<Option<_>>()?;
+            let within = match v.within {
+                Some(w) => Some(get(w)?),
+                None => None,
+            };
+            Some(Vertex { cds, within, ..v.clone() })
+        };
+        let mut end = self.clone();
+        for v in t.vertices.iter_from(n) {
+            end.push_vertex(vertex(v)?);
+        }
+        // A site met again keeps only the branches every visit had ([`DependencyGraph::push_site`]).
+        for b in t.vertices.differing(&c.vertices, |x, y| x == y).into_iter().filter(|&b| b < n) {
+            let a = get(NodeId::at(b))?.index();
+            if Some(&end.vertices[a]) != vertex(&c.vertices[b]).as_ref() {
+                return None;
+            }
+            end.vertices[a] = vertex(&t.vertices[b])?;
+        }
+        // An edge only ever gains kinds ([`edges::Edges::splice`]).
+        let (te, ce) = (t.edges.table(), c.edges.table());
+        let mut added = Vec::new();
+        for b in te.differing(ce, |x, y| x == y) {
+            let (Some(slot), was) = (te.get(b), ce.get(b)) else { continue };
+            let from = get(NodeId::at(b))?;
+            for &(to, kind) in slot {
+                let had = was.and_then(|w| w.iter().find(|(x, _)| *x == to)).map_or(0, |(_, k)| k.0);
+                if kind.0 & !had != 0 {
+                    added.push((from, get(to)?, EdgeKind(kind.0 & !had)));
+                }
+            }
+        }
+        for (from, to, kind) in added {
+            end.edges.add(from, to, kind);
+        }
+        for (k, v) in t.extents.iter().filter(|(k, v)| c.extents.get(*k) != Some(*v)) {
+            end.extents.insert(*k, *v);
+        }
+        for (k, v) in t.made_by.iter().filter(|(k, v)| c.made_by.get(*k) != Some(*v)) {
+            end.made_by.insert(get(*k)?, get(*v)?);
+        }
+        for (s, k) in t.defs_of.iter() {
+            *end.defs_of.entry(*s).or_default() += k.saturating_sub(c.defs_of.get(s).copied().unwrap_or(0));
+        }
+        // An end counts the vertices made by then: one past `c`'s last is one past this graph's.
+        let count = |v: NodeId| (v.index() >= n).then(|| NodeId::at(self.vertices.len() + v.index() - n));
+        for (k, v) in t.ends.iter().filter(|(k, v)| c.ends.get(*k) != Some(*v)) {
+            end.ends.insert(get(*k)?, count(*v)?);
+        }
+        end.reader = match t.reader {
+            Some(r) => Some(get(r)?),
+            None => None,
+        };
+        Some(end)
     }
 
     /// Whether the graph is `old` apart from where a vertex stands: the same vertices and edges.

@@ -448,6 +448,41 @@ fn a_rerun_rejoins_the_last_run_past_an_aux_with_more_lines() {
     assert_eq!(a.build_runs, 3);
     assert!(skipped > 0, "the rerun ran its body again");
     assert_eq!((first_difference(&said_but_steps(&a), &said_but_steps(&full)), rejoined), (None, sum));
+    assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
+}
+
+/// Intuition: a rerun may break more pages before it meets the last run (a label it now knows
+/// asks for a break). The count of pages broken is the machine's own, read by no TeX code: the
+/// page counter TeX sees is a binding, compared as one. States that differ by that count go on
+/// alike. Each break also makes vertices (`\outputpenalty`, `\box255`), so the rest is numbered
+/// apart by them: the rerun rejoins with the last run's state renumbered by vertex sites, and
+/// ends with a full run's graph and facts.
+/// Bug pinned: states were compared by their page count and their counts of vertices, so a run
+/// that broke one page more before the meet rejoined at no line ("mode or pages", then "graph").
+#[test]
+fn a_rerun_rejoins_the_last_run_past_a_page_only_it_ships() {
+    if !installed() {
+        return;
+    }
+    // Label `two` reads 1 only in run 3: the same code then breaks one page more. Both runs then
+    // break the page so far, so they meet with the same page under way. Without an output routine
+    // TeX ships each page itself: LaTeX's count of pages shipped stays, and so does the `.aux`.
+    let two = r"\immediate\write\@auxout{\string\newlabel{two}{{\ifx\r@one\undefined 0\else 1\fi}{1}}}
+\output={}Extra.\par\penalty-\numexpr9999+\expandafter\@firstoftwo\r@two\relax More.\par\penalty-10000";
+    let (full, skipped, sum) = labeled(two, "", false);
+    assert_eq!((full.build_runs, skipped), (3, 0), "without rejoining");
+    let (a, skipped, rejoined) = labeled(two, "", true);
+    assert_eq!(a.build_runs, 3);
+    assert!(skipped > 0, "the rerun ran its body again");
+    assert_eq!((first_difference(&said_but_steps(&a), &said_but_steps(&full)), rejoined), (None, sum));
+    assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
+}
+
+/// A run's vertex count, its edges by their ends' sites, and its counts of definitions,
+/// expansions and occurrences: what a rerun that rejoined the last one must end with as a full one.
+fn graph_and_facts(a: &Analysis) -> (usize, std::collections::BTreeSet<String>, [usize; 3]) {
+    let counts = [a.facts.defs.len(), a.facts.expansions.len(), a.facts.occurrences.len()];
+    (a.graph.len(), crate::package_cache::edges(a), counts)
 }
 
 /// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads

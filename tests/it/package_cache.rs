@@ -219,7 +219,7 @@ fn loads(analysis: &Analysis) -> Vec<(String, &'static str, Option<String>)> {
 }
 
 /// Every dependency-graph edge, by the sites of its ends.
-fn edges(a: &Analysis) -> std::collections::BTreeSet<String> {
+pub(crate) fn edges(a: &Analysis) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     for (i, v) in a.graph.vertices.iter().enumerate() {
         for (to, kind) in a.graph.outgoing(satex::engine::env::NodeId::at(i)) {
