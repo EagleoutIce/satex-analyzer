@@ -173,6 +173,9 @@ pub struct Limits {
     /// unclean before its calls are no longer recorded, until it is probed
     /// again after `probes << n` such calls (`n`: times it ran out).
     pub call_memo_probes: u16,
+    /// Lookups of one definition's kept effects that may find none in a row before its calls
+    /// are no longer recorded or looked up, probed again as `call_memo_probes` says. 0 never.
+    pub call_memo_dry: u32,
     /// Kept effects per code and arguments: past it the coldest gives way.
     pub call_memo_variants: u16,
     /// Values one read of a merged kept effect may hold.
@@ -371,6 +374,7 @@ impl Limits {
             "call_memo_uses" => self.call_memo_uses.into(),
             "write_log" => self.write_log,
             "call_memo_probes" => self.call_memo_probes.into(),
+            "call_memo_dry" => self.call_memo_dry.into(),
             "call_memo_variants" => self.call_memo_variants.into(),
             "call_memo_values" => self.call_memo_values.into(),
             "call_memo_entries" => self.call_memo_entries.into(),
@@ -493,6 +497,7 @@ impl Default for Limits {
             call_memo_uses: 65_536,
             write_log: 1 << 20,
             call_memo_probes: 8,
+            call_memo_dry: 16,
             call_memo_variants: 64,
             call_memo_values: 16,
             call_memo_entries: 100_000,

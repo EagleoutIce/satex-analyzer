@@ -134,6 +134,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Speed
 
 - `fix` **A call kept for replay keeps the facts it made in the document.** A replayed `\item` lost its list item, so the reference fix had nothing to offer for "see item 1" in a second list.
+- `perf` **Calls whose kept effects never replay stop being recorded.** After `limits.call_memo_dry` (16) lookups in a row find none, a definition is neither recorded nor looked up until probed again. In a thesis that is a third less time spent on kept effects, about 8 % of a first run.
 - `perf` **Kept call effects share what they read.** A computation-heavy TikZ picture takes about 20 % less peak memory.
 - `perf` **Kept call effects are checked with less work.** About 5 % less time per step in long computations.
 - `perf` **Repeated TikZ pictures keep their replays.** A full store of kept call effects drops the least recently used, not all, a call keeps up to 64 states, and a kept effect holds each site it expanded once with a count: a document with 8 copies of one picture takes about 10 % fewer steps and 23 % less peak memory.

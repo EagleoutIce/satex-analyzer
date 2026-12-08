@@ -1880,6 +1880,42 @@ fn early_misses_do_not_stop_recording_for_good() {
     assert!(kept.call_memo[1] >= 3, "{:?} kept, replayed, saved", kept.call_memo);
 }
 
+/// A definition whose kept effects never stand again costs a record per call and a lookup over
+/// all its variants per call, and saves nothing: `\\lst@GFM@` or expl3's regex state in a
+/// thesis, a fifth of the run. Here every call reads a counter the call before changed, so no
+/// lookup finds a kept effect. After `limits.call_memo_dry` such lookups in a row the definition
+/// is no longer recorded or looked up, until probed again ([`early_misses_do_not_stop_recording_for_good`]).
+/// The calls still run, so what they leave is the same.
+#[test]
+fn kept_effects_that_never_stand_stop_being_recorded() {
+    let calls = 100;
+    let source = format!(
+        "{}\\countdef\\n=10 \\countdef\\k=11 \\k=0
+\\def\\upto{{{{\\n=0 {}\\global\\advance\\k 1 \\xdef\\got{{\\the\\k}}}}}}
+{}
+\\def\\all{{{calls}}}\\ifx\\got\\all\\def\\Done{{}}\\else\\def\\Lost{{}}\\fi
+",
+        crate::support::PRELUDE,
+        "\\advance\\n 1 ".repeat(50),
+        "\\upto".repeat(calls)
+    );
+    let run = |dry: u32| {
+        let mut cfg = cfg(1_000_000_000);
+        cfg.limits.call_memo_steps = 100;
+        cfg.limits.call_memo_dry = dry;
+        Machine::analyze(&source, None, &cfg)
+    };
+    let (dry, wet) = (run(8), run(0));
+    for a in [&dry, &wet] {
+        assert!(crate::support::defined(a, "Done") && !crate::support::maybe_defined(a, "Lost"));
+        assert_eq!(a.call_memo[1], 0, "{:?} kept, replayed, saved", a.call_memo);
+    }
+    // Without the bound every call from the second on keeps a variant that never stands.
+    assert!(wet.call_memo[0] as usize >= calls - 2, "{:?} kept, replayed, saved", wet.call_memo);
+    // With it the definition is probed again only after geometrically more calls.
+    assert!(dry.call_memo[0] * 2 < wet.call_memo[0], "{:?} kept with, {:?} without", dry.call_memo, wet.call_memo);
+}
+
 /// A run is a function of what it read, also where a value it read is only known to
 /// lie in an interval: it met no choice, so what it wrote holds for each value the
 /// interval stands for. Such runs kept nothing ("vague read"), and in a thesis whose

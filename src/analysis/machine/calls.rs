@@ -608,6 +608,8 @@ pub(crate) struct MemoCode {
     /// out: past `probes << rounds` such calls it is probed again.
     refused: u64,
     rounds: u8,
+    /// Lookups that found no kept effect since the last that found one.
+    dry: u32,
 }
 
 /// Whether `b` holds a token at one of `spans`.
@@ -1769,14 +1771,16 @@ impl Machine<'_> {
         }
         let probes = self.limits.call_memo_probes;
         let Some(c) = self.memo_codes.get_mut(&code_id(code)) else { return true };
-        if probes == 0 || c.kept > 0 || c.misses < probes {
+        // Kept effects that are never replayed cost their record and every lookup.
+        let dry = self.limits.call_memo_dry;
+        if probes == 0 || (c.kept > 0 || c.misses < probes) && (dry == 0 || c.dry < dry) {
             return true;
         }
         // Misses in one place (hooks at `\\begin{document}`) say little of
         // calls in another: probed again after geometrically more calls.
         c.refused += 1;
         if c.refused >= u64::from(probes) << c.rounds.min(40) {
-            (c.refused, c.misses, c.rounds) = (0, 0, c.rounds.saturating_add(1));
+            (c.refused, c.misses, c.dry, c.rounds) = (0, 0, 0, c.rounds.saturating_add(1));
         }
         false
     }
@@ -1914,6 +1918,7 @@ impl Machine<'_> {
             kept: 0,
             refused: 0,
             rounds: 0,
+            dry: 0,
         });
         match kept {
             true => entry.kept += 1,
@@ -2204,9 +2209,12 @@ impl Machine<'_> {
         }
         let stand = std::cell::OnceCell::new();
         let native = self.native_memo(key, args, &stand);
-        let Some(memo) = native.or_else(|| self.import_memo(key, code, args, &stand)) else {
-            return false;
-        };
+        let memo = native.or_else(|| self.import_memo(key, code, args, &stand));
+        // A lookup that stands is what the records are for: the probing starts over.
+        if let Some(c) = self.memo_codes.get_mut(&code_id(code)) {
+            (c.dry, c.rounds) = if memo.is_some() { (0, 0) } else { (c.dry.saturating_add(1), c.rounds) };
+        }
+        let Some(memo) = memo else { return false };
         if self.limits.call_memo_verify > 0 {
             self.memo_verify = Some((memo, sym));
             return false;

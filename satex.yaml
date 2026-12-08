@@ -1443,6 +1443,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   call_memo_probes: 8  # runs of a definition that may stay short or unclean before its calls are no longer recorded for call_memo_steps. Probed again after probes << n such calls (n: times it ran out)
     #! affects: speed
     #! example: 0 records every call, which costs on every call
+  call_memo_dry: 16  # lookups of a definition's kept effects that may find none in a row before its calls are no longer recorded or looked up. Probed again as for call_memo_probes. 0 = never stop
+    #! affects: speed
+    #! example: `\lst@GFM@` met per character with a new state each time: no record costs after 16 misses
   call_memo_variants: 64  # kept effects per code and arguments. Effects alike but for one read merge, past it the least replayed gives way
     #! affects: speed
     #! example: `\pgfmathparse{\x+1}` for four values of `\x`
