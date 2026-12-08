@@ -3389,15 +3389,7 @@ impl Machine<'_> {
             });
             self.expansion_sites.insert_mut(
                 key,
-                Site {
-                    fact,
-                    repeats: e.repeats,
-                    progress: 0,
-                    size: usize::MAX,
-                    source: 0,
-                    unread: 1,
-                    ..Site::fresh(fact)
-                },
+                Site { fact, repeats: e.repeats, progress: 0, source: 0, unread: 1, ..Site::fresh(fact) },
             );
             sites.push((key, fact, e.repeats, e.current));
         }
@@ -3646,10 +3638,8 @@ impl Machine<'_> {
         self.keep_site_rests();
         for (key, fact, repeats, current) in sites {
             let progress = if current { now } else { !now };
-            self.expansion_sites.insert_mut(
-                key,
-                Site { fact, repeats, progress, size: usize::MAX, source: 0, unread: 1, ..Site::fresh(fact) },
-            );
+            self.expansion_sites
+                .insert_mut(key, Site { fact, repeats, progress, source: 0, unread: 1, ..Site::fresh(fact) });
         }
         Ok(written)
     }

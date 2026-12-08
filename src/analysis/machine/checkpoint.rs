@@ -294,6 +294,10 @@ impl Machine<'_> {
         };
         let body = document && !taking.document && hooked();
         let Some((mouth, lookahead)) = reading_file_after(&self.input, usize::from(body)) else { return false };
+        // A library file, as [`Machine::own_file`] found once: no checkpoint in it, whatever is due.
+        if self.own_files.get(usize::from(mouth.file)) == Some(&1) {
+            return false;
+        }
         let gap = self.edit_gap(taking, mouth);
         let edit = gap == Some(0);
         // Before `\begin{document}`, which reads the `.aux` that a rerun may change.

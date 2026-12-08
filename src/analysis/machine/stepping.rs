@@ -137,15 +137,18 @@ impl<'a> Machine<'a> {
                     self.unread(typed);
                     return true;
                 }
-                if command && !self.split_family(sym, token.span) && self.split_one_of(token) {
+                // Only an `Unknown` meaning parts by family or by meaning ([`Machine::split_family`],
+                // [`Machine::split_meaning`]). Looked at, not read: the command reads it next.
+                let unknown = command && self.env.peek(sym.0).is_some_and(|b| matches!(b.meaning, Meaning::Unknown));
+                if command && !(unknown && self.split_family(sym, token.span)) && self.split_one_of(token) {
                     return true;
                 }
-                if command {
+                if unknown {
                     self.split_meaning(sym, token.span);
                 }
                 self.command_level = command
                     && matches!(
-                        self.env.meaning_to_move(sym).prim(),
+                        self.env.peek(sym.0).and_then(|b| b.meaning.prim()),
                         Some(Primitive::If(_) | Primitive::SkipCrossing { .. })
                     );
                 self.head_call = command;

@@ -2670,7 +2670,7 @@ pub struct Machine<'a> {
     /// when the run ends ([`Machine::conclude`]), so no path meets them.
     site_one_ofs: crate::fixed::SharedMap<Sym, Rc<[Rc<MacroDef>]>>,
     /// Persistent, so a checkpoint or a fork shares it instead of copying it.
-    expansion_sites: crate::fixed::HotMap<(Span, Sym), Site>,
+    expansion_sites: Sites,
     /// Per site, the names written in the round before its last expansion
     /// and what they held then, under [`Site::assigned`] of that one.
     site_writes: crate::fixed::LookupMap<(Span, Sym), (u64, Written)>,
@@ -3291,10 +3291,13 @@ impl PartialEq for Place {
     }
 }
 
+/// [`Site`]s by call site.
+type Sites = crate::fixed::HotMap<(Span, Sym), Site>;
+
 /// What one call site has done so far.
 /// The fields every expansion reads and writes come first, in one cache line: a primitive's
 /// expansion touches no other.
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[repr(C)]
 #[cfg_attr(test, derive(PartialEq, Debug))]
 struct Site {
@@ -3312,6 +3315,15 @@ struct Site {
     recent: u64,
     /// Where in [`Machine::undo`] the site was last saved ([`Site::save`]).
     saved: u32,
+    /// The fields only a macro call reads and writes, shared until written: a site
+    /// met by primitives alone keeps none of its own.
+    rest: Rest,
+}
+
+/// The fields of a [`Site`] past its head.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(PartialEq, Debug))]
+struct SiteRest {
     /// How many tokens the last expansion here was handed.  A recursion
     /// that does not make this smaller has no measure that is running out.
     size: usize,
@@ -3358,6 +3370,59 @@ struct Site {
     stepped: u64,
 }
 
+/// A [`SiteRest`], where `None` stands for [`SiteRest::FRESH`]: no allocation until written.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+struct Rest(Option<Rc<SiteRest>>);
+
+impl std::ops::Deref for Rest {
+    type Target = SiteRest;
+    fn deref(&self) -> &SiteRest {
+        self.0.as_deref().unwrap_or(&SiteRest::FRESH)
+    }
+}
+
+impl std::ops::DerefMut for Rest {
+    fn deref_mut(&mut self) -> &mut SiteRest {
+        Rc::make_mut(self.0.get_or_insert_with(|| Rc::new(SiteRest::FRESH)))
+    }
+}
+
+#[cfg(test)]
+impl PartialEq for Rest {
+    fn eq(&self, other: &Rest) -> bool {
+        **self == **other
+    }
+}
+
+#[cfg(test)]
+impl std::fmt::Debug for Rest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+impl SiteRest {
+    const FRESH: SiteRest = SiteRest {
+        size: usize::MAX,
+        shape: 0,
+        levels: usize::MAX,
+        nest: (0, 0),
+        group: 0,
+        scans: 0,
+        deeper: 0,
+        stacked: 0,
+        effective: u64::MAX,
+        cycled: 0,
+        vague: 0,
+        vagued: 0,
+        other: u64::MAX,
+        assigned: u64::MAX,
+        under: (u32::MAX, 0),
+        stepped: 0,
+    };
+}
+
 impl Site {
     /// The site as a first expansion finds it.
     fn fresh(fact: usize) -> Site {
@@ -3365,26 +3430,11 @@ impl Site {
             fact,
             repeats: 0,
             progress: u64::MAX,
-            size: usize::MAX,
             source: u64::MAX,
             unread: 0,
-            shape: 0,
-            levels: usize::MAX,
-            nest: (0, 0),
-            group: 0,
-            scans: 0,
-            deeper: 0,
-            stacked: 0,
-            effective: u64::MAX,
-            cycled: 0,
-            vague: 0,
-            vagued: 0,
-            other: u64::MAX,
-            assigned: u64::MAX,
             recent: 0,
             saved: u32::MAX,
-            under: (u32::MAX, 0),
-            stepped: 0,
+            rest: Rest::default(),
         }
     }
 
@@ -3407,7 +3457,7 @@ impl Site {
         if saved && !undo_all() {
             return;
         }
-        let old = if whole { Undo::Site(key, *self) } else { Undo::Head(key, self.head()) };
+        let old = if whole { Undo::Site(key, self.clone()) } else { Undo::Head(key, self.head()) };
         self.saved = u32::try_from(undo.len()).unwrap_or(u32::MAX);
         undo.push(old);
     }
@@ -3418,9 +3468,9 @@ impl Site {
     }
 
     /// The site with `head` for its first fields.
-    fn with_head(self, head: SiteHead) -> Site {
+    fn with_head(&self, head: SiteHead) -> Site {
         let SiteHead { fact, repeats, unread, progress, source, recent, saved } = head;
-        Site { fact, repeats, unread, progress, source, recent, saved, ..self }
+        Site { fact, repeats, unread, progress, source, recent, saved, rest: self.rest.clone() }
     }
 }
 
@@ -6898,7 +6948,7 @@ mod undo_tests {
         ];
         let key = |k: u32| (Span { line: k + 1, ..Span::default() }, Sym(k));
         let table = |m: &Machine| -> Vec<Option<Site>> {
-            (0..SITES).map(|k| m.expansion_sites.get(&key(k)).map(|s| Site { saved: 0, ..*s })).collect()
+            (0..SITES).map(|k| m.expansion_sites.get(&key(k)).map(|s| Site { saved: 0, ..s.clone() })).collect()
         };
         let mut seed = 1u64;
         let mut shorter = false;
@@ -6929,7 +6979,7 @@ mod undo_tests {
                     6..=8 => {
                         if let Some(site) = m.expansion_sites.get_mut(&key(k)) {
                             site.save(key(k), &mut m.undo, m.undo_mark, true);
-                            site.shape = u64::from(step);
+                            site.rest.shape = u64::from(step);
                         }
                     }
                     _ => {
@@ -6947,6 +6997,26 @@ mod undo_tests {
             shorter |= sites(once) < sites(every);
         }
         assert!(shorter, "the walk saved a site twice in one command");
+    }
+
+    /// Intuition: a site only primitives meet uses the head fields alone, so it holds no
+    /// rest of its own: a text of a million commands keeps a million small sites. A rest is
+    /// shared until written, so a save of the whole site keeps the rest it had.
+    /// Pins a rest made for every new site, and a write through a shared rest that
+    /// changes the saved copy too.
+    #[test]
+    fn a_site_holds_a_rest_only_once_written() {
+        let cfg = Config::default();
+        let mut m = Machine::new(&cfg, Default::default());
+        let key = (Span { line: 1, ..Span::default() }, Sym(1));
+        m.count_expansion(key.1, key.0, MeaningKind::Primitive, None, Vec::new());
+        let site = m.expansion_sites.get_mut(&key).expect("counted");
+        assert!(site.rest.0.is_none(), "a primitive made a rest");
+        site.rest.shape = 7;
+        let saved = site.clone();
+        site.rest.shape = 8;
+        assert_eq!((saved.rest.shape, site.rest.shape), (7, 8));
+        assert_eq!(Site::fresh(0).rest.shape, super::SiteRest::FRESH.shape);
     }
 }
 

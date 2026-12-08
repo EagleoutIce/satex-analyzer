@@ -2307,7 +2307,7 @@ impl Env {
     /// log no longer answers for ([`Env::logged_since`]): never too little.
     fn recent_after(&self, mark: u64) -> &[Write] {
         match self.logged_since(mark) {
-            true => &self.recent[self.recent.partition_point(|w| w.at <= mark)..],
+            true => &self.recent[after_mark(&self.recent, mark)..],
             false => &self.recent,
         }
     }
@@ -4580,6 +4580,24 @@ pub fn copied_text(meaning: &Meaning) -> Option<&std::rc::Rc<[Token]>> {
 
 #[cfg(test)]
 mod tests {
+    /// The search from the log's end finds where a binary search does, for marks before,
+    /// inside, between and after equal stamps. Pins the loop check's lookup of the last
+    /// round's writes ([`super::Env::written_since`]).
+    #[test]
+    fn after_mark_is_the_partition_point() {
+        for len in [0usize, 1, 2, 3, 7, 64, 1000] {
+            let log: Vec<super::Write> =
+                (0..len).map(|i| super::Write { sym: 0, depth: 0, at: (i / 3) as u64 * 2 }).collect();
+            for mark in 0..=(len as u64 + 2) {
+                assert_eq!(
+                    super::after_mark(&log, mark),
+                    log.partition_point(|w| w.at <= mark),
+                    "len {len} mark {mark}"
+                );
+            }
+        }
+    }
+
     /// Intuition: a join keeps every definition either side may hold, sorted and each once,
     /// and merges sides already kept so rather than sorting thousands per join. Pins that
     /// the merge gives what sorting everything gives, on sorted, unsorted, equal, empty and
@@ -5306,4 +5324,16 @@ mod tests {
         assert_eq!((value(&env, 1), value(&env, 2), value(&env, 3)), (Some(1), Some(20), Some(30)));
         env.unfork(fresh);
     }
+}
+
+/// Where the writes after assignment `mark` begin in `log` (ordered by `at`). Searched from the
+/// end: a loop asks for the writes of its last round, a few entries back in a log of millions.
+fn after_mark(log: &[Write], mark: u64) -> usize {
+    let (mut lo, mut step) = (log.len(), 1);
+    while lo > 0 && log[lo - 1].at > mark {
+        lo = lo.saturating_sub(step);
+        step *= 2;
+    }
+    let hi = (lo + step / 2).min(log.len());
+    lo + log[lo..hi].partition_point(|w| w.at <= mark)
 }

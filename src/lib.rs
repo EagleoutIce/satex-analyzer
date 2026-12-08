@@ -147,7 +147,11 @@ pub mod fixed {
             if self.hot.is_empty() {
                 return;
             }
-            self.layers.push(std::rc::Rc::new(std::mem::take(&mut self.hot)));
+            let full = std::mem::take(&mut self.hot);
+            // Sized as the last: a run that fills the front table once fills it again,
+            // and growing it moves every entry each time it doubles.
+            self.hot.reserve(full.len());
+            self.layers.push(std::rc::Rc::new(full));
             while let [.., older, newer] = self.layers.as_slice()
                 && older.len() <= 2 * newer.len()
             {
@@ -181,7 +185,10 @@ pub mod fixed {
 
     impl<K: Eq + std::hash::Hash + Clone, V: Clone> Clone for HotMap<K, V> {
         fn clone(&self) -> Self {
-            HotMap { layers: self.layers.clone(), hot: self.hot.clone() }
+            // An empty front table keeps the room [`HotMap::settle`] gave it: a copy (a
+            // checkpoint, which settles first) need not.
+            let hot = if self.hot.is_empty() { LookupMap::default() } else { self.hot.clone() };
+            HotMap { layers: self.layers.clone(), hot }
         }
     }
 
@@ -283,6 +290,35 @@ pub mod fixed {
                 assert!(want.iter().all(|(k, v)| old.get(k) == Some(v)));
                 assert!(old.iter().all(|(k, v)| want.get(k) == Some(v)));
             }
+        }
+
+        /// A filled front table is frozen and a new one made at its size, so a run that meets a
+        /// new site per token never grows it by doubling; a copy (a checkpoint, which settles
+        /// first) takes none of that room. Pins the per-site cost of the run loop.
+        #[test]
+        fn settled_room_stays_with_the_map() {
+            let mut map: HotMap<u32, u32> = HotMap::default();
+            (0..super::HOT as u32 + 1).for_each(|k| map.insert_mut(k, k));
+            assert!(map.hot.capacity() >= super::HOT, "the front table keeps its size");
+            map.settle();
+            let copy = map.clone();
+            assert_eq!(copy.hot.capacity(), 0, "a copy holds no spare room");
+            assert_eq!((copy.size(), map.size()), (super::HOT + 1, super::HOT + 1));
+        }
+    }
+
+    #[cfg(test)]
+    mod chunked_tests {
+        /// Chunks past the first are made whole: a list that filled one grows on, and a chunk
+        /// grown by doubling copies its elements about twice. A small list stays small.
+        #[test]
+        fn later_chunks_are_made_whole() {
+            let mut list: super::Chunked<u64> = super::Chunked::default();
+            list.push(1);
+            assert!(list.0[0].capacity() < super::CHUNK, "the first chunk grows as needed");
+            (1..=super::CHUNK as u64).for_each(|i| list.push(i));
+            assert_eq!(list.0[1].capacity(), super::CHUNK);
+            assert_eq!((list.len(), list[super::CHUNK]), (super::CHUNK + 1, super::CHUNK as u64));
         }
     }
 
@@ -927,9 +963,11 @@ pub mod fixed {
         }
 
         /// Appends; a chunk a copy still shares is copied first (one chunk at most).
+        /// Chunks past the first are made whole at once: a list that filled one grows on,
+        /// and a chunk grown by doubling copies its elements about twice.
         pub fn push(&mut self, value: T) {
             if !self.room() {
-                self.0.push(P::new(Vec::new()));
+                self.0.push(P::new(Vec::with_capacity(if self.1 == 0 { 0 } else { CHUNK })));
             }
             P::make_mut(self.0.last_mut().expect("pushed")).push(value);
             self.1 += 1;

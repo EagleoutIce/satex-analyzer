@@ -585,23 +585,23 @@ impl<'a> Machine<'a> {
     pub(super) fn rewrites_last_round(
         &mut self,
         key: (Span, Sym),
-        site: Site,
+        site: &Site,
         shape: u64,
         nest: (usize, usize),
     ) -> bool {
-        let repeat = site.shape == shape && site.nest == nest && site.unread > 1;
-        if !repeat || site.effective == self.env.effective {
+        let repeat = site.rest.shape == shape && site.rest.nest == nest && site.unread > 1;
+        if !repeat || site.rest.effective == self.env.effective {
             return false;
         }
         // The count first: the names are every write of the round, gathered for nothing otherwise.
-        let counted = site.other == self.env.effective - self.env.slot_changes;
-        let Some(names) = counted.then(|| self.env.written_since(site.assigned)).flatten() else {
+        let counted = site.rest.other == self.env.effective - self.env.slot_changes;
+        let Some(names) = counted.then(|| self.env.written_since(site.rest.assigned)).flatten() else {
             self.site_writes.remove(&key);
             return false;
         };
         let now: Rc<[(Sym, Option<Binding>)]> = names.into_iter().map(|s| (s, self.env.slot_at(s.0))).collect();
         let same = self.site_writes.get(&key).is_some_and(|(at, then)| {
-            *at == site.assigned
+            *at == site.rest.assigned
                 && then.len() == now.len()
                 && then.iter().zip(now.iter()).all(|((a, x), (b, y))| a == b && crate::engine::env::same_slot(x, y))
         });
@@ -724,22 +724,21 @@ impl<'a> Machine<'a> {
         // A round that finds the input under the last round read on (popped,
         // replaced or read further) begins a new recursion: a cut widens only
         // what was written since. The source line need not have moved.
-        if let Some(site) = self.expansion_sites.get_mut(&(span, sym))
-            && site.under.0 != u32::MAX
-            && site.under.1 != input_at(&self.input, site.under.0 as usize)
-        {
-            site.save((span, sym), &mut self.undo, self.undo_mark, false);
-            (site.recent, site.under.0) = (self.env.assignments, u32::MAX);
-        }
         // The repeat count only counts while the source position does not move.
         // Otherwise a site that tripped once would stay tripped (it once stopped
         // `\DeclareMathSymbol` after 32 calls).
-        let site = self
-            .expansion_sites
-            .get(&(span, sym))
-            .filter(|site| site.progress == self.site_progress())
-            .inspect(|_| self.note_recent_site((span, sym), self.site_progress()))
-            .map_or(0, |site| site.repeats);
+        let progress = self.site_progress();
+        let repeats = self.expansion_sites.get_mut(&(span, sym)).and_then(|site| {
+            if site.rest.under.0 != u32::MAX && site.rest.under.1 != input_at(&self.input, site.rest.under.0 as usize) {
+                site.save((span, sym), &mut self.undo, self.undo_mark, false);
+                (site.recent, site.rest.under.0) = (self.env.assignments, u32::MAX);
+            }
+            (site.progress == progress).then_some(site.repeats)
+        });
+        if repeats.is_some() {
+            self.note_recent_site((span, sym), progress);
+        }
+        let site = repeats.unwrap_or(0);
         // On an approximated path, a call site open more than `recursion_depth`
         // times at once is a recursion over unknown values that nests instead
         // of reading on, and no round would end it. With known values it runs
@@ -870,7 +869,7 @@ impl<'a> Machine<'a> {
         // The site as the rest of this call finds it: nothing before the round's own update
         // below writes it.
         self.count_expansion(sym, span, resolved, Some(node), recorded);
-        let last = *self.expansion_sites.get(&(span, sym)).expect("counted above");
+        let last = self.expansion_sites.get(&(span, sym)).expect("counted above").clone();
         let visits = last.repeats;
         self.note_repeated_load(sym, &arguments);
         let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);
@@ -889,64 +888,65 @@ impl<'a> Machine<'a> {
         // recursion that re-enters the same site without reading further only
         // terminates if its arguments get smaller.
         let size: usize = arguments.iter().map(Vec::len).sum();
-        let below = last.levels;
+        let below = last.rest.levels;
         let (shape, levels, under, vague) = self.call_shape_hash(&arguments, below);
         let nest = (self.conds.len(), self.env.depth());
         let effective = self.env.effective;
-        let rewritten = self.rewrites_last_round((span, sym), last, shape, nest);
+        let rewritten = self.rewrites_last_round((span, sym), &last, shape, nest);
         let below_mark = input_mark(&self.input);
         let (other, assigned) = (effective - self.env.slot_changes, self.env.assignments);
         let (shrinking, unread, deeper, cycled, vagued, since) = match self.expansion_sites.get_mut(&(span, sym)) {
             Some(site) => {
-                let since = site.assigned;
+                let since = site.rest.assigned;
                 site.save((span, sym), &mut self.undo, self.undo_mark, true);
-                let outside = nest.0 >= site.nest.0 && nest.1 >= site.nest.1;
+                let rest = &mut *site.rest;
+                let outside = nest.0 >= rest.nest.0 && nest.1 >= rest.nest.1;
                 // Deeper on the input stack, with the last round's input still
                 // unread below what that round left on top, and nothing written
                 // since: this round reads what the last one did and stacks the
                 // same again (tex.web § 366).
-                let stacked = under == Some(site.shape) && levels > site.levels && site.effective == effective;
+                let stacked = under == Some(rest.shape) && levels > rest.levels && rest.effective == effective;
                 // At a shallower scan than the last round: nested scans are
                 // unwinding (l3fp's `\__fp_fixed_div_int_pack:Nw` closes one
                 // `\numexpr` each time), which ends with the scans. The count is
                 // kept, so a recursion that dips between rounds still counts.
-                let unwinding = self.step_depth < site.scans;
+                let unwinding = self.step_depth < rest.scans;
                 // Deeper in groups only counts inside the last round's innermost
                 // group: a sibling path met the site in groups of its own.
-                let inside = self.env.group_id_at(site.nest.1) == site.group;
-                let grew = outside && inside && !unwinding && (stacked || site.shape == shape && nest != site.nest);
-                site.deeper = if grew {
-                    site.deeper + 1
+                let inside = self.env.group_id_at(rest.nest.1) == rest.group;
+                let grew = outside && inside && !unwinding && (stacked || rest.shape == shape && nest != rest.nest);
+                rest.deeper = if grew {
+                    rest.deeper + 1
                 } else if unwinding {
-                    site.deeper
+                    rest.deeper
                 } else {
                     0
                 };
-                site.stacked = if grew && stacked { site.stacked + 1 } else { 0 };
-                let same = site.shape == shape
-                    && nest == site.nest
-                    && (site.effective == effective || rewritten)
-                    && site.scans == self.step_depth;
+                rest.stacked = if grew && stacked { rest.stacked + 1 } else { 0 };
+                let same = rest.shape == shape
+                    && nest == rest.nest
+                    && (rest.effective == effective || rewritten)
+                    && rest.scans == self.step_depth;
                 // Only fresh rests differ: the round split them off the text it walks.
-                let alike = vague.is_some_and(|v| v == site.vague)
-                    && shape != site.shape
-                    && nest == site.nest
-                    && site.scans == self.step_depth;
-                site.vagued = if alike { site.vagued + 1 } else { 0 };
-                site.vague = vague.unwrap_or(0);
-                site.scans = self.step_depth;
-                site.cycled = if same { site.cycled + 1 } else { 0 };
-                (site.shape, site.levels, site.nest, site.effective) = (shape, levels, nest, effective);
-                site.group = self.env.group_id();
-                (site.other, site.assigned, site.under, site.stepped) = (other, assigned, below_mark, self.out.steps);
-                let shrank = size < std::mem::replace(&mut site.size, size);
-                (shrank, site.unread, (site.deeper, site.stacked), site.cycled, site.vagued, since)
+                let alike = vague.is_some_and(|v| v == rest.vague)
+                    && shape != rest.shape
+                    && nest == rest.nest
+                    && rest.scans == self.step_depth;
+                rest.vagued = if alike { rest.vagued + 1 } else { 0 };
+                rest.vague = vague.unwrap_or(0);
+                rest.scans = self.step_depth;
+                rest.cycled = if same { rest.cycled + 1 } else { 0 };
+                (rest.shape, rest.levels, rest.nest, rest.effective) = (shape, levels, nest, effective);
+                rest.group = self.env.group_id();
+                (rest.other, rest.assigned, rest.under, rest.stepped) = (other, assigned, below_mark, self.out.steps);
+                let shrank = size < std::mem::replace(&mut rest.size, size);
+                (shrank, site.unread, (rest.deeper, rest.stacked), rest.cycled, rest.vagued, since)
             }
             None => (true, 1, (0, 0), 0, 0, u64::MAX),
         };
         // The state of the last round again, through an arm `page_arm`
         // assumed: the next meeting of that choice takes the exit, no cut.
-        let flipped = (cycled > 0 || vagued > 0) && self.flip_page_arm(last.stepped);
+        let flipped = (cycled > 0 || vagued > 0) && self.flip_page_arm(last.rest.stepped);
         if !flipped && self.loop_cut.take_if(|s| *s == sym).is_some() {
             self.cut_call(
                 sym,

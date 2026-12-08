@@ -964,17 +964,18 @@ will look undefined",
     /// it has now. So a rerun still starts from every site as the command found it.
     pub(crate) fn keep_site_rests(&mut self) {
         let mut heads: LookupMap<(Span, Sym), Vec<usize>> = LookupMap::default();
-        let whole = |undo: &mut Vec<Undo>, at: usize, rest: Site| {
+        let whole = |undo: &mut Vec<Undo>, at: usize, rest: &Site| {
             if let Undo::Head(key, head) = undo[at] {
                 undo[at] = Undo::Site(key, rest.with_head(head));
             }
         };
         for i in self.undo_kept.min(self.undo.len())..self.undo.len() {
-            match self.undo[i] {
-                Undo::Head(key, _) => heads.entry(key).or_default().push(i),
+            match &self.undo[i] {
+                &Undo::Head(key, _) => heads.entry(key).or_default().push(i),
                 Undo::Site(key, rest) => {
+                    let (key, rest) = (*key, rest.clone());
                     for at in heads.remove(&key).unwrap_or_default() {
-                        whole(&mut self.undo, at, rest);
+                        whole(&mut self.undo, at, &rest);
                     }
                 }
                 Undo::Count(..) => {}
@@ -982,8 +983,8 @@ will look undefined",
         }
         for (key, places) in heads {
             for at in places {
-                let rest = self.expansion_sites.get(&key).copied().unwrap_or(Site::fresh(0));
-                whole(&mut self.undo, at, rest);
+                let rest = self.expansion_sites.get(&key).cloned().unwrap_or(Site::fresh(0));
+                whole(&mut self.undo, at, &rest);
             }
         }
         self.undo_kept = self.undo.len();
