@@ -158,7 +158,7 @@ id   kind     file
 2    input    texsys.cfg                                
 3    input    texsys.aux                                
 4    input    expl3.ltx                                 
-… 300 more lines omitted
+… 307 more lines omitted
 ```
 
 ## gaps
@@ -210,13 +210,13 @@ The pgfkeys keys defined at the end of the run and what each does (`initial`, `c
 
 ```text
 $ satex query pgfkeys -f samples/keys.tex
-kind       key       value     default                                       detail    file      
-is family  /demo     \edef \…                                                          keys.tex  @ keys.tex:5:1
-style      /demo/c…  \pgfkey…  red                                                     keys.tex  @ keys.tex:5:1
-is if      /demo/d…  \pgfkey…  true                                                    keys.tex  @ keys.tex:5:1
-initial    /demo/f…  /demo                                                             keys.tex  @ keys.tex:5:1
-code args  /demo/l…  \def \d…                                                          keys.tex  @ keys.tex:5:1
-… 1932 more lines omitted
+kind       key       value     default                                      detail    file      
+is family  /demo     \edef \…                                                         keys.tex  @ keys.tex:5:1
+style      /demo/c…  \pgfkey…  red                                                    keys.tex  @ keys.tex:5:1
+is if      /demo/d…  \pgfkey…  true                                                   keys.tex  @ keys.tex:5:1
+initial    /demo/f…  /demo                                                            keys.tex  @ keys.tex:5:1
+code args  /demo/l…  \def \d…                                                         keys.tex  @ keys.tex:5:1
+… 1933 more lines omitted
 ```
 
 ## plugins
