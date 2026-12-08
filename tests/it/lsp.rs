@@ -9352,3 +9352,34 @@ fn tagging_manager_offers_the_description_as_alt_text() {
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// Intuition: a server whose editor is gone exits by itself, though its input pipe stays
+/// open (an editor killed hard, or a window whose extension host outlived it).
+/// Bug it pins: stale `satex lsp` processes of closed or replaced editors lived on for days
+/// and held gigabytes of swap.
+#[cfg(unix)]
+#[test]
+fn a_server_exits_when_its_editor_is_gone() {
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-client-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut editor = std::process::Command::new("sleep").arg("60").spawn().expect("sleep starts");
+    let mut server = Server::start_with(
+        &dir,
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        &["--no-packages", "--no-classes", "--set", "load.format=false", "--set", "lsp.client_check_ms=20"],
+    );
+    let id = server.request("initialize", json!({ "processId": editor.id(), "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    let check = Duration::from_millis(20);
+    std::thread::sleep(check * 10);
+    assert!(server.child.try_wait().unwrap().is_none(), "the server ended while its editor ran");
+    editor.kill().unwrap();
+    editor.wait().unwrap();
+    let gone = (0..250).any(|_| {
+        std::thread::sleep(check);
+        server.child.try_wait().unwrap().is_some()
+    });
+    assert!(gone, "the server outlived its editor");
+    std::fs::remove_dir_all(&dir).ok();
+}

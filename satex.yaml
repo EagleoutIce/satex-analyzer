@@ -855,6 +855,9 @@ lsp:  # how satex lsp serves an editor
   rows_per_message: 256  # the Typeset view's rows go out in messages of at most this many, each built, sent and dropped before the next: the server never holds a whole document's rows. 0 sends them in one message
     #! affects: memory, speed
     #! example: `64`: smaller messages, a big document's rows come in more steps
+  client_check_ms: 2000  # how often the server checks that the editor that started it still runs: a server whose editor is gone exits instead of holding its memory. 0 never checks
+    #! affects: memory
+    #! example: `0`: the server only ends when its input closes
   # port: 2087  # a TCP port to serve on instead of stdio
     #! affects: output
 

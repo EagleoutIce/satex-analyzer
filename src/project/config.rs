@@ -927,6 +927,10 @@ pub struct LspConfig {
     /// each built, sent and dropped before the next, so the server never holds a whole
     /// document's rows. 0 sends them in one message.
     pub rows_per_message: usize,
+    /// How often the server checks that the editor that started it still runs (the
+    /// `processId` it gave, else the parent process): a server whose editor is gone exits
+    /// instead of holding its memory. 0 never checks.
+    pub client_check_ms: u64,
 }
 
 impl Default for LspConfig {
@@ -939,6 +943,7 @@ impl Default for LspConfig {
             provisional: true,
             provisional_after_ms: 2000,
             rows_per_message: 256,
+            client_check_ms: 2000,
         }
     }
 }

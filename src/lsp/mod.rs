@@ -123,6 +123,46 @@ impl std::ops::Deref for Kept {
 /// engine is idle.
 const PREFILL: usize = 400;
 
+/// Exits once the editor is gone: the `processId` of `initialize`, else the process that
+/// started the server (an editor killed hard closes no pipe, and its servers lived on).
+fn watch_client(params: &serde_json::Value, every_ms: u64) {
+    #[cfg(unix)]
+    {
+        let given = params.get("processId").and_then(|p| p.as_u64()).and_then(|p| u32::try_from(p).ok());
+        let parent = std::os::unix::process::parent_id();
+        if every_ms == 0 {
+            return;
+        }
+        let _ = std::thread::Builder::new().name("client-watch".into()).spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(every_ms));
+                if !client_alive(given, parent) {
+                    std::process::exit(0);
+                }
+            }
+        });
+    }
+    #[cfg(not(unix))]
+    let _ = (params, every_ms);
+}
+
+/// The editor runs: its given process exists, or without one the parent did not change.
+#[cfg(unix)]
+fn client_alive(given: Option<u32>, parent: u32) -> bool {
+    match given {
+        Some(pid) => process_exists(pid),
+        None => std::os::unix::process::parent_id() == parent,
+    }
+}
+
+/// Whether process `pid` exists: a signal 0 to it is delivered or only refused.
+#[cfg(unix)]
+fn process_exists(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+    // SAFETY: signal 0 sends nothing; kill only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
+}
+
 #[cfg_attr(target_os = "emscripten", allow(unreachable_code))]
 pub fn serve(cfg: Config, root: PathBuf, main: Option<PathBuf>) -> Result<(), String> {
     #[cfg(target_os = "emscripten")]
@@ -136,6 +176,7 @@ pub fn serve(cfg: Config, root: PathBuf, main: Option<PathBuf>) -> Result<(), St
     // The folder the client opened, in its own spelling: the working
     // directory is the resolved one, and a folder opened through a symlink
     // must be answered under the symlink (#17).
+    watch_client(&params, cfg.lsp.client_check_ms);
     let named = client_roots(&params);
     let root = named.first().cloned().unwrap_or(root);
     let (engine_tx, engine_rx) = crossbeam_channel::unbounded::<EngineMsg>();

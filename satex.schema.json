@@ -346,12 +346,12 @@
         },
         "rejoin": {
           "default": true,
-          "description": "a build's rerun goes on from the last run's state where the document begins once its own state equals it there, apart from names and streams the preamble left alone since",
+          "description": "a build's rerun goes on from a later state of the last run once its own state equals the last run's, apart from names and streams the stretch between leaves alone",
           "type": "boolean",
           "x-affects": [
             "speed"
           ],
-          "x-example": "off: a build file read in the preamble (a note column's `.slnc`) runs the rest of the preamble again in every rerun"
+          "x-example": "off: every rerun runs its whole body again, and a build file read in the preamble (a note column's `.slnc`) the rest of the preamble"
         },
         "reruns": {
           "default": false,
@@ -3865,7 +3865,7 @@
         },
         "walk_per_step": {
           "default": 1,
-          "description": "map entries a join, compare or resume of waiting paths walks per step charged to the line, so line_steps also bounds that work",
+          "description": "map entries a join, compare or resume of waiting paths walks, and tokens a loop of groups hulls, per step charged to the line, so line_steps also bounds that work",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -5044,6 +5044,16 @@
     "lsp": {
       "description": "how satex lsp serves an editor",
       "properties": {
+        "client_check_ms": {
+          "default": 2000,
+          "description": "how often the server checks that the editor that started it still runs: a server whose editor is gone exits instead of holding its memory. 0 never checks",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "memory"
+          ],
+          "x-example": "`0`: the server only ends when its input closes"
+        },
         "debounce_ms": {
           "default": 100,
           "description": "how long to wait after an edit before analyzing again. Lower answers sooner but runs more often",
