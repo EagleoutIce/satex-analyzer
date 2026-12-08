@@ -2870,6 +2870,26 @@ impl Machine<'_> {
             }
         }
         if members.len() > usize::from(self.limits.meaning_set) {
+            // Too many texts: first join those of one shape, their unknown
+            // runs apart and the tokens between kept
+            // ([`crate::engine::env::unknown_runs_apart`]). Decimals split by
+            // spaces stay decimals split by spaces.
+            let syms = self.typed_syms();
+            let typed = crate::engine::env::typed!(self, syms);
+            let mut shapes: Vec<Vec<Token>> = Vec::new();
+            for text in &members {
+                match shapes
+                    .iter_mut()
+                    .find_map(|s| crate::engine::env::unknown_runs_apart(s, text, &typed).map(|j| (s, j)))
+                {
+                    Some((shape, joined)) => *shape = joined,
+                    None => shapes.push(text.to_vec()),
+                }
+            }
+            self.mint();
+            if shapes.len() < members.len() {
+                return self.one_of(shapes.into_iter().map(Rc::from).collect(), span);
+            }
             let texts: Vec<&[Token]> = members.iter().map(|t| &**t).collect();
             return self.unknown_text(Unk::Of(&texts), span);
         }

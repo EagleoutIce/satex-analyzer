@@ -2547,6 +2547,35 @@ fn digits_of_unknown_decimals_split_like_tex() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
+/// xcolor mixes a color with a percentage of unknown digits: `\strip@pt` of a
+/// dimension in 0..199pt. pdflatex defines `\color@c1` without error for
+/// every value. Bug (2026-12-08): the cleaning recursion `\XC@cl@@n`
+/// (xcolor.sty 359) is widened and its components become unknown text that
+/// may hold letters and spaces, so `\ifnum#10>0` (xcolor.sty 479) may end the
+/// number inside it and `>0 1` lands in the component: missing-number and
+/// illegal-unit errors. The widened components must stay decimals.
+#[test]
+fn a_color_mixed_by_unknown_decimals_stays_numbers() {
+    let analysis = analyze(
+        r"\documentclass{article}\usepackage{xcolor}
+\makeatletter
+\dimen0=\pdfuniformdeviate 200pt
+\edef\r{\strip@pt\dimen0}
+\makeatother
+\begin{document}\colorlet{c1}{blue!\r} x\end{document}",
+    );
+    let bad: Vec<_> = (analysis.facts.diagnostics.iter())
+        .filter(|d| {
+            use satex::analysis::facts::Severity::*;
+            matches!(d.severity, Unsupported | Warning)
+        })
+        .map(|d| format!("{} {} {:?}", d.code, d.message, d.span))
+        .collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+    // xcolor names the color `\csname\string\color@c1\endcsname`.
+    assert!(defined(&analysis, "\\color@c1"), "\\color@c1");
+}
+
 /// An error the document makes is recovered as TeX recovers it: a flag
 /// raised without `\flag_new:n` makes `\cs:w \relax` (tex.web § 373:
 /// `\endcsname` is inserted and the run goes on), then an extra

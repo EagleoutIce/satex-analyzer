@@ -18,7 +18,7 @@ pub type Entry = (Option<Binding>, u32);
 pub struct Walked(Cell<u64>, Cell<u64>);
 
 impl Walked {
-    fn add(&self, n: usize) {
+    pub(crate) fn add(&self, n: usize) {
         self.0.set(self.0.get() + n as u64);
     }
 

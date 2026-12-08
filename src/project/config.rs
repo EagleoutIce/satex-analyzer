@@ -50,8 +50,9 @@ pub struct Limits {
     pub output_forks: u64,
     /// Overruns of one line's budget before the run stops: the hard bound of the guard.
     pub line_overruns: u32,
-    /// Map entries a join, compare or resume of paths walks per step charged
-    /// to the line: work between steps counts against `line_steps` too.
+    /// Map entries a join, compare or resume of paths walks, and tokens a
+    /// loop of groups hulls, per step charged to the line: work between steps
+    /// counts against `line_steps` too.
     pub walk_per_step: u64,
     /// Texts the walks inside one step may open (macro bodies, one-of members): past them a
     /// walk reads what is left as unknown. A walk is not a step, so it is bounded here.

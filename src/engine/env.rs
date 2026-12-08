@@ -2441,6 +2441,10 @@ impl Env {
     fn widen_in_place(&mut self, sym: Sym, typed: &Typed) {
         let i = sym.0 as usize;
         let Some(Some(binding)) = self.slots.get(i).cloned() else { return };
+        // A hull reads every token of every meaning: paid like a walk, so a
+        // loop of groups widening long texts each pass meets the line budget.
+        let texts = binding.may.as_deref().unwrap_or(std::slice::from_ref(&binding.meaning));
+        self.walked.add(1 + texts.iter().filter_map(|m| m.as_macro()).map(|d| d.replacement_text.len()).sum::<usize>());
         let binding = widened(binding, typed, self.sets.text_names);
         // Skip a slot that is already fully wide: widening it again changes
         // nothing a later read could see.

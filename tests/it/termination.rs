@@ -1009,7 +1009,8 @@ mod convergence {
             .map(|d| format!("{}:{} {} {}", d.span.line, d.span.col, d.code, d.message))
             .collect();
         assert!(bad.is_empty(), "{bad:#?}");
-        assert!(crate::support::defined(&a, "color@c1"), "the color was not defined");
+        // xcolor defines `\@namedef{\@backslashchar color@c1}` (xcolor.sty 557).
+        assert!(crate::support::defined(&a, "\\color@c1"), "the color was not defined");
     }
 
     /// (2a') The number of (2a) keeps its bound through pgfmath: parse,

@@ -1342,7 +1342,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   line_overruns: 16  # overruns of one line's budget before the run stops
     #! affects: precision, speed
     #! example: a line that stays stuck after this many cuts ends the run
-  walk_per_step: 1  # map entries a join, compare or resume of waiting paths walks per step charged to the line, so line_steps also bounds that work
+  walk_per_step: 1  # map entries a join, compare or resume of waiting paths walks, and tokens a loop of groups hulls, per step charged to the line, so line_steps also bounds that work
     #! affects: speed
     #! example: 100 paths waiting at one line are joined at a cost the line's budget sees
   walk_texts: 100000  # texts the walks inside one step may open (macro bodies, one-of members). Past them a walk reads the rest as unknown
