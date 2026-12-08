@@ -554,6 +554,7 @@ impl DependencyGraph {
             return;
         }
         let mention = kind.intersects(EdgeKind::MENTION);
+        let logged = kind;
         let kind = EdgeKind(kind.0 & !EdgeKind::MENTION.0);
         // A vertex inside a macro body stands for every expansion of it, so
         // the dependency on the call that made the definition belongs to the
@@ -567,7 +568,9 @@ impl DependencyGraph {
         {
             self.add_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
         }
-        self.add_edge(from, to, kind);
+        // Logged as given: a replayed mention charges no maker either.
+        self.log_edge(from, to, logged);
+        self.edges.add(from, to, kind);
     }
 
     /// An edge as it is given, without what [`DependencyGraph::edge`] infers.
@@ -595,12 +598,16 @@ impl DependencyGraph {
         if self.vertices_only {
             return;
         }
+        self.log_edge(from, to, kind);
+        self.edges.add(from, to, kind);
+    }
+
+    fn log_edge(&mut self, from: NodeId, to: NodeId, kind: EdgeKind) {
         if let Some(log) = &mut self.log
             && !log.linking
         {
             log.edges.push((from, to, kind, self.reader));
         }
-        self.edges.add(from, to, kind);
     }
 
     pub fn len(&self) -> usize {

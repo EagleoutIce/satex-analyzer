@@ -2702,6 +2702,12 @@ pub struct Machine<'a> {
     /// Loads whose recording waits for a nested load to end.
     #[serde(skip)]
     suspended: Vec<package_cache::Suspended>,
+    /// Copies of the run from where a recorded load asked for a nested one it cut off.
+    #[serde(skip)]
+    rehearsals: package_cache::Rehearsals<'a>,
+    /// In such a copy, the load it records over the request; set once that recording ends.
+    #[serde(skip)]
+    rehearsal: Option<(FileId, bool)>,
     /// Set while a read pops the frame it ran out of: that read has counted
     /// the token it goes on to return from the frame below.
     popping_in_read: bool,

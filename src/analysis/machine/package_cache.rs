@@ -423,6 +423,9 @@ struct Scalars {
     /// A call is charged with what is read at the segment's end: the load's,
     /// unless a command read from a file cleared it.
     reader: bool,
+    /// The call charged at the end where it is another than the load's: a segment
+    /// over a file read inside the load (`\input`) ends charging a call made there.
+    reader_vertex: Option<VRef>,
     /// The limits reached since the load began, each counted since then.
     limits: Vec<LimitHit>,
     last_named_cs: Option<Sym>,
@@ -1125,6 +1128,25 @@ pub(super) struct Recorder {
     pub(super) stream_writes_from: u64,
 }
 
+/// A copy of the run from where a recorded load asked for a nested one that cut its
+/// recording off ([`Machine::rehearse`]). A copy of the run holds none.
+#[derive(Default)]
+pub(super) struct Rehearsals<'a>(Vec<Rehearsal<'a>>);
+
+impl Clone for Rehearsals<'_> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+pub(super) struct Rehearsal<'a> {
+    /// The load whose recording the request cut off.
+    parent: FileId,
+    run: Box<Machine<'a>>,
+    /// The request: name, kind, site, options, required date.
+    asked: (String, LoadKind, Span, Vec<String>, Option<String>),
+}
+
 /// A load whose recording a nested cacheable load interrupted: it resumes
 /// at the next line of its file at rest, hung from `parent`.
 #[derive(Clone)]
@@ -1138,8 +1160,8 @@ pub(super) struct Suspended {
     site: Span,
     root: Vec<(String, u64)>,
     rest: Rest,
-    parent: Option<u32>,
-    parent_id: Option<u64>,
+    pub(super) parent: Option<u32>,
+    pub(super) parent_id: Option<u64>,
     /// Load start, kept across nested loads for the `cached …` time.
     started: std::time::Instant,
 }
@@ -2009,6 +2031,8 @@ impl Machine<'_> {
             // Cache and run bookkeeping.
             package_capture: _,
             suspended: _,
+            rehearsals: _,
+            rehearsal: _,
             // Only during `\edef` body scan.
             copy_target: _,
             copies: _,
@@ -2261,6 +2285,51 @@ impl Machine<'_> {
         }
     }
 
+    /// Whether a request read now may cut the recording of the load asking: the main
+    /// loop reads a file of its own, which a copy of the run can read on from.
+    pub(super) fn rehearsable(&self) -> bool {
+        self.package_capture.is_some()
+            && self.rehearsal.is_none()
+            && !self.lua.live()
+            && !self.input.iter().any(|f| matches!(f, Frame::Boundary))
+    }
+
+    /// The request read in `copy` cut the recording off: kept until the load resumes.
+    pub(super) fn keep_rehearsal(
+        &mut self,
+        copy: Box<Self>,
+        asked: (String, LoadKind, Span, Vec<String>, Option<String>),
+    ) {
+        let Some(parent) = copy.package_capture.as_ref().map(|rec| rec.file) else { return };
+        let cut = self.package_capture.as_ref().is_none_or(|rec| rec.file != parent)
+            && self.suspended.last().is_some_and(|s| s.file == parent);
+        if cut {
+            self.rehearsals.0.retain(|r| r.parent != parent);
+            self.rehearsals.0.push(Rehearsal { parent, run: copy, asked });
+        }
+    }
+
+    /// A load resumes or ends after a request that cut its recording: the nested loads
+    /// it asked for are stored now. A copy of the run from the request reads it again,
+    /// serves them whole and records the segment over the request line, which the next
+    /// run replays. So the caches of a nest of loads are whole after one run, not one
+    /// level a run. The copy is dropped once the load's recording there ends.
+    pub(super) fn rehearse(&mut self, parent: FileId, node: Option<u32>, node_id: Option<u64>) {
+        let Some(at) = self.rehearsals.0.iter().rposition(|r| r.parent == parent) else { return };
+        let Rehearsal { mut run, asked: (name, kind, span, options, required), .. } = self.rehearsals.0.remove(at);
+        let Some(rec) = run.package_capture.as_mut() else { return };
+        // What the copy recorded before the request is stored: its segment hangs below.
+        if !rec.chain.is_empty() {
+            rec.chain.clear();
+            (rec.parent, rec.parent_id, rec.resume) = (node, node_id, None);
+        }
+        run.rehearsal = Some((parent, false));
+        run.load_file(&name, kind, span, options, required);
+        // Done once the segment over the request is written: stored if it serves them whole.
+        let written = |m: &Machine| m.package_capture.as_ref().is_some_and(|r| r.file == parent && !r.chain.is_empty());
+        run.drive(super::Unit::Command, |m| m.rehearsal.is_some_and(|(_, done)| done) || written(m) || m.halted);
+    }
+
     /// The recorded file under nothing but lists read to their end and
     /// what a lookahead gave back of its line (`\mode<presentation>` peeks
     /// at the next one): the lists are dropped as the next read drops them,
@@ -2333,6 +2402,7 @@ impl Machine<'_> {
             return;
         }
         let Some(load) = self.suspended.pop() else { return };
+        self.rehearse(load.file, load.parent, load.parent_id);
         if !self.cacheable_at_push(load.kind, &load.name, load.file) {
             self.suspended.push(load);
             return;
@@ -2373,6 +2443,8 @@ impl Machine<'_> {
         let mut end: Option<(LineMark, bool)> = None;
         let mut served = 0;
         let mut reason: Option<String> = None;
+        // The line a chain cut by a nested load read live resumes on.
+        let mut gap: Option<u32> = None;
         let mut written: Vec<(Sym, u8)> = Vec::new();
         let mut origins: Vec<((RegKind, u16), u8)> = Vec::new();
         let mut carried: Vec<Sym> = Vec::new();
@@ -2494,6 +2566,13 @@ impl Machine<'_> {
                             break;
                         }
                     }
+                    // A chain a nested load read live cut where it stops goes on past it.
+                    // From the file's start (line 0) where no segment fit before the cut.
+                    let line = want.or(at.map(|k| tree.nodes[k as usize].end.line)).or(Some(0));
+                    gap = line.and_then(|l| {
+                        let later = children.get(&at).into_iter().flatten();
+                        later.filter_map(|&k| tree.nodes[k as usize].resume.filter(|&r| r > l)).min()
+                    });
                 }
             },
         }
@@ -2534,6 +2613,31 @@ impl Machine<'_> {
         }
         // Not served whole: a load still recorded around it stops here, as before a read.
         self.suspend_recording();
+        // Where the request line's segment does not fit (a bridge over a load the run reads
+        // again) or was never recorded, the line is read as the run that recorded the chain
+        // read it, and the chain resumes after it ([`Machine::maybe_resume`]): no segment
+        // over the line is recorded from a state other runs do not share. The lines are read
+        // as they were then, so the misfit is no staleness of the load.
+        if gap.is_some() {
+            if self.cacheable_load == Some(id) {
+                self.end_cacheable_load();
+            }
+            let (file, name, site) = (id, name.to_string(), span);
+            self.suspended.push(Suspended {
+                file,
+                frame,
+                name,
+                kind,
+                cache,
+                site,
+                root,
+                rest,
+                parent: at,
+                parent_id,
+                started: began,
+            });
+            return end;
+        }
         if let Some(why) = &reason {
             if self.cfg.verbose >= 1 {
                 let line = end.map_or(from as u32, |(mark, _)| mark.line).max(1);
@@ -2541,7 +2645,15 @@ impl Machine<'_> {
                     "satex: {name}: {served} tokens from its cache; {why}, so it is read on from line {line}"
                 );
             }
-            self.out.package_caches.push((name.to_string(), cache_text.clone(), format!("stale: {why}")));
+            // Once a run: the load is stale from its first misfit on, what it stores after says the rest.
+            let known = self
+                .out
+                .package_caches
+                .iter()
+                .any(|(n, c, s)| n == name && *c == cache_text && s.starts_with("stale: "));
+            if !known {
+                self.out.package_caches.push((name.to_string(), cache_text.clone(), format!("stale: {why}")));
+            }
         }
         if !self.cfg.cache.index.auto && !self.cfg.cache.index.building {
             return end;
@@ -3491,7 +3603,12 @@ impl Machine<'_> {
         self.after_assignment = s.after_assignment;
         self.last_file = s.last_file.map(|span| span.file);
         self.file_call = s.file_call.map(|(sym, span)| (sym, span_in(span, site)));
-        self.out.graph.set_reader(before.reader.filter(|_| s.reader));
+        let reader = match &s.reader_vertex {
+            Some(r) => made(&ids, r)
+                .or_else(|| self.resolve_vertex(&st, &mut ids, &reached, before, site, *r, 0).first().copied()),
+            None => before.reader.filter(|_| s.reader),
+        };
+        self.out.graph.set_reader(reader);
         self.out.limits.clone_from(&before.limits);
         for hit in &s.limits {
             match self.out.limits.iter_mut().find(|h| h.key == hit.key) {
@@ -4091,6 +4208,9 @@ impl Machine<'_> {
     /// the stored chain ends at, for a `suspend`ed recording to resume from.
     pub(super) fn finish_recording(&mut self, suspend: bool) -> Option<(Option<u32>, Option<u64>)> {
         let rec = self.package_capture.take()?;
+        if let Some((file, done)) = &mut self.rehearsal {
+            *done |= *file == rec.file;
+        }
         // one-time work, outside `limits.seconds`: counted once, when the outermost load's recording
         // ends (its span holds the loads it waited for, which resume it with its first start)
         if !suspend && self.suspended.is_empty() {
@@ -4111,7 +4231,14 @@ impl Machine<'_> {
         // the steps run: the ones a cache served are not among them
         let total = self.out.steps - rec.before.steps;
         if rec.chain.is_empty() {
-            if rec.served > 0 {
+            // As a tail served after this run found the load stale: no reuse of it.
+            let cache = rec.cache.display().to_string();
+            let stale = self
+                .out
+                .package_caches
+                .iter()
+                .any(|(n, c, s)| *n == rec.name && *c == cache && s.starts_with("stale: "));
+            if rec.served > 0 && !stale {
                 let state = format!("{} {PARTLY}", rec.served * 100 / (rec.served + total).max(1));
                 self.out.package_caches.push((rec.name.clone(), rec.cache.display().to_string(), state));
             }
@@ -4624,6 +4751,7 @@ impl Machine<'_> {
                 }),
             finished_call: rec.seg_call_finished,
             reader: self.out.graph.reader.is_some(),
+            reader_vertex: self.out.graph.reader.filter(|r| Some(*r) != rec.before.reader).map(vref),
             limits: self
                 .out
                 .limits

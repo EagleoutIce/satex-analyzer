@@ -341,6 +341,8 @@ impl<'a> Machine<'a> {
             command_level: false,
             package_capture: None,
             suspended: Vec::new(),
+            rehearsals: Default::default(),
+            rehearsal: None,
             popping_in_read: false,
             reading_command: false,
             head_call: false,

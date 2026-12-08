@@ -599,8 +599,10 @@ impl<'a> Machine<'a> {
                 if self.package_capture.as_ref().is_some_and(|c| c.file == mouth.file) {
                     self.finish_recording(false);
                 }
-                if self.suspended.last().is_some_and(|s| s.file == mouth.file) {
-                    self.suspended.pop();
+                if self.suspended.last().is_some_and(|s| s.file == mouth.file)
+                    && let Some(load) = self.suspended.pop()
+                {
+                    self.rehearse(load.file, load.parent, load.parent_id);
                 }
                 if self.cacheable_load == Some(mouth.file) {
                     self.end_nested_load(mouth.file);

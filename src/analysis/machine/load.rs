@@ -73,6 +73,22 @@ impl<'a> Machine<'a> {
     /// `\@currext` naming the file and `\opt@⟨name⟩.⟨ext⟩` holding its options
     /// (ltclass.dtx).
     pub fn load(&mut self, name: &str, kind: LoadKind, span: Span, options: Vec<String>, required: Option<String>) {
+        let copy = self.rehearsable().then(|| Box::new(self.clone()));
+        let asked = copy.is_some().then(|| (name.to_string(), kind, span, options.clone(), required.clone()));
+        self.load_file(name, kind, span, options, required);
+        if let (Some(copy), Some(asked)) = (copy, asked) {
+            self.keep_rehearsal(copy, asked);
+        }
+    }
+
+    pub(super) fn load_file(
+        &mut self,
+        name: &str,
+        kind: LoadKind,
+        span: Span,
+        options: Vec<String>,
+        required: Option<String>,
+    ) {
         let (name, directory, kind, options) = self.kernel_file(name.trim(), kind, options);
         let name = name.as_str();
         // What the search looks for: the name with the directory the kernel

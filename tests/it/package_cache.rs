@@ -1527,9 +1527,9 @@ fn the_cache_directory_stays_within_its_size_bound() {
 /// and then keyval. Bug pinned: the cold run reads the nested loads live, so the
 /// parent's recording stops at each request line and goes on a line later; the
 /// next run serves the nested load whole, asks for the request line, finds no
-/// segment for it and records one more. So caches grow one nesting level a run
-/// (Lars: 76, 22, 8, 3 caches stored in warm runs 1-4), and every such run reads
-/// the rest of the parent live.
+/// segment for it and recorded one more. So caches grew one nesting level a run
+/// (Lars: 76, 22, 8, 3 caches stored in warm runs 1-4). Now a copy of the run from
+/// the request records that segment once the nested loads are stored.
 #[test]
 fn a_second_run_of_nested_loads_stores_no_cache() {
     let dir = project("nested-requests");
@@ -1552,10 +1552,9 @@ fn a_second_run_of_nested_loads_stores_no_cache() {
 /// A class that assigns only the value of a register (a box, an uccode) is
 /// read again by the next segment from the state replayed so far: the
 /// replay agrees with the live run, so runs after the first reuse the cache
-/// whole and the caches stop growing. Each run adds the request lines of the
-/// nested loads the run before served whole first (a bridge needs the load it
-/// serves cached whole), one nesting level a run: the caches stop growing
-/// within as many runs as the class has loads.
+/// whole and the caches stop growing. The first run records the request lines of
+/// the nested loads it reads, too (a copy of the run from each request serves them
+/// once they are stored): the caches stop growing after it.
 #[test]
 fn a_class_assigning_register_values_is_reused_whole() {
     let dir = project("register-values");
@@ -1573,19 +1572,12 @@ fn a_class_assigning_register_values_is_reused_whole() {
     };
     let first = analyze(&dir, source, &cfg);
     assert_eq!(served(&first, "scrbook"), Some(false), "{:?}", first.package_caches);
-    let loads: std::collections::HashSet<&str> = first.package_caches.iter().map(|(n, ..)| n.as_str()).collect();
-    let (mut stored, mut run) = (stored_bytes(&dir), 1);
-    loop {
-        run += 1;
+    let stored = stored_bytes(&dir);
+    for run in 2..=3 {
         let again = analyze(&dir, source, &cfg);
         let state = again.package_caches.iter().rev().find(|(n, ..)| n == "scrbook").map(|(.., s)| s.clone());
         assert_eq!(state.as_deref(), Some("cached"), "run {run}: {:?}", again.package_caches);
-        let size = stored_bytes(&dir);
-        if size == stored {
-            break;
-        }
-        assert!(run <= loads.len(), "run {run}: the caches still grow ({stored} to {size})");
-        stored = size;
+        assert_eq!(stored_bytes(&dir), stored, "run {run}: the caches still grow");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2390,10 +2382,11 @@ fn a_bridge_keys_on_the_reads_of_the_load_it_serves() {
 
 /// Intuition: a document whose class reads a file that asks for a package, and
 /// whose preamble inputs a file that asks for another, reports the same once every
-/// request line has its bridge as when it reads every file. Bug pinned: after the
-/// bridges exist, the kernel's file-hook pop after a load lost its edges to
-/// `\@currname`, `\@currext` and the rest it assigns, and the call of
-/// `\RequirePackage` in the input file gained edges to it.
+/// request line has its bridge as when it reads every file. Bug pinned: a segment
+/// over the class's `\input` line ends charging a call made in the input file (the
+/// kernel's file-hook pop), not the load's. The replay charged the load's call, so
+/// the pop lost its edges to `\@currname`, `\@currext` and the rest it assigns, and
+/// the later `\RequirePackage` in the document's input file gained edges to it.
 #[test]
 fn bridges_over_input_lines_keep_the_edges_of_the_read() {
     if !installed() {
