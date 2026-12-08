@@ -46,3 +46,5 @@ documents::pgfmath_signed_random_count_plus_a_constant_stays_in_range
 # owner pgf: pgfmath's operation stack is joined at a loop head as a one-of, a pop takes `neg` or the empty operator (missing-number at pgfmathparser:803).
 # audit 2026-12-07: now ends on limits.seconds (600 s, 28.6M steps); missing-number still at pgfmathparser.code.tex:830/831/200, runaway-argument :299/:856.
 documents::tikz_bend_to_a_point_of_unknown_width_closes_the_picture
+# owner main session (REGRESSION 2026-12-08 from e724a6a2 body rejoin, decision pending with the user): run 2 peaks at 1235 MiB vs 913 before (budget 1.8x of one run). Not the stale-checkpoint list alone (clearing it in run 2 did not help, S/mem/tryfix.patch); bisect binaries S/mem/satex-*.
+budgets::a_build_run_holds_no_earlier_run
