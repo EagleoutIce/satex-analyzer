@@ -11,7 +11,8 @@
 #            else git diff HEAD and untracked files. It says how many tests of
 #            the fast tier it left out: the fast tier stays the gate.
 #   fast     the gate before a commit: all but tests/slow.txt and
-#            tests/known-red.txt, plus the unit tests in src/
+#            tests/known-red.txt, plus the unit tests in src/ (scripts/t.sh
+#            without arguments runs its integration tests in one process)
 #   slow     only tests/slow.txt
 #   reds     each known red alone under RED_SECONDS (300): which turned green
 #   measure  fast and slow with timings: rewrites tests/times.txt and

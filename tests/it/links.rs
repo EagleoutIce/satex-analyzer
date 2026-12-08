@@ -99,8 +99,9 @@ fn lint(name: &str, preamble: &str, body: &str, bib: &str, adjust: impl Fn(&mut 
     let source = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     std::fs::write(&path, &source).unwrap();
     std::fs::write(dir.join("refs.bib"), bib).unwrap();
+    // The suite's caches: a cache of the test's own built the kernel, article and biblatex
+    // anew for every call, minutes of each test, and no rule here is about caching.
     let mut cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
-    cfg.cache.dir = Some(dir.join("cache"));
     adjust(&mut cfg);
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     let out = satex::linter::lint(&analysis);

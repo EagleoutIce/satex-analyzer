@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Edit-compile-test loop: builds under the build lock, runs the tests without it.
 #   scripts/t.sh [libtest args: filter, --skip x, --exact, ...]
+# Without arguments it runs a tier (TIER): fast (the default) every test but those of
+# tests/slow.txt and tests/known-red.txt, as scripts/test-tier.sh fast; all every test but
+# the known reds (some run for hours: scripts/test-tier.sh reds bounds each); full every test.
 # PROFILE=edit: an edit rebuilds in a sixth of the CPU time, tests run half as long again.
 # Whole tiers (scripts/test-tier.sh) use fast. SATEX_REQUIRE_TEX=0 lets tests skip without TeX.
 # Env: PROFILE (edit), THREADS (12), JOBS (12), BUILD_LOCK ($CARGO_TARGET_DIR/.build.lock),
@@ -32,6 +35,18 @@ bins=$(flock "$lock" "${cap[@]}" cargo test --profile "${PROFILE:-edit}" --test 
 bin=$(grep '/it-' <<<"$bins" | tail -1)
 [ -n "$bin" ] || { echo "no test binary built" >&2; exit 1; }
 [ -z "${BUILD_ONLY:-}" ] || { echo "$bins"; exit; }
+# No arguments: the tier's tests.
+if [ $# = 0 ]; then
+    case ${TIER:-fast} in
+        fast) out=(tests/slow.txt tests/known-red.txt) ;;
+        all) out=(tests/known-red.txt) ;;
+        full) out=() ;;
+        *) echo "TIER is fast, all or full" >&2; exit 2 ;;
+    esac
+    set -- --exact
+    while read -r t; do set -- "$@" --skip "$t"; done < <(cat "${out[@]}" /dev/null | grep -v '^\s*\(#\|$\)')
+    echo "${TIER:-fast} tier: $(($# / 2)) tests of ${out[*]:-no list} left out" >&2
+fi
 # The bootstrap variable would rebuild everything, so only the binary sees it.
 [ -z "${TIMES:-}" ] || set -- -Z unstable-options --report-time "$@"
 # Tests that do not apply to this TeX Live (tests/texlive.yaml).

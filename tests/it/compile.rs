@@ -133,7 +133,7 @@ fn dumped(dir: &std::path::Path, job: &str) {
     // the build names its format's place (satex's cache) in the keep
     let at = std::fs::read_to_string(dir.join(".satex-build").join(format!("{job}.format"))).unwrap();
     let key = std::path::PathBuf::from(at).with_extension("key");
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let until = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(60));
     while !key.is_file() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -664,7 +664,7 @@ fn a_run_by_hand_never_waits_on_the_warm_engines_pipe() {
         .spawn()
         .unwrap();
     // a run that waits on the pipe is stopped by the test, not left behind
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(60));
     while run.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -701,7 +701,7 @@ fn a_warm_engine_whose_build_directory_is_removed_still_ends() {
     // the reaper has read the record before its keep goes
     std::thread::sleep(std::time::Duration::from_millis(500));
     std::fs::remove_dir_all(&dir).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(70);
+    let deadline = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(70));
     while engine.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
@@ -941,7 +941,7 @@ impl Watching {
 
     /// Waits until what it said past `from` holds `what`: the end of that, for the next wait.
     fn wait(&self, from: usize, what: &str) -> usize {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let until = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(120));
         loop {
             let said = self.said.lock().unwrap().clone();
             if let Some(at) = said.get(from..).and_then(|s| s.find(what)) {
@@ -1063,7 +1063,7 @@ fn found(files: &[&str]) -> bool {
 /// Waits until a format of `job` under `dir`'s own cache has its key: the dump and its proof are
 /// done. The latexmk build names no format in its keep, so the cache is searched.
 fn dumped_in_cache(dir: &std::path::Path, job: &str) -> String {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let until = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(60));
     loop {
         let key = std::fs::read_dir(own_cache(dir).join("formats"))
             .into_iter()

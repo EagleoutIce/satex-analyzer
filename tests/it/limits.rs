@@ -905,7 +905,11 @@ fn a_cut_call_counts_each_macro_of_the_dropped_text_once() {
     );
     let started = std::time::Instant::now();
     analyze(Engine::PdfTeX, &source);
-    assert!(started.elapsed().as_secs() < 30, "took {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < crate::support::under_load(std::time::Duration::from_secs(30)),
+        "took {:?}",
+        started.elapsed()
+    );
 }
 
 /// Intuition: a walk into one-of tokens (balanced, printed, classified, first meanings) follows the
@@ -923,5 +927,9 @@ fn a_walk_into_one_of_texts_stops_at_the_walk_budget() {
     source += "\\edef\\z{\\detokenize\\expandafter{\\y}}\\message{\\y}\\ifx\\y\\z\\fi";
     let started = std::time::Instant::now();
     analyze(Engine::PdfTeX, &source);
-    assert!(started.elapsed().as_secs() < 30, "took {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < crate::support::under_load(std::time::Duration::from_secs(30)),
+        "took {:?}",
+        started.elapsed()
+    );
 }

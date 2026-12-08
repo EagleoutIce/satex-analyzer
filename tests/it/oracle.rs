@@ -51,26 +51,27 @@ fn programs() -> Vec<(String, String)> {
     out.into_iter().map(|(n, s)| (n, seedable(&s))).collect()
 }
 
-#[test]
-fn every_program_covers_every_tex_run() {
+/// Part `k` of the programs, each covering every pdfTeX run of it.
+fn programs_covered(k: usize) {
     if satex::project::paths::which("pdftex").is_err() {
         return;
     }
     let cfg = crate::support::bare();
     let root = crate::support::tmp_root().join(format!("satex-oracle-{}", std::process::id()));
     let mut failed = Vec::new();
-    let programs = programs();
-    for (i, (name, source)) in programs.iter().enumerate() {
-        let Some(oracle::Report { violations, .. }) = oracle::verify(source, &SEEDS, &cfg, &root.join(i.to_string()))
-        else {
+    let programs: Vec<_> = crate::part(programs().into_iter().enumerate(), k).collect();
+    for (i, (name, source)) in &programs {
+        let dir = root.join(i.to_string());
+        let Some(oracle::Report { violations, .. }) = oracle::verify(source, &SEEDS, &cfg, &dir) else {
             continue;
         };
+        let _ = std::fs::remove_dir_all(&dir);
         if !violations.is_empty() {
             let shown: Vec<String> =
                 violations.iter().take(4).map(|v| format!("seed {}: {}", v.seed, v.what)).collect();
             failed.push(format!("{name}: {}", shown.join("; ")));
         }
     }
-    let _ = std::fs::remove_dir_all(&root);
     assert!(failed.is_empty(), "{} of {} programs not covered:\n{}", failed.len(), programs.len(), failed.join("\n"));
 }
+parts!(every_program_covers_every_tex_run => programs_covered);

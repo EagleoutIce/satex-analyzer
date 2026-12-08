@@ -324,6 +324,30 @@ pub fn warm_suite_kernel() {
     });
 }
 
+/// `bound` stretched by the machine's load: the one-minute load average per core, at least
+/// once. A hang or latency bound holds as written on an idle machine; under other jobs a
+/// test's threads get a share of the cores, and its wall time stretches by that factor.
+pub fn under_load(bound: std::time::Duration) -> std::time::Duration {
+    let load = std::fs::read_to_string("/proc/loadavg").ok().and_then(|l| l.split(' ').next()?.parse::<f64>().ok());
+    let cores = std::thread::available_parallelism().map_or(1, usize::from) as f64;
+    bound.mul_f64(load.map_or(1.0, |l| (l / cores).max(1.0)))
+}
+
+/// Asks `done` every tenth of a second until it says yes (true) or [`under_load`]`(bound)` passed
+/// (false): a wait for another process or thread, never a count of tries a loaded machine outruns.
+pub fn poll(bound: std::time::Duration, mut done: impl FnMut() -> bool) -> bool {
+    let end = std::time::Instant::now() + under_load(bound);
+    loop {
+        if done() {
+            return true;
+        }
+        if std::time::Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// Appends `label steps` to the file named by `SATEX_STEPS_LOG` (set by
 /// scripts/ci-test.sh), which scripts/regress.sh compares with tests/steps-baseline.txt.
 pub fn record_steps(label: &str, steps: u64) {

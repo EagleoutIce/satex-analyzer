@@ -206,14 +206,15 @@ fn analysis_is_deterministic() {
     }
 }
 
-#[test]
-fn truncation_at_every_position_is_safe() {
+/// Part `k` of every seventh cut of each corpus source: no cut runs past its budget.
+fn truncations_are_safe(k: usize) {
     for source in CORPUS {
         let chars: Vec<char> = source.chars().collect();
-        for cut in (0..chars.len()).step_by(7) {
+        for cut in crate::part((0..chars.len()).step_by(7), k) {
             let prefix: String = chars[..cut].iter().collect();
             let analysis = analyze(&prefix);
             assert!(analysis.steps <= config().limits.steps, "truncation at {cut} ran away");
         }
     }
 }
+parts!(truncation_at_every_position_is_safe => truncations_are_safe);

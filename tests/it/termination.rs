@@ -399,7 +399,7 @@ fn unknown_marker_through_expandafter_terminates_with_one_gap() {
 #[test]
 fn pathological_input_terminates_within_its_budget() {
     // Generous for a debug build: a run is ~200k tokens.
-    let bound = Duration::from_secs(60);
+    let bound = crate::support::under_load(Duration::from_secs(60));
     let mut slow = Vec::new();
     for &(what, source) in INPUTS {
         let (done, ended) = mpsc::channel();
@@ -488,7 +488,7 @@ fn deep_undecided_recursion_reaches_a_fixpoint_before_any_limit() {
 /// Runs every input `pick` accepts: each must end by a fixpoint, under half
 /// the step budget and with no limit reached, and a loop must have run.
 fn converge(pick: impl Fn(&str) -> bool) {
-    let bound = Duration::from_secs(60);
+    let bound = crate::support::under_load(Duration::from_secs(60));
     let budget = 200_000;
     let prefix = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \countdef\n=9 \n=\pdfelapsedtime \def\c{x}";
     let loops = CONVERGING.iter().map(|&(what, defs)| (what, format!(r"{prefix}{defs}\a{{}}"), true));
@@ -1495,7 +1495,7 @@ fn a_cut_before_a_pending_fi_in_the_output_routine_ends() {
     l.line_steps = LINE;
     (l.widen_after, l.cycle_after, l.recursion_depth, l.expansion_depth) = (u16::MAX, u16::MAX, u16::MAX, u16::MAX);
     (l.call_summary_after, l.site_expansions, l.repeat_failures, l.site_forks) = (0, u32::MAX, u32::MAX, 0);
-    let bound = Duration::from_secs(30);
+    let bound = crate::support::under_load(Duration::from_secs(30));
     for pad in LINE - PHASES..LINE {
         let body = "\\relax".repeat(pad as usize);
         std::fs::write(lib.join("p.tex"), format!("\\def\\b{{{body}\\count2=1\\m\\fi}}\n")).unwrap();

@@ -76,6 +76,12 @@ With `FAIL_FAST=1` the first failure also stops the running batch, and that test
 Only `fast` builds the unit tests. The other tiers do not run them, and compiling the library a second time as a test crate doubles the rebuild after an edit.
 After an interpreter change the first test that needs the kernel rebuilds it, which takes about a minute. The tests that do not need it run meanwhile.
 Add a rule to `tests/changed-map.txt` when a `src/` directory has a smaller set of modules that covers it.
+`scripts/t.sh` without arguments runs the integration tests of `fast` in one process, `TIER=all` adds the slow tests and `TIER=full` the known reds too (some run for hours).
+
+A test that runs a list of documents one after the other splits into parts with `parts!` (`tests/it/main.rs`): `name::part_0` to `part_7` each take every eighth document and run side by side.
+A filter by the old name still selects all parts.
+A wall-clock bound in a test (a hang detector, a latency bound, a wait for another process) goes through `support::under_load` or `support::poll`, which stretch it by the machine's load per core.
+A count of tries or a fixed bound fails on a loaded machine.
 
 Integration tests live in `tests/it/<area>.rs`, one module per area, collected by `tests/it/main.rs` into a single `it` binary.
 `cargo test` links one test binary and libtest schedules every test across all cores instead of running 49 small binaries sequentially.

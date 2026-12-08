@@ -212,8 +212,8 @@ $$\left(\frac{a}{b}\right)\eqno(1)$$ \vskip 1pt plus 1fil \penalty-10000",
 /// Runs `sources` one after another on a 2 MiB thread and fails on the first
 /// that satex could not survive in order (an internal error). An overflowing
 /// stack ends the test binary: the source it ran is in [`last`].
-fn runs_in_process(name: &'static str, cfg: Config, sources: Vec<(String, String)>) {
-    let path = last(name);
+fn runs_in_process(name: &str, cfg: Config, sources: Vec<(String, String)>) {
+    let (path, name) = (last(name), name.to_string());
     let run = move || {
         let mut died = Vec::new();
         for (label, source) in sources {
@@ -284,16 +284,19 @@ fn mutants_of_plain_documents_end_in_order() {
 /// Intuition: the same on the real LaTeX kernel, where a cut lands inside
 /// expl3 loops and `\begin`/`\end` pairs. Pins crashes of the kernel's own
 /// error recovery on unbalanced input.
-#[test]
-fn mutants_of_kernel_documents_end_in_order() {
+fn kernel_mutants(part: usize) {
     if !installed() {
         return;
     }
     // The limits stay the defaults: the kernel's cache is keyed by them.
     let cfg = Config { load: Load { packages: false, classes: false, ..Default::default() }, ..config() };
-    let sources = mutants(SMALL[3], 7).into_iter().enumerate().map(|(k, m)| (format!("kernel/{k}"), m)).collect();
-    runs_in_process("kernel", cfg, sources);
+    // Built here first: a kernel built on the 2 MiB thread is never stored, so a cold cache
+    // cost every mutant a kernel build of minutes.
+    crate::support::seed_kernel(&cfg);
+    let sources = mutants(SMALL[3], 7).into_iter().enumerate().map(|(k, m)| (format!("kernel/{k}"), m));
+    runs_in_process(&format!("kernel-{part}"), cfg, crate::part(sources, part).collect());
 }
+parts!(mutants_of_kernel_documents_end_in_order => kernel_mutants);
 
 /// A stack far above what any run here uses: what `limits.stack` gives the threads satex starts.
 const ROOMY: usize = 256 << 20;
@@ -431,14 +434,14 @@ pub(crate) fn child(dir: &Path, args: &[&str], stdin: &str, stack: Option<usize>
         })
     }
     let (out, err) = (read(child.stdout.take().expect("a pipe")), read(child.stderr.take().expect("a pipe")));
-    let start = Instant::now();
+    let (start, limit) = (Instant::now(), crate::support::under_load(LIMIT));
     let status = loop {
         if let Some(status) = child.try_wait().expect("satex runs") {
             break status;
         }
-        if start.elapsed() > LIMIT {
+        if start.elapsed() > limit {
             let _ = child.kill();
-            return Err(format!("`satex {}` did not end within {LIMIT:?}", args.join(" ")));
+            return Err(format!("`satex {}` did not end within {limit:?}", args.join(" ")));
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -553,32 +556,45 @@ pub(crate) fn benchmarks() -> Vec<(String, PathBuf)> {
     paths.map(|p| (p.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string(), p)).collect()
 }
 
-/// Every template this installation can write (`satex new`, offline), each written to a
-/// folder of its own under `tag`: its id and that folder. A class the installation lacks,
-/// or a template only its provider has, is left out.
-pub(crate) fn templates(tag: &str) -> Vec<(String, PathBuf)> {
+/// Part `k` of every template this installation can write (`satex new`, offline), each
+/// written to a folder of its own under `tag`: its id and that folder. A class the
+/// installation lacks, or a template only its provider has, is left out.
+pub(crate) fn templates(tag: &str, k: usize) -> Vec<(String, PathBuf)> {
     let listed = satex().args(["new", "--list", "--format", "json"]).output().expect("satex runs");
     let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("the templates as JSON");
     let ids = listed.as_array().expect("a list").iter().map(|t| t["id"].as_str().expect("an id").to_string());
-    ids.filter_map(|id| {
-        let dir = crate::support::scratch_dir(tmp_root().join(format!("{tag}-{id}")));
-        let made = satex()
-            .args(["new", "-t", &id, "--no-check", "--force", "--set", "templates.fetch=false"])
-            .arg(&dir)
-            .output();
-        (made.is_ok_and(|o| o.status.success()) && dir.join("main.tex").exists()).then_some((id, dir))
-    })
-    .collect()
+    crate::part(ids, k)
+        .filter_map(|id| {
+            let dir = crate::support::scratch_dir(tmp_root().join(format!("{tag}-{id}")));
+            let made = satex()
+                .args(["new", "-t", &id, "--no-check", "--force", "--set", "templates.fetch=false"])
+                .arg(&dir)
+                .output();
+            (made.is_ok_and(|o| o.status.success()) && dir.join("main.tex").exists()).then_some((id, dir))
+        })
+        .collect()
+}
+
+/// Builds the caches of `text`'s preamble in `dir` with no time limit. A package recording
+/// cut by [`CHILD_SECONDS`] is never stored, so on a loaded machine every child recorded it
+/// again and was cut again: a minute per child. Plain TeX (no `\begin{document}`) has none.
+fn warm(dir: &Path, text: &str, engine: &[&str]) -> Result<(), String> {
+    let Some(at) = text.find("\\begin{document}") else { return Ok(()) };
+    let preamble = format!("{}\\begin{{document}}\\end{{document}}\n", &text[..at]);
+    std::fs::write(dir.join("main.tex"), preamble).expect("the preamble is written");
+    let args = ["lint", "-f", "main.tex", "--max-memory", CHILD_MEMORY, "--set", "limits.seconds=0"];
+    survives(dir, &[&args[..], engine].concat(), "").map(drop)
 }
 
 /// `lint` and a session with a few mutants on `text`, as `main.tex` in a copy of `from`'s folder.
 fn document_survives(tag: &str, from: Option<&Path>, text: &str, engine: &[&str]) -> Vec<String> {
     let dir = folder(&format!("crash-{tag}"), from);
+    let mut failed: Vec<String> =
+        warm(&dir, text, engine).err().map(|why| format!("{tag} preamble: {why}")).into_iter().collect();
     let all = mutants(text, tag.len() as u64);
     // A cut in the preamble, one in the body, and two with stray tokens.
     let picked: Vec<String> =
         [all.len() / 8, all.len() / 3, MUTANTS - 2, MUTANTS - 1].iter().filter_map(|&i| all.get(i).cloned()).collect();
-    let mut failed = Vec::new();
     for (k, source) in std::iter::once(text.to_string()).chain(picked.iter().cloned()).enumerate() {
         std::fs::write(dir.join("main.tex"), &source).expect("the document is written");
         let args =
@@ -599,47 +615,49 @@ fn document_survives(tag: &str, from: Option<&Path>, text: &str, engine: &[&str]
 /// Intuition: the playground's examples are the first documents a visitor
 /// edits. Pins crashes of `lint` and of the language server on them and on
 /// cut or unbalanced variants, on a 2 MiB stack.
-#[test]
-fn the_site_examples_survive_lint_and_a_session() {
+fn site_examples_survive(k: usize) {
     if !installed() {
         return;
     }
     let mut failed = Vec::new();
-    for (name, path) in site_examples() {
+    for (name, path) in crate::part(site_examples(), k) {
         let text = std::fs::read_to_string(&path).expect("an example");
         failed.extend(document_survives(&format!("site-{name}"), path.parent(), &text, &[]));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+parts!(the_site_examples_survive_lint_and_a_session => site_examples_survive);
 
 /// Intuition: a new document starts from a provider template, so each must
 /// survive from its first line on. Pins crashes and hangs on every template
 /// the TeX installation ships (`satex new`), cut or unbalanced variants too.
-#[test]
-fn the_templates_survive_lint_and_a_session() {
+fn templates_survive(k: usize) {
     if !installed() {
         return;
     }
     let mut failed = Vec::new();
-    for (id, dir) in templates("crash-new") {
+    for (id, dir) in templates("crash-new", k) {
         let text = std::fs::read_to_string(dir.join("main.tex")).expect("the template");
         failed.extend(document_survives(&format!("template-{id}"), Some(&dir), &text, &[]));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+parts!(the_templates_survive_lint_and_a_session => templates_survive);
 
 /// Intuition: the benchmark documents are the breadth of packages satex
 /// meets. Pins crashes of `lint` on each and on its mutants.
-#[test]
-fn the_benchmark_documents_survive_lint() {
+fn benchmarks_survive(k: usize) {
     if !installed() {
         return;
     }
     let mut failed = Vec::new();
-    for (name, path) in benchmarks() {
+    for (name, path) in crate::part(benchmarks(), k) {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let tag = format!("bench-{name}");
         let dir = folder(&format!("crash-{tag}"), path.parent());
+        if let Err(why) = warm(&dir, &text, &[]) {
+            failed.push(format!("{tag} preamble: {why}"));
+        }
         let all = mutants(&text, tag.len() as u64);
         for (k, source) in [text.clone(), all[all.len() / 3].clone(), all[MUTANTS - 1].clone()].iter().enumerate() {
             std::fs::write(dir.join("main.tex"), source).expect("the document is written");
@@ -653,3 +671,4 @@ fn the_benchmark_documents_survive_lint() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+parts!(the_benchmark_documents_survive_lint => benchmarks_survive);

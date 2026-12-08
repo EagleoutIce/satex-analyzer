@@ -20,7 +20,7 @@ fn finishes_within(args: &[&str], limit: Duration) {
 
 /// `satex args` in `dir` on the caches in `cache` ends within `limit`.
 fn finishes_in(dir: &Path, cache: &Path, args: &[&str], limit: Duration) {
-    let start = Instant::now();
+    let (start, limit) = (Instant::now(), crate::support::under_load(limit));
     let mut child = crate::support::satex()
         .args(args)
         .current_dir(dir)
@@ -41,10 +41,11 @@ fn finishes_in(dir: &Path, cache: &Path, args: &[&str], limit: Duration) {
     }
 }
 
-#[test]
-fn no_subcommand_hangs() {
-    let file = ["-f", "tests/fixtures/project/paper.tex", "--set", "limits.seconds=0"];
-    finishes_within(&[&["cache", "build"][..], &file[..]].concat(), KERNEL_LIMIT);
+/// The sample paper and its flags, for every subcommand.
+const FILE: [&str; 4] = ["-f", "tests/fixtures/project/paper.tex", "--set", "limits.seconds=0"];
+
+/// Every subcommand's arguments: each query, then the other commands.
+fn subcommands() -> Vec<Vec<String>> {
     let queries = String::from_utf8(
         crate::support::satex()
             .args(["query", "--list", "--format", "csv"])
@@ -53,10 +54,9 @@ fn no_subcommand_hangs() {
             .stdout,
     )
     .unwrap_or_default();
-    for name in queries.lines().skip(1).filter_map(|line| line.split(',').next()).filter(|n| !n.is_empty()) {
-        finishes(&[&["query", name][..], &file[..]].concat());
-    }
-    for args in [
+    let names = queries.lines().skip(1).filter_map(|line| line.split(',').next()).filter(|n| !n.is_empty());
+    let queries = names.map(|name| vec!["query".to_string(), name.to_string()]);
+    let commands = [
         &["lint"][..],
         &["summary"],
         &["scope"],
@@ -67,11 +67,20 @@ fn no_subcommand_hangs() {
         &["trace"],
         &["cache"],
         &["tokens"],
-    ] {
-        finishes(&[args, &file[..]].concat());
-    }
-    let _ = std::fs::remove_dir_all(crate::support::tmp_root().join(format!("satex-no-hang-{}", std::process::id())));
+    ];
+    queries.chain(commands.iter().map(|c| c.iter().map(|a| a.to_string()).collect())).collect()
 }
+
+/// Part `k` of the subcommands, after `cache build` built this process's caches once.
+fn subcommands_finish(k: usize) {
+    static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    BUILT.get_or_init(|| finishes_within(&[&["cache", "build"][..], &FILE[..]].concat(), KERNEL_LIMIT));
+    for args in crate::part(subcommands(), k) {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        finishes(&[&args[..], &FILE[..]].concat());
+    }
+}
+parts!(no_subcommand_hangs => subcommands_finish);
 
 /// chemfig.sty runs `\input chemfig.tex`, and a document named `chemfig.tex`
 /// (as the playground names its probe for the package's manual) is found

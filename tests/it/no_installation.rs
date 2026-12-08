@@ -40,9 +40,10 @@ fn run(args: &[&str]) -> Run {
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
     });
-    let result = match rx.recv_timeout(LIMIT) {
+    let limit = crate::support::under_load(LIMIT);
+    let result = match rx.recv_timeout(limit) {
         Ok(output) => output.expect("collect output"),
-        Err(_) => panic!("`satex {}` did not finish within {LIMIT:?}", args.join(" ")),
+        Err(_) => panic!("`satex {}` did not finish within {limit:?}", args.join(" ")),
     };
     let _ = std::fs::remove_dir_all(&cache);
     Run {

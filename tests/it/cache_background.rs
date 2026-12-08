@@ -176,7 +176,7 @@ pub(crate) fn global(dir: &Path, background: &str) -> String {
 /// Waits for the builder in `cache` to end, stopping it past the deadline
 /// so no test leaves one running.
 pub(crate) fn settle(cache: &Path) -> String {
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + crate::support::under_load(Duration::from_secs(120));
     // A start returns once the builder holds its lock, or it ended.
     while background::running(cache) {
         if Instant::now() > deadline {

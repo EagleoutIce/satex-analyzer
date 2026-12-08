@@ -68,24 +68,30 @@ fn plain_tex_macro_files() {
     check(&sample(&texmf.join("tex/plain"), "tex", 40));
 }
 
-#[test]
-fn latex_classes_and_packages() {
+/// Part `k` of the sampled LaTeX classes and packages.
+fn classes_and_packages(k: usize) {
     let Some(texmf) = texmf() else { return };
-    check(&sample(&texmf.join("tex/latex"), "cls", 30));
-    check(&sample(&texmf.join("tex/latex"), "sty", 60));
+    let files = [sample(&texmf.join("tex/latex"), "cls", 30), sample(&texmf.join("tex/latex"), "sty", 60)];
+    check(&crate::part(files.concat(), k).collect::<Vec<_>>());
 }
+parts!(latex_classes_and_packages => classes_and_packages);
 
-#[test]
-fn documented_sources() {
+/// Part `k` of the sampled documented sources.
+fn documented(k: usize) {
     let Some(texmf) = texmf() else { return };
-    check(&sample(&texmf.join("source/latex"), "dtx", 20));
-    check(&sample(&texmf.join("source/latex"), "ins", 20));
+    let files = [sample(&texmf.join("source/latex"), "dtx", 20), sample(&texmf.join("source/latex"), "ins", 20)];
+    check(&crate::part(files.concat(), k).collect::<Vec<_>>());
 }
+parts!(documented_sources => documented);
 
-#[test]
-fn generic_and_context_sources() {
+/// Part `k` of the sampled generic and ConTeXt sources.
+fn generic_and_context(k: usize) {
     let Some(texmf) = texmf() else { return };
-    check(&sample(&texmf.join("tex/generic"), "tex", 40));
-    check(&sample(&texmf.join("tex/context"), "mkiv", 20));
-    check(&sample(&texmf.join("tex/context"), "mkxl", 20));
+    let files = [
+        sample(&texmf.join("tex/generic"), "tex", 40),
+        sample(&texmf.join("tex/context"), "mkiv", 20),
+        sample(&texmf.join("tex/context"), "mkxl", 20),
+    ];
+    check(&crate::part(files.concat(), k).collect::<Vec<_>>());
 }
+parts!(generic_and_context_sources => generic_and_context);

@@ -196,11 +196,8 @@ impl Server {
         assert!(resp.get("error").is_none(), "shutdown failed: {resp:?}");
         self.notify("exit", Value::Null);
         drop(self.stdin.take());
-        for _ in 0..100 {
-            if self.child.try_wait().expect("satex lsp runs").is_some() {
-                return self.said();
-            }
-            std::thread::sleep(Duration::from_millis(50));
+        if crate::support::poll(Duration::from_secs(5), || self.child.try_wait().expect("satex lsp runs").is_some()) {
+            return self.said();
         }
         let _ = self.child.kill();
         panic!("satex lsp did not exit after `exit`");
@@ -2634,16 +2631,16 @@ fn hover_shows_the_mined_manual() {
     let mut until = |name: &str, wanted: &[&str]| {
         let (line, character) = at(name);
         let mut last = String::new();
-        for _ in 0..300 {
+        let found = crate::support::poll(Duration::from_secs(30), || {
             let id = server.request(
                 "textDocument/hover",
                 json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } }),
             );
             last = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
-            if wanted.iter().all(|w| last.contains(w)) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+            wanted.iter().all(|w| last.contains(w))
+        });
+        if found {
+            return;
         }
         panic!("{name}: {wanted:?} not in\n{last}");
     };
@@ -2695,12 +2692,12 @@ fn hover_documentation_falls_back_along_one_chain() {
         let line = lines.iter().rposition(|l| l.contains(name)).unwrap();
         let character = (lines[line].find(name).unwrap() + 2) as u32;
         let mut last = String::new();
-        for _ in 0..300 {
+        let found = crate::support::poll(Duration::from_secs(30), || {
             last = hover_md(&at(&mut server, &uri, "textDocument/hover", line as u32, character));
-            if wanted.iter().all(|w| last.contains(w)) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+            wanted.iter().all(|w| last.contains(w))
+        });
+        if found {
+            return;
         }
         panic!("{name}: {wanted:?} not in\n{last}");
     };
@@ -3456,7 +3453,7 @@ fn completion_answers_while_a_run_goes_on() {
     for ((line, character), wanted) in &places[..2] {
         let (items, took, published) = timed_complete(&mut server, &uri, *line, *character);
         // never queued behind the run: answered before it published, or fast once it had
-        assert!(!published || took < COMPLETION_BOUND, "{wanted}: {took:?} after the run");
+        assert!(!published || took < crate::support::under_load(COMPLETION_BOUND), "{wanted}: {took:?} after the run");
         ran |= published;
         assert!(labels(&items).contains(wanted), "{wanted}: {:?}", labels(&items));
     }
@@ -3473,7 +3470,7 @@ fn completion_answers_while_a_run_goes_on() {
     for ((line, character), wanted) in places {
         let line = if line >= 3 { line + 1 } else { line };
         let (items, took, published) = timed_complete(&mut server, &uri, line, character);
-        assert!(!published || took < COMPLETION_BOUND, "{wanted}: {took:?} after the run");
+        assert!(!published || took < crate::support::under_load(COMPLETION_BOUND), "{wanted}: {took:?} after the run");
         assert!(labels(&items).contains(&wanted), "{wanted}: {:?}", labels(&items));
     }
     server.shutdown();
@@ -7185,8 +7182,12 @@ fn a_first_open_publishes_the_early_findings_first() {
         "textDocument/didOpen",
         json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
     );
-    let mut sets = Vec::new();
-    while sets.len() < 2 {
+    // Up to the run's own set, the first with a finding not marked. A run longer than
+    // `stream.after_ms` (any first open on a loaded machine) publishes its prefixes' sets in
+    // between, all provisional: the test took the second set for the run's and failed 9 of 10.
+    let provisional = |set: &[Value]| set.iter().all(|d| d["data"]["provisional"] == true);
+    let mut sets: Vec<Vec<Value>> = Vec::new();
+    while sets.last().is_none_or(|set| provisional(set)) {
         let msg = server.notification("textDocument/publishDiagnostics");
         if msg["params"]["uri"] == uri.as_str() {
             sets.push(msg["params"]["diagnostics"].as_array().cloned().unwrap_or_default());
@@ -7194,8 +7195,8 @@ fn a_first_open_publishes_the_early_findings_first() {
     }
     let marker = |set: &[Value]| set.iter().find(|d| d["message"].to_string().contains("TODO")).cloned();
     let early = marker(&sets[0]).unwrap_or_else(|| panic!("{sets:?}"));
-    assert!(sets[0].iter().all(|d| d["data"]["provisional"] == true), "{sets:?}");
-    let last = marker(&sets[1]).unwrap_or_else(|| panic!("{sets:?}"));
+    assert!(sets.len() > 1, "the first set was the run's, not the early findings: {sets:?}");
+    let last = marker(sets.last().expect("the run's set")).unwrap_or_else(|| panic!("{sets:?}"));
     assert!(last["data"].get("provisional").is_none(), "{last}");
     assert_eq!((&early["range"], &early["message"]), (&last["range"], &last["message"]));
     server.shutdown();
@@ -7546,7 +7547,7 @@ fn yes_in_the_editor_records_yes_and_starts_the_builder() {
     let written = std::fs::read_to_string(config.join("satex/satex.yaml")).unwrap_or_default();
     assert!(written.contains("background: yes"), "{written}");
     // The server starts the builder on a thread of its own: it may not hold its lock yet.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(60));
     while satex::cli::cache::background::status(&cache).0 == "not started" && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }

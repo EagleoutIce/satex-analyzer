@@ -282,13 +282,13 @@ Text \label{a} more\index{x} and \label{b} then
     ),
 ];
 
-#[test]
-fn mwes_have_no_violations() {
+/// Part `k` of the MWEs, each without a violation.
+fn mwes_part(k: usize) {
     let installed = installed();
     crate::support::table(
-        MWES,
+        &crate::part(MWES, k).collect::<Vec<_>>(),
         |r| r.0,
-        |&(_, tag, source, initex)| {
+        |&&(_, tag, source, initex)| {
             if !initex && !installed {
                 return None;
             }
@@ -297,6 +297,7 @@ fn mwes_have_no_violations() {
         },
     );
 }
+parts!(mwes_have_no_violations => mwes_part);
 
 /// Every arm of an undecided `\ifcase` runs as its own path
 /// (tests/it/semantics.rs `an_undecided_ifcase_runs_every_arm`).

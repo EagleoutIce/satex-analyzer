@@ -118,32 +118,32 @@ fn reaches_its_end(tag: &str, dir: &Path, clean: bool) -> Result<(), String> {
 /// whose second run (the page count read back from the `.aux`, unknown) forked 95k times at
 /// `\maketitle` until `limits.line_steps` cut it, unseen by every test: none ran a template
 /// through its build.
-#[test]
-fn each_template_reaches_its_end_without_an_error() {
+fn templates_reach_their_end(k: usize) {
     if !crate::support::installed() {
         return;
     }
-    let failed: Vec<String> = (crate::crash::templates("templates-end").iter())
+    let failed: Vec<String> = (crate::crash::templates("templates-end", k).iter())
         .filter_map(|(id, dir)| reaches_its_end(id, dir, current(id)).err().map(|why| format!("{id}: {why}")))
         .collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+parts!(each_template_reaches_its_end_without_an_error => templates_reach_their_end);
 
 /// Intuition: the playground's examples are what a visitor runs first. Each reaches its end
 /// within the budget. Several show an error on purpose, so errors are not counted here.
-#[test]
-fn each_site_example_reaches_its_end() {
+fn site_examples_reach_their_end(k: usize) {
     if !crate::support::installed() {
         return;
     }
     let mut failed = Vec::new();
-    for (name, path) in crate::crash::site_examples() {
+    for (name, path) in crate::part(crate::crash::site_examples(), k) {
         let dir = crate::crash::folder(&format!("templates-site-{name}"), path.parent());
         std::fs::copy(&path, dir.join("main.tex")).expect("the example is copied");
         failed.extend(reaches_its_end(&format!("site-{name}"), &dir, false).err().map(|why| format!("{name}: {why}")));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+parts!(each_site_example_reaches_its_end => site_examples_reach_their_end);
 
 /// Intuition: options given to `satex new` are what the written header line passes, and the
 /// run that reads the new project reports the class it loaded with the version its file says.

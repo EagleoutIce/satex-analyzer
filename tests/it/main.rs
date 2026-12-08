@@ -7,6 +7,34 @@ static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Co
 // tests/ before the merge into one binary, so libtest schedules every
 // test across all cores and cargo links one test binary instead of 49.
 
+/// Parts a long list of documents splits into: `parts!` makes one test per part.
+pub const PARTS: usize = 8;
+
+/// `$name::part_0` … `part_7`: one test per part `k` of [`PARTS`], each calling `$run(k)`.
+/// A test that runs many documents one after the other ran minutes alone at the end of
+/// the suite; its parts run side by side, together on the same documents.
+/// Filters by the old name still match every part.
+macro_rules! parts {
+    ($(#[$meta:meta])* $name:ident => $run:ident) => {
+        $(#[$meta])*
+        mod $name {
+            #[test] fn part_0() { super::$run(0) }
+            #[test] fn part_1() { super::$run(1) }
+            #[test] fn part_2() { super::$run(2) }
+            #[test] fn part_3() { super::$run(3) }
+            #[test] fn part_4() { super::$run(4) }
+            #[test] fn part_5() { super::$run(5) }
+            #[test] fn part_6() { super::$run(6) }
+            #[test] fn part_7() { super::$run(7) }
+        }
+    };
+}
+
+/// Part `k` of `items`: every [`PARTS`]-th from the `k`-th, so the parts hold each item once.
+pub fn part<T>(items: impl IntoIterator<Item = T>, k: usize) -> impl Iterator<Item = T> {
+    items.into_iter().skip(k).step_by(PARTS)
+}
+
 mod assertions;
 mod bibdb;
 mod budgets;
