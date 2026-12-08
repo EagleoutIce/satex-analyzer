@@ -32,3 +32,17 @@ pub(crate) fn spread<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync)
             .collect()
     })
 }
+
+/// Waits up to 2 s for `done`. A lock this process released stays held while a process
+/// another thread spawns has yet to `exec`: the child holds a copy of every open file
+/// until then (with one thread spawning, 17 % of releases were still held right after,
+/// target/scratch/forkflock). So a test asks for released, not released at once.
+#[cfg(test)]
+pub(crate) fn eventually(mut done: impl FnMut() -> bool) -> bool {
+    (0..100).any(|_| {
+        done() || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            false
+        }
+    }) || done()
+}

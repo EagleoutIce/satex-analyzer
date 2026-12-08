@@ -618,7 +618,7 @@ mod tests {
         assert!(running(&dir) && status(&dir).0 == "running");
         assert!(stop(&dir).expect("stop"), "it was running");
         drop(held);
-        assert_eq!(status(&dir).0, "stopped");
+        assert!(crate::util::eventually(|| status(&dir).0 == "stopped"), "{}", status(&dir).0);
         assert_eq!(start(&cfg, &dir, &dir.join("missing")), Ok(None), "a stopped builder stays stopped");
         assert!(should_stop(&cfg, &dir));
         std::fs::remove_file(file(&dir, "stop")).unwrap();
