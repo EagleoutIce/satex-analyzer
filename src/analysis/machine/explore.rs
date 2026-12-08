@@ -2691,7 +2691,8 @@ impl Machine<'_> {
         let typed = crate::engine::env::typed!(self, syms);
         let (p, q) = (crate::engine::env::unknown_runs(head, &typed), crate::engine::env::unknown_runs(other, &typed));
         if pass && same_text(&p, &q) {
-            let mut text = p.to_vec();
+            let apart = crate::engine::env::unknown_runs_apart(head, other, &typed);
+            let mut text = apart.unwrap_or_else(|| p.to_vec());
             text.extend_from_slice(tail);
             return Some(text);
         }

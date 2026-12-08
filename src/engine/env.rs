@@ -4219,6 +4219,66 @@ pub fn unknown_runs(text: &[Token], typed: &Typed) -> std::rc::Rc<[Token]> {
     out.into()
 }
 
+/// [`unknown_runs`] of two texts that agree outside their runs. A run the
+/// texts spell differently keeps the tokens both spell alike at its start and
+/// end, and only the part between becomes one typed token: the five zeros a
+/// delimited argument counts after a differing digit keep their length, which
+/// one typed token of "at least one" would lose (a path of no such length
+/// then reads past the delimiter). Runs spelled alike collapse as before.
+/// `None` when the texts differ elsewhere. The differing parts join to one
+/// token of both classes, at least one character only where both are, of
+/// their length if they agree.
+pub fn unknown_runs_apart(a: &[Token], b: &[Token], typed: &Typed) -> Option<Vec<Token>> {
+    let split = |text: &[Token]| {
+        let mut segs: Vec<(bool, usize, usize)> = Vec::new();
+        for (i, t) in text.iter().enumerate() {
+            let run = typed.classify(t).is_some();
+            match segs.last_mut() {
+                Some(last) if run && last.0 => last.2 = i + 1,
+                _ => segs.push((run, i, i + 1)),
+            }
+        }
+        segs
+    };
+    let (sa, sb) = (split(a), split(b));
+    if sa.len() != sb.len() {
+        return None;
+    }
+    let toks = |t: &[Token]| t.iter().map(|t| t.tok).collect::<Vec<_>>();
+    let mut out = Vec::with_capacity(a.len());
+    for (x, y) in sa.iter().zip(&sb) {
+        let (ra, rb) = (&a[x.1..x.2], &b[y.1..y.2]);
+        if x.0 != y.0 {
+            return None;
+        }
+        if !x.0 {
+            if toks(ra) != toks(rb) {
+                return None;
+            }
+            out.extend_from_slice(ra);
+            continue;
+        }
+        if toks(ra) == toks(rb) {
+            out.extend(unknown_runs(ra, typed).iter());
+            continue;
+        }
+        let pre = ra.iter().zip(rb).take_while(|(p, q)| p.tok == q.tok).count().min(ra.len().min(rb.len()) - 1);
+        let room = ra.len().min(rb.len()) - 1 - pre;
+        let suf = ra.iter().rev().zip(rb.iter().rev()).take_while(|(p, q)| p.tok == q.tok).count().min(room);
+        let (ma, mb) = (&ra[pre..ra.len() - suf], &rb[pre..rb.len() - suf]);
+        // The differing parts: one token for either.
+        let (ca, cb) = (unknown_runs(ma, typed), unknown_runs(mb, typed));
+        let (&[ta], &[tb]) = (&ca[..], &cb[..]) else { return None };
+        let ((class, one), (other, more)) = (typed.classify(&ta)?, typed.classify(&tb)?);
+        // Lengths that differ stay open: a bound that grows each pass would never settle.
+        let len = text_len(typed.interner, &ta).filter(|&x| text_len(typed.interner, &tb) == Some(x));
+        out.extend_from_slice(&ra[..pre]);
+        out.extend(typed.text(class.union(other), one && more, len, ta.span));
+        out.extend_from_slice(&ra[ra.len() - suf..]);
+    }
+    Some(out)
+}
+
 /// [`join`] for the loop heads in [`crate::analysis::machine`].
 /// `binding` with any value, and where it held a macro the [`macro_hull`]
 /// of its meanings, else any meaning.

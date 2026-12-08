@@ -45,5 +45,3 @@ documents::pgfmath_signed_random_count_plus_a_constant_stays_in_range
 documents::tikz_bend_to_a_point_of_unknown_width_closes_the_picture
 # owner main session (found 2026-12-08, Sonnet MWE, root of the colorlet/tikz_nodes chain): a `\pgfmathparse` call that forks after two learning runs on constants is cut and gets the learned effect, `\pgfmathresult` widened to any dimension (calls.rs learned_cut/apply_learned, Written::Number), so xcolor reads text of no known shape: missing-number, runaway-argument, illegal-unit. Off with analysis.assume_call_learned_effect=false. MWEs S/wt-xcolor/m.
 termination::convergence::colorlet_of_a_learned_pgfmath_result
-# owner main session (2026-12-08, root of the xcolor chain): `\C#1#2#3#4#5#6:` over the fraction of `\strip@pt` of a dimension in 0..199pt (one unknown-digits token) reports extra-right-brace and runaway-argument; pdflatex is clean for every value.
-latex::digits_of_unknown_decimals_split_like_tex

@@ -34,6 +34,7 @@ The bounded set is `OneOf` for every kind (below). Code that does not inspect th
 
 - **Numbers through text.** `\the`, `\number` of a bounded number give one token of typed digits that carries its `Num`. A later scan reads the `Num` back, so a bound survives text and a recursion over it ends.
 - **Typed digits** stay inside the interval their name spells, even after a widening join.
+- **Loop heads keep the digits both passes spell where they differ.** Where two passes of a head differ only in digit runs, a run they spell differently keeps the tokens both spell alike at its start and end, and only the part between becomes one typed token, of a length only where both agree, so a bound that grows each pass still settles. The five zeros after a differing digit, which a delimited argument counts, keep their place.
 - **Typed digits of few numbers.** Texts that are each one number join to one token of typed digits over their hull. While the numbers fit `limits.value_set` the token also keeps the set (`OneOf`). A number scan reads the set back as it does a register's (`abs_exact`), so `\ifnum` decides member by member. An `\edef` that expands a macro of two texts to `7` or `70` so stays 7 or 70, not 7..70, and takes no path.
 - **One token of typed digits** is one number on a path. `\ifx` calls two macros equal when they hold the same tokens and all they hold of unknown is typed digits. Other unknown text may differ between copies.
 - **Tests.** `\ifnum` and `\ifdim` decide by the interval, `\ifpdfabsnum` by the interval of the absolute values.
