@@ -264,14 +264,14 @@ pub(super) struct Paths {
     parked: Vec<Config>,
     /// Paths that finished the drive's command, waiting for the others.
     done: Vec<Config>,
-    heads: Vec<Head>,
+    heads: std::collections::VecDeque<Head>,
     /// Number of waiting paths after the last [`Machine::crowd`] that could not join them all.
     crowded: usize,
     /// Loop entries by an identity that ignores content, with their pass counts.
     /// Kept across rewinds and when their heads are retired.
-    loops: Vec<Loop>,
+    loops: std::collections::VecDeque<Loop>,
     /// Loops summarized in this drive. A path that meets one again stops there.
-    stopped: Vec<Loop>,
+    stopped: std::collections::VecDeque<Loop>,
     /// Recursions widened past `recursion_depth`, each with the join of every
     /// path cut there. A path that adds nothing to the join stops.
     cut: Vec<(Span, Config)>,
@@ -1419,7 +1419,7 @@ impl Machine<'_> {
                 let top = levels.get(below).cloned().zip(here.state.input.iter().filter_map(place).nth(below));
                 let levels = levels[..below].to_vec();
                 let joined = here.clone_config();
-                paths.loops.push(Loop {
+                paths.loops.push_back(Loop {
                     id,
                     depth,
                     passes: 0,
@@ -1657,7 +1657,7 @@ impl Machine<'_> {
                 on(&here.key) || paths.parked.iter().chain(&paths.arrived).any(|p| on(&p.key))
             };
             paths.heads.retain(|h| h.progress >= progress && live(h));
-            paths.heads.push(Head { span, progress, config: here, passes: 0, arrivals: 0, bound });
+            paths.heads.push_back(Head { span, progress, config: here, passes: 0, arrivals: 0, bound });
             keep_last(&mut paths.heads, self.limits.loop_heads);
             self.out.loop_heads = self.out.loop_heads.max(paths.heads.len());
             return Next::Many(outcomes);
@@ -1808,7 +1808,7 @@ impl Machine<'_> {
         let of_id = |l: &Loop| l.id == id;
         let entry = paths.loops.iter().position(|l| of_id(l) && Some(l.recent) == stamp);
         let Some(l) = entry.or_else(|| paths.loops.iter().position(of_id)) else { return Next::None };
-        let mut summarized = paths.loops.swap_remove(l);
+        let mut summarized = paths.loops.swap_remove_back(l).expect("found above");
         let depth = summarized.depth;
         if self.cfg.verbose >= 4 {
             crate::util::progress::note!(
@@ -1833,7 +1833,7 @@ impl Machine<'_> {
         summarized.summed = self.env.assignments;
         let began = summarized.entry.clone();
         let written = here.env.differing_over(&began, |s| Some(self.env.at_fork(fork, s)), &self.env.walked);
-        paths.stopped.push(summarized);
+        paths.stopped.push_back(summarized);
         keep_last(&mut paths.stopped, self.limits.loop_heads);
         self.resume_config(fork, Config::new(here.state, joined.env, false));
         // A bound no pass changed stays. One that changed is widened to its end.
@@ -1893,13 +1893,13 @@ impl Machine<'_> {
                 Some((p, heads, k)) if *p == progress => {
                     match heads.contains(&at) {
                         true => *k += 1,
-                        false => heads.push(at),
+                        false => heads.push_back(at),
                     }
                     keep_last(heads, self.limits.loop_heads);
                     *k
                 }
                 recut => {
-                    *recut = Some((progress, vec![at], 0));
+                    *recut = Some((progress, [at].into(), 0));
                     0
                 }
             };
@@ -3977,7 +3977,8 @@ pub(crate) fn balanced(text: &[Token]) -> bool {
 }
 
 /// Keeps only the newest `n` entries of a drive's loop table ([`crate::project::config::Limits::loop_heads`]).
-fn keep_last<T>(table: &mut Vec<T>, n: u16) {
+/// A deque: entries hold path states, and dropping the front moves none of the others.
+fn keep_last<T>(table: &mut std::collections::VecDeque<T>, n: u16) {
     let excess = table.len().saturating_sub(usize::from(n.max(1)));
     table.drain(..excess);
 }
@@ -4249,5 +4250,21 @@ mod order_tests {
         assert_eq!(natural_order("a1", "a"), Ordering::Greater);
         assert_eq!(natural_order("a1b", "a1c"), Ordering::Less);
         assert_eq!(natural_order("x", "x"), Ordering::Equal);
+    }
+}
+
+#[cfg(test)]
+mod loop_table_tests {
+    /// Intuition: a drive remembers its newest `limits.loop_heads` loops, and
+    /// every new loop head past that forgets the oldest. Forgetting must not
+    /// move the others: a loop entry holds whole path states, and shifting
+    /// 511 of them per head made a fork per line quadratic in practice.
+    #[test]
+    fn forgetting_the_oldest_loop_moves_no_other() {
+        let mut table: std::collections::VecDeque<[u64; 64]> = (0..4).map(|i| [i; 64]).collect();
+        let newest: *const [u64; 64] = table.back().expect("four");
+        super::keep_last(&mut table, 3);
+        assert_eq!(table.iter().map(|e| e[0]).collect::<Vec<_>>(), [1, 2, 3], "the oldest goes");
+        assert!(std::ptr::eq(table.back().expect("three"), newest), "the others stay where they are");
     }
 }

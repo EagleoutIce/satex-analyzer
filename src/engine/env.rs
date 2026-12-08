@@ -3185,35 +3185,8 @@ impl Env {
                 }
             }
         }
-        // Past the bound, the name with the most distinct bindings is
-        // forgotten first: few-valued pairings (an operation stacked or
-        // not) are what tells the arms apart.
         let mut corr = Corr { syms: apart, arms };
-        while corr.arms.len() > self.sets.arms && corr.syms.len() > 2 {
-            let distinct = |n: usize| {
-                let mut seen: Vec<&Option<Binding>> = Vec::new();
-                for row in &corr.arms {
-                    if !seen.iter().any(|x| same_slot(x, &row[n])) {
-                        seen.push(&row[n]);
-                    }
-                }
-                seen.len()
-            };
-            let drop = (0..corr.syms.len()).max_by_key(|&n| distinct(n)).expect("names");
-            // The name goes from each row in place: a copy per round was most of a join's cost.
-            corr.syms.remove(drop);
-            let mut rows: Vec<Vec<Option<Binding>>> = Vec::new();
-            for mut row in std::mem::take(&mut corr.arms) {
-                row.remove(drop);
-                match rows.iter_mut().find(|r| r.iter().zip(&row).all(|(x, y)| same_slot(x, y))) {
-                    Some(r) => {
-                        *r = std::mem::take(r).into_iter().zip(row).map(|(x, y)| join(x, y, self.sets, None)).collect()
-                    }
-                    None => rows.push(row),
-                }
-            }
-            corr.arms = rows;
-        }
+        corr.reduce(self.sets);
         (corr.arms.len() >= 2 && corr.arms.len() <= self.sets.arms).then(|| Rc::new(corr))
     }
 
@@ -3489,6 +3462,28 @@ fn groups(marks: &[Mark]) -> Vec<(GroupKind, bool, Vec<Tok>)> {
 /// to an unknown one, unless `limits.meaning_set` says otherwise.
 pub const MAY_MEANINGS: usize = 5;
 
+/// The bindings one name holds in a join's arms, by class ([`same_slot`]): per arm
+/// its class, per class the first binding met.
+struct Classes {
+    ids: Vec<u32>,
+    reps: Vec<Option<Binding>>,
+}
+
+impl Classes {
+    fn of<'a>(cells: impl Iterator<Item = &'a Option<Binding>>) -> Classes {
+        let mut reps: Vec<Option<Binding>> = Vec::new();
+        let ids = (cells.map(|c| match reps.iter().position(|r| same_slot(r, c)) {
+            Some(k) => k as u32,
+            None => {
+                reps.push(c.clone());
+                reps.len() as u32 - 1
+            }
+        }))
+        .collect();
+        Classes { ids, reps }
+    }
+}
+
 /// How many meanings and how many values a join keeps as a set
 /// (`limits.meaning_set`, `limits.value_set`, `limits.interval_set`).
 /// What a join of paths kept of its arms: per arm, the bindings of the
@@ -3502,6 +3497,63 @@ pub struct Corr {
 }
 
 impl Corr {
+    /// Past `sets.arms` arms, the name with the most distinct bindings is
+    /// forgotten first: few-valued pairings (an operation stacked or not) are
+    /// what tells the arms apart. Arms then alike in every name merge.
+    /// Rows compare by class numbers ([`Classes`]), not by bindings: a join of
+    /// many arms compared every binding pair once per forgotten name.
+    fn reduce(&mut self, sets: SetLimits) {
+        let mut cls: Vec<Classes> =
+            (0..self.syms.len()).map(|n| Classes::of(self.arms.iter().map(|r| &r[n]))).collect();
+        while self.arms.len() > sets.arms && self.syms.len() > 2 {
+            let drop = (0..self.syms.len()).max_by_key(|&n| cls[n].reps.len()).expect("names");
+            self.syms.remove(drop);
+            cls.remove(drop);
+            // Per merged row: the old row it began as, and the row. A name whose join
+            // left a binding outside its class is compared by binding from then on.
+            // While no name is, a row's classes are its key.
+            let (mut rows, mut dirty): (Vec<(usize, Vec<Option<Binding>>)>, _) = (Vec::new(), vec![false; cls.len()]);
+            let mut keyed: crate::fixed::LookupMap<Vec<u32>, usize> = Default::default();
+            for (i, mut row) in std::mem::take(&mut self.arms).into_iter().enumerate() {
+                row.remove(drop);
+                let alike = |(f, r): &(usize, Vec<Option<Binding>>)| {
+                    (cls.iter().zip(&dirty).enumerate())
+                        .all(|(n, (c, &d))| if d { same_slot(&r[n], &row[n]) } else { c.ids[*f] == c.ids[i] })
+                };
+                let found = match dirty.contains(&true) {
+                    false => match keyed.entry(cls.iter().map(|c| c.ids[i]).collect()) {
+                        std::collections::hash_map::Entry::Occupied(e) => Some(*e.get()),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            e.insert(rows.len());
+                            None
+                        }
+                    },
+                    true => rows.iter().position(alike),
+                };
+                match found {
+                    Some(g) => {
+                        let (f, r) = &mut rows[g];
+                        for (n, (x, y)) in r.iter_mut().zip(row).enumerate() {
+                            *x = join(std::mem::take(x), y, sets, None);
+                            dirty[n] |= !same_slot(x, &cls[n].reps[cls[n].ids[*f] as usize]);
+                        }
+                    }
+                    None => rows.push((i, row)),
+                }
+            }
+            for (n, c) in cls.iter_mut().enumerate() {
+                *c = match dirty[n] {
+                    true => Classes::of(rows.iter().map(|(_, r)| &r[n])),
+                    false => Classes {
+                        ids: rows.iter().map(|(f, _)| c.ids[*f]).collect(),
+                        reps: std::mem::take(&mut c.reps),
+                    },
+                };
+            }
+            self.arms = rows.into_iter().map(|(_, r)| r).collect();
+        }
+    }
+
     /// Only the names at `keep`.
     fn project(&self, keep: &[usize]) -> Corr {
         let pick = |row: &Vec<Option<Binding>>| keep.iter().map(|&n| row[n].clone()).collect();
@@ -4663,6 +4715,71 @@ pub fn copied_text(meaning: &Meaning) -> Option<&std::rc::Rc<[Token]>> {
 
 #[cfg(test)]
 mod tests {
+    /// Intuition: forgetting names of a join's arms and merging the arms then
+    /// alike must not depend on how alike-ness is found. Rows compared by class
+    /// numbers give the same names and merged arms as comparing every binding
+    /// pair, as `correlated` did before (a join of many arms was quadratic in it).
+    #[test]
+    fn arms_reduce_by_classes_as_by_bindings() {
+        use super::{Binding, Corr, SetLimits, join, same_slot};
+        use crate::engine::value::Value;
+        let cell = |v: u64| {
+            Some(Binding {
+                value: Value::Int((v % 7) as i64),
+                ..Binding::builtin(crate::engine::tex::Meaning::Unknown)
+            })
+        };
+        let sets = SetLimits { arms: 6, ..SetLimits::default() };
+        let mut reduced = 0;
+        for seed in 0..40u64 {
+            // Name n holds one of n + 1 values, so names differ in how many they hold.
+            let (names, arms) = (2 + seed as usize % 6, 7 + seed as usize % 20);
+            let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let mut next = || {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                x >> 33
+            };
+            let rows: Vec<Vec<Option<Binding>>> =
+                (0..arms).map(|_| (0..names).map(|n| cell(next() % (n as u64 + 1))).collect()).collect();
+            let mut got = Corr { syms: (0..names as u32).collect(), arms: rows.clone() };
+            got.reduce(sets);
+            // The reference: every binding pair compared, every round.
+            let mut want = Corr { syms: (0..names as u32).collect(), arms: rows };
+            while want.arms.len() > sets.arms && want.syms.len() > 2 {
+                let distinct = |n: usize| {
+                    let mut seen: Vec<&Option<Binding>> = Vec::new();
+                    for row in &want.arms {
+                        if !seen.iter().any(|x| same_slot(x, &row[n])) {
+                            seen.push(&row[n]);
+                        }
+                    }
+                    seen.len()
+                };
+                let drop = (0..want.syms.len()).max_by_key(|&n| distinct(n)).expect("names");
+                want.syms.remove(drop);
+                let mut merged: Vec<Vec<Option<Binding>>> = Vec::new();
+                for mut row in std::mem::take(&mut want.arms) {
+                    row.remove(drop);
+                    match merged.iter_mut().find(|r| r.iter().zip(&row).all(|(x, y)| same_slot(x, y))) {
+                        Some(r) => {
+                            *r = std::mem::take(r).into_iter().zip(row).map(|(x, y)| join(x, y, sets, None)).collect()
+                        }
+                        None => merged.push(row),
+                    }
+                }
+                want.arms = merged;
+            }
+            assert_eq!(got.syms, want.syms, "seed {seed}");
+            reduced += usize::from(got.syms.len() < names);
+            let same = |a: &[Option<Binding>], b: &[Option<Binding>]| a.iter().zip(b).all(|(x, y)| same_slot(x, y));
+            assert!(
+                got.arms.len() == want.arms.len() && got.arms.iter().zip(&want.arms).all(|(a, b)| same(a, b)),
+                "seed {seed}"
+            );
+        }
+        assert!(reduced > 20, "most tables forget names: {reduced}");
+    }
+
     /// Bug guard for the fast path: the same set as sorting everything.
     #[test]
     fn distinct_sorted_is_sort_and_dedup() {

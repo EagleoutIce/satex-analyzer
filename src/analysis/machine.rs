@@ -3284,7 +3284,7 @@ pub(crate) type LineSeq = ((FileId, u32), u64, u64);
 pub(crate) type DigitsMade = (u64, u32);
 
 /// [`Scratch::recut`]: source progress, each cut head with its text left, times met again.
-pub(crate) type Recut = (u64, Vec<(Span, Vec<Place>)>, u32);
+pub(crate) type Recut = (u64, std::collections::VecDeque<(Span, Vec<Place>)>, u32);
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Place {
