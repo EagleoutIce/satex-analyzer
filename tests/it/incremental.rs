@@ -271,14 +271,15 @@ fn a_rerun_rejoins_the_last_run_where_the_preamble_left_the_build_file_alone() {
         return;
     }
     let alone = r"\def\copied{none}";
-    let (sum, skipped) = summed(alone, true);
-    assert!(skipped > 0, "the rerun ran the preamble again");
+    let (sum, most) = summed(alone, true);
+    assert!(most > 0, "the rerun ran the preamble again");
     assert_eq!((sum.clone(), 0), summed(alone, false), "a rejoined rerun writes what a full one writes");
     assert!(sum.as_deref().is_some_and(|s| s.trim_end().ends_with(":none:b") && !s.starts_with(':')), "{sum:?}");
     // The line before the document reads the sum: the rerun runs it, and copies this run's sum.
+    // It may skip the stretches after (the body's that read nothing of it), not that line.
     let read = r"\edef\copied{\notesum}";
     let (sum, skipped) = summed(read, true);
-    assert_eq!(skipped, 0, "the rerun skipped a stretch that read the build file's sum");
+    assert!(skipped < most, "the rerun skipped a stretch that read the build file's sum");
     assert_eq!((sum, 0), summed(read, false));
 }
 
@@ -299,8 +300,8 @@ fn a_rerun_rejoins_the_last_run_after_a_build_file_appeared() {
         return;
     }
     let alone = r"\def\copied{none}";
-    let (sum, skipped) = summed_as(alone, true, true);
-    assert!(skipped > 0, "the rerun ran the preamble again");
+    let (sum, most) = summed_as(alone, true, true);
+    assert!(most > 0, "the rerun ran the preamble again");
     assert_eq!((sum.clone(), 0), summed_as(alone, false, true), "a rejoined rerun writes what a full one writes");
     assert!(sum.as_deref().is_some_and(|s| s.trim_end().ends_with(":none:a") && !s.starts_with(':')), "{sum:?}");
     let other =
@@ -315,11 +316,11 @@ fn a_rerun_rejoins_the_last_run_after_a_build_file_appeared() {
     assert_eq!((sum, 0), summed_as(mention, false, true));
     let expand = r"\edef\later{\notesum}\def\copied{none}";
     let (sum, skipped) = summed_as(expand, true, true);
-    assert_eq!(skipped, 0, "the rerun skipped a rest that read the sum");
+    assert!(skipped < most, "the rerun skipped a rest that read the sum");
     assert_eq!((sum, 0), summed_as(expand, false, true));
     let same = r"\ifeof\notes\def\copied{none}\else\def\copied{none}\fi";
     let (sum, skipped) = summed_as(same, true, true);
-    assert_eq!(skipped, 0, "the rerun skipped a rest that tested the build file's stream");
+    assert!(skipped < most, "the rerun skipped a rest that tested the build file's stream");
     assert_eq!((sum, 0), summed_as(same, false, true));
 }
 
@@ -336,14 +337,86 @@ fn a_rerun_rejoins_inside_a_call_that_read_the_build_file() {
         return;
     }
     let alone = r"\def\copied{none}";
-    let (sum, skipped) = summed_in(alone, true, true, true);
-    assert!(skipped > 0, "the rerun ran the rest of the call again");
+    let (sum, most) = summed_in(alone, true, true, true);
+    assert!(most > 0, "the rerun ran the rest of the call again");
     assert_eq!((sum.clone(), 0), summed_in(alone, false, true, true), "a rejoined rerun writes what a full one writes");
     assert!(sum.as_deref().is_some_and(|s| s.trim_end().ends_with(":none:a") && !s.starts_with(':')), "{sum:?}");
     let expand = r"\edef\later{\notesum}\def\copied{none}";
     let (sum, skipped) = summed_in(expand, true, true, true);
-    assert_eq!(skipped, 0, "the rerun skipped a rest that read the sum");
+    assert!(skipped < most, "the rerun skipped a rest that read the sum");
     assert_eq!((sum, 0), summed_in(expand, false, true, true));
+}
+
+/// A build whose body writes label `two` as `1` once the `.aux` defines label `one`, else `0`, and
+/// `late` on its middle line, then writes `\seen` to `\jobname.sum`: three runs, the third
+/// reading `two` as `1`. Its last run, the steps that run skipped, and what it wrote to `.sum`.
+fn relabeled(late: &str, rejoin: bool) -> (Analysis, u64, Option<String>) {
+    let dir = crate::support::tmp_root().join(format!("incremental-relabel-{}-{}", late.len(), std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let lines: Vec<String> = (1..=12).map(|i| format!("Paragraph {i} has words in it.\n")).collect();
+    let (head, tail) = lines.split_at(6);
+    let text = format!(
+        r"\documentclass{{article}}
+\makeatletter
+\def\seen{{none}}
+\begin{{document}}
+\immediate\write\@auxout{{\string\newlabel{{two}}{{{{\ifx\r@one\undefined 0\else 1\fi}}{{1}}}}}}
+\immediate\write\@auxout{{\string\newlabel{{one}}{{{{1}}{{1}}}}}}
+Text.
+
+{}{late}
+{}
+\newwrite\sumout
+\immediate\openout\sumout=\jobname.sum
+\immediate\write\sumout{{\seen}}
+\immediate\closeout\sumout
+\end{{document}}
+",
+        head.join("\n"),
+        tail.join("\n")
+    );
+    std::fs::write(&main, &text).unwrap();
+    let mut cfg = crate::support::config();
+    // A state on every line that ends quiet, all of them kept.
+    (cfg.cache.rejoin, cfg.limits.checkpoint_steps, cfg.limits.checkpoints) = (rejoin, 1, 64);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let analysis = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    let sum = analysis.written.iter().find(|(name, _)| name.ends_with(".sum")).and_then(|(_, text)| text.clone());
+    (analysis, checkpoints.skipped, sum)
+}
+
+/// Intuition: a build reruns because a label changed, and only what reads that label runs
+/// otherwise. Once the rerun's state equals the last run's apart from the label's binding, the
+/// stretch up to its next read runs alike in both runs: the rerun goes on from the last run's
+/// state where that read begins (here the end, whose `.aux` check reads every label), with its
+/// own binding of the label. A body that reads the label on its middle line runs that line:
+/// what it got is the rerun's value, as in a full run.
+/// Bug pinned: a rerun rejoined the last run only in the preamble, so every build rerun ran its
+/// whole body again (a thesis: 498M steps, 210 s of its second run, the third never reached).
+#[test]
+fn a_rerun_rejoins_the_last_run_in_the_body_until_it_reads_a_changed_label() {
+    if !installed() {
+        return;
+    }
+    let full = |late| {
+        let (a, skipped, sum) = relabeled(late, false);
+        assert_eq!((a.build_runs, skipped), (3, 0), "without rejoining");
+        (said_but_steps(&a), sum)
+    };
+    let (a, skipped, sum) = relabeled("", true);
+    assert_eq!(a.build_runs, 3);
+    assert!(skipped > 0, "the rerun ran its body again");
+    assert_eq!(sum.as_deref().map(str::trim_end), Some("none"));
+    let rejoined = (said_but_steps(&a), sum);
+    assert_eq!(first_difference(&rejoined.0, &full("").0), None);
+    let late = r"\edef\seen{\r@two}";
+    let (a, _, sum) = relabeled(late, true);
+    assert_eq!(sum.as_deref().map(str::trim_end), Some("{1}{1}"), "the line that reads the label ran");
+    let (said, sum_full) = full(late);
+    assert_eq!((first_difference(&said_but_steps(&a), &said), sum), (None, sum_full));
 }
 
 /// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads
@@ -2024,7 +2097,7 @@ fn a_rerun_meets_the_run_before_in_a_file_it_numbered_apart() {
     let err = String::from_utf8_lossy(&out.stderr);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(err.contains("satex: build run 1 took"), "the build ran once: {err}");
-    let met = err.lines().filter(|l| l.starts_with("satex: state at ") && l.contains("chap.tex:")).count();
+    let met = err.lines().filter(|l| l.contains(" vs the last run") && l.contains("chap.tex:")).count();
     assert!(met > 0, "no checkpoint in the chapter compared with the run before");
 }
 

@@ -584,9 +584,9 @@ cache:  # the interpreted kernel and packages kept between runs
   document: true  # keep each document's whole analysis: an unchanged rerun executes nothing
     #! affects: speed
     #! example: off: every run reads the document again, its packages from their caches
-  rejoin: true  # a build's rerun goes on from the last run's state where the document begins once its own state equals it there, apart from names and streams the preamble left alone since
+  rejoin: true  # a build's rerun goes on from a later state of the last run once its own state equals the last run's, apart from names and streams the stretch between leaves alone
     #! affects: speed
-    #! example: off: a build file read in the preamble (a note column's `.slnc`) runs the rest of the preamble again in every rerun
+    #! example: off: every rerun runs its whole body again, and a build file read in the preamble (a note column's `.slnc`) the rest of the preamble
   index:  # packages `satex cache build` prepares, or, when
                             # empty, whatever ordinary runs already found
                             # expensive to interpret (measured, not a hand-picked list)

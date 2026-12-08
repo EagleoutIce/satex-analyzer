@@ -346,17 +346,19 @@ impl Distinct {
 /// step count at its current top-level command: what the run from any point on depended on
 /// is every entry with a later time. After an edit the last run's rest is reused only where
 /// it used nothing the new run holds differently. A copy of the table's owner (a checkpoint,
-/// a probe) keeps the time and starts without the times.
+/// a probe) keeps the time and starts without the times. The time runs ahead of the step count
+/// by `shift` where a run went on from a state of another ([`LastUse::track`]): it only grows.
 #[derive(Default)]
 pub struct LastUse {
     on: std::cell::Cell<bool>,
     now: std::cell::Cell<u64>,
+    shift: std::cell::Cell<u64>,
     last: std::cell::RefCell<Vec<u64>>,
 }
 
 impl Clone for LastUse {
     fn clone(&self) -> Self {
-        LastUse { now: self.now.clone(), ..LastUse::default() }
+        LastUse { now: self.now.clone(), shift: self.shift.clone(), ..LastUse::default() }
     }
 }
 
@@ -379,19 +381,35 @@ impl LastUse {
         self.on.replace(on)
     }
 
-    /// The time [`LastUse::note`] notes from now on.
+    /// The time [`LastUse::note`] notes from now on, at step `steps`.
     #[inline]
-    pub fn tick(&self, now: u64) {
-        self.now.set(now);
+    pub fn tick(&self, steps: u64) {
+        self.now.set(steps.wrapping_add(self.shift.get()));
+    }
+
+    /// Whether it notes uses.
+    pub fn on(&self) -> bool {
+        self.on.get()
+    }
+
+    /// The time [`LastUse::note`] notes.
+    pub fn now(&self) -> u64 {
+        self.now.get()
     }
 
     /// Notes every use from now on, on top of `last` (an earlier run's [`LastUse::times`],
-    /// which this one resumes at `now`: what that run used later, this one has not).
-    pub fn track(&self, mut last: Vec<u64>, now: u64) {
+    /// which this one resumes at time `now`, step `steps`: what that run used later, this one has not).
+    pub fn track(&self, mut last: Vec<u64>, now: u64, steps: u64) {
         last.iter_mut().for_each(|t| *t = (*t).min(now));
         self.on.set(true);
-        self.now.set(now);
+        self.set_clock(now, steps);
         *self.last.borrow_mut() = last;
+    }
+
+    /// Makes the time `now` at step `steps`, and the next ones as many steps later.
+    pub fn set_clock(&self, now: u64, steps: u64) {
+        self.now.set(now);
+        self.shift.set(now.wrapping_sub(steps));
     }
 
     /// Per entry, when it was last used, 0 for never.
@@ -399,14 +417,20 @@ impl LastUse {
         self.last.borrow().clone()
     }
 
+    /// The entries used at step `from` or later, with when, by entry.
+    pub fn since(&self, from: u64) -> Vec<(u32, u64)> {
+        let last = self.last.borrow();
+        (last.iter().enumerate()).filter(|&(_, &t)| t >= from).map(|(i, &t)| (i as u32, t)).collect()
+    }
+
     /// `mine` (a run's times up to step `now`, where it met the last run at that run's step
-    /// `was`) with what the last run's `rest` used from there on, as many steps later.
-    pub fn joined(mut mine: Vec<u64>, rest: &[u64], was: u64, now: u64) -> Vec<u64> {
-        mine.resize(mine.len().max(rest.len()), 0);
-        for (mine, &rest) in mine.iter_mut().zip(rest) {
-            if rest >= was {
-                *mine = (*mine).max(rest - was + now);
+    /// `was`) with what the last run's `rest` (entry, time) used from there on, as many steps later.
+    pub fn joined(mut mine: Vec<u64>, rest: impl IntoIterator<Item = (usize, u64)>, was: u64, now: u64) -> Vec<u64> {
+        for (i, rest) in rest.into_iter().filter(|&(_, t)| t >= was) {
+            if i >= mine.len() {
+                mine.resize(i + 1, 0);
             }
+            mine[i] = mine[i].max(rest - was + now);
         }
         mine
     }

@@ -33,9 +33,71 @@ struct Checkpoint<'a> {
     opens: bool,
     /// What copying the state allocated: the parts it does not share with the run.
     bytes: usize,
-    /// With `opens`: when the run last read or wrote each slot up to here, so the stretch a
-    /// later run skips by [`Machine::rejoin`] is known to leave a slot alone.
-    used: Option<Rc<(Vec<u64>, Vec<u64>)>>,
+    /// The slots the run used since the checkpoint before, so the stretch a later run skips by
+    /// [`Machine::rejoin`] is known to leave a slot alone.
+    used: Option<Rc<Uses>>,
+    /// The time of use here ([`crate::engine::env::LastUse`]), which the machine's copy does not keep.
+    clock: u64,
+}
+
+/// The slots a run read or wrote from step `since` on, each with when it last did, and those it
+/// met only for their kind ([`crate::engine::env::Env::kind_touched`]), sorted by slot.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Uses {
+    since: u64,
+    all: Vec<(u32, u64)>,
+    kind: Vec<(u32, u64)>,
+}
+
+impl Uses {
+    /// These uses, then `later`'s: one stretch.
+    fn then(&self, later: &Uses) -> Uses {
+        let merge = |a: &[(u32, u64)], b: &[(u32, u64)]| {
+            let mut v: Vec<(u32, u64)> = a.iter().chain(b).copied().collect();
+            v.sort_unstable();
+            // Of each slot the latest use, which sorts last.
+            v.reverse();
+            v.dedup_by_key(|u| u.0);
+            v.reverse();
+            v
+        };
+        Uses {
+            since: self.since.min(later.since),
+            all: merge(&self.all, &later.all),
+            kind: merge(&self.kind, &later.kind),
+        }
+    }
+
+    /// Whether `slot` was used at step `at` or later, in `of`.
+    fn after(of: &[(u32, u64)], slot: u32, at: u64) -> bool {
+        of.binary_search_by_key(&slot, |u| u.0).is_ok_and(|i| of[i].1 >= at)
+    }
+}
+
+/// `a`'s uses, then `b`'s, where `a` dropped some (`None`: none). Uses not known (a run that
+/// did not note them) leave the whole stretch not known.
+fn then_uses(a: Option<Option<Rc<Uses>>>, b: Option<Rc<Uses>>) -> Option<Rc<Uses>> {
+    match (a, b) {
+        (None, b) => b,
+        (Some(Some(a)), Some(b)) => Some(Rc::new(a.then(&b))),
+        _ => None,
+    }
+}
+
+/// Keeps the checkpoints `keep` says. A dropped one's uses go to the next one kept, so each
+/// still holds what the run used since the one before; those of the last dropped ones are returned.
+fn retain_uses(list: &mut Vec<Checkpoint>, mut keep: impl FnMut(&Checkpoint) -> bool) -> Option<Option<Rc<Uses>>> {
+    let mut carry = None;
+    for mut c in std::mem::take(list) {
+        match keep(&c) {
+            true => {
+                c.used = then_uses(carry.take(), c.used.take());
+                list.push(c);
+            }
+            false => carry = Some(then_uses(carry, c.used.take())),
+        }
+    }
+    carry
 }
 
 /// The checkpoints a run takes, and the drive it resumes with.
@@ -95,6 +157,8 @@ pub(super) struct Taking<'a> {
     next: u64,
     /// Step count at the last checkpoint.
     last: u64,
+    /// Its time of use ([`crate::engine::env::LastUse`]).
+    clock: u64,
     /// Whether this run already pinned a checkpoint for its edit.
     pinned: bool,
     /// Distance in lines from the last checkpoint on the way to the edit's line.
@@ -349,14 +413,18 @@ impl Machine<'_> {
         let budget = self.cfg.limits.checkpoint_memory.as_u64() as usize;
         let (steps, document) = (self.out.steps, self.out.document_depth.is_some());
         let opens = reading_file_after(&self.input, 1).is_some_and(|(mouth, _)| !document && opens_document(mouth));
-        let used = (opens && self.cfg.cache.rejoin)
-            .then(|| Rc::new((self.env.touched.times(), self.env.kind_touched.times())));
         let (gap, past) = match (&self.checkpoints.on, reading_file_after(&self.input, 1)) {
             (Some(taking), Some((mouth, _))) => (self.edit_gap(taking, mouth), self.past_edit(taking, mouth)),
             _ => (None, None),
         };
         let spliced = self.spliced();
         let Some(taking) = self.checkpoints.on.as_mut() else { return };
+        let clock = self.env.touched.now();
+        let since = std::mem::replace(&mut taking.clock, clock);
+        // Only while the run notes its uses ([`Checkpoints::plant`] does not).
+        let mut used = (self.cfg.cache.rejoin && self.env.touched.on()).then(|| {
+            Rc::new(Uses { since, all: self.env.touched.since(since), kind: self.env.kind_touched.since(since) })
+        });
         taking.log.extend(crate::project::overlay::log(true));
         let (toward, mut pinned) = (gap.is_some_and(|g| g > 0), gap.is_some() || past.is_some() || spliced);
         // The next one past the edit is on a later line of the edited file, none once that is read.
@@ -399,7 +467,7 @@ impl Machine<'_> {
         }
         let again = taking.list.pop_if(|_| machine.is_none());
         if toward {
-            taking.list.retain(|c| !c.toward);
+            used = then_uses(retain_uses(&mut taking.list, |c| !c.toward), used);
         } else {
             taking.list.iter_mut().for_each(|c| c.toward = false);
         }
@@ -412,20 +480,31 @@ impl Machine<'_> {
         let anchor = opens || built || document != taking.document;
         // Each command on the line that opens the document is nearer to it: the latest one stays.
         if opens {
-            taking.list.retain(|c| !c.opens);
+            used = then_uses(retain_uses(&mut taking.list, |c| !c.opens), used);
         }
         let reads = taking.log.len();
         taking.list.extend(match (machine, again) {
             (Some(machine), _) => {
                 let machine = disk::roundtrip(machine);
-                Some(Checkpoint { machine, drive, reads, pinned, toward, anchor, opens, bytes, used })
+                Some(Checkpoint { machine, drive, reads, pinned, toward, anchor, opens, bytes, used, clock })
             }
             // The same state, with the files as this run reads them.
             (None, Some(last)) => {
                 let machine = Machine { input: self.input.clone(), ..last.machine };
                 let (pinned, anchor, opens) = (last.pinned || pinned, last.anchor || anchor, last.opens || opens);
-                let used = used.or(last.used);
-                Some(Checkpoint { machine, drive, reads, pinned, toward, anchor, opens, bytes: last.bytes, used })
+                let used = then_uses(Some(last.used), used);
+                Some(Checkpoint {
+                    machine,
+                    drive,
+                    reads,
+                    pinned,
+                    toward,
+                    anchor,
+                    opens,
+                    bytes: last.bytes,
+                    used,
+                    clock,
+                })
             }
             (None, None) => None,
         });
@@ -441,8 +520,8 @@ impl Machine<'_> {
         if taking.prior.stale.is_empty() || taking.converged.is_some() || self.env.forking() || !self.scans.is_empty() {
             return;
         }
-        // A rerun's states before the document are kept to rejoin it there: past it they go.
-        if taking.prior.end.is_none() && !self.cfg.cache.reruns && self.out.document_depth.is_some() {
+        // A rerun's states are kept to rejoin it ([`Machine::rejoin`]).
+        if taking.prior.end.is_none() && !self.cfg.cache.reruns && !self.cfg.cache.rejoin {
             if let Some(t) = self.checkpoints.on.as_mut() {
                 t.prior.stale.clear();
             }
@@ -462,20 +541,20 @@ impl Machine<'_> {
         let mut old: Vec<Checkpoint> = taking.prior.stale.drain(..=i).collect();
         let total = taking.prior.steps;
         let Some(old) = old.pop() else { return };
-        if taking.prior.end.is_none() && self.cfg.cache.rejoin && old.machine.out.document_depth.is_none() {
+        if taking.prior.end.is_none() && self.cfg.cache.rejoin {
             let rejoined = self.rejoin(&old);
             if self.cfg.verbose >= 2 {
-                let why = rejoined.err().unwrap_or("goes on from the last run's state where the document begins");
+                let why = rejoined.err().unwrap_or("goes on from a later state of the last run");
                 crate::util::progress::note!("satex: rerun at {path}:{line} vs the last run's state: {why}");
             }
             return;
         }
-        let (reads, old) = (old.reads, old.machine);
+        let (reads, at, old) = (old.reads, old.clock, old.machine);
         let clock = std::time::Instant::now();
         let all = self.differences(&old, false);
         let differs = all.first().copied();
         let compared = clock.elapsed();
-        let differs = differs.or_else(|| self.splice(&old, reads).err());
+        let differs = differs.or_else(|| self.splice(&old, reads, at).err());
         if matches!(differs, Some("page so far" | "mode or pages" | "path state")) {
             self.lax_splice(&old, reads);
         }
@@ -505,7 +584,7 @@ impl Machine<'_> {
     /// end, and halts. `old` is the last run's state here, after `reads` of its log.
     /// Sound when the states are equal here and the edited lines left no token
     /// behind: the rest then runs alike, and records alike, in both runs.
-    fn splice(&mut self, old: &Machine, reads: usize) -> Result<(), &'static str> {
+    fn splice(&mut self, old: &Machine, reads: usize, at: u64) -> Result<(), &'static str> {
         let mut laps = crate::util::progress::Laps::new(self.cfg.verbose >= 2, "splice");
         let prior = self.checkpoints.on.as_mut().map(|t| &mut t.prior).ok_or("no checkpoints")?;
         let (Some(edit), true) = (prior.edit.clone(), prior.end.is_some()) else {
@@ -574,7 +653,7 @@ impl Machine<'_> {
         let delta = self.env.differing(&old.env);
         laps.lap("bindings");
         let prior = self.checkpoints.on.as_ref().map(|t| &t.prior).ok_or("no checkpoints")?;
-        if delta.iter().any(|&s| prior.used.get(s as usize).is_some_and(|&at| at >= old.out.steps)) {
+        if delta.iter().any(|&s| prior.used.get(s as usize).is_some_and(|&used| used >= at)) {
             return Err("bindings the rest reads");
         }
         // A recorded list is named by where it was made: the runs name one list alike only
@@ -586,7 +665,7 @@ impl Machine<'_> {
         // differ in length by the edit's reads, so the rest must not have come that near the log's bound.
         let longer = self.env.read_log_len().checked_sub(old.env.read_log_len()).ok_or("read log")?;
         if self.env.logging() != old.env.logging()
-            || !prior.end.as_ref().is_some_and(|e| e.env.read_log_alike(old.out.steps, longer))
+            || !prior.end.as_ref().is_some_and(|e| e.env.read_log_alike(at, longer))
         {
             return Err("read log");
         }
@@ -610,9 +689,10 @@ impl Machine<'_> {
         end.kp = self.kp.clone();
         end.started = self.started;
         // The rest used what the last run used from here on.
-        let (mine, was, now) = (self.env.use_times(), old.out.steps, self.out.steps);
+        let (mine, was, now) = (self.env.use_times(), at, self.env.touched.now());
         let Some(taking) = self.checkpoints.on.as_mut() else { return Err("no checkpoints") };
-        taking.used = Some(crate::engine::env::LastUse::joined(mine, &taking.prior.used, was, now));
+        taking.used =
+            Some(crate::engine::env::LastUse::joined(mine, taking.prior.used.iter().copied().enumerate(), was, now));
         taking.tail = taking.prior.log.get(reads..).unwrap_or_default().to_vec();
         taking.prior.end = None;
         let (new, at) = (&self.out.facts, &old.out.facts);
@@ -631,49 +711,29 @@ impl Machine<'_> {
         Ok(())
     }
 
-    /// Halts a build's rerun to go on from the last run's state `target` where the document begins
-    /// (an `opens` checkpoint), skipping the stretch from `old`, that run's state here. The rerun
-    /// resumed before a build file the preamble read, which it read anew. Sound when the states
-    /// are equal here apart from names and streams the stretch neither read nor wrote, and every
-    /// file the stretch read is what it found: the stretch then runs alike, and records alike, in
-    /// both runs. The target takes this run's records up to here and its bindings of those names.
+    /// Halts a build's rerun to go on from a later state of the last run, skipping the stretch
+    /// from `old`, that run's state here, to it. The rerun read a build file that changed. Sound
+    /// when the states are equal here apart from names and streams the stretch neither read nor
+    /// wrote, and every file the stretch read is what it found: the stretch then runs alike, and
+    /// records alike, in both runs. The latest such state is taken: the one before the stretch
+    /// first reads a name bound otherwise (a label the `.aux` changed). It takes this run's
+    /// records up to here and its bindings of those names.
     fn rejoin(&mut self, old: &Checkpoint) -> Result<(), &'static str> {
         let taking = self.checkpoints.on.as_ref().ok_or("no checkpoints")?;
-        let target = taking.prior.stale.iter().rev().find(|c| c.opens && c.used.is_some()).ok_or("no state ahead")?;
-        let (c, t) = (&old.machine, &target.machine);
-        let (used, kind) = target.used.as_deref().map_or((&[][..], &[][..]), |u| (&u.0[..], &u.1[..]));
-        let stretch = taking.prior.log.get(old.reads..target.reads).ok_or("read log")?.to_vec();
-        if !stretch.iter().all(crate::project::overlay::Read::holds) {
-            return Err("the stretch reads a changed file");
-        }
+        let c = &old.machine;
         if self.recording_package().is_some() || self.cacheable_load.is_some() || self.mode != c.mode {
             return Err("inside a load");
-        }
-        // The one Lua state went on with this run: the target's is not there to go on from.
-        if !crate::plugins::lua::in_step(t) {
-            return Err("Lua state");
         }
         if let Some(d) = self.differs_from(c, false) {
             return Err(d);
         }
-        // Streams the runs hold otherwise here: the stretch neither read nor set them, so it ran
-        // alike on either, and the end holds this run's ([`Machine::streams_read`]).
         let keys: std::collections::BTreeSet<i64> = self.streams.keys().chain(c.streams.keys()).copied().collect();
         let differ: Vec<i64> = keys.into_iter().filter(|n| self.streams.get(n) != c.streams.get(n)).collect();
         let (uses, writes) = (c.streams_used.get(), c.stream_writes);
-        let any = super::STREAM_SLOTS - 1;
-        let reads = |slot: usize| t.streams_read[slot].get() > uses;
-        let set = |n: i64| t.streams_written.get(&n).is_some_and(|&at| at > writes);
-        let touched = |n: i64| match n == super::ANY_STREAM {
-            true => t.streams_used.get() > uses || t.stream_writes > writes,
-            false => reads(super::stream_slot(n)) || reads(any) || set(n) || set(super::ANY_STREAM),
-        };
-        if differ.iter().any(|&n| touched(n)) {
-            return Err("streams the stretch uses");
-        }
         let streams = !differ.is_empty();
         let (since, parted) = (taking.since, taking.parted);
-        let named = t.last_named_cs != c.last_named_cs;
+        // The last name built differs only where the stretch builds one, which the end then holds.
+        let named = self.last_named_cs != c.last_named_cs;
         let view = |m: &Machine| {
             let mut p = provisional::comparable_state(m, false, parted);
             if streams {
@@ -686,7 +746,7 @@ impl Machine<'_> {
             }
             // Only a call's choices since its record count ([`Machine::learn_forks`]): the runs may
             // have made more before. The path's id only labels the texts it gives definitions, and
-            // the end takes the last run's. The last name built is the stretch's own where it built one.
+            // the end takes the last run's.
             (p.learn_forks, p.path_id) = (0, 0);
             p.call_recs = Rc::new(
                 p.call_recs
@@ -732,7 +792,7 @@ impl Machine<'_> {
         if self.env.logging() != c.env.logging() {
             return Err("read log");
         }
-        // The names bound otherwise, the stretch never used ([`crate::engine::env::Env::touched`]).
+        // The names bound otherwise ([`crate::engine::env::Env::touched`]).
         let mut delta = self.env.differing(&c.env);
         let aliased = (self.env.aliases.iter().chain(&c.env.aliases))
             .filter(|(k, _)| self.env.aliases.get(k) != c.env.aliases.get(k))
@@ -740,29 +800,80 @@ impl Machine<'_> {
         delta.extend(aliased);
         delta.sort_unstable();
         delta.dedup();
-        // A name the stretch met only for its kind (`\outer`, a conditional) is read alike where both bind it alike so.
-        let after = |times: &[u64], s: u32| times.get(s as usize).is_some_and(|&at| at >= c.out.steps);
-        let read: Vec<u32> = (delta.iter().copied())
-            .filter(|&s| after(used, s) || after(kind, s) && !self.env.kind_alike(&c.env, crate::engine::tex::Sym(s)))
-            .collect();
-        if !read.is_empty() {
-            if self.cfg.verbose >= 2 {
-                let names: Vec<String> =
-                    read.iter().take(8).map(|&s| self.out.interner.cs(crate::engine::tex::Sym(s))).collect();
-                crate::util::progress::note!(
-                    "satex: rerun: the stretch uses {} of {} names bound otherwise: {}",
-                    read.len(),
-                    delta.len(),
-                    names.join(" ")
-                );
+        // The stretch to `t`, used as `u`, leaves alone what differs here.
+        let alone = |t: &Checkpoint, u: &Uses| -> Result<(), &'static str> {
+            let t = &t.machine;
+            // The one Lua state went on with this run: the target's is not there to go on from.
+            if !crate::plugins::lua::in_step(t) {
+                return Err("Lua state");
             }
-            return Err("bindings the stretch uses");
+            // Streams the runs hold otherwise here: the stretch neither read nor set them, so it
+            // ran alike on either, and the end holds this run's ([`Machine::streams_read`]).
+            let reads = |slot: usize| t.streams_read[slot].get() > uses;
+            let set = |n: i64| t.streams_written.get(&n).is_some_and(|&at| at > writes);
+            let touched = |n: i64| match n == super::ANY_STREAM {
+                true => t.streams_used.get() > uses || t.stream_writes > writes,
+                false => {
+                    reads(super::stream_slot(n)) || reads(super::STREAM_SLOTS - 1) || set(n) || set(super::ANY_STREAM)
+                }
+            };
+            if differ.iter().any(|&n| touched(n)) {
+                return Err("streams the stretch uses");
+            }
+            if named && t.last_named_cs == c.last_named_cs {
+                return Err("path state");
+            }
+            // A name the stretch met only for its kind (`\outer`, a conditional) is read alike where both bind it alike so.
+            let at = old.clock;
+            let read = |&&s: &&u32| {
+                Uses::after(&u.all, s, at)
+                    || Uses::after(&u.kind, s, at) && !self.env.kind_alike(&c.env, crate::engine::tex::Sym(s))
+            };
+            if let Some(&s) = delta.iter().find(read) {
+                if self.cfg.verbose >= 2 {
+                    let name = self.out.interner.cs(crate::engine::tex::Sym(s));
+                    crate::util::progress::note!(
+                        "satex: rerun: the stretch to step {} uses {name}, of {} names bound otherwise",
+                        t.out.steps,
+                        delta.len()
+                    );
+                }
+                return Err("bindings the stretch uses");
+            }
+            // Lists go by name: one run's lists that start the other's mean there what they meant.
+            if !(self.kp.holds(&t.kp) || t.kp.holds(&self.kp)) {
+                return Err("lists numbered apart");
+            }
+            Ok(())
+        };
+        // The latest state ahead the stretch to which leaves alone what differs. Each one's uses
+        // go on from the one before: where they do not, what the stretch used is not known.
+        let (mut found, mut why, mut stretch, mut held) = (None, "no state ahead", None::<Uses>, old.reads);
+        for (i, t) in taking.prior.stale.iter().enumerate() {
+            let Some(u) = t.used.as_deref() else { break };
+            if u.since > if i == 0 { old.clock } else { taking.prior.stale[i - 1].clock } {
+                why = "uses not kept";
+                break;
+            }
+            let u = stretch.take().map_or_else(|| u.clone(), |s| s.then(u));
+            let log = taking.prior.log.get(held..t.reads).ok_or("read log")?;
+            if !log.iter().all(crate::project::overlay::Read::holds) {
+                why = "the stretch reads a changed file";
+                break;
+            }
+            held = t.reads;
+            if let Err(e) = alone(t, &u) {
+                why = e;
+                break;
+            }
+            found = Some((i, u.clone()));
+            stretch = Some(u);
         }
-        // Lists go by name: one run's lists that start the other's mean there what they meant.
+        let (i, u) = found.ok_or(why)?;
+        let target = &taking.prior.stale[i];
+        let t = &target.machine;
+        let stretch = taking.prior.log.get(old.reads..target.reads).ok_or("read log")?.to_vec();
         let more_lists = self.kp.holds(&t.kp);
-        if !(more_lists || t.kp.holds(&self.kp)) {
-            return Err("lists numbered apart");
-        }
         let mut end = Box::new(t.clone());
         let window = None;
         provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false)?;
@@ -773,6 +884,7 @@ impl Machine<'_> {
             end.kp = self.kp.clone();
         }
         // Counts go on from this run's: the stretch's own counted on top.
+        let reads = |slot: usize| t.streams_read[slot].get() > uses;
         let shift = |v: u64, by: (u64, u64)| (v + by.0).saturating_sub(by.1);
         let (by_uses, by_writes) = ((self.streams_used.get(), uses), (self.stream_writes, writes));
         let mut table = (*t.streams).clone();
@@ -803,18 +915,29 @@ impl Machine<'_> {
             (self.started, self.out.caching, self.out.run, self.out.since.clone());
         end.out.timings = self.out.timings.clone();
         let skipped = t.out.steps.saturating_sub(c.out.steps);
-        let joined = |mine: Vec<u64>, theirs: &[u64]| {
-            crate::engine::env::LastUse::joined(mine, theirs, c.out.steps, self.out.steps)
+        // Times of use go on from this run's: the stretch's own counted on top.
+        let (was, now) = (old.clock, self.env.touched.now());
+        let joined = |mine: Vec<u64>, theirs: &[(u32, u64)]| {
+            let theirs = theirs.iter().map(|&(s, at)| (s as usize, at));
+            crate::engine::env::LastUse::joined(mine, theirs, was, now)
         };
-        end.env.touched.track(joined(self.env.touched.times(), used), end.out.steps);
-        end.env.kind_touched.track(joined(self.env.kind_touched.times(), kind), end.out.steps);
+        let after = now + target.clock.saturating_sub(was);
+        end.env.touched.track(joined(self.env.touched.times(), &u.all), after, end.out.steps);
+        end.env.kind_touched.track(joined(self.env.kind_touched.times(), &u.kind), after, end.out.steps);
         let (mut input, mut drive) = (t.input.clone(), target.drive.clone());
         let source = self.checkpoints.on.as_ref().map(|t| t.source.clone()).ok_or("no checkpoints")?;
         reread(&t.out, &mut input, &mut drive, &stretch, &source, &mut HashMap::default())
             .map_err(|_| "a file open there changed")?;
         (end.input, drive.mark) = (input, end.out.steps);
+        if self.cfg.verbose >= 2 {
+            let at = reading_file_after(&end.input, 1).map(|(m, _)| (end.out.short_name(m.file), m.position().0));
+            crate::util::progress::note!(
+                "satex: rerun goes on from the last run's state at {at:?}, {skipped} steps on"
+            );
+        }
         let Some(taking) = self.checkpoints.on.as_mut() else { return Err("no checkpoints") };
-        taking.prior.stale.clear();
+        // The states after it stay: the run may meet them again.
+        taking.prior.stale.drain(..=i);
         // The drive loop keeps a checkpoint here and halts ([`Machine::spliced`]).
         (taking.rejoined, taking.skipped) = (Some(Box::new((*end, drive, stretch))), skipped);
         Ok(())
@@ -912,7 +1035,8 @@ fn thin(list: &mut Vec<Checkpoint>, every: &mut u64, most: usize, budget: usize)
         // Counted among the ones that may go, so the kept ones never shield their neighbours.
         let len = list.len();
         let mut n = list.iter().filter(|c| !kept(c)).count();
-        list.retain(|c| {
+        // The last stays, so no use is left over.
+        retain_uses(list, |c| {
             n -= usize::from(!kept(c));
             kept(c) || n % 2 == 0
         });
@@ -1343,21 +1467,22 @@ impl<'a> Checkpoints<'a> {
         if let (Some(then), Some((path, line))) = (self.hooks.preview.take(), &edit) {
             self.preview(&mut m, id, source, path, *line, then);
         }
-        // Not met, the last run's states go before this run, not after it: those before the
-        // document stay, where a rerun may go on from the last run's ([`Machine::rejoin`]).
-        if !self.meet && !self.cfg.cache.reruns {
-            // Only where there is a state to go on from: else they would only hold memory.
-            let target = old.iter().any(|c| c.opens && c.used.is_some());
-            old.retain(|c| self.cfg.cache.rejoin && target && c.machine.out.document_depth.is_none());
+        // Not met, the last run's states go before this run, not after it: they stay where a
+        // rerun may go on from them ([`Machine::rejoin`]).
+        if !self.meet && !self.cfg.cache.reruns && !self.cfg.cache.rejoin {
+            old.clear();
         }
         let next = m.out.steps + self.every;
         let edited = edit.as_ref().map(|(path, _)| path.clone());
+        // Uses are timed as the run resumed counts them ([`crate::engine::env::LastUse`]).
+        let now = m.env.touched.now().max(m.out.steps);
         let taking = Taking {
             list: std::mem::take(&mut self.list),
             log: std::mem::take(&mut self.log),
             every: self.every,
             next,
             last: m.out.steps,
+            clock: now,
             pinned: false,
             toward: u32::MAX,
             document: m.out.document_depth.is_some(),
@@ -1397,8 +1522,8 @@ impl<'a> Checkpoints<'a> {
             source: Rc::from(source),
         };
         m.checkpoints.on = Some(Box::new(taking));
-        m.env.touched.track(std::mem::take(&mut self.used), m.out.steps);
-        m.env.kind_touched.track(Vec::new(), m.out.steps);
+        m.env.touched.track(std::mem::take(&mut self.used), now, m.out.steps);
+        m.env.kind_touched.track(Vec::new(), now, m.out.steps);
         let (clock, from) = (std::time::Instant::now(), m.out.steps);
         m.stream(id, source);
         m.run_guarded();
@@ -1586,6 +1711,7 @@ impl<'a> Checkpoints<'a> {
             every: self.every,
             next: m.out.steps + self.every,
             last: m.out.steps,
+            clock: m.env.touched.now(),
             pinned: false,
             toward: u32::MAX,
             document: m.out.document_depth.is_some(),
@@ -1774,6 +1900,7 @@ impl<'a> Checkpoints<'a> {
                 continue;
             }
             let mut m = checkpoint.machine.clone();
+            m.env.touched.set_clock(checkpoint.clock, m.out.steps);
             m.input = input;
             // `limits.seconds` bounds the whole build, so a resumed run gets only
             // the time the earlier runs left. The limit only stops a run, it never changes its result.

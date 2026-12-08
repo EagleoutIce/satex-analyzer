@@ -2314,9 +2314,10 @@ pub struct Cache {
     /// Experimental: a build's rerun keeps the saved states of the run before and compares its
     /// own with them between paragraphs. `-vv` says how they differ. Nothing is reused yet.
     pub reruns: bool,
-    /// A build's rerun that resumed before a build file the preamble read (a note column's `.slnc`)
-    /// goes on from the last run's state where the document begins, once its own state equals the
-    /// last run's apart from names and streams nothing up to there used (`analysis::machine::Checkpoints`).
+    /// A build's rerun goes on from a later state of the last run once its own state equals the last
+    /// run's, apart from names and streams the stretch between neither read nor wrote: past a build
+    /// file the preamble read (a note column's `.slnc`), or in the body up to the next read of a
+    /// label the `.aux` changed (`analysis::machine::Checkpoints`).
     pub rejoin: bool,
     /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
     /// (its reads and its effect, in segments) and served where the state agrees with what it read.
