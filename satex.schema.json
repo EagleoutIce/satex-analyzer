@@ -3108,9 +3108,29 @@
           ],
           "x-example": "`\\pgfmathparse{sin(30)*2}` met again costs one step"
         },
+        "call_memo_uses": {
+          "default": 65536,
+          "description": "sites a recorded run may meet, repeats counted, before it keeps no effect and stops being recorded: an open recording costs at most this much",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "a tail recursion over thousands of rounds stops growing the log of the call around it"
+        },
+        "call_memo_values": {
+          "default": 16,
+          "description": "values the one read that tells merged runs apart may hold",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "a macro that tests a flag but writes the same either way keeps one effect for both"
+        },
         "call_memo_variants": {
           "default": 64,
-          "description": "kept effects per code and arguments, one per state they met",
+          "description": "kept effects per code and arguments. Effects alike but for one read merge, past it the least replayed gives way",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

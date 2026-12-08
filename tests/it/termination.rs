@@ -1537,11 +1537,30 @@ fn a_repeated_call_applies_its_kept_effect() {
     for a in [&kept, &ran] {
         assert!(crate::support::defined(a, "Kept") && !crate::support::maybe_defined(a, "Lost"));
     }
-    // The first call is only noted, the second keeps, three replay. The
-    // last one read `\\got` (an `\\xdef` looks at what it replaces), so it runs.
-    assert_eq!(kept.call_memo[1], 3, "{:?} kept, replayed, saved", kept.call_memo);
+    // The first call is only noted, the second keeps, four replay: the `\\xdef` asks only
+    // whether what it replaces is defined, which `\\gdef\\got{0}` leaves as it was.
+    assert_eq!(kept.call_memo[1], 4, "{:?} kept, replayed, saved", kept.call_memo);
     // Replays of the loop save three of the six runs, at least a third of all steps.
     assert!(kept.steps * 3 <= ran.steps * 2, "{} steps kept, {} run", kept.steps, ran.steps);
+}
+
+/// Intuition: a replay stands for the steps its run took, one more for its call. A run with
+/// replays inside keeps its steps without their extra ones, so replaying `\outer` (which replayed
+/// `\upto` inside) counts what running it counts, again one more. Bug pinned: the extra steps of
+/// nested replays piled up in the outer kept effect (10 steps apart for 6 replays).
+#[test]
+fn nested_replays_count_the_steps_a_run_takes() {
+    let [kept, ran] = memo_runs(
+        "\\countdef\\n=10 \\countdef\\m=11
+\\def\\upto#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<#1 \\expandafter\\step\\fi}\\step\\global\\m=\\n}}
+\\def\\outer#1{{\\upto{#1}\\upto{#1}\\xdef\\got{\\the\\m}}}
+\\upto{300}\\upto{300}
+\\outer{300}\\outer{300}\\outer{300}\\outer{300}
+",
+    );
+    assert!(kept.call_memo[1] >= 4, "{:?} kept, replayed, saved", kept.call_memo);
+    let apart = kept.tex_steps().abs_diff(ran.tex_steps());
+    assert!(apart <= kept.call_memo[1], "{apart} steps apart for {:?}", kept.call_memo);
 }
 
 /// Intuition: a replayed call stands for its run, also for what TeX read its arguments' tokens
@@ -1703,6 +1722,107 @@ fn many_variants_of_a_call_each_replay_their_own_state() {
     let a = Machine::analyze(&source, None, &cfg);
     assert!(crate::support::defined(&a, "Kept") && !crate::support::maybe_defined(&a, "Lost"));
     assert!(a.call_memo[1] > 0, "{:?} kept, replayed, saved", a.call_memo);
+}
+
+/// Runs `\work` once per state, each state a list of `\name=value` settings, with room for
+/// `variants` kept effects; returns the replays and whether the log of `\r` after each call
+/// is `want`. `\cnt` counts to 600 so each run is long enough to keep.
+fn memo_states(work: &str, states: &[&str], want: &str, variants: u16) -> (u64, bool) {
+    let calls: String = states.iter().map(|s| format!("{s} \\work\\xdef\\log{{\\log\\the\\r,}}\n")).collect();
+    let source = format!(
+        "{}\\countdef\\m=11 \\countdef\\r=12 \\countdef\\f=13 \\countdef\\g=14 \\def\\log{{}}
+\\def\\cnt#1{{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{{\\the\\numexpr#1+1\\expandafter}}\\else#1\\fi}}
+\\def\\work{{{work}}}
+\\m=99 \\work
+\\def\\log{{}}
+{calls}\\edef\\want{{{want}}}\\ifx\\log\\want \\def\\Kept{{}}\\else\\def\\Lost{{}}\\fi
+",
+        crate::support::PRELUDE,
+    );
+    let mut cfg = cfg(1_000_000_000);
+    cfg.limits.call_memo_steps = 500;
+    cfg.limits.call_memo_variants = variants;
+    let a = Machine::analyze(&source, None, &cfg);
+    (a.call_memo[1], crate::support::defined(&a, "Kept") && !crate::support::maybe_defined(&a, "Lost"))
+}
+
+/// Intuition: a call keeps at most `limits.call_memo_variants` effects. Ten states are kept
+/// in turn, then met again newest first: room for five replays the five newest, room for ten
+/// all ten. Bug pinned: 64 variants per call, 46 met per lookup on a thesis, most never replayed.
+#[test]
+fn kept_variants_stay_within_their_cap() {
+    let work = r"{\global\r=\numexpr\cnt0+\m\relax}";
+    let order: Vec<i32> = (0..10).chain((0..10).rev()).collect();
+    let states: Vec<String> = order.iter().map(|m| format!("\\m={m}")).collect();
+    let states: Vec<&str> = states.iter().map(String::as_str).collect();
+    let want: String = order.iter().map(|m| format!("{},", 600 + m)).collect();
+    assert_eq!(memo_states(work, &states, &want, 5), (5, true));
+    assert_eq!(memo_states(work, &states, &want, 10), (10, true));
+}
+
+/// Intuition: two runs that made the same effect and read alike but for `\f` merge into one
+/// kept effect for both values, so with room for one variant both replay. `\f=3` makes
+/// another effect: it is not covered, runs, and leaves 700 (its first run makes the `+100`
+/// site's fact and keeps nothing, the second evicts the merged variant, so `\f=1` runs last).
+/// Bug pinned: one value per variant, so a call alternating two states that do not matter to it
+/// ran every time.
+#[test]
+fn a_merged_variant_replays_for_each_value_it_met() {
+    let work = r"{\global\r=\numexpr\cnt0\ifnum\f>2 +100\fi\relax}";
+    let states = ["\\f=1", "\\f=2", "\\f=1", "\\f=2", "\\f=3", "\\f=3", "\\f=1"];
+    let want = "600,600,600,600,700,700,600,";
+    assert_eq!(memo_states(work, &states, want, 1), (2, true));
+}
+
+/// Intuition: runs that differ in two reads never merge: a guard of both values each would
+/// admit pairs no run met. `(1,1)` and `(2,2)` leave 600, the mixed pairs 700, each kept alone
+/// and then replayed, but `(1,2)`: its first run makes the `+100` site's fact and keeps nothing.
+/// Bug class pinned: a merge across two reads replays 600 for `(1,2)`.
+#[test]
+fn a_merge_never_covers_pairs_no_run_met() {
+    let work = r"{\global\r=\numexpr\cnt0\ifnum\f=\g\else+100\fi\relax}";
+    let pairs = ["\\f=1 \\g=1", "\\f=2 \\g=2", "\\f=1 \\g=2", "\\f=2 \\g=1"];
+    let states: Vec<&str> = pairs.iter().chain(&pairs).copied().collect();
+    let want = "600,600,700,700,".repeat(2);
+    assert_eq!(memo_states(work, &states, &want, 5), (3, true));
+}
+
+/// Intuition: a name the run assigns before it reads it is read as the run left it: its
+/// value outside does not split variants. `\tmp` holds other text before each call, which
+/// the call defines anew, so the calls after the first kept one replay. A read after a group
+/// restored `\tmp` sees the outside value again and still guards: `\outer` there must count.
+#[test]
+fn a_read_of_what_the_run_assigned_guards_nothing() {
+    let work = r"{\def\tmp{7}\global\r=\numexpr\cnt0+\tmp\relax}";
+    let states = ["\\def\\tmp{1}", "\\def\\tmp{2}", "\\def\\tmp{3}", "\\def\\tmp{4}"];
+    assert_eq!(memo_states(work, &states, "607,607,607,607,", 5), (3, true));
+    let work = r"{\begingroup\def\tmp{7}\endgroup\global\r=\numexpr\cnt0+\tmp\relax}";
+    let states = ["\\def\\tmp{1}", "\\def\\tmp{2}", "\\def\\tmp{1}", "\\def\\tmp{2}"];
+    assert_eq!(memo_states(work, &states, "601,602,601,602,", 5), (2, true));
+}
+
+/// Intuition: an open recording is bounded by the sites its run meets (`limits.call_memo_uses`),
+/// not only by its steps: past the bound it keeps nothing and its log stops growing, which is
+/// sound since a dropped recording is a miss. `\upto{300}` meets `\step` 300 times: room for
+/// 100 uses keeps nothing, the default room replays. Bug pinned: a recording open across a
+/// tail recursion grew its use log without bound (a fifth of a recursive loop's time).
+#[test]
+fn a_recording_past_its_uses_keeps_nothing() {
+    let source = format!(
+        "{}\\countdef\\n=10
+\\def\\upto#1{{{{\\n=0 \\def\\step{{\\advance\\n 1 \\ifnum\\n<#1 \\expandafter\\step\\fi}}\\step\\xdef\\got{{\\the\\n}}}}}}
+\\upto{{300}}\\upto{{300}}\\upto{{300}}\\upto{{300}}
+",
+        crate::support::PRELUDE
+    );
+    let replays = |uses: u32| {
+        let mut cfg = cfg(1_000_000_000);
+        cfg.limits.call_memo_steps = 500;
+        cfg.limits.call_memo_uses = uses;
+        Machine::analyze(&source, None, &cfg).call_memo[1]
+    };
+    assert!(replays(cfg(1).limits.call_memo_uses) > 0, "the default room keeps the loop");
+    assert_eq!(replays(100), 0, "300 uses do not fit in 100");
 }
 
 /// Misses of a definition in one place say little of its calls elsewhere:

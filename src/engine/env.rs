@@ -313,9 +313,11 @@ impl Clone for Distinct {
 }
 
 impl Distinct {
-    /// The names of `reads` (`sym | MORE | value << 31`), each once, sorted, with each bit
-    /// set where any of its reads had it.
-    fn of(&self, reads: impl Iterator<Item = u32>) -> Vec<u32> {
+    /// The names of `reads` (`sym | MORE | value << 31`, a [`Shadow`] mark above), each once
+    /// per mark, sorted by name, with each bit set where any of its reads under that mark had
+    /// it. A name read under its own write and also before keeps both: they part differently
+    /// for records begun before and after that write.
+    fn of(&self, reads: impl Iterator<Item = u64>) -> Vec<u64> {
         let pass = self.pass.get().wrapping_add(1);
         let mut met = self.met.borrow_mut();
         if pass == 0 {
@@ -323,21 +325,21 @@ impl Distinct {
         }
         self.pass.set(pass.max(1));
         let pass = pass.max(1);
-        let mut out: Vec<u32> = Vec::new();
+        let mut out: Vec<u64> = Vec::new();
         for r in reads {
-            let sym = (r & !PARTS) as usize;
+            let sym = (r as u32 & !PARTS) as usize;
             if sym >= met.len() {
                 met.resize(sym + 1, (0, 0));
             }
             match met[sym] {
-                (p, at) if p == pass => out[at as usize] |= r & PARTS,
+                (p, at) if p == pass && out[at as usize] >> 32 == r >> 32 => out[at as usize] |= r & u64::from(PARTS),
                 _ => {
                     met[sym] = (pass, out.len() as u32);
                     out.push(r);
                 }
             }
         }
-        out.sort_unstable_by_key(|r| r & !PARTS);
+        out.sort_unstable_by_key(|r| *r as u32 & !PARTS);
         out
     }
 }
@@ -442,10 +444,11 @@ impl LastUse {
 /// in a way no assignment replays (`odd`).
 #[derive(Clone, Default)]
 struct MemoLog {
-    reads: Vec<u32>,
+    /// Each read, its [`Shadow`] mark in the high half.
+    reads: Vec<u64>,
     /// Parts of `reads` an ended record took each name of once, by start:
     /// their end and those names, so a record around it reads no part twice.
-    parts: std::collections::BTreeMap<usize, (usize, Rc<[u32]>)>,
+    parts: std::collections::BTreeMap<usize, (usize, Rc<[u64]>)>,
     pre: Vec<(u32, Option<Binding>)>,
     at: LookupMap<u32, usize>,
     floor: usize,
@@ -453,6 +456,48 @@ struct MemoLog {
     locals: Vec<u32>,
     odd: u64,
     full: bool,
+    shadow: Shadow,
+}
+
+/// Per slot, the `pre` index (plus one) of the assignment its value has come from since, in
+/// epoch `epoch`: a read is marked with it, and a record begun before that assignment sees
+/// what it wrote itself, so the read guards nothing there ([`Env::memo_since`]). Any other
+/// write (a group's restore, a refinement) clears it. A clone starts empty: nothing hidden.
+#[derive(Default)]
+struct Shadow {
+    epoch: u32,
+    at: Vec<(u32, u32)>,
+}
+
+impl Clone for Shadow {
+    fn clone(&self) -> Self {
+        Shadow::default()
+    }
+}
+
+impl Shadow {
+    fn set(&mut self, sym: u32, at: u32) {
+        let i = sym as usize;
+        if i >= self.at.len() {
+            if at == 0 {
+                return;
+            }
+            self.at.resize(i + 1, (0, 0));
+        }
+        self.at[i] = (self.epoch, at);
+    }
+
+    /// The mark of a read of `sym` now: 0 where no assignment of this epoch made its value.
+    fn mark(&self, sym: u32) -> u64 {
+        self.at.get(sym as usize).filter(|a| a.0 == self.epoch).map_or(0, |a| u64::from(a.1))
+    }
+
+    fn next(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.at.clear();
+        }
+    }
 }
 
 /// Where a record's part of the [`MemoLog`] begins.
@@ -1365,7 +1410,8 @@ impl Env {
                 memo.reads.clear();
                 memo.parts.clear();
             } else if !memo.full {
-                memo.reads.push(sym | part);
+                let mark = memo.shadow.mark(sym);
+                memo.reads.push(mark << 32 | u64::from(sym | part));
             }
         }
     }
@@ -1459,9 +1505,11 @@ impl Env {
                 self.memo_on.set(false);
                 // The read log keeps its buffer: it grows to millions of entries per record.
                 let memo = self.memo.get_mut();
-                let (odd, mut reads) = (memo.odd, std::mem::take(&mut memo.reads));
+                let (odd, mut reads, mut shadow) =
+                    (memo.odd, std::mem::take(&mut memo.reads), std::mem::take(&mut memo.shadow));
                 reads.clear();
-                *memo = MemoLog { odd, reads, ..MemoLog::default() };
+                shadow.next();
+                *memo = MemoLog { odd, reads, shadow, ..MemoLog::default() };
             }
         }
     }
@@ -1483,7 +1531,7 @@ impl Env {
         memo.reads.get(from.reads..)?;
         // The log's own reads and the parts ended records took, a part that
         // overlaps the last one skipped: the log has its reads.
-        let mut pieces: Vec<&[u32]> = Vec::new();
+        let mut pieces: Vec<&[u64]> = Vec::new();
         let mut at = from.reads;
         for (&start, (stop, names)) in memo.parts.range(from.reads..) {
             if start < at {
@@ -1494,9 +1542,17 @@ impl Env {
         }
         pieces.push(&memo.reads[at..end]);
         let logged = self.distinct.of(pieces.into_iter().flatten().copied());
+        // A read of a value this record assigned before it read it sees the run's own write.
+        let mut met: Vec<u32> = Vec::new();
+        for r in logged.iter().filter(|&&r| (r >> 32) as usize <= from.pre).map(|&r| r as u32) {
+            match met.last_mut() {
+                Some(last) if *last & !PARTS == r & !PARTS => *last |= r & PARTS,
+                _ => met.push(r),
+            }
+        }
         let reads: Vec<(u32, bool)> =
-            logged.iter().filter(|&r| r & MORE != 0).map(|r| (r & !PARTS, r >> 31 == 1)).collect();
-        let kinds: Vec<u32> = logged.iter().filter(|&r| r & PARTS == 0).copied().collect();
+            met.iter().filter(|&r| r & MORE != 0).map(|r| (r & !PARTS, r >> 31 == 1)).collect();
+        let kinds: Vec<u32> = met.into_iter().filter(|&r| r & PARTS == 0).collect();
         // The parts inside this one are in it.
         drop(memo.parts.split_off(&from.reads));
         memo.parts.insert(from.reads, (end, logged.into()));
@@ -1562,8 +1618,8 @@ impl Env {
         }
         let log = self.read_log.borrow();
         self.read_asked.set(log.len());
-        let syms = self.distinct.of((from <= log.len()).then(|| log.iter_from(from))?.map(|r| r.0));
-        Some(syms.into_iter().map(Sym).collect())
+        let syms = self.distinct.of((from <= log.len()).then(|| log.iter_from(from))?.map(|r| u64::from(r.0)));
+        Some(syms.into_iter().map(|r| Sym(r as u32)).collect())
     }
 
     /// Of `syms` (sorted), those read since the log was `from` long while
@@ -1681,7 +1737,8 @@ impl Env {
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Defined);
         }
-        !matches!(self.slot(sym).map(|b| &b.meaning), None | Some(Meaning::Undefined))
+        // Its kind says whether it is defined: a call that asks parts no kept effect by the rest.
+        !matches!(self.slot_kind(sym).map(|b| &b.meaning), None | Some(Meaning::Undefined))
     }
 
     /// Whether `sym` has a meaning on every path. If a join left it undefined
@@ -1915,6 +1972,12 @@ impl Env {
     fn set_tracked(&mut self, sym: Sym, mut binding: Binding, global: bool, writes: u8) {
         let i = sym.0 as usize;
         self.log(i);
+        if self.memo_on.get() {
+            let memo = self.memo.get_mut();
+            if let Some(&at) = memo.at.get(&sym.0).filter(|_| !memo.full) {
+                memo.shadow.set(sym.0, at as u32 + 1);
+            }
+        }
         self.assignments += 1;
         if !self.slots.get(i).and_then(Option::as_ref).is_some_and(|b| {
             b.meaning == binding.meaning && same_value(&b.value, &binding.value) && b.may == binding.may
@@ -2485,6 +2548,7 @@ impl Env {
                 memo.at.insert(i as u32, memo.pre.len());
                 memo.pre.push((i as u32, self.slots.get(i).cloned().flatten()));
             }
+            memo.shadow.set(i as u32, 0);
         }
         if self.tracking.get() {
             let mut reads = self.reads.borrow_mut();
@@ -3476,7 +3540,7 @@ impl Default for SetLimits {
 /// set of meanings), value and certainty.  Which definitions made them does
 /// not count: it is what a use depends on, not what it sees.
 /// The same binding in every part a join looks at, definition sites too.
-fn identical(a: &Option<Binding>, b: &Option<Binding>) -> bool {
+pub(crate) fn identical(a: &Option<Binding>, b: &Option<Binding>) -> bool {
     same_slot(a, b)
         && match (a, b) {
             (Some(x), Some(y)) => x.defs == y.defs && x.global == y.global && x.may == y.may,
@@ -5105,6 +5169,23 @@ mod tests {
         assert_eq!(reads(inner), [(1, true), (2, false)], "the inner record logs its own reads");
         env.memo_read(3, false);
         assert_eq!(reads(outer), [(1, true), (2, true), (3, false)]);
+    }
+
+    /// Intuition: a name a record assigned before it read it is read as the record left it, so
+    /// the read guards nothing there; a record begun after that assignment met the value and
+    /// keeps the read. Pins that a scratch macro defined anew by a call does not part its
+    /// kept effects, and that a call inside still guards on it.
+    #[test]
+    fn a_read_of_an_own_assignment_guards_only_records_begun_after_it() {
+        let mut env = Env::with_capacity(8);
+        let outer = env.memo_open();
+        env.memo_read(4, true);
+        env.set(Sym(5), Binding::builtin(Meaning::Unknown), false);
+        let inner = env.memo_open();
+        env.memo_read(5, true);
+        let reads = |m| env.memo_since(m).expect("log").0;
+        assert_eq!(reads(inner), [(5, true)], "the inner record met the value");
+        assert_eq!(reads(outer), [(4, true)], "the outer record made it");
     }
 
     /// The write log is bounded by the names and group depths it holds, not

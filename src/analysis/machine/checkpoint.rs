@@ -1610,6 +1610,10 @@ impl<'a> Checkpoints<'a> {
             self.ran = (m.out.steps, m.out.steps);
         }
         laps.lap("texts");
+        if self.cfg.verbose >= 2 && m.memo_stats[0] > 0 {
+            let stats = (super::calls::MEMO_STATS.iter().zip(m.memo_stats)).map(|(what, n)| format!("{n} {what}"));
+            crate::util::progress::note!("satex: kept effects: {}", stats.collect::<Vec<_>>().join(", "));
+        }
         if self.cfg.verbose >= 2 && m.out.call_memo_carried[0] > 0 {
             let [kept, replayed, steps] = m.out.call_memo_carried;
             let misses = (super::calls::MISFITS.iter().zip(m.memo_misses))

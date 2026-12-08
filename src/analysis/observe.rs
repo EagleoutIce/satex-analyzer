@@ -468,7 +468,7 @@ impl NameRead {
 /// A name a call in the document body read.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NameRead {
-    name: crate::engine::tex::Sym,
+    pub(crate) name: crate::engine::tex::Sym,
     /// The contents of the call's braced arguments.
     parts: std::rc::Rc<[String]>,
     call: crate::engine::tex::Sym,
@@ -620,11 +620,16 @@ fn within(name: &str, args: &[String]) -> Option<(String, String, String)> {
 /// A name a body call read, used, tested, or taken by `\let`: matched
 /// against what written lines define once the run has ended.
 pub fn read_name(m: &mut Machine, name: &str) {
+    let name = m.intern(name);
+    read_sym(m, name);
+}
+
+/// [`read_name`] of an interned name: a replayed call reads again what its run read.
+pub fn read_sym(m: &mut Machine, name: crate::engine::tex::Sym) {
     if m.line_defined.is_some() || m.package().is_some() || m.reading_format() {
         return;
     }
     let Some((call, span)) = m.file_call else { return };
-    let name = m.intern(name);
     let recent = m.name_reads.list.iter().rev().take(8).any(|r| r.name == name && r.span == span);
     if !recent {
         let context = m.occurrence_context();

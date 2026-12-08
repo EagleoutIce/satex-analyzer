@@ -164,6 +164,8 @@ pub struct Limits {
     pub call_memo_steps: u32,
     /// A run longer than this keeps no effect, and stops being recorded.
     pub call_memo_longest: u64,
+    /// Sites a recorded run may meet (with repeats) before it keeps nothing and stops being recorded.
+    pub call_memo_uses: u32,
     /// Writes logged since the last token read from a file before the log
     /// is folded to one entry per name and group depth.
     pub write_log: u64,
@@ -171,8 +173,10 @@ pub struct Limits {
     /// unclean before its calls are no longer recorded, until it is probed
     /// again after `probes << n` such calls (`n`: times it ran out).
     pub call_memo_probes: u16,
-    /// Kept effects per code and arguments, one per state met.
+    /// Kept effects per code and arguments: past it the coldest gives way.
     pub call_memo_variants: u16,
+    /// Values one read of a merged kept effect may hold.
+    pub call_memo_values: u16,
     /// Calls met once that are remembered, to record a call only when met again.
     pub call_memo_entries: u32,
     /// What the kept effects may hold in all: past it the least recently used give way.
@@ -364,9 +368,11 @@ impl Limits {
             "call_learn_forks" => self.call_learn_forks.into(),
             "call_memo_steps" => self.call_memo_steps.into(),
             "call_memo_longest" => self.call_memo_longest,
+            "call_memo_uses" => self.call_memo_uses.into(),
             "write_log" => self.write_log,
             "call_memo_probes" => self.call_memo_probes.into(),
             "call_memo_variants" => self.call_memo_variants.into(),
+            "call_memo_values" => self.call_memo_values.into(),
             "call_memo_entries" => self.call_memo_entries.into(),
             "call_memo_bytes" => self.call_memo_bytes.as_u64(),
             "call_memo_carry" => self.call_memo_carry.into(),
@@ -484,9 +490,11 @@ impl Default for Limits {
             call_learn_forks: 2,
             call_memo_steps: 200,
             call_memo_longest: 200_000,
+            call_memo_uses: 65_536,
             write_log: 1 << 20,
             call_memo_probes: 8,
             call_memo_variants: 64,
+            call_memo_values: 16,
             call_memo_entries: 100_000,
             call_memo_bytes: bytesize::ByteSize::gib(1),
             call_memo_carry: 0,

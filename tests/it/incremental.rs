@@ -2225,7 +2225,9 @@ fn a_carried_effect_that_read_what_the_aux_changed_runs_again() {
     assert!(rerun.call_memo_carried[1] > 0, "the pure calls replay: {:?}", rerun.call_memo_carried);
     assert_eq!(text_of(rerun_off, "got"), "300x");
     assert_eq!(text_of(rerun, "got"), "300x", "the first run's effect replayed");
-    assert!(rerun.tex_steps().abs_diff(rerun_off.tex_steps()) <= rerun.call_memo[1]);
+    let memo = |a: &Analysis| (a.steps, a.call_memo, a.call_memo_carried);
+    let apart = rerun.tex_steps().abs_diff(rerun_off.tex_steps());
+    assert!(apart <= rerun.call_memo[1], "{apart} apart: {:?} {:?}", memo(rerun), memo(rerun_off));
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 

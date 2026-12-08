@@ -116,11 +116,13 @@ pub(crate) struct MemoStart {
     /// TeX's steps at the start ([`super::Analysis::tex_steps`]): a run counts what the
     /// replays inside it stood for, so a replay of it stands for all a run takes.
     steps: u64,
+    /// Replays before the start ([`Machine::memo_steps`]).
+    replays: u64,
     counts: Counts,
     stand: Stand,
     /// [`Machine::natural`]'s looks at the start.
     looks: u64,
-    facts: [usize; 12],
+    facts: [usize; 13],
     /// The kept effect this run checks (`limits.call_memo_verify`).
     verify: Option<(Rc<Memo>, Sym)>,
     /// [`Machine::memo_said`]'s length at the start.
@@ -159,6 +161,15 @@ pub(crate) struct Memo {
     stand: Stand,
     /// Each name read, whether more than its meaning, and what it held.
     reads: Vec<(u32, bool, Option<Part>)>,
+    /// More values one read (by index) may hold: runs that differed only there made the same
+    /// effect, so it stands for each ([`merged`]). One read at most: a second would admit
+    /// pairs no run met.
+    more: Vec<(u32, Option<Part>)>,
+    /// Its heat: replays since kept, on top of the heat of the variant that last gave way when
+    /// it came (frequency with dynamic aging): the hottest stay, a newcomer competes with the
+    /// ones that stayed instead of losing to them at once ([`Memos::hold`]).
+    #[serde(skip)]
+    hits: std::cell::Cell<u32>,
     /// Each name read for its kind alone ([`crate::engine::env::Env::kind`]), and that kind.
     kinds: Vec<(u32, crate::engine::env::Kind)>,
     /// The names the run gave the read log of enclosing records
@@ -172,6 +183,9 @@ pub(crate) struct Memo {
     /// so uses do not depend on which calls were replayed. A loop meets few sites many times.
     #[serde(with = "crate::fixed::shared")]
     uses: Rc<[(Use, u32)]>,
+    /// Names the run read at a call in the user's files ([`crate::analysis::observe::read_name`]),
+    /// matched to the labels once the run ended: a replay reads them at its own call.
+    names: Rc<[Sym]>,
     writes: Vec<(Sym, Binding, bool)>,
     /// A run that closed its caller's group ends there: its `\\endgroup`, and
     /// the tokens its text had left to read. A replay closes the group and reads them.
@@ -194,10 +208,11 @@ impl Memo {
         type List = Option<crate::engine::mode::Natural>;
         size_of::<Memo>() + size_of::<Option<List>>() - size_of::<Option<Rc<List>>>()
             + self.args.iter().map(|a| tokens(a)).sum::<usize>()
-            + self.reads.len() * size_of::<(u32, bool, Option<Binding>)>()
+            + (self.reads.len() + self.more.len()) * size_of::<(u32, bool, Option<Binding>)>()
             + size_of_val(&self.kinds[..])
             + self.logged.as_ref().map_or(0, |l| size_of_val(&l[..]))
             + size_of_val(&self.uses[..])
+            + size_of_val(&self.names[..])
             + size_of_val(&self.writes[..])
             + self.rest.as_ref().map_or(0, |r| tokens(&r.1))
     }
@@ -230,11 +245,13 @@ impl Memos {
         self.order.insert(self.tick, key);
     }
 
-    /// Keeps `memo` for `key`. Past `variants` the key's least recently used one gives way,
-    /// past `cap` bytes the least recently used keys. One larger than `cap` is kept alone.
-    fn hold(&mut self, key: u64, memo: Memo, variants: usize, cap: usize) -> Rc<Memo> {
-        let bytes = memo.bytes();
-        while self.bytes + bytes > cap {
+    /// Keeps `memo` for `key`: merged into a variant of the same effect where one read alone
+    /// tells them apart ([`merged`], up to `values` values), else as a variant of its own.
+    /// Past `variants` the coldest one gives way ([`Memo::hits`], the least recently used
+    /// among equals), past `cap` bytes the least recently used keys. One larger than `cap`
+    /// is kept alone.
+    fn hold(&mut self, key: u64, memo: Memo, (variants, values, cap): (usize, usize, usize)) -> (Rc<Memo>, Held) {
+        while self.bytes + memo.bytes() > cap {
             let Some((_, old)) = self.order.pop_first() else { break };
             self.used.remove(&old);
             self.sieves.remove(&old);
@@ -243,11 +260,31 @@ impl Memos {
         }
         let kept = self.map.entry(key).or_default();
         let mut sieve = self.sieves.remove(&key);
+        let mut held = Held::New;
+        let mut age = 0;
+        let memo = match kept.iter().enumerate().find_map(|(i, e)| Some((i, merged(e, &memo, values)?))) {
+            Some((i, m)) => {
+                let old = kept.remove(i);
+                sieve.iter_mut().for_each(|s| s.remove(&old));
+                self.bytes = self.bytes.saturating_sub(old.bytes());
+                m.hits.set(old.hits.get());
+                held = Held::Merged;
+                m
+            }
+            None => memo,
+        };
         while kept.len() >= variants.max(1) {
-            let old = kept.remove(0);
+            let cold = (0..kept.len()).min_by_key(|&i| kept[i].hits.get()).unwrap_or(0);
+            let old = kept.remove(cold);
+            age = age.max(old.hits.get());
             sieve.iter_mut().for_each(|s| s.remove(&old));
             self.bytes = self.bytes.saturating_sub(old.bytes());
+            held = Held::Evicted;
         }
+        if held == Held::Evicted {
+            memo.hits.set(age);
+        }
+        let bytes = memo.bytes();
         let memo = Rc::new(memo);
         kept.push(memo.clone());
         if let Some(mut sieve) = sieve.filter(|s| s.gone <= kept.len()) {
@@ -256,17 +293,90 @@ impl Memos {
         }
         self.bytes += bytes;
         self.touch(key);
-        memo
+        (memo, held)
     }
 
     /// A replay of `key`'s variant `at`: it and its key are used last.
     fn use_variant(&mut self, key: u64, at: usize) {
         if let Some(kept) = self.map.get_mut(&key) {
             let m = kept.remove(at);
+            m.hits.set(m.hits.get().saturating_add(1));
             kept.push(m);
         }
         self.touch(key);
     }
+}
+
+/// What [`Memos::hold`] did with a new effect.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    New,
+    Merged,
+    Evicted,
+}
+
+/// `e` widened to stand for `n` too, where both made the same effect and read the same names
+/// alike but for one, which `e` may already hold several values of: its guard is then exactly
+/// the two guards' union. `None` where they differ otherwise, or that read would hold more
+/// than `values` values. A guard over two differing reads would admit pairs neither run met.
+fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
+    use crate::engine::env::same_part;
+    let part = |a: &Option<Part>, b: &Option<Part>, value| same_part(a.as_deref(), b.as_deref(), value);
+    let tokens = |a: &[Token], b: &[Token]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
+    };
+    let same_effect = e.args.len() == n.args.len()
+        && e.args.iter().zip(n.args.iter()).all(|(a, b)| tokens(a, b))
+        && (e.own, e.approximated, e.minted, e.carried) == (n.own, n.approximated, n.minted, n.carried)
+        && e.stand == n.stand
+        && e.kinds == n.kinds
+        && e.logged == n.logged
+        && e.uses == n.uses
+        && e.names == n.names
+        && match (&e.said, &n.said) {
+            (None, None) => true,
+            (Some((r, s)), Some((q, t))) => r == q && s == t,
+            _ => false,
+        }
+        && match (&e.rest, &n.rest) {
+            (None, None) => true,
+            (Some((a, r)), Some((b, t))) => tokens(&[*a], &[*b]) && tokens(r, t),
+            _ => false,
+        }
+        && e.writes.len() == n.writes.len()
+        && e.writes.iter().zip(&n.writes).all(|((s, b, g), (t, c, h))| {
+            s == t
+                && g == h
+                && same_part(Some(b), Some(c), true)
+                && (b.global, &b.defs, &b.may) == (c.global, &c.defs, &c.may)
+        })
+        && e.reads.len() == n.reads.len()
+        && n.more.is_empty();
+    if !same_effect {
+        return None;
+    }
+    let mut differ = None;
+    for (i, ((s, v, a), (t, w, b))) in e.reads.iter().zip(&n.reads).enumerate() {
+        if (s, v) != (t, w) {
+            return None;
+        }
+        let held = part(a, b, *v) || e.more.iter().any(|(j, m)| *j as usize == i && part(m, b, *v));
+        if !held {
+            if differ.is_some() {
+                return None;
+            }
+            differ = Some(i);
+        }
+    }
+    let mut m = e.clone();
+    m.steps = e.steps.max(n.steps);
+    if let Some(i) = differ {
+        if e.more.iter().any(|(j, _)| *j as usize != i) || e.more.len() + 2 > values {
+            return None;
+        }
+        m.more.push((i as u32, n.reads[i].2.clone()));
+    }
+    Some(m)
 }
 
 /// `uses` once each with how often, in the order first met.
@@ -414,7 +524,9 @@ impl Sieve {
     /// The node `m`'s reads end at, made where missing.
     fn end(&mut self, m: &Memo) -> usize {
         let mut at = 0;
-        for (sym, value, b) in &m.reads {
+        // A read of several values ends the path: the variant is a candidate past its prefix.
+        let upto = m.more.iter().map(|(i, _)| *i as usize).min().unwrap_or(m.reads.len());
+        for (sym, value, b) in &m.reads[..upto] {
             let edge = (*sym, *value, read_print(*value, b.as_deref()));
             at = match self.nodes[at].0.iter().find(|e| (e.0, e.1, e.2) == edge) {
                 Some(e) => e.3,
@@ -743,6 +855,20 @@ impl Machine<'_> {
             runs.active += usize::from(site);
             site
         };
+        // A run past `limits.call_memo_longest` steps or `limits.call_memo_uses` uses keeps
+        // nothing: what it said, read and met grows with it, and its log costs every read.
+        let (now, longest) = (self.out.tex_steps(), self.limits.call_memo_longest);
+        let (end, most) = (self.memo_uses_base + self.memo_uses.len(), self.limits.call_memo_uses as usize);
+        let over = |m: &MemoStart| now - m.steps > longest || end - m.uses > most;
+        if self.call_recs.iter().any(|r| r.memo.as_deref().is_some_and(over)) {
+            for rec in Rc::make_mut(&mut self.call_recs) {
+                if rec.memo.as_deref().is_some_and(over) {
+                    Rc::make_mut(rec).memo = None;
+                }
+            }
+            let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
+            self.set_memo_floor(floor);
+        }
         // Nested recordings are capped: every call pays for the length of this stack.
         if (site || learn || memo) && self.call_recs.len() < usize::from(self.limits.call_rec_depth) {
             if self.call_recs.is_empty() {
@@ -756,18 +882,6 @@ impl Machine<'_> {
             // nothing, and it starts again.
             if memo && self.env.memo_full() {
                 self.drop_memos();
-            }
-            // A run past `limits.call_memo_longest` keeps nothing: what
-            // it said and read grows with it, and its log costs every read.
-            let (now, longest) = (self.out.tex_steps(), self.limits.call_memo_longest);
-            if memo && self.call_recs.iter().any(|r| r.memo.as_ref().is_some_and(|m| now - m.steps > longest)) {
-                for rec in Rc::make_mut(&mut self.call_recs) {
-                    if rec.memo.as_ref().is_some_and(|m| now - m.steps > longest) {
-                        Rc::make_mut(rec).memo = None;
-                    }
-                }
-                let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
-                self.set_memo_floor(floor);
             }
             let rec = CallRec {
                 key,
@@ -794,6 +908,7 @@ impl Machine<'_> {
                         mark: self.env.memo_open(),
                         assignments: self.env.assignments,
                         steps: self.out.tex_steps(),
+                        replays: self.out.call_memo[1],
                         counts: self.memo_counts(),
                         stand: self.stand(),
                         looks: self.natural.looks(),
@@ -1620,7 +1735,7 @@ impl Machine<'_> {
                 _ => rest = None,
             }
         }
-        let steps = self.out.tex_steps() - start.steps;
+        let steps = self.memo_steps(&start);
         let kept = rest.is_some_and(|rest| {
             steps >= u64::from(self.limits.call_memo_steps)
                 && self.keep_memo(&rec, &start, steps, Some((token, rest.into())))
@@ -1724,7 +1839,7 @@ impl Machine<'_> {
         }
     }
 
-    fn fact_lens(&self) -> [usize; 12] {
+    fn fact_lens(&self) -> [usize; 13] {
         let f = &self.out.facts;
         [
             f.defs.len(),
@@ -1739,6 +1854,7 @@ impl Machine<'_> {
             f.color_uses.len(),
             f.groups.len(),
             f.label_counters.len(),
+            self.name_reads.list.len(),
         ]
     }
 
@@ -1746,7 +1862,7 @@ impl Machine<'_> {
     /// does not say it again at another call's place.
     /// Every table a run's hooks fill is here: a replay runs no hook ([`crate::analysis::observe`]),
     /// so a fact the call made in the user's files would be lost where it replays.
-    fn facts_mine(&mut self, from: [usize; 12]) -> bool {
+    fn facts_mine(&mut self, from: [usize; 13]) -> bool {
         let f = &self.out.facts;
         // a counter named for labels has no place: any is the user's
         if f.label_counters.len() > from[11] {
@@ -1773,7 +1889,7 @@ impl Machine<'_> {
     /// effect is kept when it ran `limits.call_memo_steps`, did nothing but
     /// assignments, and left everything else as it found it.
     fn end_memo_run(&mut self, rec: &CallRec, start: &MemoStart, clean: bool) {
-        let steps = self.out.tex_steps() - start.steps;
+        let steps = self.memo_steps(start);
         if let Some(want) = &start.verify {
             let got = if clean { self.memo_effect(rec, start, steps, false, None) } else { Err("unclean") };
             self.verify_memo(rec, want, got);
@@ -1781,6 +1897,14 @@ impl Machine<'_> {
         }
         let kept = clean && steps >= u64::from(self.limits.call_memo_steps) && self.keep_memo(rec, start, steps, None);
         self.memo_verdict(&rec.code, kept);
+    }
+
+    /// The steps a run since `start` stands for. A replay counts one step more than its run
+    /// (its call's, besides the run's), so each replay inside the run is taken off again:
+    /// else a replay of this run counts those too, and nested replays pile up.
+    fn memo_steps(&self, start: &MemoStart) -> u64 {
+        let inner = self.out.call_memo[1] - start.replays;
+        (self.out.tex_steps() - start.steps).saturating_sub(inner)
     }
 
     /// Counts a recorded run of `code` as kept or missed ([`Self::memo_records`]).
@@ -1799,14 +1923,28 @@ impl Machine<'_> {
 
     fn keep_memo(&mut self, rec: &CallRec, start: &MemoStart, steps: u64, rest: Option<(Token, Rc<[Token]>)>) -> bool {
         let Ok(memo) = self.memo_effect(rec, start, steps, true, rest) else { return false };
+        self.memo_stats[MemoStat::KeptSteps as usize] += memo.steps;
+        let expanded = memo.uses.iter().filter(|(u, _)| matches!(u, Use::Expansion(..))).map(|(_, n)| u64::from(*n));
+        self.memo_stats[MemoStat::KeptExpansions as usize] += expanded.sum::<u64>();
         self.hold_memo(memo_key(&rec.code, &rec.args), memo);
         self.out.call_memo[0] += 1;
         true
     }
 
     fn hold_memo(&mut self, key: u64, memo: Memo) -> Rc<Memo> {
-        let (variants, cap) = (self.limits.call_memo_variants, self.limits.call_memo_bytes.as_u64());
-        self.memos.hold(key, memo, usize::from(variants), usize::try_from(cap).unwrap_or(usize::MAX))
+        let l = &self.limits;
+        let bounds = (
+            usize::from(l.call_memo_variants),
+            usize::from(l.call_memo_values),
+            usize::try_from(l.call_memo_bytes.as_u64()).unwrap_or(usize::MAX),
+        );
+        let (memo, held) = self.memos.hold(key, memo, bounds);
+        match held {
+            Held::Merged => self.memo_stats[MemoStat::Merged as usize] += 1,
+            Held::Evicted => self.memo_stats[MemoStat::Evicted as usize] += 1,
+            Held::New => {}
+        }
+        memo
     }
 
     /// The variant kept for `key` that stands for a call on `args`, used last now. Only one
@@ -1815,6 +1953,8 @@ impl Machine<'_> {
     /// taken when first needed.
     fn native_memo(&mut self, key: u64, args: &[Vec<Token>], stand: &std::cell::OnceCell<Stand>) -> Option<Rc<Memo>> {
         let kept = self.memos.map.get(&key)?;
+        self.memo_stats[MemoStat::Lookups as usize] += 1;
+        self.memo_stats[MemoStat::Variants as usize] += kept.len() as u64;
         let fits = match kept.len() {
             1 => None,
             _ => {
@@ -1823,12 +1963,41 @@ impl Machine<'_> {
                 Some(sieve.candidates(|sym, value| read_print(value, env.peek(sym))))
             }
         };
-        let at = kept.iter().rposition(|m| {
+        let Some(at) = kept.iter().rposition(|m| {
             fits.as_ref().is_none_or(|f| f.contains(&Rc::as_ptr(m))) && self.misfit(m, args, stand).is_none()
-        })?;
+        }) else {
+            if self.cfg.verbose >= 2 {
+                self.memo_inline_probe(key, args);
+            }
+            return None;
+        };
+        self.memo_stats[MemoStat::Hits as usize] += 1;
         let memo = kept[at].clone();
         self.memos.use_variant(key, at);
         Some(memo)
+    }
+
+    /// Counts a miss an inlined trace of the call would stand for (`-vv` only): one variant met
+    /// the same arguments and categories and read every name it read for its meaning or kind
+    /// alike, so only data (values) told them apart. [`MemoStat::Inline`].
+    fn memo_inline_probe(&mut self, key: u64, args: &[Vec<Token>]) {
+        let Some(kept) = self.memos.map.get(&key) else { return };
+        let env = &self.env;
+        let meanings = |m: &Memo| {
+            m.reads.iter().all(|(sym, _, b)| crate::engine::env::same_part(env.peek(*sym), b.as_deref(), false))
+                && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
+                && m.stand.catcodes == self.catcodes
+        };
+        let fits = |m: &Memo| {
+            m.args.len() == args.len()
+                && m.args
+                    .iter()
+                    .zip(args)
+                    .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| a.tok == b.tok))
+        };
+        if kept.iter().any(|m| fits(m) && meanings(m)) {
+            self.memo_stats[MemoStat::Inline as usize] += 1;
+        }
     }
 
     /// Whether a run that read `b` met something it could not know.
@@ -2002,7 +2171,10 @@ impl Machine<'_> {
                 natural: start.stand.natural.clone().filter(|_| self.natural.looks() != start.looks),
                 ..start.stand.clone()
             },
+            names: self.name_reads.list.iter_from(start.facts[12]).map(|r| r.name).collect(),
             reads,
+            more: Vec::new(),
+            hits: Default::default(),
             kinds,
             writes,
             rest,
@@ -2066,6 +2238,9 @@ impl Machine<'_> {
         if self.env.memo_recording() {
             self.memo_uses.extend(memo.uses.iter().flat_map(|&(u, n)| std::iter::repeat_n(u, n as usize)));
         }
+        for &name in memo.names.iter() {
+            crate::analysis::observe::read_sym(self, name);
+        }
         for (sym, b, global) in &memo.writes {
             self.env.set(*sym, b.clone(), *global);
         }
@@ -2109,10 +2284,13 @@ impl Machine<'_> {
                         .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)))
             },
             &|| {
-                m.reads
-                    .iter()
-                    .all(|(sym, value, b)| crate::engine::env::same_part(env.peek(*sym), b.as_deref(), *value))
-                    && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
+                m.reads.iter().enumerate().all(|(i, (sym, value, b))| {
+                    let now = env.peek(*sym);
+                    crate::engine::env::same_part(now, b.as_deref(), *value)
+                        || m.more
+                            .iter()
+                            .any(|(j, b)| *j as usize == i && crate::engine::env::same_part(now, b.as_deref(), *value))
+                }) && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
             },
             // Comparing the list is a look at it: the caller's run now hangs on it too. Last
             // of the cheap checks: reads that differ already say no without a look.
@@ -2245,6 +2423,34 @@ impl Machine<'_> {
         Some(id)
     }
 }
+
+/// Counters of the kept effects, printed with `-vv` ([`Machine::memo_stats`]).
+#[derive(Clone, Copy)]
+pub(crate) enum MemoStat {
+    /// Lookups of a key that holds variants, and the variants they met in all.
+    Lookups,
+    Variants,
+    Hits,
+    /// New effects merged into a variant, and variants that gave way to one.
+    Merged,
+    Evicted,
+    /// Misses an inlined trace would stand for ([`Machine::memo_inline_probe`]).
+    Inline,
+    /// Steps of the runs kept, and the macro expansions among them.
+    KeptSteps,
+    KeptExpansions,
+}
+
+pub(crate) const MEMO_STATS: [&str; 8] = [
+    "lookups",
+    "variants met",
+    "hits",
+    "merged",
+    "evicted",
+    "inline-coverable misses",
+    "kept steps",
+    "kept expansions",
+];
 
 /// Why a kept effect does not stand for a call ([`Machine::misfit`]), and last why one of the
 /// run before does not stand in this run ([`Machine::moved_memo`]).

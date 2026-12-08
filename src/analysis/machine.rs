@@ -2584,6 +2584,8 @@ pub struct Machine<'a> {
     memo_carry: Option<Rc<calls::MemoCarry>>,
     /// Why kept effects of the run before did not stand, by [`calls::MISFITS`].
     pub(crate) memo_misses: [u64; calls::MISFITS.len()],
+    /// Lookups, hits, merges and the like of kept effects ([`calls::MemoStat`]).
+    pub(crate) memo_stats: [u64; calls::MEMO_STATS.len()],
     /// A hit that `limits.call_memo_verify` runs for real, compared at its end.
     memo_verify: Option<(Rc<calls::Memo>, Sym)>,
     /// Occurrences recorded calls said again, each already said ([`calls`]).
