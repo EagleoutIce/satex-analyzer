@@ -1863,7 +1863,7 @@ fn stream_slot(n: i64) -> usize {
 /// far, or `None` once what they hold is unknown (a deferred `\write`, an
 /// unpinned stream).
 /// Names written and what they held then.
-type Written = Rc<[(Sym, Option<Binding>)]>;
+type Written = Vec<(Sym, Option<Binding>)>;
 type Outputs = Rc<HashMap<String, Option<String>>>;
 /// A deferred `\openout`, `\write` or `\closeout` (tex.web §§ 1341, 1350-1356),
 /// run at the next shipout (§ 1374): the stream is read now, a write's text

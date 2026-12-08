@@ -451,7 +451,7 @@ impl<'a> Machine<'a> {
             .iter()
             .rev()
             .find_map(|frame| match frame {
-                Frame::File { mouth, .. } if mouth.file == at.file => Some(mouth.text_since(at.line, 1).contains(text)),
+                Frame::File { mouth, .. } if mouth.file == at.file => Some(mouth.read_since_holds(at.line, 1, text)),
                 _ => None,
             })
             .unwrap_or(true)

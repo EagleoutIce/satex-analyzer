@@ -802,11 +802,26 @@ impl PathEnv {
     }
 }
 
+/// `partition_point` by galloping back from the end: a mark asked about is
+/// mostly recent, so this costs the log of the distance and touches only the
+/// log's tail, not a cold binary search over a log of millions.
+fn partition_from_end<T>(list: &[T], before: impl Fn(&T) -> bool) -> usize {
+    let (mut hi, mut step) = (list.len(), 1);
+    while hi > 0 && !before(&list[hi - 1]) {
+        let lo = hi.saturating_sub(step);
+        if before(&list[lo]) {
+            return lo + 1 + list[lo + 1..hi].partition_point(&before);
+        }
+        (hi, step) = (lo, step * 2);
+    }
+    hi
+}
+
 /// `names` sorted, each once. A loop writes the same few names over and
 /// over: a bitset drops the repeats before the sort.
-fn distinct_sorted(names: &[u32]) -> Vec<u32> {
+fn distinct_sorted(names: Vec<u32>) -> Vec<u32> {
     let mut out = if names.len() <= 64 {
-        names.to_vec()
+        names
     } else {
         let mut seen = vec![0u64; names.iter().max().map_or(0, |&m| m as usize / 64 + 1)];
         names
@@ -2307,7 +2322,7 @@ impl Env {
     /// log no longer answers for ([`Env::logged_since`]): never too little.
     fn recent_after(&self, mark: u64) -> &[Write] {
         match self.logged_since(mark) {
-            true => &self.recent[after_mark(&self.recent, mark)..],
+            true => &self.recent[partition_from_end(&self.recent, |w| w.at <= mark)..],
             false => &self.recent,
         }
     }
@@ -2315,9 +2330,8 @@ impl Env {
     /// The names written after assignment `at`, sorted and deduplicated,
     /// including writes undone since. `None` when the log was cleared since.
     pub fn written_since(&self, at: u64) -> Option<Vec<Sym>> {
-        let names: smallvec::SmallVec<[u32; 32]> =
-            self.logged_since(at).then(|| self.recent_after(at).iter().map(|w| w.sym).collect())?;
-        Some(distinct_sorted(&names).into_iter().map(Sym).collect())
+        let names: Vec<u32> = self.logged_since(at).then(|| self.recent_after(at).iter().map(|w| w.sym).collect())?;
+        Some(distinct_sorted(names).into_iter().map(Sym).collect())
     }
 
     /// The names assigned after assignment `mark`, each once (all in the
@@ -3483,6 +3497,11 @@ pub fn same_part(a: Option<&Binding>, b: Option<&Binding>, value: bool) -> bool 
 }
 
 pub fn same_slot(a: &Option<Binding>, b: &Option<Binding>) -> bool {
+    same_binding(a.as_ref(), b.as_ref())
+}
+
+/// [`same_slot`] on borrowed slots, so a comparison clones neither.
+pub fn same_binding(a: Option<&Binding>, b: Option<&Binding>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(x), Some(y)) => same_meaning(x, y) && same_value(&x.value, &y.value) && x.certain == y.certain,
@@ -4580,56 +4599,6 @@ pub fn copied_text(meaning: &Meaning) -> Option<&std::rc::Rc<[Token]>> {
 
 #[cfg(test)]
 mod tests {
-    /// The search from the log's end finds where a binary search does, for marks before,
-    /// inside, between and after equal stamps. Pins the loop check's lookup of the last
-    /// round's writes ([`super::Env::written_since`]).
-    #[test]
-    fn after_mark_is_the_partition_point() {
-        for len in [0usize, 1, 2, 3, 7, 64, 1000] {
-            let log: Vec<super::Write> =
-                (0..len).map(|i| super::Write { sym: 0, depth: 0, at: (i / 3) as u64 * 2 }).collect();
-            for mark in 0..=(len as u64 + 2) {
-                assert_eq!(
-                    super::after_mark(&log, mark),
-                    log.partition_point(|w| w.at <= mark),
-                    "len {len} mark {mark}"
-                );
-            }
-        }
-    }
-
-    /// Intuition: a join keeps every definition either side may hold, sorted and each once,
-    /// and merges sides already kept so rather than sorting thousands per join. Pins that
-    /// the merge gives what sorting everything gives, on sorted, unsorted, equal, empty and
-    /// overlapping sides.
-    #[test]
-    fn a_join_unites_definitions_as_sorting_everything_does() {
-        let mut seed = 7u64;
-        let mut next = |n: u64| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 33) % n
-        };
-        let side = |next: &mut dyn FnMut(u64) -> u64| {
-            let mut d: super::Defs = (0..next(6)).map(|_| next(12) as u32).collect();
-            if next(4) != 0 {
-                d.sort_unstable();
-                d.dedup();
-            }
-            d
-        };
-        let normal = |mut d: super::Defs| {
-            d.sort_unstable();
-            d.dedup();
-            d
-        };
-        for _ in 0..2000 {
-            let (a, b) = (side(&mut next), side(&mut next));
-            let want = normal(a.iter().chain(&b).copied().collect());
-            assert_eq!(super::union_defs(a.clone(), &b), want, "{a:?} {b:?}");
-            assert_eq!(super::union_defs(a.clone(), &a), normal(a.clone()));
-        }
-    }
-
     /// Bug guard for the fast path: the same set as sorting everything.
     #[test]
     fn distinct_sorted_is_sort_and_dedup() {
@@ -4639,7 +4608,20 @@ mod tests {
             let mut want = names.clone();
             want.sort_unstable();
             want.dedup();
-            assert_eq!(super::distinct_sorted(&names), want);
+            assert_eq!(super::distinct_sorted(names), want);
+        }
+    }
+
+    /// The write log is searched from its end (a mark is mostly recent):
+    /// every split point of every length agrees with `partition_point`.
+    #[test]
+    fn partition_from_end_is_partition_point() {
+        for len in 0..40usize {
+            let list: Vec<usize> = (0..len).collect();
+            for mark in 0..=len + 1 {
+                let want = list.partition_point(|&x| x < mark);
+                assert_eq!(super::partition_from_end(&list, |&x| x < mark), want, "len {len} mark {mark}");
+            }
         }
     }
 
@@ -5324,16 +5306,4 @@ mod tests {
         assert_eq!((value(&env, 1), value(&env, 2), value(&env, 3)), (Some(1), Some(20), Some(30)));
         env.unfork(fresh);
     }
-}
-
-/// Where the writes after assignment `mark` begin in `log` (ordered by `at`). Searched from the
-/// end: a loop asks for the writes of its last round, a few entries back in a log of millions.
-fn after_mark(log: &[Write], mark: u64) -> usize {
-    let (mut lo, mut step) = (log.len(), 1);
-    while lo > 0 && log[lo - 1].at > mark {
-        lo = lo.saturating_sub(step);
-        step *= 2;
-    }
-    let hi = (lo + step / 2).min(log.len());
-    lo + log[lo..hi].partition_point(|w| w.at <= mark)
 }

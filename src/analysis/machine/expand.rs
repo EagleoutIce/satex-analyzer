@@ -599,13 +599,22 @@ impl<'a> Machine<'a> {
             self.site_writes.remove(&key);
             return false;
         };
-        let now: Rc<[(Sym, Option<Binding>)]> = names.into_iter().map(|s| (s, self.env.slot_at(s.0))).collect();
-        let same = self.site_writes.get(&key).is_some_and(|(at, then)| {
-            *at == site.rest.assigned
-                && then.len() == now.len()
-                && then.iter().zip(now.iter()).all(|((a, x), (b, y))| a == b && crate::engine::env::same_slot(x, y))
-        });
-        self.site_writes.insert(key, (self.env.assignments, now));
+        // Each name is read: the cut hangs on all of them.
+        names.iter().for_each(|&s| _ = self.env.slot(s));
+        let env = &self.env;
+        // A site met for the first time holds no round yet: never the same.
+        let (at, then) = self.site_writes.entry(key).or_insert_with(|| (u64::MAX, Vec::new()));
+        let same = *at != u64::MAX
+            && *at == site.rest.assigned
+            && then.len() == names.len()
+            && then
+                .iter()
+                .zip(&names)
+                .all(|((a, x), b)| a == b && crate::engine::env::same_binding(x.as_ref(), env.peek(b.0)));
+        // Refilled in place: a loop's site keeps one buffer, not one list per round.
+        *at = env.assignments;
+        then.clear();
+        then.extend(names.iter().map(|&s| (s, env.peek(s.0).cloned())));
         same
     }
 

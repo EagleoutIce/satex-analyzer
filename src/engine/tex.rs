@@ -1879,6 +1879,20 @@ impl Mouth {
     /// of the file: a mouth [`Mouth::resumed`] there reads on the same.
     /// The source text from `line`:`col` up to where the mouth stands.
     pub fn text_since(&self, line: u32, col: u32) -> String {
+        self.chars_since(line, col).iter().collect()
+    }
+
+    /// Whether the text read since `line`:`col` holds `text`, with no copy of it.
+    pub fn read_since_holds(&self, line: u32, col: u32, text: &str) -> bool {
+        let read = self.chars_since(line, col);
+        match text.chars().count() {
+            0 => true,
+            n => read.windows(n).any(|w| w.iter().copied().eq(text.chars())),
+        }
+    }
+
+    /// [`Mouth::text_since`] as the characters themselves.
+    fn chars_since(&self, line: u32, col: u32) -> &[char] {
         let end = self.pos.min(self.src.len());
         let starts = self.starts.get_or_init(|| {
             std::iter::once(0).chain(self.src.iter().enumerate().filter(|c| *c.1 == '\n').map(|(i, _)| i + 1)).collect()
@@ -1887,14 +1901,14 @@ impl Mouth {
         let start = match line.checked_sub(1).map(|i| i as usize) {
             None => 0,
             Some(i) => match starts.get(i) {
-                None => return String::new(),
+                None => return &[],
                 Some(&first) => {
                     let next = starts.get(i + 1).copied().unwrap_or(self.src.len());
                     (first + col.saturating_sub(1) as usize).min(next.max(first))
                 }
             },
         };
-        if start >= end { String::new() } else { self.src[start..end].iter().collect() }
+        if start >= end { &[] } else { &self.src[start..end] }
     }
 
     /// Where the mouth stands: its line, and the column it has read to.
@@ -3065,6 +3079,9 @@ mod text_since_tests {
                     }
                     let want: String = start.map_or_else(String::new, |i| chars[i..pos].iter().collect());
                     assert_eq!(mouth.text_since(line, col), want, "pos {pos} at {line}:{col}");
+                    for needle in ["", "c", "de", "b\n", "fg"] {
+                        assert_eq!(mouth.read_since_holds(line, col, needle), want.contains(needle));
+                    }
                 }
             }
         }

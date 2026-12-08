@@ -1283,10 +1283,7 @@ impl Machine<'_> {
             Some(Written::Number)
         } else if all(&|b| matches!(b.value, crate::engine::value::Value::Num { .. })) {
             Some(Written::Register)
-        } else if runs
-            .windows(2)
-            .all(|w| crate::engine::env::same_slot(&of(&w[0], sym).cloned(), &of(&w[1], sym).cloned()))
-        {
+        } else if runs.windows(2).all(|w| crate::engine::env::same_binding(of(&w[0], sym), of(&w[1], sym))) {
             Some(Written::Same)
         } else if all(&|b| flag(&b.meaning)) {
             Some(Written::Flag)

@@ -864,8 +864,8 @@ impl<'a> Machine<'a> {
         while i < text.items.len() {
             // Ambient characters read for this item may meet only its literals.
             self.moving = self.moving.map(|_| match &text.items[i] {
-                ParamItem::Lit(t) => cat_bits(std::slice::from_ref(t)),
-                ParamItem::Param(..) => cat_bits(&lits_from(&text.items, i + 1)),
+                ParamItem::Lit(t) => cat_bits([t]),
+                ParamItem::Param(..) => cat_bits(lits_from(&text.items, i + 1)),
             });
             match &text.items[i] {
                 ParamItem::Lit(expected) => {
@@ -1242,11 +1242,13 @@ impl<'a> Machine<'a> {
 }
 
 /// The literal tokens of a parameter text from `from` up to the next parameter.
-fn lits_from(items: &[ParamItem], from: usize) -> Vec<Tok> {
-    items.iter().skip(from).map_while(|i| if let ParamItem::Lit(t) = i { Some(*t) } else { None }).collect()
+/// The literals that follow item `from`, up to the next parameter.
+fn lits_from(items: &[ParamItem], from: usize) -> impl Iterator<Item = &Tok> {
+    items.iter().skip(from).map_while(|i| if let ParamItem::Lit(t) = i { Some(t) } else { None })
 }
 
 /// The categories of the characters among `toks`, as a mask ([`Machine::moving`]).
-pub(super) fn cat_bits(toks: &[Tok]) -> u32 {
-    toks.iter().fold(0, |m, t| if let Tok::Chr(_, cat) = t { m | 1 << *cat as u32 } else { m })
+/// Read per macro call, so it takes the literals as they stand, not a list.
+pub(super) fn cat_bits<'t>(toks: impl IntoIterator<Item = &'t Tok>) -> u32 {
+    toks.into_iter().fold(0, |m, t| if let Tok::Chr(_, cat) = t { m | 1 << *cat as u32 } else { m })
 }
