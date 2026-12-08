@@ -1128,6 +1128,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Retries `done` for up to 2 s. A test spawning a process meanwhile forks this one:
+    /// until its exec the child holds the files this one opened, locks included, so a
+    /// released lock may stay held for a moment.
+    fn released(mut done: impl FnMut() -> bool) {
+        for _ in 0..100 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn a_cache_another_process_holds_is_not_evicted() {
         let dir = std::env::temp_dir().join(format!("satex-held-{}", std::process::id()));
@@ -1155,7 +1167,10 @@ mod tests {
         assert!(!path("also").exists(), "a free cache beyond the bound was kept");
         drop(lock);
         // Once it is free, the same rule removes it.
-        prune_family(&dir, family, "mine", 1);
+        released(|| {
+            prune_family(&dir, family, "mine", 1);
+            !path("held").exists()
+        });
         assert!(!path("held").exists(), "a cache kept only by its lock was kept after the lock went");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1206,8 +1221,12 @@ mod tests {
         assert_eq!((pruned.files, names[0].exists(), names[1].exists()), (1, true, false));
         // The process is done with it: the bound holds again.
         IN_USE.lock().unwrap().remove(&names[0]);
-        let pruned = prune_caches(&dir, bytes / 2);
-        assert_eq!((pruned.files, names[0].exists()), (1, false));
+        let mut files = 0;
+        released(|| {
+            files += prune_caches(&dir, bytes / 2).files;
+            !names[0].exists()
+        });
+        assert_eq!((files, names[0].exists()), (1, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
