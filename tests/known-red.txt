@@ -6,6 +6,9 @@
 # == soundness ==
 
 # == precision ==
+# main (2026-12-08): since 3fa5071b (loop cut over unknown text) paths of joinrest.sty:3 still fork at line 4
+# (Rest.forking true), so no segment ends there. Cache precision only. MWE S/pkgrest.
+latex::a_package_stays_cacheable_past_a_line_that_joined_paths
 # owner rerun (opus 2026-12-08, body rejoin): a rerun whose `.aux` holds more lines numbers every later vertex and fact row higher by one constant. The rejoin compares counts ("graph", "facts"), and the last run's later state holds its ids (binding Defs, facts node fields, expansion/definition/cond sites, diag_seen, graph edges/ends/made_by). Needs carried numbering or a remap of that state. MWE S/body/m2; Lars run 3 (500M steps, refused "graph").
 incremental::a_rerun_rejoins_the_last_run_past_an_aux_with_more_lines
 # owner pgf (opus 2026-11-26, digit walk): with scan_fraction reading an unknown-digit char as a place (no stray `?pt` text), pgfmath's walk over `\w`'s printed fraction (tied to its dimen 1..5pt) spells it one plain unknown digit at a time, so the tie is lost and `\w*2+3` may reach 14.99999. Needs fraction places as slices of the printed fraction (like slice_token for integers). MWE S/lars-now/m5/pk.tex.
