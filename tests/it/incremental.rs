@@ -1985,63 +1985,6 @@ fn letters_typed_between_generated_sections_meet_the_last_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The edge worker (`edge_worker`) keeps the graph the run would keep itself: the same edges
-/// in the same order and the same stored bytes. Covered: a fork (an undecided test), edits
-/// resumed from a checkpoint copy and spliced onto the last run's rest, and a vertex written
-/// after the run's end, then copied. A read that missed the worker's unsent batch, or a copy
-/// made before it, would lose edges here.
-#[test]
-fn the_edge_worker_keeps_the_graph_the_run_keeps() {
-    if !installed() {
-        return;
-    }
-    let doc = PARAGRAPHS.replacen(
-        r"\def\name{first}",
-        r"\ifnum\pdfuniformdeviate2=0 \def\name{first}\else\def\name{one}\fi",
-        1,
-    );
-    type Graphs = Vec<(String, Vec<u8>, Vec<String>)>;
-    let graph = |a: &Analysis| {
-        let g = &a.graph;
-        let edges: Vec<_> = (0..g.len()).map(|v| g.outgoing(satex::engine::env::NodeId::at(v)).to_vec()).collect();
-        (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"), said(a))
-    };
-    let runs = |on: bool| -> Graphs {
-        // One folder for both: what the runs say names the file.
-        let dir = crate::support::tmp_root().join("incremental-edge-worker");
-        std::fs::create_dir_all(&dir).unwrap();
-        let main = dir.join("main.tex");
-        let mut cfg = crate::support::config();
-        // No caches: what the suite's other tests store meanwhile (a kernel cache built by
-        // one run, loaded by the next) changes the graph a run makes.
-        (cfg.edge_worker, cfg.cache.enabled) = (on, false);
-        let mut checkpoints = Checkpoints::new(&cfg).every(64);
-        std::fs::write(&main, &doc).unwrap();
-        let mut last = checkpoints.analyze(&doc, &main);
-        let mut out = vec![graph(&last)];
-        let text = doc.replacen("that the edits change", "that one edit changed", 1);
-        std::fs::write(&main, &text).unwrap();
-        last = checkpoints.analyze(&text, &main);
-        out.push(graph(&last));
-        let at = (0..last.graph.len())
-            .rev()
-            .find_map(|v| last.graph.vertex(satex::engine::env::NodeId::at(v)).filter(|v| !v.cds.is_empty()));
-        let v = at.expect("a vertex under a control dependency").clone();
-        last.graph.push(v.tag, v.name, satex::engine::tex::Span { line: v.span.line + 1, ..v.span }, v.within, &v.cds);
-        let copy = last.clone();
-        out.extend([graph(&last), graph(&copy)]);
-        let _ = std::fs::remove_dir_all(&dir);
-        out
-    };
-    let (off, on) = (runs(false), runs(true));
-    assert_eq!(off.len(), on.len());
-    for (i, (off, on)) in off.iter().zip(&on).enumerate() {
-        assert!(off.0 == on.0, "graph {i}: edges differ");
-        assert!(off.1 == on.1, "graph {i}: stored bytes differ");
-        assert_eq!(first_difference(&off.2, &on.2), None, "graph {i}");
-    }
-}
-
 /// Call rows (`call_rows`) leave the graph the run makes without them: the same vertices,
 /// edges in the same order, stored bytes and findings. Intuition: a row only says that a
 /// call's vertex and read edges are there already. Covered: a macro called again at one

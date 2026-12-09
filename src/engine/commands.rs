@@ -381,14 +381,14 @@ impl Machine<'_> {
     /// `\globaldefs` (tex.web § 1214): positive makes every assignment
     /// global, negative every one local, `\global` and `\gdef` included.
     pub fn global_defs(&mut self) -> i64 {
-        let sym = self.intern("globaldefs");
+        let sym = self.intern_static("globaldefs");
         self.env.value(sym).as_int().unwrap_or(0)
     }
 
     /// `None` if `\globaldefs` holds an unknown number, so it is not read
     /// back as the 0 that leaves the prefix alone.
     fn global_defs_known(&mut self) -> Option<i64> {
-        let sym = self.intern("globaldefs");
+        let sym = self.intern_static("globaldefs");
         match self.env.get(sym) {
             None => Some(0),
             Some(_) => self.env.value(sym).as_int(),

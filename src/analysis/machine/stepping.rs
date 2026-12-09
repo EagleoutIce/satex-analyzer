@@ -951,7 +951,7 @@ impl<'a> Machine<'a> {
 
     /// LaTeX's own test: `\\@nodocument` is `\\relax` once the body began.
     pub(crate) fn in_preamble(&mut self) -> bool {
-        let name = self.intern("@nodocument");
+        let name = self.intern_static("@nodocument");
         matches!(self.env.observed_meaning(name), Meaning::Macro(_))
     }
 

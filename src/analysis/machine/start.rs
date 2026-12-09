@@ -4,7 +4,6 @@ use super::*;
 
 impl<'a> Machine<'a> {
     pub fn new(cfg: &'a Config, base: PathBuf) -> Self {
-        crate::analysis::graph::edges::use_worker(cfg.edge_worker);
         crate::analysis::graph::use_call_rows(cfg.call_rows);
         let project = Project::discover_with(&base, &cfg.l3build);
         let plugins = Plugins::resolve(cfg, &project);
@@ -1203,7 +1202,6 @@ impl<'a> Machine<'a> {
     pub(super) fn conclude(self, id: FileId, source: &str) -> Analysis {
         let mut m = self;
         let mut laps = crate::util::progress::Laps::new(m.cfg.verbose >= 2, "conclude");
-        m.out.graph.sync_edges();
         m.out.run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         m.out.started = Some(m.started);
         m.report_missing_end(source);

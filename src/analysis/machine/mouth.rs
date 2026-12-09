@@ -24,6 +24,13 @@ impl<'a> Machine<'a> {
         self.out.interner.keyed(key, cell, name)
     }
 
+    /// [`Machine::intern`] of a name the code spells out: found by the text's address, not its hash.
+    pub(crate) fn intern_static(&mut self, s: &'static str) -> Sym {
+        self.intern_keyed((crate::engine::tex::KeyKind::Literal, crate::engine::tex::StaticText(s), 0), |t| {
+            t.push_str(s)
+        })
+    }
+
     pub fn name(&self, s: Sym) -> &str {
         self.out.interner.name(s)
     }

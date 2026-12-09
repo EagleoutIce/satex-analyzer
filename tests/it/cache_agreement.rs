@@ -470,10 +470,9 @@ fn a_tool_setting_is_no_part_of_a_cache_key() {
         serde_json::to_string(&cfg.interpretation(&|p| p.clone(), Default::default())).expect("encodes")
     };
     let plain = key(&|_| {});
-    let tools: [Edit; 7] = [
+    let tools: [Edit; 6] = [
         ("updates.index", &|c| c.updates.index = "file:///elsewhere/{name}.json".into()),
         ("type_plugins.units", &|c| c.type_plugins.units.enabled = !c.type_plugins.units.enabled),
-        ("edge_worker", &|c| c.edge_worker = !c.edge_worker),
         ("limits.probe_seconds", &|c| c.limits.probe_seconds += 1),
         ("limits.checkpoints", &|c| c.limits.checkpoints += 1),
         ("limits.checkpoint_steps", &|c| c.limits.checkpoint_steps += 1),

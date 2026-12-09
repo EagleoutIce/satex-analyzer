@@ -534,6 +534,9 @@ impl std::hash::Hasher for NameHasher {
     fn write_u64(&mut self, w: u64) {
         self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
+    fn write_u16(&mut self, w: u16) {
+        self.write_u64(u64::from(w));
+    }
     fn write_u8(&mut self, w: u8) {
         self.write_u64(u64::from(w));
     }
@@ -565,8 +568,6 @@ pub struct Interner {
     /// order it was first asked for, which is the order a run that does not
     /// have them yet would number them in.
     touched: Option<(Vec<u64>, Vec<Sym>)>,
-    /// Numbered register names already interned, so a hot read formats none.
-    registers: std::collections::HashMap<(&'static str, i64), Sym, NameHash>,
     /// A bit per name that begins with [`OWN_NAME`]: hot tests of satex's
     /// own names look here before they read the text.
     own: Rc<Vec<u64>>,
@@ -626,6 +627,10 @@ pub enum KeyKind {
     Code,
     /// The slot for every character of a code table: the table.
     AnyCode,
+    /// A name the code spells out (`globaldefs`): the text is the name.
+    Literal,
+    /// A numbered register: the kind, the number.
+    Register,
 }
 
 /// What satex's own names (registers, unknown text) begin with.
@@ -648,7 +653,7 @@ impl PartialEq for Interner {
         let names = self.len() == other.len()
             && (Rc::ptr_eq(&self.base, &other.base) && self.names == other.names
                 || self.names().iter().eq(other.names().iter()));
-        names && self.touched == other.touched && self.registers == other.registers
+        names && self.touched == other.touched
     }
 }
 
@@ -771,21 +776,12 @@ impl Interner {
 
     /// Whether `sym` names a numbered register ([`Interner::register`]).
     pub fn is_register(&self, sym: Sym) -> bool {
-        self.registers.values().any(|s| *s == sym)
+        self.keyed.iter().any(|(k, s)| k.0 == KeyKind::Register && *s == sym)
     }
 
-    /// The name of a numbered register: `prefix`, `kind`, then `index`.
+    /// The name of a numbered register: `prefix`, `kind`, then `index`; formatted once.
     pub fn register(&mut self, prefix: char, kind: &'static str, index: i64) -> Sym {
-        let sym = match self.registers.get(&(kind, index)) {
-            Some(&sym) => sym,
-            None => {
-                let sym = self.intern(&format!("{prefix}{kind}{index}"));
-                self.registers.insert((kind, index), sym);
-                sym
-            }
-        };
-        self.touch(sym);
-        sym
+        self.keyed((KeyKind::Register, StaticText(kind), index as u64), None, |t| *t = format!("{prefix}{kind}{index}"))
     }
 
     /// The name `key` stands for, which `name` writes where it was not asked for yet.
@@ -2897,6 +2893,33 @@ impl Meaning {
 /// the null control sequence.
 pub fn bare_name(name: &str) -> &str {
     name.strip_prefix('\\').filter(|rest| !rest.is_empty()).unwrap_or(name)
+}
+
+#[cfg(test)]
+mod register_names {
+    use super::*;
+
+    /// A register's name is formatted and interned once, then found by its key: the kind tells
+    /// `\count5` from `\dimen5`, negative and huge numbers are keys like any, and a copy made
+    /// before a register was named does not know it (keys are the copy's own).
+    #[test]
+    fn a_register_is_named_once_and_found_by_kind_and_number() {
+        let mut a = Interner::default();
+        let older = a.clone();
+        let c5 = a.register('\u{2}', "count", 5);
+        assert_eq!(a.name(c5), "\u{2}count5");
+        assert_eq!(a.register('\u{2}', "count", 5), c5);
+        assert_ne!(a.register('\u{2}', "dimen", 5), c5);
+        for n in [-1, i64::MAX] {
+            let sym = a.register('\u{2}', "toks", n);
+            assert_eq!(a.register('\u{2}', "toks", n), sym);
+            assert_eq!(a.name(sym), format!("\u{2}toks{n}"));
+        }
+        assert!(a.is_register(c5));
+        let plain = a.intern("count5");
+        assert!(!a.is_register(plain));
+        assert!(!older.is_register(c5));
+    }
 }
 
 #[cfg(test)]

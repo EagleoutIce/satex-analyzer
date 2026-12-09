@@ -2797,14 +2797,6 @@
       },
       "type": "object"
     },
-    "edge_worker": {
-      "default": true,
-      "description": "keep the dependency graph's edges on a thread of their own while the run writes them. Off, the run keeps them",
-      "type": "boolean",
-      "x-affects": [
-        "speed"
-      ]
-    },
     "engine": {
       "description": "the engine whose primitives exist: tex, pdftex, luatex or xetex",
       "enum": [

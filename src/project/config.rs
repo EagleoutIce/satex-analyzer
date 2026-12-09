@@ -2562,9 +2562,6 @@ pub struct Config {
     /// as paths and join where they meet in the scan (SEMANTICS.md § 14).
     /// Off, the command is re-run once per sequence of arms. On by default.
     pub arm_joins: bool,
-    /// The dependency graph's edges are kept by a thread of their own while the run writes
-    /// them ([`crate::analysis::graph::edges`]). Off, the run keeps them.
-    pub edge_worker: bool,
     /// A macro call met again at a site in the state of its last time finds its vertex and
     /// edges in one row ([`crate::analysis::graph::DependencyGraph::call`]). Off, every call
     /// looks each of them up.
@@ -2659,7 +2656,6 @@ impl Default for Config {
             timings: false,
             opaque_conditionals: Vec::new(),
             arm_joins: true,
-            edge_worker: true,
             call_rows: true,
             fast: true,
             record_arguments: false,
@@ -3682,10 +3678,9 @@ impl Config {
         settings.project = defaults.project.clone();
         (settings.compile, settings.docs, settings.slice) =
             (defaults.compile.clone(), defaults.docs.clone(), defaults.slice.clone());
-        // The update check, the editor's plugins and whether a thread of its own keeps the
-        // graph's edges are tools around the run: none of them is read while it interprets.
+        // The update check and the editor's plugins are tools around the run: neither is read
+        // while it interprets.
         (settings.updates, settings.type_plugins) = (defaults.updates.clone(), defaults.type_plugins.clone());
-        settings.edge_worker = defaults.edge_worker;
         // the fast path does what the full machine does on concrete input
         settings.fast = defaults.fast;
         // kept call arguments are a report (completion reads them), not interpretation

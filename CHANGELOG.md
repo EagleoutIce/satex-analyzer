@@ -133,6 +133,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `refactor` **The dependency graph keeps its edges itself.** The `edge_worker` thread and its setting are gone: on a thesis it was no faster, and a stopped worker lost edges.
 - `perf` **A four-run thesis build takes about a fifth less time and memory.** Joins of path arms, loop checks and kept effects do less work per step: in one thesis, 21 % less time over all runs and 20 % less peak memory.
 - `fix` **A call kept for replay keeps the facts it made in the document.** A replayed `\item` lost its list item, so the reference fix had nothing to offer for "see item 1" in a second list.
 - `perf` **Calls whose kept effects never replay stop being recorded.** After `limits.call_memo_dry` (16) lookups in a row find none, a definition is neither recorded nor looked up until probed again. In a thesis that is a third less time spent on kept effects, about 8 % of a first run.

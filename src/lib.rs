@@ -333,41 +333,12 @@ pub mod fixed {
     }
 
     /// A vector whose copies share its chunks until one is written: a
-    /// checkpoint of a run copies the bindings of every name. `P` holds a chunk:
-    /// an `Rc`, or an `Arc` when another thread shares the chunks.
+    /// checkpoint of a run copies the bindings of every name.
     #[derive(Clone, Debug)]
-    pub struct Chunked<T, P = std::rc::Rc<Vec<T>>>(Vec<P>, usize, std::marker::PhantomData<T>);
-
-    /// What a [`Chunked`] keeps one chunk in.
-    pub trait Chunk<T>: Clone + std::ops::Deref<Target = Vec<T>> {
-        fn new(v: Vec<T>) -> Self;
-        fn make_mut(c: &mut Self) -> &mut Vec<T>;
-        fn get_mut(c: &mut Self) -> Option<&mut Vec<T>>;
-        fn ptr_eq(a: &Self, b: &Self) -> bool;
-    }
-
-    macro_rules! chunk {
-        ($($p:ty),*) => {$(
-            impl<T: Clone> Chunk<T> for $p {
-                fn new(v: Vec<T>) -> Self {
-                    <$p>::new(v)
-                }
-                fn make_mut(c: &mut Self) -> &mut Vec<T> {
-                    <$p>::make_mut(c)
-                }
-                fn get_mut(c: &mut Self) -> Option<&mut Vec<T>> {
-                    <$p>::get_mut(c)
-                }
-                fn ptr_eq(a: &Self, b: &Self) -> bool {
-                    <$p>::ptr_eq(a, b)
-                }
-            }
-        )*};
-    }
-    chunk!(std::rc::Rc<Vec<T>>, std::sync::Arc<Vec<T>>);
+    pub struct Chunked<T>(Vec<std::rc::Rc<Vec<T>>>, usize, std::marker::PhantomData<T>);
 
     /// Stored with its chunks shared ([`shared::all`]).
-    impl<T, P: shared::Ptr<Target = Vec<T>, Read = Vec<T>>> Chunked<T, P> {
+    impl<T: 'static> Chunked<T> {
         fn shared<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error>
         where
             T: serde::Serialize,
@@ -546,19 +517,17 @@ pub mod fixed {
         }
     }
 
-    /// Serde for an `Rc` or `Arc` written once inside [`shared::with`]: a later copy
+    /// Serde for an `Rc` written once inside [`shared::with`]: a later copy
     /// of the same pointer is its index. Outside, the value as serde writes it.
     pub mod shared {
         use serde::{Deserialize, Serialize};
         use std::any::Any;
         use std::cell::RefCell;
         use std::rc::Rc;
-        use std::sync::Arc;
 
         /// A pointer the table numbered. Held on writing too: no later one takes its address.
         pub enum Kept {
             Rc(Rc<dyn Any>),
-            Arc(Arc<dyn Any + Send + Sync>),
         }
 
         /// A pointer a table shares, made from what is read for it.
@@ -584,7 +553,6 @@ pub mod fixed {
             fn kept(k: &Kept) -> Option<Self> {
                 match k {
                     Kept::Rc(rc) => rc.downcast_ref::<Self>().cloned(),
-                    Kept::Arc(_) => None,
                 }
             }
         }
@@ -603,26 +571,6 @@ pub mod fixed {
             fn kept(k: &Kept) -> Option<Self> {
                 match k {
                     Kept::Rc(rc) => rc.clone().downcast().ok(),
-                    Kept::Arc(_) => None,
-                }
-            }
-        }
-
-        impl<T: Send + Sync + 'static> Ptr for Arc<T> {
-            type Read = T;
-            fn new(t: T) -> Self {
-                Arc::new(t)
-            }
-            fn addr(&self) -> usize {
-                Arc::as_ptr(self) as usize
-            }
-            fn keep(&self) -> Kept {
-                Kept::Arc(self.clone())
-            }
-            fn kept(k: &Kept) -> Option<Self> {
-                match k {
-                    Kept::Arc(arc) => arc.clone().downcast().ok(),
-                    Kept::Rc(_) => None,
                 }
             }
         }
@@ -869,13 +817,13 @@ pub mod fixed {
         }
     }
 
-    impl<T, P> Default for Chunked<T, P> {
+    impl<T> Default for Chunked<T> {
         fn default() -> Self {
             Chunked(Vec::new(), 0, std::marker::PhantomData)
         }
     }
 
-    impl<T: Clone, P: Chunk<T>> Chunked<T, P> {
+    impl<T: Clone> Chunked<T> {
         /// `n` times `value`.
         pub fn filled(n: usize, value: T) -> Self {
             let mut out = Chunked::default();
@@ -894,7 +842,7 @@ pub mod fixed {
                     .0
                     .iter()
                     .zip(&other.0)
-                    .all(|(a, b)| P::ptr_eq(a, b) || a.iter().zip(b.iter()).all(|(x, y)| eq(x, y)))
+                    .all(|(a, b)| std::rc::Rc::ptr_eq(a, b) || a.iter().zip(b.iter()).all(|(x, y)| eq(x, y)))
         }
 
         /// Where the elements are not `eq` to `other`'s, in order; a longer one's rest too.
@@ -903,7 +851,7 @@ pub mod fixed {
             let mut out = Vec::new();
             for c in 0..self.0.len().max(other.0.len()) {
                 let (a, b) = (self.0.get(c), other.0.get(c));
-                if matches!((a, b), (Some(a), Some(b)) if P::ptr_eq(a, b)) {
+                if matches!((a, b), (Some(a), Some(b)) if std::rc::Rc::ptr_eq(a, b)) {
                     continue;
                 }
                 let chunk = (0..CHUNK).filter(|&i| !eq(a.and_then(|x| x.get(i)), b.and_then(|x| x.get(i))));
@@ -934,16 +882,16 @@ pub mod fixed {
         pub fn resize(&mut self, n: usize, value: T) {
             while self.1 < n {
                 if !self.room() {
-                    self.0.push(P::new(Vec::with_capacity(CHUNK)));
+                    self.0.push(std::rc::Rc::new(Vec::with_capacity(CHUNK)));
                 }
-                let last = P::make_mut(self.0.last_mut().expect("pushed"));
+                let last = std::rc::Rc::make_mut(self.0.last_mut().expect("pushed"));
                 let more = (CHUNK - last.len()).min(n - self.1);
                 last.resize(last.len() + more, value.clone());
                 self.1 += more;
             }
         }
 
-        pub fn iter(&self) -> Iter<'_, T, P> {
+        pub fn iter(&self) -> Iter<'_, T> {
             self.iter_from(0)
         }
 
@@ -967,9 +915,9 @@ pub mod fixed {
         /// and a chunk grown by doubling copies its elements about twice.
         pub fn push(&mut self, value: T) {
             if !self.room() {
-                self.0.push(P::new(Vec::with_capacity(if self.1 == 0 { 0 } else { CHUNK })));
+                self.0.push(std::rc::Rc::new(Vec::with_capacity(if self.1 == 0 { 0 } else { CHUNK })));
             }
-            P::make_mut(self.0.last_mut().expect("pushed")).push(value);
+            std::rc::Rc::make_mut(self.0.last_mut().expect("pushed")).push(value);
             self.1 += 1;
         }
 
@@ -977,7 +925,7 @@ pub mod fixed {
             if self.1 == 0 {
                 return None;
             }
-            let last = P::make_mut(self.0.last_mut()?);
+            let last = std::rc::Rc::make_mut(self.0.last_mut()?);
             let value = last.pop();
             // An empty list keeps its one chunk ([`Chunked::clear`]).
             if last.is_empty() && self.0.len() > 1 {
@@ -998,7 +946,7 @@ pub mod fixed {
             self.0.truncate(n.div_ceil(CHUNK));
             let keep = n - n.saturating_sub(1) / CHUNK * CHUNK;
             if let Some(last) = self.0.last_mut().filter(|c| c.len() > keep) {
-                P::make_mut(last).truncate(keep);
+                std::rc::Rc::make_mut(last).truncate(keep);
             }
             self.1 = n;
         }
@@ -1015,7 +963,7 @@ pub mod fixed {
         /// emptied again and again (a fork's trail per command) allocates nothing.
         pub fn clear(&mut self) {
             self.0.truncate(1);
-            match self.0.first_mut().and_then(P::get_mut) {
+            match self.0.first_mut().and_then(std::rc::Rc::get_mut) {
                 Some(first) => first.clear(),
                 None => self.0.clear(),
             }
@@ -1029,12 +977,12 @@ pub mod fixed {
         {
             let whole = prefix.1 / CHUNK;
             prefix.1 <= self.1
-                && self.0.iter().zip(&prefix.0[..whole]).all(|(a, b)| P::ptr_eq(a, b) || **a == **b)
+                && self.0.iter().zip(&prefix.0[..whole]).all(|(a, b)| std::rc::Rc::ptr_eq(a, b) || **a == **b)
                 && self.iter_from(whole * CHUNK).zip(prefix.iter_from(whole * CHUNK)).all(|(a, b)| a == b)
         }
 
         /// The elements from `from` on, in order.
-        pub fn iter_from(&self, from: usize) -> Iter<'_, T, P> {
+        pub fn iter_from(&self, from: usize) -> Iter<'_, T> {
             Iter(self, from.min(self.1)..self.1)
         }
 
@@ -1046,17 +994,17 @@ pub mod fixed {
         /// The elements from `from` on, writable: only their chunks are unshared.
         pub fn iter_mut_from(&mut self, from: usize) -> impl Iterator<Item = &mut T> {
             let chunks = self.0.get_mut(from / CHUNK..).unwrap_or_default();
-            chunks.iter_mut().flat_map(|c| P::make_mut(c).iter_mut()).skip(from % CHUNK)
+            chunks.iter_mut().flat_map(|c| std::rc::Rc::make_mut(c).iter_mut()).skip(from % CHUNK)
         }
     }
 
-    impl<T: PartialEq + Clone, P: Chunk<T>> PartialEq for Chunked<T, P> {
+    impl<T: PartialEq + Clone> PartialEq for Chunked<T> {
         fn eq(&self, other: &Self) -> bool {
-            self.1 == other.1 && self.0.iter().zip(&other.0).all(|(a, b)| P::ptr_eq(a, b) || **a == **b)
+            self.1 == other.1 && self.0.iter().zip(&other.0).all(|(a, b)| std::rc::Rc::ptr_eq(a, b) || **a == **b)
         }
     }
 
-    impl<T: Clone, P: Chunk<T>> FromIterator<T> for Chunked<T, P> {
+    impl<T: Clone> FromIterator<T> for Chunked<T> {
         fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
             let mut out = Chunked::default();
             out.extend(items);
@@ -1064,7 +1012,7 @@ pub mod fixed {
         }
     }
 
-    impl<T: Clone, P: Chunk<T>> Extend<T> for Chunked<T, P> {
+    impl<T: Clone> Extend<T> for Chunked<T> {
         fn extend<I: IntoIterator<Item = T>>(&mut self, items: I) {
             for x in items {
                 self.push(x);
@@ -1072,7 +1020,7 @@ pub mod fixed {
         }
     }
 
-    impl<T: Clone, P: Chunk<T>> From<Vec<T>> for Chunked<T, P> {
+    impl<T: Clone> From<Vec<T>> for Chunked<T> {
         fn from(v: Vec<T>) -> Self {
             v.into_iter().collect()
         }
@@ -1080,9 +1028,9 @@ pub mod fixed {
 
     /// The elements of a [`Chunked`] in a range of positions.
     #[derive(Clone)]
-    pub struct Iter<'a, T, P = std::rc::Rc<Vec<T>>>(&'a Chunked<T, P>, std::ops::Range<usize>);
+    pub struct Iter<'a, T>(&'a Chunked<T>, std::ops::Range<usize>);
 
-    impl<'a, T, P: std::ops::Deref<Target = Vec<T>>> Iterator for Iter<'a, T, P> {
+    impl<'a, T> Iterator for Iter<'a, T> {
         type Item = &'a T;
         fn next(&mut self) -> Option<&'a T> {
             self.1.next().map(|i| &self.0.0[i / CHUNK][i % CHUNK])
@@ -1095,18 +1043,18 @@ pub mod fixed {
         }
     }
 
-    impl<T, P: std::ops::Deref<Target = Vec<T>>> DoubleEndedIterator for Iter<'_, T, P> {
+    impl<T> DoubleEndedIterator for Iter<'_, T> {
         fn next_back(&mut self) -> Option<Self::Item> {
             self.1.next_back().map(|i| &self.0.0[i / CHUNK][i % CHUNK])
         }
     }
 
-    impl<T, P: std::ops::Deref<Target = Vec<T>>> ExactSizeIterator for Iter<'_, T, P> {}
+    impl<T> ExactSizeIterator for Iter<'_, T> {}
 
-    impl<'a, T: Clone, P: Chunk<T>> IntoIterator for &'a Chunked<T, P> {
+    impl<'a, T: Clone> IntoIterator for &'a Chunked<T> {
         type Item = &'a T;
-        type IntoIter = Iter<'a, T, P>;
-        fn into_iter(self) -> Iter<'a, T, P> {
+        type IntoIter = Iter<'a, T>;
+        fn into_iter(self) -> Iter<'a, T> {
             self.iter()
         }
     }
@@ -1198,7 +1146,7 @@ pub mod fixed {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct State(
             #[serde(with = "flat")] Chunked<u32>,
-            #[serde(with = "flat")] Chunked<u32, std::sync::Arc<Vec<u32>>>,
+            #[serde(with = "flat")] Chunked<u32>,
             HotMap<u32, u32>,
             #[serde(with = "shared::opt")] Option<Rc<String>>,
         );
@@ -1221,7 +1169,7 @@ pub mod fixed {
             assert!(read.2 == wrote.2 && read.3 == wrote.3);
         }
         assert!(Rc::ptr_eq(&back[0].0.0[0], &back[1].0.0[0]) && back[0].0.0.len() < back[1].0.0.len());
-        assert!(std::sync::Arc::ptr_eq(&back[0].1.0[0], &back[1].1.0[0]));
+        assert!(Rc::ptr_eq(&back[0].1.0[0], &back[1].1.0[0]));
         assert!(Rc::ptr_eq(&back[0].2.layers[0], &back[1].2.layers[0]));
         assert!(Rc::ptr_eq(back[0].3.as_ref().expect("read"), back[1].3.as_ref().expect("read")));
         #[derive(serde::Serialize)]
@@ -1278,27 +1226,25 @@ pub mod fixed {
     /// Serde for a [`Chunked`] as the plain sequence a `Vec` writes: a record
     /// list that checkpoints share is stored as it was before.
     pub mod flat {
-        use super::{Chunk, Chunked, shared};
+        use super::{Chunked, shared};
 
-        pub fn serialize<S: serde::Serializer, T, P>(v: &Chunked<T, P>, s: S) -> Result<S::Ok, S::Error>
+        pub fn serialize<S: serde::Serializer, T: 'static>(v: &Chunked<T>, s: S) -> Result<S::Ok, S::Error>
         where
             T: serde::Serialize + Clone,
-            P: Chunk<T> + shared::Ptr<Target = Vec<T>, Read = Vec<T>>,
         {
             if shared::states() { v.shared(s) } else { super::seq(v.iter(), s) }
         }
 
-        pub fn deserialize<'de, D: serde::Deserializer<'de>, T, P>(d: D) -> Result<Chunked<T, P>, D::Error>
+        pub fn deserialize<'de, D: serde::Deserializer<'de>, T: 'static>(d: D) -> Result<Chunked<T>, D::Error>
         where
             T: serde::Deserialize<'de> + Clone,
-            P: Chunk<T> + shared::Ptr<Target = Vec<T>, Read = Vec<T>>,
         {
             if shared::states() {
                 return Chunked::read_shared(d);
             }
-            struct Seq<T, P>(std::marker::PhantomData<(T, P)>);
-            impl<'de, T: serde::Deserialize<'de> + Clone, P: Chunk<T>> serde::de::Visitor<'de> for Seq<T, P> {
-                type Value = Chunked<T, P>;
+            struct Seq<T>(std::marker::PhantomData<T>);
+            impl<'de, T: serde::Deserialize<'de> + Clone> serde::de::Visitor<'de> for Seq<T> {
+                type Value = Chunked<T>;
                 fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
                     f.write_str("a sequence")
                 }
@@ -1330,7 +1276,7 @@ pub mod fixed {
         }
     }
 
-    impl<T, P: std::ops::Deref<Target = Vec<T>>> std::ops::Index<usize> for Chunked<T, P> {
+    impl<T> std::ops::Index<usize> for Chunked<T> {
         type Output = T;
         fn index(&self, i: usize) -> &T {
             assert!(i < self.1, "index {i} past {}", self.1);
@@ -1338,10 +1284,10 @@ pub mod fixed {
         }
     }
 
-    impl<T: Clone, P: Chunk<T>> std::ops::IndexMut<usize> for Chunked<T, P> {
+    impl<T: Clone> std::ops::IndexMut<usize> for Chunked<T> {
         fn index_mut(&mut self, i: usize) -> &mut T {
             assert!(i < self.1, "index {i} past {}", self.1);
-            &mut P::make_mut(&mut self.0[i / CHUNK])[i % CHUNK]
+            &mut std::rc::Rc::make_mut(&mut self.0[i / CHUNK])[i % CHUNK]
         }
     }
 

@@ -112,7 +112,7 @@ pub struct DependencyGraph {
     /// the graph stops growing while the analysis goes on.
     pub cap: usize,
     overflow: Option<NodeId>,
-    /// Outgoing edges, indexed by source vertex, kept here or by a worker ([`edges::Edges`]).
+    /// Outgoing edges, indexed by source vertex ([`edges::Edges`]).
     edges: edges::Edges,
     /// One vertex per source site.  A macro body that is read several times —
     /// because a package is analyzed under both arms of an undecided
@@ -583,11 +583,6 @@ impl DependencyGraph {
         &self.extents
     }
 
-    /// Takes the edges back from their worker: what writes them after the run writes them here.
-    pub fn sync_edges(&mut self) {
-        self.edges.sync();
-    }
-
     /// Moves the recent sites into the shared table, before a checkpoint copies the graph.
     pub fn settle(&mut self) {
         self.sites.settle();
@@ -741,9 +736,9 @@ impl DependencyGraph {
         Self::with_cap(self.cap)
     }
 
-    /// Whether the graph reached [`DependencyGraph::cap`], or lost edges with their worker.
+    /// Whether the graph reached [`DependencyGraph::cap`].
     pub fn full(&self) -> bool {
-        self.overflow.is_some() || edges::lost()
+        self.overflow.is_some()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -932,36 +927,13 @@ impl DependencyGraph {
 pub struct CallGraph {
     #[serde(with = "crate::fixed::flat")]
     pub nodes: crate::fixed::Chunked<Sym>,
-    index: crate::fixed::SharedMap<Sym, usize>,
-    /// The nodes looked up lately, one table probe each (the trie takes about five
-    /// pointers, twice per macro call). `index` never drops a name, so an entry holds.
-    #[serde(skip)]
-    front: Front,
+    /// Where each node stands: the names looked up lately one probe away ([`crate::fixed::HotMap`]).
+    pub(crate) index: crate::fixed::HotMap<Sym, usize>,
     #[serde(with = "crate::fixed::flat")]
     pub edges: crate::fixed::Chunked<Vec<usize>>,
     /// While a package cache is being captured: every distinct `node` and
     /// `add` since the last `clear` of its name, and every `clear`, in order.
     log: Option<(crate::fixed::LookupSet<CallEvent>, Vec<CallEvent>)>,
-}
-
-/// [`CallGraph::index`] entries in front of it. No part of the graph: a copy starts
-/// without, and any two are equal.
-#[derive(Default)]
-struct Front(crate::fixed::LookupMap<Sym, usize>);
-
-/// Entries [`Front`] holds before it starts over.
-const FRONT: usize = 1 << 12;
-
-impl Clone for Front {
-    fn clone(&self) -> Self {
-        Front::default()
-    }
-}
-
-impl PartialEq for Front {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
 }
 
 /// `index` says where each of `nodes` stands ([`CallGraph::node`], the only writer of both):
@@ -1003,15 +975,7 @@ impl CallGraph {
     /// Forget what `s` calls: a redefinition replaces it.
     /// Where `s` is, if it is a node.
     fn at(&mut self, s: Sym) -> Option<usize> {
-        if let Some(&i) = self.front.0.get(&s) {
-            return Some(i);
-        }
-        let i = *self.index.get(&s)?;
-        if self.front.0.len() >= FRONT {
-            self.front.0.clear();
-        }
-        self.front.0.insert(s, i);
-        Some(i)
+        self.index.get_mut(&s).map(|i| *i)
     }
 
     pub fn clear(&mut self, s: Sym) {
