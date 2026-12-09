@@ -4258,23 +4258,13 @@ fn snapshot_load_follows_the_call_shape() {
     let (mut server, uri, dir) = open_set("provider-shape", text, &[]);
     let views = at(&mut server, &uri, "satex/view", 2, 0);
     assert!(views.is_array(), "{views}");
-    let write = |server: &mut Server, body: &str| {
-        let range = json!({ "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } });
-        let node = json!({ "kind": "text", "name": "", "star": false, "args": [], "range": range, "text": "", "body_at": [0, 0], "body": body });
-        let id = server.request(
-            "satex/dialogApply",
-            json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "nodes": [node] }),
-        );
-        let out = server.response(id)["result"].clone();
-        applied(text, &uri, &json!({ "changes": { &uri: out["edits"] } }), &[])
-    };
-    let keyed = write(&mut server, "\\includegraphics[width=0.8\\linewidth]{example-image}\n");
+    let keyed = snapshot_write(&mut server, &uri, text, "\\includegraphics[width=0.8\\linewidth]{example-image}\n");
     assert!(keyed.contains("\\usepackage{graphicx}\n"), "{keyed}");
-    let plain = write(&mut server, "\\includegraphics{example-image}\n");
+    let plain = snapshot_write(&mut server, &uri, text, "\\includegraphics{example-image}\n");
     assert!(plain.contains("\\usepackage{graphics}\n"), "{plain}");
     // a graphic no tree holds (the playground's bundle before it fetched `example-image`): the
     // call's keys still decide, not the missing file
-    let missing = write(&mut server, "\\includegraphics[width=1cm]{no-such-graphic-anywhere}\n");
+    let missing = snapshot_write(&mut server, &uri, text, "\\includegraphics[width=1cm]{no-such-graphic-anywhere}\n");
     assert!(missing.contains("\\usepackage{graphicx}\n"), "{missing}");
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
@@ -4306,6 +4296,16 @@ fn prepare_rename_is_the_word_and_its_key() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Writes `body` as a snapshot at line 3 of `text` and returns the document after the edits.
+fn snapshot_write(server: &mut Server, uri: &str, text: &str, body: &str) -> String {
+    let range = json!({ "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } });
+    let node = json!({ "kind": "text", "name": "", "star": false, "args": [], "range": range, "text": "", "body_at": [0, 0], "body": body });
+    let id = server
+        .request("satex/dialogApply", json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "nodes": [node] }));
+    let out = server.response(id)["result"].clone();
+    applied(text, uri, &json!({ "changes": { uri: out["edits"] } }), &[])
+}
+
 /// Intuition: a write that defines a name itself (Extract to \newcommand writes the definition and its use)
 /// loads no package for it, though the run lacks the name: the run's definers read the written text. Pins
 /// `\usepackage{cclicenses}` written above an extracted `\newcommand{\nd}` (sweep 2026-11-19). The control:
@@ -4316,19 +4316,10 @@ fn snapshot_loads_nothing_for_a_name_it_defines() {
     let (mut server, uri, dir) = open_set("provider-own", text, &[]);
     let views = at(&mut server, &uri, "satex/view", 2, 0);
     assert!(views.is_array(), "{views}");
-    let write = |server: &mut Server, body: &str| {
-        let range = json!({ "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } });
-        let node = json!({ "kind": "text", "name": "", "star": false, "args": [], "range": range, "text": "", "body_at": [0, 0], "body": body });
-        let id = server.request(
-            "satex/dialogApply",
-            json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "nodes": [node] }),
-        );
-        let out = server.response(id)["result"].clone();
-        applied(text, &uri, &json!({ "changes": { &uri: out["edits"] } }), &[])
-    };
-    let used = write(&mut server, "\\includegraphics{x}\n");
+    let used = snapshot_write(&mut server, &uri, text, "\\includegraphics{x}\n");
     assert!(used.contains("\\usepackage{graphics}\n"), "{used}");
-    let defined = write(&mut server, "\\newcommand{\\includegraphics}[1]{#1}\n\\includegraphics{x}\n");
+    let defined =
+        snapshot_write(&mut server, &uri, text, "\\newcommand{\\includegraphics}[1]{#1}\n\\includegraphics{x}\n");
     assert!(!defined.contains("\\usepackage"), "{defined}");
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
@@ -9271,12 +9262,7 @@ fn snapshot_load_of_a_picture_is_its_package_only() {
     let views = at(&mut server, &uri, "satex/view", 2, 0);
     assert!(views.is_array(), "{views}");
     let body = "\\begin{tikzpicture}\n  \\node[draw] (a) at (0,0) {A};\n  \\node[draw] (b) at (3,0) {B};\n  \\draw[->] (a) -- (b);\n\\end{tikzpicture}\n";
-    let range = json!({ "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } });
-    let node = json!({ "kind": "text", "name": "", "star": false, "args": [], "range": range, "text": "", "body_at": [0, 0], "body": body });
-    let id = server
-        .request("satex/dialogApply", json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "nodes": [node] }));
-    let out = server.response(id)["result"].clone();
-    let written = applied(text, &uri, &json!({ "changes": { &uri: out["edits"] } }), &[]);
+    let written = snapshot_write(&mut server, &uri, text, body);
     let loads: Vec<&str> = written.lines().filter(|l| l.starts_with("\\usepackage")).collect();
     assert_eq!(loads, ["\\usepackage{tikz}"], "{written}");
     server.shutdown();

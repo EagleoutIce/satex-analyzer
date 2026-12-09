@@ -798,28 +798,23 @@ fn float_pages(tag: &str, body: &str) -> Vec<String> {
 const HERE_FIGURE: &str =
     "\\begin{figure}[ht]\n\\centering\n\\rule{0.4\\linewidth}{0.3pt}\n\\caption{A figure.}\n\\end{figure}";
 
-/// The sample paper's figure, small: one paragraph and an `[ht]` figure of a rule fit on page 1,
-/// so `\\@addtocurcol` places it here and `\\end{document}` ships no float page after it.
+/// The sample paper's figure, small: an `[ht]` figure of a rule after a short lead-in fits on page 1,
+/// so `\\@addtocurcol` places it here and `\\end{document}` ships no float page after it. Rows:
+/// a paragraph, a display, and a display with limits, `\\left`/`\\right` and an accent (the sample
+/// paper's formula, pdflatex sets all on page 1). The displays were red while satex dropped the paragraph's
+/// size at a display (`math_shift_token` keeps no list for it), so `\\pagetotal` is unknown and the
+/// fit test in `\\@addtocurcol` is undecided (the sample paper's extra pages). The limits row needs
+/// the formula's sizes, which were not modelled: its height was any.
 #[test]
-fn a_here_figure_after_a_paragraph_stays_on_its_page() {
-    assert_eq!(float_pages("here-figure", &format!("Some text.\n{HERE_FIGURE}")), ["page 1"]);
-}
-
-/// The same after a display: pdflatex sets it all on page 1. Red: satex drops the paragraph's
-/// size at a display (`math_shift_token` keeps no list for it), so `\\pagetotal` is unknown and
-/// the fit test in `\\@addtocurcol` is undecided (the sample paper's extra pages).
-#[test]
-fn a_here_figure_after_a_display_stays_on_its_page() {
-    assert_eq!(float_pages("display-figure", &format!("Some text.\n\\[ x \\]\n{HERE_FIGURE}")), ["page 1"]);
-}
-
-/// The sample paper's formula: a display-style operator with limits, `\\left`/`\\right` and an
-/// accent. pdflatex sets it all on page 1. These sizes were not modelled: the formula's height
-/// was any and the figure's fit test undecided.
-#[test]
-fn a_here_figure_after_a_display_with_limits_stays_on_its_page() {
-    let display = "\\[ \\sum_{i=1}^{N} \\left\\| x_i - \\hat{x}_i \\right\\|^2 \\]";
-    assert_eq!(float_pages("limits-figure", &format!("Some text.\n{display}\n{HERE_FIGURE}")), ["page 1"]);
+fn a_here_figure_after_a_lead_in_stays_on_its_page() {
+    let rows: [(&str, &str, [&str; 1]); 3] = [
+        ("here-figure", "Some text.", ["page 1"]),
+        ("display-figure", "Some text.\n\\[ x \\]", ["page 1"]),
+        ("limits-figure", "Some text.\n\\[ \\sum_{i=1}^{N} \\left\\| x_i - \\hat{x}_i \\right\\|^2 \\]", ["page 1"]),
+    ];
+    for (tag, lead, pages) in rows {
+        assert_eq!(float_pages(tag, &format!("{lead}\n{HERE_FIGURE}")), pages, "{tag}");
+    }
 }
 
 /// A page only some paths ship may not exist: its row reads `maybe`, and the page after it

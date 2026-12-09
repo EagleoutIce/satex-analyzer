@@ -408,9 +408,7 @@
 2.742 differential::a_forced_line_break_is_marked_in_its_paragraph
 11.226 differential::a_forest_tree_is_drawn_with_its_nodes_and_edges
 2.800 differential::a_framed_box_and_a_rule_keep_their_layout
-2.532 differential::a_here_figure_after_a_display_stays_on_its_page
-3.099 differential::a_here_figure_after_a_display_with_limits_stays_on_its_page
-2.928 differential::a_here_figure_after_a_paragraph_stays_on_its_page
+8.559 differential::a_here_figure_after_a_lead_in_stays_on_its_page
 1.222 differential::a_kernel_cut_short_typesets_unknown_text
 2.565 differential::a_key_opening_a_paragraph_is_its_own
 2.877 differential::a_loop_of_unknown_length_names_the_forced_breaks_assumption
