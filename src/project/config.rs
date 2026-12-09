@@ -6,318 +6,397 @@ use serde::{Deserialize, Serialize};
 /// own files declare with `\newif` and the like.
 pub const EVERY_SWITCH: &str = "*";
 
+/// A limit's value as a number, for reports.
+trait Num {
+    fn num(&self) -> u64;
+}
+macro_rules! nums {
+    ($($t:ty),*) => {$(impl Num for $t { fn num(&self) -> u64 { *self as u64 } })*};
+}
+nums!(u8, u16, u32, u64, usize);
+impl Num for bytesize::ByteSize {
+    fn num(&self) -> u64 {
+        self.as_u64()
+    }
+}
+
+/// Declares `Limits` once: the struct (with serde and docs), `Default`, the name lookup
+/// [`Limits::value`] and the [`Limits::is_precision`] test. `=> precision` marks a limit
+/// that trades precision for a bounded search. `//` notes go before the `///` docs
+/// because `satex-doc` reads the docs out of this source.
+macro_rules! limits {
+    ($(#[$sm:meta])* pub struct $S:ident { $($(#[$m:meta])* pub $f:ident : $t:ty = $d:expr $(=> $p:ident)?,)* }) => {
+        $(#[$sm])*
+        pub struct $S { $($(#[$m])* pub $f: $t,)* }
+        impl Default for $S {
+            fn default() -> $S {
+                $S { $($f: $d,)* }
+            }
+        }
+        impl $S {
+            /// Whether `key` trades precision for a bounded search.
+            pub fn is_precision(key: &str) -> bool {
+                match key {
+                    $(stringify!($f) => limits!(@flag $($p)?),)*
+                    _ => false,
+                }
+            }
+            /// The value of the limit `limits.<key>` names, as a number.
+            pub fn value(&self, key: &str) -> Option<u64> {
+                match key {
+                    $(stringify!($f) => Some(self.$f.num()),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+    (@flag) => { false };
+    (@flag precision) => { true };
+}
+
+limits! {
 /// What bounds the analysis: reaching one stops that part of the run and
 /// records an [`Imprecision`](crate::analysis::facts::Severity::Imprecision), so no
 /// input can make satex loop or run out of memory.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// Tokens the document may digest, and the kernel on top of that.
-    pub steps: u64,
-    /// Tokens one trial run of a command may read when a hover learns what it does: a sectioning
-    /// command takes a few thousand, hyperref's `\GetTitleString` a million. Eight runs answer one
-    /// question at most.
-    pub probe_steps: u64,
-    /// Packages a write may try for a name it adds that the run lacks, most loaded first, each a
-    /// small run of the call ([`crate::linter::shared::provider_for`]). 0: the most loaded, untried.
-    pub provider_probes: u32,
-    /// Tokens one such run may read: past them the package counts as not taking the call. The
-    /// probe's bound, the same on every machine; `probe_seconds` only stops a stuck one.
-    pub provider_steps: u64,
-    pub format_steps: u64,
-    /// How deep `\input` may nest.
-    pub file_depth: u16,
-    /// How often a macro may re-enter itself, and how often one call site may
-    /// expand without the source moving on — TeX loops are tail recursive.
-    pub expansion_depth: u16,
-    pub site_expansions: u32,
-    /// Steps the run may spend while it reads one source line (the
-    /// innermost file's line; a cache replay is charged to no line) before
-    /// the expansion above that line is cut: what it wrote is widened, an
-    /// unknown token stands for the rest, and the line reads on. Every later
-    /// overrun skips the rest of the line; the run stops only with no line
-    /// left to skip to. The termination guard. 0 turns it off.
-    pub line_steps: u64,
-    /// [`Limits::line_steps`] once the document's body has begun, where a line
-    /// typesets rather than loads. 0: the same.
-    pub text_line_steps: u64,
-    /// `site_forks` inside a value scan, as a factor: its arms join where the scan ends.
-    pub scan_site_factor: u32,
-    /// How many nested calls are recorded to be learned from or summarized.
-    pub call_rec_depth: u16,
-    /// Choices in output routines a run parts paths for before
-    /// `analysis.assume_page_one_arm` applies.
-    pub output_forks: u64,
-    /// Overruns of one line's budget before the run stops: the hard bound of the guard.
-    pub line_overruns: u32,
-    /// Map entries a join, compare or resume of paths walks, and tokens a
-    /// loop of groups hulls, per step charged to the line: work between steps
-    /// counts against `line_steps` too.
-    pub walk_per_step: u64,
-    /// Texts the walks inside one step may open (macro bodies, one-of members): past them a
-    /// walk reads what is left as unknown. A walk is not a step, so it is bounded here.
-    pub walk_texts: u64,
-    /// Steps a line a run wrote may take where satex replays it to see
-    /// what it names (labels, keys). Past them that line names nothing.
-    pub replay_steps: u64,
-    /// How often one construct satex cannot follow may be met at one place
-    /// before the expansion it is in is given up the same way.  A path that
-    /// fails at a site once fails there again on every round, so counting
-    /// the failure into the millions says nothing the first one did not.
-    pub repeat_failures: u32,
-    /// Wall-clock seconds a run may take before it stops and says so; 0 for
-    /// no limit.  A safety net: no document should come near it.  Like
-    /// `memory`, it never changes where a path is cut before that stop.
-    pub seconds: u64,
-    /// Seconds a run waits for another process that builds the same cache before it builds
-    /// the cache itself. The wait counts toward no step budget, so it is bounded here.
-    pub lock_seconds: u64,
-    /// Wall-clock seconds one probe document may take (a package tried for a command the run
-    /// lacks): a backstop past `provider_steps`. A probe it stops counts as untried, and is
-    /// tried again by a later ask. 0 for no limit.
-    pub probe_seconds: u64,
-    /// How many undecided `\if` one command may split into paths. Past them
-    /// the command's result is unknown text, reported as an `assumption`.
-    /// Higher keeps more combinations apart and costs time.
-    pub choices: u16,
-    /// How many paths one place in a source line may start, counted over all
-    /// paths. Past them an `\if` there is no longer followed both ways: the
-    /// run takes the effects either branch may have (`site-forks-widened`).
-    /// Lower finishes a `\foreach` with unknown bounds sooner but knows less.
-    /// 0 turns it off.
-    pub site_forks: u32,
-    /// How many digit counts a number of unknown digits is read apart into,
-    /// one path each, when TeX reads it digit by digit (`\the\count` of
-    /// 0..214: one, two, three digits). Past them the longer counts are
-    /// one path whose count stays open. Higher is more precise where code
-    /// compares or prints the count, and forks more for wide ranges
-    /// (`\int_rand:n {16777215}`).
-    pub digit_lengths: u8,
-    /// How many lines of a `\parshape` satex keeps, each its indent and
-    /// length. TeX reads every line the count names (tex.web § 1248). The
-    /// lines past these are read but unknown. A count no budget reads
-    /// to its end leaves the shape unknown. Higher keeps long shapes.
-    pub parshape_lines: u32,
-    /// How many alternative paths satex keeps at once. Past them the two
-    /// oldest at one place are merged into one. Higher is more precise,
-    /// slower and takes more memory.
-    pub paths: u16,
-    /// Paths one drive keeps waiting before it joins those that stand
-    /// alike (one source position, the same conditionals, groups and
-    /// scans): what their token lists differ in becomes one token that
-    /// stands for either text.
-    pub alike: u16,
-    /// Loop heads at one place kept apart because the paths differ in code
-    /// they will still run (an operation stacked or not) before they are
-    /// joined after all. Halved under time pressure.
-    pub heads_apart: u16,
-    /// How often one command may split the run per meaning of a name that
-    /// has several, such as `\x` defined differently in two branches. Past
-    /// them, and with 0, the name reads as unknown.
-    pub meaning_splits: u16,
-    /// How many rounds a loop is followed exactly before values that still
-    /// change become ranges (SEMANTICS § 14). A `\loop` counting to an
-    /// unknown bound has its counter as a range after these rounds.
-    pub widen_after: u16,
-    /// How often calls at one place may enter a loop afresh before every further entry counts as a
-    /// pass of it, so the loop is summarized: sibling calls on one line (`\int_to_Hex:n` seven
-    /// times in an `\edef`) stay exact up to this.
-    pub loop_entries: u16,
-    /// How often a call met in a copy of its caller's text (beamer's slides of one frame, an
-    /// enclosing loop's next pass) counts as another call before such copies are passes of the
-    /// loop, so a body replayed per pass (`\foreach`) is summarized.
-    pub loop_copies: u16,
-    /// How many runs of the build (latexmk's rounds) the analysis takes to
-    /// reach the files' fixpoint; past them what still changes is unknown.
-    /// 1 runs once, with no file of an earlier run.
-    pub build_runs: u16,
-    /// The build run after which a file whose lines two runs in a row changed is read as the join
-    /// of both texts (the first run's lines count as changed). 1 widens what the second run
-    /// changed: a run fewer, less exact.
-    pub build_widen_after: u16,
-    /// How deep a macro that calls itself while an `\if` is undecided is
-    /// followed before the recursion is assumed to end there.
-    pub recursion_depth: u16,
-    /// How many loops one run remembers with their merged states. Past
-    /// them the oldest is forgotten, and summarized when it comes back.
-    pub loop_heads: u16,
-    /// After this many runs of one call at one place, a call with unknown
-    /// arguments reuses their merged result instead of running again.
-    /// `\pgfmathparse{\x}` with an unknown `\x` is then one step. 0 never does.
-    pub call_summary_after: u16,
-    /// How often a macro that peels unknown text may split one rest it put
-    /// back at a delimiter before the rest counts as holding no more.
-    pub rest_splits: u16,
-    /// How many undecided choices one number scan may meet, replays and the
-    /// scans inside it counted, before the expansion around it is cut
-    /// (`\romannumeral` around a computation on unknown digits). 0 never.
-    pub scan_forks: u32,
-    /// How many runs on different arguments teach what a definition's
-    /// calls leave, with `analysis.assume_call_learned_effect`. 0 never.
-    pub call_learn_after: u16,
-    /// How many undecided choices a run of a definition that was taught
-    /// may meet before it ends with the learned effect.
-    pub call_learn_forks: u32,
-    /// A main-loop call that ran this many steps cleanly keeps its effect:
-    /// a later call of the same code on the same arguments, while every
-    /// name the run read holds what it held, applies it. 0 never.
-    pub call_memo_steps: u32,
-    /// A run longer than this keeps no effect, and stops being recorded.
-    pub call_memo_longest: u64,
-    /// Sites a recorded run may meet (with repeats) before it keeps nothing and stops being recorded.
-    pub call_memo_uses: u32,
-    /// Writes logged since the last token read from a file before the log
-    /// is folded to one entry per name and group depth.
-    pub write_log: u64,
-    /// Runs of one definition that may stay below `call_memo_steps` or
-    /// unclean before its calls are no longer recorded, until it is probed
-    /// again after `probes << n` such calls (`n`: times it ran out).
-    pub call_memo_probes: u16,
-    /// Lookups of one definition's kept effects that may find none in a row before its calls
-    /// are no longer recorded or looked up, probed again as `call_memo_probes` says. 0 never.
-    pub call_memo_dry: u32,
-    /// Kept effects per code and arguments: past it the coldest gives way.
-    pub call_memo_variants: u16,
-    /// Values one read of a merged kept effect may hold.
-    pub call_memo_values: u16,
-    /// Calls met once that are remembered, to record a call only when met again.
-    pub call_memo_entries: u32,
-    /// What the kept effects may hold in all: past it the least recently used give way.
-    pub call_memo_bytes: bytesize::ByteSize,
-    /// Experimental: a build's rerun takes the run before's kept effects and calls met once; 2: the first
-    /// run also keeps calls met once. 0 off.
-    pub call_memo_carry: u8,
-    /// Debug: a hit runs the call for real and reports where its writes
-    /// differ from the kept ones. 0 off.
-    pub call_memo_verify: u8,
-    /// Most lines one written line of a joined build file may be one of; past it an unknown line.
-    /// Also the most numbers a joined written number spans before it is any number.
-    pub line_choices: u8,
-    /// How deep code a join made unknown is followed into the macros it
-    /// calls to find what it may assign. Past it the run reports a gap.
-    pub may_run_depth: u8,
-    /// How many times in a row one call may meet the state it met before,
-    /// with the same arguments, input, nesting and bindings, before its
-    /// path is ended (the only path is summarized instead): TeX repeats
-    /// that state forever; 0 never ends one.
-    pub cycle_after: u16,
-    /// How many possible meanings a name keeps after branches merge. Past
-    /// them its meaning is unknown.
-    pub meaning_set: u16,
-    /// How many arms a join of paths keeps paired ([`crate::engine::env::Corr`]):
-    /// which binding of one name goes with which of another.
-    pub join_arms: u16,
-    /// How many names a join pairs at most: past them the rest are joined
-    /// apart, as unpaired names are.
-    pub join_names: u16,
-    /// How many control sequences typed unknown text names: a widened
-    /// list of names (`\@elt\bx@A…`) keeps which it may hold. Past them
-    /// it may hold any control sequence. Also how many names with a
-    /// meaning a definition of a name of unknown text may reach (each may
-    /// then mean it too): past them the name is assumed to be a new one.
-    pub text_names: u16,
-    /// How many exact values a count or length keeps after branches merge.
-    /// Past them only its range is kept, so `{1, 5}` becomes `1..5`. Also
-    /// the places an `\openin` stream keeps apart (texts and their lines)
-    /// before it is unknown.
-    pub value_set: u16,
-    /// How many members a join leaves a number with as a set once
-    /// intervals are among them (`{[0,10], [100,120]}`) before only their
-    /// hull is kept.
-    pub interval_set: u16,
-    /// A fallback, off by default: past this percentage of `steps`, and
-    /// again at each further third of what is left, the limits that only
-    /// cost time (paths, sets, choices, loop and recursion widening, call
-    /// summaries, `site_forks`, `line_steps`) are halved, so the run
-    /// degrades its precision and finishes (`precision-degraded`); 100
-    /// never degrades. Steps are counted the same on every machine, so the
-    /// result does not depend on its speed. Seconds and memory never steer
-    /// the run: they only stop it.
-    #[serde(deserialize_with = "percent")]
-    pub degrade_at_percent: u8,
-    /// Tokens one expansion may add, and tokens one undecided conditional may
-    /// copy into its arms.  TeX itself has no such limit, so these only stop
-    /// a single pathological read from taking all of `memory`; what makes a
-    /// run terminate is `steps`, `held_tokens` and the recursion widening.
-    /// Only tokens an expansion produces count: an argument scan or a skipped
-    /// arm expands nothing, so it reads only what is already held or a file,
-    /// and a long argument is shared, not copied, into a replacement text.
-    pub expansion_tokens: usize,
-    pub conditional_tokens: usize,
-    /// Tokens the input stack may hold at once.
-    pub held_tokens: usize,
-    /// How many token lists may be open at once: one per macro being
-    /// expanded, argument being read or file being input.
-    pub expansion_stack: usize,
-    /// Ceilings on what the run records.
-    pub vertices: usize,
-    pub facts: usize,
-    /// Words whose hyphenation points a language's patterns keep once found: a paragraph's
-    /// words are hyphenated for its marks and its line breaks, and words recur. Memory only.
-    pub hyph_words: usize,
-    /// Items of the lists the run records to break lines and set boxes
-    /// (`crate::engine::linebreak::Arena`; equal lists share theirs). Past it a list is not
-    /// recorded. Past half of it a run after an edit keeps its own numbering (`Arena::grown`):
-    /// it cannot take the last run's rest and runs to the document's end.
-    pub list_items: usize,
-    /// Items of one recorded list (a paragraph, a box, the page's marks). Past it that list is
-    /// not recorded: its lines and size stay unknown.
-    pub paragraph_items: usize,
-    /// How deeply steps nest inside scans, and quantities inside quantities, before the
-    /// nesting is widened (`nesting-widened`). It decides how deep a run goes, never the stack.
-    pub nesting: u32,
-    /// The Rust stack of a run: the threads satex starts have it, and a run on a thread with
-    /// less than half of it free moves to a fresh one ([`on_stack`]). A run that used a
-    /// quarter is cut there (`limit-reached`): `nesting` is meant to cut first, at any stack.
-    pub stack: bytesize::ByteSize,
-    /// Environments a completion's probe tries a command in when alone it raises an error
-    /// before reading its arguments (`\caption` outside a float). Editor only.
-    pub probe_contexts: usize,
-    /// Macros the table plugin follows through the run's calls from an environment to find the code
-    /// that splits its body at `&` (tabularray's): an editor feature, no effect on the analysis.
-    pub table_reach: usize,
-    pub trace: usize,
-    /// Dev mode: the most entries each list of a step's state holds.
-    pub trace_state: usize,
-    /// Entries on the save stack: one per assignment a group may have to undo
-    /// (tex.web § 268).
-    pub save_stack: usize,
-    /// What this run may hold at once, written the way `ulimit` takes it
-    /// (`512M`, `4GiB`); zero lifts the limit.  Only the `satex` binary counts
-    /// allocations, so a library user gets no limit.
-    pub memory: bytesize::ByteSize,
-    /// What the checkpoints a run keeps for its reruns may copy together;
-    /// past it every other one goes, as past their number.  Zero: only
-    /// their number bounds them.  The ones where the document begins stay
-    /// outside it.  Results never depend on it, only how far back a rerun
-    /// resumes.
-    pub checkpoint_memory: bytesize::ByteSize,
-    /// What the checkpoints kept on disk for the next process may take together, in the cache
-    /// directory: a run from the command line then resumes after an edit as one in the editor
-    /// does. The least recently used document's go first.  Zero keeps none on disk.
-    pub checkpoint_disk: bytesize::ByteSize,
-    /// Steps between two checkpoints at first, and how many a run keeps: past
-    /// that number every other one goes and the spacing doubles.
-    pub checkpoint_steps: u64,
-    pub checkpoints: usize,
-    /// In the body a checkpoint is also due between top-level lines after
-    /// this fraction of the spacing.
-    pub checkpoint_body_share: u64,
-    /// After an edit's line: one kept checkpoint past each of this many pages
-    /// shipped, where the next edit's run may meet this one.
-    pub checkpoints_after_edit: u32,
-    /// After an edit where the last run kept no checkpoint nearby, the text before the
-    /// edit is run again from the checkpoint before it to place some: at the edit and
-    /// past it, where the run of the new text may meet the last one. At most this many
-    /// steps past the edit's line.
-    pub checkpoint_meet_steps: u64,
-    /// Threads any parallel work may use; 0 lets satex choose.  The
-    /// interpreter runs on one thread because TeX's state is one machine, so
-    /// this bounds the file walks around it.
-    pub threads: usize,
-    /// How much the caches in the cache directory may take together;
-    /// the least recently used go first.  Zero lifts the bound.
-    pub cache_size: bytesize::ByteSize,
+        /// Tokens the document may digest, and the kernel on top of that.
+    pub steps: u64 = 4_000_000_000,
+        /// Tokens one trial run of a command may read when a hover learns what it does: a sectioning
+        /// command takes a few thousand, hyperref's `\GetTitleString` a million. Eight runs answer one
+        /// question at most.
+    pub probe_steps: u64 = 2_000_000,
+        /// Packages a write may try for a name it adds that the run lacks, most loaded first, each a
+        /// small run of the call ([`crate::linter::shared::provider_for`]). 0: the most loaded, untried.
+    pub provider_probes: u32 = 4,
+    // Measured: tikz with a `\node` reads 8M tokens on a cold cache.
+        /// Tokens one such run may read: past them the package counts as not taking the call. The
+        /// probe's bound, the same on every machine; `probe_seconds` only stops a stuck one.
+    pub provider_steps: u64 = 100_000_000,
+    // The real expl3 reads the Unicode data files while the kernel
+    // is built; that is done once and then cached.
+    pub format_steps: u64 = 9_000_000_000,
+        /// How deep `\input` may nest.
+    pub file_depth: u16 = 64,
+        /// How often a macro may re-enter itself, and how often one call site may
+        /// expand without the source moving on — TeX loops are tail recursive.
+    pub expansion_depth: u16 = 512,
+    // Measured: kernel helpers (`\hexnumber@`, expl3 mappings) and
+    // pgfkeys over a long `\tikzset` list re-expand one site this often
+    // without looping.
+    pub site_expansions: u32 = 16_384,
+    // Measured: the heaviest line of a long thesis takes 34-67M
+    // steps (about 30 s); a stuck line costs at most 3 times this.
+        /// Steps the run may spend while it reads one source line (the
+        /// innermost file's line; a cache replay is charged to no line) before
+        /// the expansion above that line is cut: what it wrote is widened, an
+        /// unknown token stands for the rest, and the line reads on. Every later
+        /// overrun skips the rest of the line; the run stops only with no line
+        /// left to skip to. The termination guard. 0 turns it off.
+    pub line_steps: u64 = 500_000_000,
+        /// [`Limits::line_steps`] once the document's body has begun, where a line
+        /// typesets rather than loads. 0: the same.
+    pub text_line_steps: u64 = 128_000_000,
+        /// `site_forks` inside a value scan, as a factor: its arms join where the scan ends.
+    pub scan_site_factor: u32 = 16,
+        /// How many nested calls are recorded to be learned from or summarized.
+    pub call_rec_depth: u16 = 64,
+        /// Choices in output routines a run parts paths for before
+        /// `analysis.assume_page_one_arm` applies.
+    pub output_forks: u64 = 0,
+        /// Overruns of one line's budget before the run stops: the hard bound of the guard.
+    pub line_overruns: u32 = 16,
+    // Measured on a thesis stalled at 60 waiting paths: an entry walked
+    // takes ~300 ns, a step ~150 ns, so one entry costs at least a step.
+        /// Map entries a join, compare or resume of paths walks, and tokens a
+        /// loop of groups hulls, per step charged to the line: work between steps
+        /// counts against `line_steps` too.
+    pub walk_per_step: u64 = 1,
+    // Real walks open a few dozen texts in a step; past this many they take ~0.1 s.
+        /// Texts the walks inside one step may open (macro bodies, one-of members): past them a
+        /// walk reads what is left as unknown. A walk is not a step, so it is bounded here.
+    pub walk_texts: u64 = 100_000,
+    // Measured: a `\newlabel` or `\@writefile` line takes a few
+    // thousand steps; one of unknown text may take any number.
+        /// Steps a line a run wrote may take where satex replays it to see
+        /// what it names (labels, keys). Past them that line names nothing.
+    pub replay_steps: u64 = 50_000,
+    // Measured: the kernel's own `\if` chains report a handful of
+    // the same gap while they are still making progress, and no
+    // document needed more than a few before the path repeated
+    // itself.
+        /// How often one construct satex cannot follow may be met at one place
+        /// before the expansion it is in is given up the same way.  A path that
+        /// fails at a site once fails there again on every round, so counting
+        /// the failure into the millions says nothing the first one did not.
+    pub repeat_failures: u32 = 8,
+        /// Wall-clock seconds a run may take before it stops and says so; 0 for
+        /// no limit.  A safety net: no document should come near it.  Like
+        /// `memory`, it never changes where a path is cut before that stop.
+    pub seconds: u64 = 600,
+        /// Seconds a run waits for another process that builds the same cache before it builds
+        /// the cache itself. The wait counts toward no step budget, so it is bounded here.
+    pub lock_seconds: u64 = 60,
+        /// Wall-clock seconds one probe document may take (a package tried for a command the run
+        /// lacks): a backstop past `provider_steps`. A probe it stops counts as untried, and is
+        /// tried again by a later ask. 0 for no limit.
+    pub probe_seconds: u64 = 20,
+        /// How many undecided `\if` one command may split into paths. Past them
+        /// the command's result is unknown text, reported as an `assumption`.
+        /// Higher keeps more combinations apart and costs time.
+    pub choices: u16 = 8 => precision,
+        /// How many paths one place in a source line may start, counted over all
+        /// paths. Past them an `\if` there is no longer followed both ways: the
+        /// run takes the effects either branch may have (`site-forks-widened`).
+        /// Lower finishes a `\foreach` with unknown bounds sooner but knows less.
+        /// 0 turns it off.
+    pub site_forks: u32 = 64 => precision,
+    // Measured: `\the` of a count below 1000 reads apart into one,
+    // two and three digits (pgfmath's octal path, a false error
+    // when merged); a 24-bit random number into eight would fork
+    // past `site_forks`.
+        /// How many digit counts a number of unknown digits is read apart into,
+        /// one path each, when TeX reads it digit by digit (`\the\count` of
+        /// 0..214: one, two, three digits). Past them the longer counts are
+        /// one path whose count stays open. Higher is more precise where code
+        /// compares or prints the count, and forks more for wide ranges
+        /// (`\int_rand:n {16777215}`).
+    pub digit_lengths: u8 = 3 => precision,
+    // `\list` sets one line per nesting level, wrapfig a few dozen.
+        /// How many lines of a `\parshape` satex keeps, each its indent and
+        /// length. TeX reads every line the count names (tex.web § 1248). The
+        /// lines past these are read but unknown. A count no budget reads
+        /// to its end leaves the shape unknown. Higher keeps long shapes.
+    pub parshape_lines: u32 = 64 => precision,
+        /// How many alternative paths satex keeps at once. Past them the two
+        /// oldest at one place are merged into one. Higher is more precise,
+        /// slower and takes more memory.
+    pub paths: u16 = 16 => precision,
+        /// Paths one drive keeps waiting before it joins those that stand
+        /// alike (one source position, the same conditionals, groups and
+        /// scans): what their token lists differ in becomes one token that
+        /// stands for either text.
+    pub alike: u16 = 8,
+        /// Loop heads at one place kept apart because the paths differ in code
+        /// they will still run (an operation stacked or not) before they are
+        /// joined after all. Halved under time pressure.
+    pub heads_apart: u16 = 32,
+        /// How often one command may split the run per meaning of a name that
+        /// has several, such as `\x` defined differently in two branches. Past
+        /// them, and with 0, the name reads as unknown.
+    pub meaning_splits: u16 = 4 => precision,
+        /// How many rounds a loop is followed exactly before values that still
+        /// change become ranges (SEMANTICS § 14). A `\loop` counting to an
+        /// unknown bound has its counter as a range after these rounds.
+    pub widen_after: u16 = 3 => precision,
+        /// How often calls at one place may enter a loop afresh before every further entry counts as a
+        /// pass of it, so the loop is summarized: sibling calls on one line (`\int_to_Hex:n` seven
+        /// times in an `\edef`) stay exact up to this.
+    pub loop_entries: u16 = 256,
+        /// How often a call met in a copy of its caller's text (beamer's slides of one frame, an
+        /// enclosing loop's next pass) counts as another call before such copies are passes of the
+        /// loop, so a body replayed per pass (`\foreach`) is summarized.
+    pub loop_copies: u16 = 2,
+        /// How many runs of the build (latexmk's rounds) the analysis takes to
+        /// reach the files' fixpoint; past them what still changes is unknown.
+        /// 1 runs once, with no file of an earlier run.
+    pub build_runs: u16 = 5,
+        /// The build run after which a file whose lines two runs in a row changed is read as the join
+        /// of both texts (the first run's lines count as changed). 1 widens what the second run
+        /// changed: a run fewer, less exact.
+    pub build_widen_after: u16 = 2,
+        /// How deep a macro that calls itself while an `\if` is undecided is
+        /// followed before the recursion is assumed to end there.
+    pub recursion_depth: u16 = 100 => precision,
+        /// How many loops one run remembers with their merged states. Past
+        /// them the oldest is forgotten, and summarized when it comes back.
+    pub loop_heads: u16 = 512 => precision,
+        /// After this many runs of one call at one place, a call with unknown
+        /// arguments reuses their merged result instead of running again.
+        /// `\pgfmathparse{\x}` with an unknown `\x` is then one step. 0 never does.
+    pub call_summary_after: u16 = 2 => precision,
+        /// How often a macro that peels unknown text may split one rest it put
+        /// back at a delimiter before the rest counts as holding no more.
+    pub rest_splits: u16 = 8 => precision,
+        /// How many undecided choices one number scan may meet, replays and the
+        /// scans inside it counted, before the expansion around it is cut
+        /// (`\romannumeral` around a computation on unknown digits). 0 never.
+    pub scan_forks: u32 = 64 => precision,
+        /// How many runs on different arguments teach what a definition's
+        /// calls leave, with `analysis.assume_call_learned_effect`. 0 never.
+    pub call_learn_after: u16 = 2 => precision,
+        /// How many undecided choices a run of a definition that was taught
+        /// may meet before it ends with the learned effect.
+    pub call_learn_forks: u32 = 2 => precision,
+        /// A main-loop call that ran this many steps cleanly keeps its effect:
+        /// a later call of the same code on the same arguments, while every
+        /// name the run read holds what it held, applies it. 0 never.
+    pub call_memo_steps: u32 = 200,
+        /// A run longer than this keeps no effect, and stops being recorded.
+    pub call_memo_longest: u64 = 200_000,
+        /// Sites a recorded run may meet (with repeats) before it keeps nothing and stops being recorded.
+    pub call_memo_uses: u32 = 65_536,
+        /// Writes logged since the last token read from a file before the log
+        /// is folded to one entry per name and group depth.
+    pub write_log: u64 = 1 << 20,
+        /// Runs of one definition that may stay below `call_memo_steps` or
+        /// unclean before its calls are no longer recorded, until it is probed
+        /// again after `probes << n` such calls (`n`: times it ran out).
+    pub call_memo_probes: u16 = 8,
+        /// Lookups of one definition's kept effects that may find none in a row before its calls
+        /// are no longer recorded or looked up, probed again as `call_memo_probes` says. 0 never.
+    pub call_memo_dry: u32 = 16,
+        /// Kept effects per code and arguments: past it the coldest gives way.
+    pub call_memo_variants: u16 = 64,
+        /// Values one read of a merged kept effect may hold.
+    pub call_memo_values: u16 = 16,
+        /// Calls met once that are remembered, to record a call only when met again.
+    pub call_memo_entries: u32 = 100_000,
+        /// What the kept effects may hold in all: past it the least recently used give way.
+    pub call_memo_bytes: bytesize::ByteSize = bytesize::ByteSize::gib(1),
+        /// Experimental: a build's rerun takes the run before's kept effects and calls met once; 2: the first
+        /// run also keeps calls met once. 0 off.
+    pub call_memo_carry: u8 = 0,
+        /// Debug: a hit runs the call for real and reports where its writes
+        /// differ from the kept ones. 0 off.
+    pub call_memo_verify: u8 = 0,
+        /// Most lines one written line of a joined build file may be one of; past it an unknown line.
+        /// Also the most numbers a joined written number spans before it is any number.
+    pub line_choices: u8 = 4,
+        /// How deep code a join made unknown is followed into the macros it
+        /// calls to find what it may assign. Past it the run reports a gap.
+    pub may_run_depth: u8 = 3,
+        /// How many times in a row one call may meet the state it met before,
+        /// with the same arguments, input, nesting and bindings, before its
+        /// path is ended (the only path is summarized instead): TeX repeats
+        /// that state forever; 0 never ends one.
+    pub cycle_after: u16 = 2,
+        /// How many possible meanings a name keeps after branches merge. Past
+        /// them its meaning is unknown.
+    pub meaning_set: u16 = 8 => precision,
+        /// How many arms a join of paths keeps paired ([`crate::engine::env::Corr`]):
+        /// which binding of one name goes with which of another.
+    pub join_arms: u16 = 32,
+        /// How many names a join pairs at most: past them the rest are joined
+        /// apart, as unpaired names are.
+    pub join_names: u16 = 64,
+        /// How many control sequences typed unknown text names: a widened
+        /// list of names (`\@elt\bx@A…`) keeps which it may hold. Past them
+        /// it may hold any control sequence. Also how many names with a
+        /// meaning a definition of a name of unknown text may reach (each may
+        /// then mean it too): past them the name is assumed to be a new one.
+    pub text_names: u16 = 64,
+        /// How many exact values a count or length keeps after branches merge.
+        /// Past them only its range is kept, so `{1, 5}` becomes `1..5`. Also
+        /// the places an `\openin` stream keeps apart (texts and their lines)
+        /// before it is unknown.
+    pub value_set: u16 = 8 => precision,
+        /// How many members a join leaves a number with as a set once
+        /// intervals are among them (`{[0,10], [100,120]}`) before only their
+        /// hull is kept.
+    pub interval_set: u16 = 4,
+        /// A fallback, off by default: past this percentage of `steps`, and
+        /// again at each further third of what is left, the limits that only
+        /// cost time (paths, sets, choices, loop and recursion widening, call
+        /// summaries, `site_forks`, `line_steps`) are halved, so the run
+        /// degrades its precision and finishes (`precision-degraded`); 100
+        /// never degrades. Steps are counted the same on every machine, so the
+        /// result does not depend on its speed. Seconds and memory never steer
+        /// the run: they only stop it.
+        #[serde(deserialize_with = "percent")]
+    pub degrade_at_percent: u8 = 100,
+    // A `Token` is 16 bytes, so a million of them is 16 MiB: enough
+    // for any argument an expansion really writes, and far below
+    // `memory`.
+        /// Tokens one expansion may add, and tokens one undecided conditional may
+        /// copy into its arms.  TeX itself has no such limit, so these only stop
+        /// a single pathological read from taking all of `memory`; what makes a
+        /// run terminate is `steps`, `held_tokens` and the recursion widening.
+        /// Only tokens an expansion produces count: an argument scan or a skipped
+        /// arm expands nothing, so it reads only what is already held or a file,
+        /// and a long argument is shared, not copied, into a replacement text.
+    pub expansion_tokens: usize = 1_048_576,
+    pub conditional_tokens: usize = 1_048_576,
+        /// Tokens the input stack may hold at once.
+    pub held_tokens: usize = 4_000_000,
+        /// How many token lists may be open at once: one per macro being
+        /// expanded, argument being read or file being input.
+    pub expansion_stack: usize = 4_000,
+        /// Ceilings on what the run records.
+    pub vertices: usize = 1_000_000,
+    pub facts: usize = 2_000_000,
+        /// Words whose hyphenation points a language's patterns keep once found: a paragraph's
+        /// words are hyphenated for its marks and its line breaks, and words recur. Memory only.
+    pub hyph_words: usize = 50_000,
+        /// Items of the lists the run records to break lines and set boxes
+        /// (`crate::engine::linebreak::Arena`; equal lists share theirs). Past it a list is not
+        /// recorded. Past half of it a run after an edit keeps its own numbering (`Arena::grown`):
+        /// it cannot take the last run's rest and runs to the document's end.
+    pub list_items: usize = 1 << 23,
+        /// Items of one recorded list (a paragraph, a box, the page's marks). Past it that list is
+        /// not recorded: its lines and size stay unknown.
+    pub paragraph_items: usize = 4_000,
+        /// How deeply steps nest inside scans, and quantities inside quantities, before the
+        /// nesting is widened (`nesting-widened`). It decides how deep a run goes, never the stack.
+    pub nesting: u32 = 300,
+    // The playground has one stack of 64 MiB and no way to another.
+        /// The Rust stack of a run: the threads satex starts have it, and a run on a thread with
+        /// less than half of it free moves to a fresh one ([`on_stack`]). A run that used a
+        /// quarter is cut there (`limit-reached`): `nesting` is meant to cut first, at any stack.
+    pub stack: bytesize::ByteSize = bytesize::ByteSize::mib(if cfg!(target_os = "emscripten") { 4 } else { 256 }),
+        /// Environments a completion's probe tries a command in when alone it raises an error
+        /// before reading its arguments (`\caption` outside a float). Editor only.
+    pub probe_contexts: usize = 4,
+        /// Macros the table plugin follows through the run's calls from an environment to find the code
+        /// that splits its body at `&` (tabularray's): an editor feature, no effect on the analysis.
+    pub table_reach: usize = 4_000,
+    pub trace: usize = 200_000,
+        /// Dev mode: the most entries each list of a step's state holds.
+    pub trace_state: usize = 32,
+        /// Entries on the save stack: one per assignment a group may have to undo
+        /// (tex.web § 268).
+    pub save_stack: usize = 2_000_000,
+    // Enough for the kernel and a large document several times over,
+    // and small enough that a runaway run dies before the machine
+    // starts swapping.
+        /// What this run may hold at once, written the way `ulimit` takes it
+        /// (`512M`, `4GiB`); zero lifts the limit.  Only the `satex` binary counts
+        /// allocations, so a library user gets no limit.
+    pub memory: bytesize::ByteSize = bytesize::ByteSize::gib(8),
+        /// What the checkpoints a run keeps for its reruns may copy together;
+        /// past it every other one goes, as past their number.  Zero: only
+        /// their number bounds them.  The ones where the document begins stay
+        /// outside it.  Results never depend on it, only how far back a rerun
+        /// resumes.
+    pub checkpoint_memory: bytesize::ByteSize = bytesize::ByteSize::gib(1),
+        /// What the checkpoints kept on disk for the next process may take together, in the cache
+        /// directory: a run from the command line then resumes after an edit as one in the editor
+        /// does. The least recently used document's go first.  Zero keeps none on disk.
+    pub checkpoint_disk: bytesize::ByteSize = bytesize::ByteSize::gib(4),
+        /// Steps between two checkpoints at first, and how many a run keeps: past
+        /// that number every other one goes and the spacing doubles.
+    pub checkpoint_steps: u64 = 1 << 23,
+    pub checkpoints: usize = 8,
+        /// In the body a checkpoint is also due between top-level lines after
+        /// this fraction of the spacing.
+    pub checkpoint_body_share: u64 = 8,
+        /// After an edit's line: one kept checkpoint past each of this many pages
+        /// shipped, where the next edit's run may meet this one.
+    pub checkpoints_after_edit: u32 = 2,
+        /// After an edit where the last run kept no checkpoint nearby, the text before the
+        /// edit is run again from the checkpoint before it to place some: at the edit and
+        /// past it, where the run of the new text may meet the last one. At most this many
+        /// steps past the edit's line.
+    pub checkpoint_meet_steps: u64 = 1 << 22,
+        /// Threads any parallel work may use; 0 lets satex choose.  The
+        /// interpreter runs on one thread because TeX's state is one machine, so
+        /// this bounds the file walks around it.
+    pub threads: usize = 0,
+        /// How much the caches in the cache directory may take together;
+        /// the least recently used go first.  Zero lifts the bound.
+    pub cache_size: bytesize::ByteSize = bytesize::ByteSize::gib(2),
+}
 }
 
 /// A percentage: at most 100.
@@ -330,89 +409,6 @@ fn percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
 }
 
 impl Limits {
-    /// The value of the limit `limits.<key>` names, as a number.
-    pub fn value(&self, key: &str) -> Option<u64> {
-        Some(match key {
-            "steps" => self.steps,
-            "format_steps" => self.format_steps,
-            "file_depth" => self.file_depth.into(),
-            "expansion_depth" => self.expansion_depth.into(),
-            "site_expansions" => self.site_expansions.into(),
-            "line_steps" => self.line_steps,
-            "text_line_steps" => self.text_line_steps,
-            "scan_site_factor" => self.scan_site_factor.into(),
-            "call_rec_depth" => self.call_rec_depth.into(),
-            "output_forks" => self.output_forks,
-            "line_overruns" => self.line_overruns.into(),
-            "walk_per_step" => self.walk_per_step,
-            "walk_texts" => self.walk_texts,
-            "probe_steps" => self.probe_steps,
-            "provider_probes" => self.provider_probes.into(),
-            "provider_steps" => self.provider_steps,
-            "replay_steps" => self.replay_steps,
-            "repeat_failures" => self.repeat_failures.into(),
-            "seconds" => self.seconds,
-            "choices" => self.choices.into(),
-            "site_forks" => self.site_forks.into(),
-            "digit_lengths" => self.digit_lengths.into(),
-            "parshape_lines" => self.parshape_lines.into(),
-            "paths" => self.paths.into(),
-            "alike" => self.alike.into(),
-            "heads_apart" => self.heads_apart.into(),
-            "widen_after" => self.widen_after.into(),
-            "loop_entries" => self.loop_entries.into(),
-            "loop_copies" => self.loop_copies.into(),
-            "recursion_depth" => self.recursion_depth.into(),
-            "loop_heads" => self.loop_heads.into(),
-            "call_summary_after" => self.call_summary_after.into(),
-            "rest_splits" => self.rest_splits.into(),
-            "scan_forks" => self.scan_forks.into(),
-            "call_learn_after" => self.call_learn_after.into(),
-            "call_learn_forks" => self.call_learn_forks.into(),
-            "call_memo_steps" => self.call_memo_steps.into(),
-            "call_memo_longest" => self.call_memo_longest,
-            "call_memo_uses" => self.call_memo_uses.into(),
-            "write_log" => self.write_log,
-            "call_memo_probes" => self.call_memo_probes.into(),
-            "call_memo_dry" => self.call_memo_dry.into(),
-            "call_memo_variants" => self.call_memo_variants.into(),
-            "call_memo_values" => self.call_memo_values.into(),
-            "call_memo_entries" => self.call_memo_entries.into(),
-            "call_memo_bytes" => self.call_memo_bytes.as_u64(),
-            "call_memo_carry" => self.call_memo_carry.into(),
-            "call_memo_verify" => self.call_memo_verify.into(),
-            "line_choices" => self.line_choices.into(),
-            "may_run_depth" => self.may_run_depth.into(),
-            "cycle_after" => self.cycle_after.into(),
-            "degrade_at_percent" => self.degrade_at_percent.into(),
-            "expansion_tokens" => self.expansion_tokens as u64,
-            "conditional_tokens" => self.conditional_tokens as u64,
-            "held_tokens" => self.held_tokens as u64,
-            "expansion_stack" => self.expansion_stack as u64,
-            "vertices" => self.vertices as u64,
-            "facts" => self.facts as u64,
-            "hyph_words" => self.hyph_words as u64,
-            "list_items" => self.list_items as u64,
-            "paragraph_items" => self.paragraph_items as u64,
-            "nesting" => self.nesting.into(),
-            "stack" => self.stack.as_u64(),
-            "probe_contexts" => self.probe_contexts as u64,
-            "table_reach" => self.table_reach as u64,
-            "trace" => self.trace as u64,
-            "trace_state" => self.trace_state as u64,
-            "save_stack" => self.save_stack as u64,
-            "memory" => self.memory.as_u64(),
-            "checkpoint_memory" => self.checkpoint_memory.as_u64(),
-            "checkpoint_disk" => self.checkpoint_disk.as_u64(),
-            "checkpoint_steps" => self.checkpoint_steps,
-            "checkpoints" => self.checkpoints as u64,
-            "checkpoint_body_share" => self.checkpoint_body_share,
-            "checkpoints_after_edit" => self.checkpoints_after_edit.into(),
-            "checkpoint_meet_steps" => self.checkpoint_meet_steps,
-            _ => return None,
-        })
-    }
-
     /// How many threads the file walks may use.  Zero means satex chooses:
     /// enough to overlap the reads, few enough to leave the machine usable.
     pub fn thread_count(&self) -> usize {
@@ -426,130 +422,6 @@ impl Limits {
     }
 }
 
-impl Default for Limits {
-    fn default() -> Limits {
-        Limits {
-            steps: 4_000_000_000,
-            probe_steps: 2_000_000,
-            provider_probes: 4,
-            // Measured: tikz with a `\node` reads 8M tokens on a cold cache.
-            provider_steps: 100_000_000,
-            // The real expl3 reads the Unicode data files while the kernel
-            // is built; that is done once and then cached.
-            format_steps: 9_000_000_000,
-            file_depth: 64,
-            expansion_depth: 512,
-            // Measured: kernel helpers (`\hexnumber@`, expl3 mappings) and
-            // pgfkeys over a long `\tikzset` list re-expand one site this often
-            // without looping.
-            site_expansions: 16_384,
-            // Measured: the heaviest line of a long thesis takes 34-67M
-            // steps (about 30 s); a stuck line costs at most 3 times this.
-            line_steps: 500_000_000,
-            text_line_steps: 128_000_000,
-            call_rec_depth: 64,
-            scan_site_factor: 16,
-            output_forks: 0,
-            line_overruns: 16,
-            // Measured on a thesis stalled at 60 waiting paths: an entry walked
-            // takes ~300 ns, a step ~150 ns, so one entry costs at least a step.
-            walk_per_step: 1,
-            // Real walks open a few dozen texts in a step; past this many they take ~0.1 s.
-            walk_texts: 100_000,
-            // Measured: a `\newlabel` or `\@writefile` line takes a few
-            // thousand steps; one of unknown text may take any number.
-            replay_steps: 50_000,
-            // Measured: the kernel's own `\if` chains report a handful of
-            // the same gap while they are still making progress, and no
-            // document needed more than a few before the path repeated
-            // itself.
-            repeat_failures: 8,
-            seconds: 600,
-            lock_seconds: 60,
-            probe_seconds: 20,
-            choices: 8,
-            site_forks: 64,
-            // Measured: `\the` of a count below 1000 reads apart into one,
-            // two and three digits (pgfmath's octal path, a false error
-            // when merged); a 24-bit random number into eight would fork
-            // past `site_forks`.
-            digit_lengths: 3,
-            // `\list` sets one line per nesting level, wrapfig a few dozen.
-            parshape_lines: 64,
-            paths: 16,
-            alike: 8,
-            heads_apart: 32,
-            meaning_splits: 4,
-            widen_after: 3,
-            loop_entries: 256,
-            loop_copies: 2,
-            build_runs: 5,
-            build_widen_after: 2,
-            recursion_depth: 100,
-            loop_heads: 512,
-            call_summary_after: 2,
-            rest_splits: 8,
-            scan_forks: 64,
-            call_learn_after: 2,
-            call_learn_forks: 2,
-            call_memo_steps: 200,
-            call_memo_longest: 200_000,
-            call_memo_uses: 65_536,
-            write_log: 1 << 20,
-            call_memo_probes: 8,
-            call_memo_dry: 16,
-            call_memo_variants: 64,
-            call_memo_values: 16,
-            call_memo_entries: 100_000,
-            call_memo_bytes: bytesize::ByteSize::gib(1),
-            call_memo_carry: 0,
-            call_memo_verify: 0,
-            line_choices: 4,
-            may_run_depth: 3,
-            cycle_after: 2,
-            meaning_set: 8,
-            join_arms: 32,
-            join_names: 64,
-            text_names: 64,
-            value_set: 8,
-            interval_set: 4,
-            degrade_at_percent: 100,
-            // A `Token` is 16 bytes, so a million of them is 16 MiB: enough
-            // for any argument an expansion really writes, and far below
-            // `memory`.
-            expansion_tokens: 1_048_576,
-            conditional_tokens: 1_048_576,
-            held_tokens: 4_000_000,
-            expansion_stack: 4_000,
-            vertices: 1_000_000,
-            facts: 2_000_000,
-            hyph_words: 50_000,
-            list_items: 1 << 23,
-            paragraph_items: 4_000,
-            nesting: 300,
-            // The playground has one stack of 64 MiB and no way to another.
-            stack: bytesize::ByteSize::mib(if cfg!(target_os = "emscripten") { 4 } else { 256 }),
-            probe_contexts: 4,
-            table_reach: 4_000,
-            trace: 200_000,
-            trace_state: 32,
-            save_stack: 2_000_000,
-            // Enough for the kernel and a large document several times over,
-            // and small enough that a runaway run dies before the machine
-            // starts swapping.
-            memory: bytesize::ByteSize::gib(8),
-            checkpoint_memory: bytesize::ByteSize::gib(1),
-            checkpoint_disk: bytesize::ByteSize::gib(4),
-            checkpoint_steps: 1 << 23,
-            checkpoints: 8,
-            checkpoint_body_share: 8,
-            checkpoints_after_edit: 2,
-            checkpoint_meet_steps: 1 << 22,
-            threads: 0,
-            cache_size: bytesize::ByteSize::gib(2),
-        }
-    }
-}
 
 /// Which plugin kinds a run consults.  The provider, platform, engine and
 /// output that make up [`crate::plugins::Plugins`] are always resolved; these

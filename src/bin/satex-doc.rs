@@ -1785,31 +1785,6 @@ fn source_url(site: &Site) -> String {
     format!("{repo}/blob/main/{file}#L{}", site.line)
 }
 
-/// The `limits` that trade precision for a bounded search: past them a value
-/// goes up the lattice. The others (time, memory, threads, record sizes) only
-/// stop or pace a run and never make a result coarser.
-const PRECISION_LIMITS: &[&str] = &[
-    "choices",
-    "site_forks",
-    "digit_lengths",
-    "parshape_lines",
-    "paths",
-    "meaning_splits",
-    "widen_after",
-    "recursion_depth",
-    "loop_heads",
-    "call_summary_after",
-    "rest_splits",
-    "scan_forks",
-    "call_learn_after",
-    "call_learn_forks",
-    "meaning_set",
-    "value_set",
-];
-
-/// `config::Limits`' precision fields, their `Default` value and their doc
-/// comment. `limits.*` is described in full on the configuration page; every
-/// row links there, so this table only has to give the number.
 /// The comment directives, from the table their parser reads: each usage
 /// line and what it does, then the grammar of every form they name.
 fn satex_directives() -> String {
@@ -1828,6 +1803,9 @@ fn satex_directives() -> String {
     out
 }
 
+/// `config::Limits`' precision fields (those that trade precision for a bounded
+/// search; the others only stop or pace a run), their default and doc comment.
+/// Every row links to the configuration page, so this table only gives the number.
 fn limits_table() -> Result<String, String> {
     let source = fs::read_to_string("src/project/config.rs").map_err(|e| format!("src/project/config.rs: {e}"))?;
     let fields = struct_doc_fields(&source, "Limits")?;
@@ -1838,7 +1816,7 @@ fn limits_table() -> Result<String, String> {
     let mut out = String::new();
     let _ = writeln!(out, "| setting | default | what it bounds |");
     let _ = writeln!(out, "| --- | --- | --- |");
-    for (name, doc) in fields.into_iter().filter(|(name, _)| PRECISION_LIMITS.contains(&name.as_str())) {
+    for (name, doc) in fields.into_iter().filter(|(name, _)| Limits::is_precision(name)) {
         // `ByteSize` prints as "4 GiB"; everything else round-trips through JSON.
         let value = match name.as_str() {
             "memory" => limits.memory.to_string(),
