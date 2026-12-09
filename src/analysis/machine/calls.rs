@@ -1986,10 +1986,6 @@ impl Machine<'_> {
             .iter()
             .rposition(|m| fits.as_ref().is_none_or(|f| f.contains(&Rc::as_ptr(m))) && self.stands(m, args, stand))
         else {
-            // It compares every variant on every miss: about 8% of a long run, so only at -vvvv.
-            if self.cfg.verbose >= 4 {
-                self.memo_inline_probe(key, args);
-            }
             return None;
         };
         let mut memo = kept[at].clone();
@@ -2003,29 +1999,6 @@ impl Machine<'_> {
         self.memo_stats[MemoStat::Hits as usize] += 1;
         self.memos.use_variant(key, at);
         Some(memo)
-    }
-
-    /// Counts a miss an inlined trace of the call would stand for (`-vvvv` only): one variant met
-    /// the same arguments and categories and read every name it read for its meaning or kind
-    /// alike, so only data (values) told them apart. [`MemoStat::Inline`].
-    fn memo_inline_probe(&mut self, key: u64, args: &[Vec<Token>]) {
-        let Some(kept) = self.memos.map.get(&key) else { return };
-        let env = &self.env;
-        let meanings = |m: &Memo| {
-            m.reads.iter().all(|(sym, _, b)| crate::engine::env::same_part(env.peek(*sym), b.as_deref(), false))
-                && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
-                && m.stand.catcodes == self.catcodes
-        };
-        let fits = |m: &Memo| {
-            m.args.len() == args.len()
-                && m.args
-                    .iter()
-                    .zip(args)
-                    .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| a.tok == b.tok))
-        };
-        if kept.iter().any(|m| fits(m) && meanings(m)) {
-            self.memo_stats[MemoStat::Inline as usize] += 1;
-        }
     }
 
     /// Whether a run that read `b` met something it could not know.
@@ -2093,12 +2066,16 @@ impl Machine<'_> {
             let Some(now) = self.env.peek(sym.0).cloned() else { return Err("unbound") };
             let (global, local) = (globals.binary_search(&sym.0).is_ok(), locals.binary_search(&sym.0).is_ok());
             // Written both ways, the global write last: it holds at every level (tex.web
-            // § 283), whatever the local one saved. A local one after it needs both.
+            // § 283), whatever the local one saved. A local one after it saved the global
+            // value: both replay, in that order.
             let last_global = self.env.level_of(sym.0) == 0;
-            if global == local && !(global && last_global) {
+            if global && local && !last_global {
+                let Some(saved) = self.env.saved_global(sym.0) else { return Err("global and local") };
+                writes.push((sym, saved, true));
+            } else if !global && !local {
                 return Err("global and local");
             }
-            writes.push((sym, now, global));
+            writes.push((sym, now, global && (last_global || !local)));
         }
         let held = |sym: u32| pre.get(&sym).map_or_else(|| self.env.peek(sym), Option::as_ref);
         // A value the run could not know stands for any of several: the run holds for each
@@ -2396,23 +2373,13 @@ pub(crate) enum MemoStat {
     /// New effects merged into a variant, and variants that gave way to one.
     Merged,
     Evicted,
-    /// Misses an inlined trace would stand for ([`Machine::memo_inline_probe`]), counted at `-vvvv`.
-    Inline,
     /// Steps of the runs kept, and the macro expansions among them.
     KeptSteps,
     KeptExpansions,
 }
 
-pub(crate) const MEMO_STATS: [&str; 8] = [
-    "lookups",
-    "variants met",
-    "hits",
-    "merged",
-    "evicted",
-    "inline-coverable misses",
-    "kept steps",
-    "kept expansions",
-];
+pub(crate) const MEMO_STATS: [&str; 7] =
+    ["lookups", "variants met", "hits", "merged", "evicted", "kept steps", "kept expansions"];
 
 /// A build run's kept effects, handed to its rerun ([`Machine::export_memos`]). Names and
 /// lists mean the same in both runs (the rerun numbers them like the run before), files and

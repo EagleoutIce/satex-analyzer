@@ -1982,8 +1982,8 @@ fn a_kept_effect_replays_inside_another_conditional_and_group() {
 /// A name written locally and then globally holds the global value at every level
 /// (tex.web § 283), so one global assignment replays it: pgf's point macros work in a
 /// group and hand the result out with `\global`, and none of them kept its effect
-/// ("global and local"). A local write after the global one needs both values and is
-/// still refused: `\m` must be 1 after the group, not 9 or 300.
+/// ("global and local"). A local write after the global one replays as both writes
+/// (next test): `\m` must be 1 after the group, not 9 or 300.
 #[test]
 fn a_name_written_locally_then_globally_replays_as_the_global_write() {
     let [kept, ran] = memo_runs(
@@ -2001,6 +2001,29 @@ fn a_name_written_locally_then_globally_replays_as_the_global_write() {
         assert!(!crate::support::maybe_defined(a, "Lost"));
     }
     assert!(kept.call_memo[1] >= 1, "{:?} kept, replayed, saved", kept.call_memo);
+}
+
+/// A local write after a global one in the same run leaves the global value saved under
+/// the local one: replayed as both writes, in that order, the group's end brings the global
+/// value back as it does after the run (tex.web § 283). Bug pinned: such runs kept nothing
+/// ("global and local", pgf's path processing and xkeyval's preset keys ran in full every
+/// time). `\both` has no inner call: its second run is kept (a first one is only noted), and
+/// the third call, after `\global\m=9`, is the one replay.
+#[test]
+fn a_local_write_after_a_global_one_replays_both() {
+    let [kept, ran] = memo_runs(&format!(
+        "\\countdef\\n=10 \\countdef\\m=11
+\\def\\both{{\\n=0 {}\\global\\m=1 \\m=\\n}}
+{{\\both \\ifnum\\m=300 \\gdef\\Inner{{}}\\fi}}{{\\both}}\\global\\m=9 {{\\both \\ifnum\\m=300 \\else\\gdef\\Lost{{}}\\fi}}
+\\ifnum\\m=1 \\def\\Outer{{}}\\else\\def\\Lost{{}}\\fi
+",
+        "\\advance\\n 1 ".repeat(300)
+    ));
+    for a in [&kept, &ran] {
+        assert!(crate::support::defined(a, "Inner") && crate::support::defined(a, "Outer"));
+        assert!(!crate::support::maybe_defined(a, "Lost"));
+    }
+    assert_eq!(kept.call_memo[1], 1, "{:?} kept, replayed, saved", kept.call_memo);
 }
 
 /// A `\chardef` is one assignment, also when satex writes its number into

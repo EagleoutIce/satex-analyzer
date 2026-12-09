@@ -1639,6 +1639,20 @@ impl Env {
         self.level.get(sym as usize).copied().unwrap_or(0)
     }
 
+    /// The global binding a local assignment in the innermost group saved for `sym`:
+    /// what the group's end restores (tex.web § 283).
+    pub fn saved_global(&self, sym: u32) -> Option<Binding> {
+        let (from, mut journal) = (self.marks.last()?.journal, self.journal.clone());
+        while journal.len() > from {
+            if let Some(Entry::Meaning { sym: s, old, level, .. }) = journal.pop()
+                && s == sym
+            {
+                return old.filter(|_| level == 0);
+            }
+        }
+        None
+    }
+
     /// `\aftergroup` tokens the innermost group holds.
     pub fn after_len(&self) -> usize {
         self.marks.last().map_or(0, |m| m.after.len())

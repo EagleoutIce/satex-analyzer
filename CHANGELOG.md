@@ -134,6 +134,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Speed
 
 - `perf` **Calls that pass expl3 variables in the document replay.** A kept call adds the variable rows its run added, so it no longer runs again for them: about 8 % fewer steps over a four-run thesis build and 20 % fewer in a TikZ sankey diagram. The debug setting `limits.call_memo_verify` and the unused `cache.reruns` are gone.
+- `perf` **Calls that write a name globally and then locally replay.** The kept effect assigns both, the global value first, as the save stack held them. pgf's path processing (rounded corners, shapes) no longer runs in full each time: about 1.5 % fewer steps in a thesis's first run, 2 % in a TikZ sankey diagram.
 - `refactor` **The dependency graph keeps its edges itself.** The `edge_worker` thread and its setting are gone: on a thesis it was no faster, and a stopped worker lost edges.
 - `perf` **A four-run thesis build takes about a fifth less time and memory.** Joins of path arms, loop checks and kept effects do less work per step: in one thesis, 21 % less time over all runs and 20 % less peak memory.
 - `fix` **A call kept for replay keeps the facts it made in the document.** A replayed `\item` lost its list item, so the reference fix had nothing to offer for "see item 1" in a second list.
