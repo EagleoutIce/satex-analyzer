@@ -1854,8 +1854,7 @@ impl Machine<'_> {
             expansion_sites: _,
             site_writes: _,
             shape_memo: _,
-            spare_frame: _,
-            spare_box: _,
+            spare_tokens: _,
             spare_start: _,
             cond_sites: _,
             // In segment's lists and scalars.

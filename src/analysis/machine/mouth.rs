@@ -529,18 +529,18 @@ impl<'a> Machine<'a> {
 
     pub(super) fn pop_frame(&mut self) {
         let Some(frame) = self.input.pop() else { return };
-        if self.cell_base.is_some() && matches!(&*frame, Frame::Tokens { .. }) {
+        if self.cell_base.is_some() && matches!(frame, Frame::Tokens { .. }) {
             self.u_part_ended(self.input.len() + 1);
         }
-        match &*frame {
+        match frame {
             Frame::Boundary => {}
             Frame::Returned(tokens) => {
                 self.held_tokens = self.held_tokens.saturating_sub(tokens.len());
-                if Rc::strong_count(&frame) == 1 && tokens.capacity() <= SPARE_TOKENS {
-                    self.spare_frame = Some(frame);
+                if tokens.capacity() <= SPARE_TOKENS {
+                    self.spare_tokens = tokens;
                 }
             }
-            &Frame::Tokens { expanding, held, upper, .. } => {
+            Frame::Tokens { expanding, held, upper, .. } => {
                 self.held_tokens = self.held_tokens.saturating_sub(held);
                 // § 1025: the output routine's text is used up but its group is
                 // still open (a cut dropped the closing brace). End the routine
@@ -565,13 +565,9 @@ impl<'a> Machine<'a> {
                         self.finish_shape();
                     }
                 }
-                self.keep_frame_box(frame);
             }
             Frame::Pseudo { .. } => self.bump_expanding(self.pseudo_file, -1),
-            Frame::File { .. } => {
-                let Frame::File { mouth, package, depth, conds, ends_at, .. } = Rc::unwrap_or_clone(frame) else {
-                    unreachable!("matched a file")
-                };
+            Frame::File { mouth, package, depth, conds, ends_at, .. } => {
                 let mut mouth = Rc::unwrap_or_clone(mouth);
                 self.pass_directives_on(&mut mouth);
                 self.source_progress = self.source_progress.max(ends_at.unwrap_or_default());
@@ -747,34 +743,14 @@ impl<'a> Machine<'a> {
         {
             return top.extend(tokens.iter().rev().copied());
         }
-        let mut frame = self.spare_frame.take().filter(|f| Rc::strong_count(f) == 1);
-        match frame.as_mut().and_then(Rc::get_mut) {
-            Some(Frame::Returned(list)) => {
-                list.clear();
-                list.extend(tokens.iter().rev().copied());
-            }
-            _ => frame = Some(Rc::new(Frame::Returned(tokens.iter().rev().copied().collect()))),
-        }
-        self.input.push_shared(frame.expect("set above"));
+        let mut list = std::mem::take(&mut self.spare_tokens);
+        list.clear();
+        list.extend(tokens.iter().rev().copied());
+        self.input.push(Frame::Returned(list));
     }
 
-    /// Keeps a token list's frame read out, emptied, to hold the next pushed
-    /// frame: a macro call pushes and pops one, and the box is reused.
-    pub(super) fn keep_frame_box(&mut self, mut frame: Rc<Frame>) {
-        if let Some(own) = Rc::get_mut(&mut frame) {
-            *own = Frame::Boundary;
-            self.spare_box = Some(frame);
-        }
-    }
-
-    /// Pushes `frame`, in the box of the last one read out when there is one.
     pub(super) fn push_frame(&mut self, frame: Frame) {
-        let Some(mut spare) = self.spare_box.take() else { return self.input.push(frame) };
-        match Rc::get_mut(&mut spare) {
-            Some(own) => *own = frame,
-            None => spare = Rc::new(frame),
-        }
-        self.input.push_shared(spare);
+        self.input.push(frame);
     }
 
     /// Records where a put-back token came from, one entry per position. Text a

@@ -2146,7 +2146,7 @@ fn reread(
     }
     let mut fresh: HashMap<crate::engine::tex::FileId, Option<Mouth>> = HashMap::default();
     for frame in inputs.iter_mut().flat_map(|(i, _)| i.0.iter_mut()) {
-        let Frame::File { mouth, .. } = &**frame else { continue };
+        let Frame::File { mouth, .. } = frame else { continue };
         let file = mouth.file;
         let now = fresh.entry(file).or_insert_with(|| {
             let path = &paths[usize::from(file)];
@@ -2161,10 +2161,7 @@ fn reread(
             (super::texts_of(&text).len() < 2).then(|| Mouth::file(&text, file))
         });
         let now = now.as_ref().ok_or_else(|| Some((paths[usize::from(file)].clone(), 1)))?;
-        let read = mouth.retext(now).map_err(|line| Some((paths[usize::from(file)].clone(), line)))?;
-        if let Frame::File { mouth, .. } = Rc::make_mut(frame) {
-            *mouth = Rc::new(read);
-        }
+        *mouth = Rc::new(mouth.retext(now).map_err(|line| Some((paths[usize::from(file)].clone(), line)))?);
     }
     Ok(())
 }

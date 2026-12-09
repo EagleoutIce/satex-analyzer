@@ -720,7 +720,7 @@ const NAME_ROOM: usize = 48;
 /// Slots of [`Machine::shape_memo`].
 const SHAPE_MEMO: usize = 1024;
 
-/// The most put-back tokens a spare frame keeps room for ([`Machine::push_returned`]).
+/// The most put-back tokens a spare list keeps room for ([`Machine::push_returned`]).
 const SPARE_TOKENS: usize = 64;
 /// One slot of [`Machine::shape_memo`]: the list, the position in it, and
 /// the hashes of what is pending there (exact, and with unknown text's
@@ -1241,13 +1241,11 @@ pub(crate) enum Frame {
     Boundary,
 }
 
-/// The input stack (tex.web § 300), its frames shared with the path
-/// snapshots that saw them: a snapshot is taken before every command, and
-/// copies pointers. A frame is copied only when a command reads on in it
-/// while a snapshot still holds it. A file's reader is shared once more, so
-/// that copy is small.
+/// The input stack (tex.web § 300). Frames are small and kept by value: a
+/// token list's text and a file's reader are shared, so a path snapshot,
+/// taken before every command, copies only the frames that changed.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Input(Vec<Rc<Frame>>, Shapes);
+pub(crate) struct Input(Vec<Frame>, Shapes);
 
 /// Per frame of an [`Input`], the hash of the levels up to it and their
 /// number ([`Machine::call_shape_hash`]), for the lowest frames unchanged
@@ -1309,44 +1307,38 @@ impl Input {
         self.0.is_empty()
     }
 
-    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &Frame> + ExactSizeIterator {
-        self.0.iter().map(|f| &**f)
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Frame> {
+        self.0.iter()
     }
 
-    pub(crate) fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Frame> {
+    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, Frame> {
         self.1.keep(0);
-        self.0.iter_mut().map(Rc::make_mut)
+        self.0.iter_mut()
     }
 
     pub(crate) fn get(&self, i: usize) -> Option<&Frame> {
-        self.0.get(i).map(|f| &**f)
+        self.0.get(i)
     }
 
     pub(crate) fn last(&self) -> Option<&Frame> {
-        self.0.last().map(|f| &**f)
+        self.0.last()
     }
 
     pub(crate) fn last_mut(&mut self) -> Option<&mut Frame> {
         self.1.keep(self.0.len().saturating_sub(1));
-        self.0.last_mut().map(Rc::make_mut)
+        self.0.last_mut()
     }
 
     pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut Frame> {
         self.1.keep(i);
-        self.0.get_mut(i).map(Rc::make_mut)
+        self.0.get_mut(i)
     }
 
     pub(crate) fn push(&mut self, frame: Frame) {
-        self.0.push(Rc::new(frame));
-    }
-
-    pub(crate) fn push_shared(&mut self, frame: Rc<Frame>) {
         self.0.push(frame);
     }
 
-    /// The top frame, still shared with the states that hold it: a frame
-    /// popped is mostly looked at, not changed.
-    pub(crate) fn pop(&mut self) -> Option<Rc<Frame>> {
+    pub(crate) fn pop(&mut self) -> Option<Frame> {
         self.1.keep(self.0.len().saturating_sub(1));
         self.0.pop()
     }
@@ -1354,15 +1346,15 @@ impl Input {
 
 impl<'a> IntoIterator for &'a Input {
     type Item = &'a Frame;
-    type IntoIter = std::iter::Map<std::slice::Iter<'a, Rc<Frame>>, fn(&Rc<Frame>) -> &Frame>;
+    type IntoIter = std::slice::Iter<'a, Frame>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter().map(|f| &**f)
+        self.0.iter()
     }
 }
 
 impl FromIterator<Frame> for Input {
     fn from_iter<I: IntoIterator<Item = Frame>>(frames: I) -> Input {
-        Input(frames.into_iter().map(Rc::new).collect(), Shapes::default())
+        Input(frames.into_iter().collect(), Shapes::default())
     }
 }
 
@@ -1376,7 +1368,7 @@ impl std::ops::Index<usize> for Input {
 impl std::ops::IndexMut<usize> for Input {
     fn index_mut(&mut self, i: usize) -> &mut Frame {
         self.1.keep(i);
-        Rc::make_mut(&mut self.0[i])
+        &mut self.0[i]
     }
 }
 
@@ -2704,13 +2696,9 @@ pub struct Machine<'a> {
     /// input below a call is hashed once, not at every call.
     #[serde(skip, default = "empty_shape_memo")]
     shape_memo: std::cell::RefCell<Vec<ShapeSlot>>,
-    /// A put-back frame read out, kept to hold the next put-back.
+    /// A put-back list read out, kept to hold the next put-back.
     #[serde(skip)]
-    spare_frame: Option<Rc<Frame>>,
-    /// A token list's frame read out, emptied, to hold the next pushed one
-    /// ([`Machine::push_frame`]).
-    #[serde(skip)]
-    spare_box: Option<Rc<Frame>>,
+    spare_tokens: Vec<Token>,
     /// Unused start states, one per drive nesting level, newest last: the next
     /// command's at that level is written over it ([`Machine::save_start`]).
     #[serde(skip)]
@@ -3127,24 +3115,42 @@ impl Refresh for Wild {
 }
 
 impl Refresh for Input {
-    /// The top frame is copied into the saved state's own box, not shared: the
-    /// command reads on in it, and a shared frame would be copied into a new
-    /// box then ([`Input::last_mut`]). The frames below are shared.
+    /// The top frame gets a reader of its own, not a shared one: the command
+    /// reads on in it, and a shared reader would be copied then. A frame
+    /// below is copied only where it changed.
     fn refresh(&mut self, live: &Input) {
         self.1.keep(0);
         self.0.truncate(live.0.len());
         let top = live.0.len().wrapping_sub(1);
         for (i, frame) in live.0.iter().enumerate() {
             match self.0.get_mut(i) {
-                Some(mine) if i == top => match Rc::get_mut(mine) {
-                    Some(own) => save_top(own, frame),
-                    None => *mine = Rc::new(own_top(frame)),
-                },
-                Some(mine) => mine.refresh(frame),
-                None if i == top => self.0.push(Rc::new(own_top(frame))),
+                Some(mine) if i == top => save_top(mine, frame),
+                Some(mine) if !same_frame(mine, frame) => mine.clone_from(frame),
+                Some(_) => {}
+                None if i == top => self.0.push(own_top(frame)),
                 None => self.0.push(frame.clone()),
             }
         }
+    }
+}
+
+/// Whether `a` is a copy of `b`: the same text or reader at the same place.
+fn same_frame(a: &Frame, b: &Frame) -> bool {
+    match (a, b) {
+        (
+            Frame::Tokens { toks: t, pos: p, expanding: e, held: h, upper: u, at: a },
+            Frame::Tokens { toks, pos, expanding, held, upper, at },
+        ) => Rc::ptr_eq(t, toks) && (p, e, h, u, a) == (pos, expanding, held, upper, at),
+        (
+            Frame::File { mouth: m, package: p, depth: d, conds: c, eof_seen: e, ends_at: a, calls: k },
+            Frame::File { mouth, package, depth, conds, eof_seen, ends_at, calls },
+        ) => Rc::ptr_eq(m, mouth) && (p, d, c, e, a, k) == (package, depth, conds, eof_seen, ends_at, calls),
+        (Frame::Pseudo { mouth: m, at: a, eof: e, pos: p }, Frame::Pseudo { mouth, at, eof, pos }) => {
+            Rc::ptr_eq(m, mouth) && Rc::ptr_eq(e, eof) && (a, p) == (at, pos)
+        }
+        (Frame::Returned(a), Frame::Returned(b)) => a == b,
+        (Frame::Boundary, Frame::Boundary) => true,
+        _ => false,
     }
 }
 

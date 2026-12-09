@@ -75,9 +75,8 @@ pub(super) fn comparable_state(m: &Machine, lax: bool, since: Parted) -> super::
     // A token list holds the group and the assignment count it was pushed at: likewise.
     let (groups, assigned) = (m.env.group_ids().0, m.env.assignments);
     for frame in p.input.0.iter_mut() {
-        if let super::Frame::Tokens { at, .. } = &**frame
+        if let super::Frame::Tokens { at, .. } = frame
             && (at.1 > since.1 || at.2 > since.2)
-            && let super::Frame::Tokens { at, .. } = Rc::make_mut(frame)
         {
             let ago =
                 |now: u64, then: u64, from: u64| if then > from { 1 << 63 | now.saturating_sub(then) } else { then };
