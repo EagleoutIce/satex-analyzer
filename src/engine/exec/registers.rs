@@ -486,7 +486,7 @@ impl Machine<'_> {
             match token.tok {
                 Tok::Chr(_, Catcode::Space) => {}
                 Tok::Chr(_, Catcode::Begin) => return true,
-                Tok::Cs(sym) if matches!(self.env.meaning(sym), Meaning::Primitive(Primitive::Relax)) => {}
+                Tok::Cs(sym) if self.env.meaning(sym).is_relax() => {}
                 Tok::Cs(sym) if matches!(self.env.meaning(sym), Meaning::Char(_, Catcode::Begin)) => return true,
                 _ => {
                     self.unread(token);

@@ -277,8 +277,7 @@ impl Machine<'_> {
     fn is_relax(&mut self, token: Token) -> bool {
         let Some(sym) = self.active_cs(token).or(token.cs()) else { return false };
         let meaning = self.env.meaning(sym);
-        matches!(meaning.prim(), Some(Primitive::Relax))
-            || (self.read_noexpanded(token) && self.relax_when_noexpanded(&meaning))
+        meaning.is_relax() || (self.read_noexpanded(token) && self.relax_when_noexpanded(&meaning))
     }
 
     /// "Scan an optional space" (tex.web § 443).

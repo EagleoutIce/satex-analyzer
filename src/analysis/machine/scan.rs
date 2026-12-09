@@ -272,11 +272,7 @@ impl<'a> Machine<'a> {
 
     /// Whether `sym` has one known meaning, and one that does not expand.
     pub(super) fn one_unexpandable(&self, sym: Sym) -> bool {
-        self.env.slot(sym).is_some_and(|b| {
-            b.may.is_none()
-                && !matches!(b.meaning, Meaning::Unknown | Meaning::Undefined)
-                && !self.expandable_meaning(&b.meaning)
-        })
+        self.env.slot(sym).is_some_and(|b| b.may.is_none() && self.unexpandable_meaning(&b.meaning))
     }
 
     pub fn expandable(&self, sym: Sym) -> bool {
@@ -303,11 +299,11 @@ impl<'a> Machine<'a> {
     /// A name a join left only meanings that never expand (a font or
     /// `\relax`): expanding reads it as itself.
     pub(crate) fn joined_unexpandable(&self, sym: Sym) -> bool {
-        self.env.slot(sym).filter(|b| matches!(b.meaning, Meaning::Unknown)).and_then(|b| b.may.as_ref()).is_some_and(
-            |may| {
-                may.iter().all(|m| !matches!(m, Meaning::Unknown | Meaning::Undefined) && !self.expandable_meaning(m))
-            },
-        )
+        self.env
+            .slot(sym)
+            .filter(|b| matches!(b.meaning, Meaning::Unknown))
+            .and_then(|b| b.may.as_ref())
+            .is_some_and(|may| may.iter().all(|m| self.unexpandable_meaning(m)))
     }
 
     /// tex.web § 358: behind `\noexpand`'s marker a token whose command is
@@ -323,6 +319,11 @@ impl<'a> Machine<'a> {
             Meaning::Primitive(p) => crate::engine::builtins::expandable(*p),
             _ => false,
         }
+    }
+
+    /// A known meaning that does not expand (a font, `\relax`, a character).
+    pub fn unexpandable_meaning(&self, meaning: &Meaning) -> bool {
+        !matches!(meaning, Meaning::Unknown | Meaning::Undefined) && !self.expandable_meaning(meaning)
     }
 
     /// tex.web § 477: `\edef`'s body is read fully expanded; unexpandable tokens are

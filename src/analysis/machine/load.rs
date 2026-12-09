@@ -477,7 +477,7 @@ impl<'a> Machine<'a> {
                 }
                 let loaded = self.out.interner.lookup(&format!("ver@{current}.{ext}")).is_some_and(|v| {
                     let meaning = self.env.meaning(v);
-                    meaning != Meaning::Undefined && meaning.prim() != Some(crate::engine::builtins::Primitive::Relax)
+                    meaning != Meaning::Undefined && !meaning.is_relax()
                 });
                 if !loaded {
                     return;

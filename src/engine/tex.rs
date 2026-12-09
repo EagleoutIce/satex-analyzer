@@ -2882,9 +2882,13 @@ impl Meaning {
             _ => None,
         }
     }
+    /// Whether this meaning is `\relax` itself.
+    pub fn is_relax(&self) -> bool {
+        matches!(self, Meaning::Primitive(Primitive::Relax))
+    }
     /// Defined as `\@ifundefined` sees it: a `\relax` name, as `\csname` leaves, is not.
     pub fn latex_defined(&self) -> bool {
-        !matches!(self, Meaning::Undefined | Meaning::Primitive(Primitive::Relax))
+        !(matches!(self, Meaning::Undefined) || self.is_relax())
     }
 }
 

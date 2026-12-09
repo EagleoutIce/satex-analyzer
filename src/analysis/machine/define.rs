@@ -25,7 +25,7 @@ impl<'a> Machine<'a> {
         // A name made `\relax` reads as undefined (`\@ifundefined`): a
         // reference to a missing label leaves its `\r@⟨key⟩` so (hyperref's
         // `\NR@@setref`), which declares no key.
-        if meaning.prim() != Some(Primitive::Relax) {
+        if !meaning.is_relax() {
             crate::analysis::observe::defined_name(self, name);
         }
         let spelled = self.name(name).to_string();

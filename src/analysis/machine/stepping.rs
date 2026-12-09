@@ -85,7 +85,7 @@ impl<'a> Machine<'a> {
                     // an implicit `{` opens a script group as `{` does (§ 1153)
                     Tok::Cs(sym) if self.category_of(token) != Some(Catcode::Begin) => {
                         !self.expandable(sym)
-                            && self.env.meaning(sym) != Meaning::Primitive(crate::engine::builtins::Primitive::Relax)
+                            && !self.env.meaning(sym).is_relax()
                             && !self.script_transparent(sym)
                             && !self.names_math_char(sym)
                     }
