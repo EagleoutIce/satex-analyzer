@@ -22,6 +22,7 @@ pub(crate) const TYPED_DIGITS: &str = "\u{2}unknown digits:";
 
 /// A slice name `lo..hi@k:i:j:whole`: places `[i, j)` of the `k`-digit
 /// spelling of the typed number named `whole` (after [`TYPED_DIGITS`]).
+
 pub(crate) fn slice_of(name: &str) -> Option<(u32, u32, u32, &str)> {
     let (_, cut) = name.strip_prefix(TYPED_DIGITS)?.split_once('@')?;
     let mut it = cut.splitn(4, ':');
@@ -194,35 +195,21 @@ pub(crate) fn glue_of(value: &Value) -> Option<Glue> {
 impl Machine<'_> {
     /// `get_x_token` (tex.web § 380): the next token that expansion leaves.
     /// `\noexpand` hands over the token after it unexpanded.
+    #[inline]
     pub fn next_x_token(&mut self) -> Option<Token> {
-        loop {
-            let token = self.next_token()?;
-            if self.read_noexpanded(token) {
-                return Some(token);
-            }
-            let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
-                return Some(token);
-            };
-            let meaning = self.env.meaning_to_move(sym);
-            if meaning.prim() == Some(Primitive::NoExpand) {
-                return self.noexpanded_next();
-            }
-            if !self.expandable_meaning(&meaning) {
-                return Some(token);
-            }
-            // read again to be expanded: one step, as in TeX
-            self.unread_uncounted(token);
-            self.fast.many = true;
-            if !self.step() {
-                return None;
-            }
-        }
+        self.next_x(false)
     }
 
     /// `get_x_or_protected` (tex.web § 380): as [`Machine::next_x_token`],
     /// but a `\protected` macro is left unexpanded, as where an alignment
     /// looks for what begins a cell or row (§§ 785, 791).
+    #[inline]
     pub fn next_x_or_protected(&mut self) -> Option<Token> {
+        self.next_x(true)
+    }
+
+    #[inline]
+    fn next_x(&mut self, protected: bool) -> Option<Token> {
         loop {
             let token = self.next_token()?;
             if self.read_noexpanded(token) {
@@ -231,14 +218,18 @@ impl Machine<'_> {
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
                 return Some(token);
             };
-            let meaning = self.env.meaning_to_move(sym);
+            // [`Env::meaning_to_move`] differs from a plain read only for tagged text. The
+            // hottest meaning read: inlined, its value is no copy through memory.
+            let meaning = if self.env.tagged(sym) { self.env.meaning_to_move(sym) } else { self.env.meaning(sym) };
             if meaning.prim() == Some(Primitive::NoExpand) {
                 return self.noexpanded_next();
             }
-            if !self.expandable_meaning(&meaning) || matches!(&meaning, Meaning::Macro(m) if m.protected) {
+            if !self.expandable_meaning(&meaning) || protected && matches!(&meaning, Meaning::Macro(m) if m.protected) {
                 return Some(token);
             }
+            // read again to be expanded: one step, as in TeX
             self.unread_uncounted(token);
+            self.fast.many |= !protected;
             if !self.step() {
                 return None;
             }
@@ -311,13 +302,15 @@ impl Machine<'_> {
         let mut negative = false;
         loop {
             let token = self.next_non_blank_x_token()?;
+            let plain = self.plain_token(token);
             match token.tok {
                 Tok::Chr('-', Catcode::Other) => negative = !negative,
                 Tok::Chr('+', Catcode::Other) => {}
+                _ if plain => return Some((negative, token)),
                 // A name-a-join may resolve to one of several sign macros
                 // (pgfmath's `\pgfmath@sign`, empty or `-`). Not knowing
                 // which makes the negation unknown, so the number is read on.
-                Tok::Cs(sym) if self.signs_only(sym) => self.undecided_scan(),
+                Tok::Cs(sym) if self.signs_within(sym, 4) => self.undecided_scan(),
                 // A digit or `-` (`\the` of an unknown dimension): the sign
                 // is unknown, and so is the number its digits start.
                 Tok::Chr(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other) => {
@@ -337,13 +330,7 @@ impl Machine<'_> {
     }
 
     /// Whether `sym` holds one of several meanings, each a macro without
-    /// parameters whose text is only signs and spaces.
-    fn signs_only(&self, sym: Sym) -> bool {
-        self.signs_within(sym, 4)
-    }
-
-    /// [`Machine::signs_only`], where a member's text may itself hold such
-    /// names, `depth` deep.
+    /// parameters whose text is only signs and spaces, or such names, `depth` deep.
     fn signs_within(&self, sym: Sym, depth: u8) -> bool {
         let Some(may) = self.env.slot(sym).and_then(|b| b.may.clone()) else { return false };
         // Past the walk budget the name parts as any other ([`Machine::walk`]).
@@ -442,19 +429,21 @@ impl Machine<'_> {
     fn reads_whole(&self, token: Token) -> bool {
         token.tok == Tok::Chr('`', Catcode::Other)
             || token.cs().is_some_and(|sym| {
-                self.typed_digits_of(sym).is_some()
-                    || matches!(self.env.meaning(sym), Meaning::Register(..))
-                    || matches!(
-                        self.env.meaning(sym).prim(),
-                        Some(
-                            Primitive::Register(_)
-                                | Primitive::LastItem(_)
-                                | Primitive::IntegerParameter
-                                | Primitive::DimenParameter
-                                | Primitive::Expr(_)
-                                | Primitive::Special(crate::engine::builtins::Special::BoxDimen)
+                self.typed_digits_of(sym).is_some() || {
+                    let meaning = self.env.meaning(sym);
+                    matches!(meaning, Meaning::Register(..))
+                        || matches!(
+                            meaning.prim(),
+                            Some(
+                                Primitive::Register(_)
+                                    | Primitive::LastItem(_)
+                                    | Primitive::IntegerParameter
+                                    | Primitive::DimenParameter
+                                    | Primitive::Expr(_)
+                                    | Primitive::Special(crate::engine::builtins::Special::BoxDimen)
+                            )
                         )
-                    )
+                }
             })
     }
 
@@ -488,11 +477,7 @@ impl Machine<'_> {
         self.spell_owner.1 += 1;
         let mine = self.spell_owner.1;
         self.spell_owner.0 = mine;
-        self.abs_spell = None;
-        self.abs = None;
-        self.abs_exact = None;
-        self.abs_parts = None;
-        self.abs_whole = false;
+        (self.abs_spell, self.abs, self.abs_exact, self.abs_parts, self.abs_whole) = (None, None, None, None, false);
         let magnitude = self.scan_int_from(token).0;
         self.spell_owner.0 = outer;
         let keep = (register || std::mem::take(&mut self.abs_whole)) && magnitude.is_none();
@@ -522,6 +507,26 @@ impl Machine<'_> {
     /// was a decimal constant whose terminating token is back in the input
     /// (the case in which `scan_dimen` looks for a decimal point).
     fn scan_int_from(&mut self, token: Token) -> (Option<i64>, bool) {
+        if !self.plain_token(token)
+            && let Some(scanned) = self.scan_unknown_int(token)
+        {
+            return scanned;
+        }
+        self.abs_odd = None;
+        match token.tok {
+            Tok::Chr('`', Catcode::Other) => (self.scan_alphabetic_constant(), false),
+            Tok::Chr('\'', Catcode::Other) => (self.scan_digits(OCTAL, None).0, false),
+            Tok::Chr('"', Catcode::Other) => (self.scan_digits(HEXADECIMAL, None).0, false),
+            _ => match self.scan_internal(token) {
+                Some((_, value)) => (value.and_then(|v| v.as_int()), false),
+                None => self.scan_digits(DECIMAL, Some(token)),
+            },
+        }
+    }
+
+    /// [`Machine::scan_int_from`] at a token that is no [`Machine::plain_token`]: `None` where
+    /// it is read as TeX reads it after all.
+    fn scan_unknown_int(&mut self, token: Token) -> Option<(Option<i64>, bool)> {
         // An unknown command may stand for any quantity or for digits that
         // a decimal point may follow. Unknown digits are read on with the
         // rest of the number, making the whole number unknown.
@@ -578,7 +583,7 @@ impl Machine<'_> {
                 // its spelling began before the digits scan_digits saw
                 self.abs_spell = None;
                 self.unsigned_number(num.lo >= 0);
-                return (None, backed_up);
+                return Some((None, backed_up));
             }
             // tex.web § 445: one trailing space is part of the constant.
             let backed_up = match next {
@@ -592,16 +597,16 @@ impl Machine<'_> {
             // The test that reads it narrows it on each arm, as a register's.
             let from = from.map(|sym| (sym, crate::engine::value::Quantity::Int, 0));
             (self.abs, self.abs_exact, self.abs_from, self.abs_odd) = (Some(num), exact, from, None);
-            return ((num.lo == num.hi).then_some(num.lo), backed_up);
+            return Some(((num.lo == num.hi).then_some(num.lo), backed_up));
         }
         let digits =
             token.tok == Tok::Cs(self.unknown_digits) || token.cs().is_some_and(|sym| self.is_more_digits(sym));
         if digits {
-            return self.scan_digits(DECIMAL, Some(token));
+            return Some(self.scan_digits(DECIMAL, Some(token)));
         }
         if self.split_scanned(token) {
             // Each path reads its meaning's text: whole as the scan began.
-            return match self.next_x_token() {
+            return Some(match self.next_x_token() {
                 Some(token) => {
                     let whole = self.reads_whole(token);
                     let scanned = self.scan_int_from(token);
@@ -609,7 +614,7 @@ impl Machine<'_> {
                     scanned
                 }
                 None => (self.missing_number(None), false),
-            };
+            });
         }
         if self.is_unknown(token) {
             // A name a join or a family write left one of several
@@ -617,23 +622,25 @@ impl Machine<'_> {
             let unsigned = token.cs().is_some_and(|sym| !self.is_unknown_name(sym)) && self.digits_first(token);
             self.unsigned_number(unsigned);
             self.abs_odd = None;
-            return (None, true);
+            return Some((None, true));
         }
-        self.abs_odd = None;
+        None
+    }
+
+    /// A token TeX's own rules read: a known character, or a name of one known meaning
+    /// that is none of satex's own (unknown text, typed digits, one-ofs), so no check for
+    /// those applies. It reads the slot and the meaning once, logged as the checks it
+    /// replaces log them: memo keys and caches see the same reads.
+    fn plain_token(&self, token: Token) -> bool {
         match token.tok {
-            Tok::Chr('`', Catcode::Other) => (self.scan_alphabetic_constant(), false),
-            Tok::Chr('\'', Catcode::Other) => (self.scan_digits(OCTAL, None).0, false),
-            Tok::Chr('"', Catcode::Other) => (self.scan_digits(HEXADECIMAL, None).0, false),
-            _ => match self.scan_internal(token) {
-                Some((_, value)) => {
-                    self.abs_odd = None;
-                    (value.and_then(|v| v.as_int()), false)
-                }
-                None => {
-                    let (value, backed_up) = self.scan_digits(DECIMAL, Some(token));
-                    (value, backed_up)
-                }
-            },
+            Tok::Chr(c, cat) => cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c),
+            Tok::Cs(sym) => {
+                !self.out.interner.own(sym)
+                    && !self.read_noexpanded(token)
+                    && self.env.slot(sym).is_some_and(|b| b.may.is_none())
+                    && !matches!(self.env.meaning(sym), Meaning::Unknown | Meaning::Undefined)
+            }
+            Tok::Param(_) => false,
         }
     }
 
@@ -838,11 +845,13 @@ impl Machine<'_> {
         let mut spell: Option<(i64, Option<Sym>)> = (radix == 10).then_some((0, None));
         let result = loop {
             let Some(token) = next else { break None };
-            if self.split_scanned(token) {
+            let plain = self.plain_token(token);
+            if !plain && self.split_scanned(token) {
                 next = self.next_x_token();
                 continue;
             }
             let digits = match token.tok {
+                _ if plain => false,
                 Tok::Chr(c, Catcode::Other) => crate::engine::tex::is_unknown_digit(c),
                 Tok::Cs(sym) => self.is_unknown_digits(sym),
                 _ => false,
@@ -850,7 +859,7 @@ impl Machine<'_> {
             // Unknown text may be digits, read on and making the number
             // unknown. It may also be empty, so it is not itself a digit.
             unsigned.get_or_insert_with(|| self.digits_first(token));
-            let maybe = !digits && self.is_unknown(token);
+            let maybe = !plain && !digits && self.is_unknown(token);
             if digits || maybe {
                 let typed = token.cs().filter(|_| radix == 10).and_then(|sym| self.typed_digits_of(sym));
                 // After digits a `-` ends them (`1\x` is 1, then `-` and the
@@ -1029,9 +1038,7 @@ impl Machine<'_> {
         self.abs_whole = false;
         let scanned = self.scan_dimen_parts(mu, inf, shortcut);
         if !std::mem::take(&mut self.abs_whole) {
-            self.abs = None;
-            self.abs_exact = None;
-            self.abs_from = None;
+            (self.abs, self.abs_exact, self.abs_from) = (None, None, None);
         }
         scanned
     }
@@ -1053,12 +1060,11 @@ impl Machine<'_> {
             }
             None => {
                 let Some((signs, token)) = self.scan_signs() else { return (None, 0) };
-                self.abs = None;
-                self.abs_exact = None;
+                (self.abs, self.abs_exact) = (None, None);
                 self.probe_scans(token, if mu { "mudimen" } else { "dimen" });
                 negative = signs;
                 // One of several dimensions a join left, where no path parts: their hull.
-                let joined = token.cs().and_then(|sym| self.joined_texts(sym));
+                let joined = token.cs().filter(|_| !self.plain_token(token)).and_then(|sym| self.joined_texts(sym));
                 let texts = joined.or_else(|| self.one_of_members(token)).unwrap_or_default();
                 let hull = texts.iter().map(|t| self.dimen_text(t)).reduce(|a, b| Some(a?.join(&b?))).flatten();
                 if let Some(num) = hull {
@@ -2138,9 +2144,7 @@ impl Machine<'_> {
                     continue 'restart;
                 }
                 self.unread(token);
-                self.abs = None;
-                self.abs_exact = None;
-                self.abs_from = None;
+                (self.abs, self.abs_exact, self.abs_from) = (None, None, None);
                 let f = match o_level {
                     RegKind::Count => self.scan_int().map(|v| Glue { width: v, ..zero }),
                     RegKind::Dimen => self.scan_dimension().map(|v| Glue { width: v, ..zero }),
@@ -2171,8 +2175,7 @@ impl Machine<'_> {
                     }
                     _ => Form::None,
                 };
-                self.abs = None;
-                self.abs_exact = None;
+                (self.abs, self.abs_exact) = (None, None);
                 let mut f = f.unwrap_or_else(|| {
                     unknown = true;
                     zero

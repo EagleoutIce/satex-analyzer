@@ -77,12 +77,15 @@ impl<'a> Machine<'a> {
             self.ambient_read(token);
         }
         self.count_brace(&token, 1);
-        if self.template_end_read(token) {
+        // Both checks begin with a cheap test, asked here first: they are hot.
+        if self.cell_base == Some(self.align_state) && self.template_end_read(token) {
             return self.read(across_files);
         }
         // tex.web § 336: `check_outer_validity` runs on every token `get_next`
         // reads, not only where a file ends.
-        if let Some(space) = self.outer_while_scanning(token) {
+        if self.scanner != Scanner::Normal
+            && let Some(space) = self.outer_while_scanning(token)
+        {
             return Some(space);
         }
         // tex.web § 780: outside a scan `\endtemplate` only says the cell's
@@ -142,11 +145,7 @@ impl<'a> Machine<'a> {
                 t
             }
             // A token given back, mostly by a scan that expands it next.
-            Frame::Returned(tokens) if !timed => {
-                let t = tokens.pop()?;
-                self.given_back(t);
-                t
-            }
+            Frame::Returned(_) if !timed => self.pop_returned()?,
             _ => return None,
         };
         if !again {
@@ -161,6 +160,17 @@ impl<'a> Machine<'a> {
         if t.span.file == self.out.main_file {
             self.out.timings.at_main_line(t.span.line);
         }
+        Some(t)
+    }
+
+    /// The newest token of the put-back frame on top. An emptied frame stays until
+    /// [`Machine::take_token`] pops it: popping it here broke a cut's view of the input
+    /// (`termination::text_a_cut_left_raises_no_extra_brace`).
+    #[inline]
+    fn pop_returned(&mut self) -> Option<Token> {
+        let Some(Frame::Returned(tokens)) = self.input.last_mut() else { return None };
+        let t = tokens.pop()?;
+        self.given_back(t);
         Some(t)
     }
 
@@ -248,9 +258,8 @@ impl<'a> Machine<'a> {
             match input.last_mut() {
                 None => return None,
                 Some(Frame::Boundary) => return None,
-                Some(Frame::Returned(tokens)) => {
-                    if let Some(t) = tokens.pop() {
-                        self.given_back(t);
+                Some(Frame::Returned(_)) => {
+                    if let Some(t) = self.pop_returned() {
                         return Some(t);
                     }
                 }
@@ -536,7 +545,7 @@ impl<'a> Machine<'a> {
 
     pub(super) fn pop_frame(&mut self) {
         let Some(frame) = self.input.pop() else { return };
-        if self.cell_base.is_some() && matches!(frame, Frame::Tokens { .. }) {
+        if matches!(frame, Frame::Tokens { .. }) && self.cell_base.is_some() {
             self.u_part_ended(self.input.len() + 1);
         }
         match frame {
