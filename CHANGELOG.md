@@ -133,6 +133,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `perf` **A four-run thesis build takes about a fifth less time and memory.** Joins of path arms, loop checks and kept effects do less work per step: in one thesis, 21 % less time over all runs and 20 % less peak memory.
 - `fix` **A call kept for replay keeps the facts it made in the document.** A replayed `\item` lost its list item, so the reference fix had nothing to offer for "see item 1" in a second list.
 - `perf` **Calls whose kept effects never replay stop being recorded.** After `limits.call_memo_dry` (16) lookups in a row find none, a definition is neither recorded nor looked up until probed again. In a thesis that is a third less time spent on kept effects, about 8 % of a first run.
 - `perf` **Kept call effects share what they read.** A computation-heavy TikZ picture takes about 20 % less peak memory.
@@ -267,6 +268,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### LSP
 
+- `fix` **The language server exits when its editor is gone.** A server left behind by a closed or crashed editor held its memory until killed. `lsp.client_check_ms` sets how often it checks.
 - `perf` **Math font samples are drawn only when the font view asks for one.** Each costs a TeX run, and they held up every other preview (arrows, shapes, text fonts) until all were drawn.
 - `perf` **Typing into a paragraph between generated text reuses the rest of the last run.** When the text after the paragraph comes from macros or a package (`\Blinddocument`), the last character the document set stayed on the edited line, so the run never met the last one and every keystroke ran the rest of the document again (4.4M steps). A keystroke now meets the last run after the paragraph: 791 steps, 10× faster.
 - `feat` **A math command typed in text is set in math.** Completing `\sum`, `\frac` or a macro of your own that ends in math-only material where the text is text writes `\(\sum\)` with the caret inside, `$\sum$` in plain TeX or in a file that uses `$`, and never inside a formula. TeX's `Missing $ inserted` before such a command gets a safe quick fix that sets the command and its arguments in the same delimiters (`completion.wrap_math`, `conventions.math.inline`).
