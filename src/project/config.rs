@@ -255,12 +255,9 @@ pub struct Limits {
     pub call_memo_entries: u32 = 100_000,
         /// What the kept effects may hold in all: past it the least recently used give way.
     pub call_memo_bytes: bytesize::ByteSize = bytesize::ByteSize::gib(1),
-        /// Experimental: a build's rerun takes the run before's kept effects and calls met once; 2: the first
+        /// Experimental: a build's reruns take its first run's kept effects and calls met once; 2: the first
         /// run also keeps calls met once. 0 off.
     pub call_memo_carry: u8 = 0,
-        /// Debug: a hit runs the call for real and reports where its writes
-        /// differ from the kept ones. 0 off.
-    pub call_memo_verify: u8 = 0,
         /// Most lines one written line of a joined build file may be one of; past it an unknown line.
         /// Also the most numbers a joined written number spans before it is any number.
     pub line_choices: u8 = 4,
@@ -421,7 +418,6 @@ impl Limits {
         }
     }
 }
-
 
 /// Which plugin kinds a run consults.  The provider, platform, engine and
 /// output that make up [`crate::plugins::Plugins`] are always resolved; these
@@ -2202,9 +2198,6 @@ pub struct Cache {
     /// Keep each document's whole analysis: a rerun of a document whose
     /// text, settings and every file it read are unchanged executes nothing.
     pub document: bool,
-    /// Experimental: a build's rerun keeps the saved states of the run before and compares its
-    /// own with them between paragraphs. `-vv` says how they differ. Nothing is reused yet.
-    pub reruns: bool,
     /// A build's rerun goes on from a later state of the last run once its own state equals the last
     /// run's, apart from names and streams the stretch between neither read nor wrote: past a build
     /// file the preamble read (a note column's `.slnc`), or in the body up to the next read of a
@@ -2245,7 +2238,6 @@ impl Default for Cache {
             index: CacheIndex::default(),
             tail: 256,
             document: true,
-            reruns: false,
             rejoin: true,
             rejoin_apart: 50_000,
             files: false,

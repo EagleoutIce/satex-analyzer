@@ -364,10 +364,6 @@
           ],
           "x-example": "higher: big documents rejoin past a build file that grew, at the cost of writing both states anew"
         },
-        "reruns": {
-          "default": false,
-          "type": "boolean"
-        },
         "tail": {
           "default": 256,
           "description": "characters before a package's end where a run may resume from a saved state",
@@ -3066,7 +3062,7 @@
         },
         "call_memo_carry": {
           "default": 0,
-          "description": "experimental: a build's rerun takes the kept effects and the calls met once of the run before. 2: the first run also keeps calls met once. 0 = off",
+          "description": "experimental: a build's reruns take the kept effects and the calls met once of its first run, one set for every rerun. 2: the first run also keeps calls met once. 0 = off",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3150,16 +3146,6 @@
             "speed"
           ],
           "x-example": "`\\pgfmathparse{\\x+1}` for four values of `\\x`"
-        },
-        "call_memo_verify": {
-          "default": 0,
-          "description": "debug: a call a kept effect stands for runs for real instead, and where its run differs from the kept effect is printed",
-          "minimum": 0,
-          "type": "integer",
-          "x-affects": [
-            "speed"
-          ],
-          "x-example": "1 prints `kept effect of \\XC@info differs from its run` with the names that differ"
         },
         "call_rec_depth": {
           "default": 64,

@@ -912,7 +912,7 @@ impl<'a> Machine<'a> {
         let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);
         // A kept effect compares arguments by their characters: none for ambient ones.
         let tagged = arguments.iter().flatten().chain(m.replacement_text.iter()).any(|t| t.span.tag().is_some());
-        if head && !tagged && self.replay_memo(sym, &m, &arguments) {
+        if head && !tagged && self.replay_memo(&m, &arguments) {
             return;
         }
         if self.summarize_call(call_key, &arguments) {

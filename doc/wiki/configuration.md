@@ -1477,12 +1477,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   call_memo_bytes: 1GiB  # what the kept effects may hold in all. Past it the least recently used give way
     #! affects: speed
     #! example: bounds the memory a long tikz document spends on them
-  call_memo_carry: 0  # experimental: a build's rerun takes the kept effects and the calls met once of the run before. 2: the first run also keeps calls met once. 0 = off
+  call_memo_carry: 0  # experimental: a build's reruns take the kept effects and the calls met once of its first run, one set for every rerun. 2: the first run also keeps calls met once. 0 = off
     #! affects: speed, memory
     #! example: 1 replays a thesis' pure calls its first run kept in the second
-  call_memo_verify: 0  # debug: a call a kept effect stands for runs for real instead, and where its run differs from the kept effect is printed
-    #! affects: speed
-    #! example: 1 prints `kept effect of \XC@info differs from its run` with the names that differ
   line_choices: 4  # most lines one written line of a joined build file (.aux, .toc) may be one of, each for the paths that wrote it. Past it the line is unknown. Also the most numbers a joined written number spans (40..43) before it is any number
     #! affects: precision, speed
     #! example: 8 keeps more \@input choices of a chapter aux apart

@@ -528,7 +528,7 @@ impl Machine<'_> {
             return;
         }
         // A rerun's states are kept to rejoin it ([`Machine::rejoin`]).
-        if taking.prior.end.is_none() && !self.cfg.cache.reruns && !self.cfg.cache.rejoin {
+        if taking.prior.end.is_none() && !self.cfg.cache.rejoin {
             if let Some(t) = self.checkpoints.on.as_mut() {
                 t.prior.stale.clear();
             }
@@ -1414,7 +1414,7 @@ pub struct Checkpoints<'a> {
     /// run, kept, is a second run in memory.
     pub meet: bool,
     /// The last build run's kept effects, for its rerun ([`super::calls::MemoCarry`]).
-    pub(super) memo_carry: Option<super::calls::MemoCarry>,
+    pub(super) memo_carry: Option<Rc<super::calls::MemoCarry>>,
 }
 
 impl<'a> Checkpoints<'a> {
@@ -1595,10 +1595,9 @@ impl<'a> Checkpoints<'a> {
         // name is only ever asked for its meaning (tex.web § 259 `id_lookup`: one never seen
         // and one undefined are the same to TeX), so more names change nothing.
         // After an edit only: a rerun of the same text meets nothing, and numbers as a run from the start does.
-        // `cache.reruns`: a build's rerun is numbered like the run before too, to be compared with it.
         // `limits.call_memo_carry`: a rerun numbered so takes the kept effects of the run before.
         let carry = self.memo_carry.take().filter(|_| !self.meet);
-        let like_last = change.is_some() || (self.cfg.cache.reruns || carry.is_some()) && !self.meet;
+        let like_last = change.is_some() || carry.is_some() && !self.meet;
         let mut alike = false;
         if let Some(end) = self.end.as_ref().filter(|_| self.resumed.is_some() && like_last) {
             let lists = m.kp.grown(&end.kp, self.cfg.limits.list_items);
@@ -1632,7 +1631,7 @@ impl<'a> Checkpoints<'a> {
         }
         // Not met, the last run's states go before this run, not after it: they stay where a
         // rerun may go on from them ([`Machine::rejoin`]).
-        if !self.meet && !self.cfg.cache.reruns && !self.cfg.cache.rejoin {
+        if !self.meet && !self.cfg.cache.rejoin {
             old.clear();
         }
         let next = m.out.steps + self.every;
@@ -1757,13 +1756,8 @@ impl<'a> Checkpoints<'a> {
         }
         if self.cfg.verbose >= 2 && m.out.call_memo_carried[0] > 0 {
             let [kept, replayed, steps] = m.out.call_memo_carried;
-            let misses = (super::calls::MISFITS.iter().zip(m.memo_misses))
-                .filter(|(_, n)| *n > 0)
-                .map(|(why, n)| format!("{why} {n}"))
-                .collect::<Vec<_>>();
             crate::util::progress::note!(
-                "satex: kept effects of the run before: {kept} handed on, {replayed} replayed for {steps} steps. Not standing: {}",
-                misses.join(", ")
+                "satex: kept effects of the run before: {kept} handed on, {replayed} replayed for {steps} steps"
             );
         }
         if self.cfg.limits.call_memo_carry > 0 && super::IN_BUILD.get() {

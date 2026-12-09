@@ -3056,6 +3056,35 @@ fn a_call_that_made_a_fact_in_the_document_is_not_replayed_without_it() {
     assert_eq!(values, [Some((1, 1)); 3], "{:?}", analysis.call_memo);
 }
 
+/// Intuition: an expl3 function of the user's file that sets a variable adds a variable fact
+/// each time it runs. A kept effect adds those rows again where it replays, so the call is kept
+/// and the facts are those of a run without kept effects. Bug pinned: such a call made a fact
+/// in the user's files and kept nothing, so every expl3 call of a vendored package (tikz-sankey)
+/// ran in full, in every build run.
+#[test]
+fn a_replayed_expl3_call_adds_the_variables_its_run_added() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn
+\\int_new:N \\l_my_int \\tl_new:N \\l_my_tl
+\\cs_new:Npn \\my_upto:n #1 { \\int_zero:N \\l_my_int \\int_do_until:nNnn { \\l_my_int } = { #1 } { \\int_incr:N \\l_my_int } \\tl_set:Nx \\l_my_tl { \\int_use:N \\l_my_int } }
+\\my_upto:n {30} \\my_upto:n {30} \\my_upto:n {30} \\my_upto:n {30}
+\\ExplSyntaxOff\n\\end{document}\n";
+    let path = crate::support::tmp_root().join(format!("memo-vars-{}.tex", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let [kept, ran] = [200, 0].map(|steps| {
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_steps = steps;
+        Machine::analyze(source, Some(&path), &cfg)
+    });
+    let _ = std::fs::remove_file(&path);
+    assert!(kept.call_memo[1] > 0, "nothing replayed: {:?}", kept.call_memo);
+    let vars = |a: &Analysis| a.facts.vars.iter().map(|v| (v.name, v.span)).collect::<Vec<_>>();
+    assert!(!vars(&ran).is_empty(), "the calls set variables of the document");
+    assert_eq!(vars(&kept), vars(&ran));
+}
+
 /// A PDF file of `objects` (numbered from 1, the first the catalog) with
 /// its cross-reference table.
 fn pdf_file(objects: &[&str]) -> Vec<u8> {

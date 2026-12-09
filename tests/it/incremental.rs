@@ -2105,7 +2105,7 @@ fn a_rerun_meets_the_run_before_in_a_file_it_numbered_apart() {
     std::fs::write(dir.join("main.tex"), &main).unwrap();
     let out = crate::support::satex()
         .current_dir(&dir)
-        .args(["lint", "-f", "main.tex", "-vv", "--set", "cache.reruns=true", "--set", "limits.checkpoint_steps=2000"])
+        .args(["lint", "-f", "main.tex", "-vv", "--set", "limits.checkpoint_steps=2000"])
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
