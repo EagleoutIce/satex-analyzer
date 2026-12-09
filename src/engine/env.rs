@@ -31,6 +31,7 @@ impl serde::Serialize for NodeId {
         let id = RENUMBER.with_borrow_mut(|r| match r {
             Some((map, lost)) if self.0 != u32::MAX => match map.get(self.0 as usize).copied() {
                 Some(id) if id != u32::MAX => id,
+                Some(_) if self.0 < NodeId::FOREIGN => self.0 | NodeId::FOREIGN,
                 _ => {
                     *lost = true;
                     self.0
@@ -42,8 +43,9 @@ impl serde::Serialize for NodeId {
     }
 }
 
-/// `write` run with every [`NodeId`] it serializes renumbered by `map` (`u32::MAX`: the vertex has
-/// no number there). `None` where it wrote one that has none: the result is not that value renumbered.
+/// `write` run with every [`NodeId`] it serializes renumbered by `map`. A vertex `map` gives
+/// `u32::MAX` has no number there: it is written as [`NodeId::FOREIGN`] marked, equal to no vertex
+/// there. `None` where it wrote one `map` does not hold: the result is not that value renumbered.
 pub(crate) fn renumbered<T>(map: Vec<u32>, write: impl FnOnce() -> T) -> Option<T> {
     RENUMBER.set(Some((map, false)));
     let out = write();
@@ -52,6 +54,9 @@ pub(crate) fn renumbered<T>(map: Vec<u32>, write: impl FnOnce() -> T) -> Option<
 }
 
 impl NodeId {
+    /// The mark of a vertex of another run that has no number in this one ([`renumbered`]).
+    pub(crate) const FOREIGN: u32 = 1 << 31;
+
     /// The vertex at `i`.
     pub fn at(i: usize) -> Self {
         Self(i as u32)

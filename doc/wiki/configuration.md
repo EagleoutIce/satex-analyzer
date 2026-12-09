@@ -606,6 +606,9 @@ cache:  # the interpreted kernel and packages kept between runs
   rejoin: true  # a build's rerun goes on from a later state of the last run once its own state equals the last run's, apart from names and streams the stretch between leaves alone
     #! affects: speed
     #! example: off: every rerun runs its whole body again, and a build file read in the preamble (a note column's `.slnc`) the rest of the preamble
+  rejoin_apart: 50000  # the most vertices a rerun's state may hold to rejoin a last run that numbered them otherwise. 0: never
+    #! affects: speed, memory
+    #! example: higher: big documents rejoin past a build file that grew, at the cost of writing both states anew
   index:  # packages `satex cache build` prepares, or, when
                             # empty, whatever ordinary runs already found
                             # expensive to interpret (measured, not a hand-picked list)

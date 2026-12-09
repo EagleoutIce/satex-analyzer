@@ -288,8 +288,8 @@ impl DependencyGraph {
     /// Each vertex of `t`, which a run made from `c` on, by the number this graph's run gives it.
     /// That run met `c`'s state numbered apart. A vertex is its site, so one `c` holds is the one
     /// here at its site. In a `loose` file (one the build writes, whose lines move from run to
-    /// run) it is the one of its name and tag there that comes as often before, where both runs
-    /// made as many of them. One made since is made anew past this graph's, in the same order.
+    /// run) it is the one of its name and tag there that comes as often before: states that
+    /// name it are compared under this map, so a wrong match only makes them differ. One made since is made anew past this graph's, in the same order.
     /// A vertex of `c` with none here maps to `u32::MAX`: any state or edge naming it refuses
     /// later. `None` where two have one, or one made since has a site here.
     pub(crate) fn renumbering(&self, c: &Self, t: &Self, loose: impl Fn(FileId) -> bool) -> Option<Vec<u32>> {
@@ -303,10 +303,6 @@ impl DependencyGraph {
         for (a, v) in self.vertices.iter().enumerate().filter(|(_, v)| loose(v.span.file)) {
             here.entry(kin(v)).or_default().push(a as u32);
         }
-        let mut there: HashMap<_, usize> = HashMap::default();
-        for v in c.vertices.iter().filter(|v| loose(v.span.file)) {
-            *there.entry(kin(v)).or_default() += 1;
-        }
         let mut seen: HashMap<_, usize> = HashMap::default();
         let mut taken = vec![false; self.vertices.len()];
         let mut map = Vec::with_capacity(t.vertices.len());
@@ -315,8 +311,7 @@ impl DependencyGraph {
                 true => {
                     let k = seen.entry(kin(v)).or_default();
                     *k += 1;
-                    let mine = here.get(&kin(v)).filter(|h| h.len() == there[&kin(v)]);
-                    mine.map(|h| h[*k - 1])
+                    here.get(&kin(v)).and_then(|h| h.get(*k - 1)).copied()
                 }
                 false => self.sites.get(&site(v)).map(|s| s.0),
             };

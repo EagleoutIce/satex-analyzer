@@ -762,6 +762,9 @@ impl Machine<'_> {
         };
         let renumbered = match apart {
             true => {
+                if self.out.graph.len() > self.cfg.cache.rejoin_apart as usize {
+                    return Err("numbered apart, too many vertices to renumber");
+                }
                 let map = self.out.graph.renumbering(was, was, loose).ok_or("vertices numbered apart")?;
                 let reader = match was.reader {
                     Some(r) => Some(crate::engine::env::NodeId(
@@ -1003,6 +1006,10 @@ impl Machine<'_> {
         reread(&t.out, &mut input, &mut drive, &stretch, &source, &mut HashMap::default())
             .map_err(|_| "a file open there changed")?;
         (end.input, drive.mark) = (input, end.out.steps);
+        // A vertex only the last run made may stand in the states compared, never in the end.
+        if apart && !disk::own_vertices(&end, &drive) {
+            return Err("state numbered apart");
+        }
         if self.cfg.verbose >= 2 {
             let at = reading_file_after(&end.input, 1).map(|(m, _)| (end.out.short_name(m.file), m.position().0));
             crate::util::progress::note!(

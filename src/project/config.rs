@@ -2338,6 +2338,10 @@ pub struct Cache {
     /// file the preamble read (a note column's `.slnc`), or in the body up to the next read of a
     /// label the `.aux` changed (`analysis::machine::Checkpoints`).
     pub rejoin: bool,
+    /// The most vertices a rerun's state may hold to rejoin a last run that numbered its vertices
+    /// otherwise (a build file read before gave more or fewer). Such a rejoin writes both states
+    /// anew under this run's numbers, which costs time and memory by their size. 0: never.
+    pub rejoin_apart: u32,
     /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
     /// (its reads and its effect, in segments) and served where the state agrees with what it read.
     pub files: bool,
@@ -2371,6 +2375,7 @@ impl Default for Cache {
             document: true,
             reruns: false,
             rejoin: true,
+            rejoin_apart: 50_000,
             files: false,
             background: Background::Ask,
         }

@@ -158,6 +158,20 @@ pub(super) fn renumbered<'a>(m: &Machine<'a>, map: Vec<u32>) -> Option<Machine<'
     Some(back)
 }
 
+/// Whether `m` and `v` name only vertices of `m`'s graph: none [`NodeId::FOREIGN`] marked.
+///
+/// [`NodeId::FOREIGN`]: crate::engine::env::NodeId::FOREIGN
+pub(super) fn own_vertices<T: serde::Serialize + serde::de::DeserializeOwned>(m: &Machine, v: &T) -> bool {
+    let all: Vec<u32> = (0..m.out.graph.len() as u32).collect();
+    let mut m = m.clone();
+    m.out.graph = Default::default();
+    let fine = |b: Option<Result<Vec<u8>, postcard::Error>>| b.is_some_and(|b| b.is_ok());
+    let write = |w: &dyn Fn() -> Result<Vec<u8>, postcard::Error>| {
+        fine(crate::engine::env::renumbered(all.clone(), || crate::fixed::shared::with_states(w)))
+    };
+    write(&|| postcard::to_allocvec(&m)) && write(&|| postcard::to_allocvec(v))
+}
+
 /// [`renumbered`] for any value.
 pub(super) fn renumbered_value<T: serde::Serialize + serde::de::DeserializeOwned>(v: &T, map: Vec<u32>) -> Option<T> {
     let bytes = crate::engine::env::renumbered(map, || crate::fixed::shared::with_states(|| postcard::to_allocvec(v)))?;

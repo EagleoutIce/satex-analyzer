@@ -353,6 +353,17 @@
           ],
           "x-example": "off: every rerun runs its whole body again, and a build file read in the preamble (a note column's `.slnc`) the rest of the preamble"
         },
+        "rejoin_apart": {
+          "default": 50000,
+          "description": "the most vertices a rerun's state may hold to rejoin a last run that numbered them otherwise. 0: never",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed",
+            "memory"
+          ],
+          "x-example": "higher: big documents rejoin past a build file that grew, at the cost of writing both states anew"
+        },
         "reruns": {
           "default": false,
           "type": "boolean"
