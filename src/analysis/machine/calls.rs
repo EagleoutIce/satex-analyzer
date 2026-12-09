@@ -325,14 +325,17 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
     let tokens = |a: &[Token], b: &[Token]| {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
     };
-    let same_effect = e.args.len() == n.args.len()
-        && e.args.iter().zip(n.args.iter()).all(|(a, b)| tokens(a, b))
+    // Sizes and the stand first: they tell most variants apart (on a thesis 9 in 10 differ in the stand).
+    let size = |m: &Memo| (m.args.len(), m.reads.len(), m.writes.len(), m.uses.len(), m.names.len(), m.kinds.len());
+    let same_effect = size(e) == size(n)
         && (e.own, e.approximated, e.minted, e.carried) == (n.own, n.approximated, n.minted, n.carried)
+        && n.more.is_empty()
         && e.stand == n.stand
         && e.kinds == n.kinds
         && e.logged == n.logged
-        && e.uses == n.uses
         && e.names == n.names
+        && e.args.iter().zip(n.args.iter()).all(|(a, b)| tokens(a, b))
+        && e.uses == n.uses
         && match (&e.said, &n.said) {
             (None, None) => true,
             (Some((r, s)), Some((q, t))) => r == q && s == t,
@@ -343,15 +346,12 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
             (Some((a, r)), Some((b, t))) => tokens(&[*a], &[*b]) && tokens(r, t),
             _ => false,
         }
-        && e.writes.len() == n.writes.len()
         && e.writes.iter().zip(&n.writes).all(|((s, b, g), (t, c, h))| {
             s == t
                 && g == h
                 && same_part(Some(b), Some(c), true)
                 && (b.global, &b.defs, &b.may) == (c.global, &c.defs, &c.may)
-        })
-        && e.reads.len() == n.reads.len()
-        && n.more.is_empty();
+        });
     if !same_effect {
         return None;
     }
