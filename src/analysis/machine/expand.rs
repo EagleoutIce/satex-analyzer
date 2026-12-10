@@ -469,7 +469,7 @@ impl<'a> Machine<'a> {
         // Each level's hash is chained onto the levels under it and kept with its frame
         // ([`Shapes`]): only the frames read or pushed since the last call are hashed.
         // The loose hashes chain and are kept the same way, filled by approximated calls.
-        let mut shapes = self.input.1.0.borrow_mut();
+        let (mut shapes, mut loose) = self.input.shapes();
         for (i, frame) in self.input.iter().enumerate().skip(shapes.len()) {
             let (under, levels) = i.checked_sub(1).map_or((0, 0), |i| shapes[i]);
             if !shape_level(frame) {
@@ -488,7 +488,6 @@ impl<'a> Machine<'a> {
             shapes.push((g.finish(), levels + 1));
         }
         if vague {
-            let mut loose = self.input.1.1.borrow_mut();
             // Each level hashed reads up to SHAPE_TOKENS tokens: paid like a walk.
             self.env.walked.add(self.input.len() - loose.len());
             for (i, frame) in self.input.iter().enumerate().skip(loose.len()) {

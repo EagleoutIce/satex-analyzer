@@ -1247,13 +1247,16 @@ pub(crate) enum Frame {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Input(Vec<Frame>, Shapes);
 
+type ShapeLists<'a> = (std::cell::RefMut<'a, Vec<(u64, usize)>>, std::cell::RefMut<'a, Vec<(u64, bool)>>);
+
 /// Per frame of an [`Input`], the hash of the levels up to it and their
 /// number ([`Machine::call_shape_hash`]), for the lowest frames unchanged
 /// since: a call hashes the frames above them only. A copy starts without.
 /// The second list is the same chain of loose hashes, filled by approximated calls, each
 /// with whether a level up to it holds rests of unknown text.
+/// Entries from `valid` on may be stale: a read only lowers the mark, the next call drops them.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-struct Shapes(std::cell::RefCell<Vec<(u64, usize)>>, std::cell::RefCell<Vec<(u64, bool)>>);
+struct Shapes(std::cell::RefCell<Vec<(u64, usize)>>, std::cell::RefCell<Vec<(u64, bool)>>, std::cell::Cell<usize>);
 
 impl Clone for Shapes {
     fn clone(&self) -> Shapes {
@@ -1264,8 +1267,8 @@ impl Clone for Shapes {
 impl Shapes {
     /// The frames from `frames` on may have changed.
     fn keep(&mut self, frames: usize) {
-        self.0.get_mut().truncate(frames);
-        self.1.get_mut().truncate(frames);
+        let valid = self.2.get_mut();
+        *valid = (*valid).min(frames);
     }
 }
 
@@ -1301,6 +1304,16 @@ pub(crate) fn diag_key(
 impl Input {
     pub(crate) fn len(&self) -> usize {
         self.0.len()
+    }
+
+    /// The kept shape lists without their stale entries. The caller fills the first up to
+    /// [`Input::len`], so both count as valid that far after.
+    pub(crate) fn shapes(&self) -> ShapeLists<'_> {
+        let (mut shapes, mut loose) = (self.1.0.borrow_mut(), self.1.1.borrow_mut());
+        shapes.truncate(self.1.2.get());
+        loose.truncate(self.1.2.get());
+        self.1.2.set(self.0.len());
+        (shapes, loose)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
