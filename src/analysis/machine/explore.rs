@@ -4375,14 +4375,96 @@ impl Machine<'_> {
         };
         let Some((&t, rest)) = ahead.split_first() else { return false };
         let Tok::Cs(sym) = t.tok else { return self.certain_chars(t, rest) };
-        match self.certain_meaning(sym).filter(|_| !self.read_noexpanded(t)) {
-            Some(Meaning::Primitive(Primitive::Relax)) => true,
-            Some(Meaning::Macro(m)) => self.certain_call(sym, m, rest),
-            Some(Meaning::Primitive(Primitive::Let { future: false, .. })) => self.certain_let(rest),
-            Some(Meaning::Primitive(Primitive::Def { expand: false, .. })) => self.certain_def(rest),
-            Some(m) => self.certain_write(m, rest),
-            None => false,
+        self.certain_meaning(sym)
+            .filter(|_| !self.read_noexpanded(t))
+            .is_some_and(|m| self.certain_command(sym, m, rest, false))
+    }
+
+    /// Whether the command `sym` meaning `m`, read before `rest`, makes no choice; `global` when
+    /// `\global` stands before it (tex.web § 1211).
+    fn certain_command(&self, sym: Sym, m: &Meaning, rest: &[Token], global: bool) -> bool {
+        use crate::engine::builtins::Prefix;
+        match m {
+            Meaning::Primitive(Primitive::Relax) => !global,
+            Meaning::Macro(m) => !global && self.certain_call(sym, m, rest),
+            Meaning::Primitive(Primitive::Prefix(Prefix::Global)) => {
+                !global
+                    && rest.split_first().is_some_and(|(&t, rest)| {
+                        t.cs().filter(|_| self.concrete(&t) && !self.read_noexpanded(t)).is_some_and(|s| {
+                            self.certain_meaning(s).is_some_and(|m| self.certain_command(s, m, rest, true))
+                        })
+                    })
+            }
+            Meaning::Primitive(Primitive::Let { future: false, .. }) => self.certain_let(rest),
+            Meaning::Primitive(Primitive::Let { future: true, .. }) => self.certain_futurelet(rest),
+            Meaning::Primitive(Primitive::Def { expand, .. }) => self.certain_def(rest, *expand),
+            m => self.certain_write(m, rest),
         }
+    }
+
+    /// Whether `t` is concrete and means for certain what it means, if anything.
+    fn certain_operand(&self, t: &Token) -> bool {
+        self.concrete(t) && t.cs().is_none_or(|s| self.env.peek(s.0).is_none_or(|b| b.certain && b.may.is_none()))
+    }
+
+    /// Whether `\futurelet` reads a name and two tokens of certain meaning from `rest` (tex.web § 1221).
+    fn certain_futurelet(&self, rest: &[Token]) -> bool {
+        matches!(rest, [n, a, b, ..] if n.cs().is_some() && self.concrete(n) && self.certain_operand(a) && self.certain_operand(b))
+    }
+
+    /// Whether expanding `toks` as an `\edef` body does (tex.web § 478) makes no choice: characters,
+    /// unexpandable commands, protected macros, `\noexpand` and `\unexpanded` texts, and
+    /// parameterless macros whose texts are such. `top` reads `toks` up to the body's `}` and
+    /// gives the tokens read; a macro's text is read whole. `budget` bounds the tokens looked at.
+    fn certain_expansion(&self, toks: &[Token], top: bool, depth: u8, budget: &mut u16) -> Option<usize> {
+        let (mut level, mut i) = (0usize, 0);
+        while let Some(t) = toks.get(i) {
+            i += 1;
+            *budget = budget.checked_sub(1)?;
+            if !self.concrete(t) {
+                return None;
+            }
+            match t.tok {
+                Tok::Chr(_, Catcode::Begin) => level += 1,
+                Tok::Chr(_, Catcode::End) if level == 0 => return top.then_some(i),
+                Tok::Chr(_, Catcode::End) => level -= 1,
+                Tok::Chr(..) | Tok::Param(_) => {}
+                Tok::Cs(s) => match self.certain_meaning(s)? {
+                    Meaning::Macro(m) if m.protected => {}
+                    Meaning::Macro(m)
+                        if depth > 0
+                            && m.parameter_text.items.is_empty()
+                            && m.arg_spec.is_none()
+                            && !m.outer
+                            && !self.call_hooked(s, m) =>
+                    {
+                        self.certain_expansion(&m.replacement_text, false, depth - 1, budget)?;
+                    }
+                    Meaning::Primitive(Primitive::NoExpand) => i += usize::from(self.concrete(toks.get(i)?)),
+                    // `\unexpanded` takes a balanced text that follows at once (eTeX manual § 3.4).
+                    Meaning::Primitive(Primitive::Reinject) => {
+                        toks.get(i).filter(|t| matches!(t.tok, Tok::Chr(_, Catcode::Begin)))?;
+                        let mut d = 0usize;
+                        loop {
+                            let t = toks.get(i)?;
+                            i += 1;
+                            *budget = budget.checked_sub(1)?;
+                            match t.tok {
+                                Tok::Chr(_, Catcode::Begin) => d += 1,
+                                Tok::Chr(_, Catcode::End) if d == 1 => break,
+                                Tok::Chr(_, Catcode::End) => d -= 1,
+                                _ if !self.concrete(t) => return None,
+                                _ => {}
+                            }
+                        }
+                    }
+                    Meaning::Primitive(p) if !crate::engine::builtins::expandable(*p) => {}
+                    Meaning::Char(..) => {}
+                    _ => return None,
+                },
+            }
+        }
+        (!top && level == 0).then_some(i)
     }
 
     /// The next tokens the main loop reads from token lists, through tokens given back and lists
@@ -4430,7 +4512,7 @@ impl Machine<'_> {
         };
         // `{` opens a simple group (tex.web § 1063).
         if matches!(t.tok, Tok::Chr(_, Catcode::Begin)) {
-            return !self.mode.meets(crate::engine::mode::Modes::ANY_MATH) && !self.between_rows();
+            return !self.between_rows();
         }
         text(&t)
             && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
@@ -4454,16 +4536,22 @@ impl Machine<'_> {
         if rest.first().is_some_and(|t| t.tok == Tok::Chr('=', Catcode::Other)) {
             rest = &rest[1 + usize::from(rest.get(1).is_some_and(space))..];
         }
-        rest.first().is_some_and(|t| {
-            self.concrete(t) && t.cs().is_none_or(|s| self.env.peek(s.0).is_none_or(|b| b.certain && b.may.is_none()))
-        })
+        rest.first().is_some_and(|t| self.certain_operand(t))
     }
 
     /// Whether `\def` reads a name, a parameter text and a balanced text that lie whole and
-    /// concrete in `rest` (tex.web § 473).
-    fn certain_def(&self, rest: &[Token]) -> bool {
+    /// concrete in `rest` (tex.web § 473); `expand` (`\edef`) whose expansion makes no choice.
+    fn certain_def(&self, rest: &[Token], expand: bool) -> bool {
         if rest.first().is_none_or(|n| n.cs().is_none()) {
             return false;
+        }
+        if expand {
+            let params =
+                rest[1..].iter().take_while(|t| !matches!(t.tok, Tok::Chr(_, Catcode::Begin | Catcode::End))).count();
+            let body = &rest[1 + params..];
+            return rest[1..1 + params].iter().all(|t| self.concrete(t))
+                && body.first().is_some_and(|t| matches!(t.tok, Tok::Chr(_, Catcode::Begin)))
+                && self.certain_expansion(&body[1..], true, 4, &mut 256).is_some();
         }
         let mut depth = 0usize;
         for t in &rest[1..] {

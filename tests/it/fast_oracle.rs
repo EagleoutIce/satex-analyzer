@@ -411,3 +411,18 @@ fn certain_commands_across_lists_agree() {
     let body = "\\b z\\e w\\c 4 \\the\\n\\n=0 \\l\\expandafter\\a\\expandafter{\\the\\n}v{\\bfseries\\b{}}\\b\\par";
     agree("certainacross", &doc(pre, body));
 }
+
+/// Intuition: `\\edef` whose body expands through characters, unexpandable commands, `\\noexpand`,
+/// `\\unexpanded` and parameterless macros makes no choice, nor does `\\global` before a certain
+/// assignment, `\\futurelet` over two certain tokens, or `{` in math. Pins those forms and the
+/// ones that must stay with the protocol (`\\the`, a macro with parameters, an unknown name in the
+/// body, `\\global` before a macro): each must leave what the full protocol leaves.
+#[test]
+fn certain_expanded_definitions_and_prefixes_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\e{e\\f}\\def\\f{\\relax f}\\protected\\def\\p{P}\\def\\a#1{(#1)}\n\\def\\m{\\edef\\x{a\\e\\noexpand\\e\\unexpanded{\\e#}\\p{\\e}}\\xdef\\y{\\x\\e}\\global\\def\\z{z}\\global\\n=3 \\global\\advance\\n by 2 \\global\\let\\w\\e\\futurelet\\v\\relax\\e}\n\\def\\o{\\edef\\x{\\the\\n\\a b}\\edef\\u{\\csname e\\endcsname}\\futurelet\\v\\pdfuniformdeviate}";
+    let body = "\\m\\x\\y\\z\\w\\the\\n\\begingroup\\m\\endgroup\\x\\y\\z\\o\\x\\u $a{b}{\\e}^{2}$\\global\\e\\par";
+    agree("certainedef", &doc(pre, body));
+}
