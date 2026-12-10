@@ -767,8 +767,11 @@ impl<'a> Machine<'a> {
     pub(super) fn mark_one_choice(&mut self, m: &MacroDef, arguments: &mut [Vec<Token>]) {
         for (k, argument) in arguments.iter_mut().enumerate() {
             let [t] = &mut argument[..] else { continue };
+            if self.one_of_members(*t).is_none() {
+                continue;
+            }
             let mut uses = m.replacement_text.iter().filter(|x| x.tok == Tok::Param(k as u8 + 1));
-            if let (Some(first), Some(_), true) = (uses.next(), uses.next(), self.one_of_members(*t).is_some()) {
+            if let (Some(first), Some(_)) = (uses.next(), uses.next()) {
                 t.span = first.span;
                 self.scratch.one_choice.insert((t.span, t.tok));
             }

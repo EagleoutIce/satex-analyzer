@@ -862,4 +862,14 @@ pin! {
     mo_skip_case: r#"\def\a{\ifcase 1 a\or b\or c\fi}\edef\R{\a}"# => "b";
     /// Skipped text that runs past the macro's text into what follows.
     mo_skip_past: r#"\def\a{\iffalse x}\edef\R{\a y\else z\fi}"# => "z";
+    /// A delimited argument wholly in a macro's text, read at once (tex.web § 392).
+    mo_delim_list: r#"\def\f#1.{\def\R{#1}}\def\g{\f ab\relax c.}\g"# => r#"ab\relax c"#;
+    /// The delimiter matches only at brace level 0; one group's braces are stripped.
+    mo_delim_group: r#"\def\f#1.{\def\R{#1}}\def\g{\f{a.b}.}\g"# => "a.b";
+    /// A delimiter of two tokens split between a macro's text and what follows it.
+    mo_delim_across: r#"\def\f#1.;{\def\R{#1}}\def\g{\f ab.}\g;"# => "ab";
+    /// A delimiter part met and lost, then met whole.
+    mo_delim_partial: r#"\def\f#1.;{\def\R{#1}}\def\g{\f a.b.;}\g"# => "a.b";
+    /// A conditional in a delimited argument is read, not run.
+    mo_delim_cond: r#"\def\f#1.{\def\R{#1}}\def\g{\f\iftrue x\fi.}\g"# => r#"\iftrue x\fi "#;
 }

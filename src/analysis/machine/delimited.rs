@@ -107,9 +107,25 @@ impl<'a> Machine<'a> {
             out.push(m.unknown_text(Unk::Any, span));
             strip_braces(std::mem::take(out))
         };
+        let exact = !delimiter.is_empty() && vague.iter().all(Option::is_none);
         loop {
             if mark.is_none() {
                 mark = self.source_mark(out.len());
+            }
+            if exact && unknown_at.is_none() && joined_at.is_none() && straddled.is_empty() {
+                let (read, met) =
+                    self.delimited_run(delimiter, &mut out, &mut depth, &mut nesting, &mut source_at, begun_in_library);
+                if read > 0 {
+                    from_file = 0;
+                }
+                if met {
+                    let after = out.split_off(out.len() - delimiter.len());
+                    self.delimiter_met = true;
+                    return self.found_end(out, &after, unforked, fuzzy);
+                }
+                if read > 0 {
+                    continue;
+                }
             }
             let Some(t) = self.next_token() else {
                 if let Some(k) = unknown_at
@@ -483,6 +499,58 @@ impl<'a> Machine<'a> {
             self.unread_all(&out);
         }
         Vec::new()
+    }
+
+    /// The loop of [`Machine::read_delimited`] over plain tokens of the token list on top
+    /// ([`Machine::list_run`], [`Machine::run_room`]): no name of satex's own, no unknown
+    /// character, no `\par` ending a short argument, no `}` closing past the argument. For
+    /// them each test of the loop is false but `source_at`, the conditional count and the
+    /// brace depth, kept as it keeps them. How many are read, and whether `out` ends in the
+    /// delimiter at level 0.
+    fn delimited_run(
+        &mut self,
+        delimiter: &[Tok],
+        out: &mut Vec<Token>,
+        depth: &mut usize,
+        nesting: &mut CondDepth,
+        source_at: &mut Option<usize>,
+        library: bool,
+    ) -> (usize, bool) {
+        let Some((toks, at)) = self.list_run() else { return (0, false) };
+        let room = self.run_room();
+        let par = (!self.long_argument || self.runaway == Runaway::Outer).then_some(self.par);
+        let mut read = 0;
+        for &t in toks[at..].iter().take(room) {
+            let plain = match t.tok {
+                Tok::Chr(c, Catcode::End) => *depth > 0 && !crate::engine::tex::is_unknown_char(c),
+                Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
+                Tok::Cs(s) => {
+                    !self.out.interner.own(s) && !self.is_unknown_marker(s) && s != self.unknown_more && Some(s) != par
+                }
+                Tok::Param(_) => false,
+            };
+            if !plain || !self.plain_read(t) {
+                break;
+            }
+            self.take_reads(std::slice::from_ref(&t));
+            read += 1;
+            if library && source_at.is_none() && self.own_file(t.span.file) {
+                *source_at = Some(out.len());
+            }
+            nesting.feed(self.cond_prim(t));
+            match t.tok {
+                Tok::Chr(_, Catcode::Begin) => *depth += 1,
+                Tok::Chr(_, Catcode::End) => *depth -= 1,
+                _ => {}
+            }
+            out.push(t);
+            let n = delimiter.len();
+            if *depth == 0 && out.len() >= n && out[out.len() - n..].iter().map(|t| t.tok).eq(delimiter.iter().copied())
+            {
+                return (read, true);
+            }
+        }
+        (read, false)
     }
 
     /// A delimiter token `d` of typed digits against the digit `t` of the text: one token

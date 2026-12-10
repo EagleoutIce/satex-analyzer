@@ -860,8 +860,8 @@ impl<'a> Machine<'a> {
         self.note_repeated_load(sym, &arguments);
         let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);
         // A kept effect compares arguments by their characters: none for ambient ones.
-        let tagged = arguments.iter().flatten().chain(m.replacement_text.iter()).any(|t| t.span.tag().is_some());
-        if head && !tagged && self.replay_memo(&m, &arguments) {
+        let tagged = || arguments.iter().flatten().chain(m.replacement_text.iter()).any(|t| t.span.tag().is_some());
+        if head && !tagged() && self.replay_memo(&m, &arguments) {
             return;
         }
         if self.summarize_call(call_key, &arguments) {
@@ -1073,9 +1073,16 @@ impl<'a> Machine<'a> {
         // The budget bounds what an expansion adds. Its arguments were already
         // in the input (a `filecontents` line read from the file is one
         // argument, however long), and each `#n` copies one.
-        let handed: usize = arguments.iter().map(Vec::len).max().unwrap_or(0);
-        let copies = m.replacement_text.iter().filter(|t| matches!(t.tok, Tok::Param(_))).count();
-        let limit = self.cfg.limits.expansion_tokens.saturating_add(handed.saturating_mul(copies));
+        // A text no longer than the budget stays within it whatever its copies hold.
+        let budget = self.cfg.limits.expansion_tokens;
+        let limit = match m.replacement_text.len() <= budget {
+            true => usize::MAX,
+            false => {
+                let handed: usize = arguments.iter().map(Vec::len).max().unwrap_or(0);
+                let copies = m.replacement_text.iter().filter(|t| matches!(t.tok, Tok::Param(_))).count();
+                budget.saturating_add(handed.saturating_mul(copies))
+            }
+        };
         let Some(body) = substitute_parts(&m, &arguments, limit) else {
             self.diagnose(
                 Severity::Unsupported,

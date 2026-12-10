@@ -290,12 +290,15 @@ impl<'a> Machine<'a> {
                 Some(t) => break t,
             }
         };
-        // An opening brace read again at once: what `unread_uncounted` and the read after it
-        // leave, without the put-back frame, where that read would be a list read.
-        if !t.is_cat(Catcode::Begin)
-            || t.span.col & Span::TAG != 0
+        // The token read again at once: what `unread_uncounted` and the read after it leave,
+        // without the put-back frame, where that read would be a list read and [`Machine::read`]
+        // only counts its brace (net nothing) and asks a name whether it is `\outer`. Not a `}`:
+        // [`Machine::after_cut`] counts the put-back frame.
+        if t.span.col & Span::TAG != 0
+            || t.is_cat(Catcode::End)
             || self.out.timings.is_enabled()
             || !self.uncounted.is_empty()
+            || !self.plain_read(t)
         {
             self.unread_uncounted(t);
             return self.next_token();
@@ -314,7 +317,13 @@ impl<'a> Machine<'a> {
         }
         self.reread = true;
         self.given_back(t);
-        Some(self.uncounted_read(t))
+        let t = self.uncounted_read(t);
+        if self.scanner != Scanner::Normal
+            && let Tok::Cs(s) = t.tok
+        {
+            self.env.is_outer(s);
+        }
+        Some(t)
     }
 
     /// The newest token of the put-back frame on top. An emptied frame stays until
