@@ -564,6 +564,10 @@ struct MemoLog {
     odd: u64,
     full: bool,
     shadow: Shadow,
+    /// Reads taken since the log was cleared: [`READ_LOG`] bounds these, not `reads`.
+    count: usize,
+    /// `reads`' length when the latest record opened: an entry past it is in every open record.
+    opened: usize,
 }
 
 /// Per slot, the `pre` index (plus one) of the assignment its value has come from since, in
@@ -1496,29 +1500,37 @@ impl Env {
     /// The slot, for a reader of its [`Env::kind`] alone.
     pub fn slot_kind(&self, sym: Sym) -> Option<&Binding> {
         self.touch(sym.0);
-        self.memo_log_kind(sym.0);
-        self.peek(sym.0)
+        self.memo_log_kind(sym.0)
     }
 
     /// Logs a read of `sym`'s kind alone, for the call memo: a macro redefined as another
-    /// macro reads the same.
+    /// macro reads the same. The slot, looked up once.
     #[inline]
-    pub fn memo_log_kind(&self, sym: u32) {
+    pub fn memo_log_kind(&self, sym: u32) -> Option<&Binding> {
+        let b = self.peek(sym);
         if self.memo_on.get() {
-            self.memo_log_part(sym, if self.kind(sym).is_some() { 0 } else { PARTS });
+            self.memo_log_part(sym, if kind_of(b).is_some() { 0 } else { PARTS });
         }
+        b
     }
 
     fn memo_log_part(&self, sym: u32, part: u32) {
         if self.memo_on.get() {
             let mut memo = self.memo.borrow_mut();
-            if memo.reads.len() >= READ_LOG {
+            if memo.count >= READ_LOG {
                 memo.full = true;
+                memo.count = 0;
                 memo.reads.clear();
                 memo.parts.clear();
             } else if !memo.full {
-                let mark = memo.shadow.mark(sym);
-                memo.reads.push(mark << 32 | u64::from(sym | part));
+                memo.count += 1;
+                let read = memo.shadow.mark(sym) << 32 | u64::from(sym | part);
+                // The same read again (a scan's `\outer` test, then its conditional test):
+                // every open record has it already.
+                if memo.reads.len() > memo.opened && memo.reads.last() == Some(&read) {
+                    return;
+                }
+                memo.reads.push(read);
             }
         }
     }
@@ -1592,6 +1604,7 @@ impl Env {
         self.memo_on.set(true);
         let memo = self.memo.get_mut();
         memo.floor = memo.pre.len();
+        memo.opened = memo.reads.len();
         MemoMark {
             reads: memo.reads.len(),
             pre: memo.pre.len(),
@@ -1829,8 +1842,7 @@ impl Env {
     /// nothing is recorded or cloned.
     pub fn is_outer(&self, sym: Sym) -> bool {
         self.kind_touched.note(sym.0 as usize);
-        self.memo_log_kind(sym.0);
-        self.peek(sym.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer))
+        self.memo_log_kind(sym.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer))
     }
 
     /// The primitive, as text being skipped sees it: only whether it is a
@@ -1840,8 +1852,7 @@ impl Env {
             self.note_read(sym, ReadKind::Skip);
         }
         self.kind_touched.note(sym.0 as usize);
-        self.memo_log_kind(sym.0);
-        self.peek(sym.0).and_then(|b| b.meaning.prim())
+        self.memo_log_kind(sym.0).and_then(|b| b.meaning.prim())
     }
 
     /// When each slot was last used in any way ([`Env::touched`] and [`Env::kind_touched`]).
@@ -5040,6 +5051,23 @@ mod tests {
         env.set(Sym(1), Binding::builtin(Meaning::Primitive(crate::engine::builtins::Primitive::Relax)), false);
         assert_ne!(env.kind(1), was, "a primitive is not");
         assert_ne!(env.kind(3), env.kind(2), "undefined is not a macro's kind");
+    }
+
+    /// A scan reads a name for its kind twice (the `\\outer` test, then the conditional test):
+    /// the log takes it once, yet a record opened between the two sights still gets it, and
+    /// the bound counts both. Pins the consecutive-read fold of [`Env::memo_log_part`].
+    #[test]
+    fn a_name_read_twice_in_a_row_is_logged_once_for_every_record() {
+        let mut env = Env::with_capacity(8);
+        let outer = env.memo_open();
+        env.is_outer(Sym(1));
+        env.skip_prim(Sym(1));
+        assert_eq!(env.memo.borrow().reads.len(), 1, "the second sight folds");
+        assert_eq!(env.memo.borrow().count, 2, "the bound counts both");
+        let inner = env.memo_open();
+        env.skip_prim(Sym(1));
+        assert_eq!(env.memo_since(inner).expect("not full").1, [1], "the inner record met it");
+        assert_eq!(env.memo_since(outer).expect("not full").1, [1]);
     }
 
     /// A record's reads are each name once, by name, a read of the whole value winning over
