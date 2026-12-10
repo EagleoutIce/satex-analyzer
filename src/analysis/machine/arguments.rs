@@ -120,6 +120,11 @@ impl<'a> Machine<'a> {
     pub fn read_group_body(&mut self) -> Vec<Token> {
         let mut out = std::mem::take(&mut self.body);
         out.clear();
+        if self.group_from_list(&mut out) {
+            let body = out.to_vec();
+            self.body = out;
+            return body;
+        }
         let mut depth = 1usize;
         while let Some(t) = self.next_token() {
             if self.runaway_argument(t) {

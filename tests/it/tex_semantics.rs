@@ -850,4 +850,16 @@ pin! {
     mo_advance_by: r#"\count1=5 \advance\count1 by 2 \advance\count1 3 \edef\R{\the\count1}"# => "10";
     /// Blanks before a braced argument, which is read again after the blank skip (tex.web § 392).
     mo_arg_blanks: r#"\def\f#1#2{\def\R{#1#2}}\f {x} {y}"# => "xy";
+    /// A braced argument wholly in a macro's text, nested group and all, read at once (tex.web § 392).
+    mo_group_from_list: r#"\def\f#1{\def\R{#1}}\def\g{\f{a{b}\relax c}}\g"# => r#"a{b}\relax c"#;
+    /// Skipped text in a macro's text (tex.web § 494): the arm not taken goes.
+    mo_skip_else: r#"\def\a{\iffalse x\else y\fi}\edef\R{\a}"# => "y";
+    /// Skipping to `\fi` past the arm taken.
+    mo_skip_fi: r#"\def\a{\iftrue y\else x\fi z}\edef\R{\a}"# => "yz";
+    /// Nested conditionals in skipped text count, braces in it do not close.
+    mo_skip_nested: r#"\def\a{\iffalse\iftrue p{\else}q\fi r\else s\fi}\edef\R{\a}"# => "s";
+    /// `\or` ends a skipped case.
+    mo_skip_case: r#"\def\a{\ifcase 1 a\or b\or c\fi}\edef\R{\a}"# => "b";
+    /// Skipped text that runs past the macro's text into what follows.
+    mo_skip_past: r#"\def\a{\iffalse x}\edef\R{\a y\else z\fi}"# => "z";
 }

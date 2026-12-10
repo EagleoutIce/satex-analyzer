@@ -346,6 +346,29 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// [`Self::pass_text_in`] over the plain reads of the token list on top
+    /// ([`Machine::list_run`]) up to a budget check or pause ([`Machine::run_room`]), or up
+    /// to the `\fi`, `\else` or `\or` the skip ends at. `None`: none of them, the skip goes on.
+    fn pass_list(&mut self, nesting: &mut CondDepth, to_fi: bool) -> Option<(Primitive, Span)> {
+        let (toks, at) = self.list_run()?;
+        let room = self.run_room();
+        for &t in toks[at..].iter().take(room) {
+            if !self.plain_read(t) {
+                return None;
+            }
+            self.take_reads(std::slice::from_ref(&t));
+            if let Some(log) = &mut self.skip_log {
+                log.push(t);
+            }
+            match nesting.feed(self.cond_prim(t)) {
+                Some(Primitive::Fi) => return Some((Primitive::Fi, t.span)),
+                Some(kind) if !to_fi => return Some((kind, t.span)),
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// What skipped text sees of `t` (tex.web § 494): only control
     /// sequences, by [`Env::skip_prim`].
     pub(crate) fn cond_prim(&self, t: Token) -> Option<Primitive> {
@@ -358,6 +381,9 @@ impl<'a> Machine<'a> {
     pub(super) fn pass_text_in(&mut self, to_fi: bool, at: Span, level: usize) -> Option<(Primitive, Span)> {
         let mut nesting = CondDepth::default();
         loop {
+            if let Some(found) = self.pass_list(&mut nesting, to_fi) {
+                return Some(found);
+            }
             let Some(t) = self.next_token() else {
                 // tex.web §§ 336, 362: a file that ends inside skipped text is
                 // closed and `\fi` inserted. It ends this skip or one nested

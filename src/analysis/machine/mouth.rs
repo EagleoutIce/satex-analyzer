@@ -111,6 +111,97 @@ impl<'a> Machine<'a> {
         self.noexpanded.is_some_and(|t| t.tok == token.tok && t.span == token.span)
     }
 
+    /// The rest of a `{…}` group read at once from the token list on top, braces stripped:
+    /// what [`Machine::read`] does token by token where a read only counts a step and a brace.
+    /// `false`: nothing is read ([`Machine::list_run`]), or `\par` ends a short argument in it.
+    pub(super) fn group_from_list(&mut self, out: &mut Vec<Token>) -> bool {
+        let Some((toks, at)) = self.list_run() else { return false };
+        let par = (!self.long_argument || self.runaway == Runaway::Outer).then_some(self.par);
+        let mut depth = 1usize;
+        let mut end = None;
+        for (i, t) in toks[at..].iter().enumerate() {
+            if !self.plain_read(*t) || t.cs().is_some_and(|s| Some(s) == par) {
+                return false;
+            }
+            match t.tok {
+                Tok::Chr(_, Catcode::Begin) => depth += 1,
+                Tok::Chr(_, Catcode::End) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end.filter(|&end| end < self.run_room()) else { return false };
+        out.extend_from_slice(&toks[at..at + end]);
+        self.take_reads(&toks[at..=at + end]);
+        true
+    }
+
+    /// The token list on top and where it stands, where reads from it are plain list reads of
+    /// [`Machine::list_token`]: then a run of them is taken at once ([`Machine::take_reads`]).
+    pub(super) fn list_run(&self) -> Option<(Rc<[Token]>, usize)> {
+        if self.halted
+            || self.cell_base.is_some()
+            || !self.uncounted.is_empty()
+            || self.out.timings.is_enabled()
+            || self.scan_stop.is_some()
+            || self.scan_cut
+            || self.guard_seen.cut
+            || self.call_rec_ends()
+        {
+            return None;
+        }
+        let Some(Frame::Tokens { toks, pos, .. }) = self.input.last() else { return None };
+        Some((toks.clone(), *pos))
+    }
+
+    /// Whether [`Machine::read`] of `t` is a list read and no more: no tag, template end,
+    /// `\noexpand` marker or, in a scan, `\outer` macro.
+    pub(super) fn plain_read(&self, t: Token) -> bool {
+        t.span.col & Span::TAG == 0
+            && t.cs().is_none_or(|s| {
+                s != self.end_template
+                    && s != self.dont_expand
+                    && !(self.scanner != Scanner::Normal
+                        && self.env.peek(s.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer)))
+            })
+    }
+
+    /// How many reads from here meet no budget check, pause or step limit.
+    pub(super) fn run_room(&self) -> usize {
+        let steps = self.out.steps;
+        let check = (CHECK_INTERVAL + self.checked_at).saturating_sub(steps);
+        let room = self.cfg.limits.steps.saturating_sub(steps).min(check).min(PAUSE_MASK - (steps & PAUSE_MASK));
+        if steps.wrapping_sub(self.checked_at) >= CHECK_INTERVAL { 0 } else { room as usize }
+    }
+
+    /// Takes `run`, the next tokens of the list on top ([`Machine::list_run`]), as `list_token`
+    /// and `read` would one by one.
+    pub(super) fn take_reads(&mut self, run: &[Token]) {
+        if let Some(Frame::Tokens { pos, .. }) = self.input.last_mut() {
+            *pos += run.len();
+        }
+        let scanning = self.scanner != Scanner::Normal;
+        for &t in run {
+            self.out.steps += 1;
+            self.read += 1;
+            self.out.timings.count_main_token();
+            self.read_at = t.span;
+            if t.span.file == self.out.main_file {
+                self.out.timings.at_main_line(t.span.line);
+            }
+            self.count_brace(&t, 1);
+            if scanning && let Tok::Cs(s) = t.tok {
+                self.env.is_outer(s);
+            }
+            (self.last_file, self.noexpanded) = (None, None);
+        }
+    }
+
     /// [`Machine::read_token`] where a token list is on top and nothing else decides the read:
     /// no budget check or pause due, no cut, no recording that ends. `None` leaves
     /// the read to it, with nothing changed but a top frame no longer shared.
