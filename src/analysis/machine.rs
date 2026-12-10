@@ -2187,7 +2187,7 @@ pub(crate) struct Scratch {
     pub(crate) cond_gaps: LookupMap<(usize, Span), (u64, u64)>,
     /// Per definition fact run by a path besides the first, the text each
     /// path last gave it, by [`Machine::path_id`].
-    pub(crate) site_texts: HashMap<usize, SiteRuns>,
+    pub(crate) site_texts: crate::fixed::LookupMap<usize, SiteRuns>,
     /// The names built from unknown digits whose number's own name was
     /// defined ([`Machine::unknown_name_token`]), by family.
     pub(crate) numbered: Numbered,

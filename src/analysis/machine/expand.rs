@@ -595,17 +595,24 @@ impl<'a> Machine<'a> {
         let env = &self.env;
         // A site met for the first time holds no round yet: never the same.
         let (at, then) = self.site_writes.entry(key).or_insert_with(|| (u64::MAX, Vec::new()));
-        let same = *at != u64::MAX
-            && *at == site.rest.assigned
-            && then.len() == names.len()
-            && then
-                .iter()
-                .zip(&names)
-                .all(|((a, x), b)| a == b && crate::engine::env::same_binding(x.as_ref(), env.peek(b.0)));
-        // Refilled in place: a loop's site keeps one buffer, not one list per round.
+        // One pass: each name compared with the round before and noted for the next, in place.
+        let mut same = *at != u64::MAX && *at == site.rest.assigned && then.len() == names.len();
         *at = env.assignments;
-        then.clear();
-        then.extend(names.iter().map(|&s| (s, env.peek(s.0).cloned())));
+        if then.len() != names.len() {
+            then.clear();
+            then.extend(names.iter().map(|&s| (s, env.peek(s.0).cloned())));
+            return false;
+        }
+        for ((a, x), &b) in then.iter_mut().zip(&names) {
+            let now = env.peek(b.0);
+            let kept = *a == b && crate::engine::env::same_binding(x.as_ref(), now);
+            same &= kept;
+            // an equal binding kept stands for this one: only `same_binding` reads it
+            if !kept {
+                *a = b;
+                *x = now.cloned();
+            }
+        }
         same
     }
 

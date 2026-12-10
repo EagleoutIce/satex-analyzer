@@ -3,7 +3,6 @@
 
 use super::checkpoint::{Window, edited_lines, mentions};
 use super::{Analysis, Machine};
-use crate::fixed::HashMap;
 use std::rc::Rc;
 
 impl Machine<'_> {
@@ -206,10 +205,10 @@ impl<T: Clone + PartialEq> Rows<T> for crate::fixed::Chunked<T> {
 /// entry this run holds differently from the last must be one the rest of the
 /// run cannot touch: on an edited line (`window`), when no token of it is left.
 /// Written where it stands: the end takes this run's entries that differ, nothing is copied.
-fn keyed<K: std::hash::Hash + Eq + Clone, V: PartialEq + Clone>(
-    new: &HashMap<K, V>,
-    at: &HashMap<K, V>,
-    end: &mut HashMap<K, V>,
+fn keyed<K: std::hash::Hash + Eq + Clone, V: PartialEq + Clone, S: std::hash::BuildHasher>(
+    new: &std::collections::HashMap<K, V, S>,
+    at: &std::collections::HashMap<K, V, S>,
+    end: &mut std::collections::HashMap<K, V, S>,
     window: impl Fn(&K) -> bool,
 ) -> bool {
     let gone = at.keys().filter(|k| !new.contains_key(k));

@@ -460,7 +460,7 @@ fn is_pgf_key(name: &str) -> bool {
 /// calls none of its commands, and a text names what is defined only after it.
 struct NamedByText {
     /// Reached over the call graph from the names given.
-    reached: crate::fixed::HashSet<Sym>,
+    reached: crate::fixed::LookupSet<Sym>,
     /// Names built from pieces: `\csname foo@#1\endcsname`, `\use:c { __foo_#1:n }`.
     built: regex::RegexSet,
 }
@@ -469,7 +469,7 @@ impl NamedByText {
     /// What the texts of every name outside `reportable` name, and of every name those name.
     fn of<'a>(
         analysis: &Analysis,
-        reportable: &crate::fixed::HashSet<Sym>,
+        reportable: &crate::fixed::LookupSet<Sym>,
         texts: impl Iterator<Item = &'a crate::analysis::facts::Definition>,
     ) -> NamedByText {
         let graph = &analysis.calls;
@@ -493,7 +493,7 @@ impl NamedByText {
         };
         // A name a text builds is used as one outside is.
         let outside = |name: &Sym| !reportable.contains(name) || built.is_match(analysis.interner.name(*name));
-        let mut reached = crate::fixed::HashSet::default();
+        let mut reached = crate::fixed::LookupSet::default();
         let mut work: Vec<usize> = (0..graph.nodes.len()).filter(|&i| outside(&graph.nodes[i])).collect();
         // What a name outside copies is used as that name is (`\cs_new_eq:NN \mod_public:n
         // \__mod_private:n`): the copy reads the meaning, and nothing reads the copy in this run.
@@ -642,7 +642,7 @@ fn unused_definition(report: &mut Report) {
     }
     // Every other name is there to be used, by the document, the kernel's hooks or a library's
     // users: what its text names is used too, whether or not this run expanded it.
-    let reportable: crate::fixed::HashSet<Sym> = candidates.iter().map(|(def, _)| def.name).collect();
+    let reportable: crate::fixed::LookupSet<Sym> = candidates.iter().map(|(def, _)| def.name).collect();
     let own = || analysis.facts.defs.iter().filter(|def| index.own_definition(def));
     let named = NamedByText::of(analysis, &reportable, own());
     // a file that sets no text and only defines (`stats.tex`, the numbers a script writes for the text

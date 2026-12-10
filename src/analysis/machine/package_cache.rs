@@ -554,7 +554,7 @@ pub(crate) trait Delta {
 }
 
 /// Members added (`true`) and removed (`false`).
-impl<T: std::hash::Hash + Ord + Clone> Delta for HashSet<T> {
+impl<T: std::hash::Hash + Ord + Clone, S: std::hash::BuildHasher> Delta for std::collections::HashSet<T, S> {
     type Change = Vec<(T, bool)>;
     fn delta(&self, before: &Self) -> Self::Change {
         let mut change: Vec<_> = self.symmetric_difference(before).map(|t| (t.clone(), self.contains(t))).collect();
@@ -573,7 +573,9 @@ impl<T: std::hash::Hash + Ord + Clone> Delta for HashSet<T> {
 }
 
 /// Entries set to a new value, or removed (`None`).
-impl<K: std::hash::Hash + Ord + Clone, V: PartialEq + Clone> Delta for HashMap<K, V> {
+impl<K: std::hash::Hash + Ord + Clone, V: PartialEq + Clone, S: std::hash::BuildHasher> Delta
+    for std::collections::HashMap<K, V, S>
+{
     type Change = Vec<(K, Option<V>)>;
     fn delta(&self, before: &Self) -> Self::Change {
         let keys = self.keys().chain(before.keys().filter(|k| !self.contains_key(*k)));
@@ -946,9 +948,9 @@ struct FactMaps {
     absent: std::collections::BTreeSet<String>,
     found: std::collections::BTreeSet<String>,
     written_files: std::collections::BTreeSet<String>,
-    types: HashMap<Span, crate::analysis::roles::Ty>,
+    types: crate::fixed::LookupMap<Span, crate::analysis::roles::Ty>,
     slots: HashMap<Span, String>,
-    length_fonts: HashMap<Span, Vec<u16>>,
+    length_fonts: crate::fixed::LookupMap<Span, Vec<u16>>,
     lines: HashMap<(FileId, u32), crate::engine::tex::LineRead>,
     spaces: HashMap<Span, crate::engine::mode::Modes>,
     kept_spaces: HashSet<Span>,

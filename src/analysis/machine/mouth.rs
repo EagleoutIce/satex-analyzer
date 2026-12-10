@@ -1022,6 +1022,9 @@ impl<'a> Machine<'a> {
     /// The next token, left where it is. A look, not a read of TeX's: it takes no step, so
     /// tokens put back in front of it later do not make its read count twice.
     pub fn peek(&mut self) -> Option<Token> {
+        if let Some(t) = self.peek_reread() {
+            return Some(t);
+        }
         if let Some(t) = self.given_char() {
             self.look_again(t, false);
             return Some(t);
@@ -1037,6 +1040,33 @@ impl<'a> Machine<'a> {
             self.unread(t)
         }
         Some(t)
+    }
+
+    /// The token [`Machine::unread_uncounted`] left on top, looked at in place: what reading it
+    /// and putting it back would leave (a reread, its file span moved last), without the frame work.
+    fn peek_reread(&mut self) -> Option<Token> {
+        let Some(Frame::Returned(back)) = self.input.last() else { return None };
+        let (&t, &want) = (back.last()?, self.uncounted.last()?);
+        let plain = t.tok == want.tok
+            && t.span == want.span
+            && t.span.col & Span::TAG == 0
+            && self.cell_base.is_none()
+            && self.scanner == Scanner::Normal
+            && t.tok != Tok::Cs(self.end_template)
+            && t.tok != Tok::Cs(self.dont_expand)
+            && !self.out.timings.is_enabled();
+        if !plain || !self.list_ready(0) {
+            return None;
+        }
+        self.reread = true;
+        self.noexpanded = None;
+        let given = self.recent_file_spans.iter().rposition(|s| *s == t.span);
+        if let Some(i) = given {
+            self.recent_file_spans.swap_remove(i);
+            self.recent_file_spans.push(t.span);
+        }
+        self.last_file = given.map(|_| t.span.file);
+        Some(self.uncounted_read(t))
     }
 
     /// The character on top of a put-back frame, where reading it would be a plain list read and

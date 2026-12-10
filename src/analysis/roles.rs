@@ -707,7 +707,10 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>) {
         }
     }
     let mut values = Vec::new();
-    for (at, ty) in &analysis.facts.types {
+    // in span order: the table's own order is its hash's
+    let mut typed: Vec<_> = analysis.facts.types.iter().collect();
+    typed.sort_unstable_by_key(|(at, _)| **at);
+    for (at, ty) in typed {
         let Some((text, byte)) = source(*at) else { continue };
         if let Some(key) = value_key(text, byte) {
             values.push((key.to_string(), *ty));
