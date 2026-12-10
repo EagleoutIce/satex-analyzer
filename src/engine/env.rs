@@ -346,6 +346,10 @@ pub struct Env {
     read_log: std::cell::RefCell<crate::fixed::Chunked<(u32, u64)>>,
     /// Whether the log passed [`READ_LOG`] and stopped, so it is incomplete.
     log_full: std::cell::Cell<bool>,
+    /// How many reads the log took since it was cleared: its length but for what
+    /// [`Env::reads_since`] folded. The bound counts these, so folding never moves it.
+    #[serde(default)]
+    read_count: std::cell::Cell<usize>,
     /// When the log was cleared, how long it was then, and how long when last asked
     /// ([`Env::read_log_peak`]).
     #[serde(skip)]
@@ -396,13 +400,7 @@ impl Distinct {
     /// it. A name read under its own write and also before keeps both: they part differently
     /// for records begun before and after that write.
     fn of(&self, reads: impl Iterator<Item = u64>) -> Vec<u64> {
-        let pass = self.pass.get().wrapping_add(1);
-        let mut met = self.met.borrow_mut();
-        if pass == 0 {
-            met.clear();
-        }
-        self.pass.set(pass.max(1));
-        let pass = pass.max(1);
+        let (pass, mut met) = self.start();
         let mut out: Vec<u64> = Vec::new();
         for r in reads {
             let sym = (r as u32 & !PARTS) as usize;
@@ -418,6 +416,37 @@ impl Distinct {
             }
         }
         out.sort_unstable_by_key(|r| *r as u32 & !PARTS);
+        out
+    }
+
+    /// A new pass over the marks: none of the last pass's count.
+    fn start(&self) -> (u32, std::cell::RefMut<'_, Vec<(u32, u32)>>) {
+        let pass = self.pass.get().wrapping_add(1).max(1);
+        let mut met = self.met.borrow_mut();
+        if pass == 1 {
+            met.clear();
+        }
+        self.pass.set(pass);
+        (pass, met)
+    }
+
+    /// The names of `reads` (name, stamp), each once with its least stamp, sorted by name.
+    fn least(&self, reads: impl Iterator<Item = (u32, u64)>) -> Vec<(u32, u64)> {
+        let (pass, mut met) = self.start();
+        let mut out: Vec<(u32, u64)> = Vec::new();
+        for (sym, stamp) in reads {
+            if sym as usize >= met.len() {
+                met.resize(sym as usize + 1, (0, 0));
+            }
+            match met[sym as usize] {
+                (p, at) if p == pass => out[at as usize].1 = out[at as usize].1.min(stamp),
+                _ => {
+                    met[sym as usize] = (pass, out.len() as u32);
+                    out.push((sym, stamp));
+                }
+            }
+        }
+        out.sort_unstable_by_key(|r| r.0);
         out
     }
 }
@@ -1440,7 +1469,7 @@ impl Env {
         self.logging.set(on);
         self.log_full.set(false);
         if !on {
-            self.read_span(self.read_log.borrow().len());
+            self.read_span(self.read_count.replace(0));
             self.read_log.borrow_mut().clear();
         }
     }
@@ -1530,12 +1559,13 @@ impl Env {
     /// Logs a read of `sym` with the assignment its binding came from.
     fn log_name(&self, sym: Sym) {
         let mut log = self.read_log.borrow_mut();
-        if log.len() >= READ_LOG {
-            self.read_span(READ_LOG);
+        if self.read_count.get() >= READ_LOG {
+            self.read_span(self.read_count.replace(0));
             log.clear();
             self.logging.set(false);
             self.log_full.set(true);
         } else {
+            self.read_count.set(self.read_count.get() + 1);
             log.push((sym.0, self.stamp_of(sym)));
         }
     }
@@ -1698,20 +1728,33 @@ impl Env {
         len + longer < READ_LOG || (len >= READ_LOG && asked + longer < READ_LOG)
     }
 
+    /// How many reads the log took since it was cleared ([`READ_LOG`] bounds it).
     pub fn read_log_len(&self) -> usize {
+        self.read_count.get()
+    }
+
+    /// Where a record's part of the log begins.
+    pub fn read_mark(&self) -> usize {
         self.read_log.borrow().len()
     }
 
-    /// The names read since the log was `from` long, each once, sorted;
-    /// `None` when the log does not reach back that far.
-    pub fn reads_since(&self, from: usize) -> Option<Vec<Sym>> {
+    /// The names read since the log was at `from`, each once, sorted; `None` when the log
+    /// does not reach back that far. With `fold`, no record began past `from`: the part
+    /// becomes one entry per name with its earliest stamp, which tells every record begun
+    /// before it what the part did ([`Env::read_before`] asks for a stamp at or below one).
+    /// A record ending inside a long-open one then leaves it its names, not its reads.
+    pub fn reads_since(&self, from: usize, fold: bool) -> Option<Vec<Sym>> {
         if self.log_full.get() {
             return None;
         }
-        let log = self.read_log.borrow();
-        self.read_asked.set(log.len());
-        let syms = self.distinct.of((from <= log.len()).then(|| log.iter_from(from))?.map(|r| u64::from(r.0)));
-        Some(syms.into_iter().map(|r| Sym(r as u32)).collect())
+        self.read_asked.set(self.read_count.get());
+        let mut log = self.read_log.borrow_mut();
+        let part = self.distinct.least((from <= log.len()).then(|| log.iter_from(from))?.copied());
+        if fold && part.len() < log.len() - from {
+            log.truncate(from);
+            log.extend(part.iter().copied());
+        }
+        Some(part.into_iter().map(|r| Sym(r.0)).collect())
     }
 
     /// Of `syms` (sorted), those read since the log was `from` long while
@@ -1722,7 +1765,7 @@ impl Env {
             return syms.is_empty().then(Vec::new);
         }
         let log = self.read_log.borrow();
-        self.read_asked.set(log.len());
+        self.read_asked.set(self.read_count.get());
         let mut met: Vec<Sym> = ((from <= log.len()).then(|| log.iter_from(from))?)
             .filter(|&&(sym, stamp)| stamp <= at && syms.binary_search(&Sym(sym)).is_ok())
             .map(|&(sym, _)| Sym(sym))
@@ -4891,6 +4934,42 @@ mod tests {
             );
         }
         assert!(reduced > 20, "most tables forget names: {reduced}");
+    }
+
+    /// Intuition: a record that ends folds its part of the read log to one entry per name with
+    /// its least stamp, so a long-open record around it rescans names, not reads. Every record
+    /// begun before the part must be told the same names (`reads_since`) and the same names
+    /// read at or below any stamp (`read_before`), and the bound counts reads, not entries.
+    #[test]
+    fn a_folded_read_log_tells_outer_records_the_same() {
+        use super::{Env, Sym};
+        for seed in 0..30u64 {
+            let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let mut next = |m: u64| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (x >> 33) % m
+            };
+            let (env, plain) = (Env::default(), Env::default());
+            let (outer, len) = (next(5) as usize, 10 + next(40) as usize);
+            for _ in 0..len {
+                let read = (next(6) as u32, next(9));
+                env.read_log.borrow_mut().push(read);
+                plain.read_log.borrow_mut().push(read);
+            }
+            env.read_count.set(len);
+            let inner = outer + next((len - outer) as u64) as usize;
+            assert_eq!(env.reads_since(inner, true), plain.reads_since(inner, false), "seed {seed}");
+            assert_eq!(env.read_log_len(), len, "the bound counts reads: seed {seed}");
+            let names: Vec<Sym> = (0..6).map(Sym).collect();
+            assert_eq!(env.reads_since(outer, false), plain.reads_since(outer, false), "seed {seed}");
+            for at in 0..10 {
+                assert_eq!(
+                    env.read_before(outer, at, &names),
+                    plain.read_before(outer, at, &names),
+                    "seed {seed} at {at}"
+                );
+            }
+        }
     }
 
     /// Bug guard for the fast path: the same set as sorting everything.

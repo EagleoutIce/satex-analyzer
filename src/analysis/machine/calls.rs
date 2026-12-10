@@ -925,7 +925,7 @@ impl Machine<'_> {
             let rec = CallRec {
                 key,
                 base: self.input.len(),
-                reads: self.env.read_log_len(),
+                reads: self.env.read_mark(),
                 assigned: self.env.assignments,
                 groups: self.env.group_level(),
                 conds: self.conds.len(),
@@ -1245,7 +1245,9 @@ impl Machine<'_> {
             if entry.runs.len() >= needed {
                 continue;
             }
-            let Some(reads) = self.env.reads_since(rec.reads) else {
+            // The top record: no open one began past it, so its part of the log folds.
+            let fold = self.call_recs.iter().all(|r| r.reads <= rec.reads);
+            let Some(reads) = self.env.reads_since(rec.reads, fold) else {
                 self.runs_of(rec.key).leaky = true;
                 continue;
             };
@@ -2113,7 +2115,8 @@ impl Machine<'_> {
             return None;
         }
         let Some((reads, kinds, pre, [globals, locals])) = self.env.memo_since(start.mark) else { return None };
-        let logged = self.env.reads_since(rec.reads);
+        let fold = self.call_recs.iter().all(|r| r.reads <= rec.reads);
+        let logged = self.env.reads_since(rec.reads, fold);
         let mut writes = Vec::new();
         for sym in self.env.recent_since(rec.assigned) {
             // Unbound again, or written both globally and locally: no one
