@@ -574,7 +574,7 @@ impl Machine<'_> {
             self.charge(&mut mark);
             if !nested {
                 self.undo.clear();
-                (self.undo_mark, self.undo_kept) = (0, 0);
+                (self.undo_mark, self.undo_kept) = (NO_UNDO, 0);
             }
             let finished = ended || self.halted || done(self);
             // Once no path compiles, the dropped paths continue right away. They
@@ -993,8 +993,7 @@ impl Machine<'_> {
     /// arms its choices allow. Without `head` it is not checked against the
     /// loop heads, because it starts from one.
     fn explore(&mut self, paths: &mut Paths, head: bool) -> Next {
-        // A site saves itself once per command ([`Site::save`]): this one begins here.
-        let outer = std::mem::replace(&mut self.undo_mark, self.undo.len());
+        let outer = self.undo_mark;
         let next = self.explore_command(paths, head);
         self.undo_mark = outer;
         next
@@ -1005,6 +1004,11 @@ impl Machine<'_> {
         // A certain command makes no choice, so it runs once with no start to come back to, as
         // TeX's main loop runs it. Its choices are refused, should one come up after all.
         let certain = head && own && paths.parked.is_empty() && paths.arrived.is_empty() && self.certain_head();
+        // A site saves itself once per command ([`Site::save`]): this one begins here, unless
+        // it and every command around it are certain, so none runs again.
+        if !certain || self.undo_mark != NO_UNDO {
+            self.undo_mark = self.undo.len();
+        }
         let start = (!certain).then(|| self.save_start());
         let file = self.file_level();
         let mut fork = (!certain).then(|| self.env.fork());

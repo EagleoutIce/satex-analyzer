@@ -294,7 +294,9 @@ impl<'a> Machine<'a> {
             ..Site::fresh(fact)
         };
         self.expansion_sites.insert_mut((span, name), site);
-        self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
+        if self.undo_mark != NO_UNDO {
+            self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
+        }
         self.out.facts.expansions.push(made);
     }
 

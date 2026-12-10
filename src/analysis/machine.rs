@@ -2422,7 +2422,8 @@ pub struct Machine<'a> {
     ended_run: bool,
     /// What the running command changed of the counters in [`Undo`].
     undo: Vec<Undo>,
-    /// Where in `undo` the innermost running command began ([`Machine::explore`]).
+    /// Where in `undo` the innermost running command began ([`Machine::explore`]), or
+    /// [`NO_UNDO`] while no running command can be run again.
     undo_mark: usize,
     /// Up to where `undo` holds no save of a site's first fields alone ([`Machine::keep_site_rests`]).
     undo_kept: usize,
@@ -3608,6 +3609,9 @@ impl Site {
     /// no macro call does, so the rest is neither read nor copied. Whoever writes
     /// the rest without the log calls [`Machine::keep_site_rests`] first.
     fn save(&mut self, key: (Span, Sym), undo: &mut Vec<Undo>, mark: usize, whole: bool) {
+        if mark == NO_UNDO {
+            return;
+        }
         let (at, whole) = (self.saved as usize, whole || undo_all());
         // Asked first: a save from before the command is not looked up.
         let saved = at >= mark
@@ -3658,6 +3662,9 @@ fn undo_all() -> bool {
     #[cfg(not(test))]
     false
 }
+
+/// [`Machine::undo_mark`] under certain commands alone: no rerun reads a save, so none is made.
+const NO_UNDO: usize = usize::MAX;
 
 /// A counter that decides when the run gives up, as the running command
 /// found it: running the command again starts from it ([`Machine::branch`]).

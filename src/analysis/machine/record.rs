@@ -319,7 +319,9 @@ impl<'a> Machine<'a> {
             let bound = self.cfg.limits.repeat_failures;
             let cuts =
                 matches!(severity, Severity::Unsupported | Severity::Assumption) || CUT_IMPRECISE.contains(&code);
-            self.undo.push(Undo::Count(i, d.count));
+            if self.undo_mark != NO_UNDO {
+                self.undo.push(Undo::Count(i, d.count));
+            }
             if cuts && bound > 0 && !CUT_EXEMPT.contains(&code) {
                 if d.count >= bound {
                     return;
