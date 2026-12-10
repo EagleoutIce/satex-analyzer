@@ -764,6 +764,10 @@ pub(crate) struct CallRuns {
     /// The code whose address keys a learned entry. Held so the address is not reused.
     #[serde(with = "crate::fixed::shared::opt")]
     code: Option<Rc<crate::engine::tex::MacroDef>>,
+    /// A clean run on known arguments read only precise values: its arguments' key and what it
+    /// read, with their stamps. While none of those is written, a call on the same arguments
+    /// runs the same way and keeps no run either, so it opens no record.
+    precise: Option<(u64, Box<[(Sym, u64)]>)>,
 }
 
 /// Whether a meaning is `\iftrue` or `\iffalse`, the two values of a flag.
@@ -876,13 +880,20 @@ impl Machine<'_> {
             && self.learns()
             && !self.call_runs.get(&learned_key(code)).is_some_and(|r| r.leaky);
         let memo = head && !round && self.memo_records(code) && self.memo_seen(code, args);
-        // No entry where none can be recorded: a missing one reads as empty.
-        let site = needed > 0 && {
-            let runs = self.runs_entry(key);
-            let site = !runs.leaky && runs.runs.len() + runs.active < needed;
-            runs.active += usize::from(site);
-            site
+        // No entry where none can be recorded: a missing one reads as empty. A site that has
+        // its runs, or is leaky, is decided: a lookup, no write.
+        let decided = |r: &CallRuns| {
+            !unknown
+                && r.precise.as_ref().is_some_and(|(k, read)| {
+                    read.iter().all(|&(s, t)| self.env.stamp_of(s) == t) && *k == memo_key(code, args)
+                })
         };
+        let site = needed > 0
+            && self.call_runs.get(&key).is_none_or(|r| !r.leaky && r.runs.len() + r.active < needed && !decided(r))
+            && {
+                self.runs_entry(key).active += 1;
+                true
+            };
         // A run past `limits.call_memo_longest` steps or `limits.call_memo_uses` uses keeps
         // nothing: what it said, read and met grows with it, and its log costs every read.
         let (now, longest) = (self.out.tex_steps(), self.limits.call_memo_longest);
@@ -1243,6 +1254,8 @@ impl Machine<'_> {
             // known values wrote holds only for those values.
             // The names are read already: looking again reads nothing new.
             if !rec.unknown && !reads.iter().any(|&sym| self.env.peek(sym.0).is_some_and(|b| self.imprecise(b))) {
+                let read = reads.iter().map(|&s| (s, self.env.stamp_of(s))).collect();
+                self.runs_of(rec.key).precise = Some((memo_key(&rec.code, &rec.args), read));
                 continue;
             }
             let writes: Vec<_> = self

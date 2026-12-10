@@ -1196,12 +1196,6 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// Whether the file holds `sym` as written at `span`, not a name
-    /// `\csname` built from the text there.
-    pub(super) fn written_here(&self, sym: Sym, span: Span) -> bool {
-        self.built_name != Some((sym, span))
-    }
-
     /// Whether `span` stands after the file call in the call's own file:
     /// part of the text the call reads.
     pub(super) fn after_file_call(&self, span: Span) -> bool {

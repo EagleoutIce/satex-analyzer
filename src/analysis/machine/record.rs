@@ -630,9 +630,7 @@ impl<'a> Machine<'a> {
         if defs.is_empty() {
             return None;
         }
-        let node = self.force_reference(sym, span);
-        self.link_reads(node, sym, &defs);
-        Some(node)
+        Some(self.site_vertex(VertexTag::Use, sym, span, &defs))
     }
 
     /// Make `node` depend on whatever currently defines `sym`.

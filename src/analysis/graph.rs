@@ -159,7 +159,7 @@ pub struct DependencyGraph {
 /// What a macro call did to the graph when it was last met at a site ([`DependencyGraph::call`]):
 /// the site, the call being read for, the definitions read, the count of maker changes, and
 /// the call's vertex.
-type CallRow = ((Span, Sym, Option<NodeId>, [NodeId; 2], usize, u64), NodeId);
+type CallRow = ((Span, Sym, VertexTag, Option<NodeId>, [NodeId; 2], usize, u64), NodeId);
 
 /// One [`CallRow`] per site, found by the site in one probe, and the count of maker changes
 /// ([`DependencyGraph::made_by`]). No part of what a graph is: every two are equal, a copy
@@ -616,8 +616,8 @@ impl DependencyGraph {
         }
     }
 
-    /// The vertex of a macro call of `name` at `span` that reads the definitions `defs`:
-    /// [`DependencyGraph::push`] and a read edge to each.
+    /// The vertex of a macro call or use (`tag`) of `name` at `span` that reads the
+    /// definitions `defs`: [`DependencyGraph::push`] and a read edge to each.
     ///
     /// A call met again does nothing new when the site, the call being read for, the
     /// definitions and their makers are the ones of its last time: the vertex is there,
@@ -627,6 +627,7 @@ impl DependencyGraph {
     /// intersection).
     pub fn call(
         &mut self,
+        tag: VertexTag,
         name: Sym,
         span: Span,
         within: Option<NodeId>,
@@ -639,7 +640,7 @@ impl DependencyGraph {
         if rows {
             read[..defs.len()].copy_from_slice(defs);
         }
-        let key = (span, name, self.reader, read, defs.len(), self.rows.1);
+        let key = (span, name, tag, self.reader, read, defs.len(), self.rows.1);
         let at = (span.line.wrapping_mul(0x9e37) ^ span.col.wrapping_mul(0x85eb) ^ name.0.wrapping_mul(0xc2b3))
             as usize
             ^ usize::from(span.file);
@@ -650,7 +651,7 @@ impl DependencyGraph {
         {
             return *node;
         }
-        let node = self.push(VertexTag::MacroCall, name, span, within, cds);
+        let node = self.push(tag, name, span, within, cds);
         for def in defs {
             self.edge(node, *def, EdgeKind::READS);
         }

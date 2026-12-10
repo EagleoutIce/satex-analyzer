@@ -8,7 +8,8 @@ impl Machine<'_> {
     /// The notes on a control sequence read to be run or expanded, before its meaning acts: the
     /// place in the user's text it stands for, and the call a file starts with it.
     pub(super) fn note_cs(&mut self, sym: Sym, span: Span) {
-        let written = self.written_here(sym, span);
+        // Written at `span`, not a name `\csname` built from the text there.
+        let written = self.built_name != Some((sym, span));
         if self.own_file(span.file) && written {
             self.project_site = Some(span);
         }
@@ -54,20 +55,27 @@ impl Machine<'_> {
     /// A macro call's vertex, wired to the definitions it reads, and the caller it is made from:
     /// the call vertex and the definition it runs.
     pub(super) fn note_call(&mut self, sym: Sym, span: Span) -> (NodeId, Option<NodeId>) {
-        let (within, defs) = (self.within.last().map(|(_, n)| *n), self.env.link_defs(sym));
-        // A package being cached logs the read by name ([`Machine::link_reads`]).
-        let node = match self.package_capture.is_some() {
-            true => self.out.graph.push(VertexTag::MacroCall, sym, span, within, &self.cds),
-            false => self.out.graph.call(sym, span, within, &self.cds, &defs),
-        };
-        if self.package_capture.is_some() {
-            self.link_reads(node, sym, &defs);
-        }
+        let defs = self.env.link_defs(sym);
+        let node = self.site_vertex(VertexTag::MacroCall, sym, span, &defs);
         if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.building_kernel) {
             self.out.calls.add(caller, sym);
         }
         self.observe_call(sym, span);
         (node, defs.first().copied())
+    }
+
+    /// The vertex of a use or call (`tag`) of `sym` at `span`, wired to the definitions it
+    /// reads, made within the running call. A site met again in the same context adds nothing
+    /// ([`crate::analysis::graph::DependencyGraph::call`]).
+    pub(super) fn site_vertex(&mut self, tag: VertexTag, sym: Sym, span: Span, defs: &[NodeId]) -> NodeId {
+        let within = self.within.last().map(|(_, n)| *n);
+        if self.package_capture.is_none() {
+            return self.out.graph.call(tag, sym, span, within, &self.cds, defs);
+        }
+        // A package being cached logs the read by name ([`Machine::link_reads`]).
+        let node = self.out.graph.push(tag, sym, span, within, &self.cds);
+        self.link_reads(node, sym, defs);
+        node
     }
 
     /// A call's expansion begins: its text is what the input reads next, and calls in it are

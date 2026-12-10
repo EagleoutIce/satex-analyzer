@@ -2552,3 +2552,18 @@ fn a_second_cut_recursion_on_one_line_keeps_what_ran_between() {
     let a = crate::support::analyze_latex(source);
     assert_eq!(crate::support::last_body(&a, "Probe"), "2");
 }
+
+/// Intuition: a call site whose run read only known values opens no record again while those
+/// values stand (recorded once per site and arguments, `CallRuns::precise`). Here the loop's
+/// inner call is decided on a known bound, then the bound turns unknown: the loop over it
+/// still ends and the text after it is read. Skipping a record only withholds runs from a
+/// summary, so this pins that a decided site never stalls a later loop on unknowns.
+#[test]
+fn a_call_site_decided_on_known_values_still_ends_a_loop_on_unknowns() {
+    let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\countdef\\n=9 \\n=3 \\def\\a{\\ifnum\\count1<\\n \\advance\\count1 1 \\expandafter\\a\\fi}\\a\n\
+        \\n=\\pdfelapsedtime \\count1=0 \\a\n\\def\\after{}";
+    let analysis = Machine::analyze(source, None, &cfg(200_000));
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(!codes.contains(&"analysis-ended-early"), "{codes:?}");
+    assert!(analysis.facts.defs.iter().any(|d| analysis.interner.name(d.name) == "after"), "{codes:?}");
+}

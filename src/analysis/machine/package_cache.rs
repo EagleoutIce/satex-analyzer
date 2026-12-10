@@ -4060,11 +4060,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Call site about to expand: note it and call count on first segment reach.
-    pub(super) fn note_site(&mut self, span: Span, name: Sym) {
-        self.note_site_in(span, name, self.mode);
-    }
-
     /// A site a served segment expanded, inside a recording: as [`Machine::note_site`], with
     /// the fact of a site from before the recording as the template it extends.
     fn note_replayed_site(&mut self, key: (Span, Sym), mode: crate::engine::mode::Modes) {
@@ -4079,10 +4074,11 @@ impl Machine<'_> {
                 rec.log.touched.insert(key, (fact, count));
             }
         }
-        self.note_site_in(key.0, key.1, mode);
+        self.note_site(key.0, key.1, mode);
     }
 
-    fn note_site_in(&mut self, span: Span, name: Sym, mode: crate::engine::mode::Modes) {
+    /// Call site about to expand in `mode`: note it and call count on first segment reach.
+    pub(super) fn note_site(&mut self, span: Span, name: Sym, mode: crate::engine::mode::Modes) {
         let Some(rec) = self.package_capture.as_mut() else { return };
         let modes = rec.log.site_modes.entry((span, name)).or_default();
         *modes = modes.union(mode);

@@ -230,7 +230,7 @@ impl<'a> Machine<'a> {
             }
             _ => (meaning, m.cds.to_vec()),
         };
-        self.note_site(span, name);
+        self.note_site(span, name, self.mode);
         self.note_use(calls::Use::Expansion(span, name), 1);
         let progress = self.site_progress();
         // The macro whose text held the call, as its vertex was made: a list
@@ -240,27 +240,19 @@ impl<'a> Machine<'a> {
             Some(v) => v.within.and_then(|w| m.out.graph.vertex(w)).map(|w| w.name),
             None => m.within.last().map(|(sym, _)| *sym),
         };
-        let captured = self.package_capture.is_some().then(|| (within(self), fact_of(self)));
+        let fact = |m: &Self, count, arguments| {
+            let (meaning, cds) = fact_of(m);
+            let (package, within, mode, depth) = (m.package(), within(m), m.mode, m.env.group_level() as u16);
+            Expansion { name, span, package, node, meaning, within, arguments, cds, count, mode, depth }
+        };
+        let captured = self.package_capture.is_some().then(|| fact(self, 0, arguments.clone()));
         // A site this run already had before a package being cached reached
         // it: the package records the fact it would have made, for a run
         // that does not have the site.
-        if let (Some(capture), Some((within, (meaning, cds)))) = (&mut self.package_capture, captured)
+        if let (Some(capture), Some(fact)) = (&mut self.package_capture, captured)
             && self.expansion_sites.get(&(span, name)).is_some_and(|site| site.fact < capture.expansions_start)
             && !capture.log.touched.contains_key(&(span, name))
         {
-            let fact = Expansion {
-                name,
-                span,
-                package: self.packages.last().map(|(sym, _)| *sym),
-                node,
-                meaning,
-                within,
-                arguments: arguments.clone(),
-                cds,
-                count: 0,
-                mode: self.mode,
-                depth: self.env.group_level() as u16,
-            };
             let count =
                 self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact].count);
             capture.log.touched.insert((span, name), (fact, count));
@@ -290,7 +282,7 @@ impl<'a> Machine<'a> {
             previous.mode = previous.mode.union(self.mode);
             return;
         }
-        let (package, within, (meaning, cds)) = (self.package(), within(self), fact_of(self));
+        let made = fact(self, 1, arguments);
         let fact = self.out.facts.expansions.len();
         let site = Site {
             repeats: 1,
@@ -303,19 +295,7 @@ impl<'a> Machine<'a> {
         };
         self.expansion_sites.insert_mut((span, name), site);
         self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
-        self.out.facts.expansions.push(Expansion {
-            name,
-            span,
-            package,
-            node,
-            meaning,
-            within,
-            arguments,
-            cds,
-            count: 1,
-            mode: self.mode,
-            depth: self.env.group_level() as u16,
-        });
+        self.out.facts.expansions.push(made);
     }
 
     /// A conditional at `at` was evaluated: `taken` is the arm its test
