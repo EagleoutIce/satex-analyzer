@@ -736,7 +736,11 @@ up instead.
 The semantics above are followed exactly. Where a real run's answer cannot be
 known, `satex` **over-approximates**: it takes every outcome that the engine
 could take, so that nothing real is missed. It never picks one outcome to move
-on, and it never invents a meaning.
+on in silence, and it never invents a meaning. Where an over-approximation
+would be useless (where floats land, positions on the page), a named
+assumption (`analysis.assume_*`) takes its place. It is reported where it is
+made, and the findings after it say they rest on it
+([soundness invariant](Domains#soundness-invariant)).
 
 * **Undecided conditionals.** Every choice `satex` cannot decide, an
   undecided conditional (`\ifcase` over a selector interval included), a
@@ -981,7 +985,7 @@ on, and it never invents a meaning.
   path ends its own file.
 
 Three limits are incompleteness rather than over-approximation, because a sound
-analysis of them would not terminate. Neither is ever silent: each reports an
+analysis of them would not terminate. None is ever silent: each reports an
 imprecision diagnostic naming the construct and the limit it hit, and any
 finding that depends on such a point says so.
 
@@ -997,21 +1001,24 @@ finding that depends on such a point says so.
   `limits.expansion_depth` (512), or is expanded more than
   `limits.site_expansions` (16 384) times at one call site, the shape of every TeX loop, stops being unfolded, and
   its result becomes unknown.
-* **Budgets** bound tokens, graph size, fact counts, held tokens, the save
-  stack, and the material one conditional may span. Reaching one stops the
-  analysis with a `budget-exhausted` diagnostic. Running out of capacity
-  stops the run, as in TeX, and so do SaTeX's own bounds: expansion nested
-  300 deep inside scans (`MAX_NESTING`), a token list longer than the
-  held-token bound, more than 15 open (pseudo) files.
+* **Budgets** of two kinds. Sizes a region can grow and give back (the
+  expansion stack, held tokens, the save stack) cut that region as the line
+  guard below cuts a line, and the run reads on. A full graph stops growing,
+  and the analysis goes on. Totals (`limits.steps`, `limits.facts`,
+  `limits.memory`, `limits.seconds`) stop the run with a
+  `budget-exhausted` diagnostic. Running out of capacity stops the run, as
+  in TeX, and so does more than 15 open (pseudo) files.
 
 **Termination** does not rest on any of these. One guard sees every step:
 each token read, each pass of the path driver, each replay. It charges the
 steps to the source line being read, paired with the data line `\read`
 took last, over all paths. A line past
-`limits.line_steps` has the expansion above it cut and widened, and the
-line reads on after an unknown token. A second overrun skips the rest of
-the line (`stalled-line-skipped`). A third stops the run. So a run takes at
-most `3 × limits.line_steps` steps per line read, whatever the input:
+`limits.line_steps` (in the body `limits.text_line_steps`) has the
+expansion above it cut and widened, and the line reads on after an unknown
+token. A later overrun skips the rest of the line (`stalled-line-skipped`).
+The run stops only when no input is left to skip to, or after
+`limits.line_overruns` overruns of one line. So a run takes a bounded number
+of steps per line read, whatever the input:
 unknown text of unknown length, fully unknown values, or a loop TeX itself
 would never leave.
 

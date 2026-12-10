@@ -25,6 +25,7 @@
 
 **[📖 Semantics](Semantics)**
 - [Why TeX is hard](Challenges)
+  - [Direction](Challenges#direction)
 - [What TeX does](Semantics)
   - [Where satex is not exact](Semantics#14-where-satex-is-not-exact)
   - [Caches](Semantics#15-caches)
@@ -36,7 +37,7 @@
   - [The join, in general](Domains#the-join-in-general)
   - [Precision limits](Domains#precision-limits-where-the-domains-stop-being-precise)
 - [The Lean model](Formal-semantics)
-  - [The four files](Formal-semantics#the-four-files)
+  - [The files](Formal-semantics#the-files)
   - [Lean and Rust](Formal-semantics#lean-and-rust)
   - [Primitives](Formal-semantics#primitives)
 - [Primitive coverage](Primitive-coverage)

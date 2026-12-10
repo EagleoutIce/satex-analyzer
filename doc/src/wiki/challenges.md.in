@@ -1,6 +1,6 @@
 # Why TeX is hard to analyze
 
-satex analyzes TeX, and LaTeX on top of it, by running it with unknown or partly known values.
+SaTeX analyzes TeX, and LaTeX on top of it, by running it with unknown or partly known values.
 This page lists what makes that harder than for other languages. Under each problem: what SaTeX does about it, and the research behind that. The problems come first, [what TeX does](../../SEMANTICS.md) is the next chapter.
 Every example is a complete document. Below each one, a table puts the text one pdflatex run ships (read from the boxes `\tracingoutput` logs, random seed 7) next to the text satex computes (`satex query typeset`), paragraph by paragraph. If a row is not equal, a short list says why: which conditional stayed undecided. Two collapsed blocks show the commands that ran, with the computed text and with a trace of what each call inserted, what each primitive set and how each conditional went.
 
@@ -196,6 +196,19 @@ In this example the label moves away from the page the last run recorded. The ke
 {{example: doc/src/wiki/challenges/11-fixpoint.tex}}
 
 **What SaTeX does.** satex runs the build itself, as latexmk does, and never needs a file an engine wrote. The files a run writes live in a virtual file system, and the first run starts without any. When a run ends, a file it read back starts another round only where a changed line names a key the run read (a reference, a citation, a key it used) or a macro it expanded or defined (`\@abspage@last` at each shipout, a note column's `\slnc@note`), up to `limits.build_runs` rounds. A line nobody refers to, or one that only changes what a table of contents sets, needs no other round: what such a round would refine is typesetting alone. A round resumes from the last checkpoint before the first read of a changed file, so the part of the document before it is not analyzed again. A file in which a round changed a line already there (a label's page, a counter written back) is from then on the join of what the rounds wrote, so its text only grows and the build settles. Lines only added, as `\bibcite` after the bibliography's first round, stay exact. A build stopped by `limits.build_runs` while files still change reports the limit. Past the last round, what still changes is joined the same way: a [widening](https://doi.org/10.1145/512950.512973) of the [Kleene iteration](https://en.wikipedia.org/wiki/Kleene_fixed-point_theorem) the build is. The files an earlier engine run left on disk are read only with `load.build_files`.
+
+## Direction
+
+Two goals are fixed. A result is exact, or over-approximated and reported: SaTeX is never silently wrong. Every run ends: the line guard bounds the steps per source line, whatever the precision.
+
+The open work is speed. SaTeX runs the real kernel and package code, so a document costs what each TeX operation costs, times how many run. The goal is a cost per operation within 10x of pdfTeX's. Today a plain command (`\relax`, a macro call, `\def`, a character) costs tens of times as much, often close to 100x, and a box more. Costs are counted in instructions, never in wall time: `scripts/bench.py` reports them, and a micro document that runs one command in a loop gives its price per command. A change must keep `--stats` and the findings identical.
+
+- **Certain heads.** A command whose meaning and operands lie concrete in the token list (`\relax`, characters, a macro call with whole arguments, `\let`, `\def`, a count set to digits) makes no choice. It runs once, with no start snapshot to rerun it from and no environment fork (`Machine::certain_head`). The fast tier (`fast`) runs TeX's own rules over such tokens in a loop of its own.
+- **Record once.** A dependency is recorded once per call site and meaning version, and invalidated when the name is defined again. It is never recorded per execution. A call site decided on known arguments opens no record again while what it read stands.
+- **Loop detection stays per execution.** Repeats, unread input and call shapes compare a round with the round before. They are the termination argument, so they cannot be recorded once.
+- **The ceiling of skipping snapshots is low.** With every head taken as certain (an unsound probe), a real document got only 5.5 % cheaper. Its cost lies in macro expansion itself: reading arguments, delimited scans, and the bookkeeping per call.
+
+Open soundness red: `documents::notecolumn_loop_over_slnc_file` reports a false `missing-number`. Bisected to commit d9ed1e41 (input frames held by value). The suspect is `same_frame`: `Input::save_into` keeps a frame below the top when `same_frame` takes it for a copy, where the old code compared the frame's box itself.
 
 ## Where satex is still wrong or stuck
 
