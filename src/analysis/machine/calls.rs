@@ -401,23 +401,18 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
 }
 
 /// `uses` once each with how often, in the order first met.
-fn counted(uses: &[Use]) -> Rc<[(Use, u32)]> {
+fn counted(uses: &[(Use, u32)]) -> Rc<[(Use, u32)]> {
     type At = std::collections::HashMap<Use, usize, crate::engine::tex::NameHash>;
     thread_local!(static AT: std::cell::RefCell<At> = Default::default());
     let mut out: Vec<(Use, u32)> = Vec::new();
     AT.with_borrow_mut(|at| {
         at.clear();
-        for &u in uses {
-            // A loop repeats the same use back to back: no lookup.
-            if let Some(last) = out.last_mut().filter(|l| l.0 == u) {
-                last.1 = last.1.saturating_add(1);
-                continue;
-            }
+        for &(u, n) in uses {
             match at.entry(u) {
-                std::collections::hash_map::Entry::Occupied(e) => out[*e.get()].1 = out[*e.get()].1.saturating_add(1),
+                std::collections::hash_map::Entry::Occupied(e) => out[*e.get()].1 = out[*e.get()].1.saturating_add(n),
                 std::collections::hash_map::Entry::Vacant(e) => {
                     e.insert(out.len());
-                    out.push((u, 1));
+                    out.push((u, n));
                 }
             }
         }
@@ -955,6 +950,9 @@ impl Machine<'_> {
                     })
                 }),
             };
+            if memo {
+                self.memo_uses_open = self.memo_uses_base + self.memo_uses.len();
+            }
             crate::push_shared(&mut self.call_recs, Rc::new(rec));
         }
     }
@@ -2233,8 +2231,8 @@ impl Machine<'_> {
             let e = &mut self.out.facts.expansions[fact];
             (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(self.mode));
         }
-        if self.env.memo_recording() {
-            self.memo_uses.extend(memo.uses.iter().flat_map(|&(u, n)| std::iter::repeat_n(u, n as usize)));
+        for &(u, n) in memo.uses.iter() {
+            self.note_use(u, n);
         }
         for &name in memo.names.iter() {
             crate::analysis::observe::read_sym(self, name);
@@ -2260,8 +2258,19 @@ impl Machine<'_> {
 
     /// A recorded run read the token at `span` as `ty` ([`Use::Type`]).
     pub(crate) fn memo_type(&mut self, span: Span, ty: crate::analysis::roles::Ty) {
-        if self.env.memo_recording() {
-            self.memo_uses.push(Use::Type(span, ty));
+        self.note_use(Use::Type(span, ty), 1);
+    }
+
+    /// A recorded run met `u` `n` times: grows the last run where it is `u` and every open
+    /// recording holds it, so a loop's log grows by its distinct sites.
+    pub(crate) fn note_use(&mut self, u: Use, n: u32) {
+        if !self.env.memo_recording() {
+            return;
+        }
+        let open = self.memo_uses_base + self.memo_uses.len() > self.memo_uses_open;
+        match self.memo_uses.last_mut() {
+            Some(last) if open && last.0 == u => last.1 = last.1.saturating_add(n),
+            _ => self.memo_uses.push((u, n)),
         }
     }
 

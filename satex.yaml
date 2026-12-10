@@ -1436,7 +1436,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   call_memo_longest: 200000  # a run longer than this keeps no effect and stops being recorded, so its log costs nothing
     #! affects: speed
     #! example: a whole `tikzpicture` is not recorded, the point computations in it are
-  call_memo_uses: 65536  # sites a recorded run may meet, repeats counted, before it keeps no effect and stops being recorded: an open recording costs at most this much
+  call_memo_uses: 65536  # sites a recorded run may meet, a site met again right away counted once, before it keeps no effect and stops being recorded: an open recording costs at most this much
     #! affects: speed
     #! example: a tail recursion over thousands of rounds stops growing the log of the call around it
   write_log: 1048576  # writes logged since the last token read from a file before the log keeps one entry per name and group depth. A call or loop that began before reads as one that wrote any of them

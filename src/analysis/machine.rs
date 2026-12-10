@@ -2616,8 +2616,12 @@ pub struct Machine<'a> {
     pub(crate) memo_stats: [u64; calls::MEMO_STATS.len()],
     /// Occurrences recorded calls made or said again, with their details ([`calls`]).
     memo_said: Vec<(OccKind, String, Option<String>, Span)>,
-    /// Sites recorded calls met, once per use: a replay needs and counts them again ([`calls::Use`]).
-    memo_uses: Vec<calls::Use>,
+    /// Sites recorded calls met, a site met again right away counted in its run: a replay
+    /// needs and counts them again ([`calls::Use`]).
+    memo_uses: Vec<(calls::Use, u32)>,
+    /// Where the latest recording began in `memo_uses` (counted with `memo_uses_base`):
+    /// a run before it is not that recording's to grow.
+    memo_uses_open: usize,
     /// How many uses were dropped from the front of `memo_uses`: the ones
     /// before every open recording began ([`Machine::set_memo_floor`]).
     memo_uses_base: usize,

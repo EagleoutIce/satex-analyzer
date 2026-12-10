@@ -3092,6 +3092,38 @@ fn values_first_met_late_in_a_long_loop_are_still_kept() {
     assert!(saved * 100 >= work * 85, "{saved} of {work} steps saved: {:?}", kept.call_memo);
 }
 
+/// Intuition: a replayed loop met its sites many times, and the run around the replay meets them
+/// as often. The use log of that run grows by the sites, each with its count, not by every
+/// meeting, so `limits.call_memo_uses` bounds what the log holds. Bug pinned: a replay put
+/// back every meeting of its loop's sites one by one, so a call around three replays of a
+/// 300-round loop ran over the bound and kept nothing, unlike the same run with no bound.
+#[test]
+fn a_call_around_replayed_loops_is_kept_under_the_uses_bound() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("memo-uses-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sty = "\\newcount\\uk\n\\def\\ul{\\advance\\uk 1 \\ifnum\\uk<300 \\expandafter\\ul\\fi}
+\\def\\ug#1{\\uk=0 \\ul\\xdef\\R{#1\\the\\uk}}\n\\def\\uh#1{\\ug{a}\\ug{a}\\ug{a}\\xdef\\S{#1\\R}}\n";
+    std::fs::write(dir.join("uloop.sty"), sty).unwrap();
+    let source = "\\documentclass{article}\n\\usepackage{uloop}\n\\begin{document}
+\\ug{a}\\ug{a}\\ug{a}\\uh{b}\\uh{b}\\uh{b}\\uh{b}\n\\end{document}\n";
+    let path = dir.join("doc.tex");
+    std::fs::write(&path, source).unwrap();
+    let run = |uses: u32| {
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_uses = uses;
+        Machine::analyze(source, Some(&path), &cfg)
+    };
+    // Each `\ug` run meets about ten sites a round, so its own log fits under 4000 entries,
+    // while three replays met one by one would not.
+    let (bounded, free) = (run(4000), run(u32::MAX));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(body(&bounded, "S"), "ba300");
+    assert_eq!(bounded.call_memo[0], free.call_memo[0], "{:?} vs {:?}", bounded.call_memo, free.call_memo);
+}
+
 /// Intuition: an expl3 function of the user's file that sets a variable adds a variable fact
 /// each time it runs. A kept effect adds those rows again where it replays, so the call is kept
 /// and the facts are those of a run without kept effects. Bug pinned: such a call made a fact

@@ -231,9 +231,7 @@ impl<'a> Machine<'a> {
             _ => (meaning, m.cds.to_vec()),
         };
         self.note_site(span, name);
-        if self.env.memo_recording() {
-            self.memo_uses.push(calls::Use::Expansion(span, name));
-        }
+        self.note_use(calls::Use::Expansion(span, name), 1);
         let progress = self.site_progress();
         // The macro whose text held the call, as its vertex was made: a list
         // used up by the call's last token has ended since (tex.web § 390).

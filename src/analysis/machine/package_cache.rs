@@ -1817,6 +1817,7 @@ impl Machine<'_> {
             memo_stats: _,
             memo_said: _,
             memo_uses: _,
+            memo_uses_open: _,
             memo_uses_base: _,
             side_effects: _,
             mints: _,

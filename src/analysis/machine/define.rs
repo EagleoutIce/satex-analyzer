@@ -210,9 +210,7 @@ impl<'a> Machine<'a> {
             _ => span,
         };
         let existing = self.definition_sites.get(&(site, name, self.package())).copied();
-        if self.env.memo_recording() {
-            self.memo_uses.push(calls::Use::Definition(site, name, self.package()));
-        }
+        self.note_use(calls::Use::Definition(site, name, self.package()), 1);
         // Kernel code re-run in a new environment (`\list`'s own `\def\@itemlabel{#1}`,
         // once per `\begin{itemize}`/`\begin{enumerate}`) hits the same site every time.
         // Without this, the first context seen there would be the only one `explain`
