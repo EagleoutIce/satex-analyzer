@@ -1196,6 +1196,8 @@ fn join_prev(a: Option<Dim>, b: Option<Dim>) -> Option<Dim> {
 
 /// How far back `\unskip` and relatives are followed.
 pub const TAIL: usize = 4;
+/// The box slots of the items under a list's last one ([`TAIL`] of them).
+const UNDER: [&str; TAIL] = ["u0", "u1", "u2", "u3"];
 
 /// etex.ch: the `\lastnodetype` of a noad and of the other nodes only math
 /// lists hold (style, choice).
@@ -1374,11 +1376,32 @@ pub(crate) const BOXED: u8 = 2;
 /// `\vsplit` stops (tex.web § 970).
 pub(crate) const BREAKS: u8 = 4;
 
-/// What a box register records beside its state, each reset when it changes.
-const BOX_SLOTS: [&str; 24] = [
-    "wd", "ht", "dp", "first", "solid", "last", "one", "lw", "lh", "ld", "lmk", "ln", "lead", "calm", "held", "nh",
-    "nd", "node", "vl", "row", "item", "u1", "u2", "u3",
+/// What a box register records beside its state and size: one record value per register, so
+/// a box is one write and one read, not one per fact. Each field is reset when the register changes.
+const FACTS: [&str; 22] = [
+    "first", "solid", "last", "one", "lw", "lh", "ld", "lmk", "ln", "lead", "calm", "held", "nh", "nd", "node", "vl",
+    "row", "item", "u1", "u2", "u3", "lig",
 ];
+/// Where fact `which` lies in the record: by the text's address first, as callers name facts by literals.
+fn fact_index(which: &str) -> usize {
+    let at = FACTS.iter().position(|f| std::ptr::eq(*f, which));
+    at.or_else(|| FACTS.iter().position(|f| *f == which)).expect("a box fact")
+}
+
+/// The slots a box register keeps beside its state: its size (which tests narrow), then [`FACTS`].
+const BOX_SLOTS: [&str; 4] = ["wd", "ht", "dp", "facts"];
+
+/// A box register's slots while `\setbox` and its packing write them ([`Machine::box_staged`]):
+/// each slot is written once, at the end.
+#[derive(Clone, Debug)]
+pub(crate) struct BoxStage {
+    n: i64,
+    /// `None` until `set_box` made the register anew (with its scope); before that, writes go through.
+    global: Option<bool>,
+    /// The size once given, even unknown: a test of it narrows the slot, so the slot exists.
+    dims: Option<[Value; 3]>,
+    facts: [Value; FACTS.len()],
+}
 
 /// Which item `\unskip`, `\unkern` or `\unpenalty` takes away.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1555,8 +1578,89 @@ pub enum BoxState {
 }
 
 impl Machine<'_> {
+    /// The slot of register `n`'s recorded fact `which` (`\u{4}box.⟨which⟩.⟨n⟩`): found by its key,
+    /// so no name is spelled out once it exists.
+    pub(crate) fn box_key(&mut self, which: &'static str, n: i64) -> Sym {
+        self.intern_keyed((crate::engine::tex::KeyKind::Box, crate::engine::tex::StaticText(which), n as u64), |s| {
+            use std::fmt::Write;
+            _ = write!(s, "\u{4}box.{which}.{n}");
+        })
+    }
+
+    /// Which of `\wd`, `\ht`, `\dp` the primitive `by` stands for.
+    pub(crate) fn box_dimen_name(&self, by: Sym) -> &'static str {
+        match self.name(self.env.identity(by)) {
+            "wd" => "wd",
+            "ht" => "ht",
+            _ => "dp",
+        }
+    }
+
     fn box_sym(&mut self, n: i64) -> Sym {
         self.register_sym(crate::engine::tex::RegKind::Box, n)
+    }
+
+    /// Runs `f`, which makes register `n` anew ([`Machine::set_box`]) and records its size and
+    /// facts: they are kept aside and each slot is written once, after `f`.
+    pub(super) fn box_staged<R>(&mut self, n: Option<i64>, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.box_stage_open(n);
+        let out = f(self);
+        self.box_commit();
+        out
+    }
+
+    /// [`Machine::box_staged`] in two halves: [`Machine::box_commit`] must follow, with no
+    /// return between.
+    pub(super) fn box_stage_open(&mut self, n: Option<i64>) {
+        self.box_commit();
+        if let Some(n) = n {
+            let stage = BoxStage { n, global: None, dims: None, facts: Default::default() };
+            self.scratch.box_stage = Some(Box::new(stage));
+        }
+    }
+
+    /// The stage for register `n` once `set_box` made it anew: writes to it go there.
+    fn box_stage(&mut self, n: i64) -> Option<&mut BoxStage> {
+        self.scratch.box_stage.as_deref_mut().filter(|s| s.n == n && s.global.is_some())
+    }
+
+    /// Writes what the stage holds: a slot written before, or one that gets a value, as
+    /// `\setbox` assigns it (saved by the group, tex.web § 1077).
+    pub(super) fn box_commit(&mut self) {
+        let Some(stage) = self.scratch.box_stage.take() else { return };
+        let BoxStage { n, global: Some(global), dims, facts } = *stage else { return };
+        let facts = match facts.iter().all(|v| matches!(v, Value::Unknown)) {
+            true => Value::Unknown,
+            false => Value::Facts(Rc::from(facts)),
+        };
+        let given = dims.is_some();
+        let dims = dims.unwrap_or_default();
+        for (k, (which, value)) in BOX_SLOTS.into_iter().zip(dims.into_iter().chain([facts])).enumerate() {
+            let key = self.box_key(which, n);
+            if (k < 3 && given) || !matches!(value, Value::Unknown) || self.env.get(key).is_some() {
+                self.env.set_value(key, value, global);
+            }
+        }
+    }
+
+    /// Register `n`'s fact `which` as stored: an interval stays one.
+    fn box_fact_raw(&mut self, n: i64, which: &str) -> Value {
+        self.box_commit();
+        let i = fact_index(which);
+        let key = self.box_key("facts", n);
+        match self.env.read_value(key).map(|b| &b.value) {
+            Some(Value::Facts(f)) => f[i].clone(),
+            _ => Value::Unknown,
+        }
+    }
+
+    /// Register `n`'s fact `which` as [`crate::engine::env::Env::value`] reads a slot: an
+    /// interval or set is unknown.
+    fn box_fact(&mut self, n: i64, which: &str) -> Value {
+        match self.box_fact_raw(n, which) {
+            Value::Num { .. } | Value::OneOf(_) => Value::Unknown,
+            v => v,
+        }
     }
 
     /// The box register `n`: void until something is put in it.
@@ -1589,6 +1693,7 @@ impl Machine<'_> {
     fn weaken_boxes_within(&mut self, within: [(i64, i64); 2], global: bool) {
         let range = within.map(|(lo, hi)| crate::engine::value::Num::range(lo, hi));
         self.weaken_registers(crate::engine::tex::RegKind::Box, Some(&range), Value::Unknown, global);
+        self.box_commit();
         let targets: Vec<Sym> = (self.bound_shaped("\u{4}box.", "").into_iter())
             .filter(|&s| {
                 let name = self.name(s);
@@ -1607,6 +1712,7 @@ impl Machine<'_> {
     /// `None` all three.  A void box keeps its zeroes, which is what
     /// `alter_box_dimen` leaves them (tex.web § 1247).
     fn weaken_box_dimens(&mut self, which: Option<&str>, global: bool) {
+        self.box_commit();
         let prefix = match which {
             Some(which) => format!("\u{4}box.{which}."),
             None => "\u{4}box.".to_string(),
@@ -1806,9 +1912,16 @@ impl Machine<'_> {
         };
         let sym = self.box_sym(n);
         self.env.set_value(sym, box_value(state), global);
+        if let Some(stage) = self.scratch.box_stage.as_deref_mut().filter(|s| s.n == n) {
+            *stage = BoxStage { n, global: Some(global), dims: None, facts: Default::default() };
+            return;
+        }
+        // A slot never written reads as unknown at every level: only written ones are reset.
         for dimen in BOX_SLOTS {
-            let key = self.intern(&format!("\u{4}box.{dimen}.{n}"));
-            self.env.set_value(key, Value::Unknown, global);
+            let key = self.box_key(dimen, n);
+            if self.env.get(key).is_some() {
+                self.env.set_value(key, Value::Unknown, global);
+            }
         }
     }
 
@@ -1841,10 +1954,7 @@ impl Machine<'_> {
     /// (`Some(None)`) or of one line, or an hbox that is a line.
     pub(crate) fn box_line(&mut self, n: Option<i64>) -> Option<Option<Line>> {
         let n = n?;
-        let slot = |m: &mut Self, which: &str| {
-            let key = m.intern(&format!("\u{4}box.{which}.{n}"));
-            m.env.value(key)
-        };
+        let slot = |m: &mut Self, which: &'static str| m.box_fact(n, which);
         match slot(self, "one") {
             Value::Int(0) => Some(None),
             Value::Int(1) => {
@@ -1856,17 +1966,30 @@ impl Machine<'_> {
         }
     }
 
-    fn set_box_slot(&mut self, register: Option<i64>, which: &str, value: Value) {
+    fn set_box_slot(&mut self, register: Option<i64>, which: &'static str, value: Value) {
         let Some(n) = register else { return };
-        let key = self.intern(&format!("\u{4}box.{which}.{n}"));
-        self.env.set_value_in_place(key, value);
+        let i = fact_index(which);
+        if let Some(stage) = self.box_stage(n) {
+            stage.facts[i] = value;
+            return;
+        }
+        // In place, as `\box` changes its register (tex.web § 1079).
+        let key = self.box_key("facts", n);
+        let mut facts = match self.env.read_value(key).map(|b| &b.value) {
+            Some(Value::Facts(f)) => f.to_vec(),
+            _ => vec![Value::Unknown; FACTS.len()],
+        };
+        facts[i] = value;
+        self.env.set_value_in_place(key, Value::Facts(facts.into()));
     }
 
     /// An hbox's last item, which `\unhbox` uncovers for `\unskip` and
     /// relatives (tex.web §§ 1105, 1110). Glue, a kern, a penalty, or
     /// neither (empty toks); joins of different ones read as unknown.
     fn set_box_last(&mut self, register: Option<i64>, last: Last) {
-        let Some(n) = register else { return };
+        if register.is_none() {
+            return;
+        }
         let value = last.discardable().unwrap_or(match last {
             Last::Other | Last::Char(_) | Last::Box | Last::HBox(_) | Last::VBox | Last::Node(_) => {
                 Value::Toks(Rc::from([]))
@@ -1875,8 +1998,7 @@ impl Machine<'_> {
             // no longer holds.
             _ => Value::Unknown,
         });
-        let key = self.intern(&format!("\u{4}box.last.{n}"));
-        self.env.set_value_in_place(key, value);
+        self.set_box_slot(register, "last", value);
         // The type of a node only `\lastnodetype` tells apart.
         let node = if let Last::Node(t) = last { Value::Int(t.into()) } else { Value::Unknown };
         self.set_box_slot(register, "node", node);
@@ -1895,17 +2017,13 @@ impl Machine<'_> {
 
     /// Whether register `n`'s list holds no forced break.
     fn box_calm(&mut self, n: Option<i64>) -> bool {
-        n.is_some_and(|n| {
-            let key = self.intern(&format!("\u{4}box.calm.{n}"));
-            self.env.value(key) == Value::Int(1)
-        })
+        n.is_some_and(|n| self.box_fact(n, "calm") == Value::Int(1))
     }
 
     /// How many items register `n`'s vbox holds at least.
     fn box_held(&mut self, n: Option<i64>) -> u8 {
         let Some(n) = n else { return 0 };
-        let key = self.intern(&format!("\u{4}box.held.{n}"));
-        self.env.value(key).as_int().and_then(|k| u8::try_from(k).ok()).unwrap_or(0)
+        self.box_fact(n, "held").as_int().and_then(|k| u8::try_from(k).ok()).unwrap_or(0)
     }
 
     fn set_box_calm(&mut self, register: Option<i64>) {
@@ -1923,7 +2041,7 @@ impl Machine<'_> {
     /// The slots are unknown from the first other item on (`set_box` reset them).
     fn set_box_under(&mut self, register: Option<i64>, tail: [Last; TAIL]) {
         for (k, value) in tail.iter().enumerate().skip(1).map_while(|(k, l)| Some((k, l.discardable()?))) {
-            self.set_box_slot(register, &format!("u{k}"), value);
+            self.set_box_slot(register, UNDER[k], value);
         }
     }
 
@@ -1933,8 +2051,7 @@ impl Machine<'_> {
         let mut tail = [Last::UNKNOWN; TAIL];
         tail[0] = self.box_last(n);
         for (k, slot) in tail.iter_mut().enumerate().skip(1) {
-            let key = n.map(|n| self.intern(&format!("\u{4}box.u{k}.{n}")));
-            match key.and_then(|key| Last::stored(self.env.value(key))) {
+            match n.and_then(|n| Last::stored(self.box_fact(n, UNDER[k]))) {
                 Some(last) => *slot = last,
                 None => break,
             }
@@ -1958,12 +2075,9 @@ impl Machine<'_> {
 
     fn box_last(&mut self, n: Option<i64>) -> Last {
         let Some(n) = n else { return Last::UNKNOWN };
-        let key = self.intern(&format!("\u{4}box.last.{n}"));
-        match self.env.value(key) {
+        match self.box_fact(n, "last") {
             Value::Toks(t) if t.is_empty() => {
-                let key = self.intern(&format!("\u{4}box.node.{n}"));
-                let item = self.intern(&format!("\u{4}box.item.{n}"));
-                match (self.env.value(key), self.env.value(item)) {
+                match (self.box_fact(n, "node"), self.box_fact(n, "item")) {
                     (Value::Int(t), _) => Last::Node(t as i8),
                     (_, Value::Int(ITEM_CHAR)) => Last::Char(None),
                     // `Other` may be a box of unknown kind.
@@ -1980,18 +2094,29 @@ impl Machine<'_> {
 
     /// A box dimension as stored: `Env::value` reads an interval as unknown.
     fn box_slot(&mut self, key: Sym) -> Value {
+        self.box_commit();
         match self.env.num(key) {
             Some((quantity @ crate::engine::value::Quantity::Dimen, num)) => Value::from_num(quantity, num),
             _ => self.env.value(key),
         }
     }
 
+    /// [`Machine::box_slot`] of a fact.
+    pub(super) fn box_fact_slot(&mut self, n: i64, which: &str) -> Value {
+        match self.box_fact_raw(n, which) {
+            v @ (Value::Num { .. } | Value::OneOf(_)) => match v.num() {
+                Some((quantity @ crate::engine::value::Quantity::Dimen, num)) => Value::from_num(quantity, num),
+                _ => Value::Unknown,
+            },
+            v => v,
+        }
+    }
+
     /// A length register `n` records (`first`: the height of the first box
     /// of its vertical list, the width along its horizontal one).
-    fn box_dim_slot(&mut self, n: Option<i64>, which: &str) -> Option<Dim> {
+    pub(super) fn box_dim_slot(&mut self, n: Option<i64>, which: &'static str) -> Option<Dim> {
         let n = n?;
-        let key = self.intern(&format!("\u{4}box.{which}.{n}"));
-        match self.box_slot(key) {
+        match self.box_fact_slot(n, which) {
             Value::Dimen(d) => Some(Dim::exact(d)),
             Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Some(Dim::range(num.lo, num.hi)),
             _ => None,
@@ -2007,7 +2132,7 @@ impl Machine<'_> {
             return [Dim::exact(0); 3];
         }
         ["wd", "ht", "dp"].map(|which| {
-            let key = self.intern(&format!("\u{4}box.{which}.{n}"));
+            let key = self.box_key(which, n);
             Dim::of(&self.box_slot(key))
         })
     }
@@ -2019,15 +2144,20 @@ impl Machine<'_> {
         if self.box_state(n) == BoxState::Void {
             return;
         }
+        if let Some(stage) = self.box_stage(n) {
+            stage.dims = Some(dims.map(Dim::value));
+            return;
+        }
         for (which, dim) in ["wd", "ht", "dp"].into_iter().zip(dims) {
-            let key = self.intern(&format!("\u{4}box.{which}.{n}"));
+            let key = self.box_key(which, n);
             self.env.set_value_in_place(key, dim.value());
         }
     }
 
     fn reset_box_dimens(&mut self, n: i64) {
+        self.box_commit();
         for dimen in BOX_SLOTS {
-            let key = self.intern(&format!("\u{4}box.{dimen}.{n}"));
+            let key = self.box_key(dimen, n);
             if self.env.get(key).is_some() {
                 self.env.set_value_in_place(key, Value::Unknown);
             }
@@ -2036,12 +2166,12 @@ impl Machine<'_> {
 
     /// `\wd`, `\ht`, `\dp` (tex.web § 420): zero for a void box; what an
     /// assignment gave it, or unknown, otherwise.
-    pub(crate) fn box_dimen(&mut self, which: &str, n: Option<i64>) -> Option<Value> {
+    pub(crate) fn box_dimen(&mut self, which: &'static str, n: Option<i64>) -> Option<Value> {
         let n = n?;
         match self.box_state(n) {
             BoxState::Void => Some(Value::Dimen(0)),
             _ => {
-                let key = self.intern(&format!("\u{4}box.{which}.{n}"));
+                let key = self.box_key(which, n);
                 match self.box_slot(key) {
                     // tex.web §§ 649, 668: `hpack` starts height and depth
                     // at zero and takes the maximum, `vpack` the width, so
@@ -2055,12 +2185,13 @@ impl Machine<'_> {
 
     /// `\wd⟨n⟩=⟨dimen⟩` (tex.web § 1247): a void box is left alone, and the
     /// change is made in place, as `\box` makes its own.
-    pub(crate) fn set_box_dimen(&mut self, which: &str, n: Option<i64>, value: Option<i64>) {
+    pub(crate) fn set_box_dimen(&mut self, which: &'static str, n: Option<i64>, value: Option<i64>) {
         let Some(n) = n else { return self.weaken_box_dimens(Some(which), true) };
+        self.box_commit();
         match self.box_state(n) {
             BoxState::Void => {}
             state => {
-                let key = self.intern(&format!("\u{4}box.{which}.{n}"));
+                let key = self.box_key(which, n);
                 let value = if state == BoxState::Unknown {
                     Value::Unknown
                 } else {

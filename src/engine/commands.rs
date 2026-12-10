@@ -209,8 +209,12 @@ const CELL_CHARS: u64 = 256;
 pub(crate) fn name_cell((kind, text, n): &crate::engine::tex::NameKey) -> Option<(usize, usize)> {
     const PARAMS: usize = 2 * FONT_ROWS;
     const CODES: usize = PARAMS + CELL_PARAMS as usize;
-    let font_field_row = |f: &str| FONT_FIELDS.iter().position(|x| *x == f);
-    let code_row = |t: &str| CODE_TABLES.iter().position(|x| *x == t);
+    // By address first: a literal's text is one constant, so the text compare is rarely needed.
+    let row = |rows: &[&str], t: &str| {
+        rows.iter().position(|x| std::ptr::eq(*x, t)).or_else(|| rows.iter().position(|x| *x == t))
+    };
+    let font_field_row = |f: &str| row(&FONT_FIELDS, f);
+    let code_row = |t: &str| row(&CODE_TABLES, t);
     let (row, col, limit) = match kind {
         KeyKind::FontField => (font_field_row(text.0)?, *n, CELL_FONTS),
         KeyKind::FontUnpinned => (FONT_ROWS + font_field_row(text.0)?, *n, CELL_FONTS),
@@ -980,12 +984,12 @@ impl Machine<'_> {
         match special {
             Special::BoxDimen => {
                 let n = self.scan_int();
-                let which = self.name(self.env.identity(by)).to_string();
+                let which = self.box_dimen_name(by);
                 use crate::engine::value::{MAX_DIMEN, Num, Quantity};
                 // The box's own length, some dimension: a test that reads it narrows it on each arm.
                 let any = Value::Num { quantity: Quantity::Dimen, num: Num::range(-MAX_DIMEN, MAX_DIMEN) };
-                let value = self.box_dimen(&which, n).or(n.map(|_| any));
-                let slot = n.map(|n| self.intern(&format!("\u{4}box.{which}.{n}")));
+                let value = self.box_dimen(which, n).or(n.map(|_| any));
+                let slot = n.map(|n| self.box_key(which, n));
                 self.abs_from = slot.map(|slot| (slot, Quantity::Dimen, 0));
                 value
             }
@@ -1047,8 +1051,8 @@ impl Machine<'_> {
                 self.scan_optional_equals();
                 let value = self.scan_dimen();
                 self.prefixes = Default::default();
-                let which = self.name(self.env.identity(by)).to_string();
-                self.set_box_dimen(&which, n, value);
+                let which = self.box_dimen_name(by);
+                self.set_box_dimen(which, n, value);
             }
             // tex.web § 1248.
             Special::ParShape => {

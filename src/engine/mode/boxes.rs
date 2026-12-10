@@ -12,10 +12,12 @@ impl Machine<'_> {
             BoxContext::Set { register, global, within } => {
                 let ranges = std::mem::take(&mut self.fetched);
                 self.set_box_chars(register, ranges, global);
-                self.set_box(register, state, global, within);
-                if state != BoxState::Unknown {
-                    self.set_box_dims(register, dims);
-                }
+                self.box_staged(register, |m| {
+                    m.set_box(register, state, global, within);
+                    if state != BoxState::Unknown {
+                        m.set_box_dims(register, dims);
+                    }
+                });
             }
             BoxContext::Direct => self.append_box(state, dims),
             BoxContext::Shift(shift) => {
@@ -155,7 +157,11 @@ impl Machine<'_> {
             }
             self.page_touched = true;
             self.page_grew = true;
-            self.set_badness(None);
+            // The page builder may run now; a paragraph's lines reach it only at its
+            // end, which sets `\badness` (§§ 1096, 1145), so its characters leave it.
+            if !self.mode.within(Modes::HORIZONTAL) {
+                self.set_badness(None);
+            }
         }
     }
 
@@ -304,6 +310,7 @@ impl Machine<'_> {
         self.set_engine("page.inserts", Value::Int(0), true);
         let sym = self.intern("outputpenalty");
         self.env.set_value(sym, Value::Int(penalty), true);
+        self.box_stage_open(Some(255));
         self.set_box(Some(255), BoxState::VBox, true, None);
         // § 1017: packed to the page goal, its depth at most `\maxdepth`.
         let dimen = |m: &mut Self, name: &str| {
@@ -341,6 +348,7 @@ impl Machine<'_> {
         let lead = self.engine_sym("page.lead");
         let lead = self.env.value(lead);
         self.set_box_slot(Some(255), "lead", lead);
+        self.box_commit();
         self.set_engine("page.lead", Value::Int(0), true);
         self.set_engine("page.mark", Value::Int(0), true);
         match self.every("output") {

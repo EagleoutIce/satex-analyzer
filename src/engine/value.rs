@@ -158,6 +158,11 @@ pub enum Value {
     /// A recorded vertical list, as `\vsplit` and the page builder read it
     /// (tex.web §§ 968-979, 1012-1014): its items, its marks' texts by index.
     List(Rc<[crate::engine::linebreak::Kp]>, Rc<[Rc<[Token]>]>),
+    /// The facts a box register records beside its state and size, one value
+    /// per field (tex.web § 1077 makes them anew together): one slot, so one
+    /// write per box. Fields join and widen one by one ([`Value::join`],
+    /// [`Value::widen_fields`]).
+    Facts(Rc<[Value]>),
 }
 
 /// How many values a join lists before it widens to an interval, unless
@@ -753,6 +758,7 @@ impl PartialEq for Value {
             (Value::GlueNum { quantity: x, hull: a }, Value::GlueNum { quantity: y, hull: b }) => x == y && a == b,
             (Value::Color(a), Value::Color(b)) => a == b,
             (Value::OneOf(a), Value::OneOf(b)) => a == b,
+            (Value::Facts(a), Value::Facts(b)) => a == b,
             (Value::List(a, x), Value::List(b, y)) => {
                 a == b
                     && x.len() == y.len()
@@ -864,7 +870,7 @@ impl Value {
     /// itself. `None` for [`Value::Unknown`], which no set holds.
     fn members(&self) -> Option<Vec<Value>> {
         match self {
-            Value::Unknown => None,
+            Value::Unknown | Value::Facts(_) => None,
             Value::OneOf(set) => Some(set.to_vec()),
             other => Some(vec![other.clone()]),
         }
@@ -904,6 +910,9 @@ impl Value {
         if &self == other {
             return self;
         }
+        if let (Value::Facts(a), Value::Facts(b)) = (&self, other) {
+            return Value::Facts(a.iter().zip(b.iter()).map(|(x, y)| x.clone().join(y, sets)).collect());
+        }
         let (Some(a), Some(b)) = (self.members(), other.members()) else { return Value::Unknown };
         let set = Value::union(a, b);
         let exact = set.iter().all(|v| v.exacts().is_some());
@@ -914,6 +923,20 @@ impl Value {
             return if set.len() == 1 { set.into_iter().next().unwrap() } else { Value::OneOf(set.into()) };
         }
         set.into_iter().map(|v| v.hull()).reduce(|a, b| Value::join_hulls(&a, &b)).unwrap_or(Value::Unknown)
+    }
+
+    /// [`Value::Facts`] widened field by field, `self` the older: a number whose
+    /// bounds move goes to the end of its range, any other change to unknown,
+    /// as a slot of its own widens. `None` for any other kind.
+    pub fn widen_fields(&self, next: &Value) -> Option<Value> {
+        let (Value::Facts(a), Value::Facts(b)) = (self, next) else { return None };
+        let field = |x: &Value, y: &Value| match (x.num(), y.num()) {
+            _ if x == y => x.clone(),
+            (Some((p, m)), Some((q, n))) if p == q && m.lo > m.hi => Value::Num { quantity: p, num: m.join(&n) },
+            (Some((p, m)), Some((q, n))) if p == q => Value::Num { quantity: p, num: m.widen(&m.join(&n)) },
+            _ => Value::Unknown,
+        };
+        Some(Value::Facts(a.iter().zip(b.iter()).map(|(x, y)| field(x, y)).collect()))
     }
 
     /// The abstract number this is, with what kind of quantity it is: a
@@ -965,9 +988,12 @@ impl Value {
             Value::MuGlue(g) => render_glue(g, "mu"),
             Value::Toks(t) => format!("<{} tokens>", t.len()),
             Value::Color(c) => format!("{} {}", c.model().as_str(), c.hull.spell()),
-            Value::Unknown | Value::Num { .. } | Value::GlueNum { .. } | Value::OneOf(_) | Value::List(..) => {
-                "?".into()
-            }
+            Value::Unknown
+            | Value::Num { .. }
+            | Value::GlueNum { .. }
+            | Value::OneOf(_)
+            | Value::List(..)
+            | Value::Facts(_) => "?".into(),
         }
     }
 }

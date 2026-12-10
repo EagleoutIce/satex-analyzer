@@ -657,7 +657,8 @@ impl Machine<'_> {
         }
         let mut n = self.natural.expect("checked above");
         // tex.web § 1039: a character equal to `\hyphenchar` is followed by a discretionary.
-        if !matches!(self.font_field(font, "hyphenchar"), Value::Int(h) if h != i64::from(c)) {
+        let hyph = self.font_field(font, "hyphenchar");
+        if !matches!(hyph, Value::Int(h) if h != i64::from(c)) {
             n.para.breakpoints = n.para.breakpoints.saturating_add(1);
         }
         let within = matches!(n.pending, Some((f, _)) if f == font);
@@ -706,7 +707,8 @@ impl Machine<'_> {
                 n.tail[0] = Last::Char(None);
             }
             step => {
-                self.settle_char();
+                // Nothing was written since this character read its font: the one before settles with it.
+                self.settle_char_with(Some((font, &metrics, size, Some(&hyph))));
                 let Some(next) = *self.natural else { return };
                 n = next;
                 if let Some(crate::engine::tfm::LigKern::Kern(k)) = step {
@@ -776,9 +778,11 @@ impl Machine<'_> {
     /// The pending glyph of a native word goes onto the list; where the word ends
     /// (`flush`), XeTeX's width of it too. `false` where the pending font is no native one.
     pub(super) fn native_settle(&mut self, flush: bool) -> bool {
-        let Some(mut n) = *self.natural else { return false };
-        let Some((font, t)) = n.pending else { return false };
+        // A look without copying the list: most pending characters are in no native font.
+        self.natural.touch();
+        let Some((font, t)) = self.natural.peek().as_ref().and_then(|n| n.pending) else { return false };
         let Some(shaping) = self.native_shaping(font) else { return false };
+        let Some(mut n) = *self.natural else { return false };
         n.pending = None;
         let size = self.font_size(font);
         let b = size.map(|z| shaping.glyph_box(t, z));

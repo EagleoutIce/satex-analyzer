@@ -2104,6 +2104,9 @@ impl Numbered {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Scratch {
+    /// A box register's slots while `\setbox` writes them, each written once at the end.
+    #[serde(skip)]
+    pub(crate) box_stage: Option<Box<crate::engine::mode::BoxStage>>,
     /// The lines the last paragraph broke into, whole (height, depth, natural width, broken at
     /// a discretionary), for its recorded vertical list ([`Machine::line_record`]).
     #[serde(skip)]
@@ -2512,8 +2515,8 @@ pub struct Machine<'a> {
     pub(crate) halted: bool,
     /// A missing package or class was just reported: its prompt skips it.
     pub(crate) missing_prompt: bool,
-    /// The group depth a punctuation character's letter status first changed
-    /// at: group ends from there may restore it ([`Machine::letters`]).
+    /// The deepest group a punctuation character's letter status may have changed in
+    /// since its end: only ends of groups that deep may restore one ([`Machine::letters`]).
     letters_depth: Option<usize>,
     /// `\@currenvir`'s name and its last text as a string: read at every group end.
     pub(crate) currenvir: (Option<Sym>, Option<(Rc<MacroDef>, Rc<str>)>),

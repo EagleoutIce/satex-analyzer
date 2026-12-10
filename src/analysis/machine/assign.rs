@@ -121,7 +121,7 @@ impl<'a> Machine<'a> {
         let was = self.catcodes.get(character) == Catcode::Letter;
         if character.is_ascii_punctuation() && was != (catcode == Catcode::Letter) {
             let depth = self.env.depth();
-            self.letters_depth = Some(self.letters_depth.map_or(depth, |d| d.min(depth)));
+            self.letters_depth = Some(self.letters_depth.map_or(depth, |d| d.max(depth)));
             self.note_letter(character, !was);
         }
         self.env.save_catcode_state(character, self.catcodes.get(character), self.catcodes.may(character));

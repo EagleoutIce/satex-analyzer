@@ -164,7 +164,7 @@ Each item of a vertical list's window can hold the list's size before it. Glue a
 
 ### Boxes
 
-A box register holds width, height and depth as `Dim`s, read by `\wd`, `\ht`, `\dp`.
+A box register holds width, height and depth as `Dim`s, read by `\wd`, `\ht`, `\dp`. What else it keeps (its window, natural size, one line, recorded list) is one record, `Value::Facts`: `\setbox` writes it once, after the box is packed, and a group saves and restores it with the register (tex.web § 1077). A join and a widening take each field on its own, as if it were a slot of its own.
 
 | Material | How its size is followed |
 | --- | --- |

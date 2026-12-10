@@ -27,24 +27,18 @@ impl Machine<'_> {
                 if natural[0].is_some() || first.is_some() && n.is_some_and(|k| self.box_state(k) == BoxState::VBox) {
                     dims = [dims[0], natural[0].unwrap_or(Dim::ANY), natural[1].unwrap_or(Dim::ANY)];
                 }
-                let solid = n.map(|n| self.intern(&format!("\u{4}box.solid.{n}")));
-                let solid = match solid.map(|k| self.env.value(k)) {
+                let solid = match n.map(|k| self.box_fact(k, "solid")) {
                     Some(Value::Int(k)) => u8::try_from(k).ok(),
                     _ => None,
                 };
                 let tail = self.box_window(n);
                 let last = tail[0];
-                let ligature = n.map(|n| self.intern(&format!("\u{4}box.lig.{n}")));
-                let ligature = ligature.and_then(|key| self.env.value(key).as_int());
+                let ligature = n.and_then(|k| self.box_fact(k, "lig").as_int());
                 let line = self.box_line(n);
                 let calm = self.box_calm(n);
-                let list = n.and_then(|k| {
-                    let key = self.intern(&format!("\u{4}box.vl.{k}"));
-                    crate::engine::linebreak::vlist(self.box_slot(key))
-                });
+                let list = n.and_then(|k| crate::engine::linebreak::vlist(self.box_fact_slot(k, "vl")));
                 let held = self.natural.map(|m| m.held.saturating_add(self.box_held(n)));
-                let row =
-                    n.map(|k| self.intern(&format!("\u{4}box.row.{k}"))).and_then(|key| self.env.value(key).as_int());
+                let row = n.and_then(|k| self.box_fact(k, "row").as_int());
                 let row = row
                     .and_then(|k| u16::try_from(k).ok())
                     .filter(|_| self.natural.is_some_and(|n| n.tail[0] == Last::Empty));
@@ -1073,15 +1067,11 @@ impl Machine<'_> {
                 // § 970: a page whose first box follows a whatsit breaks at
                 // its `\topskip` glue when that box does not fit: only what
                 // came before splits off.
-                let lead = n.map(|k| {
-                    let key = self.intern(&format!("\u{4}box.lead.{k}"));
-                    self.env.value(key)
-                });
+                let lead = n.map(|k| self.box_fact(k, "lead"));
                 let calm = self.box_calm(n);
                 // §§ 977-979: a recorded list splits as TeX splits it; etex.ch
                 // sets the split marks and discards anew at each split.
-                let vl = n.map(|k| self.intern(&format!("\u{4}box.vl.{k}")));
-                let list = vl.and_then(|key| crate::engine::linebreak::vlist(self.box_slot(key)));
+                let list = n.and_then(|k| crate::engine::linebreak::vlist(self.box_fact_slot(k, "vl")));
                 let (top, saving) = (self.glue_parameter("splittopskip"), self.int_parameter("savingvdiscards"));
                 let parts = match (&list, to, max, top, saving) {
                     // A vbox of one line or nothing splits below, keeping what it knows of the line.

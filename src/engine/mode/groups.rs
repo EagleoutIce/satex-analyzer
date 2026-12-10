@@ -390,6 +390,7 @@ impl Machine<'_> {
             crate::analysis::observe::boxed(self, nest.literals, &ranges);
             self.set_aside(nest.from, now);
             self.set_box_chars(register, ranges, global);
+            self.box_stage_open(register);
             self.set_box(register, kind, global, within);
             if kind != BoxState::Unknown {
                 self.set_box_dims(register, dims);
@@ -454,6 +455,7 @@ impl Machine<'_> {
                     self.set_box_slot(register, "lig", Value::Int(ligature.into()));
                 }
             }
+            self.box_commit();
         } else if nest.placed {
             let own = self.gather_chars(&nest, now);
             if crate::analysis::observe::drawing(self) {
@@ -666,6 +668,10 @@ impl Machine<'_> {
         // tex.web § 1138: `$$` is display math only in unrestricted
         // horizontal mode.
         let display = self.mode.meets(Modes::HORIZONTAL) && self.take_math_shift();
+        // The lines before a display are packed: `\badness` is theirs (§ 1145, as at `\par`).
+        if display {
+            self.set_badness(None);
+        }
         // Inline math keeps the list around it, for its size to be added; a display the
         // paragraph's lines before it.
         let outer = if self.list_kind() != Some(true) {

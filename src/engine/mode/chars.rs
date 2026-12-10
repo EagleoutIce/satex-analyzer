@@ -124,16 +124,20 @@ impl Machine<'_> {
     /// `\noboundary` came.
     pub(crate) fn end_word(&mut self) {
         // No look: whether a word waits is what a kept effect always needs (its stand's `word`).
-        let Some((font, c)) = self.natural.peek().and_then(|n| n.pending) else { return };
-        self.settle_char();
+        let Some((font, c)) = self.natural.peek().as_ref().and_then(|n| n.pending) else { return };
+        // The font is read once for the settling and the boundary.
+        let size = self.font_size(font);
+        let metrics = self.font_metrics(font);
+        match metrics.as_ref().zip(size) {
+            Some((m, z)) => self.settle_char_with(Some((font, m, z, None))),
+            None => self.settle_char(),
+        }
         let Some(mut n) = *self.natural else { return };
         if std::mem::take(&mut n.no_boundary) {
             *self.natural = Some(n);
             return;
         }
-        let size = self.font_size(font);
-        let step = self
-            .font_metrics(font)
+        let step = metrics
             .zip(size)
             .and_then(|(m, z)| Some((m.boundary_char()?, m, z)))
             .and_then(|(b, m, z)| m.lig_kern(c, b, z));
@@ -161,13 +165,29 @@ impl Machine<'_> {
     /// The character not yet counted goes onto the list: its box is added
     /// and `\/` can read its italic correction.
     pub(super) fn settle_char(&mut self) {
+        self.settle_char_with(None)
+    }
+
+    /// [`Machine::settle_char`] with what the caller just read of a font (its metrics, size
+    /// and `\hyphenchar`): a character in it reads none of that again.
+    pub(super) fn settle_char_with(
+        &mut self,
+        known: Option<(u32, &Rc<crate::engine::tfm::Metrics>, Scaled, Option<&Value>)>,
+    ) {
         if self.native_settle(true) {
             return;
         }
         let Some(mut n) = *self.natural else { return };
         let Some((font, c)) = n.pending.take() else { return };
-        let size = self.font_size(font);
-        match self.font_metrics(font).zip(size).and_then(|(m, z)| m.char_box(c, z)) {
+        let known = known.filter(|k| k.0 == font);
+        let (metrics, size) = match known {
+            Some((_, m, z, _)) => (Some(m.clone()), Some(z)),
+            None => {
+                let size = self.font_size(font);
+                (self.font_metrics(font), size)
+            }
+        };
+        match metrics.zip(size).and_then(|(m, z)| m.char_box(c, z)) {
             Some(b) => {
                 n.character([b.width, b.height, b.depth].map(Dim::exact));
                 let lig = n.ligature.unwrap_or(crate::engine::linebreak::LIG_OPEN);
@@ -183,7 +203,11 @@ impl Machine<'_> {
                     },
                 );
                 // tex.web § 1039: an empty discretionary follows `\hyphenchar`.
-                match self.font_field(font, "hyphenchar") {
+                let hyph = match known.and_then(|k| k.3) {
+                    Some(h) => h.clone(),
+                    None => self.font_field(font, "hyphenchar"),
+                };
+                match hyph {
                     Value::Int(h) if h == i64::from(c) => {
                         self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Disc(None, 0, None))
                     }

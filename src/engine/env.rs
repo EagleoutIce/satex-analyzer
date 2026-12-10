@@ -3800,6 +3800,8 @@ fn same_value(a: &Value, b: &Value) -> bool {
     matches!((a, b), (Value::Toks(p), Value::Toks(q)) if Rc::ptr_eq(p, q))
         || a == b
         || matches!((a, b), (Value::Unknown, Value::Unknown))
+        // A record's unknown fields are alike as above.
+        || matches!((a, b), (Value::Facts(p), Value::Facts(q)) if p.len() == q.len() && p.iter().zip(q.iter()).all(|(x, y)| same_value(x, y)))
 }
 
 /// Why a slot is widened, which decides how much of its texts' structure
@@ -3842,6 +3844,8 @@ pub fn widen_slot(
     let (meaning_grows, value_grows) = (!same_meaning(x, y), !same_value(&x.value, &y.value));
     let (xv, yv) = (x.value.num(), y.value.num());
     let toks = typed_toks_join(&[&x.value, &y.value], typed, true);
+    // A box's record widens field by field.
+    let facts = x.value.widen_fields(&y.value);
     let mut joined = join(old.clone(), new, sets, Some(typed))?;
     // Only `undefined` joined the meanings the head had: nothing grows past
     // this join, so it is its own widening, and its code keeps its texts.
@@ -3875,6 +3879,7 @@ pub fn widen_slot(
     if value_grows {
         // A bound that still moves goes to the end of the kind's range.
         joined.value = match (xv, yv) {
+            _ if facts.is_some() => facts.expect("checked"),
             // An empty hull (a family no write reached yet) grows by joining.
             (Some((a, p)), Some((b, q))) if a == b && p.lo > p.hi => Value::Num { quantity: a, num: p.join(&q) },
             (Some((a, p)), Some((b, q))) if a == b => Value::Num { quantity: a, num: p.widen(&p.join(&q)) },

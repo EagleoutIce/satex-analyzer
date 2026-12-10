@@ -631,6 +631,8 @@ pub enum KeyKind {
     Literal,
     /// A numbered register: the kind, the number.
     Register,
+    /// A box register's recorded fact (`\u{4}box.⟨fact⟩.⟨n⟩`): the fact, the register.
+    Box,
 }
 
 /// What satex's own names (registers, unknown text) begin with.

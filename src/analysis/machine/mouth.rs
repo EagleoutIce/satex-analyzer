@@ -1272,8 +1272,10 @@ impl<'a> Machine<'a> {
         if nest.is_some_and(|n| n.level) && self.mode.meets(crate::engine::mode::Modes::HORIZONTAL) {
             self.end_graf();
         }
-        // Compared whole first: a group end rarely restores a category.
-        let before = self.letters_depth.map(|_| self.catcodes.ascii_low());
+        // Only a group that changed a letter itself restores one (its depth or deeper). Compared
+        // whole first: a group end rarely restores a category.
+        let depth = self.env.depth();
+        let before = self.letters_depth.filter(|&d| d >= depth && depth > 0).map(|_| self.catcodes.ascii_low());
         let level = self.env.group_level();
         let popped = self.env.pop_group(&mut self.catcodes);
         let plain = kind == GroupKind::SemiSimple && nest.is_none() && popped.as_ref().is_some_and(Vec::is_empty);
@@ -1290,9 +1292,8 @@ impl<'a> Machine<'a> {
             for c in super::assign::mask_chars(now & !before) {
                 self.note_letter(c, true);
             }
-            if self.letters_depth.is_some_and(|d| self.env.depth() < d) {
-                self.letters_depth = None;
-            }
+            // Changes further out may still wait: their groups compare again.
+            self.letters_depth = Some(depth - 1).filter(|&d| d > 0);
         }
         if let Some(after) = popped {
             self.unread_all(&after);

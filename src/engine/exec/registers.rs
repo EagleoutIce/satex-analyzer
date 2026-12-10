@@ -764,6 +764,10 @@ impl Machine<'_> {
         target: Sym,
         current: &Value,
     ) -> (Option<Num>, Option<crate::engine::value::Exacts>) {
+        // An exact value the caller read already: no second read.
+        if let Value::Int(n) = *current {
+            return (Some(Num::exact(n)), Some(smallvec::smallvec![n]));
+        }
         let (num, exact) = match self.env.get(target) {
             Some(_) => (self.env.num(target).map(|(_, n)| n), self.env.get(target).and_then(|b| b.value.exact_ints())),
             None => (current.num().map(|(_, n)| n), current.exact_ints()),

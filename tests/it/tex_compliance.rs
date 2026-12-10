@@ -585,6 +585,29 @@ fn box_registers_follow_setbox_box_copy_and_groups() {
     assert!(!last_certain(r"\catcode`\&=4 \setbox0\hbox{\valign{#\cr\vrule\cr}}\edef\R{\the\wd0}"));
 }
 
+/// A box register's size and facts are written once, after its box is packed, as
+/// `\setbox` assigns them (tex.web § 1077): a group restores them with the register, and
+/// undecided arms join each fact. Pins two bugs: a fact first written inside a group outlived
+/// it (written in place, so not saved), and a join of the fact record losing its fields.
+#[test]
+fn box_facts_are_saved_with_the_register_and_join_per_fact() {
+    check(r"\setbox0\hbox{\kern2pt}{\setbox0\hbox{\kern3pt}}\edef\R{\the\wd0}", "2.0pt");
+    check(r"\setbox0\hbox{\kern2pt}{\setbox0\hbox{\kern3pt}}\setbox1\hbox{\unhcopy0\xdef\R{\the\lastkern}}", "2.0pt");
+    // A box of unknown kind has no size written: the inner one's must not stay behind.
+    assert!(!last_certain(r"\setbox0\box\pdfuniformdeviate 3 {\setbox0\hbox{\kern3pt}}\edef\R{\the\wd0}"));
+    // The widths differ, the last kern does not: it stays known.
+    let joined = r"\ifnum\pdfuniformdeviate2=0 \setbox0\hbox{\kern1pt}\else\setbox0\hbox{\kern2pt\kern1pt}\fi
+        \setbox1\hbox{\unhcopy0\xdef\R{\the\lastkern}}";
+    check(joined, "1.0pt");
+}
+
+/// tex.web §§ 1034, 1096: characters set no `\badness`; a paragraph's lines are packed
+/// at its end. So a box's badness still shows after a paragraph's first letter (pdfTeX: 0).
+#[test]
+fn a_paragraphs_characters_leave_badness() {
+    check(r"\setbox0\hbox{}\noindent x\edef\R{\the\badness}", "0");
+}
+
 /// tex.web § 358: behind `\noexpand` an expandable token is `relax` with
 /// `no_expand_flag` to `\ifx`, which nothing else equals.  The same holds
 /// when the other operand has several meanings and `\ifx` splits on it.
