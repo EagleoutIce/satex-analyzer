@@ -3056,6 +3056,42 @@ fn a_call_that_made_a_fact_in_the_document_is_not_replayed_without_it() {
     assert_eq!(values, [Some((1, 1)); 3], "{:?}", analysis.call_memo);
 }
 
+/// Intuition: a tail-recursive loop's later rounds run on in the record of its first rounds, so
+/// the loop takes few records whatever its length, and a `\pgfmathparse` met in a late round with
+/// a new value is still kept and replayed. Bug pinned: every round (`\expandafter\l\fi`) pushed a
+/// record that stayed open to the loop's end; after `limits.call_rec_depth` rounds nothing in the
+/// loop was recorded, so the values first met in rounds 70 to 99 were parsed in full every time.
+#[test]
+fn values_first_met_late_in_a_long_loop_are_still_kept() {
+    if !installed() {
+        return;
+    }
+    let doc = |loop_: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{pgfmath}}\n\\newcount\\k \\newcount\\v
+\\def\\l{{\\ifnum\\k>69 \\v=\\k \\divide\\v 5 \\multiply\\v -5 \\advance\\v\\k \\advance\\v 1 \\fi
+\\pgfmathparse{{\\the\\v*2+3}}\\advance\\k 1 \\ifnum\\k<100 \\expandafter\\l\\fi}}
+\\begin{{document}}\n{loop_}\\xdef\\R{{\\pgfmathresult}}\n\\end{{document}}\n"
+        )
+    };
+    let path = crate::support::tmp_root().join(format!("memo-late-{}.tex", std::process::id()));
+    let run = |source: &str, steps: u32| {
+        std::fs::write(&path, source).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_steps = steps;
+        Machine::analyze(source, Some(&path), &cfg)
+    };
+    let (kept, ran, none) = (run(&doc("\\l"), 200), run(&doc("\\l"), 0), run(&doc(""), 0));
+    let _ = std::fs::remove_file(&path);
+    for a in [&kept, &ran] {
+        assert_eq!(body(a, "R"), "13.0");
+    }
+    // 100 parses of 6 values: all but the first two of each replay, so at least 85 % of the
+    // loop's steps are saved. With the stack full from round 64 on it was about two thirds.
+    let (work, saved) = (ran.steps - none.steps, ran.steps - kept.steps);
+    assert!(saved * 100 >= work * 85, "{saved} of {work} steps saved: {:?}", kept.call_memo);
+}
+
 /// Intuition: an expl3 function of the user's file that sets a variable adds a variable fact
 /// each time it runs. A kept effect adds those rows again where it replays, so the call is kept
 /// and the facts are those of a run without kept effects. Bug pinned: such a call made a fact

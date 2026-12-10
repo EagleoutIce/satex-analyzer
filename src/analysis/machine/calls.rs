@@ -865,9 +865,19 @@ impl Machine<'_> {
         head: bool,
     ) {
         let needed = self.summary_after();
-        let learn =
-            self.step_depth == 1 && self.learns() && !self.call_runs.get(&learned_key(code)).is_some_and(|r| r.leaky);
-        let memo = head && self.memo_records(code) && self.memo_seen(code, args);
+        // A loop's round past its second, called where the text of the round before is read out,
+        // runs on in the records of the first two: the first may be only noted ([`Self::memo_seen`]),
+        // so the second keeps the loop's rest. A record per round fills the stack.
+        let n = self.call_recs.len();
+        let round = n >= 2 && self.call_rec_ends() && {
+            let (a, b) = (&self.call_recs[n - 2], &self.call_recs[n - 1]);
+            a.base == b.base && Rc::ptr_eq(&a.code, code) && Rc::ptr_eq(&b.code, code)
+        };
+        let learn = !round
+            && self.step_depth == 1
+            && self.learns()
+            && !self.call_runs.get(&learned_key(code)).is_some_and(|r| r.leaky);
+        let memo = head && !round && self.memo_records(code) && self.memo_seen(code, args);
         // No entry where none can be recorded: a missing one reads as empty.
         let site = needed > 0 && {
             let runs = self.runs_entry(key);

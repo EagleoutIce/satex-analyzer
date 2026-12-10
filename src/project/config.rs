@@ -248,7 +248,7 @@ pub struct Limits {
         /// are no longer recorded or looked up, probed again as `call_memo_probes` says. 0 never.
     pub call_memo_dry: u32 = 16,
         /// Kept effects per code and arguments: past it the coldest gives way.
-    pub call_memo_variants: u16 = 64,
+    pub call_memo_variants: u16 = 128,
         /// Values one read of a merged kept effect may hold.
     pub call_memo_values: u16 = 16,
         /// Calls met once that are remembered, to record a call only when met again.
