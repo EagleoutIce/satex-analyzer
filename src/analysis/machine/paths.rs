@@ -9,7 +9,7 @@ impl<'a> Machine<'a> {
     // a command that makes no choice pays no reference count or free for it.
     path_fields! {
         share input: input;
-        share catcodes: catcodes;
+        table catcodes: catcodes;
         copy end_line: end_line;
         copy prefixes: prefixes;
         copy after_assignment: after_assignment;
@@ -66,7 +66,7 @@ impl<'a> Machine<'a> {
         copy arm: arm;
         copy read_outside: read_outside;
         copy cut_taint: cut_taint;
-        share call_recs: call_recs;
+        stack call_recs: call_recs;
         copy learn_forks: learn_forks;
         copy guard_seen: guard_seen;
         copy job_ended: job_ended;
@@ -104,16 +104,16 @@ impl<'a> Machine<'a> {
             }
         }
         self.input = state.input;
-        self.catcodes = state.catcodes;
+        *self.catcodes = state.catcodes;
         self.end_line = state.end_line;
         self.prefixes = state.prefixes;
         self.after_assignment = state.after_assignment;
         self.long_argument = state.long_argument;
         self.runaway = state.runaway;
-        self.cds = state.cds;
+        *self.cds = state.cds;
         self.parted_by = state.parted_by;
-        self.conds = state.conds;
-        self.within = state.within;
+        *self.conds = state.conds;
+        *self.within = state.within;
         // A joined list ([`Machine::widen_input`]) is no call any more.
         let calls =
             self.input.iter().filter(|f| matches!(f, Frame::Tokens { expanding: Some(_), upper: false, .. })).count();
@@ -122,14 +122,14 @@ impl<'a> Machine<'a> {
         }
         self.env_stack = state.env_stack;
         self.packages = state.packages;
-        self.quantity = state.quantity;
+        *self.quantity = state.quantity;
         self.noexpanded = state.noexpanded;
         self.last_named_cs = state.last_named_cs;
         self.identifying = state.identifying;
-        self.recent_file_spans = state.recent_file_spans;
-        self.file_calls = state.file_calls;
+        *self.recent_file_spans = state.recent_file_spans;
+        *self.file_calls = state.file_calls;
         self.out.graph.set_reader(state.reader);
-        self.scans = state.scans;
+        *self.scans = state.scans;
         self.at_join = state.at_join;
         self.fi_mark = state.fi_mark;
         self.mode_split = state.mode_split;
@@ -139,7 +139,7 @@ impl<'a> Machine<'a> {
         self.read_outside = state.read_outside;
         (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = state.dropping;
         self.cut_taint = state.cut_taint;
-        self.call_recs = state.call_recs;
+        *self.call_recs = state.call_recs;
         let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
         self.set_memo_floor(floor);
         self.learn_forks = state.learn_forks;
@@ -147,9 +147,9 @@ impl<'a> Machine<'a> {
         self.job_ended = state.job_ended;
         self.ran_off = state.ran_off;
         self.path_id = state.path_id;
-        self.scan_starts = state.scan_starts;
+        *self.scan_starts = state.scan_starts;
         (self.script_pending, self.math_operand) = (state.script_pending, state.math_operand);
-        self.script_groups = state.script_groups;
+        *self.script_groups = state.script_groups;
         self.scan_cut = self.scan_starts.iter().any(|s| s.1);
         if self.call_recs.is_empty() {
             self.env.log_reads(false);

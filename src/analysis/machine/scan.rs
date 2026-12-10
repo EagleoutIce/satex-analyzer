@@ -441,7 +441,8 @@ impl<'a> Machine<'a> {
         let depth = self.scans.len();
         let text = matches!(unit, Unit::Expand | Unit::Body { .. });
         let born = self.out.steps;
-        self.scans.push(Accum { base: self.text_levels(), conds: self.conds.len(), text, born, ..acc });
+        let acc = Accum { base: self.text_levels(), conds: self.conds.len(), text, born, ..acc };
+        self.scans.push(acc);
         self.drive(unit, |m| m.scans.get(depth).is_none_or(|a| a.done));
         if self.scan_stop.is_some_and(|j| j >= depth) {
             self.scan_stop = None;

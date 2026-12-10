@@ -574,7 +574,7 @@ impl<'a> Machine<'a> {
         m.out.entry = analysis.entry.clone();
         m.out.document_depth = analysis.document_depth;
         m.env = env;
-        m.catcodes = catcodes;
+        *m.catcodes = catcodes;
         m.dont_expand = m.out.interner.intern("\u{2}notexpanded:");
         m.par = m.out.interner.intern("par");
         m.end_template = m.out.interner.intern(END_TEMPLATE);

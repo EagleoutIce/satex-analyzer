@@ -834,7 +834,7 @@ impl<'a> Machine<'a> {
     /// The scans that began in token lists a cut just dropped.
     pub(in crate::analysis) fn mark_cut_scans(&mut self) {
         let n = self.input.len();
-        for s in &mut self.scan_starts {
+        for s in self.scan_starts.iter_mut() {
             s.1 |= s.0 > n;
             self.scan_cut |= s.1;
         }

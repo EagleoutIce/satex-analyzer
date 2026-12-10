@@ -1256,8 +1256,16 @@ type ShapeLists<'a> = (std::cell::RefMut<'a, Vec<(u64, usize)>>, std::cell::RefM
 /// The second list is the same chain of loose hashes, filled by approximated calls, each
 /// with whether a level up to it holds rests of unknown text.
 /// Entries from `valid` on may be stale: a read only lowers the mark, the next call drops them.
+/// The last two fields serve the start snapshot ([`Input`]'s `Refresh`): the save the frames were
+/// last copied into, and the lowest frame changed since. A copy starts with no save.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-struct Shapes(std::cell::RefCell<Vec<(u64, usize)>>, std::cell::RefCell<Vec<(u64, bool)>>, std::cell::Cell<usize>);
+struct Shapes(
+    std::cell::RefCell<Vec<(u64, usize)>>,
+    std::cell::RefCell<Vec<(u64, bool)>>,
+    std::cell::Cell<usize>,
+    #[serde(skip)] std::cell::Cell<u64>,
+    #[serde(skip)] std::cell::Cell<usize>,
+);
 
 impl Clone for Shapes {
     fn clone(&self) -> Shapes {
@@ -1270,6 +1278,8 @@ impl Shapes {
     fn keep(&mut self, frames: usize) {
         let valid = self.2.get_mut();
         *valid = (*valid).min(frames);
+        let low = self.4.get_mut();
+        *low = (*low).min(frames);
     }
 }
 
@@ -2257,7 +2267,7 @@ pub struct Machine<'a> {
     pub(crate) kp: crate::engine::linebreak::Arena,
     pub out: Analysis,
     pub env: Env,
-    pub catcodes: CatcodeTable,
+    pub catcodes: Kept<CatcodeTable>,
     /// LuaTeX's catcode tables and what the Lua chunks read.
     pub lua: crate::plugins::lua::Lua,
     /// `\endlinechar`, which expl3 changes.
@@ -2279,12 +2289,12 @@ pub struct Machine<'a> {
     scan_abandoned: bool,
     /// Where an unknown-text token stood for one character, and which.
     unknown_chars: HashMap<Span, char>,
-    pub cds: Rc<Vec<ControlDep>>,
+    pub cds: Kept<Rc<Vec<ControlDep>>>,
     /// The undecided conditional arm that parted this path from the others
     /// still apart from it: text it sets is that arm's.
     pub(crate) parted_by: Option<ControlDep>,
     /// The conditionals being read, innermost last (tex.web § 489).
-    pub conds: Rc<Vec<CondFrame>>,
+    pub conds: Kept<Rc<Vec<CondFrame>>>,
     /// For each conditional whose test is still being read, how many levels
     /// stood below it: its level's `if_limit` is `if_code` (tex.web § 489).
     pub testing: Vec<usize>,
@@ -2330,12 +2340,12 @@ pub struct Machine<'a> {
     /// dialect it would have to typeset to follow.
     pinned: crate::fixed::HashSet<Sym>,
     /// The macro whose replacement text is currently being read.
-    within: Calls,
+    within: Kept<Calls>,
     /// Environments open on this path, outermost first (`document` excluded:
     /// `document_depth` already answers that axis). What `explain` reads to
     /// tell a definition made inside `enumerate` from one made outside.
     pub(crate) env_stack: Rc<Vec<Sym>>,
-    pub(crate) quantity: crate::analysis::observe::Quantities,
+    pub(crate) quantity: Kept<crate::analysis::observe::Quantities>,
     /// Whether something that is not a character was digested since the
     /// last one, so the next breaks the word (tex.web § 1034).
     pub(crate) text_broken: bool,
@@ -2360,7 +2370,7 @@ pub struct Machine<'a> {
     /// (tex.web § 1151 `scan_math`), at its place.
     pub(crate) math_operand: Option<Span>,
     /// The group depths of the `{…}` scripts open, innermost last.
-    pub(crate) script_groups: Vec<usize>,
+    pub(crate) script_groups: Kept<Vec<usize>>,
     /// What a shorthand definition's name meant before § 1224 made it
     /// `\relax` for the number scan, for [`Machine::define`].
     pub(crate) redefines_hint: Option<(Sym, (bool, bool))>,
@@ -2398,7 +2408,7 @@ pub struct Machine<'a> {
     /// tokens until one of them makes a choice.
     pub(crate) lone: bool,
     /// Expanding scans in flight, innermost last.
-    pub(crate) scans: Vec<Accum>,
+    pub(crate) scans: Kept<Vec<Accum>>,
     /// The running command's path is no run of the document: its arm does
     /// not exist, or it was refuted.
     infeasible: bool,
@@ -2520,7 +2530,7 @@ pub struct Machine<'a> {
     /// Rust-level scans in flight: the live input depth each began at,
     /// whether a cut since dropped the text it began in, and the token
     /// read last as it began ([`Machine::read_at`]).
-    scan_starts: Vec<(usize, bool, Span)>,
+    scan_starts: Kept<Vec<(usize, bool, Span)>>,
     /// A cut dropped the text a scan in flight began in: every reader but
     /// the main loop finds the input ended until it reads the file again.
     scan_cut: bool,
@@ -2637,7 +2647,7 @@ pub struct Machine<'a> {
     /// wrote one is no summary of its name writes.
     pub(crate) file_writes: u64,
     /// Calls being recorded, innermost last.
-    call_recs: Rc<Vec<Rc<calls::CallRec>>>,
+    call_recs: Kept<Rc<Vec<Rc<calls::CallRec>>>>,
     /// Undecided choices this path made: a call's own are those since its record.
     learn_forks: u64,
     guard_seen: GuardSeen,
@@ -2777,7 +2787,7 @@ pub struct Machine<'a> {
     /// have ended with `\endinput`: what they hold after is not certain.
     may_have_ended: HashSet<FileId>,
     /// Where the file tokens given back and not yet read again stood.
-    recent_file_spans: Vec<Span>,
+    recent_file_spans: Kept<Vec<Span>>,
     /// The last control sequence taken straight from a file, and where it
     /// stood: the call everything its expansion does is part of.
     pub file_call: Option<(Sym, Span)>,
@@ -2801,7 +2811,7 @@ pub struct Machine<'a> {
     pub(crate) built_name: Option<(Sym, Span)>,
     /// The file call each open file was pushed under: when the file ends,
     /// the call that read it is the file call again.
-    file_calls: Vec<(FileId, Option<(Sym, Span)>)>,
+    file_calls: Kept<Vec<(FileId, Option<(Sym, Span)>)>>,
     /// The lines `\write`s handed files and the names body calls read,
     /// related once the run ends (`observe::relate`).
     pub written_lines: Vec<crate::analysis::observe::WrittenLine>,
@@ -3023,35 +3033,104 @@ pub(crate) enum JoinAt {
     Output,
 }
 
+/// A path field a command's start snapshot skips while it is unchanged: it
+/// holds the save it was last copied into, and every write through it clears
+/// that ([`Machine::save_into`]). A copy holds none.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct Kept<T> {
+    value: T,
+    #[serde(skip)]
+    saved: std::cell::Cell<u64>,
+}
+
+impl<T> Kept<T> {
+    pub(crate) fn new(value: T) -> Kept<T> {
+        Kept { value, saved: std::cell::Cell::new(0) }
+    }
+
+    /// Whether a start state last saved as `was` needs this value copied:
+    /// not when nothing wrote it since that save. It is saved as `now` after.
+    fn save(&self, (was, now): (u64, u64)) -> bool {
+        let copy = was == 0 || self.saved.get() != was;
+        self.saved.set(now);
+        copy
+    }
+}
+
+impl<T: Clone> Clone for Kept<T> {
+    fn clone(&self) -> Kept<T> {
+        Kept::new(self.value.clone())
+    }
+}
+
+impl<T> std::ops::Deref for Kept<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> std::ops::DerefMut for Kept<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        *self.saved.get_mut() = 0;
+        &mut self.value
+    }
+}
+
+/// Which save a [`PathState`] holds: a copy holds none.
+#[derive(Debug, Default)]
+struct SaveId(u64);
+
+impl Clone for SaveId {
+    fn clone(&self) -> SaveId {
+        SaveId(0)
+    }
+}
+
+/// A number no save had before.
+fn next_save() -> u64 {
+    static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// [`Machine::save_path`] and [`Machine::save_into`] from one field list:
 /// `copy` fields are copied, `share` ones kept where the saved state already
 /// points at the live value, `own` ones copied into the saved buffers.
 /// `stack` ones, shared lists a command pushes and pops, are copied into the
 /// saved state's own list, so the live one stays unshared and is changed in place.
+/// `own`, `pool`, `stack` and `table` fields are [`Kept`]: one unchanged since it was
+/// saved into this very state is not copied again. A `table` is refreshed as a `share` one.
 macro_rules! path_fields {
     ($($kind:ident $field:ident: $($live:ident).+;)*) => {
         pub(super) fn save_path(&self) -> PathState {
             let dropping = (self.dropping.clone(), self.dropping_possible, self.dropping_breaks, self.dropping_nested);
-            PathState { $($field: path_fields!(@get $kind self.$($live).+),)* dropping }
+            PathState { $($field: path_fields!(@get $kind self.$($live).+),)* dropping, saved: SaveId(0) }
         }
 
         pub(super) fn save_into(&self, state: &mut PathState) {
-            let PathState { $($field,)* dropping } = state;
-            $(path_fields!(@$kind $field, self.$($live).+);)*
+            let PathState { $($field,)* dropping, saved } = state;
+            let (was, now) = (saved.0, next_save());
+            saved.0 = now;
+            $(path_fields!(@$kind $field, self.$($live).+, (was, now));)*
             dropping.0.clone_from(&self.dropping);
             (dropping.1, dropping.2, dropping.3) = (self.dropping_possible, self.dropping_breaks, self.dropping_nested);
         }
     };
     (@get copy $live:expr) => { $live };
-    (@get $kind:ident $live:expr) => { $live.clone() };
-    (@copy $mine:ident, $live:expr) => { *$mine = $live };
-    (@share $mine:ident, $live:expr) => { $mine.refresh(&$live) };
-    (@own $mine:ident, $live:expr) => { $mine.clone_from(&$live) };
-    (@pool $mine:ident, $live:expr) => { own_scans($mine, &$live) };
-    (@stack $mine:ident, $live:expr) => {
-        match Rc::ptr_eq($mine, &$live) {
-            true => *$mine = Rc::new((*$live).clone()),
-            false => Rc::make_mut($mine).clone_from(&$live),
+    (@get share $live:expr) => { $live.clone() };
+    (@get $kind:ident $live:expr) => { (*$live).clone() };
+    (@copy $mine:ident, $live:expr, $s:expr) => { *$mine = $live };
+    (@share $mine:ident, $live:expr, $s:expr) => { $mine.refresh(&$live) };
+    (@own $mine:ident, $live:expr, $s:expr) => { if $live.save($s) { $mine.clone_from(&$live) } };
+    (@table $mine:ident, $live:expr, $s:expr) => { if $live.save($s) { $mine.refresh(&$live) } };
+    (@pool $mine:ident, $live:expr, $s:expr) => { if $live.save($s) { own_scans($mine, &$live) } };
+    (@stack $mine:ident, $live:expr, $s:expr) => {
+        if $live.save($s) {
+            match Rc::ptr_eq($mine, &$live) {
+                true => *$mine = Rc::new((**$live).clone()),
+                false => Rc::make_mut($mine).clone_from(&$live),
+            }
         }
     };
 }
@@ -3065,6 +3144,9 @@ thread_local! {
 /// (`\csname`) is saved into one an earlier save let go, not copied anew. The spares
 /// keep no tokens, and there are never more than the saves once held.
 fn own_scans(mine: &mut Vec<Accum>, live: &[Accum]) {
+    if mine.is_empty() && live.is_empty() {
+        return;
+    }
     SPARE_SCANS.with_borrow_mut(|spare| {
         while mine.len() > live.len() {
             let mut a = mine.pop().expect("longer");
@@ -3134,19 +3216,30 @@ impl Refresh for Input {
     /// The top frame gets a reader of its own, not a shared one: the command
     /// reads on in it, and a shared reader would be copied then. A frame
     /// below is copied only where it changed.
+    /// Frames below the lowest one changed since the last save into this
+    /// very copy are equal already and not looked at.
     fn refresh(&mut self, live: &Input) {
         self.1.keep(0);
+        let from = match self.1.3.get() {
+            0 => 0,
+            save if save == live.1.3.get() => live.1.4.get().min(self.0.len()),
+            _ => 0,
+        };
         self.0.truncate(live.0.len());
         let top = live.0.len().wrapping_sub(1);
-        for (i, frame) in live.0.iter().enumerate() {
+        for (i, frame) in live.0.iter().enumerate().skip(from) {
             match self.0.get_mut(i) {
                 Some(mine) if i == top => save_top(mine, frame),
-                Some(mine) if !same_frame(mine, frame) => mine.clone_from(frame),
+                Some(mine) if !same_frame(mine, frame) => save_frame(mine, frame),
                 Some(_) => {}
                 None if i == top => self.0.push(own_top(frame)),
                 None => self.0.push(frame.clone()),
             }
         }
+        let save = next_save();
+        self.1.3.set(save);
+        live.1.3.set(save);
+        live.1.4.set(live.0.len());
     }
 }
 
@@ -3182,6 +3275,9 @@ fn own_top(frame: &Frame) -> Frame {
 
 /// [`own_top`] into the frame a start state already holds, its lists reused.
 fn save_top(own: &mut Frame, live: &Frame) {
+    if let (Frame::Tokens { .. }, Frame::Tokens { .. }) = (&*own, live) {
+        return save_frame(own, live);
+    }
     match (own, live) {
         (
             Frame::File { mouth: m, package: p, depth: d, conds: c, eof_seen: e, ends_at: a, calls: k },
@@ -3195,6 +3291,20 @@ fn save_top(own: &mut Frame, live: &Frame) {
         }
         (Frame::Returned(mine), Frame::Returned(toks)) => mine.clone_from(toks),
         (own, live) => *own = own_top(live),
+    }
+}
+
+/// `live` into a frame below the top: a token list's text is kept where it is the same.
+fn save_frame(own: &mut Frame, live: &Frame) {
+    match (own, live) {
+        (
+            Frame::Tokens { toks: t, pos: p, expanding: e, held: h, upper: u, at: a },
+            Frame::Tokens { toks, pos, expanding, held, upper, at },
+        ) => {
+            t.refresh(toks);
+            (*p, *e, *h, *u, *a) = (*pos, *expanding, *held, *upper, *at);
+        }
+        (own, live) => own.clone_from(live),
     }
 }
 
@@ -3294,6 +3404,8 @@ struct PathState {
     script_pending: Option<bool>,
     math_operand: Option<Span>,
     script_groups: Vec<usize>,
+    #[serde(skip)]
+    saved: SaveId,
 }
 /// Where a path stands in the input, for telling when two paths meet: a
 /// file or a token list by what is left to read in it (paths may read
@@ -6727,6 +6839,103 @@ mod refresh_tests {
             assert_eq!(*starts[which].shared(), *starts[which].peek());
         }
         assert!(skipped > 0, "the walk saved twice with no look between");
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::{Frame, Input, Kept, Refresh, next_save};
+    use crate::engine::tex::{Catcode, Span, Tok, Token};
+    use std::rc::Rc;
+
+    /// One step of a random walk: the next seed.
+    fn walk(seed: u64) -> u64 {
+        seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    }
+
+    /// Intuition: a command's start state skips a field nothing wrote since this very
+    /// state took it. A random walk of writes, reads, saves into two reused start states,
+    /// restores by move (the state is gone then) and copies of the live field: after each
+    /// save the state holds the live value. Pins that a write through the field, a copy
+    /// and a restore all forget the save: were one to keep it, a rerun of a command would
+    /// start from a list an earlier command left.
+    #[test]
+    fn a_kept_field_is_copied_unless_unwritten_since_this_save() {
+        let mut live: Kept<Vec<u64>> = Kept::default();
+        let mut starts = [(Vec::new(), 0u64), (Vec::new(), 0u64)];
+        let (mut seed, mut skipped) = (1u64, 0);
+        for step in 1..=10_000u64 {
+            seed = walk(seed);
+            let which = (seed >> 40) as usize % starts.len();
+            match (seed >> 33) % 8 {
+                0 => live.push(step),
+                1 => _ = live.pop(),
+                2 => _ = live.len(),
+                3 => live = live.clone(),
+                4 => {
+                    let (value, _) = std::mem::take(&mut starts[which]);
+                    *live = value;
+                }
+                _ => {
+                    let (mine, was) = &mut starts[which];
+                    let now = next_save();
+                    match live.save((*was, now)) {
+                        true => mine.clone_from(&live),
+                        false => skipped += 1,
+                    }
+                    *was = now;
+                    assert_eq!(*mine, *live, "step {step}");
+                }
+            }
+        }
+        assert!(skipped > 0, "the walk saved twice with no write between");
+    }
+
+    /// Intuition: a start state's input is brought up to the live one from the lowest
+    /// frame changed since this very state took it; the frames below are equal already.
+    /// A random walk of pushes, pops, reads in the top frame, writes to a lower one,
+    /// saves into two reused states, restores by move and copies: after each save the
+    /// state's frames print as the live ones. Pins the mark: were a pop or a write below
+    /// the top to leave it high, a rerun would start with a stale frame.
+    #[test]
+    fn an_input_save_skips_only_frames_unchanged_since_this_save() {
+        let text: Rc<[Token]> =
+            (0..8).map(|i| Token::new(Tok::Chr(char::from(b'a' + i), Catcode::Letter), Span::default())).collect();
+        let frame =
+            |pos| Frame::Tokens { toks: text.clone(), pos, expanding: None, held: 0, upper: false, at: (0, 0, 0) };
+        let show = |input: &Input| format!("{:?}", input.iter().collect::<Vec<_>>());
+        let mut live: Input = [frame(0)].into_iter().collect();
+        let mut starts = [Input::default(), Input::default()];
+        let mut seed = 7u64;
+        for step in 1..=10_000u64 {
+            seed = walk(seed);
+            let which = (seed >> 40) as usize % starts.len();
+            let at = (seed >> 20) as usize % 8;
+            match (seed >> 33) % 9 {
+                0 => live.push(frame(at)),
+                1 if live.len() > 1 => _ = live.pop(),
+                2 => {
+                    if let Some(Frame::Tokens { pos, .. }) = live.last_mut() {
+                        *pos = at;
+                    }
+                }
+                3 if live.len() > 1 => {
+                    let i = at % live.len();
+                    if let Some(Frame::Tokens { pos, .. }) = live.get_mut(i) {
+                        *pos = (*pos + 1) % 8;
+                    }
+                }
+                4 => live = live.clone(),
+                5 => live = std::mem::take(&mut starts[which]),
+                _ => {
+                    starts[which].refresh(&live);
+                    assert_eq!(show(&starts[which]), show(&live), "step {step}");
+                }
+            }
+            if live.is_empty() {
+                live.push(frame(at));
+            }
+        }
     }
 }
 

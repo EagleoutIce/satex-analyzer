@@ -138,7 +138,7 @@ fn select(m: &mut Machine, n: i64) {
     let global = m.prefixes.global;
     m.env.set_value(slot, Value::Int(n), global);
     if let Some(table) = stored(m, n) {
-        let before = std::mem::replace(&mut m.catcodes, table);
+        let before = std::mem::replace(&mut *m.catcodes, table);
         for (character, _) in m.catcodes.diff(&before) {
             m.env.save_catcode(character, before.get(character));
         }
@@ -270,9 +270,9 @@ pub(super) fn print_tokens(m: &mut Machine, print: &Print, span: Span) -> Vec<To
         Some(-2) => string_tokens(&text, span),
         Some(n) if n >= 0 => match stored(m, n) {
             Some(table) => {
-                let saved = std::mem::replace(&mut m.catcodes, table);
+                let saved = std::mem::replace(&mut *m.catcodes, table);
                 let tokens = m.tokenize_at(&text, span);
-                m.catcodes = saved;
+                *m.catcodes = saved;
                 tokens
             }
             None => m.tokenize_at(&text, span),

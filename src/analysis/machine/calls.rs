@@ -1889,7 +1889,7 @@ impl Machine<'_> {
             tail: (self.main_tail, self.main_depth),
             after: self.env.after_len(),
             conds: (self.conds.len(), self.conds.last().map(|c| c.at)),
-            catcodes: self.catcodes.clone(),
+            catcodes: (*self.catcodes).clone(),
             certain: (self.exact(), self.cds.is_empty()),
             cell: self.cell_base,
             pending: (

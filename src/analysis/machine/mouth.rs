@@ -734,7 +734,7 @@ impl<'a> Machine<'a> {
                 self.balance_file(mouth.file, depth);
                 self.balance_conditionals(mouth.file, conds);
                 if let Some((_, outer)) = self.alone.as_ref().filter(|_| mouth.file == self.out.main_file) {
-                    self.within = outer.clone();
+                    *self.within = outer.clone();
                 }
                 if package.is_some() {
                     Rc::make_mut(&mut self.packages).pop();

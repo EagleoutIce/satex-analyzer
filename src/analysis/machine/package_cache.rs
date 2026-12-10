@@ -1699,7 +1699,7 @@ impl Machine<'_> {
             assignments: self.env.assignments,
             page: (self.pages, self.lines_read),
             names: (self.line_seq, self.digits_made),
-            recent_file_spans: self.recent_file_spans.clone(),
+            recent_file_spans: (*self.recent_file_spans).clone(),
             carried: self.carried.clone(),
             facts: FactMaps {
                 absent: self.out.facts.absent.clone(),
@@ -3561,7 +3561,7 @@ impl Machine<'_> {
         if let Some(lists) = &st.lists {
             let mut catcodes = CatcodeTable::latex();
             catcodes.apply(&lists.catcodes);
-            self.catcodes = catcodes;
+            *self.catcodes = catcodes;
             self.end_line = EndLineChar(lists.end_line);
             let from = &before.lists;
             self.loaded = Rc::new([&from.loaded[..], &lists.loaded[..]].concat());
@@ -3621,7 +3621,7 @@ impl Machine<'_> {
         recent.extend(s.recent_file_spans.iter().map(|span| span_in(*span, site)));
         let excess = recent.len().saturating_sub(RECENT_FILE_SPANS);
         recent.drain(..excess);
-        self.recent_file_spans = recent;
+        *self.recent_file_spans = recent;
         self.out.steps = before.steps + s.steps;
         self.out.forks = before.forks + s.forks;
         self.names_in(before, &s.names, site);

@@ -230,7 +230,7 @@ impl Journal {
             self.frozen = Some((std::rc::Rc::new(Chunk { entries, parent: self.frozen.take() }), n));
             self.frozen_len += n;
         }
-        self.clone()
+        Journal { frozen: self.frozen.clone(), frozen_len: self.frozen_len, top: Vec::new() }
     }
 }
 

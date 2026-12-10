@@ -298,7 +298,7 @@ impl<'a> Machine<'a> {
         }
         // Its statements stand at the top, as a main file's do, until the file ends.
         if let Some((_, outer)) = self.alone.as_mut().filter(|_| about.is_some()) {
-            *outer = std::mem::take(&mut self.within);
+            *outer = std::mem::take(&mut *self.within);
         }
         let calls = self.within.len();
         self.input.push(Frame::File { mouth: Rc::new(mouth), package, depth, conds, eof_seen: false, ends_at, calls });

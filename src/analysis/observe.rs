@@ -696,7 +696,7 @@ pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, span: Span) {
         // body is read one level out.
         m.out.document_depth = Some(m.env.group_level().saturating_sub(1) as u16);
         m.out.preamble_cost = Some((m.out.files.len(), m.out.tex_steps()));
-        m.out.preamble = Some(Box::new((m.env.snapshot(), m.catcodes.clone())));
+        m.out.preamble = Some(Box::new((m.env.snapshot(), (*m.catcodes).clone())));
         m.line_sandbox = None;
     } else {
         // `document` itself is not on the stack: `document_depth` already
@@ -1053,7 +1053,7 @@ fn sandbox_run(m: &mut Machine, text: &str) -> Vec<String> {
     if m.line_sandbox.is_none() {
         // A fragment has no `\begin{document}`: its state as it stands.
         if fragment {
-            m.out.preamble = Some(Box::new((m.env.snapshot(), m.catcodes.clone())));
+            m.out.preamble = Some(Box::new((m.env.snapshot(), (*m.catcodes).clone())));
         }
         let sandbox = Machine::sandbox(m.base_cfg, &m.out, crate::analysis::probe::State::Preamble).map(Box::new);
         if fragment {
@@ -1824,7 +1824,7 @@ pub const GLYPH: char = '\u{2b1a}';
 
 pub fn typeset(m: &mut Machine, c: char, span: Span) {
     if m.package().is_some() || m.reading_format() {
-        m.quantity = Quantities::default();
+        *m.quantity = Quantities::default();
         m.text_broken = true;
         return;
     }

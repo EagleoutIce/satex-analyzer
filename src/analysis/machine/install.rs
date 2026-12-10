@@ -439,7 +439,7 @@ impl<'a> Machine<'a> {
                     let definers = cached.definers().to_vec();
                     self.lua.dumped = Rc::new(cached.lua().to_vec());
                     let deltas = cached.install(&mut self.out.interner, &mut self.env);
-                    self.catcodes = self.format_catcodes(&deltas);
+                    *self.catcodes = self.format_catcodes(&deltas);
                     self.replay_calls();
                     self.out.format = Some(FormatInfo {
                         source: source.display().to_string(),
@@ -477,7 +477,7 @@ impl<'a> Machine<'a> {
         let asked: HashSet<(String, LoadKind)> = self.resolver.lookups().map(|(key, _)| key.clone()).collect();
         let plain = self.format_catcodes(&[]);
         // The kernel is read under the table it hands on (see below).
-        self.catcodes = plain.clone();
+        *self.catcodes = plain.clone();
         self.catcodes.at_letter(true);
         let id = self.register_file(source.display().to_string(), LoadKind::Input);
         let below = self.input.len();
@@ -528,7 +528,7 @@ impl<'a> Machine<'a> {
         // 1-31 active on pdfTeX). 128-255 stay letters: satex reads characters,
         // where utf8.def makes the bytes active.
         let kernel: Vec<(char, u8)> = self.catcodes.diff(&plain).into_iter().filter(|(c, _)| c.is_ascii()).collect();
-        self.catcodes = self.format_catcodes(&kernel);
+        *self.catcodes = self.format_catcodes(&kernel);
         let preload_truncated = self.run_preload();
         let sites: Vec<(u32, u16, u32, u32)> = {
             let mut seen: HashMap<Sym, Span> = HashMap::default();
@@ -927,7 +927,7 @@ will look undefined",
         // a built run forked 50x more than a cached one on the same document).
         self.call_runs = Default::default();
         (self.memos, self.memo_codes, self.memo_seen) = Default::default();
-        self.call_recs = Rc::default();
+        *self.call_recs = Rc::default();
         self.set_memo_floor(None);
         self.scratch = Scratch::default();
         self.carried = Carried::default();

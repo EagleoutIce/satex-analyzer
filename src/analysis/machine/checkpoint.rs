@@ -1127,7 +1127,7 @@ impl Machine<'_> {
         [
             // An exact splice carries the names bound otherwise, where the rest reads none ([`Machine::splice`]).
             (!self.env.alike(&old.env, (since.0, since.1), lax), "bindings"),
-            (self.catcodes != old.catcodes, "catcodes"),
+            (*self.catcodes != *old.catcodes, "catcodes"),
             (self.conds.len() != old.conds.len(), "conditionals"),
             (!Rc::ptr_eq(&self.outputs, &old.outputs) && self.outputs != old.outputs, "files written"),
             (!Rc::ptr_eq(&self.pending, &old.pending) && self.pending != old.pending, "writes held"),

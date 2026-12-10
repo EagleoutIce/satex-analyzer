@@ -64,7 +64,7 @@ impl<'a> Machine<'a> {
             let budget = self.cfg.limits.replay_steps.max(self.cfg.limits.probe_steps.saturating_mul(20));
             self.run_line_budget("\\begin{document}", budget);
         }
-        (self.env.snapshot(), self.catcodes.clone())
+        (self.env.snapshot(), (*self.catcodes).clone())
     }
 
     /// [`Machine::run_call`] from `state`, leaving no input behind for the next call.
@@ -74,7 +74,7 @@ impl<'a> Machine<'a> {
         sym: Sym,
         args: &[Token],
     ) -> crate::analysis::probe::Watch {
-        (self.env, self.catcodes) = (state.0.snapshot(), state.1.clone());
+        (self.env, *self.catcodes) = (state.0.snapshot(), state.1.clone());
         let (input, conds) = (self.input.len(), self.conds.len());
         let watch = self.run_call(sym, args, ".");
         while self.input.len() > input {
