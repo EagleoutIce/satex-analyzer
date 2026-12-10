@@ -28,7 +28,7 @@ impl<'a> Machine<'a> {
         if !meaning.is_relax() {
             crate::analysis::observe::defined_name(self, name);
         }
-        let spelled = self.name(name).to_string();
+        let spelled = self.out.interner.name_rc(name);
         crate::analysis::observe::version_record(self, &spelled, &meaning);
         crate::analysis::observe::color_def(self, &spelled, &meaning, by, span);
         crate::analysis::observe::list_item(self, &spelled, &meaning);
@@ -37,17 +37,8 @@ impl<'a> Machine<'a> {
         }
         let prefixes = self.take_prefixes();
         let global = prefixes.global;
-        let own_name = self.name_token.take().is_some_and(|t| {
-            let named = match t.tok {
-                Tok::Cs(sym) => sym == name,
-                Tok::Chr(c, Catcode::Active) => self.active_sym(c) == name,
-                _ => false,
-            };
-            named
-                && self.own_file(t.span.file)
-                && !self.carried.foreign_names.contains(&(name, t.span))
-                && self.written_since(t.span, name)
-        });
+        // Whether the document spelled the name: asked only when a fact is made.
+        let name_token = self.name_token.take();
         let (redefines, relative) = match self.redefines_hint.take() {
             Some((hinted, before)) if hinted == name => before,
             _ => self.redefines(name),
@@ -89,7 +80,7 @@ impl<'a> Machine<'a> {
             && !self.on_paths()
             && !self.after_maybe_end()
             && !mac.as_ref().is_some_and(|m| self.has_unknown(&m.replacement_text));
-        let environment = (spelled == "@currenvir").then(|| crate::analysis::observe::current_environment(self));
+        let environment = (&*spelled == "@currenvir").then(|| crate::analysis::observe::current_environment(self));
         // One of several names was defined: each may now mean it. So may
         // each name typed text lists: its first token is one of them.
         let token = Token::new(Tok::Cs(name), span);
@@ -180,7 +171,7 @@ impl<'a> Machine<'a> {
                 binding.value = old.value.clone();
             }
             binding.certain = certain;
-            binding.defs = self.def_sites(name, node).into();
+            binding.defs = self.def_sites(name, node);
             self.env.set(name, binding, global);
         }
         if let Some(outer) = environment {
@@ -223,6 +214,17 @@ impl<'a> Machine<'a> {
         // it may not.
         if existing.is_none() || self.package_capture.is_some() || context_is_new {
             {
+                let own_name = name_token.is_some_and(|t| {
+                    let named = match t.tok {
+                        Tok::Cs(sym) => sym == name,
+                        Tok::Chr(c, Catcode::Active) => self.active_sym(c) == name,
+                        _ => false,
+                    };
+                    named
+                        && self.own_file(t.span.file)
+                        && !self.carried.foreign_names.contains(&(name, t.span))
+                        && self.written_since(t.span, name)
+                });
                 // What LaTeX calls a counter is a count register in the
                 // namespace `\value` reads (ltcounts), and a length is a
                 // skip register (`\newlength` is `\newskip`).

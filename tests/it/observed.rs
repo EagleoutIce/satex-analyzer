@@ -815,3 +815,22 @@ fn a_bbl_file_has_no_findings_of_its_own() {
     assert!(all.iter().any(|r| place(r).ends_with("bbl.tex")), "{all:?}");
     cleanup("bbl");
 }
+
+/// Intuition: a group end puts back the categories saved inside it, so `@` stops being a letter
+/// where a group that ran `\makeatletter` ends, and a group that changed none notes nothing. Pins
+/// the group end's letter check (compared as one block, masks only when the categories differ).
+#[test]
+fn a_group_end_restores_letters_it_changed_only() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        "\\documentclass{article}\n\\begin{document}\n\\begingroup\\makeatletter\\endgroup\nx\n\\begingroup\\catcode`\\@=11 \\begingroup\\endgroup\\endgroup\n\\end{document}\n",
+    );
+    let main: Vec<(u32, char, bool)> = (analysis.facts.letters.iter())
+        // Lines 3 to 5: `\begin` and `\end` flip letters of their own.
+        .filter(|(s, ..)| s.file == analysis.main_file && (3..=5).contains(&s.line))
+        .map(|(s, c, l)| (s.line, *c, *l))
+        .collect();
+    assert_eq!(main, [(3, '@', true), (3, '@', false), (5, '@', true), (5, '@', false)], "{main:?}");
+}

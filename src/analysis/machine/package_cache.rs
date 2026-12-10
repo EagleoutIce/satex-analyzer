@@ -2087,6 +2087,7 @@ impl Machine<'_> {
             skip_log: _,
             missing_prompt: _,
             letters_depth: _,
+            currenvir: _,
         } = self;
         Rest {
             input,

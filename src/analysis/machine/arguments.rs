@@ -230,8 +230,7 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn read_argument(&mut self) -> Vec<Token> {
-        self.skip_spaces();
-        match self.next_token() {
+        match self.next_non_space() {
             None => Vec::new(),
             Some(t) if t.is_cat(Catcode::Begin) => {
                 self.note_shape(t.span, "{}");

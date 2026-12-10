@@ -116,19 +116,23 @@ impl<'a> Machine<'a> {
     /// the read to it, with nothing changed but a top frame no longer shared.
     #[inline]
     pub(super) fn list_token(&mut self) -> Option<Token> {
-        let steps = self.out.steps;
-        if self.halted
-            || steps >= self.cfg.limits.steps
-            || steps.wrapping_sub(self.checked_at) >= CHECK_INTERVAL
-            || (steps + 1) & PAUSE_MASK == 0
-            || self.scan_stop.is_some()
-            || self.scan_cut
-            || self.guard_seen.cut
-            || self.call_rec_ends()
-        {
+        if !self.list_ready(0) {
             return None;
         }
         let timed = self.out.timings.is_enabled();
+        // A put-back frame read out goes as `take_token` drops it: no token behind it is a reread.
+        if !timed && matches!(self.input.last(), Some(Frame::Returned(back)) if back.is_empty()) {
+            self.uncounted.clear();
+            self.pop_frame();
+            if self.call_rec_ends() {
+                return None;
+            }
+            let Some(Frame::Tokens { toks, pos, .. }) = self.input.last_mut() else { return None };
+            let t = *toks.get(*pos)?;
+            *pos += 1;
+            self.last_file = None;
+            return Some(self.counted_read(t));
+        }
         let again = match self.input.last() {
             Some(Frame::Returned(_)) => !timed && self.reread_now(),
             Some(Frame::Tokens { .. }) => self.reread_now(),
@@ -145,10 +149,21 @@ impl<'a> Machine<'a> {
             Frame::Returned(_) if !timed => self.pop_returned()?,
             _ => return None,
         };
-        if !again {
-            self.out.steps += 1;
-            self.read += 1;
+        if again {
+            return Some(self.uncounted_read(t));
         }
+        Some(self.counted_read(t))
+    }
+
+    #[inline]
+    fn counted_read(&mut self, t: Token) -> Token {
+        self.out.steps += 1;
+        self.read += 1;
+        self.uncounted_read(t)
+    }
+
+    #[inline]
+    fn uncounted_read(&mut self, t: Token) -> Token {
         if self.out.timings.is_enabled() {
             self.out.timings.count_token();
         }
@@ -157,7 +172,58 @@ impl<'a> Machine<'a> {
         if t.span.file == self.out.main_file {
             self.out.timings.at_main_line(t.span.line);
         }
-        Some(t)
+        t
+    }
+
+    /// Whether a read from the token list on top, `extra` frames above the input as it stands,
+    /// is only that: no budget check or pause due, no cut, no recording that ends.
+    #[inline]
+    fn list_ready(&self, extra: usize) -> bool {
+        let steps = self.out.steps;
+        !(self.halted
+            || steps >= self.cfg.limits.steps
+            || steps.wrapping_sub(self.checked_at) >= CHECK_INTERVAL
+            || (steps + 1) & PAUSE_MASK == 0
+            || self.scan_stop.is_some()
+            || self.scan_cut
+            || self.guard_seen.cut
+            || self.call_rec_ends_above(extra))
+    }
+
+    /// The token after blanks, as [`Machine::skip_spaces`] then [`Machine::next_token`] read it.
+    pub(super) fn next_non_space(&mut self) -> Option<Token> {
+        let t = loop {
+            match self.next_token() {
+                None => return self.next_token(),
+                Some(t) if t.is_space() => {}
+                Some(t) => break t,
+            }
+        };
+        // An opening brace read again at once: what `unread_uncounted` and the read after it
+        // leave, without the put-back frame, where that read would be a list read.
+        if !t.is_cat(Catcode::Begin)
+            || t.span.col & Span::TAG != 0
+            || self.out.timings.is_enabled()
+            || !self.uncounted.is_empty()
+        {
+            self.unread_uncounted(t);
+            return self.next_token();
+        }
+        self.noexpanded = None;
+        if self.last_file == Some(t.span.file) {
+            self.note_given_back(t.span);
+        }
+        self.end_used_up_lists();
+        self.held_tokens += 1;
+        if !self.list_ready(1) {
+            self.count_brace(&t, -1);
+            self.push_returned(std::slice::from_ref(&t));
+            self.uncounted.push(t);
+            return self.next_token();
+        }
+        self.reread = true;
+        self.given_back(t);
+        Some(self.uncounted_read(t))
     }
 
     /// The newest token of the put-back frame on top. An emptied frame stays until
@@ -671,16 +737,21 @@ impl<'a> Machine<'a> {
         // put back, which closes the group from there (§ 1100).
         // An emptied put-back frame goes too (§ 325): a call pushed on it
         // would share it with its caller, who then reads what the call puts back.
-        while match self.input.last() {
-            Some(Frame::Tokens { toks, pos, expanding, upper, .. }) => {
+        while self.input.last().is_some_and(|f| self.used_up(f)) {
+            self.pop_frame();
+        }
+    }
+
+    /// Whether [`Machine::end_used_up_lists`] pops `frame`.
+    fn used_up(&self, frame: &Frame) -> bool {
+        match frame {
+            Frame::Tokens { toks, pos, expanding, upper, .. } => {
                 *pos >= toks.len()
                     && *expanding != Some(self.pseudo_file)
                     && !(*expanding == Some(self.output_sym) && !*upper && self.output_active())
             }
-            Some(Frame::Returned(t)) => t.is_empty(),
+            Frame::Returned(t) => t.is_empty(),
             _ => false,
-        } {
-            self.pop_frame();
         }
     }
 
@@ -729,9 +800,26 @@ impl<'a> Machine<'a> {
         if self.last_file == Some(token.span.file) {
             self.note_given_back(token.span);
         }
+        self.put_back(std::slice::from_ref(&token));
+    }
+
+    /// [`Machine::end_used_up_lists`], then [`Machine::push_returned`], held. The put-back frame a
+    /// token was just read from takes them again where nothing below it is used up: what
+    /// popping and pushing it would leave.
+    fn put_back(&mut self, tokens: &[Token]) {
+        let n = self.input.len();
+        if matches!(self.input.last(), Some(Frame::Returned(back)) if back.is_empty())
+            && n > 1
+            && !self.used_up(&self.input[n - 2])
+            && let Some(Frame::Returned(back)) = self.input.last_mut()
+        {
+            back.extend(tokens.iter().rev().copied());
+            self.held_tokens += tokens.len();
+            return;
+        }
         self.end_used_up_lists();
-        self.held_tokens += 1;
-        self.push_returned(std::slice::from_ref(&token));
+        self.held_tokens += tokens.len();
+        self.push_returned(tokens);
     }
 
     /// Puts `tokens` back in reverse, into the top frame if it holds
@@ -784,9 +872,7 @@ impl<'a> Machine<'a> {
         for t in tokens.iter().filter(|t| last_file == Some(t.span.file)) {
             self.note_given_back(t.span);
         }
-        self.end_used_up_lists();
-        self.held_tokens += tokens.len();
-        self.push_returned(tokens);
+        self.put_back(tokens);
     }
 
     /// The position of the file the next read takes from, when no token list
@@ -836,6 +922,10 @@ impl<'a> Machine<'a> {
     /// The next token, left where it is. A look, not a read of TeX's: it takes no step, so
     /// tokens put back in front of it later do not make its read count twice.
     pub fn peek(&mut self) -> Option<Token> {
+        if let Some(t) = self.given_char() {
+            self.look_again(t, false);
+            return Some(t);
+        }
         let (steps, read) = (self.out.steps, self.read);
         let t = self.next_token()?;
         let again = self.out.steps == steps;
@@ -847,6 +937,41 @@ impl<'a> Machine<'a> {
             self.unread(t)
         }
         Some(t)
+    }
+
+    /// The character on top of a put-back frame, where reading it would be a plain list read and
+    /// putting it back would leave the frame as it stands.
+    pub(crate) fn given_char(&self) -> Option<Token> {
+        let n = self.input.len();
+        let Some(Frame::Returned(back)) = self.input.last() else { return None };
+        let &t = back.last()?;
+        let plain = matches!(t.tok, Tok::Chr(_, cat) if cat != Catcode::Active && cat != Catcode::Tab);
+        (plain
+            && t.span.col & Span::TAG == 0
+            && !self.out.timings.is_enabled()
+            && self.list_ready(0)
+            && !(back.len() == 1 && n > 1 && self.used_up(&self.input[n - 2])))
+        .then_some(t)
+    }
+
+    /// What reading [`Machine::given_char`] `t` and putting it back leave, the frame as it
+    /// stands: a read counted as TeX's where `counted`, else a look as [`Machine::peek`]'s.
+    pub(crate) fn look_again(&mut self, t: Token, counted: bool) {
+        let again = self.reread_now();
+        self.given_back(t);
+        if counted && !again {
+            self.out.steps += 1;
+            self.read += 1;
+        }
+        self.uncounted_read(t);
+        self.noexpanded = None;
+        if self.last_file == Some(t.span.file) {
+            self.note_given_back(t.span);
+        }
+        self.held_tokens += 1;
+        if !counted && again {
+            self.uncounted.push(t);
+        }
     }
 
     pub fn push_tokens(&mut self, toks: Rc<[Token]>) {
@@ -1056,18 +1181,23 @@ impl<'a> Machine<'a> {
         if nest.is_some_and(|n| n.level) && self.mode.meets(crate::engine::mode::Modes::HORIZONTAL) {
             self.end_graf();
         }
-        let before = self.letters_depth.map(|_| self.letters());
+        // Compared whole first: a group end rarely restores a category.
+        let before = self.letters_depth.map(|_| self.catcodes.ascii_low());
         let level = self.env.group_level();
         let popped = self.env.pop_group(&mut self.catcodes);
         let plain = kind == GroupKind::SemiSimple && nest.is_none() && popped.as_ref().is_some_and(Vec::is_empty);
         self.restore_box_chars();
-        if let Some(before) = before {
-            let now = self.letters();
-            for c in before.iter().filter(|c| !now.contains(c)) {
-                self.note_letter(*c, false);
+        if let Some(cats) = before {
+            let now = self.catcodes.ascii_low();
+            let (before, now) = match cats == now {
+                true => (0, 0),
+                false => (super::assign::letter_mask(&cats), super::assign::letter_mask(&now)),
+            };
+            for c in super::assign::mask_chars(before & !now) {
+                self.note_letter(c, false);
             }
-            for c in now.iter().filter(|c| !before.contains(c)) {
-                self.note_letter(*c, true);
+            for c in super::assign::mask_chars(now & !before) {
+                self.note_letter(c, true);
             }
             if self.letters_depth.is_some_and(|d| self.env.depth() < d) {
                 self.letters_depth = None;

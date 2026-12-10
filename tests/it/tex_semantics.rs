@@ -826,3 +826,28 @@ fn covers(src: &str, expected: i64) {
         "\\R: {got}"
     );
 }
+
+// Scans that look at a character given back and read it again (tex.web §§ 325, 407, 453-458):
+// the mouth reads and puts it back without a new frame, so these pin the values such reads give.
+pin! {
+    /// The unit after digits that ended a macro's text: the frame below the put-back token is used up.
+    mo_unit_after_list_end: r#"\def\a{1}\dimen0=\a pt \edef\R{\the\dimen0}"# => "1.0pt";
+    /// Keywords match either case (tex.web § 407): `em`, `ex`, `px`, `true` are rejected at the given-back `P`.
+    mo_unit_upper: r#"\dimen0=2PT \edef\R{\the\dimen0}"# => "2.0pt";
+    /// `true` matches after the rejected unit keywords (tex.web § 457).
+    mo_unit_true: r#"\dimen0=3truept \edef\R{\the\dimen0}"# => "3.0pt";
+    /// A unit other than `pt` after `pt` itself is rejected (tex.web § 458).
+    mo_unit_pc: r#"\dimen0=1pc \edef\R{\the\dimen0}"# => "12.0pt";
+    /// `sp` after all others (tex.web § 458).
+    mo_unit_sp: r#"\dimen0=65536sp \edef\R{\the\dimen0}"# => "1.0pt";
+    /// A decimal point after the digits (tex.web § 452).
+    mo_unit_point: r#"\dimen0=1.5pt \edef\R{\the\dimen0}"# => "1.5pt";
+    /// A blank ends the digits and is no part of the unit (tex.web § 443).
+    mo_unit_blank: r#"\dimen0=1 pt \edef\R{\the\dimen0}"# => "1.0pt";
+    /// `plus` and `minus` after a unit (tex.web § 461).
+    mo_glue_plus: r#"\skip0=1pt plus2pt minus 3pt\edef\R{\the\skip0}"# => "1.0pt plus 2.0pt minus 3.0pt";
+    /// `by` rejected at a digit, then read as the number (tex.web § 1237).
+    mo_advance_by: r#"\count1=5 \advance\count1 by 2 \advance\count1 3 \edef\R{\the\count1}"# => "10";
+    /// Blanks before a braced argument, which is read again after the blank skip (tex.web § 392).
+    mo_arg_blanks: r#"\def\f#1#2{\def\R{#1#2}}\f {x} {y}"# => "xy";
+}

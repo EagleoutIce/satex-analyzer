@@ -87,7 +87,7 @@ pub type Defs = smallvec::SmallVec<[NodeId; 2]>;
 
 /// What a control sequence is bound to: its [`Meaning`], [`Value`], and the
 /// [`NodeId`]s that defined it. [`Env`] stores one per active [`Sym`].
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Binding {
     pub meaning: Meaning,
     pub value: Value,
@@ -99,6 +99,20 @@ pub struct Binding {
     /// `meaning` is then unknown, which is what code that ignores this set sees.
     #[serde(with = "crate::fixed::shared::opt")]
     pub may: Option<std::rc::Rc<[Meaning]>>,
+}
+
+// By hand: SmallVec's own clone collects item by item, `from_slice` copies (bindings are cloned on every write).
+impl Clone for Binding {
+    fn clone(&self) -> Self {
+        Self {
+            meaning: self.meaning.clone(),
+            value: self.value.clone(),
+            defs: Defs::from_slice(&self.defs),
+            certain: self.certain,
+            global: self.global,
+            may: self.may.clone(),
+        }
+    }
 }
 
 impl Binding {
@@ -2098,7 +2112,8 @@ impl Env {
         }
         let current = self.marks.len() as u32;
         if current > 0 && self.level[i] != current {
-            let old = self.slots[i].clone();
+            // Moved, not copied: the slot takes the new binding below.
+            let old = self.slots[i].take();
             if self.tracking.get() {
                 let mut reads = self.reads.borrow_mut();
                 let written = reads.written.get(&sym.0).copied().unwrap_or(0);

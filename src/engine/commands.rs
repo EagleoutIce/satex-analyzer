@@ -195,6 +195,8 @@ const FONT_FIELDS: [&str; 11] =
 const FONT_ROWS: usize = FONT_FIELDS.len();
 /// The code tables [`name_cell`] gives a row each.
 const CODE_TABLES: [&str; 5] = ["lccode", "uccode", "sfcode", "mathcode", "delcode"];
+/// The names code spells out that are read per assignment or per call ([`name_cell`]'s last row).
+const LITERALS: [&str; 3] = ["globaldefs", "@nodocument", "endlinechar"];
 
 /// `\fontdimen`s with a row each, fonts and characters with a column each.
 const CELL_PARAMS: u64 = 16;
@@ -216,6 +218,9 @@ pub(crate) fn name_cell((kind, text, n): &crate::engine::tex::NameKey) -> Option
             (PARAMS + (n & 0xffff_ffff) as usize, n >> 32, CELL_FONTS)
         }
         KeyKind::Code => (CODES + code_row(text.0)?, *n, CELL_CHARS),
+        KeyKind::Literal => {
+            (CODES + CODE_TABLES.len(), LITERALS.iter().position(|x| *x == text.0)? as u64, LITERALS.len() as u64)
+        }
         _ => return None,
     };
     (col < limit).then_some((row, col as usize))
@@ -2657,7 +2662,7 @@ impl Machine<'_> {
         }
         let stream = stream.expect("an open stream has a number");
         let mut line = self.take_stream_line(stream).unwrap_or_default();
-        let sym = self.intern("endlinechar");
+        let sym = self.intern_static("endlinechar");
         let end_line = self.env.value(sym).as_int();
         if let Some(Ok(c)) = end_line.map(u8::try_from) {
             line.push(char::from(c));

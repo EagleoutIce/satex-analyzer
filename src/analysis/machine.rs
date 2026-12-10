@@ -2505,6 +2505,8 @@ pub struct Machine<'a> {
     /// The group depth a punctuation character's letter status first changed
     /// at: group ends from there may restore it ([`Machine::letters`]).
     letters_depth: Option<usize>,
+    /// `\@currenvir`'s name and its last text as a string: read at every group end.
+    pub(crate) currenvir: (Option<Sym>, Option<(Rc<MacroDef>, Rc<str>)>),
     /// Replaces `Config::max_steps` while the format is being read.
     budget: Option<u64>,
     /// Lines in `latex.ltx`, while it is being interpreted: the denominator

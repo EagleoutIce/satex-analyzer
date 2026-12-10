@@ -619,7 +619,7 @@ impl<'a> Machine<'a> {
         if let Some((_, at)) = self.file_call
             && let Some(name) = crate::analysis::observe::current_environment(self).filter(|n| !n.is_empty())
         {
-            self.occurrence(OccKind::EndEnvironment, name, None, at);
+            self.occurrence(OccKind::EndEnvironment, name.to_string(), None, at);
         }
         while !self.input.is_empty() {
             self.pop_frame();

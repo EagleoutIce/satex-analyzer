@@ -656,15 +656,15 @@ impl<'a> Machine<'a> {
     /// just `node`, or `node` added to the sites already there when the
     /// definition is made under an undecided condition and the analysis has
     /// to keep the arms it has already walked as possible.
-    pub(super) fn def_sites(&self, name: Sym, node: NodeId) -> Vec<NodeId> {
+    pub(super) fn def_sites(&self, name: Sym, node: NodeId) -> crate::engine::env::Defs {
         if self.cds.is_empty() {
-            return vec![node];
+            return smallvec::smallvec![node];
         }
         let mut defs = self.env.link_defs(name);
         if !defs.contains(&node) {
             defs.push(node);
         }
-        defs.into_vec()
+        defs
     }
 
     /// `\⟨x⟩` and `\end⟨x⟩` defined at one place are an environment

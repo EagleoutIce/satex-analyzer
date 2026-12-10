@@ -235,6 +235,7 @@ impl<'a> Machine<'a> {
             halted: false,
             missing_prompt: false,
             letters_depth: None,
+            currenvir: Default::default(),
             budget: None,
             format_progress: None,
             building_kernel: false,

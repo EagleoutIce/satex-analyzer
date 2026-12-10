@@ -875,6 +875,12 @@ impl Interner {
         let at = self.base.names.get(i).or_else(|| self.names.get(i - self.base.names.len()));
         at.map(|r| &**r).unwrap_or("?")
     }
+    /// [`Interner::name`], shared: held across a mutation without a copy.
+    pub fn name_rc(&self, s: Sym) -> Rc<str> {
+        let i = s.0 as usize;
+        let at = self.base.names.get(i).or_else(|| self.names.get(i - self.base.names.len()));
+        at.cloned().unwrap_or_else(|| Rc::from("?"))
+    }
     /// `\foo`, as TeX prints it (tex.web § 49).
     pub fn cs(&self, s: Sym) -> String {
         let name = self.name(s);
@@ -1066,6 +1072,12 @@ impl CatcodeTable {
         }
         table.wide_default = Catcode::Letter;
         table
+    }
+
+    /// The categories of the codes below 128, as [`CatcodeTable::get`] gives them, as bytes:
+    /// two compare as one block.
+    pub fn ascii_low(&self) -> [u8; 128] {
+        std::array::from_fn(|i| self.ascii[i] as u8)
     }
 
     pub fn get(&self, c: char) -> Catcode {

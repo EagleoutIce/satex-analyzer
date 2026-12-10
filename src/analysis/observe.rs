@@ -7,6 +7,7 @@ use crate::analysis::machine::Machine;
 use crate::analysis::roles::Ty;
 use crate::engine::builtins::{Cond, OccKind, PdfOp, Primitive};
 use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Sym, Tok, Token, group_end};
+use std::rc::Rc;
 
 /// TeX read the token at `span` as `ty`: a fact of the user's own files.
 pub fn arg_type(m: &mut Machine, span: Span, ty: Ty) {
@@ -657,25 +658,37 @@ pub fn warned(m: &mut Machine, text: &str, span: Span) {
 
 /// The environment the kernel is in: `\begin{x}` sets `\@currenvir` to `x`
 /// inside the group it opens (latex.ltx).
-pub fn current_environment(m: &mut Machine) -> Option<String> {
-    let sym = m.out.interner.lookup("@currenvir")?;
+pub fn current_environment(m: &mut Machine) -> Option<Rc<str>> {
+    let sym = match m.currenvir.0.filter(|&s| m.name(s) == "@currenvir") {
+        Some(sym) => sym,
+        None => m.out.interner.lookup("@currenvir")?,
+    };
+    m.currenvir.0 = Some(sym);
     let crate::engine::tex::Meaning::Macro(mac) = m.env.observed_meaning(sym) else { return None };
-    Some(m.text_of(&mac.replacement_text))
+    // The text of the same definition is the same: kept with it, so the address stays its own.
+    if let Some((had, text)) = &m.currenvir.1
+        && std::rc::Rc::ptr_eq(had, &mac)
+    {
+        return Some(text.clone());
+    }
+    let text: Rc<str> = m.text_of(&mac.replacement_text).into();
+    m.currenvir.1 = Some((mac, text.clone()));
+    Some(text)
 }
 
 /// `\begin{x}` sets `\@currenvir` to `x` in the group it opens (latex.ltx):
 /// a new value there is an environment beginning. `\begin{document}`
 /// starts the document.
-pub fn environment_opened(m: &mut Machine, outer: Option<String>, span: Span) {
+pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, span: Span) {
     let Some(name) = current_environment(m).filter(|n| !n.is_empty()) else { return };
-    if outer.as_deref() == Some(name.as_str()) && name != "document" {
+    if outer.as_deref() == Some(&*name) && &*name != "document" {
         return;
     }
     if m.reading_format() {
         return;
     }
     let at = m.file_call.map_or(span, |(_, at)| at);
-    if name == "document" {
+    if &*name == "document" {
         if m.out.document_depth.is_some() {
             return;
         }
@@ -692,7 +705,7 @@ pub fn environment_opened(m: &mut Machine, outer: Option<String>, span: Span) {
         let sym = m.intern(&name);
         crate::push_shared(&mut m.env_stack, sym);
     }
-    if let Some(node) = m.occurrence(OccKind::BeginEnvironment, name.clone(), None, at) {
+    if let Some(node) = m.occurrence(OccKind::BeginEnvironment, name.to_string(), None, at) {
         let sym = m.intern(&name);
         m.reads_definition_of(node, sym);
     }
@@ -700,11 +713,12 @@ pub fn environment_opened(m: &mut Machine, outer: Option<String>, span: Span) {
 
 /// A group closed: when `\@currenvir` differs outside it, the group was an
 /// environment's, and the environment ended here.
-pub fn environment_closed(m: &mut Machine, inner: Option<String>, span: Span) {
+pub fn environment_closed(m: &mut Machine, inner: Option<Rc<str>>, span: Span) {
     let Some(inner) = inner.filter(|name| !name.is_empty()) else { return };
-    if current_environment(m).as_deref() == Some(inner.as_str()) {
+    if current_environment(m).is_some_and(|now| Rc::ptr_eq(&now, &inner) || now == inner) {
         return;
     }
+    let inner = inner.to_string();
     if inner != "document" {
         let sym = m.intern(&inner);
         if let Some(pos) = m.env_stack.iter().rposition(|s| *s == sym) {

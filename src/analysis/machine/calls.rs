@@ -1167,7 +1167,12 @@ impl Machine<'_> {
     /// Whether the innermost recording ends before the next read: checked per token.
     #[inline]
     pub(crate) fn call_rec_ends(&self) -> bool {
-        self.call_recs.last().is_some_and(|rec| self.input.len() <= rec.base)
+        self.call_rec_ends_above(0)
+    }
+
+    /// [`Machine::call_rec_ends`] with `extra` frames pushed on the input.
+    pub(crate) fn call_rec_ends_above(&self, extra: usize) -> bool {
+        self.call_recs.last().is_some_and(|rec| self.input.len() + extra <= rec.base)
     }
 
     /// Called before `\\ignorespaces` reads on. A call that ends in it is

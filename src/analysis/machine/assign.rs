@@ -89,7 +89,7 @@ impl<'a> Machine<'a> {
             false => value.render(),
         });
         binding.value = value;
-        binding.defs = self.def_sites(name, node).into();
+        binding.defs = self.def_sites(name, node);
         binding.certain = self.cds.is_empty();
         self.env.set(name, binding, global);
         self.record_with(Step::Assign, name, span, || shown);
@@ -108,7 +108,7 @@ impl<'a> Machine<'a> {
         }
         let sites = self.def_sites(name, node);
         if let Some(mut binding) = self.env.get(name).cloned() {
-            binding.defs = sites.into();
+            binding.defs = sites;
             self.env.set(name, binding, global);
         }
     }
@@ -130,10 +130,7 @@ impl<'a> Machine<'a> {
 
     /// The punctuation characters that are letters now: `@` after `\makeatletter`.
     pub(super) fn letters(&self) -> Vec<char> {
-        (b'!'..=b'~')
-            .map(char::from)
-            .filter(|c| c.is_ascii_punctuation() && self.catcodes.get(*c) == Catcode::Letter)
-            .collect()
+        mask_chars(letter_mask(&self.catcodes.ascii_low())).collect()
     }
 
     /// `character` became a letter or stopped being one, at the user's line that caused it.
@@ -266,11 +263,26 @@ impl<'a> Machine<'a> {
     /// `\endlinechar` is an integer parameter like any other, so the end of
     /// a group restores it (tex.web § 236). The mouth follows the table.
     pub(crate) fn sync_end_line(&mut self) {
-        let sym = self.intern("endlinechar");
+        let sym = self.intern_static("endlinechar");
         // A copy kept in step with the parameter, not a use of it: a package
         // cache keys on the copy itself.
         if let Some(value) = self.env.slot_value(sym).and_then(|v| i32::try_from(v).ok()) {
             self.end_line = EndLineChar(value);
         }
     }
+}
+
+/// [`Machine::letters`] of the categories below 128, a bit per code.
+pub(super) fn letter_mask(cats: &[u8; 128]) -> u128 {
+    let letter = Catcode::Letter as u8;
+    (b'!'..=b'~').filter(|&c| c.is_ascii_punctuation() && cats[c as usize] == letter).fold(0, |m, c| m | 1 << c)
+}
+
+/// The characters of a [`letter_mask`], in code order.
+pub(super) fn mask_chars(mut mask: u128) -> impl Iterator<Item = char> {
+    std::iter::from_fn(move || {
+        let c = (mask != 0).then(|| char::from(mask.trailing_zeros() as u8));
+        mask &= mask.wrapping_sub(1);
+        c
+    })
 }

@@ -1129,7 +1129,10 @@ impl Machine<'_> {
                             None => self.abs.take(),
                         };
                         let whole = self.abs_from.map(|from| from.0);
-                        if backed_up && let Some(point) = self.next_token() {
+                        let given = self.given_char().filter(|t| !matches!(t.tok, Tok::Chr('.' | ',', _)));
+                        if backed_up && let Some(t) = given {
+                            self.look_again(t, true);
+                        } else if backed_up && let Some(point) = self.next_token() {
                             if matches!(point.tok, Tok::Chr('.' | ',', Catcode::Other)) {
                                 let printed;
                                 (fractions, printed) = self.scan_fraction();
@@ -1678,7 +1681,9 @@ impl Machine<'_> {
             return (value, order);
         }
         // tex.web § 455: a unit may be an internal quantity, `em` or `ex`.
-        if let Some(token) = self.next_non_blank_x_token() {
+        if let Some(t) = self.given_char().filter(|t| !t.is_space()) {
+            self.look_again(t, true);
+        } else if let Some(token) = self.next_non_blank_x_token() {
             match self.scan_internal(token) {
                 Some((kind, unit)) => {
                     let unit = unit.and_then(|v| v.as_dimen());
@@ -1875,6 +1880,15 @@ impl Machine<'_> {
         let mut read: smallvec::SmallVec<[Token; 4]> = smallvec::SmallVec::new();
         let mut wanted = keyword.chars();
         let mut want = wanted.next();
+        // A given-back character, neither the first letter nor a blank: read and put back in place.
+        if let Some(letter) = want
+            && let Some(t) = self.given_char()
+            && !matches!(t.tok, Tok::Chr(c, cat) if cat == Catcode::Space || c == letter || c == letter.to_ascii_uppercase())
+        {
+            self.look_again(t, true);
+            self.probe_scans(t, keyword);
+            return false;
+        }
         while let Some(letter) = want {
             let Some(token) = self.next_x_token() else {
                 self.unread_all(&read);
