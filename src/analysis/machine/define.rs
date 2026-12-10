@@ -477,15 +477,18 @@ impl<'a> Machine<'a> {
     /// Whether the expansion was written in the source macro's replacement
     /// text, not handed to it as an argument: its expansion reached this one.
     pub(super) fn observe_call(&mut self, sym: Sym, span: Span) {
-        let Some(source) = self.source.filter(|_| span != Span::default() && !self.building_kernel) else {
+        // The call open innermost is the one whose text the name is read from.
+        let Some(source) =
+            self.within.last().map(|&(s, _)| s).filter(|_| span != Span::default() && !self.building_kernel)
+        else {
             return;
         };
-        let meaning = self.env.meaning(source);
         if self.out.observed.has(source, sym) {
             return;
         }
-        let written = match meaning {
-            Meaning::Macro(m) => m.replacement_text.iter().any(|t| t.span == span && t.cs() == Some(sym)),
+        // Looked up unlogged: what the analysis notes is no read of the run's.
+        let written = match self.env.peek(source.0).map(|b| &b.meaning) {
+            Some(Meaning::Macro(m)) => m.replacement_text.iter().any(|t| t.span == span && t.cs() == Some(sym)),
             _ => false,
         };
         if written {

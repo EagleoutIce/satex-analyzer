@@ -14,7 +14,7 @@ fn at(analysis: &Analysis, span: satex::engine::tex::Span) -> String {
 }
 
 /// Every diagnostic the run raised, as a report shows it, in report order.
-fn rows(analysis: &Analysis) -> Vec<String> {
+pub(crate) fn rows(analysis: &Analysis) -> Vec<String> {
     analysis
         .facts
         .diagnostics
@@ -29,7 +29,7 @@ fn rows(analysis: &Analysis) -> Vec<String> {
 /// What the run recorded, in the order it recorded it: a document that
 /// diagnoses nothing still has thousands of these, so a decision taken in
 /// the wrong order shows here even where no diagnostic moves.
-fn facts(analysis: &Analysis) -> Vec<String> {
+pub(crate) fn facts(analysis: &Analysis) -> Vec<String> {
     let name = |sym| analysis.interner.name(sym).to_string();
     let defs = analysis
         .facts

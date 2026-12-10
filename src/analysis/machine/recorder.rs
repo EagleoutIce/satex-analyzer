@@ -1,0 +1,97 @@
+//! What a run records of a control sequence it expands: one implementation, which the full
+//! machine ([`Machine::do_control_sequence`], [`Machine::expand_macro`]) and the fast tier
+//! ([`super::fast`]) both call, so the facts and the graph do not depend on which one ran.
+
+use super::*;
+
+impl Machine<'_> {
+    /// The notes on a control sequence read to be run or expanded, before its meaning acts: the
+    /// place in the user's text it stands for, and the call a file starts with it.
+    pub(super) fn note_cs(&mut self, sym: Sym, span: Span) {
+        let written = self.written_here(sym, span);
+        if self.own_file(span.file) && written {
+            self.project_site = Some(span);
+        }
+        // A control sequence read straight from a file starts a new call. One
+        // that came out of a macro body is part of the call already running.
+        if self.last_file == Some(span.file) {
+            self.text_site = None;
+            // Text set before the new call is never raised at again ([`Machine::raised_at`]):
+            // a file reads on, and no call before it comes back while the file is open once.
+            let once = self.file_calls.iter().filter(|(f, _)| *f == span.file).count() <= 1;
+            if once && self.typed_at.is_some_and(|t| t.file == span.file && (t.line, t.col) <= (span.line, span.col)) {
+                self.typed_at = None;
+            }
+            self.file_call = Some((sym, span));
+            self.finish_shape();
+            self.call_shape = Some(Rc::new((sym, span, String::new(), self.within.len())));
+        } else if written && self.after_file_call(span) {
+            self.text_site = Some((sym, span));
+        }
+    }
+
+    /// Whether the fast tier recorded this operation already, in its place, before it gave it
+    /// back ([`Machine::noted`]). Anything else run first leaves none waiting.
+    pub(super) fn take_noted(&mut self, sym: Sym, span: Span) -> bool {
+        if self.noted.is_empty() {
+            return false;
+        }
+        if self.noted[0] == (sym, span) {
+            self.noted.remove(0);
+            return true;
+        }
+        self.noted.clear();
+        false
+    }
+
+    /// A primitive's records as it runs: its trace step, its use vertex and its expansion fact.
+    pub(super) fn note_primitive(&mut self, sym: Sym, span: Span) {
+        self.record(Step::Execute, sym, span);
+        let node = self.reference(sym, span);
+        self.count_expansion(sym, span, MeaningKind::Primitive, node, Vec::new());
+    }
+
+    /// A macro call's vertex, wired to the definitions it reads, and the caller it is made from:
+    /// the call vertex and the definition it runs.
+    pub(super) fn note_call(&mut self, sym: Sym, span: Span) -> (NodeId, Option<NodeId>) {
+        let (within, defs) = (self.within.last().map(|(_, n)| *n), self.env.link_defs(sym));
+        // A package being cached logs the read by name ([`Machine::link_reads`]).
+        let node = match self.package_capture.is_some() {
+            true => self.out.graph.push(VertexTag::MacroCall, sym, span, within, &self.cds),
+            false => self.out.graph.call(sym, span, within, &self.cds, &defs),
+        };
+        if self.package_capture.is_some() {
+            self.link_reads(node, sym, &defs);
+        }
+        if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.building_kernel) {
+            self.out.calls.add(caller, sym);
+        }
+        self.observe_call(sym, span);
+        (node, defs.first().copied())
+    }
+
+    /// A call's expansion begins: its text is what the input reads next, and calls in it are
+    /// made within it until its list is used up ([`Machine::pop_frame`]).
+    pub(super) fn open_call(&mut self, sym: Sym, node: NodeId) {
+        self.bump_expanding(sym, 1);
+        // Until the file is read again, everything is attributed to the last
+        // call read from the file: what an expansion leaves for the main loop
+        // is still that call's doing.
+        if self.out.graph.reader.is_none() {
+            self.out.graph.set_reader(Some(node));
+        }
+        crate::push_shared(&mut self.within, (sym, node));
+    }
+
+    /// A call's text is used up: its expansion is over.
+    pub(super) fn close_call(&mut self, sym: Sym) {
+        if let Some(n) = self.expanding.get_mut(sym.0 as usize) {
+            *n = n.saturating_sub(1);
+        }
+        Rc::make_mut(&mut self.within).pop();
+        // The call's expansion is over, so it has read all its input.
+        if self.call_shape.as_deref().is_some_and(|(.., depth)| self.within.len() < *depth) {
+            self.finish_shape();
+        }
+    }
+}

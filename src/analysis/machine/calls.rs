@@ -1232,6 +1232,7 @@ impl Machine<'_> {
                 self.runs_of(rec.key).leaky = true;
                 continue;
             };
+            self.out.call_memo[3] += reads.len() as u64;
             // Only runs over unknown operands are recorded. What a run on
             // known values wrote holds only for those values.
             // The names are read already: looking again reads nothing new.
@@ -1960,6 +1961,7 @@ impl Machine<'_> {
         self.memo_stats[MemoStat::KeptSteps as usize] += memo.steps;
         let expanded = memo.uses.iter().filter(|(u, _)| matches!(u, Use::Expansion(..))).map(|(_, n)| u64::from(*n));
         self.memo_stats[MemoStat::KeptExpansions as usize] += expanded.sum::<u64>();
+        self.out.call_memo[3] += (memo.reads.len() + memo.logged.as_ref().map_or(0, |l| l.len())) as u64;
         self.hold_memo(memo_key(&rec.code, &rec.args), memo);
         self.out.call_memo[0] += 1;
         true
@@ -2468,7 +2470,7 @@ fn memo_files(code: &crate::engine::tex::MacroDef, m: &Memo) -> Option<Vec<crate
 
 /// expl3's message wrapping: the macro that breaks the token list into lines,
 /// run inside the group `\iow_wrap:nnnN` opens.
-const WRAP: (&str, &str) = ("__iow_wrap_do:", "l__iow_wrap_tl");
+pub(super) const WRAP: (&str, &str) = ("__iow_wrap_do:", "l__iow_wrap_tl");
 
 impl Machine<'_> {
     /// `analysis.assume_messages_output_only`: wrapping a message with unknown

@@ -530,9 +530,10 @@ pub struct Analysis {
     /// routine makes on a page satex does not know are `output_forks`.
     pub forks: u64,
     pub output_forks: u64,
-    /// Kept call effects: kept, replayed, steps the replays saved.
+    /// Kept call effects: kept, replayed, steps the replays saved, and the names the ended
+    /// records and the kept effects read: what their keys are made of.
     #[serde(default)]
-    pub call_memo: [u64; 3],
+    pub call_memo: [u64; 4],
     /// Kept call effects of the build run before ([`calls::MemoCarry`]): handed on, replayed, steps saved.
     #[serde(default)]
     pub call_memo_carried: [u64; 3],
@@ -2368,9 +2369,6 @@ pub struct Machine<'a> {
     /// What was drawn since the last character: the next box placed with characters stands
     /// on it ([`crate::analysis::facts::Text::backgrounds`]).
     pub(crate) text_fill: Option<crate::analysis::observe::Fill>,
-    /// The macro whose expansion the last token read came from. A list
-    /// pushed or given back while it is processed keeps it.  `None`: a file.
-    source: Option<Sym>,
     /// Package context: the name and the options it was given.
     packages: Rc<Vec<(Sym, Vec<String>)>>,
     /// `out.steps` when the outermost package load began.
@@ -2557,6 +2555,9 @@ pub struct Machine<'a> {
     pub(crate) align_state: i64,
     /// Tokens given back last that are read again without a step ([`Machine::unread_uncounted`]).
     pub(crate) uncounted: Vec<Token>,
+    /// Operations the fast tier gave back after it recorded them, in the order the full machine
+    /// runs them next: their records are made already ([`Machine::note_cs`]).
+    pub(crate) noted: Vec<(Sym, Span)>,
     /// Such a token was read since the driver last charged ([`Machine::charge`]).
     pub(crate) reread: bool,
     /// The `align_state` the cell being read began with, while its `v`
@@ -3256,7 +3257,6 @@ struct PathState {
     quantity: crate::analysis::observe::Quantities,
     noexpanded: Option<Token>,
     last_named_cs: Option<Sym>,
-    source: Option<Sym>,
     identifying: Option<usize>,
     recent_file_spans: Vec<Span>,
     file_calls: Vec<(FileId, Option<(Sym, Span)>)>,
@@ -7117,6 +7117,7 @@ mod mouth;
 mod output;
 mod paths;
 mod record;
+mod recorder;
 mod scan;
 mod start;
 mod stepping;

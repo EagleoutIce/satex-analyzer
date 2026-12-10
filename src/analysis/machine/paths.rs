@@ -53,7 +53,6 @@ impl<'a> Machine<'a> {
         own quantity: quantity;
         copy noexpanded: noexpanded;
         copy last_named_cs: last_named_cs;
-        copy source: source;
         copy identifying: identifying;
         own recent_file_spans: recent_file_spans;
         own file_calls: file_calls;
@@ -126,7 +125,6 @@ impl<'a> Machine<'a> {
         self.quantity = state.quantity;
         self.noexpanded = state.noexpanded;
         self.last_named_cs = state.last_named_cs;
-        self.source = state.source;
         self.identifying = state.identifying;
         self.recent_file_spans = state.recent_file_spans;
         self.file_calls = state.file_calls;

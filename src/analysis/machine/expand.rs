@@ -5,25 +5,9 @@ use super::*;
 impl<'a> Machine<'a> {
     pub(super) fn do_control_sequence(&mut self, sym: Sym, span: Span) {
         let head = std::mem::take(&mut self.head_call);
-        let written = self.written_here(sym, span);
-        if self.own_file(span.file) && written {
-            self.project_site = Some(span);
-        }
-        // A control sequence read straight from a file starts a new call. One
-        // that came out of a macro body is part of the call already running.
-        if self.last_file == Some(span.file) {
-            self.text_site = None;
-            // Text set before the new call is never raised at again ([`Machine::raised_at`]):
-            // a file reads on, and no call before it comes back while the file is open once.
-            let once = self.file_calls.iter().filter(|(f, _)| *f == span.file).count() <= 1;
-            if once && self.typed_at.is_some_and(|t| t.file == span.file && (t.line, t.col) <= (span.line, span.col)) {
-                self.typed_at = None;
-            }
-            self.file_call = Some((sym, span));
-            self.finish_shape();
-            self.call_shape = Some(Rc::new((sym, span, String::new(), self.within.len())));
-        } else if written && self.after_file_call(span) {
-            self.text_site = Some((sym, span));
+        let noted = self.take_noted(sym, span);
+        if !noted {
+            self.note_cs(sym, span);
         }
         // Text a join or a gap left: what the path does next is not known exactly.
         // What it may do is done: the names its text holds, or the macros a
@@ -64,9 +48,9 @@ impl<'a> Machine<'a> {
         }
         match meaning {
             Meaning::Primitive(p) => {
-                self.record(Step::Execute, sym, span);
-                let node = self.reference(sym, span);
-                self.count_expansion(sym, span, MeaningKind::Primitive, node, Vec::new());
+                if !noted {
+                    self.note_primitive(sym, span);
+                }
                 // tex.web § 1038: a command that is neither a character nor
                 // expands ends the word being set.
                 if !crate::engine::builtins::expandable(p)
@@ -724,24 +708,11 @@ impl<'a> Machine<'a> {
         {
             self.at_join = Some(JoinAt::Command);
         }
-        let (within, defs) = (self.within.last().map(|(_, n)| *n), self.env.link_defs(sym));
-        let definition = defs.first().copied();
-        // A package being cached logs the read by name ([`Machine::link_reads`]).
-        let node = match self.package_capture.is_some() {
-            true => self.out.graph.push(VertexTag::MacroCall, sym, span, within, &self.cds),
-            false => self.out.graph.call(sym, span, within, &self.cds, &defs),
-        };
-        if self.package_capture.is_some() {
-            self.link_reads(node, sym, &defs);
-        }
-        if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.building_kernel) {
-            self.out.calls.add(caller, sym);
-        }
-        self.observe_call(sym, span);
+        let (node, definition) = self.note_call(sym, span);
         if self.unknown_font_pick(sym, span) {
             return;
         }
-        if self.stubbed(sym, &defs) {
+        if self.stubbed(sym, definition) {
             self.expand_stub(sym, node, span);
             return;
         }
@@ -1137,19 +1108,13 @@ impl<'a> Machine<'a> {
             return;
         };
         self.end_used_up_lists();
-        self.bump_expanding(sym, 1);
-        // Until the file is read again, everything is attributed to the last
-        // call read from the file: what an expansion leaves for the main loop
-        // is still that call's doing.
-        if self.out.graph.reader.is_none() {
-            self.out.graph.set_reader(Some(node));
-        }
-        crate::push_shared(&mut self.within, (sym, node));
+        self.open_call(sym, node);
         let before = self.input.len();
         self.record_call(call_key, &m, unknown_operands, &arguments, head);
         self.push_parts(body, sym);
+        // An empty text ends the call at once.
         if self.input.len() == before {
-            Rc::make_mut(&mut self.within).pop();
+            self.close_call(sym);
         }
     }
 
@@ -1183,7 +1148,7 @@ impl<'a> Machine<'a> {
 
     /// Whether `sym`'s expansion is a configured stub (`stubs:`): only while
     /// its definition is not the document's own.
-    pub(super) fn stubbed(&mut self, sym: Sym, defs: &[NodeId]) -> bool {
+    pub(super) fn stubbed(&mut self, sym: Sym, definition: Option<NodeId>) -> bool {
         if self.cfg.stubs.is_empty() || self.building_kernel {
             return false;
         }
@@ -1200,7 +1165,7 @@ impl<'a> Machine<'a> {
         }
         // Only a stub looks at whether the name has definition sites.
         self.env.defs(sym);
-        let Some(file) = defs.first().and_then(|d| self.out.graph.vertex(*d)).map(|v| v.span.file) else {
+        let Some(file) = definition.and_then(|d| self.out.graph.vertex(d)).map(|v| v.span.file) else {
             return true;
         };
         let files = &self.out.files;

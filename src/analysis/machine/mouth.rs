@@ -135,12 +135,9 @@ impl<'a> Machine<'a> {
             _ => false,
         };
         let t = match self.input.last_mut()? {
-            Frame::Tokens { toks, pos, expanding, .. } => {
+            Frame::Tokens { toks, pos, .. } => {
                 let t = *toks.get(*pos)?;
                 *pos += 1;
-                if expanding.is_some() {
-                    self.source = *expanding;
-                }
                 self.last_file = None;
                 t
             }
@@ -267,9 +264,6 @@ impl<'a> Machine<'a> {
                     if let Some(t) = toks.get(*pos) {
                         *pos += 1;
                         let t = *t;
-                        if expanding.is_some() {
-                            self.source = *expanding;
-                        }
                         self.last_file = None;
                         return Some(t);
                     }
@@ -297,7 +291,6 @@ impl<'a> Machine<'a> {
                     };
                     if let Some((t, written, digit)) = next {
                         let t = self.read_back(t, written, digit);
-                        self.source = Some(self.pseudo_file);
                         self.last_file = None;
                         return Some(t);
                     }
@@ -402,7 +395,6 @@ impl<'a> Machine<'a> {
                             self.out.graph.note_extent(at, t.span.line);
                         }
                         self.last_file = Some(t.span.file);
-                        self.source = None;
                         if let Some(c) = chars {
                             let texts = [Catcode::Letter, Catcode::Other]
                                 .map(|cat| Rc::from([Token::new(Tok::Chr(c, cat), t.span)]) as Rc<[Token]>);
@@ -572,14 +564,7 @@ impl<'a> Machine<'a> {
                     }
                 }
                 if let Some(sym) = expanding.filter(|_| !upper) {
-                    if let Some(n) = self.expanding.get_mut(sym.0 as usize) {
-                        *n = n.saturating_sub(1);
-                    }
-                    Rc::make_mut(&mut self.within).pop();
-                    // The call's expansion is over, so it has read all its input.
-                    if self.call_shape.as_deref().is_some_and(|(.., depth)| self.within.len() < *depth) {
-                        self.finish_shape();
-                    }
+                    self.close_call(sym);
                 }
             }
             Frame::Pseudo { .. } => self.bump_expanding(self.pseudo_file, -1),

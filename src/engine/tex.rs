@@ -779,6 +779,11 @@ impl Interner {
         self.keyed.iter().any(|(k, s)| k.0 == KeyKind::Register && *s == sym)
     }
 
+    /// Whether the numbered register has a name yet ([`Interner::register`]), without making one.
+    pub fn registered(&self, kind: &'static str, index: i64) -> bool {
+        self.key_sym(&(KeyKind::Register, StaticText(kind), index as u64), None).is_some()
+    }
+
     /// The name of a numbered register: `prefix`, `kind`, then `index`; formatted once.
     pub fn register(&mut self, prefix: char, kind: &'static str, index: i64) -> Sym {
         self.keyed((KeyKind::Register, StaticText(kind), index as u64), None, |t| *t = format!("{prefix}{kind}{index}"))

@@ -1951,7 +1951,6 @@ impl Machine<'_> {
             within,
             // Empty at every cacheable load: an environment opens a group.
             env_stack: _,
-            source: _,
             packages,
             file_depth,
             choices,
@@ -2008,6 +2007,7 @@ impl Machine<'_> {
             cell_base: _,
             // set only between a give-back and the read that follows it
             uncounted: _,
+            noted: _,
             reread: _,
             held_tokens,
             noexpanded,

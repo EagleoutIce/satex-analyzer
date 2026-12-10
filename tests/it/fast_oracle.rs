@@ -1,0 +1,314 @@
+//! The differential oracle of the fast tier (`cfg.fast`): a document analysed with the tier on
+//! and with it off must leave the same analysis. The tier is TeX's gullet on concrete token
+//! lists, so it may only be cheaper, never different. Today it runs while the kernel is built,
+//! so a document reads the shared kernel either way and these agree trivially. They gate the
+//! stage that turns the tier on in documents: the first document where the tier binds an
+//! argument, leaves a name or records otherwise than the full machine fails here.
+
+use std::path::PathBuf;
+
+use crate::support::installed;
+use satex::analysis::machine::{Analysis, Machine};
+use satex::project::config::{Cache, Config};
+
+/// FNV-1a of a byte string: a short stand-in for a serialized graph in a row.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
+}
+
+/// What a run leaves, as text: diagnostics in order, definitions, expansions and occurrences
+/// in order (their counts included), the dependency graph and the call graphs.
+fn digest(a: &Analysis) -> Vec<String> {
+    let mut rows = crate::determinism::rows(a);
+    rows.extend(crate::determinism::facts(a));
+    let bytes = |what: &str, b: postcard::Result<Vec<u8>>| format!("{what}|{:x}", fnv(&b.expect("serializable")));
+    // The facts the rows above do not spell out, each as a sorted row or a digest of its own.
+    let mut types: Vec<String> = a.facts.types.iter().map(|(at, ty)| format!("type|{at:?}|{ty:?}")).collect();
+    types.sort();
+    rows.extend(types);
+    rows.push(bytes("shapes", postcard::to_allocvec(&a.facts.shapes)));
+    rows.push(bytes("vars", postcard::to_allocvec(&a.facts.vars)));
+    rows.push(bytes("literals", postcard::to_allocvec(&a.facts.literals)));
+    rows.push(bytes("csnames", postcard::to_allocvec(&a.facts.csnames)));
+    rows.push(bytes("slots", postcard::to_allocvec(&a.facts.slots)));
+    rows.push(bytes("groups", postcard::to_allocvec(&a.facts.groups)));
+    rows.push(bytes("spaces", postcard::to_allocvec(&a.facts.spaces)));
+    rows.push(format!("steps|{}", a.steps));
+    // What the run gave up or kept: a tier that hides a path's place from the others or a call's end
+    // from its record shows here first.
+    rows.push(format!("limits|{:?}", a.limits.iter().map(|l| (l.key, l.count)).collect::<Vec<_>>()));
+    rows.push(format!("paths|{}|{}", a.peak_paths, a.exhausted));
+    rows.push(format!("memo|{:?}", a.call_memo));
+    // Each vertex with its edges, so a difference names the site; then the rest of the graph.
+    let name = |v: &satex::analysis::graph::Vertex| a.interner.name(v.name).to_string();
+    rows.extend(a.graph.vertices.iter().enumerate().map(|(i, v)| {
+        format!("vertex|{i}|{}|{v:?}|{:?}", name(v), a.graph.outgoing(satex::engine::env::NodeId(i as u32)))
+    }));
+    let mut extents: Vec<String> = a.graph.extents().iter().map(|(at, line)| format!("extent|{at:?}|{line}")).collect();
+    extents.sort();
+    rows.extend(extents);
+    let node = satex::engine::env::NodeId;
+    rows.extend((0..a.graph.len()).filter_map(|i| Some(format!("maker|{i}|{}", a.graph.maker(node(i as u32))?.0))));
+    rows.push(format!("reader|{:?}", a.graph.reader.map(|n| n.0)));
+    rows.push(bytes("graph", postcard::to_allocvec(&a.graph)));
+    rows.push(bytes("calls", postcard::to_allocvec(&a.calls)));
+    rows.push(bytes("observed", postcard::to_allocvec(&a.observed)));
+    rows
+}
+
+/// Runs `source` as `doc.tex` in a project of its own, with the tier `fast`. Both runs share
+/// the suite's seeded kernel and nothing else, so only the setting differs.
+fn run(name: &str, source: &str, fast: bool) -> Analysis {
+    let dir = crate::support::tmp_root().join(format!("satex-fast-oracle-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("cache")).expect("temporary directory");
+    let cfg = Config {
+        cache: Cache { dir: Some(dir.join("cache")), document: false, ..Default::default() },
+        fast,
+        ..crate::support::config()
+    };
+    crate::support::seed_kernel(&cfg);
+    let path: PathBuf = dir.join("doc.tex");
+    std::fs::write(&path, source).expect("doc.tex");
+    let analysis = Machine::analyze(source, Some(&path), &cfg);
+    let _ = std::fs::remove_dir_all(&dir);
+    analysis
+}
+
+/// Fails when `source` leaves another analysis with the tier on than off, naming the first
+/// differing row. The run must leave something to compare.
+fn agree(name: &str, source: &str) {
+    let (a, b) = (run(name, source, true), run(name, source, false));
+    let (on, off) = (digest(&a), digest(&b));
+    assert!(on.len() > 5, "{name}: the run left almost nothing to compare");
+    if let Some(i) = (0..on.len().max(off.len())).find(|&i| on.get(i) != off.get(i)) {
+        let cut = |s: Option<&String>| s.map(|s| s.chars().take(300).collect::<String>());
+        panic!(
+            "{name}: the fast tier changed the analysis at row {i}:\n on: {:?}\noff: {:?}",
+            cut(on.get(i)),
+            cut(off.get(i))
+        );
+    }
+}
+
+/// Wraps a body in a LaTeX document.
+fn doc(preamble: &str, body: &str) -> String {
+    format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+}
+
+/// Intuition: plain macro calls with arguments, nested and recursive, are the bulk of what the
+/// tier expands. Pins an argument bound with another delimiter or an expansion count that
+/// depends on the tier.
+#[test]
+fn macros_and_arguments_agree() {
+    if !installed() {
+        return;
+    }
+    let pre =
+        "\\newcommand\\a[2]{[#1|#2]}\\def\\b#1.#2;{\\a{#2}{#1}}\\def\\c{\\b x.y;\\b{1}.2;}\\def\\undefd{\\nowhere}";
+    agree("macros", &doc(pre, "\\a{p}{q} \\c \\c \\undefd"));
+}
+
+/// Intuition: `\expandafter` reorders expansion, so a tier that expands too early or too late
+/// binds another argument. Pins the order of expansion around `\expandafter` and `\noexpand`.
+#[test]
+fn expandafter_agrees() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\def\\x{\\y}\\def\\y#1{(#1)}\\def\\z{ab}";
+    agree(
+        "expandafter",
+        &doc(pre, "\\expandafter\\y\\x\\expandafter\\expandafter\\expandafter\\y\\z \\edef\\w{\\noexpand\\x\\x}"),
+    );
+}
+
+/// Intuition: a conditional decides which arm reads, and the skipped arm must not be seen at
+/// all. Pins `\if`, `\ifx`, `\ifnum`, `\ifdefined` and `\ifcsname` choosing arms, and an
+/// undecided one (an unknown count) that must leave both arms' effects.
+#[test]
+fn conditionals_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\n=3 \\def\\t{\\ifnum\\n>2 yes\\else no\\fi}\\def\\u#1{\\if#1a A\\else\\ifx#1b B\\else C\\fi\\fi}";
+    let body = "\\t \\u a\\u b\\u c \\ifdefined\\t D\\fi \\ifcsname t\\endcsname E\\else F\\fi \\ifnum\\n=\\numexpr\\n+0\\relax G\\fi";
+    agree("conditionals", &doc(pre, body));
+}
+
+/// Intuition: `\csname` builds a name from expanded tokens, and the name it leaves (defined or
+/// `\relax`) is visible later. Pins a name built from a macro, and a lookup that must not
+/// define the name for good.
+#[test]
+fn csname_agrees() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\def\\p{foo}\\expandafter\\def\\csname \\p bar\\endcsname{BAR}";
+    agree(
+        "csname",
+        &doc(pre, "\\csname \\p bar\\endcsname \\csname undefinedone\\endcsname \\ifdefined\\undefinedone X\\fi"),
+    );
+}
+
+/// Intuition: `\edef` expands as it stores, so its body is the tier's output made visible.
+/// Pins `\edef`/`\xdef` bodies with `\the`, `\number`, `\string` and `\noexpand`.
+#[test]
+fn edef_agrees() {
+    if !installed() {
+        return;
+    }
+    let pre =
+        "\\newcount\\k \\k=7 \\def\\q{Q}\\edef\\e{\\q\\the\\k\\number\\k\\string\\q\\noexpand\\q}\\xdef\\g{\\e\\e}";
+    agree("edef", &doc(pre, "\\e \\g"));
+}
+
+/// Intuition: counts and dimensions are state the tier reads (`\the`, `\ifnum`) and the
+/// machine writes, in groups that must restore them. Pins a read of a register after a local
+/// assignment, a global one, and the group's end.
+#[test]
+fn counts_and_groups_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\newdimen\\d \\def\\show{\\the\\n,\\the\\d;}";
+    let body = "\\n=1 \\d=2pt \\show {\\n=5 \\global\\d=3pt \\advance\\n by 2 \\show \\begingroup\\n=9 \\show\\endgroup\\show}\\show";
+    agree("groups", &doc(pre, body));
+}
+
+/// Intuition: a package load runs real kernel and package code through the same tier, and
+/// what it defines is the document's. Pins `\usepackage` with options, `\newcommand` from the
+/// package and a use of what it defines.
+#[test]
+fn a_package_load_agrees() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\usepackage{xcolor}\\usepackage[margin=2cm]{geometry}\\newcommand\\hl[1]{\\textcolor{red}{#1}}";
+    agree("package", &doc(pre, "\\hl{x} \\textbf{y} \\section{S}\\label{s}\\ref{s}"));
+}
+
+/// Intuition: the micro benchmarks' shape, a tail-recursive loop the user wrote, runs mostly in
+/// the tier once it expands in documents: calls at the head, `\ifnum` over a count, `\expandafter`
+/// before `\fi`, `\ifx`, `\the` in `\edef`. Pins a call vertex, an expansion count, a
+/// conditional's arms or a read the tier records otherwise than the full machine.
+#[test]
+fn a_loop_the_user_wrote_agrees() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\count1=0 \\def\\a{x}\\def\\b{y}\\def\\m#1#2{\\ifx#1#2\\else\\fi}\n\\def\\l{\\edef\\x{\\the\\count1}\\m\\a\\b\\advance\\count1 1 \\ifnum\\count1<40 \\expandafter\\l\\fi}";
+    agree("loop", &doc(pre, "\\l \\ifnum\\count1=40 done\\else\\ifodd\\count1 odd\\fi\\fi"));
+}
+
+/// Intuition: a call at a command's head is where the call memo keeps and replays effects. When the
+/// tier expands such calls, the memo neither keeps nor replays them, yet the analysis must stay
+/// the same. Pins a fact, vertex or call count that the memo leaves differently from the tier
+/// once a head call repeats with the same arguments and defines and reads names.
+#[test]
+fn calls_the_memo_would_keep_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\count1=0 \\def\\set#1{\\expandafter\\def\\csname k#1\\endcsname{#1}\\advance\\count1 1 }\\def\\get#1{\\csname k#1\\endcsname}\n\\def\\many{\\set a\\set b\\get a\\get b\\ifnum\\count1<60 \\expandafter\\many\\fi}";
+    agree("memo", &doc(pre, "\\many \\set a \\get a \\the\\count1"));
+}
+
+/// Intuition: with `\advance` run by the tier, a loop's whole round is one run, and the write
+/// must leave the vertex, the reads and the value the full machine's `\advance` leaves. Pins
+/// the register forms (`\count`, `\countdef`, `\newcount`), `by`, operands from registers,
+/// macros and `\numexpr`, `\global`, a group's restore, `\afterassignment`, and what the tier
+/// must give back: an overflow, a division by zero, a register never set, a dimension.
+#[test]
+fn arithmetic_at_the_head_agrees() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\countdef\\c=5 \\c=7 \\count1=0 \\count2=2 \\count3=1 \\def\\one{1 }\\def\\r{\\count2 }\n\\def\\l{\\advance\\count1 1 \\advance\\c by -2 \\multiply\\count3 by 2 \\advance\\n\\count2 \\advance\\n by\\numexpr\\c+1\\relax\\divide\\n 3 \\advance\\count2 \\one{\\advance\\c 5 \\global\\advance\\n 1 }\\advance\\r\\r\\ifnum\\count1<45 \\expandafter\\l\\fi}\n\\def\\after{\\advance\\n 1 }";
+    let body = "\\l \\the\\count1,\\the\\c,\\the\\count3,\\the\\n,\\the\\count2. \\afterassignment\\after\\advance\\n 2 \\divide\\n 0 \\advance\\count77 1 \\dimen0=1pt \\advance\\dimen0 by 2pt \\multiply\\count3 by 2147483647 \\the\\n,\\the\\count77,\\the\\dimen0,\\the\\count3";
+    agree("arith", &doc(pre, body));
+}
+
+/// Intuition: a count set at a command's head (`\\count1=5`, `\\c 5`, `\\n=\\c`) is the other
+/// half of a loop's round, and the tier must leave the full machine's definition vertex, the
+/// register's type at the name and the value. Pins both register forms with and without `=`,
+/// values from registers, macros and `\\numexpr`, `\\global`, a group's restore, and what is
+/// given back: a value that is no number, a register never named, `\\afterassignment`.
+#[test]
+fn counts_set_at_the_head_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\countdef\\c=5 \\count1=0 \\def\\two{2 }\\def\\x{\\relax}\n\\def\\l{\\c=\\count1 \\n\\c \\count2=\\numexpr\\n*2\\relax\\count3 \\two{\\n=9 \\global\\c-4 }\\count1=\\numexpr\\count1+1\\relax\\ifnum\\count1<45 \\expandafter\\l\\fi}\n\\def\\after{\\n=3 }";
+    let body = "\\l \\the\\count1,\\the\\c,\\the\\count3,\\the\\n,\\the\\count2. \\afterassignment\\after\\n=2 \\count99=4 \\n=\\x 5 \\c=1pt \\the\\n,\\the\\count99,\\the\\c";
+    agree("set", &doc(pre, body));
+}
+
+/// Intuition: an unknown number parts the run at each test, and the paths join where one steps
+/// onto another's place, so with paths apart every step must be the full machine's. Pins the
+/// tier running `\fi` and what follows in one run past the place a parked path waits at: the
+/// paths never joined, the fork budget ran out and pgfmath reported a false "Missing number"
+/// (pgfmathfunctions.base.code.tex, `documents::pgfmath_parses_a_signed_random_count_and_adds`).
+#[test]
+fn paths_apart_join_where_they_meet() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\pick{\\n=\\pdfuniformdeviate 40 \\ifnum\\n<10 \\def\\x{a}\\else\\ifnum\\n<20 \\def\\x{b}\\else\\def\\x{c}\\fi\\fi\\ifodd\\n\\def\\y{o}\\else\\def\\y{e}\\fi}";
+    let body = "\\pick\\x\\y \\pick\\x\\y \\edef\\z{\\ifnum\\n>5 \\x\\else\\y\\fi}\\z \\ifnum\\n=\\n\\relax same\\fi";
+    agree("apart", &doc(pre, body));
+}
+
+/// Intuition: a kept call's record ends where its text's input frame goes, so a run that reads on
+/// past that end reads for the record what the caller reads after the call. Pins the tier
+/// taking a loop's tail and the caller's next commands in one run: the loop's record held the
+/// caller's reads and one replay less was made (`termination::a_kept_local_assignment_stays_in_its_group`).
+#[test]
+fn a_run_ends_where_a_call_ends() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\countdef\\n=10 \\countdef\\k=11\n\\def\\bump{\\begingroup\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step\n  \\expandafter\\endgroup\\expandafter\\k\\the\\n\\relax}";
+    let body = "\\bump\\bump \\k=5 \\begingroup\\bump\\endgroup \\ifnum\\k=5 local\\else leaked\\fi \\the\\k";
+    agree("tail", &doc(pre, body));
+}
+
+/// Intuition: a conditional the tier closes was read from a macro's text, so its end reaches into
+/// no file, whatever the machine read last. Pins the tier closing a `\\fi` right after the call's
+/// argument came from the file: the conditional got an extent down to the call's line, which the
+/// full machine never notes. The numbers here end at names (`\\x`, `\\y`), whose meaning the tier
+/// reads as `get_x_token` does. No case pins that read yet: a false test skips the name, and the
+/// records here are not kept.
+#[test]
+fn a_conditional_closed_reaches_into_no_file() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\chardef\\x=5 \\let\\y=a \\def\\t#1{\\ifnum\\n<1\\x#1\\else\\ifnum1>\\n\\y\\fi\\ifodd2\\x\\fi\\fi}\n\\def\\u{\\n=\\pdfuniformdeviate 9 \\advance\\n 20 }\n\\def\\w#1{\\edef\\z{\\ifnum#1<1\\x a\\else\\ifnum3>#1\\y\\fi b\\fi}}";
+    let body = "\\n=3 \\t a\\t b\\t c \\u\\t a\\u\\t b\\u\\t c \\w 5\\w 6\\w{\\n}\\w{\\n}\\z";
+    agree("ends", &doc(pre, body));
+}
+
+/// Intuition: `\\ifx` on a font whose file satex could not find asks whether the font exists, since
+/// it may be `\\nullfont`, and a call kept over the test depends on that answer. Pins the tier
+/// comparing the two meanings alone: every record around a font selection (`\\ifx\\font@name\\relax`
+/// in the kernel's `\\pickup@font`) lacked the font's `exists` field among the names it read.
+#[test]
+fn a_font_compared_is_asked_whether_it_exists() {
+    if !installed() {
+        return;
+    }
+    agree("font", &doc("", "\\textbf{b} {\\itshape i \\large l} \\expandafter\\ifx\\the\\font\\nullfont n\\fi"));
+}
+
+/// Intuition: the arms of pgfmath's digit tests part the run many times over and meet again after
+/// each `\\fi`, which only the full machine's single steps see. Pins the tier running while paths are
+/// apart: the arms never met, the fork budget ran out and the parser reported "Missing number"
+/// (the suite's `documents::pgfmath_parses_a_signed_random_count_and_adds`, its fixture read here).
+#[test]
+fn pgfmath_arms_meet_again() {
+    if !installed() {
+        return;
+    }
+    agree("pgfarms", include_str!("../fixtures/documents/pgfmath_count_signed/main.tex"));
+}

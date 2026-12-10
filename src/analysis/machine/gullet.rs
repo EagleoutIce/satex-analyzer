@@ -38,8 +38,8 @@ impl Machine<'_> {
             return false;
         }
         let depth = self.open_depth(sym);
-        let Some(Frame::Tokens { toks, pos, expanding, .. }) = self.input.last() else { return false };
-        let (toks, from, expanding) = (toks.clone(), *pos, *expanding);
+        let Some(Frame::Tokens { toks, pos, .. }) = self.input.last() else { return false };
+        let (toks, from) = (toks.clone(), *pos);
         let rest = &toks[from..];
         let Some((arguments, read)) = matched(text.items.as_slice(), rest) else { return false };
         // tex.web §§ 336, 392: an `\outer` macro and, in a call that is not `\long`, `\par`
@@ -99,7 +99,6 @@ impl Machine<'_> {
         self.read += read as u64;
         if let Some(last) = rest[..read].last() {
             (self.read_at, self.last_file, self.noexpanded) = (last.span, None, None);
-            self.source = expanding.or(self.source);
         }
         (self.scan_abandoned, self.arm_assumed, self.call_in_library) = (false, false, !self.own_file(span.file));
         let called = self.out.graph.vertex(node).map(|v| v.span.file);
@@ -109,15 +108,11 @@ impl Machine<'_> {
             self.project_call = Some((sym, first.span));
         }
         self.end_used_up_lists();
-        self.bump_expanding(sym, 1);
-        if self.out.graph.reader.is_none() {
-            self.out.graph.set_reader(Some(node));
-        }
-        crate::push_shared(&mut self.within, (sym, node));
+        self.open_call(sym, node);
         let before = self.input.len();
         self.push_parts(vec![(body, len)], sym);
         if self.input.len() == before {
-            Rc::make_mut(&mut self.within).pop();
+            self.close_call(sym);
         }
         true
     }

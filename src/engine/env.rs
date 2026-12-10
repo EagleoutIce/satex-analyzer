@@ -1730,14 +1730,21 @@ impl Env {
 
     #[inline]
     pub fn meaning(&self, sym: Sym) -> Meaning {
+        match self.read_meaning(sym) {
+            Some(b) => b.meaning.clone(),
+            None => Meaning::Undefined,
+        }
+    }
+
+    /// The binding whose meaning TeX code reads, logged as [`Env::meaning`] logs it: every
+    /// reader of meanings (the fast tier too) goes through here.
+    #[inline]
+    pub fn read_meaning(&self, sym: Sym) -> Option<&Binding> {
         self.log_meaning_read(sym);
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Meaning);
         }
-        match self.peek(sym.0) {
-            Some(b) => b.meaning.clone(),
-            None => Meaning::Undefined,
-        }
+        self.peek(sym.0)
     }
 
     /// The meaning, read by the analysis watching the run, not by TeX code:
@@ -2107,14 +2114,20 @@ impl Env {
     }
 
     pub fn value(&self, sym: Sym) -> Value {
+        match self.read_value(sym).map(|b| &b.value) {
+            None | Some(Value::Num { .. } | Value::OneOf(_)) => Value::Unknown,
+            Some(value) => value.clone(),
+        }
+    }
+
+    /// The binding whose value TeX code reads, logged as [`Env::value`] logs it.
+    #[inline]
+    pub fn read_value(&self, sym: Sym) -> Option<&Binding> {
         self.log_read(sym);
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Value);
         }
-        match self.slot(sym).map(|b| &b.value) {
-            None | Some(Value::Num { .. } | Value::OneOf(_)) => Value::Unknown,
-            Some(value) => value.clone(),
-        }
+        self.slot(sym)
     }
 
     /// The abstract number a register holds (whether it is a dimension,
