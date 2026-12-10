@@ -3202,6 +3202,43 @@ fn a_replayed_call_makes_its_catcode_occurrence_at_its_own_line() {
     assert_eq!(occs(&kept), occs(&ran));
 }
 
+/// Intuition: a package call whose text ends in a call that reads its argument past that text
+/// (`\hd` ends in `\tl`, which reads the document's `{n}`) is kept up to that hop. A replay makes
+/// the kept effect, leaves `\tl` to read, and `\tl` reads its argument as it would.
+/// Bug pinned: such a run ended while `\tl` read its argument and kept nothing, so every head of
+/// a tail call ran in full (pgf's path processing, hyperref's `\texorpdfstring`).
+#[test]
+fn a_call_ending_in_a_tail_call_replays_up_to_the_hop() {
+    if !installed() {
+        return;
+    }
+    // A package outside the project: what one more call saves is what `\hd` itself saves.
+    let root = crate::support::tmp_root().join(format!("memo-tail-{}", std::process::id()));
+    let (lib, doc) = (root.join("lib"), root.join("doc"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir_all(&doc).unwrap();
+    let work = "\\advance\\count@ 1 ".repeat(100);
+    let sty = format!("\\def\\tl#1{{\\xdef\\last{{#1}}}}\n\\def\\hd{{\\begingroup{work}\\endgroup\\tl}}\n");
+    std::fs::write(lib.join("keeptl.sty"), sty).unwrap();
+    let analyze = |calls: usize, steps: u32| {
+        let lines: String = (1..=calls).map(|i| format!("\\hd{{{i}}}\n")).collect();
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{keeptl}}\n\\begin{{document}}\n{lines}\\end{{document}}\n"
+        );
+        let path = doc.join(format!("{calls}.tex"));
+        std::fs::write(&path, &source).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.search_paths.push(lib.clone());
+        cfg.limits.call_memo_steps = steps;
+        Machine::analyze(&source, Some(&path), &cfg)
+    };
+    let (kept, fewer, ran) = (analyze(5, 50), analyze(4, 50), analyze(5, 0));
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(kept.call_memo[2] > fewer.call_memo[2], "the fifth call ran: {:?} {:?}", kept.call_memo, fewer.call_memo);
+    assert_eq!(body(&ran, "last"), "5");
+    assert_eq!(body(&kept, "last"), body(&ran, "last"));
+}
+
 /// A PDF file of `objects` (numbered from 1, the first the catalog) with
 /// its cross-reference table.
 fn pdf_file(objects: &[&str]) -> Vec<u8> {
