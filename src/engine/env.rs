@@ -221,17 +221,6 @@ impl Journal {
         self.frozen = if n > 1 { Some((chunk, n - 1)) } else { chunk.parent.clone() };
         Some(entry)
     }
-
-    /// A copy that shares everything pushed so far with this one.
-    fn snapshot(&mut self) -> Journal {
-        if !self.top.is_empty() {
-            let entries = std::mem::take(&mut self.top);
-            let n = entries.len();
-            self.frozen = Some((std::rc::Rc::new(Chunk { entries, parent: self.frozen.take() }), n));
-            self.frozen_len += n;
-        }
-        Journal { frozen: self.frozen.clone(), frozen_len: self.frozen_len, top: Vec::new() }
-    }
 }
 
 /// A logged write: the name, the group depth of a local write (0 for a
@@ -272,9 +261,12 @@ pub struct Env {
     /// it survives the saving group's end (§ 283).
     level: crate::fixed::Chunked<u32>,
     journal: Journal,
-    /// Shared with the forks and paths that saw it. A fork only copies a
-    /// pointer; opening or closing a group copies the stack.
+    /// Shared with the paths that saw it. A fork copies nothing of it: while
+    /// forks are open, [`Env::undo`] logs how to put it back.
     marks: Rc<Vec<Mark>>,
+    /// While forks are open: how to undo each change to the group stack and
+    /// the save stack since the outermost one, and per fork where its part begins.
+    undo: Undo,
     /// The last group id given out.
     group_ids: u64,
     /// While a path through an undecided conditional runs, records every slot
@@ -877,17 +869,51 @@ pub struct Fork {
     level: usize,
     /// Whether several paths continued from it ([`Env::part`]).
     parted: bool,
-    journal: Journal,
-    marks: Rc<Vec<Mark>>,
+    /// Where its part of [`Env::undo`] begins: the group stack's, the save stack's.
+    undo: (usize, usize),
+    /// The groups open where the paths split.
+    depth: usize,
     corr: Option<Rc<Corr>>,
 }
 
 impl Fork {
     /// The groups open where the paths split.
     pub fn depth(&self) -> usize {
-        self.marks.len()
+        self.depth
     }
 }
+
+/// [`Env::undo`]: one log per stack, so that a pop cancels the push just before it.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Undo {
+    marks: Vec<MarkUndo>,
+    journal: Vec<JournalUndo>,
+    /// Per open fork, innermost last: the logs' lengths when it was made.
+    floors: Vec<(usize, usize)>,
+}
+
+/// How to undo one change to the group stack.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+enum MarkUndo {
+    Push,
+    Pop(Mark),
+    /// The innermost mark before a change in place.
+    Set(Mark),
+    /// The whole stack before a change of several marks.
+    All(Rc<Vec<Mark>>),
+}
+
+/// How to undo one change to the save stack.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+enum JournalUndo {
+    Push,
+    Pop(Entry),
+    All(Journal),
+}
+
+/// Logs past this since the enclosing fork fold into one entry when an inner fork ends:
+/// a loop under an open fork opens and ends one per round.
+const UNDO_FOLD: usize = 64;
 
 /// What one path did to the bindings, relative to its [`Fork`].
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -2020,7 +2046,7 @@ impl Env {
             saved.push(journal.pop().expect("length checked"));
         }
         if !more {
-            Rc::make_mut(&mut self.marks).pop();
+            self.pop_mark();
             self.lower();
             self.clamp_levels(&saved);
             return;
@@ -2033,7 +2059,7 @@ impl Env {
         }
         self.group_ids += 1;
         let one = Mark { journal: self.journal.len(), many: false, id: self.group_ids, ..mark };
-        crate::push_shared(&mut self.marks, one);
+        self.push_mark(one);
     }
 
     /// Groups `top..=to` (1-based depths) became one at `top` without ending
@@ -2090,7 +2116,7 @@ impl Env {
         while journal.len() > first.journal {
             saved.push(journal.pop().expect("length checked"));
         }
-        let marks = Rc::make_mut(&mut self.marks);
+        let marks = self.marks_mut();
         marks[from].many = true;
         marks.truncate(from + 1);
         self.lower();
@@ -2106,7 +2132,7 @@ impl Env {
 
     /// The innermost group stands for any number of its kind.
     pub fn set_top_many(&mut self) {
-        if let Some(mark) = Rc::make_mut(&mut self.marks).last_mut() {
+        if let Some(mark) = self.last_mark_mut() {
             mark.many = true;
         }
     }
@@ -2174,7 +2200,7 @@ impl Env {
                 reads.saved.push((self.journal.len(), sym.0, written));
             }
             let alias = self.aliases.get(&sym).copied();
-            self.journal.push(Entry::Meaning { sym: sym.0, old, level: self.level[i], alias, stamp });
+            self.push_entry(Entry::Meaning { sym: sym.0, old, level: self.level[i], alias, stamp });
         }
         self.note_write(sym.0, writes);
         self.level[i] = current;
@@ -2266,18 +2292,8 @@ impl Env {
 
     pub fn push_group(&mut self, kind: GroupKind, opened: Span) {
         self.group_ids += 1;
-        crate::push_shared(
-            &mut self.marks,
-            Mark {
-                journal: self.journal.len(),
-                kind,
-                after: Vec::new(),
-                opened,
-                nest: None,
-                id: self.group_ids,
-                many: false,
-            },
-        );
+        let journal = self.journal.len();
+        self.push_mark(Mark { journal, kind, after: Vec::new(), opened, nest: None, id: self.group_ids, many: false });
     }
 
     /// The innermost open group's id, 0 outside every group.
@@ -2315,7 +2331,7 @@ impl Env {
             let mut restored = Vec::new();
             self.memo_odd();
             self.effective += 1;
-            let mark = Rc::make_mut(&mut self.marks).pop().expect("checked");
+            let mark = self.pop_mark().expect("checked");
             self.lower();
             self.unwind_into(mark.journal, Some(&mut *catcodes), Some(&mut restored));
             for (sym, stamp) in restored {
@@ -2329,7 +2345,7 @@ impl Env {
 
     /// Record what the innermost group saved of the semantic nest.
     pub fn set_nest(&mut self, nest: Nest) {
-        if let Some(mark) = Rc::make_mut(&mut self.marks).last_mut() {
+        if let Some(mark) = self.last_mark_mut() {
             mark.nest = Some(Rc::new(nest));
         }
     }
@@ -2363,7 +2379,7 @@ impl Env {
     pub fn pop_group(&mut self, catcodes: &mut CatcodeTable) -> Option<Vec<Token>> {
         self.effective += 1;
         self.group_kind()?;
-        let mark = Rc::make_mut(&mut self.marks).pop()?;
+        let mark = self.pop_mark()?;
         self.lower();
         self.unwind(mark.journal, Some(catcodes));
         Some(mark.after)
@@ -2381,14 +2397,14 @@ impl Env {
     /// group (for file-end inside open groups).
     pub fn discard_group(&mut self) -> bool {
         self.effective += 1;
-        let popped = Rc::make_mut(&mut self.marks).pop().is_some();
+        let popped = self.pop_mark().is_some();
         self.lower();
         popped
     }
 
     /// `\aftergroup⟨token⟩`: save token, insert at group end (tex.web §§ 326, 282).
     pub fn save_after(&mut self, token: Token) {
-        if let Some(mark) = Rc::make_mut(&mut self.marks).last_mut() {
+        if let Some(mark) = self.last_mark_mut() {
             mark.after.push(token);
         }
     }
@@ -2402,7 +2418,7 @@ impl Env {
     pub fn save_catcode_state(&mut self, character: char, old: Catcode, old_may: u16) {
         self.effective += 1;
         if !self.marks.is_empty() {
-            self.journal.push(Entry::Catcode { character, old, old_may });
+            self.push_entry(Entry::Catcode { character, old, old_may });
         }
     }
 
@@ -2430,7 +2446,7 @@ impl Env {
         mut restored: Option<&mut Vec<(u32, u64)>>,
     ) {
         while self.journal.len() > to {
-            let entry = self.journal.pop().expect("journal length checked");
+            let entry = self.pop_entry().expect("journal length checked");
             if self.tracking.get() {
                 // The group end restores what the parts held before, including
                 // whether it came from before the load. Entry by entry, since a
@@ -2771,18 +2787,141 @@ impl Env {
         }
     }
 
+    /// Where the innermost open fork's part of the logs begins, if one is open.
+    fn undo_floor(&self) -> Option<(usize, usize)> {
+        self.undo.floors.last().copied()
+    }
+
+    fn push_mark(&mut self, mark: Mark) {
+        if self.undo_floor().is_some() {
+            self.undo.marks.push(MarkUndo::Push);
+        }
+        crate::push_shared(&mut self.marks, mark);
+    }
+
+    /// The innermost mark taken off. One pushed since the innermost fork only cancels its push.
+    fn pop_mark(&mut self) -> Option<Mark> {
+        let mark = Rc::make_mut(&mut self.marks).pop()?;
+        match self.undo_floor() {
+            Some((floor, _))
+                if self.undo.marks.len() > floor && matches!(self.undo.marks.last(), Some(MarkUndo::Push)) =>
+            {
+                self.undo.marks.pop();
+            }
+            Some(_) => self.undo.marks.push(MarkUndo::Pop(mark.clone())),
+            None => {}
+        }
+        Some(mark)
+    }
+
+    /// The innermost mark, to change in place: saved first unless pushed or saved since the innermost fork.
+    fn last_mark_mut(&mut self) -> Option<&mut Mark> {
+        let last = self.marks.last()?;
+        if let Some((floor, _)) = self.undo_floor()
+            && !(self.undo.marks.len() > floor
+                && matches!(self.undo.marks.last(), Some(MarkUndo::Push | MarkUndo::Set(_))))
+        {
+            self.undo.marks.push(MarkUndo::Set(last.clone()));
+        }
+        Rc::make_mut(&mut self.marks).last_mut()
+    }
+
+    /// The group stack, to change several marks: saved whole first.
+    fn marks_mut(&mut self) -> &mut Vec<Mark> {
+        if self.undo_floor().is_some() {
+            self.undo.marks.push(MarkUndo::All(self.marks.clone()));
+        }
+        Rc::make_mut(&mut self.marks)
+    }
+
+    fn push_entry(&mut self, entry: Entry) {
+        if self.undo_floor().is_some() {
+            self.undo.journal.push(JournalUndo::Push);
+        }
+        self.journal.push(entry);
+    }
+
+    /// The newest save stack entry taken off. One pushed since the innermost fork only cancels its push.
+    fn pop_entry(&mut self) -> Option<Entry> {
+        let entry = self.journal.pop()?;
+        match self.undo_floor() {
+            Some((_, floor))
+                if self.undo.journal.len() > floor && matches!(self.undo.journal.last(), Some(JournalUndo::Push)) =>
+            {
+                self.undo.journal.pop();
+            }
+            Some(_) => self.undo.journal.push(JournalUndo::Pop(entry.clone())),
+            None => {}
+        }
+        Some(entry)
+    }
+
+    /// Both stacks replaced, as a path's.
+    fn set_stacks(&mut self, marks: Rc<Vec<Mark>>, journal: Journal) {
+        if self.undo_floor().is_some() {
+            self.undo.marks.push(MarkUndo::All(std::mem::replace(&mut self.marks, marks)));
+            self.undo.journal.push(JournalUndo::All(std::mem::replace(&mut self.journal, journal)));
+        } else {
+            (self.marks, self.journal) = (marks, journal);
+        }
+    }
+
+    /// The group stack as it stood when the marks log had `len` entries.
+    fn marks_at(&self, len: usize) -> Rc<Vec<Mark>> {
+        let mut marks = self.marks.clone();
+        for op in self.undo.marks[len..].iter().rev() {
+            match op {
+                MarkUndo::Push => _ = Rc::make_mut(&mut marks).pop(),
+                MarkUndo::Pop(mark) => Rc::make_mut(&mut marks).push(mark.clone()),
+                MarkUndo::Set(mark) => *Rc::make_mut(&mut marks).last_mut().expect("a mark was set") = mark.clone(),
+                MarkUndo::All(all) => marks = all.clone(),
+            }
+        }
+        marks
+    }
+
+    /// The save stack as it stood when the journal log had `len` entries.
+    fn journal_at(&self, len: usize) -> Journal {
+        let mut journal = self.journal.clone();
+        for op in self.undo.journal[len..].iter().rev() {
+            match op {
+                JournalUndo::Push => _ = journal.pop(),
+                JournalUndo::Pop(entry) => journal.push(entry.clone()),
+                JournalUndo::All(all) => journal = all.clone(),
+            }
+        }
+        journal
+    }
+
+    /// An inner fork ended: a long part of the logs since the enclosing one
+    /// becomes one entry, what the stacks were when that fork was made.
+    fn fold_undo(&mut self, (marks, journal): (usize, usize)) {
+        if self.undo.marks.len() > marks + UNDO_FOLD {
+            let all = self.marks_at(marks);
+            self.undo.marks.truncate(marks);
+            self.undo.marks.push(MarkUndo::All(all));
+        }
+        if self.undo.journal.len() > journal + UNDO_FOLD {
+            let all = self.journal_at(journal);
+            self.undo.journal.truncate(journal);
+            self.undo.journal.push(JournalUndo::All(all));
+        }
+    }
+
     /// A point the bindings can be rewound to.
     pub fn fork(&mut self) -> Fork {
         self.forks += 1;
         self.floors.push(self.trail.len());
         self.changed.push(None);
         self.lows.push(self.marks.len());
+        let undo = (self.undo.marks.len(), self.undo.journal.len());
+        self.undo.floors.push(undo);
         Fork {
             trail: self.trail.len(),
             level: self.floors.len() - 1,
             parted: false,
-            journal: self.journal.snapshot(),
-            marks: self.marks.clone(),
+            undo,
+            depth: self.marks.len(),
             corr: self.corr.clone(),
         }
     }
@@ -2816,6 +2955,11 @@ impl Env {
         self.floors.truncate(fork.level);
         self.changed.truncate(fork.level);
         self.lows.truncate(fork.level);
+        self.undo.floors.truncate(fork.level);
+        match self.undo.floors.last().copied() {
+            None => _ = (self.undo.marks.clear(), self.undo.journal.clear()),
+            Some(outer) => self.fold_undo(outer),
+        }
         if self.forks == 0 {
             for (sym, ..) in &self.trail {
                 self.trailed[*sym as usize] = NONE;
@@ -2870,7 +3014,7 @@ impl Env {
             let entry = |sym: u32| (sym, (slots[sym as usize].clone(), level[sym as usize]));
             map.get_or_insert_with(|| Changed::collect(trail.map(|e| entry(e.0)), walked)).clone()
         });
-        let low = self.lows.get(fork.level).copied().unwrap_or(fork.marks.len());
+        let low = self.lows.get(fork.level).copied().unwrap_or(fork.depth);
         PathEnv { slots, journal: self.journal.clone(), marks: self.marks.clone(), low, corr: self.corr.clone() }
     }
 
@@ -2901,8 +3045,13 @@ impl Env {
         self.changed.truncate(fork.level + 1);
         self.lows.truncate(fork.level + 1);
         if let Some(low) = self.lows.get_mut(fork.level) {
-            *low = fork.marks.len();
+            *low = fork.depth;
         }
+        self.undo.floors.truncate(fork.level + 1);
+        let (marks, journal) = (self.marks_at(fork.undo.0), self.journal_at(fork.undo.1));
+        (self.marks, self.journal) = (marks, journal);
+        self.undo.marks.truncate(fork.undo.0);
+        self.undo.journal.truncate(fork.undo.1);
         if let Some(own) = self.changed.get_mut(fork.level) {
             *own = None;
         }
@@ -2920,8 +3069,6 @@ impl Env {
                 }
             }
         }
-        self.journal = fork.journal.clone();
-        self.marks = fork.marks.clone();
         self.corr = fork.corr.clone();
     }
 
@@ -3009,10 +3156,9 @@ impl Env {
     /// The save stack of `path`, from `fork`.
     fn resume_stack(&mut self, fork: &Fork, path: &PathEnv) {
         if let Some(low) = self.lows.get_mut(fork.level) {
-            *low = fork.marks.len();
+            *low = fork.depth;
         }
-        self.journal = path.journal.clone();
-        self.marks = path.marks.clone();
+        self.set_stacks(path.marks.clone(), path.journal.clone());
         for low in &mut self.lows {
             *low = (*low).min(path.low);
         }
@@ -3433,11 +3579,12 @@ impl Env {
     fn join_journals(&self, fork: &Fork, a: &PathEnv, b: &PathEnv, low: usize, marks: &mut [Mark]) -> Journal {
         // Only the groups neither path left since the fork share what the
         // fork saved; a group closed since took its entries with it.
-        let base = fork.marks.get(low).map_or(fork.journal.len(), |m| m.journal);
+        let (fork_marks, fork_journal) = (self.marks_at(fork.undo.0), self.journal_at(fork.undo.1));
+        let base = fork_marks.get(low).map_or(fork_journal.len(), |m| m.journal);
         let (x, y) = (segments(&a.journal, &a.marks, base), segments(&b.journal, &b.marks, base));
         let global =
             |p: &PathEnv, sym: u32| p.slots.get(&sym).and_then(|(slot, level)| (*level == 0).then(|| slot.clone())?);
-        let mut journal = fork.journal.clone();
+        let mut journal = fork_journal;
         while journal.len() > base {
             journal.pop();
         }
@@ -5586,6 +5733,45 @@ mod tests {
         }
         assert!(grown > 4 * bound, "the whole log grows with the writes: {grown}");
         assert!(shallower > 0, "the case a fold must keep: a name written again less deep than its first write");
+    }
+
+    /// Intuition: a fork copies neither stack; while forks are open every change to the
+    /// group stack and the save stack logs how to undo it, and a rewind replays that log
+    /// backwards. Pins, on a random walk of group opens and ends, local and global writes,
+    /// `\aftergroup` saves, widened groups and nested forks, that every rewind gives back
+    /// exactly the stacks and bindings its fork saw, and that a join reads the fork's stacks.
+    #[test]
+    fn a_rewind_puts_back_the_stacks_its_fork_saw() {
+        const STEPS: u64 = 20_000;
+        let mut cats = CatcodeTable::default();
+        let mut env = Env::with_capacity(8);
+        let state = |env: &Env| (env.saves(0), (1..6).map(|s| value(env, s)).collect::<Vec<_>>());
+        let (mut forks, mut seed, mut rewinds) = (Vec::<(Fork, _)>::new(), 7u64, 0);
+        for n in 0..STEPS {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let (pick, sym) = ((seed >> 33) % 12, Sym(1 + (seed >> 40) as u32 % 5));
+            match pick {
+                0 | 1 if env.marks.len() < 6 => env.push_group(GroupKind::Simple, Span::default()),
+                2 if !env.marks.is_empty() => _ = env.pop_group(&mut cats),
+                3 => env.save_after(Token::new(Tok::Chr('x', Catcode::Letter), Span::default())),
+                4 if env.marks.len() > 2 => _ = env.many_since(env.marks.len() - 2),
+                5 if forks.len() < 4 => forks.push((env.fork(), state(&env))),
+                6 | 7 if !forks.is_empty() => {
+                    let (fork, seen) = forks.last().expect("checked");
+                    env.rewind(fork);
+                    assert_eq!(&state(&env), seen, "rewind after {n} steps");
+                    rewinds += 1;
+                    if pick == 7 {
+                        env.unfork(forks.pop().expect("checked").0);
+                    }
+                }
+                8 if !forks.is_empty() => env.unfork(forks.pop().expect("checked").0),
+                9 => env.save_catcode('x', Catcode::Letter),
+                _ => env.set(sym, int(n as i64), pick % 2 == 0),
+            }
+            assert!(!forks.is_empty() || env.undo.marks.is_empty() && env.undo.journal.is_empty());
+        }
+        assert!(rewinds > STEPS / 20, "{rewinds} rewinds");
     }
 
     /// Intuition: a group's saved nest is shared by every copy of the group stack, and a
