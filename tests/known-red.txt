@@ -6,6 +6,9 @@
 # == soundness ==
 
 # == precision ==
+# owner B (2026-12-10): false missing-number/illegal-unit at graphics.sty:531 after \Gscale@div of an unknown size, first bad
+# d9ed1e41 (input frames by value; same_frame/clone_from in the snapshot of frames below the top). Fixture: notecolumn_loop_over_slnc_file (first bad 85bdbb6c). MWE S/r1210/mwe/k2.tex.
+termination::a_scale_by_an_unknown_ratio_reads_a_number
 # main (2026-12-08): since 3fa5071b (loop cut over unknown text) paths of joinrest.sty:3 still fork at line 4
 # (Rest.forking true), so no segment ends there. Cache precision only. MWE S/pkgrest.
 latex::a_package_stays_cacheable_past_a_line_that_joined_paths

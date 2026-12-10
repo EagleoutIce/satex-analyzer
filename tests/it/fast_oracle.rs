@@ -426,3 +426,17 @@ fn certain_expanded_definitions_and_prefixes_agree() {
     let body = "\\m\\x\\y\\z\\w\\the\\n\\begingroup\\m\\endgroup\\x\\y\\z\\o\\x\\u $a{b}{\\e}^{2}$\\global\\e\\par";
     agree("certainedef", &doc(pre, body));
 }
+
+/// Intuition: a macro whose text ends in a call leaves that call's arguments in the list below
+/// (expl3's `\clist_concat:NNN` is `\__clist_concat:NNNN \__kernel_tl_set:Nx` before its own
+/// arguments), so the head must be judged on tokens across lists. Pins such tail calls, with a
+/// list below that ends early, run with no start: each must leave what the full protocol leaves.
+#[test]
+fn certain_tail_calls_over_two_lists_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\c{\\d\\edef}\\def\\d#1#2#3#4{#1#2{#3#4}}\\def\\x{x}\\def\\y{y}\n\\def\\l{\\c\\z\\x\\y\\advance\\n 1 \\ifnum\\n<5 \\expandafter\\l\\fi}\\def\\e{\\c\\w\\x}";
+    let body = "\\n=0 \\l\\z\\e\\y\\w\\par";
+    agree("certaintail", &doc(pre, body));
+}

@@ -4335,7 +4335,7 @@ mod loop_table_tests {
 }
 
 /// Tokens [`Machine::certain_head`] looks ahead at most: operands beyond are not certain.
-const AHEAD: usize = 16;
+const AHEAD: usize = 48;
 
 /// Commands whose run makes no choice ([`Machine::explore_command`] runs them with no start).
 impl Machine<'_> {
@@ -4345,6 +4345,19 @@ impl Machine<'_> {
     /// that ends in the list. Its meanings and operands are certain and
     /// nothing is pending on it, so the main loop needs no start to rerun it from.
     pub(super) fn certain_head(&self) -> bool {
+        // Most refused heads are expandable primitives (`\ifx`, `\expandafter`, `\fi`): their meaning
+        // alone refuses them, before the state is looked at.
+        let top = match self.input.last() {
+            Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos..).filter(|t| !t.is_empty()),
+            _ => None,
+        };
+        if let Some(s) = top.and_then(|t| t[0].cs())
+            && self
+                .certain_meaning(s)
+                .is_none_or(|m| matches!(m, Meaning::Primitive(p) if crate::engine::builtins::expandable(*p)))
+        {
+            return false;
+        }
         if !self.cfg.fast
             || !matches!(self.unit, Unit::Command)
             || self.step_depth > 0
@@ -4364,15 +4377,29 @@ impl Machine<'_> {
         {
             return false;
         }
-        // Most heads stand in the list on top: only the others pay for a copy.
-        let copy;
-        let ahead = match self.input.last() {
-            Some(Frame::Tokens { toks, pos, .. }) if *pos < toks.len() => &toks[*pos..],
-            _ => {
-                copy = self.tokens_ahead();
-                &copy[..]
+        // Most heads and their operands stand in the list on top: a copy across frames only where
+        // the top list ends before an operand that needs reading (a call whose arguments follow it).
+        if let Some(top) = top {
+            if self.certain_list(top) {
+                return true;
             }
-        };
+            if top.len() >= AHEAD || !self.reads_on(top[0]) {
+                return false;
+            }
+        }
+        self.certain_list(&self.tokens_ahead())
+    }
+
+    /// Whether the head of `ahead` reads operands after it: a command [`Machine::certain_list`] may
+    /// accept once more tokens are seen.
+    fn reads_on(&self, t: Token) -> bool {
+        t.cs().and_then(|s| self.certain_meaning(s)).is_some_and(|m| {
+            !matches!(m, Meaning::Primitive(p) if crate::engine::builtins::expandable(*p) || *p == Primitive::Relax)
+        })
+    }
+
+    /// [`Machine::certain_head`] on the tokens `ahead` of the main loop.
+    fn certain_list(&self, ahead: &[Token]) -> bool {
         let Some((&t, rest)) = ahead.split_first() else { return false };
         let Tok::Cs(sym) = t.tok else { return self.certain_chars(t, rest) };
         self.certain_meaning(sym)

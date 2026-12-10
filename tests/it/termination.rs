@@ -2567,3 +2567,22 @@ fn a_call_site_decided_on_known_values_still_ends_a_loop_on_unknowns() {
     assert!(!codes.contains(&"analysis-ended-early"), "{codes:?}");
     assert!(analysis.facts.defs.iter().any(|d| analysis.interner.name(d.name) == "after"), "{codes:?}");
 }
+
+/// Intuition: `\Gscale@div` leaves a ratio of unknown digits (a dimension of unknown size divided
+/// in a loop), and `\Gscale@box` scales a box by it: `\hbox to <ratio>\wd0` reads a number there in
+/// TeX on every path. Bug (thesis titlepage, `\includegraphics[width=..]` of an image of unknown
+/// size): the run reported "missing number" and "illegal unit" at graphics.sty:531, a false error.
+#[test]
+fn a_scale_by_an_unknown_ratio_reads_a_number() {
+    let source = r"\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\makeatletter\newdimen\w \w=\pdfuniformdeviate 100000sp \advance\w 1sp
+\Gscale@div\r{73mm}{\w}\Gscale@box\r[\r]{x}
+\end{document}
+";
+    let a = crate::support::analyze_latex(source);
+    let bad: Vec<String> =
+        ["missing-number", "illegal-unit"].iter().flat_map(|c| crate::support::diagnosed(&a, c)).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
