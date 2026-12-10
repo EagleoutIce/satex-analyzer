@@ -786,6 +786,9 @@ enum Written {
     Any,
 }
 
+/// The name a learned run wrote that it was handed as argument `i`, spelled `HANDED` and `i`.
+const HANDED: &str = "\u{2}handed argument:";
+
 /// The key under which a definition's learned runs are stored.
 fn learned_key(code: &Rc<crate::engine::tex::MacroDef>) -> CallKey {
     (NodeId::default(), Span::default(), code_id(code))
@@ -1327,7 +1330,12 @@ impl Machine<'_> {
                 .collect(),
             false => Vec::new(),
         };
-        // It wrote a name from its arguments, so the next call writes another name.
+        // A name it was handed as a whole argument (`\edef#1`) is that argument:
+        // the next call writes the name it is handed. One handed otherwise is refused.
+        let arg = |sym: Sym| rec.args.iter().position(|a| matches!(a[..], [t] if t.cs() == Some(sym)));
+        let writes: Vec<_> = (writes.into_iter())
+            .map(|(sym, b)| (arg(sym).map_or(sym, |i| self.intern(&format!("{HANDED}{i}"))), b))
+            .collect();
         let handed = writes.iter().any(|w| rec.args.iter().flatten().any(|t| t.cs() == Some(w.0)));
         if !whole || handed || writes.is_empty() {
             let entry = self.runs_of(key);
@@ -1424,7 +1432,21 @@ impl Machine<'_> {
             *self.natural = None;
             self.soften_call_recs();
         }
-        self.apply_learned(&runs, span);
+        // Names handed as arguments are this call's.
+        let handed = |sym: Sym, m: &Self| {
+            let i = m.name(sym).strip_prefix(HANDED)?.parse::<usize>().ok()?;
+            match rec.args.get(i).map(|a| &a[..]) {
+                Some([t]) => t.cs(),
+                _ => None,
+            }
+        };
+        let mut mine = runs.clone();
+        for r in &mut mine {
+            for w in &mut r.writes {
+                w.0 = handed(w.0, self).unwrap_or(w.0);
+            }
+        }
+        self.apply_learned(&mine, span);
         let entry = self.runs_of(key);
         entry.runs = runs;
         let reported = std::mem::replace(&mut entry.reported, true);
