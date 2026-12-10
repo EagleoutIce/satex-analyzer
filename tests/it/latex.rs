@@ -835,6 +835,48 @@ fn raised(analysis: &Analysis) -> Vec<String> {
         .collect()
 }
 
+/// The lines of the document's `Missing number` errors.
+fn missing_number_lines(analysis: &Analysis) -> Vec<u64> {
+    satex::linter::lint(analysis)
+        .iter()
+        .filter(|f| {
+            f["code"] == "raised-error" && f["message"].as_str().is_some_and(|m| m.starts_with("Missing number"))
+        })
+        .filter_map(|f| f["line"].as_u64())
+        .collect()
+}
+
+/// `\r` takes one token per call and typesets `[#1]`, so it takes `\ifnum` as an argument and
+/// `[\ifnum]` reads `]` as its number: pdflatex says "Missing number" on the last line.
+/// Before it, an undecided `\ifcase` runs twice through two sibling calls (`\g` calls `\f` twice,
+/// `\f` calls `\e`). satex took the second run for a re-entry of a loop, summarized the head and
+/// went on with an approximated path. The real error on the last line was then demoted as the
+/// approximation's own and not reported. (Merging expansions into one command hid it only while
+/// the loop head took the merged start; heads now key on the choosing step's own start.)
+#[test]
+fn an_engine_error_after_sibling_calls_of_an_undecided_case_is_raised() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\count2=\\pdfuniformdeviate 3\n\
+        \\def\\e{\\ifcase\\count2 zero\\or one\\else many\\fi}\n\\def\\f{\\e}\\def\\g{\\f\\f}\n\\def\\h{\\g x\\g}\n\\h\n\
+        \\def\\r#1{\\ifx#1\\relax\\else[#1]\\expandafter\\r\\fi}\n\\r ab\\ifnum1=1 c\\fi\\relax\n\\end{document}\n";
+    assert!(missing_number_lines(&analyze(source)).contains(&9), "no Missing number on line 9");
+}
+
+/// [`an_engine_error_after_sibling_calls_of_an_undecided_case_is_raised`] with a command between
+/// the sibling calls (`\f` is `\relax\e`): the same false loop head, the same lost error.
+#[test]
+fn an_engine_error_after_sibling_commands_of_an_undecided_case_is_raised() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\count2=\\pdfuniformdeviate 3\n\
+        \\def\\e{\\ifcase\\count2 zero\\or one\\else many\\fi}\n\\def\\f{\\relax\\e}\\def\\g{\\f\\f}\n\\def\\h{\\g x\\g}\n\\h\n\
+        \\def\\r#1{\\ifx#1\\relax\\else[#1]\\expandafter\\r\\fi}\n\\r ab\\ifnum1=1 c\\fi\\relax\n\\end{document}\n";
+    assert!(missing_number_lines(&analyze(source)).contains(&9), "no Missing number on line 9");
+}
+
 /// tex.web § 1080: `\lastbox` after `\unvbox` takes the box a vbox ended
 /// with, here a plain `\hbox`. Boxes on a list were the same item as marks
 /// and whatsits, read back as no box: `\lastbox` was void and the document's
