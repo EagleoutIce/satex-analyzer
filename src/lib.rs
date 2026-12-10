@@ -73,7 +73,7 @@ pub(crate) fn push_shared<T: Clone>(stack: &mut std::rc::Rc<Vec<T>>, item: T) {
 pub mod fixed {
     #[macro_export]
     macro_rules! probe_sz { ($($n:literal => $e:expr),* $(,)?) => {{ let mut v: Vec<(&'static str, usize)> = Vec::new(); $( let b = $crate::analysis::budget::in_use(); let x = $e.clone(); let d = $crate::analysis::budget::in_use().saturating_sub(b); drop(x); v.push(($n, d >> 10)); )* v }} }
-    pub type Hasher = std::hash::BuildHasherDefault<std::collections::hash_map::DefaultHasher>;
+    pub type Hasher = crate::engine::tex::NameHash;
     pub type HashMap<K, V> = std::collections::HashMap<K, V, Hasher>;
     pub type HashSet<K> = std::collections::HashSet<K, Hasher>;
     /// For tables that are only looked up, or whose iteration is sorted
