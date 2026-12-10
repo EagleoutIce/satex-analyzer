@@ -312,3 +312,102 @@ fn pgfmath_arms_meet_again() {
     }
     agree("pgfarms", include_str!("../fixtures/documents/pgfmath_count_signed/main.tex"));
 }
+
+/// Intuition: `\\relax` does nothing, but the main loop still ends the word before it, drops
+/// `\\immediate`, begins an alignment's row and records the use, and a call's record ends
+/// where its text does. Pins the tier taking `\\relax` at a command's head: each of these must
+/// come out as the full machine leaves it, in text, math, a row's start and a kept loop.
+#[test]
+fn relax_at_a_commands_head_does_what_the_main_loop_does() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\let\\r\\relax \\def\\a{\\relax\\r\\iftrue\\relax\\fi\\relax}\n\\def\\b#1{\\relax#1\\relax\\a\\r}\n\\def\\l{\\advance\\n 1 \\relax\\ifnum\\n<9 \\relax\\expandafter\\l\\fi\\relax}";
+    let body = "\\a\\a\\b{x}\\b{y}\\b{\\a} of\\relax fi f\\r i \\l\\n=0 \\l $a\\relax^b\\r_c$\n\\immediate\\relax\\write-1{w}\\global\\relax\\def\\g{}\\expandafter\\relax\\a\n\\halign{#\\cr\\relax a\\cr\\r\\noalign{}b\\cr}\\edef\\e{\\relax\\a\\noexpand\\a}\\e\\b\\e";
+    agree("relax", &doc(pre, body));
+}
+
+/// Intuition: a count written with digits makes no choice, so the main loop runs it once without
+/// a start to come back to. Pins the operand shapes that take this way (named and numbered
+/// registers, `=`, `by`, signs, spaces, a `\\relax` or a brace ending the number) and those that
+/// must not (a macro or an unknown value after the digits): each must leave what the full protocol leaves.
+#[test]
+fn counts_written_with_digits_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\five{5}\\def\\a{\\count2=7\\relax\\advance\\n by -3 \\multiply\\n 2{}\\divide\\count2  by 2\\n=\\five\\count3=1\\five}\n\\def\\l{\\advance\\n 1 \\ifnum\\n<9 \\expandafter\\l\\fi}";
+    let body = "\\a\\a\\n=0 \\l\\the\\n\\count1=\\n \\global\\advance\\count1 by 1 \\count255=4\\count9999999=1 \\advance\\count1 by\\pdfuniformdeviate 9 \\ifnum\\count1>4 a\\else b\\fi\\count4=9\\afterassignment\\a\\count5=0\\a";
+    agree("countsdigits", &doc(pre, body));
+}
+
+/// Intuition: a macro call at a command's head whose arguments lie whole and concrete in the list
+/// makes no choice, so the main loop runs it once without a start to come back to. Pins the calls
+/// that take this way (undelimited, delimited, braced, nested, kept by the call memo) and those
+/// that must not (an argument past the list's end, `\\par` in a short macro, an unknown value, an
+/// undecided test in the body): each must leave what the full protocol leaves.
+#[test]
+fn certain_calls_at_the_head_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\a#1#2{#2#1}\\def\\d#1.#2;{[#1|#2]}\\long\\def\\p#1{#1}\\def\\s#1{#1}\n\\def\\b{\\a x{yz}\\d 1.2;\\d{a.b}.c;\\a}\\def\\l{\\advance\\n 1 \\a{\\ifnum\\n<5 }{}\\expandafter\\l\\fi}\n\\def\\u{\\ifnum\\pdfuniformdeviate 2=0 \\a\\else\\d\\fi}";
+    let body = "\\b q r\\b{s}t \\n=0 \\l\\p{a\\par b}\\s{c}\\a{\\u}{.}x;\\b\\b\\a\\d u.v;\\a";
+    agree("certaincalls", &doc(pre, body));
+}
+
+/// Intuition: `\\let` and `\\def` whose name, operand or text lie whole in the list make no choice,
+/// so the main loop runs them once without a start. Pins the forms that take this way (`=`, a space,
+/// parameters, nested braces, `\\gdef`, a group around them) and those that must not (a text past
+/// the list's end, an `\\edef`, a `\\let` to a name of unknown meaning): each must leave what the
+/// full protocol leaves.
+#[test]
+fn certain_definitions_at_the_head_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\m{\\let\\x\\relax\\let\\y= \\x\\def\\z#1#2{#2{#1}}\\gdef\\w{\\z ab}\\begingroup\\let\\x=y\\def\\v{\\x}\\endgroup}\n\\def\\o{\\let\\u\\undefinedname\\def\\t}\\def\\l{\\advance\\n 1 \\def\\q{\\n}\\ifnum\\n<5 \\expandafter\\l\\fi}";
+    let body = "\\m\\w\\x\\y\\o{t}\\t\\n=0 \\l\\q\\edef\\p{\\the\\n}\\p\\let\\r\\pdfuniformdeviate\\m";
+    agree("certaindefs", &doc(pre, body));
+}
+
+/// Intuition: characters typeset in horizontal mode up to a brace or a primitive make no choice,
+/// so the main loop runs them once without a start. Pins words with ligatures and kerns, spaces,
+/// a group, a font change and a box around them, and the cases that must not take this way (a
+/// macro right after the word, vertical mode, math): each must leave what the full protocol leaves.
+#[test]
+fn certain_characters_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\m{x}\\def\\w{office fluff AV To{\\bfseries Wa}\\relax ab\\m cd\\par ef\\hbox{gh}ij$k$l\\kern1pt}\n\\def\\l{\\advance\\n 1 xy\\ifnum\\n<5 \\expandafter\\l\\fi}";
+    let body = "\\w\\w\\n=0 \\noindent\\l\\par\\setbox0\\hbox{\\w}\\the\\wd0 \\w";
+    agree("certainchars", &doc(pre, body));
+}
+
+/// Intuition: a dimension written with digits and a unit makes no choice, so the main loop runs its
+/// write once without a start. Pins fractions, commas, spaces before the unit, `by`, a `\\relax`
+/// after the unit, and the forms that must not take this way (`em`, `true`, a macro after the unit).
+#[test]
+fn dimensions_written_with_digits_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newdimen\\d \\def\\pt{pt}\\def\\a{\\d=1.5pt\\relax\\advance\\d by -2,25 cm \\dimen2=3 PT\\multiply\\d 3 \\divide\\dimen2 by 2\\d=1em \\dimen3=1truept \\d=2\\pt\\the\\d}";
+    let body = "\\a\\a\\d=4pt\\the\\d\\advance\\dimen2 1sp\\the\\dimen2";
+    agree("dimensdigits", &doc(pre, body));
+}
+
+/// Intuition: the command read next may lie in tokens given back (`\\expandafter`, a lookahead) or
+/// behind a list read to its end, and a `{` opens a group with nothing to decide. Pins certain
+/// commands read through those frames (a call whose arguments straddle two lists, a count write
+/// after a call's text, a group opened at a head): each must leave what the full protocol leaves.
+#[test]
+fn certain_commands_across_lists_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\a#1#2{(#1#2)}\\def\\b{\\a x}\\def\\c{\\n=}\\def\\e{\\expandafter\\a\\b}\n\\def\\l{\\advance\\n 1 {\\b y}\\expandafter\\relax\\ifnum\\n<5 \\expandafter\\l\\fi}";
+    let body = "\\b z\\e w\\c 4 \\the\\n\\n=0 \\l\\expandafter\\a\\expandafter{\\the\\n}v{\\bfseries\\b{}}\\b\\par";
+    agree("certainacross", &doc(pre, body));
+}

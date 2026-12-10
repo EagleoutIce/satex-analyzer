@@ -631,7 +631,7 @@ impl Machine<'_> {
 
     /// Whether the full machine acts on a call to `sym` by name ([`Machine::expand_macro`]): a join
     /// point, a font pick it watches, a message it assumes writes only.
-    fn call_hooked(&self, sym: crate::engine::tex::Sym, m: &Rc<MacroDef>) -> bool {
+    pub(super) fn call_hooked(&self, sym: crate::engine::tex::Sym, m: &Rc<MacroDef>) -> bool {
         self.join_hooks.contains(&sym)
             || self
                 .join_commands

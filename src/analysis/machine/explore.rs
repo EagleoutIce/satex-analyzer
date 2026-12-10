@@ -352,6 +352,9 @@ impl Drive {
     }
 }
 
+/// What only a command that may choose has: a certain one returns after its one run.
+const UNDECIDED: &str = "an undecided command";
+
 impl Machine<'_> {
     /// The arm to take at an undecided choice. Every one of `arms` is taken,
     /// each on its own path, by rerunning the command. `None` when the command
@@ -998,10 +1001,15 @@ impl Machine<'_> {
     }
 
     fn explore_command(&mut self, paths: &mut Paths, head: bool) -> Next {
-        let start = self.save_start();
-        let file = self.file_level();
-        let mut fork = self.env.fork();
         let own = paths.fork.is_none();
+        // A certain command makes no choice, so it runs once with no start to come back to, as
+        // TeX's main loop runs it. Its choices are refused, should one come up after all.
+        let certain = head && own && paths.parked.is_empty() && paths.arrived.is_empty() && self.certain_head();
+        let start = (!certain).then(|| self.save_start());
+        let file = self.file_level();
+        let mut fork = (!certain).then(|| self.env.fork());
+        let replayable = self.replayable;
+        self.replayable &= !certain;
         let counters = (self.undo.len(), self.env.assignments, self.gaps_raised, self.gap_depth, self.tex_errors);
         self.script.clear();
         self.runs = 0;
@@ -1020,10 +1028,18 @@ impl Machine<'_> {
             (self.infeasible, self.ended_run, self.absent) = (false, false, false);
             self.at_join = None;
             // A top-level run starts with no pending error. A nested one keeps its path's.
-            (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = match paths.top {
-                true => (None, false, false, false),
-                false => start.dropping.clone(),
-            };
+            // A certain command runs once from where it stands: its path's error is the one pending.
+            match (paths.top, &start) {
+                (true, _) => {
+                    (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) =
+                        Default::default()
+                }
+                (false, Some(start)) => {
+                    (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) =
+                        start.dropping.clone()
+                }
+                (false, None) => {}
+            }
             let rows_from = self.raised_mark();
             self.raise_run(true);
             // Before a top-level run no raise may be retracted by its place in the log any more.
@@ -1035,6 +1051,7 @@ impl Machine<'_> {
                 Unit::Command => self.command(),
                 unit => self.scan_step(unit),
             };
+            self.replayable = replayable;
             if self.runs > 0
                 && paths.top
                 && let Some(hot) = &mut self.out.hot
@@ -1088,6 +1105,7 @@ impl Machine<'_> {
                 let others = !paths.parked.is_empty() || !paths.arrived.is_empty();
                 paths.failed |= error.is_some() && !others;
                 if let Some(error) = error.filter(|_| others) {
+                    let (start, fork) = (start.expect(UNDECIDED), fork.expect(UNDECIDED));
                     let base = paths.fork.as_ref().expect("others wait");
                     let (state, env, at) = (self.save_path(), self.env.path(base), self.position_span());
                     let counts = self.made_counts(counters.0);
@@ -1106,8 +1124,10 @@ impl Machine<'_> {
                 if own {
                     paths.fork = None;
                 }
-                self.env.unfork(fork);
-                self.spare_start.0.push(start);
+                if let Some(fork) = fork {
+                    self.env.unfork(fork);
+                }
+                self.spare_start.0.extend(start);
                 return match (self.infeasible, going) {
                     (true, _) => Next::None,
                     (false, true) => Next::One,
@@ -1115,7 +1135,8 @@ impl Machine<'_> {
                 };
             }
             if paths.fork.is_none() {
-                self.env.part(&mut fork);
+                let fork = fork.as_mut().expect(UNDECIDED);
+                self.env.part(fork);
                 paths.fork = Some(fork.clone());
             }
             if !self.infeasible {
@@ -1130,14 +1151,15 @@ impl Machine<'_> {
                     None => outcomes.push(config),
                 }
             }
-            self.restore_path(PathState::clone(&start));
-            self.env.rewind(&fork);
+            self.restore_path(PathState::clone(start.as_ref().expect(UNDECIDED)));
+            self.env.rewind(fork.as_ref().expect(UNDECIDED));
             self.undo_counters(counters);
             match next {
                 Some(script) => self.script = script,
                 None => break,
             }
         }
+        let (start, fork) = (start.expect(UNDECIDED), fork.expect(UNDECIDED));
         self.choices.clear();
         self.script.clear();
         if !own {
@@ -4309,5 +4331,246 @@ mod loop_table_tests {
         super::keep_last(&mut table, 3);
         assert_eq!(table.iter().map(|e| e[0]).collect::<Vec<_>>(), [1, 2, 3], "the oldest goes");
         assert!(std::ptr::eq(table.back().expect("three"), newest), "the others stay where they are");
+    }
+}
+
+/// Tokens [`Machine::certain_head`] looks ahead at most: operands beyond are not certain.
+const AHEAD: usize = 16;
+
+/// Commands whose run makes no choice ([`Machine::explore_command`] runs them with no start).
+impl Machine<'_> {
+    /// Whether the command on top of a list makes no choice: a `\relax`, characters in horizontal
+    /// mode, a macro call whose arguments lie whole and concrete in the list, `\let` or `\def`
+    /// whose operands lie there, or a count register set or changed by a number written in digits
+    /// that ends in the list. Its meanings and operands are certain and
+    /// nothing is pending on it, so the main loop needs no start to rerun it from.
+    pub(super) fn certain_head(&self) -> bool {
+        if !self.cfg.fast
+            || !matches!(self.unit, Unit::Command)
+            || self.step_depth > 0
+            || self.scanner != Scanner::Normal
+            || self.runaway != Runaway::No
+            || self.halted
+            || self.scan_stop.is_some()
+            || self.scan_cut
+            || self.guard_seen.cut
+            || self.loop_cut.is_some()
+            || self.cell_base.is_some()
+            || !self.cds.is_empty()
+            || self.package_capture.is_some()
+            || !self.suspended.is_empty()
+            || !self.script.is_empty()
+            || self.math_operand.is_some()
+        {
+            return false;
+        }
+        // Most heads stand in the list on top: only the others pay for a copy.
+        let copy;
+        let ahead = match self.input.last() {
+            Some(Frame::Tokens { toks, pos, .. }) if *pos < toks.len() => &toks[*pos..],
+            _ => {
+                copy = self.tokens_ahead();
+                &copy[..]
+            }
+        };
+        let Some((&t, rest)) = ahead.split_first() else { return false };
+        let Tok::Cs(sym) = t.tok else { return self.certain_chars(t, rest) };
+        match self.certain_meaning(sym).filter(|_| !self.read_noexpanded(t)) {
+            Some(Meaning::Primitive(Primitive::Relax)) => true,
+            Some(Meaning::Macro(m)) => self.certain_call(sym, m, rest),
+            Some(Meaning::Primitive(Primitive::Let { future: false, .. })) => self.certain_let(rest),
+            Some(Meaning::Primitive(Primitive::Def { expand: false, .. })) => self.certain_def(rest),
+            Some(m) => self.certain_write(m, rest),
+            None => false,
+        }
+    }
+
+    /// The next tokens the main loop reads from token lists, through tokens given back and lists
+    /// used up, up to the first file, pseudo file or the output routine's text ([`Machine::read`]).
+    fn tokens_ahead(&self) -> smallvec::SmallVec<[Token; AHEAD]> {
+        let mut out = smallvec::SmallVec::new();
+        for frame in self.input.iter().rev() {
+            let room = AHEAD - out.len();
+            match frame {
+                Frame::Returned(back) => out.extend(back.iter().rev().take(room).copied()),
+                Frame::Tokens { toks, pos, expanding, upper, .. }
+                    if *expanding != Some(self.pseudo_file)
+                        && !(*expanding == Some(self.output_sym) && !*upper && self.output_active()) =>
+                {
+                    out.extend(toks.get(*pos..).unwrap_or_default().iter().take(room).copied())
+                }
+                _ => break,
+            }
+            if out.len() >= AHEAD {
+                break;
+            }
+        }
+        out
+    }
+
+    /// The meaning of `sym` where it is one, read unlogged: the command's run logs its own reads.
+    fn certain_meaning(&self, sym: Sym) -> Option<&Meaning> {
+        self.env.peek(sym.0).filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
+    }
+
+    /// Whether `t` is a token whose read decides nothing: no unknown character or name, no active character.
+    fn concrete(&self, t: &Token) -> bool {
+        match t.tok {
+            Tok::Cs(s) => !self.out.interner.own(s),
+            Tok::Chr(c, cat) => cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c),
+            Tok::Param(_) => true,
+        }
+    }
+
+    /// Whether `t` and the characters after it are typeset in horizontal mode up to a token that
+    /// ends the main loop's lookahead without expanding (tex.web § 1038): a brace or a primitive.
+    fn certain_chars(&self, t: Token, rest: &[Token]) -> bool {
+        let text = |t: &Token| {
+            matches!(t.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other | Catcode::Space)) && self.concrete(t)
+        };
+        // `{` opens a simple group (tex.web § 1063).
+        if matches!(t.tok, Tok::Chr(_, Catcode::Begin)) {
+            return !self.mode.meets(crate::engine::mode::Modes::ANY_MATH) && !self.between_rows();
+        }
+        text(&t)
+            && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
+            && rest.iter().find(|t| !text(t)).is_some_and(|t| match t.tok {
+                Tok::Chr(_, cat) => matches!(cat, Catcode::Begin | Catcode::End),
+                Tok::Cs(s) => {
+                    matches!(self.certain_meaning(s), Some(Meaning::Primitive(p)) if !crate::engine::builtins::expandable(*p))
+                }
+                Tok::Param(_) => false,
+            })
+    }
+
+    /// Whether `\let` reads a name, an optional `=` and one space, and a token of certain meaning
+    /// from `rest` (tex.web § 1221).
+    fn certain_let(&self, rest: &[Token]) -> bool {
+        let Some((_, mut rest)) = rest.split_first().filter(|(n, _)| n.cs().is_some() && self.concrete(n)) else {
+            return false;
+        };
+        let space = |t: &Token| matches!(t.tok, Tok::Chr(_, Catcode::Space));
+        rest = &rest[rest.iter().take_while(|t| space(t)).count()..];
+        if rest.first().is_some_and(|t| t.tok == Tok::Chr('=', Catcode::Other)) {
+            rest = &rest[1 + usize::from(rest.get(1).is_some_and(space))..];
+        }
+        rest.first().is_some_and(|t| {
+            self.concrete(t) && t.cs().is_none_or(|s| self.env.peek(s.0).is_none_or(|b| b.certain && b.may.is_none()))
+        })
+    }
+
+    /// Whether `\def` reads a name, a parameter text and a balanced text that lie whole and
+    /// concrete in `rest` (tex.web § 473).
+    fn certain_def(&self, rest: &[Token]) -> bool {
+        if rest.first().is_none_or(|n| n.cs().is_none()) {
+            return false;
+        }
+        let mut depth = 0usize;
+        for t in &rest[1..] {
+            if !self.concrete(t) {
+                return false;
+            }
+            match t.tok {
+                Tok::Chr(_, Catcode::Begin) => depth += 1,
+                Tok::Chr(_, Catcode::End) if depth == 0 => return false,
+                Tok::Chr(_, Catcode::End) => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 && matches!(t.tok, Tok::Chr(_, Catcode::End)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether a call of `m` reads arguments that lie whole in `rest`, concrete, of certain
+    /// meaning, with no `\outer` name and, unless `\long`, no `\par` (tex.web §§ 336, 392).
+    fn certain_call(&self, sym: Sym, m: &Rc<MacroDef>, rest: &[Token]) -> bool {
+        let text = &m.parameter_text;
+        if m.arg_spec.is_some() || text.brace_end || self.call_hooked(sym, m) {
+            return false;
+        }
+        let Some((_, read)) = super::gullet::matched(text.items.as_slice(), rest) else { return false };
+        rest[..read].iter().all(|t| match t.tok {
+            Tok::Cs(s) => {
+                !self.out.interner.own(s)
+                    && (m.long || s != self.par)
+                    && self.env.peek(s.0).is_none_or(|b| {
+                        b.certain && b.may.is_none() && !matches!(&b.meaning, Meaning::Macro(d) if d.outer)
+                    })
+            }
+            _ => self.concrete(t),
+        })
+    }
+
+    /// Whether `m` sets or changes a count register (tex.web §§ 1224, 1236) by a number written in
+    /// digits that ends in `rest`, before a token that does not expand (§ 444).
+    fn certain_write(&self, m: &Meaning, mut rest: &[Token]) -> bool {
+        let operand = |r: &[Token]| r.first().and_then(|t| t.cs()).and_then(|s| self.certain_meaning(s));
+        use crate::engine::tex::RegKind;
+        let (m, arith) = match m {
+            Meaning::Primitive(Primitive::Arith(op)) => (operand(rest), Some(*op)),
+            m => (Some(m), None),
+        };
+        rest = &rest[usize::from(arith.is_some()).min(rest.len())..];
+        let (named, kind) = match m {
+            Some(Meaning::Register(kind @ (RegKind::Count | RegKind::Dimen), _)) => (true, *kind),
+            Some(Meaning::Primitive(Primitive::Register(kind @ (RegKind::Count | RegKind::Dimen)))) => (false, *kind),
+            _ => return false,
+        };
+        // A dimension is set or advanced by one; any register is multiplied or divided by a number.
+        let dimen = kind == RegKind::Dimen && matches!(arith, None | Some(crate::engine::builtins::Arith::Advance));
+        if self.after_assignment.is_some() || self.mode.meets(crate::engine::mode::Modes::ANY_MATH) {
+            return false;
+        }
+        let is = |t: Option<&Token>, c: char, cat: Catcode| t.is_some_and(|t| t.tok == Tok::Chr(c, cat));
+        let skip = |r: &mut &[Token], f: &dyn Fn(&Token) -> bool| {
+            let n = r.iter().take_while(|t| f(t)).count();
+            *r = &r[n..];
+            n
+        };
+        let digit = |t: &Token| matches!(t.tok, Tok::Chr('0'..='9', Catcode::Other));
+        let space = |t: &Token| matches!(t.tok, Tok::Chr(' ', Catcode::Space));
+        // The register's number, then blanks: its optional space and those before `=` or `by`.
+        if !named && skip(&mut rest, &digit) == 0 {
+            return false;
+        }
+        skip(&mut rest, &space);
+        match arith.is_some() {
+            true if is(rest.first(), 'b', Catcode::Letter) && is(rest.get(1), 'y', Catcode::Letter) => {
+                rest = &rest[2..]
+            }
+            false if is(rest.first(), '=', Catcode::Other) => rest = &rest[1..],
+            _ => {}
+        }
+        let sign = |t: &Token| space(t) || is(Some(t), '-', Catcode::Other) || is(Some(t), '+', Catcode::Other);
+        skip(&mut rest, &sign);
+        if skip(&mut rest, &digit) == 0 {
+            return false;
+        }
+        // A dimension's fraction and unit (tex.web §§ 448, 458), then its optional space.
+        if dimen {
+            if is(rest.first(), '.', Catcode::Other) || is(rest.first(), ',', Catcode::Other) {
+                rest = &rest[1..];
+                skip(&mut rest, &digit);
+            }
+            skip(&mut rest, &space);
+            let letter = |i: usize| match rest.get(i).map(|t| t.tok) {
+                Some(Tok::Chr(c, Catcode::Letter | Catcode::Other)) => c.to_ascii_lowercase(),
+                _ => ' ',
+            };
+            let unit = [letter(0), letter(1)];
+            if !["pt", "pc", "in", "bp", "cm", "mm", "dd", "cc", "sp"].iter().any(|u| u.chars().eq(unit)) {
+                return false;
+            }
+            rest = &rest[2..];
+        }
+        rest.first().is_some_and(|t| match t.tok {
+                Tok::Chr(c, cat) => cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c),
+                Tok::Cs(s) => {
+                    matches!(self.certain_meaning(s), Some(Meaning::Primitive(p)) if !crate::engine::builtins::expandable(*p))
+                }
+                Tok::Param(_) => false,
+            })
     }
 }
