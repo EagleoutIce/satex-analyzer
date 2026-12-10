@@ -543,8 +543,8 @@ impl Machine<'_> {
                     return (v != Value::Unknown).then_some(v);
                 }
                 let v = self.dimen_parameter("vsize").known()?;
-                let built = self.engine_slot_int("page", "page.built") == Some(1);
-                let inserts = self.engine_slot_int("page", "page.inserts") != Some(0);
+                let built = self.fixed_engine_int("page.built") == Some(1);
+                let inserts = self.fixed_engine_int("page.inserts") != Some(0);
                 match self.name(named) {
                     // An unknown flag reads as not built and as inserted:
                     // each only widens the goal toward what it may be.

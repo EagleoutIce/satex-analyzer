@@ -278,6 +278,50 @@ fn a_letterspaced_copy_widens_every_character() {
     );
 }
 
+/// Intuition: a character reads its font's metrics, size and `\hyphenchar` together, from one
+/// record the font's field writes keep. A `\hyphenchar` write between two characters of one word,
+/// or between two calls of one macro, reaches the next character: `-` breaks the line only where
+/// it is the hyphen character. Bug this pins: a record kept apart from its fields (or a call
+/// replayed without reading it) would break both paragraphs alike.
+#[test]
+fn a_hyphenchar_write_reaches_the_next_character() {
+    if !installed() {
+        return;
+    }
+    // pdftex -etex -ini: `13.66663pt,6.83331pt,13.66663pt,6.83331pt`
+    assert_eq!(
+        out_in(
+            Engine::PdfTeX,
+            r"\font\a=cmr10 \a \hsize=30pt \parindent=0pt \pretolerance=-1 \tolerance=10000 \hyphenpenalty=0
+              \exhyphenpenalty=0 \def\w{AAAA-BBBB\par}
+              \setbox0\vbox{\hyphenchar\a=`\- \w}\setbox2\vbox{\hyphenchar\a=-1 \w}\setbox4\vbox{\hyphenchar\a=`\- \w}
+              \setbox6\vbox{\hyphenchar\a=`\- AAAA\hyphenchar\a=-1 -BBBB\par}
+              \edef\out{\the\ht0,\the\ht2,\the\ht4,\the\ht6}"
+        ),
+        "13.66663pt,6.83331pt,13.66663pt,6.83331pt"
+    );
+}
+
+/// Intuition: a `\hyphenchar` that may or may not be `-` leaves a break after `-` possible,
+/// so a paragraph `AAAA-BBBB` too wide for one line may take one line or two. Bug pinned: the
+/// breakpoint a hyphen character adds was counted on a copy of the list that was then dropped,
+/// so where the line breaker could not follow the items, the paragraph surely had one line.
+#[test]
+fn a_hyphen_character_that_may_break_leaves_the_line_count_open() {
+    if !installed() {
+        return;
+    }
+    // pdftex -etex -ini: `13.66663pt` with `\hyphenchar` 45, `6.83331pt` with -1.
+    let out = out_in(
+        Engine::PdfTeX,
+        r"\font\a=cmr10 \a \hsize=30pt \parindent=0pt \pretolerance=-1 \tolerance=10000 \hyphenpenalty=0
+          \exhyphenpenalty=0 \ifnum\pdfuniformdeviate2=0 \hyphenchar\a=`\- \else\hyphenchar\a=-1 \fi
+          \setbox0\vbox{AAAA-BBBB\par}\edef\out{\the\ht0}",
+    );
+    assert_ne!(out, "6.83331pt");
+    assert_ne!(out, "13.66663pt");
+}
+
 #[test]
 fn character_codes_start_at_the_engine_default() {
     if !installed() {

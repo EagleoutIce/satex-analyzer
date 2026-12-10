@@ -190,13 +190,31 @@ impl std::fmt::Display for Key<'_> {
 }
 
 /// The static font fields [`name_cell`] gives a row each, `p` the parameters' family.
-const FONT_FIELDS: [&str; 11] =
-    ["name", "size", "dsize", "request", "native", "exists", "params", "hyphenchar", "skewchar", "cs", "p"];
+const FONT_FIELDS: [&str; 13] = [
+    "name",
+    "size",
+    "dsize",
+    "request",
+    "native",
+    "exists",
+    "params",
+    "hyphenchar",
+    "skewchar",
+    "cs",
+    "p",
+    "letterspace",
+    "char",
+];
+/// The fields a character reads of its font, also kept together as the font's `char` record
+/// ([`Machine::char_font`]): one read per character instead of one per field.
+const CHAR_FIELDS: [&str; 5] = ["native", "name", "letterspace", "size", "hyphenchar"];
 const FONT_ROWS: usize = FONT_FIELDS.len();
 /// The code tables [`name_cell`] gives a row each.
 const CODE_TABLES: [&str; 5] = ["lccode", "uccode", "sfcode", "mathcode", "delcode"];
 /// The names code spells out that are read per assignment or per call ([`name_cell`]'s last row).
 const LITERALS: [&str; 3] = ["globaldefs", "@nodocument", "endlinechar"];
+/// The engine keys a character reads ([`name_cell`]).
+const ENGINE_HOT: [&str; 2] = ["font", "page.set"];
 
 /// `\fontdimen`s with a row each, fonts and characters with a column each.
 const CELL_PARAMS: u64 = 16;
@@ -225,6 +243,8 @@ pub(crate) fn name_cell((kind, text, n): &crate::engine::tex::NameKey) -> Option
         KeyKind::Literal => {
             (CODES + CODE_TABLES.len(), LITERALS.iter().position(|x| *x == text.0)? as u64, LITERALS.len() as u64)
         }
+        KeyKind::AnyCode => (CODES + CODE_TABLES.len() + 1, code_row(text.0)? as u64, CODE_TABLES.len() as u64),
+        KeyKind::Engine if *n == 0 => (CODES + CODE_TABLES.len() + 2, row(&ENGINE_HOT, text.0)? as u64, 2),
         _ => return None,
     };
     (col < limit).then_some((row, col as usize))
@@ -373,11 +393,19 @@ impl Machine<'_> {
         if self.engine_unpinned(family) {
             return None;
         }
+        self.fixed_engine_int(key)
+    }
+
+    /// [`Machine::engine_slot_int`] of a key in no family [`Machine::weaken_engine`] reaches:
+    /// no unpinned write can reach it, so only the key itself is read.
+    pub(crate) fn fixed_engine_int<'b>(&mut self, key: impl Into<Key<'b>>) -> Option<i64> {
         let key = key.into();
         let sym = self.engine_key(KeyKind::Engine, key, 0, format_args!("{key}"));
-        match self.env.get(sym) {
+        // One read: a value a join left a set or an interval is not known.
+        match self.env.get(sym).map(|b| &b.value) {
             None => Some(0),
-            Some(_) => self.env.value(sym).as_int(),
+            Some(Value::Num { .. } | Value::OneOf(_)) => None,
+            Some(v) => v.as_int(),
         }
     }
 
@@ -1209,8 +1237,47 @@ impl Machine<'_> {
 
     /// Font data is not subject to grouping (tex.web § 1253).
     fn set_font_field<'a>(&mut self, font: u32, field: impl Into<Key<'a>>, value: Value) {
-        let sym = self.font_key(font, field.into());
+        let field = field.into();
+        let sym = self.font_key(font, field);
         self.env.set_value(sym, value, true);
+        if let Key::Static(f) | Key::Text(f) = field
+            && CHAR_FIELDS.contains(&f)
+        {
+            self.keep_char_font(font);
+        }
+    }
+
+    /// Writes the `char` record anew from the fields it copies. Every write to one of them
+    /// comes here, so the record never says other than the fields.
+    fn keep_char_font(&mut self, font: u32) {
+        let fields = CHAR_FIELDS.map(|f| {
+            let sym = self.font_key(font, Key::Static(f));
+            match self.env.get(sym) {
+                Some(b) => b.value.clone(),
+                // An absent `letterspace` is no copy's: nothing is added.
+                None if f == "letterspace" => Value::Dimen(0),
+                None => Value::Unknown,
+            }
+        });
+        let sym = self.font_key(font, Key::Static("char"));
+        self.env.set_value(sym, Value::Facts(Rc::from(fields)), true);
+    }
+
+    /// What a character set in `font` reads of it: its metrics, size and `\hyphenchar`.
+    /// One read of the `char` record where it is kept, else one per field.
+    pub(crate) fn char_font(&mut self, font: u32) -> (Option<Rc<crate::engine::tfm::Metrics>>, Option<Scaled>, Value) {
+        let sym = (font != 0).then(|| self.font_key(font, Key::Static("char")));
+        let record = match sym.and_then(|sym| self.env.read_value(sym)).map(|b| &b.value) {
+            Some(Value::Facts(r)) if r.len() == CHAR_FIELDS.len() => r.clone(),
+            _ => return (self.font_metrics(font), self.font_size(font), self.font_field(font, "hyphenchar")),
+        };
+        let [native, name, add, size, hyph] = &record[..] else { unreachable!("checked length") };
+        let metrics = self.metrics_of(font, native, name).and_then(|base| match add.as_dimen() {
+            Some(0) => Some(base),
+            Some(add) => Some(self.spaced(base, add)),
+            None => None,
+        });
+        (metrics, size.as_dimen(), hyph.clone())
     }
 
     fn font_count(&mut self) -> u32 {
@@ -1235,19 +1302,23 @@ impl Machine<'_> {
     /// widths grow by its amount, an amount not known leaves them unknown.
     pub(crate) fn font_metrics(&mut self, font: u32) -> Option<Rc<crate::engine::tfm::Metrics>> {
         let base = self.file_metrics(font)?;
-        let add = match self.letterspace(font) {
-            None | Some(Some(0)) => return Some(base),
-            Some(add) => add?,
-        };
+        match self.letterspace(font) {
+            None | Some(Some(0)) => Some(base),
+            Some(add) => Some(self.spaced(base, add?)),
+        }
+    }
+
+    /// `base` letterspaced by `add`, the last one made kept.
+    fn spaced(&mut self, base: Rc<crate::engine::tfm::Metrics>, add: Scaled) -> Rc<crate::engine::tfm::Metrics> {
         if let Some((b, a, spaced)) = &self.scratch.tfm_spaced
             && Rc::ptr_eq(b, &base)
             && *a == add
         {
-            return Some(spaced.clone());
+            return spaced.clone();
         }
         let spaced = Rc::new(base.letterspaced(add));
         self.scratch.tfm_spaced = Some((base, add, spaced.clone()));
-        Some(spaced)
+        spaced
     }
 
     /// `\letterspacefont`'s width added to each character: `None` for a
@@ -1261,7 +1332,17 @@ impl Machine<'_> {
         if font == 0 || self.font_native(font) != Some(false) {
             return None;
         }
-        let Value::Toks(toks) = self.font_field(font, "name") else { return None };
+        let name = self.font_field(font, "name");
+        self.metrics_of(font, &Value::Int(0), &name)
+    }
+
+    /// The TFM metrics of a font that is `native` or not and named `name`.
+    fn metrics_of(&mut self, font: u32, native: &Value, name: &Value) -> Option<Rc<crate::engine::tfm::Metrics>> {
+        if font == 0 || native.as_int().map(|n| n != 0) != Some(false) {
+            return None;
+        }
+        let Value::Toks(toks) = name else { return None };
+        let toks = toks.clone();
         if !self.capturing_package()
             && let Some((last, found)) = &self.scratch.tfm_last
             && Rc::ptr_eq(last, &toks)
@@ -1391,7 +1472,8 @@ impl Machine<'_> {
     /// tex.web § 232: `\nullfont` until a font is selected; `None` where a
     /// selection satex could not follow left the current font unknown.
     pub(crate) fn current_font(&mut self) -> Option<u32> {
-        u32::try_from(self.engine_slot_int("font", "font")?).ok()
+        // Fonts are selected by identifier, never through an unknown number.
+        u32::try_from(self.fixed_engine_int("font")?).ok()
     }
 
     /// The `font` slot where it has a name, by the key [`Machine::current_font`] reads it by.
@@ -2021,6 +2103,9 @@ impl Machine<'_> {
         for font in std::iter::once(0).chain(self.fonts_loaded()) {
             let family = font_field_family(font, &field);
             self.weaken_engine(&family, true);
+            if param == FontParam::HyphenChar && font != 0 {
+                self.keep_char_font(font);
+            }
         }
     }
 

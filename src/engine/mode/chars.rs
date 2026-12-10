@@ -126,26 +126,30 @@ impl Machine<'_> {
         // No look: whether a word waits is what a kept effect always needs (its stand's `word`).
         let Some((font, c)) = self.natural.peek().as_ref().and_then(|n| n.pending) else { return };
         // The font is read once for the settling and the boundary.
-        let size = self.font_size(font);
-        let metrics = self.font_metrics(font);
+        let (metrics, size, hyph) = self.char_font(font);
         match metrics.as_ref().zip(size) {
-            Some((m, z)) => self.settle_char_with(Some((font, m, z, None))),
+            Some((m, z)) => self.settle_char_with(Some((font, m, z, Some(&hyph)))),
             None => self.settle_char(),
         }
-        let Some(mut n) = *self.natural else { return };
+        let Some(n) = self.natural.as_mut() else { return };
         if std::mem::take(&mut n.no_boundary) {
-            *self.natural = Some(n);
             return;
         }
         let step = metrics
             .zip(size)
             .and_then(|(m, z)| Some((m.boundary_char()?, m, z)))
             .and_then(|(b, m, z)| m.lig_kern(c, b, z));
+        if let Some(crate::engine::tfm::LigKern::Kern(k)) = step {
+            let mut items = n.para.items;
+            self.kp_push(&mut items, crate::engine::linebreak::Kp::Kern { w: k, explicit: false });
+            let Some(n) = self.natural.as_mut() else { return };
+            n.para.items = items;
+        }
+        let Some(n) = self.natural.as_mut() else { return };
         match step {
             Some(crate::engine::tfm::LigKern::Kern(k)) => {
                 n.along = n.along.extended_by(Dim::exact(k));
                 n.pushed(Last::Kern(k));
-                self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Kern { w: k, explicit: false });
             }
             // A ligature with the boundary changes the word's last node in
             // a way not followed: its size and tail are not known.
@@ -159,7 +163,6 @@ impl Machine<'_> {
             }
             None => {}
         }
-        *self.natural = Some(n);
     }
 
     /// The character not yet counted goes onto the list: its box is added
@@ -177,43 +180,51 @@ impl Machine<'_> {
         if self.native_settle(true) {
             return;
         }
-        let Some(mut n) = *self.natural else { return };
-        let Some((font, c)) = n.pending.take() else { return };
+        // The list is changed in place: a copy of it is large.
+        let Some((font, c)) = self.natural.as_ref().and_then(|n| n.pending) else { return };
         let known = known.filter(|k| k.0 == font);
-        let (metrics, size) = match known {
-            Some((_, m, z, _)) => (Some(m.clone()), Some(z)),
+        let (metrics, size, read) = match known {
+            Some((_, m, z, h)) => (Some(m.clone()), Some(z), h.cloned()),
             None => {
-                let size = self.font_size(font);
-                (self.font_metrics(font), size)
+                let (m, z, h) = self.char_font(font);
+                (m, z, Some(h))
             }
         };
-        match metrics.zip(size).and_then(|(m, z)| m.char_box(c, z)) {
+        let Some(&Natural { ligature, para: Para { items, .. }, .. }) = self.natural.as_ref() else { return };
+        let mut items = items;
+        let found = metrics.zip(size).and_then(|(m, z)| m.char_box(c, z));
+        if let Some(b) = found {
+            let lig = ligature.unwrap_or(crate::engine::linebreak::LIG_OPEN);
+            self.kp_push(
+                &mut items,
+                crate::engine::linebreak::Kp::Box {
+                    w: b.width,
+                    h: b.height,
+                    d: b.depth,
+                    chr: Some((font, c)),
+                    lig,
+                    line: None,
+                },
+            );
+            // tex.web § 1039: an empty discretionary follows `\hyphenchar`.
+            let hyph = match read {
+                Some(h) => h,
+                None => self.font_field(font, "hyphenchar"),
+            };
+            match hyph {
+                Value::Int(h) if h == i64::from(c) => {
+                    self.kp_push(&mut items, crate::engine::linebreak::Kp::Disc(None, 0, None))
+                }
+                Value::Int(_) => {}
+                _ => items = None,
+            }
+        }
+        let Some(n) = self.natural.as_mut() else { return };
+        n.pending = None;
+        match found {
             Some(b) => {
                 n.character([b.width, b.height, b.depth].map(Dim::exact));
-                let lig = n.ligature.unwrap_or(crate::engine::linebreak::LIG_OPEN);
-                self.kp_push(
-                    &mut n.para.items,
-                    crate::engine::linebreak::Kp::Box {
-                        w: b.width,
-                        h: b.height,
-                        d: b.depth,
-                        chr: Some((font, c)),
-                        lig,
-                        line: None,
-                    },
-                );
-                // tex.web § 1039: an empty discretionary follows `\hyphenchar`.
-                let hyph = match known.and_then(|k| k.3) {
-                    Some(h) => h.clone(),
-                    None => self.font_field(font, "hyphenchar"),
-                };
-                match hyph {
-                    Value::Int(h) if h == i64::from(c) => {
-                        self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Disc(None, 0, None))
-                    }
-                    Value::Int(_) => {}
-                    _ => n.para.items = None,
-                }
+                n.para.items = items;
                 if n.tail[0] == Last::Char(None) {
                     n.tail[0] = Last::Char(Some((font, c)));
                 }
@@ -223,7 +234,6 @@ impl Machine<'_> {
                 n.para.items = None;
             }
         }
-        *self.natural = Some(n);
     }
 
     /// `\unskip`, `\unkern` or `\unpenalty` (tex.web § 1105): each takes

@@ -166,6 +166,8 @@ Each item of a vertical list's window can hold the list's size before it. Glue a
 
 A box register holds width, height and depth as `Dim`s, read by `\wd`, `\ht`, `\dp`. What else it keeps (its window, natural size, one line, recorded list) is one record, `Value::Facts`: `\setbox` writes it once, after the box is packed, and a group saves and restores it with the register ([tex.web § 1077](https://github.com/TeX-Live/texlive-source/blob/a5956c9393fd7599d47ec35c5b475d6a892989ec/texk/web2c/tex.web#L20915)). A join and a widening take each field on its own, as if it were a slot of its own.
 
+A font keeps what a character reads of it (the name its metrics come from, its size, letterspacing, `\hyphenchar`, whether it is native) in its fields and once more as one record of the same kind. Every write to one of those fields writes the record anew, so the two never part. A character reads the record: one read, where it read five fields.
+
 | Material | How its size is followed |
 | --- | --- |
 | characters | TFM width, height, depth, kerns and ligatures. A font without metrics widens. |

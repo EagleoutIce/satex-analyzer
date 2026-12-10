@@ -175,7 +175,8 @@ impl Machine<'_> {
     /// tex.web §§ 987, 994: the page builder sets the page dimensions: anew
     /// where it starts a page (`fresh`), else by what it moves.
     pub(super) fn page_so_far_moved(&mut self, fresh: bool) {
-        if self.engine_slot_int("page", "page.set") == Some(0) {
+        // The page keys are fixed names: no unpinned write reaches them.
+        if self.fixed_engine_int("page.set") == Some(0) {
             return;
         }
         for name in crate::engine::builtins::PAGE_SO_FAR.split_whitespace() {
@@ -239,7 +240,7 @@ impl Machine<'_> {
     /// (after a box, a penalty, `\par`, a paragraph begun): only then are
     /// the page's dimensions frozen.
     pub(crate) fn take_contributions(&mut self) {
-        if self.engine_slot_int("page", "page.rule") != Some(0) {
+        if self.fixed_engine_int("page.rule") != Some(0) {
             self.touch_page();
         }
     }

@@ -65,7 +65,7 @@ impl Machine<'_> {
                 Item::Node(_) => self.set_engine("page.mark", Value::Int(1), true),
                 Item::Box([_, h, _]) => {
                     let top = self.glue_parameter("topskip").filter(|g| g.shrink.amount == 0);
-                    let lead = match (self.engine_slot_int("page", "page.mark"), h.known(), top) {
+                    let lead = match (self.fixed_engine_int("page.mark"), h.known(), top) {
                         (Some(1), Some(h), Some(g)) => Value::Dimen(g.width.max(h)),
                         _ => Value::Int(0),
                     };
@@ -647,34 +647,52 @@ impl Machine<'_> {
         if let Some((f, shaping)) = font.and_then(|f| Some((f, self.native_shaping(f)?))) {
             return self.native_char(f, &shaping, c);
         }
-        let known = font.and_then(|f| Some((f, self.font_metrics(f)?, self.font_size(f)?)));
-        let Some((font, metrics, size)) = known else { return self.unmetered_char(c) };
+        let read = font.map(|f| self.char_font(f));
+        let Some((font, (Some(metrics), Some(size), hyph))) = font.zip(read) else { return self.unmetered_char(c) };
         if !metrics.has_char(c) {
             return match char::from_u32(c).and_then(crate::engine::tex::unknown_number_chars) {
                 Some(chars) => self.unknown_number_char(c, &metrics, size, chars, count),
                 None => self.unmetered_char(c),
             };
         }
-        let mut n = self.natural.expect("checked above");
-        // tex.web § 1039: a character equal to `\hyphenchar` is followed by a discretionary.
-        let hyph = self.font_field(font, "hyphenchar");
-        if !matches!(hyph, Value::Int(h) if h != i64::from(c)) {
-            n.para.breakpoints = n.para.breakpoints.saturating_add(1);
-        }
-        let within = matches!(n.pending, Some((f, _)) if f == font);
-        let step = match n.pending {
-            Some((f, left)) if f == font => metrics.lig_kern(left, c, size),
+        // The list is changed in place: a copy of it is large.
+        let pending = self.natural.as_ref().and_then(|n| n.pending);
+        let within = matches!(pending, Some((f, _)) if f == font);
+        let step = match pending {
+            Some((_, left)) if within => metrics.lig_kern(left, c, size),
             // A word starts: it meets the font's left boundary first.
             _ => {
                 self.end_word();
-                let Some(next) = *self.natural else { return };
-                n = next;
+                let Some(n) = self.natural.as_mut() else { return };
                 match std::mem::take(&mut n.no_boundary) {
                     true => None,
                     false => metrics.left_boundary(c, size),
                 }
             }
         };
+        // tex.web § 1039: a character equal to `\hyphenchar` is followed by a discretionary.
+        let bump = !matches!(hyph, Value::Int(h) if h != i64::from(c));
+        let kern = match step {
+            Some(crate::engine::tfm::LigKern::Lig { .. }) => None,
+            Some(crate::engine::tfm::LigKern::Kern(k)) => Some(k),
+            None => None,
+        };
+        let settles = !matches!(step, Some(crate::engine::tfm::LigKern::Lig { .. }));
+        let mut items = None;
+        if settles {
+            // Nothing was written since this character read its font: the one before settles with it.
+            self.settle_char_with(Some((font, &metrics, size, Some(&hyph))));
+            items = self.natural.as_ref().map(|n| n.para.items);
+            if let (Some(k), Some(items)) = (kern, items.as_mut()) {
+                self.kp_push(items, crate::engine::linebreak::Kp::Kern { w: k, explicit: false });
+            }
+        }
+        let sf = self.natural.as_ref().map(|n| n.space_factor);
+        let sf = sf.map(|sf| self.space_factor_after(c, sf));
+        let Some(n) = self.natural.as_mut() else { return };
+        if bump {
+            n.para.breakpoints = n.para.breakpoints.saturating_add(1);
+        }
         match step {
             // The boundary and the first character make one ligature node.
             Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) if !within && metrics.has_char(char) => {
@@ -706,22 +724,21 @@ impl Machine<'_> {
                 n.tail = [Last::UNKNOWN; TAIL];
                 n.tail[0] = Last::Char(None);
             }
-            step => {
-                // Nothing was written since this character read its font: the one before settles with it.
-                self.settle_char_with(Some((font, &metrics, size, Some(&hyph))));
-                let Some(next) = *self.natural else { return };
-                n = next;
-                if let Some(crate::engine::tfm::LigKern::Kern(k)) = step {
+            _ => {
+                if let Some(k) = kern {
                     n.along = n.along.extended_by(Dim::exact(k));
-                    self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Kern { w: k, explicit: false });
+                }
+                if let Some(items) = items {
+                    n.para.items = items;
                 }
                 n.pending = Some((font, c));
                 n.pushed(Last::Char(None));
                 n.ligature = Some(0);
             }
         }
-        n.space_factor = self.space_factor_after(c, n.space_factor);
-        *self.natural = Some(n);
+        if let Some(sf) = sf {
+            n.space_factor = sf;
+        }
     }
 
     /// A character in a native font: it pends with the word, and each next one

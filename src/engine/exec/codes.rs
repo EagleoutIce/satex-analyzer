@@ -166,11 +166,9 @@ impl Machine<'_> {
     /// writes that may have named it add what they stored.
     pub(super) fn code_value(&mut self, table: CodeTable, c: char) -> Value {
         let sym = self.char_code_sym(table, c);
+        // One read: `get` logs the value read too.
         let own = match self.env.get(sym).map(|b| b.value.clone()) {
-            Some(own) => {
-                let _ = self.env.value(sym);
-                own
-            }
+            Some(own) => own,
             None => Value::Int(self.code_default(table, c)),
         };
         let any = self.any_code_sym(table);
