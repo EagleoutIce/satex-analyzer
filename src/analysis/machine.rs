@@ -2613,8 +2613,8 @@ pub struct Machine<'a> {
     memo_carry: Option<Rc<calls::MemoCarry>>,
     /// Lookups, hits, merges and the like of kept effects ([`calls::MemoStat`]).
     pub(crate) memo_stats: [u64; calls::MEMO_STATS.len()],
-    /// Occurrences recorded calls said again, each already said ([`calls`]).
-    memo_said: Vec<(OccKind, String, Span)>,
+    /// Occurrences recorded calls made or said again, with their details ([`calls`]).
+    memo_said: Vec<(OccKind, String, Option<String>, Span)>,
     /// Sites recorded calls met, once per use: a replay needs and counts them again ([`calls::Use`]).
     memo_uses: Vec<calls::Use>,
     /// How many uses were dropped from the front of `memo_uses`: the ones

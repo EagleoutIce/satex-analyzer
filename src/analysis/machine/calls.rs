@@ -129,6 +129,9 @@ pub(crate) struct MemoStart {
     uses: usize,
     /// [`Machine::mints`] at the start.
     mints: u64,
+    /// Where an occurrence made now stands ([`Machine::occurrences_move`]): the raise, the place
+    /// it raises at, the file call's command and the package.
+    occ: (Raise, Option<Span>, Option<(Sym, Span)>, Option<Sym>),
 }
 
 /// A site whose fact a run met, which a replay needs: it adds to an expansion's count, and a
@@ -144,8 +147,9 @@ pub(crate) enum Use {
 /// What decides where a run's occurrences stand ([`Machine::raised_at`]).
 type Raise = (Option<(Sym, Span)>, Option<Span>, Option<Span>);
 
-/// Occurrences a run said again, each with its kind, text and place.
-type Said = Rc<[(crate::engine::builtins::OccKind, String, Span)]>;
+/// Occurrences a run made or said again, each with its kind, text, detail and place: `None` for
+/// the place its call raised at, which a replay takes from its own call.
+type Said = Rc<[(crate::engine::builtins::OccKind, String, Option<String>, Option<Span>)]>;
 
 /// A call's kept effect: called again on the same arguments while every
 /// name its run read holds what it held then, the call makes the run's
@@ -174,9 +178,9 @@ pub(crate) struct Memo {
     /// ([`crate::engine::env::Env::reads_since`]), a subset of `reads`: a replay logs these, no more.
     /// `None` when that log ran over: it replays only while the log is off.
     logged: Option<Vec<Sym>>,
-    /// Occurrences the run said again, each said before it, and where it
-    /// raised them: a replay holds only where each is still said before.
-    said: Option<(Raise, Said)>,
+    /// Occurrences the run made or said again, in order: a replay makes or says them again. One
+    /// with a place of its own was said before it, and must still be where it replays.
+    said: Option<Said>,
     /// The sites the run met, each with how often: a replay needs them and counts them too,
     /// so uses do not depend on which calls were replayed. A loop meets few sites many times.
     #[serde(with = "crate::fixed::shared")]
@@ -357,11 +361,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.args.iter().zip(n.args.iter()).all(|(a, b)| tokens(a, b))
         && e.uses == n.uses
         && e.vars == n.vars
-        && match (&e.said, &n.said) {
-            (None, None) => true,
-            (Some((r, s)), Some((q, t))) => r == q && s == t,
-            _ => false,
-        }
+        && e.said == n.said
         && match (&e.rest, &n.rest) {
             (None, None) => true,
             (Some((a, r)), Some((b, t))) => tokens(&[*a], &[*b]) && tokens(r, t),
@@ -946,6 +946,12 @@ impl Machine<'_> {
                         said: self.memo_said.len(),
                         uses: self.memo_uses_base + self.memo_uses.len(),
                         mints: self.mints,
+                        occ: (
+                            self.raise(),
+                            self.file_call.map(|_| self.raised_at(Span::default())),
+                            self.text_site,
+                            self.package(),
+                        ),
                     })
                 }),
             };
@@ -1892,7 +1898,8 @@ impl Machine<'_> {
     }
 
     /// Whether a fact since `from` lies in the user's files: a kept effect
-    /// does not say it again at another call's place. Variables are kept rows ([`Memo::vars`]).
+    /// does not say it again at another call's place. Variables and occurrences are kept rows
+    /// ([`Memo::vars`], [`Memo::said`]).
     /// Every table a run's hooks fill is here: a replay runs no hook ([`crate::analysis::observe`]),
     /// so a fact the call made in the user's files would be lost where it replays.
     fn facts_mine(&mut self, from: [usize; 13]) -> bool {
@@ -1905,7 +1912,6 @@ impl Machine<'_> {
             .chain(f.expansions.iter_from(from[1]).map(|e| e.span.file))
             .chain(f.literals.iter_from(from[3]).map(|l| l.at.file))
             .chain(f.letters[from[4]..].iter().map(|l| l.0.file))
-            .chain(f.occurrences.iter_from(from[5]).map(|o| o.span.file))
             .chain(f.items[from[6]..].iter().map(|i| i.span.file))
             .chain(f.quantities[from[7]..].iter().map(|q| q.span.file))
             .chain(f.colors.iter_from(from[8]).map(|c| c.span.file))
@@ -2025,6 +2031,23 @@ impl Machine<'_> {
                 }
     }
 
+    /// Whether every occurrence a run since `start` made is a catcode one, made where its call
+    /// stood: a replay makes it again where it stands ([`Memo::said`]). Any other is made by a
+    /// command that does more than a replay makes ([`Self::occurrence`]'s callers). Its vertex
+    /// lies within the replay's call: the calls the run made inside it, a replay does not make.
+    fn occurrences_move(&self, start: &MemoStart) -> bool {
+        let ((call, expanded, _), raised, site, package) = start.occ;
+        let section = &self.section;
+        self.raise() == start.occ.0
+            && self.out.facts.occurrences.iter_from(start.counts.said[1]).all(|o| {
+                o.kind == crate::engine::builtins::OccKind::Catcode
+                    && Some(o.span) == raised
+                    && (o.call, o.package, &o.section, o.certain) == (call, package, section, start.stand.certain.0)
+                    && o.expanded == expanded.filter(|e| *e != o.span)
+                    && o.site == site.filter(|s| s.1 != o.span)
+            })
+    }
+
     fn raise(&self) -> Raise {
         (self.file_call, self.project_site, self.typed_at)
     }
@@ -2038,7 +2061,10 @@ impl Machine<'_> {
         steps: u64,
         rest: Option<(Token, Rc<[Token]>)>,
     ) -> Result<Memo, &'static str> {
-        let now = self.memo_counts();
+        let mut now = self.memo_counts();
+        if self.occurrences_move(start) {
+            now.said[1] = start.counts.said[1];
+        }
         if now != start.counts {
             let c = &start.counts;
             return Err(match () {
@@ -2130,7 +2156,13 @@ impl Machine<'_> {
             && (writes.iter().any(|(_, b, _)| carries(b, &spans))
                 || vars.iter().any(|v| spans.contains(&v.span))
                 || rest.as_ref().is_some_and(|r| r.1.iter().any(|t| spans.contains(&t.span))));
-        let said = self.memo_said.get(start.said..).filter(|s| !s.is_empty()).map(|s| (self.raise(), s.into()));
+        // A catcode one's place, where the call raised, is the replay's own, unless the run raised elsewhere too.
+        let moves = self.raise() == start.occ.0;
+        let here =
+            |k, at| (!moves || k != crate::engine::builtins::OccKind::Catcode || Some(at) != start.occ.1).then_some(at);
+        let said = self.memo_said.get(start.said..).filter(|s| !s.is_empty());
+        let said = said
+            .map(|s| s.iter().map(|(k, key, detail, at)| (*k, key.clone(), detail.clone(), here(*k, *at))).collect());
         Ok(Memo {
             said,
             uses: counted(self.memo_uses.get(start.uses.saturating_sub(self.memo_uses_base)..).unwrap_or_default()),
@@ -2177,9 +2209,10 @@ impl Machine<'_> {
         let reads: Vec<(u32, bool)> = memo.reads.iter().map(|(sym, value, _)| (*sym, *value)).collect();
         let kinds: Vec<u32> = memo.kinds.iter().map(|k| k.0).collect();
         self.env.replay_reads(&reads, &kinds, memo.logged.as_deref().unwrap_or_default());
-        if let Some((_, said)) = &memo.said {
-            for (kind, key, at) in said.iter() {
-                self.occurrence(*kind, key.clone(), None, *at);
+        if let Some(said) = &memo.said {
+            let here = self.raised_at(Span::default());
+            for (kind, key, detail, at) in said.iter() {
+                self.occurrence(*kind, key.clone(), detail.clone(), at.unwrap_or(here));
             }
         }
         let tokens = |a: &[Vec<Token>]| a.iter().flatten().map(|t| t.span).collect::<Vec<_>>();
@@ -2275,8 +2308,11 @@ impl Machine<'_> {
                 })
             },
             &|| {
-                m.said.as_ref().is_none_or(|(raise, said)| {
-                    *raise == self.raise() && said.iter().all(|(k, key, at)| self.said_before(*k, key, *at).is_some())
+                m.said.as_ref().is_none_or(|said| {
+                    said.iter().all(|(k, key, _, at)| match at {
+                        Some(at) => self.said_before(*k, key, *at).is_some(),
+                        None => self.file_call.is_some(),
+                    })
                 })
             },
         ];
@@ -2422,10 +2458,7 @@ fn memo_files(code: &crate::engine::tex::MacroDef, m: &Memo) -> Option<Vec<crate
         })
     });
     let Mode::Encode { mut file_order, .. } = mode else { return None };
-    let raised = m.said.iter().flat_map(|((call, project, typed), said)| {
-        let spans = call.map(|c| c.1).into_iter().chain(*project).chain(*typed);
-        spans.chain(said.iter().map(|s| s.2)).collect::<Vec<_>>()
-    });
+    let raised = m.said.iter().flat_map(|said| said.iter().filter_map(|s| s.3));
     let used = m.uses.iter().map(|(u, _)| match *u {
         Use::Expansion(at, _) | Use::Definition(at, ..) | Use::Type(at, _) => at,
     });

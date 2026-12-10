@@ -483,11 +483,11 @@ impl<'a> Machine<'a> {
         // every literal a call hands the PDF writer is content of its own:
         // `q … q … Q … Q` from one `\tcolorbox` must stay balanced.
         let seen = self.said_before(kind, &key, span);
+        // A kept effect says it again where it is replayed ([`calls`]).
+        if self.call_recs.iter().any(|r| r.memo_mark().is_some()) {
+            self.memo_said.push((kind, key.clone(), detail.clone(), span));
+        }
         if seen.is_some() {
-            // A kept effect says it again where it is replayed ([`calls`]).
-            if self.call_recs.iter().any(|r| r.memo_mark().is_some()) {
-                self.memo_said.push((kind, key, span));
-            }
             return seen;
         }
         let context = self.occurrence_context();

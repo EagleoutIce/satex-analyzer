@@ -3121,6 +3121,55 @@ fn a_replayed_expl3_call_adds_the_variables_its_run_added() {
     assert_eq!(vars(&kept), vars(&ran));
 }
 
+/// Intuition: a package call that changes a category inside its own group (listings sets keys
+/// so on every `\lstinline`) makes one catcode occurrence at the document line that called it.
+/// Called alike from other lines, a kept effect makes that occurrence again at the line it
+/// replays at, so the occurrences and their vertices' places are those of a run without kept effects.
+/// Bug pinned: an occurrence stood only at the call that made it, so every such call ran in full
+/// (on a thesis over 400M recorded steps refused so).
+#[test]
+fn a_replayed_call_makes_its_catcode_occurrence_at_its_own_line() {
+    if !installed() {
+        return;
+    }
+    // A package outside the project, primitives only in its body: what one more call saves is
+    // what `\mk` itself saves.
+    let root = crate::support::tmp_root().join(format!("memo-catcode-{}", std::process::id()));
+    let (lib, doc) = (root.join("lib"), root.join("doc"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir_all(&doc).unwrap();
+    let work = "\\advance\\count@ 1 ".repeat(100);
+    let sty = format!("\\def\\mk{{\\begingroup\\catcode`\\~=12 {work}\\endgroup\\global\\let\\done\\relax}}\n");
+    std::fs::write(lib.join("keepmk.sty"), sty).unwrap();
+    let analyze = |calls: usize, steps: u32| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{keepmk}}\n\\begin{{document}}\n{}\\end{{document}}\n",
+            "\\mk\n".repeat(calls)
+        );
+        let path = doc.join(format!("{calls}.tex"));
+        std::fs::write(&path, &source).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.search_paths.push(lib.clone());
+        cfg.limits.call_memo_steps = steps;
+        Machine::analyze(&source, Some(&path), &cfg)
+    };
+    let occs = |a: &Analysis| -> Vec<String> {
+        let mine = |o: &&satex::analysis::facts::Occurrence| {
+            o.kind == OccKind::Catcode && o.key == "~" && o.detail.as_deref() == Some("12")
+        };
+        let row = |o: &satex::analysis::facts::Occurrence| {
+            let v = a.graph.vertex(o.node).map(|v| v.span);
+            format!("{:?} {:?} {:?} {:?} {v:?}", o.span, o.call, o.site, o.expanded)
+        };
+        a.facts.occurrences.iter().filter(mine).map(row).collect()
+    };
+    let (kept, fewer, ran) = (analyze(5, 50), analyze(4, 50), analyze(5, 0));
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(kept.call_memo[2] > fewer.call_memo[2], "the fifth call ran: {:?} {:?}", kept.call_memo, fewer.call_memo);
+    assert_eq!(occs(&ran).len(), 5, "one occurrence per document line");
+    assert_eq!(occs(&kept), occs(&ran));
+}
+
 /// A PDF file of `objects` (numbered from 1, the first the catalog) with
 /// its cross-reference table.
 fn pdf_file(objects: &[&str]) -> Vec<u8> {
