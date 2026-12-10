@@ -653,7 +653,7 @@ fn carries(b: &Binding, spans: &[Span]) -> bool {
 pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>) -> u64 {
     use std::hash::{BuildHasher, Hash, Hasher};
     thread_local! {
-        static IDS: std::cell::RefCell<crate::fixed::HashMap<usize, (Rc<crate::engine::tex::MacroDef>, u64)>> =
+        static IDS: std::cell::RefCell<crate::fixed::LookupMap<usize, (Rc<crate::engine::tex::MacroDef>, u64)>> =
             Default::default();
     }
     let at = Rc::as_ptr(code) as usize;
