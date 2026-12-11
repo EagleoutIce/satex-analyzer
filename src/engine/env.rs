@@ -4822,6 +4822,9 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
                 (false, false, Some(set)) if maybe_undefined(&set).is_some() => {
                     (maybe_undefined(&set).expect("checked").clone(), Some(set.into()))
                 }
+                // Texts that differ only in numbers (a path's coordinates) are one text with
+                // those numbers typed: a set would split every path that expands it.
+                (false, false, Some(set)) if let Some(m) = typed.and_then(|t| numbers_join(&set, t)) => (m, None),
                 (false, false, Some(set)) if set.len() <= sets.meanings => (Meaning::Unknown, Some(set.into())),
                 // Past the limit, macros whose texts differ in balanced
                 // text without control sequences are one macro with that
@@ -4948,7 +4951,17 @@ fn typed_join(set: &[Meaning], typed: &Typed, widen: bool) -> Option<Meaning> {
         def.get_or_insert(d);
     }
     let first = texts[0];
+    let def = def?;
+    let made = |text: Vec<Token>| {
+        Meaning::Macro(std::rc::Rc::new(crate::engine::tex::MacroDef {
+            replacement_text: text.into(),
+            ..(**def).clone()
+        }))
+    };
     let (head, tail) = common_ends(&texts, typed, widen);
+    if let Some(text) = stretches_join(&texts, typed, widen, TextClass(!TextClass::CS.0)) {
+        return Some(made(text));
+    }
     let mut class = TextClass::EMPTY;
     let mut one = true;
     // The hull of the middles' bounds, each the sum of its tokens'.
@@ -4978,11 +4991,123 @@ fn typed_join(set: &[Meaning], typed: &Typed, widen: bool) -> Option<Meaning> {
     let mut text = first[..head].to_vec();
     text.extend(typed.text(class, one, len.filter(|_| !widen), span));
     text.extend_from_slice(&first[first.len() - tail..]);
-    let def = def?;
+    Some(made(text))
+}
+
+/// Parameterless macros of one length whose texts differ only in numbers: one macro, the
+/// numbers typed digits ([`stretches_join`]).
+fn numbers_join(set: &[Meaning], typed: &Typed) -> Option<Meaning> {
+    let mut texts = Vec::with_capacity(set.len());
+    let mut def = None;
+    for m in set {
+        let Meaning::Macro(d) = m else { return None };
+        if !d.parameter_text.items.is_empty() || d.parameter_text.brace_end || d.arg_spec.is_some() {
+            return None;
+        }
+        texts.push(&d.replacement_text[..]);
+        def.get_or_insert(d);
+    }
+    let number = TextClass(TextClass::DIGIT.0 | TextClass::SIGN.0);
+    let is_number = |t: &Token| number.contains(typed.class_of(t).map_or_else(|| TextClass::of(t.tok), |c| c.0));
+    // Each text as the tokens between its numbers, and its numbers.
+    let parted = |t: &[Token]| {
+        let (mut rest, mut runs, mut run) = (Vec::new(), Vec::new(), (0, 0));
+        for (k, x) in t.iter().enumerate() {
+            if is_number(x) {
+                if run.1 == run.0 {
+                    run = (k, k);
+                }
+                run.1 = k + 1;
+            } else {
+                runs.push(run);
+                rest.push(x.tok);
+                run = (k + 1, k + 1);
+            }
+        }
+        runs.push(run);
+        (rest, runs)
+    };
+    let parts: Vec<_> = texts.iter().map(|t| parted(t)).collect();
+    // Only structured text (commands between the numbers): a number alone keeps its set.
+    if parts.iter().any(|p| p.0 != parts[0].0) || !parts[0].0.iter().any(|t| matches!(t, Tok::Cs(_))) {
+        return None;
+    }
+    let first = texts[0];
+    let mut text = Vec::with_capacity(first.len());
+    for (i, &(a, b)) in parts[0].1.iter().enumerate() {
+        let runs: Vec<&[Token]> = texts.iter().zip(&parts).map(|(t, p)| &t[p.1[i].0..p.1[i].1]).collect();
+        // A number that differs is data only where it begins the text, an argument (`{1.5pt}`)
+        // or a value (`\pgf@x=1.5pt`), not where it is part of a command (`\count1`).
+        let opens = |t: &[Token], p: &(Vec<Tok>, Vec<(usize, usize)>)| {
+            p.1[i].0.checked_sub(1).is_none_or(|k| matches!(t[k].tok, Tok::Chr(_, Catcode::Begin) | Tok::Chr('=', _)))
+        };
+        match runs.iter().all(|r| r.iter().map(|x| x.tok).eq(first[a..b].iter().map(|x| x.tok))) {
+            true => text.extend_from_slice(&first[a..b]),
+            false if texts.iter().zip(&parts).all(|(t, p)| opens(t, p)) => {
+                text.extend(stretch_join(&runs, typed, false, number)?)
+            }
+            false => return None,
+        }
+        if let Some(&x) = first.get(b) {
+            text.push(x);
+        }
+    }
     Some(Meaning::Macro(std::rc::Rc::new(crate::engine::tex::MacroDef {
         replacement_text: text.into(),
-        ..(**def).clone()
+        ..(**def?).clone()
     })))
+}
+
+/// Texts of one length alike but for stretches apart (a path's coordinates): each stretch
+/// joined alone, typed text of no more than `allow`, and the tokens between them kept.
+fn stretches_join(texts: &[&[Token]], typed: &Typed, widen: bool, allow: TextClass) -> Option<Vec<Token>> {
+    let first = *texts.first()?;
+    if texts.len() < 2 || texts.iter().any(|t| t.len() != first.len()) {
+        return None;
+    }
+    let alike = |k: usize| texts.iter().all(|t| t[k].tok == first[k].tok);
+    let mut text = Vec::with_capacity(first.len());
+    let mut k = 0;
+    while k < first.len() {
+        if alike(k) {
+            text.push(first[k]);
+            k += 1;
+            continue;
+        }
+        let end = (k..first.len()).find(|&j| alike(j)).unwrap_or(first.len());
+        let parts: Vec<&[Token]> = texts.iter().map(|t| &t[k..end]).collect();
+        text.extend(stretch_join(&parts, typed, widen, allow)?);
+        k = end;
+    }
+    Some(text)
+}
+
+/// [`typed_join`] of stretches that differ, each from one text: typed text of what they
+/// may hold, or `None` for a control sequence, an unbalanced brace or a class past `allow`.
+fn stretch_join(parts: &[&[Token]], typed: &Typed, widen: bool, allow: TextClass) -> Option<Vec<Token>> {
+    let (mut class, mut one, mut len) = (TextClass::EMPTY, true, Some(0));
+    for part in parts {
+        one &= typed.holds_one(part);
+        let sum = part.iter().try_fold(0, |n, x| Some(n + text_len(typed.interner, x)?));
+        len = len.zip(sum).map(|(a, b)| a.max(b));
+        let mut depth = 0i32;
+        for x in *part {
+            match x.tok {
+                Tok::Chr(_, Catcode::Begin) => depth += 1,
+                Tok::Chr(_, Catcode::End) => depth -= 1,
+                _ => {}
+            }
+            if depth < 0 {
+                return None;
+            }
+            class = class.union(typed.class_of(x).map_or_else(|| TextClass::of(x.tok), |c| c.0));
+        }
+        if depth != 0 || class.contains(TextClass::CS) || !allow.contains(class) {
+            return None;
+        }
+    }
+    let span = parts[0].first().map_or(Span::default(), |t| t.span);
+    Some(typed.text(class, one, len.filter(|_| !widen), span).into_iter().collect())
 }
 
 /// Path switches and the slots they carried, for `--stats -vvvv`.

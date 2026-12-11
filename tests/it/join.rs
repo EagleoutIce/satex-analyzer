@@ -66,6 +66,20 @@ fn joined_token_register_is_read_on_one_path() {
     assert!(y.contains("one of:"), "{y}");
 }
 
+/// Texts that differ only in numbers (pgf's path buffer, one coordinate per path) join to
+/// one text with the numbers typed: expanding it parts no path.
+/// Bug: the join kept a set of texts, every expansion parted a path per text, and a tikz
+/// node with rounded corners on text of unknown size made 4.7k forks.
+#[test]
+fn texts_that_differ_in_numbers_join_to_one() {
+    let joined = r"\ifnum\pdfuniformdeviate2=0 \gdef\buf{\seg{1.5pt}{2pt}\seg{3pt}{4pt}}\else\gdef\buf{\seg{-7.25pt}{2pt}\seg{3pt}{10pt}}\fi ";
+    let reads = r"\def\seg#1#2{}\buf\buf\edef\x{\buf}";
+    let (alone, read) = (analyze(joined), analyze(&format!("{joined}{reads}")));
+    assert_eq!(read.forks, alone.forks);
+    let buf = body(&read, "buf");
+    assert!(buf.contains("seg") && !buf.contains("one of:"), "{buf}");
+}
+
 /// An undecided test whose arms make different text before and after a
 /// common part: the join keeps the common text as it is.
 #[test]
