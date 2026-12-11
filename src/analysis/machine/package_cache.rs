@@ -2528,23 +2528,32 @@ impl Machine<'_> {
                                     continue;
                                 }
                             };
+                            // What the served path wrote, allocated and carried stands for a chain
+                            // that hangs below it, never for one resumed elsewhere: a resumed node
+                            // starts as a recording at its line does, from nothing.
+                            let (mut fresh_origins, mut fresh_carried, mut fresh_ambs) = Default::default();
+                            let (o, c, a) = if restart {
+                                (&mut fresh_origins, &mut fresh_carried, &mut fresh_ambs)
+                            } else {
+                                (&mut origins, &mut carried, &mut ambs)
+                            };
                             if adopting {
-                                self.adopt_keys(node, &base, &moved, from, &origins);
+                                self.adopt_keys(node, &base, &moved, from, o);
                             }
                             if self.out.steps + node.steps >= self.cfg.limits.steps {
                                 reason = Some("the run could not afford it within its budgets".into());
                                 break 'chain;
                             }
-                            let applied = self.unnoted(|m| {
-                                m.apply_segment(node, span, &moved, from, &mut origins, &mut carried, &mut ambs)
-                            });
+                            let applied = self.unnoted(|m| m.apply_segment(node, span, &moved, from, o, c, a));
                             match applied {
                                 Ok(marks) => {
-                                    written.extend(marks);
-                                    chosen = Some(k);
                                     if restart && let Some(fresh) = resumed.take() {
                                         before = fresh;
+                                        (origins, carried, ambs) = (fresh_origins, fresh_carried, fresh_ambs);
+                                        written.clear();
                                     }
+                                    written.extend(marks);
+                                    chosen = Some(k);
                                     break;
                                 }
                                 Err((why, false)) => {

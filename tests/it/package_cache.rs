@@ -382,6 +382,40 @@ fn a_register_assigned_in_the_served_front_keys_the_recorded_rest_as_it_stands()
     assert_eq!(differing_facts(&run_cold(&dir, &flagged), &replayed), Vec::<String>::new());
 }
 
+/// A replay may serve the segment over a nested load, then go on in a chain
+/// that resumed after a live read of that load: the chain's reads are keyed
+/// on the state at the resume line, not on what the served segment wrote.
+/// The bug it pins: a run that recorded past such a jump took the served
+/// segment's writes as its own (no read of `\qval`), and hung the rest under
+/// the resumed chain. A later run that read the nested load with another
+/// result reached that chain and replayed a stale `\pout`. Seen as KOMA's
+/// scrkbase (line 671 over scrlogo) poisoned in the fast tier.
+#[test]
+fn a_chain_recorded_past_a_jump_to_a_resumed_chain_keys_what_the_jump_left_behind() {
+    if !installed() {
+        return;
+    }
+    let dir = project("resume-jump");
+    std::fs::write(dir.join("jumpq.sty"), "\\ProvidesPackage{jumpq}\n\\edef\\qval{\\ifdefined\\qalt B\\else A\\fi}\n")
+        .expect("jumpq.sty");
+    std::fs::write(
+        dir.join("jumpp.sty"),
+        "\\ProvidesPackage{jumpp}\n\\RequirePackage{jumpq}\n\\def\\pone{1}\n\\relax\n\
+         \\ifdefined\\userflag\\def\\pflag{}\\fi\n\\edef\\pout{\\qval}\n\\relax\n",
+    )
+    .expect("jumpp.sty");
+    let plain = "\\documentclass{article}\n\\usepackage{jumpp}\n\\begin{document}x\\end{document}\n";
+    let flagged = plain.replacen("\\usepackage", "\\def\\userflag{}\n\\usepackage", 1);
+    let other = flagged.replacen("\\usepackage", "\\def\\qalt{}\n\\usepackage", 1);
+    // Run 1 reads jumpq live: jumpp resumes after it, and a rehearsal stores the segment over it.
+    run(&dir, plain);
+    // Run 2 serves that segment, jumps to the resumed chain and records past the flag.
+    run(&dir, &flagged);
+    let replayed = run(&dir, &other);
+    assert_eq!(crate::support::body(&replayed, "pout"), "B", "{:?}", replayed.package_caches);
+    assert_eq!(differing_facts(&run_cold(&dir, &other), &replayed), Vec::<String>::new());
+}
+
 /// tagpdf replays whole: the random ids (`\\int_rand:n`) its namespaces
 /// get fork, and their paths leave fewer finished input levels below the
 /// file than it opened on. The replay reports what reading it did. Run 2

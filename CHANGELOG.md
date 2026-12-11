@@ -176,6 +176,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `feat-fix` **A package cache serves only the state it was recorded in.** A replay that jumped to a chain resumed on the same line kept what the path before had written, so a segment recorded after it skipped those names in its key. Later runs replayed it where they held something else: KOMA classes in the test suite stopped reading included chapters. Old caches are dropped.
 - `feat-fix` **Paragraphs with inline formulas keep their size.** A formula that could break after `=` or `+` was one opaque item to the line breaker, so the whole paragraph's height was unknown. Formulas now go to it as pieces with TeX's penalties and spacing. A TikZ node holding such a paragraph forked 415 times, now 0.
 - `feat-fix` **Margin kerns under LuaTeX are known.** LuaTeX's `\pdfprotrudechars` is a `\let` to `\protrudechars`, and the line breaker read the old name's own unknown slot. microtype's `\leftprotrusion` at every `\item` was then undecided, and lists forked into false "missing \item" errors: 426 forks for three items, now 0.
 - `feat-fix` **LuaTeX's font parameters and `ex` are known.** luaotfload's `\fontdimen` multiplied where it should divide, so every parameter but the quad was unknown. hyperref's `\pdfcatalog … openaction` typeset its action and started a paragraph. A glue expression of unknown parts lost its width. A KOMA document with hyperref and bookmark under LuaLaTeX forked 3.9k times on its headings, now 39.
