@@ -6,6 +6,9 @@
 # == soundness ==
 
 # == precision ==
+# main (testdef agent 2026-12-11): an arm that fires the output routine waits at its end (passed(): at_output) until the other arm ends the document,
+# so the rest runs per arm. Releasing the wait joins page-builder states unsoundly (label page {2}, truth 1|2). MWE S/r1211/testdef/t2.tex, rejected-release-output-wait.patch.
+join::a_path_waiting_at_an_output_routines_end_joins_the_one_that_passed
 # main (2026-12-08): since 3fa5071b (loop cut over unknown text) paths of joinrest.sty:3 still fork at line 4
 # (Rest.forking true), so no segment ends there. Cache precision only. MWE S/pkgrest.
 latex::a_package_stays_cacheable_past_a_line_that_joined_paths

@@ -396,6 +396,24 @@ fn a_path_waiting_to_the_end_still_runs_on() {
     assert_eq!(body(&one, "z"), "b");
 }
 
+/// A page break on one arm only: that arm fires the output routine and
+/// waits at its end, the other reads on in the main text. Once the other
+/// passed it, the waiting arm runs on and meets it at the next line, so
+/// the rest of the document runs once. It waited to the end before: the
+/// rest ran once per arm, and LaTeX's label check at `\end{document}`
+/// (`\@testdef`) forked once per label and arm.
+#[test]
+fn a_path_waiting_at_an_output_routines_end_joins_the_one_that_passed() {
+    let steps = |page_break: &str| {
+        let rest = r"\section{S}\label{s}Some words. ".repeat(120);
+        let a =
+            analyze_latex(&format!(r"\documentclass{{article}}\begin{{document}}x{page_break}{rest}\end{{document}}"));
+        a.steps - a.load_steps
+    };
+    let (either, always) = (steps(r"\ifnum\pdfuniformdeviate2=0 \clearpage\fi "), steps(r"\clearpage "));
+    assert!(either <= always + always / 4, "{either} steps with the break on one arm, {always} with it on both");
+}
+
 /// Paths that end apart (pending code that differs) still end in one
 /// join: what every one of them did is kept, never only the last one's.
 #[test]
