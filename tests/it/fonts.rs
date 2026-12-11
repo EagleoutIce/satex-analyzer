@@ -514,3 +514,25 @@ fn luatex_finds_a_font_by_name_and_shares_its_face() {
     );
     assert_eq!(out, "found,same,diff");
 }
+
+/// luaotfload's font parameters: the space is known, the x-height lies in the
+/// interval of luaotfload's choices, and `\fontname` carries the size.
+/// `ex` then has a sign, so a glue expression in `ex` keeps it.
+/// Expected values: `lualatex` (TeX Live 2026) prints `[lmroman10-regular]:+tlig;
+/// at 10.0pt`, 3.33pt, 4.31pt, 10.0pt and `-15.08499pt plus -4.31pt`.
+/// Pins `lua_param` multiplying instead of dividing, which left every
+/// parameter unknown: KOMA headings forked on `\ifdim\@tempskipa<\z@`.
+#[test]
+fn luatex_font_parameters_and_name_are_known() {
+    if !installed() || !crate::support::installed_file_has("lmroman10-regular.otf", "") {
+        return;
+    }
+    let out = out_in(
+        Engine::LuaTeX,
+        r#"\expandafter\def\csname ver@luaotfload.sty\endcsname{}
+        \font\a="[lmroman10-regular]:+tlig;" at 10pt \a
+        \skip0\glueexpr-3.5ex plus -1ex\relax
+        \edef\out{\fontname\a,\the\fontdimen2\a,\the\fontdimen6\a,\ifdim\fontdimen5\a>3pt \ifdim\fontdimen5\a<5pt x\fi\fi,\ifdim\skip0<-13pt neg\fi}"#,
+    );
+    assert_eq!(out, "[lmroman10-regular]:+tlig; at 10.0pt,3.33pt,10.0pt,x,neg");
+}

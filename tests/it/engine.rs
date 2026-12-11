@@ -517,6 +517,8 @@ fn a_pdf_variable_is_a_quantity_of_the_level_its_name_says() {
 /// `\pdfextension colorstack` and its kin are pdfTeX's commands: their
 /// operands are no text. They were left in the input, so xcolor's `\color`
 /// in a LuaTeX preamble typeset `push`: a false "Missing \begin{document}".
+/// hyperref's `\pdfcatalog{..} openaction goto page1{/Fit}` typeset its action
+/// at `\begin{document}`, so every first heading forked on its mode.
 #[test]
 fn a_pdf_extension_reads_its_operands_as_pdftex_does() {
     let analysis = analyze_with(
@@ -532,6 +534,7 @@ fn a_pdf_extension_reads_its_operands_as_pdftex_does() {
           \pdfextension save\relax
           \pdfextension setmatrix{1 0 0 1}
           \pdfextension restore\relax
+          \pdfextension catalog{/PageMode/UseNone} openaction goto page1{/Fit}
           \def\after{reached}",
     );
     assert!(defined(&analysis, "after"));

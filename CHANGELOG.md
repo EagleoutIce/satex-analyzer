@@ -176,6 +176,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `feat-fix` **LuaTeX's font parameters and `ex` are known.** luaotfload's `\fontdimen` multiplied where it should divide, so every parameter but the quad was unknown. hyperref's `\pdfcatalog … openaction` typeset its action and started a paragraph. A glue expression of unknown parts lost its width. A KOMA document with hyperref and bookmark under LuaLaTeX forked 3.9k times on its headings, now 39.
 - `feat-fix` **LuaTeX's `tex.<parameter>`, `tex.settoks` and `status.filename` are known.** iftex's `\ifpdf` read `tex.outputmode`, which was unknown, so it stayed false under LuaLaTeX and bookmark loaded its dvips driver instead of the pdfTeX one. A document with three sections forked 8.5k times.
 - `feat-fix` **Written lines apart in a whole group are a choice of both.** hyperref's bookmark lines written with and without `,srcfile={…}` were joined into unknown text over the group, and kvsetkeys forked at every character that might be a comma, with false "Undefined key" errors: 247 forks per line, now 4.
 - `feat-fix` **Builds widen their files one run later and never read an old engine's files in the output directory.** A build file latexmk's `$aux_dir` holds from an earlier pdflatex run is hidden like one beside the document, and `limits.build_widen_after` is 3: chains that settle in four runs, as with pdflatex, are no longer widened into unknown text. A shortened thesis now ends in 54 s instead of the time limit.

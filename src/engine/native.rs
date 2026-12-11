@@ -527,7 +527,7 @@ impl Shaping {
             6 => return Some(Dim::exact(size)),
             _ => return None,
         };
-        candidates.into_iter().map(|(u, d)| rounded(u * size, d * em, 1, Rule::Nearest)).reduce(Dim::join)
+        candidates.into_iter().map(|(u, d)| rounded(u, size, d * em, Rule::Nearest)).reduce(Dim::join)
     }
 
     /// Whether the engine rounds each glyph and kern (LuaTeX's nodes) rather than

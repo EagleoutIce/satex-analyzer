@@ -1844,8 +1844,12 @@ impl Machine<'_> {
         let (metrics, native, exists) = match self.find_font(name, quoted) {
             FontSource::Tfm(metrics) => (Some(metrics), Value::Int(0), Value::Int(1)),
             FontSource::Native => (None, Value::Int(1), Value::Int(1)),
-            // luaotfload loads a `[file]` it finds: which kind of font it makes is left open.
-            FontSource::Unknown if self.luaotfload_finds(name) => (None, Value::Unknown, Value::Int(1)),
+            // luaotfload loads a font it finds: an OpenType or TrueType `[file]` as such, whose
+            // parameters `lua_param` reads; which kind of font another name makes is left open.
+            FontSource::Unknown if self.luaotfload_finds(name) => {
+                let native = name.starts_with('[') && self.native_file(name).is_some();
+                (None, if native { Value::Int(1) } else { Value::Unknown }, Value::Int(1))
+            }
             FontSource::Unknown => (None, Value::Unknown, Value::Unknown),
             FontSource::Missing => {
                 let suppress = self.intern("suppressfontnotfounderror");
@@ -1934,6 +1938,17 @@ impl Machine<'_> {
     pub(crate) fn current_font_dimen(&mut self, k: usize) -> Option<Scaled> {
         let font = self.current_font()?;
         self.font_dimen(font, k)?.as_dimen()
+    }
+
+    /// `\fontdimen k` of the current font as the interval it may be: luaotfload's
+    /// parameters are one where satex does not read which choice it makes.
+    pub(crate) fn current_font_dimen_range(&mut self, k: usize) -> Option<crate::engine::value::Num> {
+        let font = self.current_font()?;
+        match self.font_dimen(font, k)? {
+            Value::Dimen(v) => Some(crate::engine::value::Num::range(v, v)),
+            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Some(num),
+            _ => None,
+        }
     }
 
     pub(crate) fn font_dimen(&mut self, font: u32, k: usize) -> Option<Value> {
@@ -2125,6 +2140,10 @@ impl Machine<'_> {
         }
         match self.font_native(font) {
             Some(false) => {}
+            // LuaTeX: the `[file]` name luaotfload loaded, and its size.
+            Some(true) if self.out.plugins.engine == crate::project::config::Engine::LuaTeX => {
+                return self.luaotfload_size_suffix(font).map(|suffix| name + &suffix);
+            }
             Some(true) if self.font_field(font, "request") == Value::Dimen(-SCALE_UNITY) => {
                 return Some(format!("\"{name}\""));
             }

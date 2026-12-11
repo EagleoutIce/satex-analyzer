@@ -1739,11 +1739,28 @@ impl Machine<'_> {
             None
         };
         if let Some(k) = font_unit {
-            let unit = self.current_font_dimen(k);
+            let units = self.current_font_dimen_range(k);
+            let unit = units.filter(|u| u.lo == u.hi).map(|u| u.lo);
             // tex.web § 460: "Dimension too large" gives `\maxdimen`.
             let value = integer.zip(unit).map(|(n, v)| scale_unit(n, v, fraction));
-            if let Some(v) = unit {
-                self.set_ranged(range, |n, f| Some(scale_unit(n, v, f)));
+            match (unit, units) {
+                (Some(v), _) => self.set_ranged(range, |n, f| Some(scale_unit(n, v, f))),
+                // A unit in an interval: the value lies between what its ends give.
+                (None, Some(u)) if u.lo > -MAX_DIMEN && u.hi < MAX_DIMEN => {
+                    let ends: Option<Vec<Num>> = [u.lo, u.hi]
+                        .into_iter()
+                        .map(|v| match integer {
+                            Some(n) => Some(Num::exact(scale_unit(n, v, fraction))),
+                            None => {
+                                self.set_ranged(range, |n, f| Some(scale_unit(n, v, f)));
+                                self.ranged
+                            }
+                        })
+                        .collect();
+                    // A unit too large for the value (tex.web § 460) is past the interval.
+                    self.ranged = ends.map(|e| e[0].join(&e[1])).filter(|h| h.lo > -DIMEN_LIMIT && h.hi < DIMEN_LIMIT);
+                }
+                _ => {}
             }
             self.scan_optional_x_space();
             return (value, 0);
@@ -2162,8 +2179,15 @@ impl Machine<'_> {
                 let f = match o_level {
                     RegKind::Count => self.scan_int().map(|v| Glue { width: v, ..zero }),
                     RegKind::Dimen => self.scan_dimension().map(|v| Glue { width: v, ..zero }),
-                    RegKind::Skip => self.scan_glue_spec(false).and_then(|g| g.glue()),
-                    _ => self.scan_glue_spec(true).and_then(|g| g.glue()),
+                    // Glue of unknown parts leaves its width's interval.
+                    k => {
+                        let hull = self.scan_glue_spec(k != RegKind::Skip);
+                        let glue = hull.as_ref().and_then(|g| g.glue());
+                        if glue.is_none() {
+                            self.abs = hull.map(|h| h.width);
+                        }
+                        glue
+                    }
                 };
                 // A register of unknown value leaves its interval; anything
                 // else unknown may be any 32-bit number. A register (or
@@ -2419,7 +2443,14 @@ impl Machine<'_> {
         let quantity = match kind {
             RegKind::Count => crate::engine::value::Quantity::Int,
             RegKind::Dimen => crate::engine::value::Quantity::Dimen,
-            _ if unknown => return Value::Unknown,
+            // A glue's width follows its operands' (etex.ch's `add_or_sub` per component), the rest not.
+            _ if unknown => {
+                let hull = crate::engine::value::GlueHull {
+                    width: clamp_dimen(&ea),
+                    ..crate::engine::value::GlueHull::full()
+                };
+                return hull.value(kind == RegKind::MuSkip);
+            }
             _ => {
                 let e = if arith { zero } else { e };
                 return if kind == RegKind::Skip { Value::Glue(e) } else { Value::MuGlue(e) };

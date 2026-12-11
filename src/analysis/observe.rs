@@ -1489,7 +1489,7 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
         PdfOp::Extension => {
             use crate::engine::builtins::Syntax as S;
             // `\pdfextension ⟨name⟩` is pdfTeX's `\pdf⟨name⟩`, syntax and all.
-            const COMMANDS: [(&str, S); 8] = [
+            const COMMANDS: [(&str, S); 9] = [
                 ("colorstack", S::PdfColorStack),
                 ("startlink", S::PdfStartLink),
                 ("annot", S::PdfAnnot),
@@ -1498,6 +1498,7 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
                 ("startthread", S::PdfThread),
                 ("thread", S::PdfThread),
                 ("refobj", S::Numbers(1)),
+                ("catalog", S::PdfCatalog),
             ];
             const BARE: [&str; 4] = ["endlink", "endthread", "save", "restore"];
             if let Some(&(_, syntax)) = COMMANDS.iter().find(|(k, _)| m.scan_keyword(k)) {
@@ -1506,10 +1507,9 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
             if BARE.iter().any(|k| m.scan_keyword(k)) {
                 return;
             }
-            const TEXTS: [(&str, usize); 8] = [
+            const TEXTS: [(&str, usize); 7] = [
                 ("setmatrix", 1),
                 ("glyphtounicode", 2),
-                ("catalog", 1),
                 ("names", 1),
                 ("info", 1),
                 ("trailer", 1),
