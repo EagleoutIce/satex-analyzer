@@ -231,6 +231,10 @@ impl<'a> Machine<'a> {
             Meaning::Primitive(P::Mode(crate::engine::builtins::ModeCmd::Horizontal(
                 crate::engine::builtins::Material::Unpackage { .. },
             ))) => true,
+            // A rule's size, which `append_item` adds (tex.web § 730).
+            Meaning::Primitive(P::Mode(crate::engine::builtins::ModeCmd::Horizontal(
+                crate::engine::builtins::Material::Rule,
+            ))) => true,
             // A style node, and a choice of lists the style picks, which
             // `mode_command` follows (tex.web §§ 731, 1171-1174); an equation
             // number, a formula of its own (§ 1142).

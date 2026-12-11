@@ -134,8 +134,12 @@ impl Machine<'_> {
             // 0.4pt high and nothing deep, its width running.
             Material::Rule => {
                 let [width, height, depth] = self.scan_rule_spec();
+                // A formula's list takes a `\vrule` as a line does (§ 1056).
                 let item = match self.list_kind() {
                     Some(true) => Item::Rule { width: Some(width.unwrap_or(Some(DEFAULT_RULE))), height, depth },
+                    None if self.mode.within(Modes::ANY_MATH) => {
+                        Item::Rule { width: Some(width.unwrap_or(Some(DEFAULT_RULE))), height, depth }
+                    }
                     // The main vertical list's too (§ 463).
                     Some(false) | None if self.mode.within(Modes::ANY_VERTICAL) => Item::Rule {
                         width,

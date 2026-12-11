@@ -152,6 +152,27 @@ impl Machine<'_> {
             *self.natural = Some(n);
             return;
         }
+        // A rule in inline math is no atom: its size counts, a running height or depth
+        // nothing, and the atoms on either side space as if it were not there
+        // (tex.web §§ 730, 1056).
+        if let (Item::Rule { width, height, depth }, true) = (&item, self.mode.within(Modes::ANY_MATH))
+            && n.script.is_none()
+        {
+            let size = |d: &Option<Option<Scaled>>| d.map(|d| d.map_or(Dim::ANY, Dim::exact));
+            n.math_box = None;
+            let italic = self.prev_italic(n.math_prev);
+            n.along = n.along.extended_by(italic).extended_by(size(width).unwrap_or(Dim::ANY));
+            n.math_prev = None;
+            if let Some(h) = size(height) {
+                n.height = n.height.max(h);
+            }
+            if let Some(d) = size(depth) {
+                n.depth = n.depth.max(d);
+            }
+            n.pushed(Last::Node(RULE));
+            *self.natural = Some(n);
+            return;
+        }
         // The main vertical list is the page's: tracked as a vertical list,
         // and glue, kerns and penalties are discarded while the page is
         // empty (tex.web § 1000).

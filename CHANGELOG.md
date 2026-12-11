@@ -176,6 +176,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `feat-fix` **A rule in a formula keeps its size.** `\vrule` in math made the formula's size unknown; now its width, height and depth count as pdflatex counts them.
 - `feat-fix` **A box copied into a formula keeps its size.** `\strut` in math (`\copy\strutbox`) made the formula's size unknown, so a tikzmark node on it had unknown size, and a brace between two such marks forked 10k times with false "divide by zero" errors. A thesis with such listings now reaches its end instead of the time limit.
 - `perf` **Texts that differ only in numbers join to one text.** pgf's path buffer held one coordinate per path, and every expansion of it parted the paths again: a tikz node with rounded corners on text of unknown size forked about 64% less.
 - `fix` **A paragraph of unknown line breaks is never flat.** It is one line as high as its text, or more lines a baseline apart. A `\vbox` of text with `$p=q$` in it was taken as maybe 0pt high, so a test of its height forked.

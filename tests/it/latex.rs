@@ -4203,6 +4203,23 @@ fn a_copied_box_keeps_a_formula_s_size() {
     math_sizes(&cases);
 }
 
+/// A rule in a formula adds its size and no atom (tex.web § 730); a running height or
+/// depth adds nothing. `\vrule` in math gave the formula's size up, as `\copy` did.
+/// Sizes as `pdflatex` prints.
+#[test]
+fn a_rule_in_a_formula_keeps_its_size() {
+    if !installed() {
+        return;
+    }
+    let cases = [
+        (r"\vrule height 5pt", "0.4pt/5.0pt/0.0pt"),
+        (r"\vrule height 5pt depth 1pt width 2pt", "2.0pt/5.0pt/1.0pt"),
+        (r"x\vrule width 1pt x", "12.43054pt/4.30554pt/0.0pt"),
+        (r"\vrule width 3pt", "3.0pt/0.0pt/0.0pt"),
+    ];
+    math_sizes(&cases);
+}
+
 /// tex.web §§ 719, 756-758: scripts of any length and depth are set in the
 /// script and scriptscript fonts, shifted by the parameters of the size
 /// they sit in. Widths, heights and depths as `pdflatex` prints.
