@@ -407,6 +407,8 @@ impl Machine<'_> {
 
     pub(crate) fn int_parameter(&mut self, name: &str) -> Option<i64> {
         let sym = self.intern(name);
+        // A name `\let` to another parameter reads that one (`\pdfprotrudechars` in LuaTeX).
+        let sym = self.env.aliases.get(&sym).copied().unwrap_or(sym);
         match self.env.value(sym) {
             Value::Int(v) => Some(v),
             Value::Unknown if self.env.get(sym).is_none() => Some(0),

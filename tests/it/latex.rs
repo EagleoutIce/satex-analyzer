@@ -3588,6 +3588,28 @@ fn left_protrusion_of_a_line_is_known() {
     }
 }
 
+/// LuaTeX names pdfTeX's `\pdfprotrudechars` `\protrudechars`, and
+/// luatex.def `\let`s the old name to it. The line breaker read the old
+/// name's own slot, unknown: microtype's `\leftprotrusion` at every `\item`
+/// was undecided, and lists forked into false "missing \item" errors.
+/// Expected value: `lualatex` (TeX Live 2026).
+#[test]
+fn left_protrusion_under_luatex_reads_the_renamed_parameter() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"% !TeX program = lualatex
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\begin{document}
+\setbox2\vbox{\hsize3cm\noindent A\par\global\setbox6\lastbox}\xdef\Mk{\leftmarginkern6}
+\end{document}",
+    );
+    assert_eq!(body(&analysis, "Mk"), "-0.38pt");
+}
+
 /// tex.web §§ 909, 914-918: at a hyphenation point with a font kern to
 /// the next letter or to the hyphen, the discretionary replaces the letter
 /// and its kern and its pre-break text is the letter, that kern and the
