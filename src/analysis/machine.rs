@@ -5947,10 +5947,15 @@ fn line_changes(old: &str, new: &str) -> HashSet<String> {
 fn line_key(l: &str) -> &str {
     let Some(open) = l.find('{') else { return l };
     let head = l[..open].trim();
-    if !(head.starts_with('\\') && head.matches('\\').count() == 1 && !head.contains(' ')) {
-        return head;
+    let close = l[open..].find('}').map(|c| open + c + 1);
+    if head.starts_with('\\') && head.matches('\\').count() == 1 && !head.contains(' ') {
+        return close.map_or(l, |c| &l[..c]);
     }
-    l[open..].find('}').map_or(l, |close| &l[..open + close + 1])
+    // A name argument with text after it (`\global\@namedef{x}{1pt}`) is what the line sets.
+    match close {
+        Some(c) if l[c..].starts_with('{') && !l[open + 1..c].contains('{') => &l[..c],
+        _ => head,
+    }
 }
 
 /// `new` widened into the texts `old` holds, each new text into its nearest
@@ -6499,6 +6504,16 @@ fn join_numbers(p: &str, q: &str, digits: bool) -> Option<String> {
     for (a, b) in x.iter().zip(&y) {
         match (a, b) {
             (Part::Char(a), Part::Char(b)) if a == b => out.push(*a),
+            // Unknown text that may spell any number of the other's: that text.
+            (&Part::Char(c), &Part::Number(lo, _)) | (&Part::Number(lo, _), &Part::Char(c))
+                if c == crate::engine::tex::UNKNOWN_ANY
+                    || crate::engine::tex::written_class(c).is_some_and(|(class, _)| {
+                        class.0 & crate::engine::tex::TextClass::DIGIT.0 != 0
+                            && (lo >= 0 || class.0 & crate::engine::tex::TextClass::SIGN.0 != 0)
+                    }) =>
+            {
+                out.push(c)
+            }
             (&Part::Number(al, ah), &Part::Number(bl, bh)) => {
                 let (lo, hi) = match () {
                     _ if al <= bl && bh <= ah => (al, ah),
@@ -6730,6 +6745,38 @@ mod written {
         let widened = widen_text(old, new, |_| false, |_| true);
         assert_eq!(widened, join_written(old, new, false));
         assert!(widened.contains(LINE_OR), "{widened:?}");
+    }
+
+    /// Lines that set a name given as their first argument (`\\global\\@namedef{x}{..}`)
+    /// pair by that name: a widened file keeps each name and joins only the values.
+    /// Before, all such lines shared one key, so the figure's width line joined the
+    /// table's into a name with unknown letters (lsmall: `scr@dte@?e@lastmaxnumwidth`),
+    /// a definition of an unknown name in the next run.
+    #[test]
+    fn lines_that_name_what_they_set_pair_by_that_name() {
+        let line = |name: &str, width: &str| format!("\\global\\@namedef{{scr@dte@{name}@w}}{{{width}pt}}\n");
+        let old = format!("{}{}", line("figure", "14.6"), line("table", "14.4"));
+        let new = format!("{}{}", line("table", "14.4"), line("figure", "15.2"));
+        for joined in [join_written(&old, &new, false), widen_text(&old, &new, |_| false, |_| false)] {
+            for l in joined.lines().flat_map(|l| l.split(LINE_OR)).filter(|l| !l.is_empty()) {
+                assert!(l.contains("{scr@dte@figure@w}") || l.contains("{scr@dte@table@w}"), "{joined:?}");
+            }
+        }
+        // A definition named in its head keeps its head as the key: the value is no name.
+        assert_eq!(super::line_key("\\gdef \\@abspage@last{10}"), "\\gdef \\@abspage@last");
+    }
+
+    /// A line whose run wrote unknown digits where the file held a number keeps
+    /// the other numbers as they are: the page stays its interval. Before, the
+    /// line was joined place by place, so every interval in it became any digits
+    /// (lsmall `.lof`: the page `1..2` read as any number in the last run).
+    #[test]
+    fn unknown_digits_in_one_place_keep_the_other_numbers() {
+        use crate::engine::tex::{TextClass, written_number, written_unknown};
+        let (page, any) = (written_number(1, 2), written_unknown(TextClass::WIDE, true));
+        let old = format!("\\numberline {{\\f {{{page}}}{{2}}}}{{{page}}}{{figure.5}}%");
+        let new = format!("\\numberline {{\\f {{{page}}}{{{any}}}}}{{1}}{{figure.5}}%");
+        assert_eq!(join_line(&old, &new, false), format!("\\numberline {{\\f {{{page}}}{{{any}}}}}{{{page}}}{{figure.5}}%"));
     }
 
     /// Two lines that differ on both sides of a brace join per braced part:

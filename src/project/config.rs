@@ -203,9 +203,11 @@ pub struct Limits {
         /// 1 runs once, with no file of an earlier run.
     pub build_runs: u16 = 5,
         /// The build run after which a file whose lines two runs in a row changed is read as the join
-        /// of both texts (the first run's lines count as changed). 1 widens what the second run
-        /// changed: a run fewer, less exact.
-    pub build_widen_after: u16 = 2,
+        /// of both texts (the first run's lines count as changed). 3 lets a number that hangs on a
+        /// page (a figure counted per page, a `varioref` page) settle in the fourth run exact, as
+        /// pdflatex's; at 2 its third run widened it and the last runs read intervals in names.
+        /// 1 widens what the second run changed: a run fewer, less exact.
+    pub build_widen_after: u16 = 3,
         /// How deep a macro that calls itself while an `\if` is undecided is
         /// followed before the recursion is assumed to end there.
     pub recursion_depth: u16 = 100 => precision,

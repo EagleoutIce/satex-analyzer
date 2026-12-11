@@ -3009,7 +3009,7 @@
           "x-plugin": "build"
         },
         "build_widen_after": {
-          "default": 2,
+          "default": 3,
           "description": "the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens what the second run changed: one run fewer, page numbers that moved are unknown digits",
           "minimum": 0,
           "type": "integer",

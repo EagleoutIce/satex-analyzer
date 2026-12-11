@@ -280,6 +280,30 @@ fn latexmkrc_aux_dir_outranks_out_dir() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A build file an earlier engine run left in the output directory (latexmk's
+/// `$aux_dir`) is that run's, not this build's: with `load.build_files` off it is
+/// never read, as the one beside the document is not. Before, only a file beside
+/// the document was hidden, so a thesis built with `$aux_dir = './out'` read
+/// pdflatex's `out/thesis.slnc` in every build run, and the page of its first
+/// chapter flipped between 1 and 2 until the build ran out of runs.
+#[test]
+fn a_build_file_left_in_the_output_directory_is_not_read() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-outdir-test-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("build")).unwrap();
+    std::fs::write(dir.join("build/x.aux"), "\\relax\n\\gdef\\stalemark{1}\n").unwrap();
+    std::fs::write(dir.join("latexmkrc"), "$aux_dir = 'build';\n").unwrap();
+    let doc = dir.join("x.tex");
+    let source = "\\documentclass{article}\n\\begin{document}hi\\end{document}\n";
+    std::fs::write(&doc, source).unwrap();
+    let analysis = Machine::analyze(source, Some(&doc), &crate::support::config());
+    assert!(!read_aux(&analysis).iter().any(|p| p.contains("build")), "{:?}", read_aux(&analysis));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn makefile_output_directory_flag_is_read() {
     if !installed() {

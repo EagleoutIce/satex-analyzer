@@ -89,6 +89,14 @@ impl Resolver {
         self.hidden.as_ref().is_some_and(|load| load.is_build_file(file))
     }
 
+    /// Whether `directory`/`file` is a build file an earlier engine run left: one beside
+    /// its document, or in the output directory where the document's own would be.
+    fn left(&self, directory: &Path, file: &str, base: &Path) -> bool {
+        let at = directory.join(file);
+        let beside = self.output.as_deref() == Some(directory) && self.hidden(&base.join(file));
+        (self.hidden(&at) || beside) && !crate::project::overlay::holds(&at)
+    }
+
     pub fn with_unpacked(mut self, unpacked: std::collections::BTreeMap<String, (PathBuf, Vec<String>)>) -> Self {
         self.unpacked = unpacked;
         self
@@ -168,7 +176,7 @@ impl Resolver {
         let candidates = candidates(name, kind);
         for (directory, file) in self.places(&candidates, base) {
             let at = directory.join(file);
-            match self.hidden(&at) && !crate::project::overlay::holds(&at) {
+            match self.left(directory, file, base) {
                 true => crate::project::overlay::probed_own(&at),
                 false => crate::project::overlay::probed(&at),
             }
@@ -185,7 +193,7 @@ impl Resolver {
             // A file of the build is the run's own (the overlay), never
             // one an earlier engine run left on disk.
             let at = directory.join(file);
-            if self.hidden(&at) && !crate::project::overlay::holds(&at) {
+            if self.left(directory, file, base) {
                 // Looked for all the same: a later run that has it reads again from here.
                 crate::project::overlay::probed_own(&at);
                 continue;
