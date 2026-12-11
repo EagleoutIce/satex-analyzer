@@ -2894,6 +2894,9 @@ pub struct Machine<'a> {
     pub(crate) def_command: Option<(Span, Span)>,
     /// [`Machine::project_file`] per file: 0 not asked, 1 no, 2 yes.
     own_files: Vec<u8>,
+    /// Per file, its name as a cache digest writes it and whether it is the project's:
+    /// fixed for a run, asked at every segment a replay checks.
+    hash_files: std::cell::RefCell<(Vec<Rc<str>>, Vec<bool>)>,
     /// `out.files` by path ([`Machine::file_index`]): a font's metrics are
     /// looked up per space.
     file_ids: HashMap<PathBuf, usize>,

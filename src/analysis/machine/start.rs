@@ -348,6 +348,7 @@ impl<'a> Machine<'a> {
             name_token: None,
             def_command: None,
             own_files: Vec::new(),
+            hash_files: Default::default(),
             file_ids: HashMap::default(),
             read_stamps: HashMap::default(),
             digits_made: (0, 0),

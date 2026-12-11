@@ -936,6 +936,7 @@ will look undefined",
         // The counters names are made of, as a cached kernel leaves them.
         (self.digits_made, self.line_seq) = Default::default();
         self.own_files.clear();
+        *self.hash_files.get_mut() = Default::default();
         self.last_file = None;
         self.join_commands.clear();
         self.join_hooks.clear();

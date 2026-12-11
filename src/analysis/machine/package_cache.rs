@@ -1341,15 +1341,21 @@ const KINDS: [&str; 8] =
 /// The codec mode that writes names and paths out in full.
 /// `placeless`: spans in project files are written as marks, so text that moved digests the same.
 fn hash_mode(m: &Machine, placeless: bool) -> Mode {
-    let roots = m.cache_roots();
-    let files = (0..m.out.files.len())
-        .map(|i| match i as FileId == m.out.main_file {
-            true => Rc::from(MAIN),
-            false => Rc::from(roots.canonical(&m.out.files[i].path)),
-        })
-        .collect();
-    let own = (0..m.out.files.len() * usize::from(placeless)).map(|i| m.out.project_file(i as FileId)).collect();
-    Mode::Hash { names: m.out.interner.names(), files, own, seen: Vec::new() }
+    let mut known = m.hash_files.borrow_mut();
+    let (names, own) = &mut *known;
+    if names.len() < m.out.files.len() {
+        let roots = m.cache_roots();
+        for i in names.len()..m.out.files.len() {
+            names.push(match i as FileId == m.out.main_file {
+                true => Rc::from(MAIN),
+                false => Rc::from(roots.canonical(&m.out.files[i].path)),
+            });
+            own.push(m.out.project_file(i as FileId));
+        }
+    }
+    let n = m.out.files.len();
+    let own = if placeless { own[..n].to_vec() } else { Vec::new() };
+    Mode::Hash { names: m.out.interner.names(), files: names[..n].to_vec(), own, seen: Vec::new() }
 }
 
 /// `\count10` to `\count19`: the last register of each kind allocated,
@@ -1897,6 +1903,7 @@ impl Machine<'_> {
             name_token: _,
             def_command: _,
             own_files: _,
+            hash_files: _,
             file_ids: _,
             read_stamps: _,
             digits_made: _,
