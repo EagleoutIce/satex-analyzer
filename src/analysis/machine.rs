@@ -1513,6 +1513,9 @@ pub(crate) struct NameAccum {
     pub(crate) number: Option<Sym>,
     /// The `\csname` that reads it: where its choices are made.
     pub(crate) site: Span,
+    /// Read for `\ifcsname`: names spelled in full that answer it alike stay
+    /// one of them, on one path.
+    pub(crate) keep_spelled: bool,
 }
 
 impl Clone for NameAccum {
@@ -1546,6 +1549,7 @@ impl Default for NameAccum {
             gap: TextClass::EMPTY,
             number: None,
             site: Span::default(),
+            keep_spelled: false,
         }
     }
 }
@@ -1606,11 +1610,24 @@ impl NameAccum {
 
     /// A token that is one of `texts`: each name goes on with each.
     pub(crate) fn spell(&mut self, texts: &[String]) {
+        self.spell_taking(texts.iter().map(|t| (t.clone(), None)).collect());
+    }
+
+    /// Each name goes on with each value of the typed digits `sym`, which
+    /// that name took.
+    pub(crate) fn spell_number(&mut self, sym: Sym, values: std::ops::RangeInclusive<i64>) {
+        let num = |v| Some((sym, Narrowed::Number(crate::engine::value::Num::exact(v))));
+        self.spell_taking(values.map(|v| (v.to_string(), num(v))).collect());
+    }
+
+    fn spell_taking(&mut self, texts: Vec<(String, Option<(Sym, Narrowed)>)>) {
         let (names, took) = (std::mem::take(&mut self.names), std::mem::take(&mut self.took));
         for (i, (prefix, name)) in names.into_iter().enumerate() {
-            for t in texts {
+            for (t, narrowed) in &texts {
                 self.names.push((prefix.clone(), format!("{name}{t}")));
-                self.took.push(took.get(i).cloned().unwrap_or_default());
+                let mut took = took.get(i).cloned().unwrap_or_default();
+                took.extend(narrowed.clone());
+                self.took.push(took);
             }
         }
     }

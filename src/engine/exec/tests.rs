@@ -315,7 +315,14 @@ impl Machine<'_> {
             }
             Cond::Csname => {
                 let at = self.peek().map(|t| t.span).unwrap_or_default();
-                let name = self.scan_csname_text(at)?;
+                let (name, _, _, spelled) = self.scan_csname_at(at, true);
+                // One of several names that all agree.
+                if let Some(names) = spelled {
+                    names.iter().for_each(|n| crate::analysis::observe::read_name(self, n));
+                    operands.extend(names.iter().map(|n| self.intern(n)));
+                    return self.spelled_defined(&names);
+                }
+                let name = name.ok()?;
                 crate::analysis::observe::read_name(self, &name);
                 let sym = self.intern(&name);
                 self.last_named_cs = Some(sym);
@@ -357,17 +364,38 @@ impl Machine<'_> {
     /// them is, undefined when none is; where that differs, a path each
     /// with the name narrowed to its answer; `None` where no path may part.
     pub(super) fn decide_defined(&mut self, sym: Sym, span: Span) -> Option<bool> {
-        if let Some(may) = self.env.slot(sym).and_then(|b| b.may.clone()) {
-            self.env.note_read(sym, crate::engine::env::ReadKind::Defined);
-            let defined = alike(may.iter().map(|m| !matches!(m, Meaning::Undefined)));
-            let defined = defined.or_else(|| {
-                let split = !self.may_be_defined(sym)
-                    && self.split_meaning_by(sym, span, |_, m| Some(!matches!(m, Meaning::Undefined)));
-                split.then(|| self.env.is_defined(sym))
-            });
-            return defined.filter(|defined| *defined || !self.may_be_defined(sym));
+        let defined = self.defined_unsplit(sym);
+        if defined.is_none() && self.env.slot(sym).is_some_and(|b| b.may.is_some()) && !self.may_be_defined(sym) {
+            let split = self.split_meaning_by(sym, span, |_, m| Some(!matches!(m, Meaning::Undefined)));
+            return split.then(|| self.env.is_defined(sym));
         }
-        Some(self.env.is_defined(sym)).filter(|defined| *defined || !self.may_be_defined(sym))
+        defined
+    }
+
+    /// Whether every one of `names` is defined, or none is: `None` where they
+    /// differ or one is open.
+    pub(super) fn spelled_defined(&mut self, names: &[String]) -> Option<bool> {
+        let each: Option<Vec<bool>> = names
+            .iter()
+            .map(|n| {
+                let sym = self.intern(n);
+                self.defined_unsplit(sym)
+            })
+            .collect();
+        alike(each?.into_iter())
+    }
+
+    /// Whether `sym` is defined, `None` where its meanings differ in that or
+    /// a family write may have defined it: no path parts.
+    fn defined_unsplit(&mut self, sym: Sym) -> Option<bool> {
+        let defined = match self.env.slot(sym).and_then(|b| b.may.clone()) {
+            Some(may) => {
+                self.env.note_read(sym, crate::engine::env::ReadKind::Defined);
+                alike(may.iter().map(|m| !matches!(m, Meaning::Undefined)))
+            }
+            None => Some(self.env.is_defined(sym)),
+        };
+        defined.filter(|defined| *defined || !self.may_be_defined(sym))
     }
 
     /// The meaning `\ifx` compares: tex.web § 358 reads a token behind a

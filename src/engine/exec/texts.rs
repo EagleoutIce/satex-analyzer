@@ -717,7 +717,7 @@ impl Machine<'_> {
     /// `\csname` reads with `get_x_token`, so it stops at the `\endcsname`
     /// expansion produces (tex.web § 372). This keeps `\expandafter\endcsname`.
     pub(super) fn build_csname(&mut self, span: Span) {
-        let (name, at, files, spelled) = self.scan_csname_at(span);
+        let (name, at, files, spelled) = self.scan_csname_at(span, false);
         if let Some(token) = self.finish_csname(name, at, files, spelled, span) {
             self.unread(token);
         }
@@ -900,22 +900,24 @@ impl Machine<'_> {
     /// `\endcsname`, read with `get_x_token` (tex.web § 372, etex.ch). The first
     /// unexpandable control sequence ends it, and TeX inserts `\endcsname` there.
     pub(super) fn scan_csname_text(&mut self, span: Span) -> Option<String> {
-        self.scan_csname_at(span).0.ok()
+        self.scan_csname_at(span, false).0.ok()
     }
 
     /// The name, where its first character was written, the files its
     /// characters came from, and the names it is one of. An unknown part
-    /// leaves only the text around it.
-    pub(super) fn scan_csname_at(&mut self, span: Span) -> CsnameScan {
+    /// leaves only the text around it. `keep_spelled` (`\ifcsname`): names all
+    /// spelled in full that it answers alike stay one of them, on one path.
+    pub(super) fn scan_csname_at(&mut self, span: Span, keep_spelled: bool) -> CsnameScan {
         let depth = crate::engine::commands::enter_csname();
-        let found = self.scan_csname_chars(span);
+        let found = self.scan_csname_chars(span, keep_spelled);
         crate::engine::commands::leave_csname(depth);
         found
     }
 
-    pub(super) fn scan_csname_chars(&mut self, span: Span) -> CsnameScan {
+    pub(super) fn scan_csname_chars(&mut self, span: Span, keep_spelled: bool) -> CsnameScan {
         let mut start = Accum::for_name();
-        start.name.as_deref_mut().expect("a name scan").site = span;
+        let n = start.name.as_deref_mut().expect("a name scan");
+        (n.site, n.keep_spelled) = (span, keep_spelled);
         let mut acc = match self.cfg.arm_joins {
             true => self.scan_paths(Unit::Name, start),
             false => {
@@ -937,11 +939,16 @@ impl Machine<'_> {
         // keeps the name whole: the family the names share.
         let names = acc.name.as_deref().map_or(0, |n| n.names.len());
         let spelled = acc.spelled();
-        if names > 1 && self.site_forked(span) >= u32::from(self.limits.meaning_set) {
+        // A test over names spelled in full that all answer it alike needs no path each.
+        let keep = acc.name.as_deref().is_some_and(|n| n.keep_spelled)
+            && spelled.as_ref().is_some_and(|names| self.spelled_defined(names).is_some());
+        if names < 2 || keep {
+            // one name, or one of names alike: nothing to part
+        } else if self.site_forked(span) >= u32::from(self.limits.meaning_set) {
             if spelled.is_none() {
                 acc.name.as_deref_mut().expect("the name scan").collapse();
             }
-        } else if names > 1 {
+        } else {
             let chosen = self.split(self.unknown, span, names, |m, arm| {
                 let n = acc.name.as_deref_mut().expect("the name scan");
                 // A replayed choice may count other arms: then any name.
@@ -1062,20 +1069,28 @@ impl Machine<'_> {
         }
         // tex.web § 372: the name is spelled from the number's digits. A
         // number in a small interval is each of its values on a path of its
-        // own, so each path builds the one name TeX builds.
+        // own, so each path builds the one name TeX builds. A test spells
+        // them all, each with the value it took, and parts only where they
+        // answer it differently.
         if let Some(num) = self.typed_digits_of(sym)
             && num.hi.saturating_sub(num.lo) < i64::from(self.limits.meaning_set)
-            && !self.loop_capped(site, sym)
         {
+            let n = self.scans.last_mut().and_then(|a| a.name.as_deref_mut()).expect("the name scan");
             let count = usize::try_from(num.hi - num.lo + 1).unwrap_or(0);
-            if self.split(sym, t.span, count, |m, arm| {
-                let v = num.lo + arm as i64;
-                let live = m.refine_value(sym, Value::from_num(Quantity::Int, Num::exact(v)));
-                m.note_took(sym, Narrowed::Number(Num::exact(v)));
-                let digits = m.text_tokens(&v.to_string(), t.span);
-                m.unread_all(&digits);
-                live
-            }) {
+            if n.keep_spelled && n.names.len() * count <= usize::from(self.limits.meaning_set) {
+                n.spell_number(sym, num.lo..=num.hi);
+                return false;
+            }
+            if !self.loop_capped(site, sym)
+                && self.split(sym, t.span, count, |m, arm| {
+                    let v = num.lo + arm as i64;
+                    let live = m.refine_value(sym, Value::from_num(Quantity::Int, Num::exact(v)));
+                    m.note_took(sym, Narrowed::Number(Num::exact(v)));
+                    let digits = m.text_tokens(&v.to_string(), t.span);
+                    m.unread_all(&digits);
+                    live
+                })
+            {
                 return false;
             }
         }

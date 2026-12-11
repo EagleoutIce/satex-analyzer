@@ -403,6 +403,57 @@ fn a_name_over_a_digit_of_few_values_parts_no_more_paths_than_one_of_ten() {
     assert!(few.forks <= ten.forks, "{} forks for a digit of 4 values, {} for one of 10", few.forks, ten.forks);
 }
 
+/// The page lock of a glossary (`\ifcsname gls@lock@<label>@\number<page>\endcsname`, else
+/// `\gdef` it), over a page that is a small interval. `\ifcsname` asks every name the page
+/// spells, on one path: decided where all agree, a path per name only where they differ. Bug
+/// pinned (2026-12-11, thesis 4-impl.tex:84, 9.6k forks):
+/// `name_step` parted a path per value of the number at the `\ifcsname` too, every `\gls` again.
+#[test]
+fn a_name_over_a_number_of_few_values_is_tested_on_one_path() {
+    const VALUES: u64 = 3;
+    let pages = format!(r"\count1=\numexpr 3+\pdfuniformdeviate {VALUES}\relax ");
+    // Every page's name defined: the test holds on each, no path parts.
+    let all = analyze(&format!(
+        r"{pages}\def\d#1{{\expandafter\def\csname l@a@#1\endcsname{{}}}}\d3\d4\d5
+          \ifcsname l@a@\number\count1\endcsname\def\yes{{}}\else\def\no{{}}\fi"
+    ));
+    assert_eq!(all.forks, 0, "every name agrees");
+    assert!(definition(&all, "yes").is_some() && definition(&all, "no").is_none());
+    // One page's name defined: either answer, never a certain one.
+    let one = analyze(&format!(
+        r"{pages}\expandafter\def\csname l@a@4\endcsname{{}}
+          \ifcsname l@a@\number\count1\endcsname\gdef\yes{{}}\else\gdef\no{{}}\fi"
+    ));
+    assert!(crate::support::maybe_defined(&one, "yes") && crate::support::maybe_defined(&one, "no"));
+    // Locks of three labels: each may have locked any page, and page 4's lock may be there or not.
+    let lock = r"\def\lock#1{\ifcsname l@#1@\number\count1\endcsname\else
+        \expandafter\gdef\csname l@#1@\number\count1\endcsname{}\fi}";
+    let locks = analyze(&format!(
+        r"{pages}{lock}\lock{{a}}\lock{{b}}\lock{{c}}\ifcsname l@a@4\endcsname\gdef\yes{{}}\else\gdef\no{{}}\fi"
+    ));
+    for page in 3..=5 {
+        assert!(crate::support::maybe_defined(&locks, &format!("l@c@{page}")), "page {page} may be locked");
+    }
+    assert!(crate::support::maybe_defined(&locks, "yes") && crate::support::maybe_defined(&locks, "no"));
+}
+
+/// Definitions through names over a number of few values, more on one line than a site may
+/// split for (`limits.meaning_set`). Whatever the splits leave, the last label's name for one
+/// page is neither certainly defined nor certainly not. Pins the soundness of a cap on those
+/// splits (tried 2026-12-11: names kept one of several past it).
+#[test]
+fn names_over_a_number_past_the_site_splits_are_each_maybe_defined() {
+    let labels: Vec<char> = ('a'..='p').collect();
+    let defs: String =
+        labels.iter().map(|l| format!(r"\expandafter\gdef\csname m@{l}@\number\count1\endcsname{{}}")).collect();
+    let last = labels.last().expect("a label");
+    let a = analyze(&format!(
+        r"\count1=\numexpr 3+\pdfuniformdeviate 3\relax {defs}
+          \ifcsname m@{last}@4\endcsname\gdef\yes{{}}\else\gdef\no{{}}\fi"
+    ));
+    assert!(crate::support::maybe_defined(&a, "yes") && crate::support::maybe_defined(&a, "no"));
+}
+
 #[test]
 fn csname_builds_a_control_sequence() {
     let analysis = analyze(r"\expandafter\def\csname myname\endcsname{body}");

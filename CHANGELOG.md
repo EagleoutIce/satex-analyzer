@@ -176,6 +176,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `feat-fix` **`\ifcsname` over a page number tests every name on one path.** A name built from a number known to lie in a small range (a glossary lock per page) parted the run once per value at each test, though nothing was locked yet. It now spells every name and parts only where they answer differently. A glossary MWE: 124 forks at the test, now 32.
 - `feat-fix` **A package cache serves only the state it was recorded in.** A replay that jumped to a chain resumed on the same line kept what the path before had written, so a segment recorded after it skipped those names in its key. Later runs replayed it where they held something else: KOMA classes in the test suite stopped reading included chapters. Old caches are dropped.
 - `feat-fix` **Paragraphs with inline formulas keep their size.** A formula that could break after `=` or `+` was one opaque item to the line breaker, so the whole paragraph's height was unknown. Formulas now go to it as pieces with TeX's penalties and spacing. A TikZ node holding such a paragraph forked 415 times, now 0.
 - `feat-fix` **Margin kerns under LuaTeX are known.** LuaTeX's `\pdfprotrudechars` is a `\let` to `\protrudechars`, and the line breaker read the old name's own unknown slot. microtype's `\leftprotrusion` at every `\item` was then undecided, and lists forked into false "missing \item" errors: 426 forks for three items, now 0.
