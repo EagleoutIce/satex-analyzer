@@ -241,10 +241,11 @@ impl<'a> Machine<'a> {
                 | crate::engine::builtins::ModeCmd::LeftRight { .. },
             )) => true,
             // A box is an ordinary atom, whose size `append_item` adds, also
-            // raised or lowered (tex.web § 1076).
+            // raised or lowered, or copied from a register (tex.web § 1076).
             Meaning::Primitive(P::Mode(
                 crate::engine::builtins::ModeCmd::Box(
                     crate::engine::builtins::BoxCmd::HBox
+                    | crate::engine::builtins::BoxCmd::Copy
                     | crate::engine::builtins::BoxCmd::VBox
                     | crate::engine::builtins::BoxCmd::VTop
                     | crate::engine::builtins::BoxCmd::VCenter,

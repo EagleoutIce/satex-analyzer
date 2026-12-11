@@ -4185,6 +4185,24 @@ fn a_command_that_appends_nothing_keeps_a_formula_s_size() {
     math_sizes(&cases);
 }
 
+/// A box copied into a formula is an ordinary atom of the box's size (tex.web § 1076), as
+/// `\box` is. `\copy` gave the formula's size up, so `\strut` in math (`\copy\strutbox`)
+/// had an unknown height: every `\tikzmarknode{..}{\strut}` in math became a node of
+/// unknown size, and a brace drawn between two of them forked 10k times and raised false
+/// "divide by zero" errors. Sizes as `pdflatex` prints.
+#[test]
+fn a_copied_box_keeps_a_formula_s_size() {
+    if !installed() {
+        return;
+    }
+    let cases = [
+        (r"\copy\strutbox", "0.0pt/8.39996pt/3.60004pt"),
+        (r"\strut x", "5.71527pt/8.39996pt/3.60004pt"),
+        (r"x\copy\strutbox", "5.71527pt/8.39996pt/3.60004pt"),
+    ];
+    math_sizes(&cases);
+}
+
 /// tex.web §§ 719, 756-758: scripts of any length and depth are set in the
 /// script and scriptscript fonts, shifted by the parameters of the size
 /// they sit in. Widths, heights and depths as `pdflatex` prints.
