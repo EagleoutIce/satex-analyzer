@@ -215,6 +215,19 @@ impl<'a> Machine<'a> {
         node: Option<NodeId>,
         arguments: Vec<Box<[Token]>>,
     ) {
+        self.count_site(name, span, meaning, node, arguments, |_| ());
+    }
+
+    /// [`Machine::count_expansion`], giving what `f` reads of the site as counted: no second lookup.
+    fn count_site<R>(
+        &mut self,
+        name: Sym,
+        span: Span,
+        meaning: MeaningKind,
+        node: Option<NodeId>,
+        arguments: Vec<Box<[Token]>>,
+        f: impl FnOnce(&Site) -> R,
+    ) -> R {
         // A join left the name undefined on some arm (env.rs `join`): it runs
         // with the meaning it has elsewhere, and where it was undefined TeX
         // stops here (tex.web § 370), as the conditionals its definitions
@@ -280,7 +293,7 @@ impl<'a> Machine<'a> {
             let previous = &mut self.out.facts.expansions[site.fact];
             previous.count = previous.count.saturating_add(1);
             previous.mode = previous.mode.union(self.mode);
-            return;
+            return f(site);
         }
         let made = fact(self, 1, arguments);
         let fact = self.out.facts.expansions.len();
@@ -293,11 +306,11 @@ impl<'a> Machine<'a> {
             saved: u32::try_from(self.undo.len()).unwrap_or(u32::MAX),
             ..Site::fresh(fact)
         };
-        self.expansion_sites.insert_mut((span, name), site);
         if self.undo_mark != NO_UNDO {
             self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
         }
         self.out.facts.expansions.push(made);
+        f(self.expansion_sites.insert_get((span, name), site))
     }
 
     /// A conditional at `at` was evaluated: `taken` is the arm its test
@@ -863,8 +876,7 @@ impl<'a> Machine<'a> {
         let resolved = MeaningKind::Macro(definition.unwrap_or(node));
         // The site as the rest of this call finds it: nothing before the round's own update
         // below writes it.
-        self.count_expansion(sym, span, resolved, Some(node), recorded);
-        let last = self.expansion_sites.get(&(span, sym)).expect("counted above").clone();
+        let last = self.count_site(sym, span, resolved, Some(node), recorded, Site::clone);
         let visits = last.repeats;
         self.note_repeated_load(sym, &arguments);
         let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);

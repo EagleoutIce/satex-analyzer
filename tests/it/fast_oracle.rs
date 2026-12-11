@@ -440,3 +440,18 @@ fn certain_tail_calls_over_two_lists_agree() {
     let body = "\\n=0 \\l\\z\\e\\y\\w\\par";
     agree("certaintail", &doc(pre, body));
 }
+
+/// Intuition: a head read from tokens given back or behind a list read to its end is refused by its
+/// meaning alone (`\\fi`, `\\ifx`, `\\begingroup`), before the tokens ahead are copied, and an
+/// expanding scan walks the input for its own braces only in a body. Pins such heads in those
+/// frames, a loop over them, and `\\edef` bodies with nested braces: each must leave what the full
+/// protocol leaves.
+#[test]
+fn heads_refused_by_meaning_across_lists_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\a#1{(#1)}\\def\\g{\\begingroup}\\def\\b{\\expandafter\\begingroup\\a}\n\\def\\l{\\advance\\n 1 \\expandafter\\ifx\\csname r\\the\\n\\endcsname\\relax\\ifnum\\n<5 \\expandafter\\l\\fi\\fi}";
+    let body = "\\n=0 \\l\\g x\\endgroup\\b y\\endgroup\\edef\\e{{a{\\the\\n}}\\a{b}}\\e\\iftrue\\expandafter\\fi\\relax c\\par";
+    agree("refusedheads", &doc(pre, body));
+}

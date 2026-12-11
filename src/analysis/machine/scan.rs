@@ -515,7 +515,8 @@ impl<'a> Machine<'a> {
             if frozen + out.len() >= self.cfg.limits.expansion_tokens {
                 break 'step true;
             }
-            let mine = self.text_levels() <= base;
+            // Only a body counts its own braces: other scans skip the walk over the input.
+            let mine = matches!(unit, Unit::Body { .. }) && self.text_levels() <= base;
             let Some(token) = self.read(false) else { break 'step true };
             let Unit::Body { opened_in, gaps } = unit else {
                 break 'step !self.expand_into(token, &mut out);

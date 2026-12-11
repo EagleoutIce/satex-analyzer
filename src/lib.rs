@@ -126,10 +126,21 @@ pub mod fixed {
         }
 
         pub fn insert_mut(&mut self, key: K, value: V) {
+            self.insert_get(key, value);
+        }
+
+        /// [`HotMap::insert_mut`], giving the entry: one probe.
+        pub fn insert_get(&mut self, key: K, value: V) -> &mut V {
             if self.hot.len() >= HOT {
                 self.settle();
             }
-            self.hot.insert(key, value);
+            match self.hot.entry(key) {
+                std::collections::hash_map::Entry::Occupied(mut e) => {
+                    e.insert(value);
+                    e.into_mut()
+                }
+                std::collections::hash_map::Entry::Vacant(e) => e.insert(value),
+            }
         }
 
         /// Rare (an edit moves vertices): a layer that holds the key is copied if shared.

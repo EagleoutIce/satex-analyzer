@@ -599,11 +599,13 @@ impl Machine<'_> {
                 hot.by_paths[live_before.min(7)] += self.out.steps - steps_before;
             }
             self.waiting = paths.parked.len() + paths.done.len();
-            let peak = match self.output_active() {
+            // Which peak only matters past the lower one: the walk over the groups is skipped.
+            let below = paths.parked.len() < self.out.peak_paths.min(self.out.peak_output_paths);
+            let peak = match !below && self.output_active() {
                 true => &mut self.out.peak_output_paths,
                 false => &mut self.out.peak_paths,
             };
-            if paths.parked.len() + 1 > *peak {
+            if !below && paths.parked.len() + 1 > *peak {
                 *peak = paths.parked.len() + 1;
                 if self.cfg.verbose >= 4 {
                     crate::util::progress::note!("satex: {} paths at {:?}", self.out.peak_paths, self.position_span());
@@ -4341,6 +4343,25 @@ mod loop_table_tests {
 /// Tokens [`Machine::certain_head`] looks ahead at most: operands beyond are not certain.
 const AHEAD: usize = 48;
 
+/// Whether a command meaning `m` may be one [`Machine::certain_command`] accepts.
+#[inline]
+fn may_be_certain(m: &Meaning) -> bool {
+    use crate::engine::tex::RegKind::{Count, Dimen};
+    matches!(
+        m,
+        Meaning::Macro(_)
+            | Meaning::Register(Count | Dimen, _)
+            | Meaning::Primitive(
+                Primitive::Relax
+                    | Primitive::Prefix(crate::engine::builtins::Prefix::Global)
+                    | Primitive::Let { .. }
+                    | Primitive::Def { .. }
+                    | Primitive::Arith(_)
+                    | Primitive::Register(Count | Dimen)
+            )
+    )
+}
+
 /// Commands whose run makes no choice ([`Machine::explore_command`] runs them with no start).
 impl Machine<'_> {
     /// Whether the command on top of a list makes no choice: a `\relax`, characters in horizontal
@@ -4349,16 +4370,15 @@ impl Machine<'_> {
     /// that ends in the list. Its meanings and operands are certain and
     /// nothing is pending on it, so the main loop needs no start to rerun it from.
     pub(super) fn certain_head(&self) -> bool {
-        // Most refused heads are expandable primitives (`\ifx`, `\expandafter`, `\fi`): their meaning
-        // alone refuses them, before the state is looked at.
+        // Most refused heads (`\ifx`, `\expandafter`, `\fi`, `\begingroup`) are refused by their
+        // meaning alone, before the state is looked at or tokens are copied.
         let top = match self.input.last() {
             Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos..).filter(|t| !t.is_empty()),
             _ => None,
         };
-        if let Some(s) = top.and_then(|t| t[0].cs())
-            && self
-                .certain_meaning(s)
-                .is_none_or(|m| matches!(m, Meaning::Primitive(p) if crate::engine::builtins::expandable(*p)))
+        let head = top.map(|t| t[0]).or_else(|| self.tokens_ahead(1).first().copied());
+        if let Some(s) = head.and_then(|t| t.cs())
+            && !self.certain_meaning(s).is_some_and(may_be_certain)
         {
             return false;
         }
@@ -4391,7 +4411,7 @@ impl Machine<'_> {
                 return false;
             }
         }
-        self.certain_list(&self.tokens_ahead())
+        self.certain_list(&self.tokens_ahead(AHEAD))
     }
 
     /// Whether the head of `ahead` reads operands after it: a command [`Machine::certain_list`] may
@@ -4500,21 +4520,23 @@ impl Machine<'_> {
 
     /// The next tokens the main loop reads from token lists, through tokens given back and lists
     /// used up, up to the first file, pseudo file or the output routine's text ([`Machine::read`]).
-    fn tokens_ahead(&self) -> smallvec::SmallVec<[Token; AHEAD]> {
+    /// At most `n` of them.
+    fn tokens_ahead(&self, n: usize) -> smallvec::SmallVec<[Token; AHEAD]> {
         let mut out = smallvec::SmallVec::new();
         for frame in self.input.iter().rev() {
-            let room = AHEAD - out.len();
+            let room = n - out.len();
             match frame {
                 Frame::Returned(back) => out.extend(back.iter().rev().take(room).copied()),
                 Frame::Tokens { toks, pos, expanding, upper, .. }
                     if *expanding != Some(self.pseudo_file)
                         && !(*expanding == Some(self.output_sym) && !*upper && self.output_active()) =>
                 {
-                    out.extend(toks.get(*pos..).unwrap_or_default().iter().take(room).copied())
+                    let rest = toks.get(*pos..).unwrap_or_default();
+                    out.extend_from_slice(&rest[..rest.len().min(room)])
                 }
                 _ => break,
             }
-            if out.len() >= AHEAD {
+            if out.len() >= n {
                 break;
             }
         }
