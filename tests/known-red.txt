@@ -6,6 +6,9 @@
 # == soundness ==
 
 # == precision ==
+# main (carry agent 2026-12-11): with limits.call_memo_carry (experimental, off by default) a carried replay skips its Use::Definition facts,
+# so \last's fact keeps the text of the call that ran (a) where a full run gives b. In-run replays are right. Fix attempt S/r1211/carry/rest.patch broke two rejoin tests.
+incremental::a_replay_gives_its_definition_sites_their_last_text
 # main (testdef agent 2026-12-11): an arm that fires the output routine waits at its end (passed(): at_output) until the other arm ends the document,
 # so the rest runs per arm. Releasing the wait joins page-builder states unsoundly (label page {2}, truth 1|2). MWE S/r1211/testdef/t2.tex, rejected-release-output-wait.patch.
 join::a_path_waiting_at_an_output_routines_end_joins_the_one_that_passed

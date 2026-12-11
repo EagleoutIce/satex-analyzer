@@ -2240,6 +2240,49 @@ fn a_carried_definition_keeps_its_site() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
+/// The texts the definition facts of `name` hold, detokenized: what the lints compare (S053).
+fn fact_texts(analysis: &Analysis, name: &str) -> Vec<String> {
+    let sym = analysis.interner.lookup(name);
+    let defs = analysis.facts.defs.iter().filter(|d| Some(d.name) == sym);
+    let text = |d: &satex::analysis::facts::Definition| {
+        d.mac.as_ref().map(|m| satex::engine::tex::detokenize(&m.replacement_text, &analysis.interner))
+    };
+    defs.map(|d| format!("{}|{:?}", at(analysis, d.span), text(d))).collect()
+}
+
+/// A counting call that keeps its argument in `\last`, defined at one site of the document.
+const KEEPING: &str =
+    "\\def\\keep#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step\\gdef\\last{#1}}}\n";
+
+/// Intuition: a definition site's fact holds the text the site was given last, which the lints
+/// read (S053 compares bodies). A replayed call gives its sites the texts its run gave them,
+/// so the fact does not depend on which calls replayed: in one run (`b` kept, then `a` runs,
+/// then `b` replays) and in a build's rerun (the carried `b` replays after `a` ran).
+/// Bug pinned: a replay skipped its definitions' facts, so `\last`'s fact kept `a`. On a
+/// tikz-sankey diagram the carry changed three S053 findings this way.
+#[test]
+fn a_replay_gives_its_definition_sites_their_last_text() {
+    if !installed() {
+        return;
+    }
+    let body = "\\keep{b}\\keep{b}\\keep{a}\\keep{b}";
+    let text = |body: &str| {
+        format!("\\documentclass{{article}}\n{COUNTING}{KEEPING}\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    let mut off = crate::support::config();
+    off.limits.call_memo_steps = 0;
+    let (on, off) =
+        (Machine::analyze(&text(body), None, &crate::support::config()), Machine::analyze(&text(body), None, &off));
+    assert!(on.call_memo[1] > 0, "the second `b` replays: {:?}", on.call_memo);
+    assert_eq!(fact_texts(&on, "last"), fact_texts(&off, "last"), "in one run");
+    let build = text("\\section{One}\\label{one}\\keep{a}\\keep{b}\nSee \\ref{one}.");
+    let (on, off) = (carried_build("texts", &build, 2), carried_build("texts", &build, 0));
+    let (rerun, rerun_off) = (on.last().unwrap(), off.last().unwrap());
+    assert!(rerun.call_memo_carried[1] > 0, "the carried `b` replays: {:?}", rerun.call_memo_carried);
+    assert_eq!(fact_texts(rerun, "last"), fact_texts(rerun_off, "last"), "in the rerun");
+    assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
+}
+
 /// `body` set in one paragraph after the counting loop and `\probe`, which counts and then
 /// keeps in `\got` the space factor of the list being built.
 fn in_a_paragraph(body: &str, memo: bool) -> Analysis {
