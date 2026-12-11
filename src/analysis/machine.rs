@@ -6255,9 +6255,12 @@ fn pair_lines(p: &str, q: &str, digits: bool) -> String {
     let joined = (!p.contains(or) && !q.contains(or)).then(|| join_line(p, q, digits));
     // Two lines that set the same thing join place by place, also where that makes a letter
     // unknown: a reader takes it on one path. Only lines apart in their control sequences
-    // become a choice, a path each.
+    // become a choice, a path each, and lines whose place holds a group of one of them
+    // (`,srcfile={…}` or none): unknown text over it hides where arguments and lists end,
+    // and a reader parts a path at every character that might end one.
+    let groups = |s: &str| s.matches(['{', '}']).count();
     if let Some(j) = &joined
-        && (!wide(j) || wide(p) || wide(q) || same_names(p, q))
+        && (!wide(j) || wide(p) || wide(q) || same_names(p, q) && groups(j) >= groups(p).max(groups(q)))
     {
         return j.clone();
     }
@@ -6611,6 +6614,17 @@ mod written {
         assert!(!digits.contains(LINE_OR), "{digits:?}");
     }
 
+    /// Lines apart in a whole group (hyperref's `\BKM@entry` with `,srcfile={…}` or
+    /// without) are a choice of both: unknown text over the group hid where its keys
+    /// end, and kvsetkeys parted a path at every character that might be a comma
+    /// (247 forks and false "Undefined key" errors for one line).
+    #[test]
+    fn lines_apart_in_a_group_are_a_choice_of_both() {
+        let (p, q) = ("\\BKM@entry{id=1,srcline={83}}{5C}\n", "\\BKM@entry{id=1,srcline={83},srcfile={2E2F}}{5C}\n");
+        let joined = join_written(p, q, true);
+        assert!(joined.contains(LINE_OR) && !joined.contains(UNKNOWN_ANY), "{joined:?}");
+    }
+
     /// Past the bound a choice is one line of unknown text again, so joins settle.
     #[test]
     fn a_choice_past_the_bound_is_an_unknown_line() {
@@ -6776,7 +6790,10 @@ mod written {
         let (page, any) = (written_number(1, 2), written_unknown(TextClass::WIDE, true));
         let old = format!("\\numberline {{\\f {{{page}}}{{2}}}}{{{page}}}{{figure.5}}%");
         let new = format!("\\numberline {{\\f {{{page}}}{{{any}}}}}{{1}}{{figure.5}}%");
-        assert_eq!(join_line(&old, &new, false), format!("\\numberline {{\\f {{{page}}}{{{any}}}}}{{{page}}}{{figure.5}}%"));
+        assert_eq!(
+            join_line(&old, &new, false),
+            format!("\\numberline {{\\f {{{page}}}{{{any}}}}}{{{page}}}{{figure.5}}%")
+        );
     }
 
     /// Two lines that differ on both sides of a brace join per braced part:

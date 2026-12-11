@@ -176,6 +176,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `feat-fix` **Written lines apart in a whole group are a choice of both.** hyperref's bookmark lines written with and without `,srcfile={…}` were joined into unknown text over the group, and kvsetkeys forked at every character that might be a comma, with false "Undefined key" errors: 247 forks per line, now 4.
 - `feat-fix` **Builds widen their files one run later and never read an old engine's files in the output directory.** A build file latexmk's `$aux_dir` holds from an earlier pdflatex run is hidden like one beside the document, and `limits.build_widen_after` is 3: chains that settle in four runs, as with pdflatex, are no longer widened into unknown text. A shortened thesis now ends in 54 s instead of the time limit.
 - `feat-fix` **A rule in a formula keeps its size.** `\vrule` in math made the formula's size unknown; now its width, height and depth count as pdflatex counts them.
 - `feat-fix` **A box copied into a formula keeps its size.** `\strut` in math (`\copy\strutbox`) made the formula's size unknown, so a tikzmark node on it had unknown size, and a brace between two such marks forked 10k times with false "divide by zero" errors. A thesis with such listings now reaches its end instead of the time limit.
