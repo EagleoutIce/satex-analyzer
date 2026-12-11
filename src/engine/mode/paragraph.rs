@@ -621,7 +621,12 @@ impl Machine<'_> {
             // leaves it, and the page's length with it, as it was, so the run after the
             // edit meets the last one past the paragraph, not past the page.
             let most = n.para.breakpoints.saturating_add(1).checked_next_power_of_two().unwrap_or(u32::MAX);
-            n.stack_lines((1, most), zero.join(h), zero.join(d), skips);
+            // One line holds all of it, so it is as high as the list. More lines stand a line
+            // distance apart, of which only the first may be lower: a box of text is never flat.
+            let mut one = *n;
+            one.stack_lines((1, 1), h, d, skips);
+            n.stack_lines((2, most.max(2)), zero.join(h), zero.join(d), skips);
+            *n = n.join(one);
             n.para.rough = true;
         }
     }

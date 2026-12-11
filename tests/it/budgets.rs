@@ -252,6 +252,22 @@ fn overfull_paragraph_height_is_exact() {
     assert!(analysis.facts.diagnostics.iter().all(|d| d.code != "assumed-compiles"));
 }
 
+/// A paragraph the breaker does not follow (a relation in inline math gives it a break the
+/// width of which is lost) is one line as high as its text, or lines a baseline apart:
+/// never flat. Its box was taken as maybe 0pt high, and tikz nodes of such text forked.
+#[test]
+fn unbroken_paragraph_with_math_is_never_flat() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "By comparing the number of mutants being killed in covered code to the number of mutants being killed in the slice, we find that the latter are killed less often";
+    let src = format!(
+        "\\documentclass{{article}}\\begin{{document}}\\setbox0\\vbox{{\\hsize5cm {text} $p=q$ This.}}\\ifdim\\ht0>0pt \\else\\UNDEF\\fi\\end{{document}}"
+    );
+    let analysis = run("flat-paragraph", &src);
+    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != "undefined-control-sequence"));
+}
+
 #[test]
 fn datetime2_hyperref_title() {
     budget(

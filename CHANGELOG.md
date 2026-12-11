@@ -176,6 +176,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Loops
 
+- `fix` **A paragraph of unknown line breaks is never flat.** It is one line as high as its text, or more lines a baseline apart. A `\vbox` of text with `$p=q$` in it was taken as maybe 0pt high, so a test of its height forked.
 - `fix` **A macro that writes the name it is handed learns its effect too.** graphics' `\GPT@NormalizeNumber\x` forked on every digit of a scale of unknown size, and gave up its `\edef` as any text: a false "Missing number" at graphics.sty:531 after `\includegraphics[width=..]`.
 - `perf` **A joined token register is read on one path.** `\the\toks` of a register that holds one of several lists gives one token for all of them; only a test that tells the lists apart parts paths. soul over a formula of unknown size takes about 40% fewer paths.
 - `fix` **A loop around a page clear on an assumed arm takes its exit instead of a cut, and a cut widens only its own recursion.** At the end of a thesis the `\@killglue` of a page background repeated, and its cut widened the page counters and font sizes written earlier on the same `\end{document}` line, so the paths never met again.
