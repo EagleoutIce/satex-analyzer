@@ -559,3 +559,23 @@ fn a_format_keeps_the_lua_registers_its_dump_filled() {
     assert!(defined(&analysis, "kept"), "the kernel's array is empty");
     assert!(defined(&analysis, "read"), "{:?}", crate::support::codes(&analysis));
 }
+
+/// LuaTeX's `tex.<name>` gives an integer parameter's value (LuaTeX manual, "The tex
+/// library"), `tex.settoks` sets a token register to a string's characters and
+/// `status.filename` names the file read as kpathsea found it. iftex reads
+/// `tex.outputmode` for `\ifpdf`: unknown, `\ifpdf` stayed false and bookmark loaded its
+/// dvips driver under LuaLaTeX, whose level loop forked 8.5k times on three sections;
+/// bookmark's `srcfile` (`tex.settoks('toks@', status.filename)`) was unknown text, which
+/// split every bookmark line written to the `.aux`.
+#[test]
+fn tex_parameters_settoks_and_the_file_name_are_known() {
+    let analysis = primitives(
+        r"\outputmode=1 \toksdef\t=4
+\directlua{if tex.outputmode > 0 then tex.print('\string\\def\string\\pdf{}') end}
+\directlua{tex.settoks('t', 'a b') if status.filename then tex.settoks(5, status.filename) end}
+\edef\one{\the\t}\edef\two{\the\toks5}",
+    );
+    assert!(defined(&analysis, "pdf"));
+    assert_eq!(crate::support::body(&analysis, "one"), "a b");
+    assert!(crate::support::body(&analysis, "two").starts_with("./"), "{}", crate::support::body(&analysis, "two"));
+}

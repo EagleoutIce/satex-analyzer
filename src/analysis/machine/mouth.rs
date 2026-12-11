@@ -48,6 +48,14 @@ impl<'a> Machine<'a> {
         })
     }
 
+    /// The file the innermost input file frame reads.
+    pub fn input_file(&self) -> Option<crate::engine::tex::FileId> {
+        self.input.iter().rev().find_map(|frame| match frame {
+            Frame::File { mouth, .. } => Some(mouth.here().file),
+            _ => None,
+        })
+    }
+
     pub fn resolver_mut(&mut self) -> &mut Resolver {
         &mut self.resolver
     }

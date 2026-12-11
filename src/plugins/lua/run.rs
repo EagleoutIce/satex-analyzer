@@ -301,6 +301,7 @@ const OPS: &[(&str, Op)] = &[
     ("status.ini_version", ini_version),
     ("status.shell_escape", shell_escape),
     ("status.safer_option", safer_option),
+    ("status.filename", filename),
     ("lfs.attributes", attributes),
 ];
 
@@ -1423,11 +1424,21 @@ fn tex_cprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
 /// not functions.
 fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let key = text(lua, &arg(&args, 0))?;
-    let run = run.borrow_mut();
+    let mut run = run.borrow_mut();
     match key.as_str() {
         "inputlineno" => ret(lua, known(lua, run.m.input_line())?),
         "luatexversion" => ret(lua, known(lua, super::engine_version(&run.m.cfg))?),
-        _ => ret(lua, marker(lua)?),
+        // An integer parameter by its name (`tex.outputmode`, which iftex's `\ifpdf` reads).
+        _ => {
+            let sym = run.m.intern(&key);
+            match run.m.env.meaning(sym) {
+                Meaning::Primitive(crate::engine::builtins::Primitive::IntegerParameter) => {
+                    let v = run.m.int_parameter(&key);
+                    ret(lua, known(lua, v)?)
+                }
+                _ => ret(lua, marker(lua)?),
+            }
+        }
     }
 }
 
@@ -1455,6 +1466,7 @@ fn kind_of(lua: &State, name: &LV) -> R<RegKind> {
     match text(lua, name)?.as_str() {
         "count" => Ok(RegKind::Count),
         "dimen" => Ok(RegKind::Dimen),
+        "toks" => Ok(RegKind::Toks),
         _ => unknown(lua),
     }
 }
@@ -1476,17 +1488,24 @@ fn register_get<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
 fn register_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let kind = kind_of(lua, &arg(&args, 0))?;
     let global = matches!(arg(&args, 1), LV::Boolean(true));
-    let value = match arg(&args, 3) {
-        v @ (LV::Integer(_) | LV::Number(_)) => int(lua, &v)?,
+    let mut run = run.borrow_mut();
+    let span = run.span;
+    // `tex.settoks`: a string's characters, spaces of category 10, the rest 12, as
+    // `tex.write` gives them.
+    let value = match (kind, arg(&args, 3)) {
+        (RegKind::Toks, v @ LV::String(_)) => Value::Toks(
+            text(lua, &v)?
+                .chars()
+                .map(|c| Token::new(Tok::Chr(c, if c == ' ' { Catcode::Space } else { Catcode::Other }), span))
+                .collect(),
+        ),
+        (RegKind::Count | RegKind::Dimen, v @ (LV::Integer(_) | LV::Number(_))) => match kind {
+            RegKind::Count => Value::Int(int(lua, &v)?),
+            _ => Value::Dimen(int(lua, &v)?),
+        },
         _ => return unknown(lua),
     };
-    let mut run = run.borrow_mut();
     let sym = register(&mut run, lua, kind, &arg(&args, 2))?;
-    let value = match kind {
-        RegKind::Count => Value::Int(value),
-        _ => Value::Dimen(value),
-    };
-    let span = run.span;
     run.m.assign(sym, value, global, span);
     ret(lua, ())
 }
@@ -1539,6 +1558,16 @@ fn ini_version<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -
 /// `status.shell_escape`: what `\shellescape` gives (LuaTeX manual, "status").
 fn shell_escape<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     ret(lua, run.borrow().m.out.plugins.shell_escape.level())
+}
+
+/// `status.filename`: the file TeX reads, named as kpathsea found it: a name relative to
+/// the working directory starts with `./` (LuaTeX manual, "status").
+fn filename<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
+    let run = run.borrow();
+    let Some(file) = run.m.input_file() else { return ret(lua, marker(lua)?) };
+    let name = run.m.out.file_name(file);
+    let relative = !(name.starts_with('/') || name.starts_with("./") || name.starts_with("../"));
+    ret(lua, if relative { format!("./{name}") } else { name.to_string() })
 }
 
 /// `status.safer_option`: 0, as without `--safer`, the command line of TeX Live's
