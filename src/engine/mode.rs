@@ -562,6 +562,23 @@ impl<T> std::ops::DerefMut for Looked<T> {
 /// The natural size of the list being built, as `hpack` (tex.web § 649)
 /// and `vpack` (§ 668) find it, and the tail `\lastskip` and `\unskip`
 /// reach (§ 424, § 1105).
+/// An inline formula as TeX's hlist of it (tex.web §§ 760-767): pieces
+/// between the places it may break or stretch at, the spacing glue and
+/// penalties there. Glue in it is no breakpoint (§ 866), so a penalty 10000
+/// goes before each.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct MathSeg {
+    /// Where the current piece starts along the formula.
+    pub start: crate::engine::value::Scaled,
+    /// The greatest height and depth of the pieces before.
+    pub height: crate::engine::value::Scaled,
+    pub depth: crate::engine::value::Scaled,
+    /// The group depth of the formula's own list: deeper lists are boxes.
+    pub level: usize,
+    /// The last atom, a binary or relation one, whose penalty waits for what follows (§ 767).
+    pub after: Option<u8>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Natural {
     /// The sum along the list: the width of a horizontal list, the height
@@ -697,6 +714,10 @@ pub struct Natural {
     /// break (tex.web § 761), or glue that may stretch or shrink: how many
     /// of them at most, `u32::MAX` where that is not known.
     pub math_breaks: u32,
+    /// In inline math: the formula's pieces so far, which its own `para.items`
+    /// records for the line breaker; `None` where not followed.
+    #[serde(default)]
+    pub math_seg: Option<MathSeg>,
     /// A paragraph's lines so far (tex.web § 815).
     pub para: Para,
     /// A vertical list's `\prevdepth` (tex.web § 219), `None` at
@@ -784,6 +805,14 @@ const RADICAL: u32 = 1 << 24;
 const UNKNOWN_CODE: u32 = u32::MAX;
 
 impl Natural {
+    /// The formula's pieces are not followed: its size is the whole's again.
+    pub(crate) fn math_lost(&mut self) {
+        if let Some(seg) = self.math_seg.take() {
+            self.height = self.height.max(Dim::exact(seg.height));
+            self.depth = self.depth.max(Dim::exact(seg.depth));
+        }
+    }
+
     /// A forced break `\vadjust` material carries ([`Natural::forced`]).
     /// Every one is kept: whether it finds the page empty (tex.web § 1000)
     /// is the page builder's to decide, after the routine the one before
@@ -1110,7 +1139,12 @@ impl Natural {
         }
     }
 
-    fn join(self, other: Natural) -> Natural {
+    fn join(mut self, mut other: Natural) -> Natural {
+        // Pieces that differ are not followed: each side's size is its whole formula's.
+        if self.math_seg != other.math_seg || self.para.items != other.para.items {
+            self.math_lost();
+            other.math_lost();
+        }
         let mut joined = Natural {
             along: self.along.join(other.along),
             height: self.height.join(other.height),
@@ -1153,6 +1187,7 @@ impl Natural {
             },
             scripted: if self.scripted == other.scripted { self.scripted } else { None },
             math_breaks: self.math_breaks.max(other.math_breaks),
+            math_seg: self.math_seg,
             solid: self.solid.max(other.solid),
             line: if self.line == other.line { self.line } else { None },
             forced: std::array::from_fn(|i| self.forced[i].or(other.forced[i])),

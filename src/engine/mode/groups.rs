@@ -693,7 +693,14 @@ impl Machine<'_> {
         self.env.set_value(fam, Value::Int(-1), false);
         // The math list's size, while it holds only plain characters. It
         // starts empty (tex.web § 1139 `push_math`).
-        *self.natural = outer.map(|_| Natural { tail: [Last::Empty; TAIL], display, ..Natural::default() });
+        let level = self.env.depth();
+        *self.natural = outer.map(|_| Natural {
+            tail: [Last::Empty; TAIL],
+            display,
+            math_seg: (!display).then_some(crate::engine::mode::MathSeg { level, ..Default::default() }),
+            para: Para { items: (!display).then_some(0), ..Para::default() },
+            ..Natural::default()
+        });
         if display {
             // tex.web §§ 1146-1149: the last line's width is not followed; the line's width and
             // indent are those of every line where they are alike.

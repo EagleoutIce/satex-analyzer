@@ -3610,6 +3610,39 @@ fn left_protrusion_under_luatex_reads_the_renamed_parameter() {
     assert_eq!(body(&analysis, "Mk"), "-0.38pt");
 }
 
+/// tex.web §§ 760-767, 866: an inline formula is pieces to the line breaker,
+/// with a penalty after each relation and binary atom and the spacing glue
+/// between atoms, which stretches but is no breakpoint. A formula that might
+/// break was one opaque item: every paragraph with `$a=b$` had an unknown
+/// height, and a TikZ node holding one forked on its size.
+/// Sizes as the installed `pdflatex` prints them.
+#[test]
+fn a_paragraph_with_breakable_formulas_keeps_its_size() {
+    if !installed() {
+        return;
+    }
+    let src = r"\documentclass{article}
+\begin{document}
+\def\L#1#2#3{\setbox0\vbox{\hsize=#2 #3}\xdef#1{\the\ht0+\the\dp0}}
+\L\Pa{120pt}{We see $a=b+c$ and also $x^2+y^2=z^2$ in the text that goes on and on.}
+\L\Pb{60pt}{Then $a+b+c+d+e=f+g+h$ breaks.}
+\L\Pc{80pt}{Long $\alpha=\beta\le\gamma$, $p\ne q$; and $f(x)=x_1+x_2-x_3\cdot x_4$ end.}
+\L\Pd{40pt}{$a=b=c=d=e=f=g=h=i=j$}
+\end{document}";
+    let analysis = analyze(src);
+    let want = [
+        ("Pa", "30.94444pt+1.94444pt"),
+        ("Pb", "30.94444pt+1.94444pt"),
+        ("Pc", "30.94444pt+1.49998pt"),
+        ("Pd", "54.94444pt+1.94444pt"),
+    ];
+    let typeouts: String = want.iter().map(|(name, _)| format!("\\typeout{{{name} \\{name}}}")).collect();
+    let oracle = src.replace("\\end{document}", &format!("{typeouts}\\end{{document}}"));
+    for ((name, _), want) in want.iter().zip(crate::support::engine_typeouts(&oracle, &want, &[])) {
+        assert_eq!(body(&analysis, name), want, "{name}");
+    }
+}
+
 /// tex.web §§ 909, 914-918: at a hyphenation point with a font kern to
 /// the next letter or to the hyphen, the discretionary replaces the letter
 /// and its kern and its pre-break text is the letter, that kern and the

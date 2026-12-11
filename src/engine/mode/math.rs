@@ -1,6 +1,9 @@
 //! Display and inline math: atoms, fractions, delimiters, scripts.
 
 use super::*;
+use crate::engine::linebreak::Kp;
+
+const INF_PENALTY: i64 = 10000;
 
 impl Machine<'_> {
     /// tex.web §§ 1194-1196: inline math ends. A list of plain characters
@@ -163,9 +166,24 @@ impl Machine<'_> {
                 Self::end_atoms(&mut m);
                 let surround = self.dimen_parameter("mathsurround");
                 let last = self.prev_italic(m.math_prev);
-                let width = m.along.extended_by(last).extended_by(surround);
+                m.along = m.along.extended_by(last);
+                let pieces = self.math_pieces(&m, surround);
+                Self::math_lost(&mut m);
+                let width = m.along.extended_by(surround);
+                let items = self.natural.and_then(|n| n.para.items);
                 self.append_item(Item::Box([width, m.height, m.depth]));
-                self.math_off(surround, m.math_breaks);
+                // The pieces in place of the one box (tex.web § 1196: a math node on either side).
+                if let (Some(pieces), Some(n)) = (&pieces, &mut *self.natural) {
+                    n.para.items = items;
+                    let mut items = n.para.items;
+                    for &k in pieces {
+                        self.kp_push(&mut items, k);
+                    }
+                    if let Some(n) = &mut *self.natural {
+                        n.para.items = items;
+                    }
+                }
+                self.math_off(surround, m.math_breaks, pieces.is_some());
                 if let Some(n) = self.natural.as_mut() {
                     n.space_factor = Some(1000);
                 }
@@ -182,6 +200,28 @@ impl Machine<'_> {
                 }
             }
         }
+    }
+
+    /// The formula `m` as the line breaker's items, its math nodes `surround` wide,
+    /// where it was cut into pieces and each is known.
+    fn math_pieces(&mut self, m: &Natural, surround: Dim) -> Option<Vec<Kp>> {
+        let seg = m.math_seg.filter(|_| !m.fraction && m.numerator.is_none())?;
+        let (Some(along), Some(h), Some(d), Some(s)) =
+            (m.along.known(), m.height.known(), m.depth.known(), surround.known())
+        else {
+            return None;
+        };
+        let cut = self.kp_list(m.para.items?);
+        if cut.is_empty()
+            || !cut
+                .iter()
+                .all(|k| matches!(k, Kp::Box { chr: None, .. } | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. }))
+        {
+            return None;
+        }
+        let on = Kp::Kern { w: s, explicit: true };
+        let last = Kp::Box { w: along - seg.start, h, d, chr: None, lig: 0, line: None };
+        Some(std::iter::once(on).chain(cut).chain([last]).collect())
     }
 
     /// The italic correction of the character an atom follows, as text
@@ -342,8 +382,9 @@ impl Machine<'_> {
     pub(super) fn next_atom(&mut self, n: &mut Natural) -> u8 {
         let italic = self.prev_italic(n.math_prev);
         let t = n.math_pending.take().unwrap_or(0);
+        n.along = n.along.extended_by(italic);
         let space = self.begin_atom(n, t);
-        n.along = n.along.extended_by(italic).extended_by(space);
+        n.along = n.along.extended_by(space);
         n.math_prev = None;
         // The noad that holds it is the list's new tail.
         n.pushed(Last::Node(NOAD));
@@ -361,6 +402,8 @@ impl Machine<'_> {
         if let Some(back) = n.math_bin.take()
             && matches!(t, 3 | 5 | 6)
         {
+            // The space before the binary atom went to the line breaker already.
+            Self::math_lost(n);
             n.along = match back {
                 Scaled::MIN => Dim::ANY,
                 b => n.along.reduced_by(Dim::exact(b)),
@@ -380,6 +423,17 @@ impl Machine<'_> {
                 _ => Scaled::MIN,
             });
         }
+        let mut items = self.math_penalty(n, Some(t));
+        if let Some(glue) = self.math_spacing(left, t, size) {
+            match glue {
+                Some(g) => items.extend([Kp::Penalty(INF_PENALTY), g]),
+                None => Self::math_lost(n),
+            }
+        }
+        self.math_cut(n, &items);
+        if let Some(seg) = &mut n.math_seg {
+            seg.after = matches!(t, 2 | 3).then_some(t);
+        }
         n.math_class = Some(t as i8);
         if matches!(t, 2 | 3) {
             n.math_breaks = n.math_breaks.saturating_add(1);
@@ -387,9 +441,81 @@ impl Machine<'_> {
         space
     }
 
+    /// tex.web § 766: the glue between atoms of types `left` and `right` at
+    /// `size`, in points (§ 716 `math_glue`): `None` where there is none,
+    /// `Some(None)` where it is not known.
+    fn math_spacing(&mut self, left: Option<i8>, right: u8, size: u8) -> Option<Option<Kp>> {
+        let code = Self::space_code(left?, right)?;
+        if !(code == b'1' || size == 0 && matches!(code, b'2'..=b'4')) {
+            return None;
+        }
+        let name = Self::space_name(left, right)?;
+        let sym = self.intern(name);
+        let Value::MuGlue(g) = self.env.value(sym) else { return Some(None) };
+        let mut mu = |amount: Scaled, order: u8| if order == 0 { self.mu_width(amount, size) } else { Some(amount) };
+        Some((|| {
+            Some(Kp::Glue {
+                w: mu(g.width, 0)?,
+                st: mu(g.stretch.amount, g.stretch.order)?,
+                sto: g.stretch.order,
+                sh: mu(g.shrink.amount, g.shrink.order)?,
+                sho: g.shrink.order,
+            })
+        })())
+    }
+
+    /// tex.web § 767: the penalty after the binary or relation atom before,
+    /// as what follows it is `next` (an atom's type, `None` for other
+    /// material); none before a penalty, a relation after a relation, or at
+    /// the end. A binary atom may still turn ordinary: what follows it then
+    /// is not followed.
+    pub(super) fn math_penalty(&mut self, n: &mut Natural, next: Option<u8>) -> Vec<Kp> {
+        let Some(after) = n.math_seg.as_mut().and_then(|s| s.after.take()) else { return Vec::new() };
+        if after == 2 && next.is_none() {
+            Self::math_lost(n);
+            return Vec::new();
+        }
+        if after == 3 && next == Some(3) {
+            return Vec::new();
+        }
+        match self.int_parameter(if after == 2 { "binoppenalty" } else { "relpenalty" }) {
+            Some(p) if p >= INF_PENALTY => Vec::new(),
+            Some(p) => vec![Kp::Penalty(p)],
+            None => {
+                Self::math_lost(n);
+                Vec::new()
+            }
+        }
+    }
+
+    /// The formula's piece so far ends at the top of its list, where `items`
+    /// follow: the piece goes to the line breaker as a box, then them.
+    pub(super) fn math_cut(&mut self, n: &mut Natural, items: &[Kp]) {
+        if items.is_empty() || n.script.is_some() {
+            return;
+        }
+        let Some(mut seg) = n.math_seg.filter(|s| s.level == self.env.depth()) else { return };
+        let (Some(along), Some(h), Some(d)) = (n.along.known(), n.height.known(), n.depth.known()) else {
+            return Self::math_lost(n);
+        };
+        let piece = Kp::Box { w: along - seg.start, h, d, chr: None, lig: 0, line: None };
+        for &k in std::iter::once(&piece).chain(items) {
+            self.kp_push(&mut n.para.items, k);
+        }
+        (seg.height, seg.depth) = (seg.height.max(h), seg.depth.max(d));
+        seg.start = along + items.iter().map(|k| k.width()).sum::<Scaled>();
+        n.math_seg = Some(seg);
+        (n.height, n.depth) = (Dim::exact(0), Dim::exact(0));
+    }
+
+    pub(super) fn math_lost(n: &mut Natural) {
+        n.math_lost();
+    }
+
     /// tex.web § 729: a binary atom last in its list is ordinary.
     pub(super) fn end_atoms(n: &mut Natural) {
         if let Some(back) = n.math_bin.take() {
+            Self::math_lost(n);
             n.along = match back {
                 Scaled::MIN => Dim::ANY,
                 b => n.along.reduced_by(Dim::exact(b)),

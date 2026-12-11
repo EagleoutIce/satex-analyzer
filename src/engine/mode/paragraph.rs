@@ -196,6 +196,7 @@ impl Machine<'_> {
             eqno: None,
             scripted: None,
             math_breaks: 0,
+            math_seg: None,
             para: Para {
                 along: outer.along.extended_by(depth).extended_by(skip),
                 below,

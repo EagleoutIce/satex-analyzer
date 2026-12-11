@@ -103,6 +103,14 @@ impl Machine<'_> {
         // A penalty in inline math is no atom and has no size (tex.web § 730);
         // below 10000 it is a breakpoint of the formula.
         if let (Item::Penalty(p), true, None) = (&item, self.mode.within(Modes::ANY_MATH), &n.script) {
+            // No penalty of its own after the atom before (tex.web § 767).
+            if let Some(seg) = &mut n.math_seg {
+                seg.after = None;
+            }
+            match p {
+                Some(p) => self.math_cut(&mut n, &[crate::engine::linebreak::Kp::Penalty(*p)]),
+                None => Self::math_lost(&mut n),
+            }
             n.math_breaks = match p {
                 Some(10000..) => n.math_breaks,
                 Some(0..) => n.math_breaks.saturating_add(1),
@@ -140,7 +148,24 @@ impl Machine<'_> {
                 _ => unreachable!("matched above"),
             };
             let italic = self.prev_italic(n.math_prev);
-            n.along = n.along.extended_by(italic).extended_by(w);
+            n.along = n.along.extended_by(italic);
+            // Glue in a formula is no breakpoint (tex.web § 866); glue in math units
+            // or that may stretch or shrink is not followed here.
+            let mut items = self.math_penalty(&mut n, None);
+            match (&item, w.known()) {
+                (Item::Glue(_, spec), Some(w))
+                    if spec.and_then(|g| g.glue()).is_some_and(|g| g.stretch.amount == 0 && g.shrink.amount == 0) =>
+                {
+                    items.extend([
+                        crate::engine::linebreak::Kp::Penalty(10000),
+                        crate::engine::linebreak::Kp::Glue { w, st: 0, sto: 0, sh: 0, sho: 0 },
+                    ]);
+                }
+                (Item::Kern(_), Some(w)) => items.push(crate::engine::linebreak::Kp::Kern { w, explicit: true }),
+                _ => Self::math_lost(&mut n),
+            }
+            self.math_cut(&mut n, &items);
+            n.along = n.along.extended_by(w);
             n.math_prev = None;
             // The glue's specification is not kept: `\mskip` is in math
             // units, which `\lastskip` reports as such (tex.web § 424).
@@ -336,10 +361,10 @@ impl Machine<'_> {
     /// (`breaks` of them at most) is not followed: its breakpoints are
     /// counted, and a penalty that may make a break pay makes the list
     /// awkward.
-    pub(super) fn math_off(&mut self, w: Dim, breaks: u32) {
+    pub(super) fn math_off(&mut self, w: Dim, breaks: u32, pieces: bool) {
         let Some(mut n) = *self.natural else { return };
         n.advance(true, w);
-        let kern = w.known().filter(|_| breaks == 0);
+        let kern = w.known().filter(|_| breaks == 0 || pieces);
         if let Some(w) = kern {
             self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Kern { w, explicit: true });
         }
@@ -352,7 +377,9 @@ impl Machine<'_> {
             if let Some(n) = &mut *self.natural {
                 n.para.breakpoints = n.para.breakpoints.saturating_add(breaks).saturating_add(2);
                 n.para.awkward |= odd;
-                n.para.items = None;
+                if !pieces {
+                    n.para.items = None;
+                }
             }
         }
     }
