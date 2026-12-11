@@ -2658,6 +2658,16 @@ pub struct Machine<'a> {
     /// How many uses were dropped from the front of `memo_uses`: the ones
     /// before every open recording began ([`Machine::set_memo_floor`]).
     memo_uses_base: usize,
+    /// Parts of `memo_uses` a kept run took once each, by start: their end and those uses,
+    /// so a recording around it counts the part, not its entries ([`Machine::uses_since`]).
+    memo_use_parts: std::collections::BTreeMap<usize, (usize, Rc<[(calls::Use, u32)]>)>,
+    /// Per hash of a use, where it was last logged: a use met again past the latest
+    /// recording's start adds to that entry ([`Machine::note_use`]).
+    #[serde(skip, default = "calls::recent_uses")]
+    memo_use_recent: Box<[usize; 256]>,
+    /// The entries `memo_uses` would hold if only a use met right after itself added to its
+    /// entry, and the use met last: what `limits.call_memo_uses` bounds.
+    memo_uses_count: (usize, Option<calls::Use>),
     /// Changes outside the slots no kept effect replays: boxes' text,
     /// outputs, streams, reads of the clock, the generator, the input line.
     pub(crate) side_effects: u64,

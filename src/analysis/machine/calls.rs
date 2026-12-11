@@ -127,6 +127,8 @@ pub(crate) struct MemoStart {
     said: usize,
     /// [`Machine::memo_uses`]'s length at the start.
     uses: usize,
+    /// [`Machine::memo_uses_count`] at the start.
+    count: usize,
     /// [`Machine::mints`] at the start.
     mints: u64,
     /// Where an occurrence made now stands ([`Machine::occurrences_move`]): the raise, the place
@@ -142,6 +144,19 @@ pub(crate) enum Use {
     Definition(Span, Sym, Option<Sym>),
     /// What TeX read a token of the user's files as: an argument's token stands at the replay's.
     Type(Span, crate::analysis::roles::Ty),
+}
+
+impl Use {
+    /// Its slot in [`Machine::memo_use_recent`]: a cheap mix of its place and name.
+    fn slot(&self) -> usize {
+        let (at, n) = match *self {
+            Use::Expansion(at, name) => (at, name.0),
+            Use::Definition(at, name, _) => (at, !name.0),
+            Use::Type(at, _) => (at, u32::MAX),
+        };
+        let h = (u64::from(at.line) << 32 | u64::from(at.col)) ^ u64::from(at.file) << 48 ^ u64::from(n);
+        (h.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
+    }
 }
 
 /// What a run ended early left: the `\\endgroup` that ended it, if one did, and tokens ([`Memo::rest`]).
@@ -403,8 +418,13 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
     Some(m)
 }
 
+/// An empty [`Machine::memo_use_recent`].
+pub(super) fn recent_uses() -> Box<[usize; 256]> {
+    Box::new([0; 256])
+}
+
 /// `uses` once each with how often, in the order first met.
-fn counted(uses: &[(Use, u32)]) -> Rc<[(Use, u32)]> {
+fn counted<'a>(uses: impl IntoIterator<Item = &'a (Use, u32)>) -> Rc<[(Use, u32)]> {
     type At = std::collections::HashMap<Use, usize, crate::engine::tex::NameHash>;
     thread_local!(static AT: std::cell::RefCell<At> = Default::default());
     let mut out: Vec<(Use, u32)> = Vec::new();
@@ -900,8 +920,8 @@ impl Machine<'_> {
         // A run past `limits.call_memo_longest` steps or `limits.call_memo_uses` uses keeps
         // nothing: what it said, read and met grows with it, and its log costs every read.
         let (now, longest) = (self.out.tex_steps(), self.limits.call_memo_longest);
-        let (end, most) = (self.memo_uses_base + self.memo_uses.len(), self.limits.call_memo_uses as usize);
-        let over = |m: &MemoStart| now - m.steps > longest || end - m.uses > most;
+        let (end, most) = (self.memo_uses_count.0, self.limits.call_memo_uses as usize);
+        let over = |m: &MemoStart| now - m.steps > longest || end - m.count > most;
         if self.call_recs.iter().any(|r| r.memo.as_deref().is_some_and(over)) {
             for rec in Rc::make_mut(&mut self.call_recs) {
                 if rec.memo.as_deref().is_some_and(over) {
@@ -957,6 +977,7 @@ impl Machine<'_> {
                         facts: self.fact_lens(),
                         said: self.memo_said.len(),
                         uses: self.memo_uses_base + self.memo_uses.len(),
+                        count: self.memo_uses_count.0,
                         mints: self.mints,
                         occ: (
                             self.raise(),
@@ -969,6 +990,7 @@ impl Machine<'_> {
             };
             if memo {
                 self.memo_uses_open = self.memo_uses_base + self.memo_uses.len();
+                self.memo_uses_count.1 = None;
             }
             crate::push_shared(&mut self.call_recs, Rc::new(rec));
         }
@@ -1639,6 +1661,14 @@ impl Machine<'_> {
             self.memo_uses_base += self.memo_uses.len();
             self.memo_uses.clear();
         }
+        if self.memo_uses.is_empty() {
+            self.memo_uses_count.1 = None;
+        }
+        while let Some(e) = self.memo_use_parts.first_entry()
+            && *e.key() < self.memo_uses_base
+        {
+            e.remove();
+        }
         self.env.memo_floor(floor);
     }
 
@@ -2207,9 +2237,10 @@ impl Machine<'_> {
         let said = self.memo_said.get(start.said..).filter(|s| !s.is_empty());
         let said = said
             .map(|s| s.iter().map(|(k, key, detail, at)| (*k, key.clone(), detail.clone(), here(*k, *at))).collect());
+        let uses = self.uses_since(start.uses);
         Some(Memo {
             said,
-            uses: counted(self.memo_uses.get(start.uses.saturating_sub(self.memo_uses_base)..).unwrap_or_default()),
+            uses,
             logged,
             own,
             args: rec.args.clone(),
@@ -2307,17 +2338,50 @@ impl Machine<'_> {
         self.note_use(Use::Type(span, ty), 1);
     }
 
-    /// A recorded run met `u` `n` times: grows the last run where it is `u` and every open
-    /// recording holds it, so a loop's log grows by its distinct sites.
+    /// A recorded run met `u` `n` times: adds to an entry of `u` that every open recording
+    /// holds and no part ([`Self::uses_since`]), so a loop's log grows by its distinct sites.
+    /// [`counted`] reads that alike: same sums, same first entries.
     pub(crate) fn note_use(&mut self, u: Use, n: u32) {
         if !self.env.memo_recording() {
             return;
         }
-        let open = self.memo_uses_base + self.memo_uses.len() > self.memo_uses_open;
-        match self.memo_uses.last_mut() {
-            Some(last) if open && last.0 == u => last.1 = last.1.saturating_add(n),
-            _ => self.memo_uses.push((u, n)),
+        let count = &mut self.memo_uses_count;
+        if count.1 != Some(u) {
+            *count = (count.0 + 1, Some(u));
         }
+        let (base, slot) = (self.memo_uses_base, &mut self.memo_use_recent[u.slot()]);
+        if *slot >= self.memo_uses_open.max(base)
+            && let Some(e) = self.memo_uses.get_mut(*slot - base)
+            && e.0 == u
+        {
+            e.1 = e.1.saturating_add(n);
+            return;
+        }
+        *slot = base + self.memo_uses.len();
+        self.memo_uses.push((u, n));
+    }
+
+    /// The uses since `from` once each ([`counted`]), kept as a part of the log: a recording
+    /// around this one counts it, not its entries again. The log's entries stay as they are.
+    fn uses_since(&mut self, from: usize) -> Rc<[(Use, u32)]> {
+        let (base, end) = (self.memo_uses_base, self.memo_uses_base + self.memo_uses.len());
+        let from = from.max(base);
+        let mut pieces: Vec<&[(Use, u32)]> = Vec::new();
+        let mut at = from;
+        for (&start, (stop, uses)) in self.memo_use_parts.range(from..) {
+            if start < at || *stop > end {
+                continue;
+            }
+            pieces.extend([&self.memo_uses[at - base..start - base], &uses[..]]);
+            at = *stop;
+        }
+        pieces.push(&self.memo_uses[at - base..]);
+        let uses = counted(pieces.into_iter().flatten());
+        drop(self.memo_use_parts.split_off(&from));
+        self.memo_use_parts.insert(from, (end, uses.clone()));
+        // A part's entries take no more uses.
+        self.memo_uses_open = self.memo_uses_open.max(end);
+        uses
     }
 
     /// Whether `m` stands for a call on `args` in `stand`.

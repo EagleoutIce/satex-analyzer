@@ -1699,6 +1699,49 @@ fn a_replay_counts_the_expansions_its_run_made() {
     assert_eq!(counts(&kept), counts(&ran));
 }
 
+/// Intuition: a loop's sites take turns, so a site met again adds to its entry in the use log,
+/// and a kept inner call's uses are taken once by the calls around it. A replay of `\outer`
+/// still counts every expansion its run made, the kept `\upto` runs inside it too.
+/// Pins: counts equal with and without kept effects when uses repeat apart and nest.
+#[test]
+fn a_replayed_call_counts_the_uses_of_the_kept_calls_inside() {
+    let [kept, ran] = memo_runs(
+        "\\def\\cnt#1{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{\\the\\numexpr#1+1\\expandafter}\\else#1\\fi}
+\\countdef\\r=11 \\countdef\\s=12 \\def\\upto{{\\global\\r=\\cnt{300}\\relax}}
+\\def\\outer{{\\upto\\upto\\global\\s=\\cnt{400}\\relax}}
+\\upto\\upto\\outer\\outer\\outer\\outer
+",
+    );
+    assert!(kept.call_memo[1] >= 3, "{:?} kept, replayed, saved", kept.call_memo);
+    let counts = |a: &satex::analysis::machine::Analysis| {
+        let mut c: Vec<_> = a.facts.expansions.iter().map(|e| (e.span.line, e.span.col, e.count)).collect();
+        c.sort();
+        c
+    };
+    assert_eq!(counts(&kept), counts(&ran));
+}
+
+/// Intuition: `limits.call_memo_uses` bounds the uses a run met, not the entries its log
+/// holds: a loop over a few sites logs few entries but meets its sites 300 times apart.
+/// Pins: the bound keeps its meaning while the log holds each site once.
+#[test]
+fn the_use_bound_counts_the_uses_a_run_met() {
+    let source = format!(
+        "{}\\def\\cnt#1{{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{{\\the\\numexpr#1+1\\expandafter}}\\else#1\\fi}}
+\\countdef\\r=11 \\def\\upto{{{{\\global\\r=\\cnt{{300}}\\relax}}}}
+\\upto\\upto\\upto\\upto
+",
+        crate::support::PRELUDE
+    );
+    let kept = |uses: u32| {
+        let mut cfg = cfg(1_000_000_000);
+        (cfg.limits.call_memo_steps, cfg.limits.call_memo_uses) = (500, uses);
+        Machine::analyze(&source, None, &cfg).call_memo[0]
+    };
+    assert!(kept(65_536) > 0, "kept under the default bound");
+    assert_eq!(kept(300), 0, "a run of 300 rounds met more than 300 uses");
+}
+
 /// Intuition: a call kept in more states than `limits.call_memo_variants` drops the state
 /// it met least recently, not the one it kept first. Bug pinned: the oldest variant went,
 /// also when it was the one replayed all along, so a loop that kept coming back to one

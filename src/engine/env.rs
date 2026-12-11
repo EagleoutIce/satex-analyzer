@@ -469,10 +469,15 @@ impl LastUse {
     pub fn note(&self, i: usize) {
         if self.on.get() {
             let mut last = self.last.borrow_mut();
-            if i >= last.len() {
-                last.resize(i + 1, 0);
+            match last.get_mut(i) {
+                Some(t) => *t = self.now.get(),
+                None => grow(&mut last, i, self.now.get()),
             }
-            last[i] = self.now.get();
+        }
+        #[cold]
+        fn grow(last: &mut Vec<u64>, i: usize, now: u64) {
+            last.resize(i + 1, 0);
+            last[i] = now;
         }
     }
 
@@ -560,6 +565,9 @@ struct MemoLog {
     count: usize,
     /// `reads`' length when the latest record opened: an entry past it is in every open record.
     opened: usize,
+    /// Per hash of a read, the read last logged and where plus one (0: none): one past `opened`
+    /// is not logged again.
+    recent: [(u64, u32); 32],
 }
 
 /// Per slot, the `pre` index (plus one) of the assignment its value has come from since, in
@@ -570,6 +578,8 @@ struct MemoLog {
 struct Shadow {
     epoch: u32,
     at: Vec<(u32, u32)>,
+    /// Per `sym % 2048`, whether one such slot has a mark this epoch: most reads skip `at`.
+    some: Box<[u64; 32]>,
 }
 
 impl Clone for Shadow {
@@ -588,14 +598,21 @@ impl Shadow {
             self.at.resize(i + 1, (0, 0));
         }
         self.at[i] = (self.epoch, at);
+        self.some[i / 64 % 32] |= 1 << (i % 64);
     }
 
     /// The mark of a read of `sym` now: 0 where no assignment of this epoch made its value.
+    #[inline]
     fn mark(&self, sym: u32) -> u64 {
-        self.at.get(sym as usize).filter(|a| a.0 == self.epoch).map_or(0, |a| u64::from(a.1))
+        let i = sym as usize;
+        if self.some[i / 64 % 32] & 1 << (i % 64) == 0 {
+            return 0;
+        }
+        self.at.get(i).filter(|a| a.0 == self.epoch).map_or(0, |a| u64::from(a.1))
     }
 
     fn next(&mut self) {
+        *self.some = [0; 32];
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
             self.at.clear();
@@ -1540,24 +1557,32 @@ impl Env {
         b
     }
 
+    #[inline]
     fn memo_log_part(&self, sym: u32, part: u32) {
         if self.memo_on.get() {
-            let mut memo = self.memo.borrow_mut();
-            if memo.count >= READ_LOG {
-                memo.full = true;
-                memo.count = 0;
-                memo.reads.clear();
-                memo.parts.clear();
-            } else if !memo.full {
-                memo.count += 1;
-                let read = memo.shadow.mark(sym) << 32 | u64::from(sym | part);
-                // The same read again (a scan's `\outer` test, then its conditional test):
-                // every open record has it already.
-                if memo.reads.len() > memo.opened && memo.reads.last() == Some(&read) {
-                    return;
-                }
-                memo.reads.push(read);
+            self.memo_push(sym, part);
+        }
+    }
+
+    /// [`Env::memo_log_part`] while a record runs.
+    fn memo_push(&self, sym: u32, part: u32) {
+        let mut memo = self.memo.borrow_mut();
+        if memo.count >= READ_LOG {
+            memo.full = true;
+            memo.count = 0;
+            memo.reads.clear();
+            memo.parts.clear();
+            memo.recent = Default::default();
+        } else if !memo.full {
+            memo.count += 1;
+            let read = memo.shadow.mark(sym) << 32 | u64::from(sym | part);
+            // The same read again past the latest record's start: every open record has it.
+            let slot = ((sym | part).wrapping_mul(0x9E37_79B9) >> 27) as usize;
+            if memo.recent[slot].0 == read && memo.recent[slot].1 as usize > memo.opened {
+                return;
             }
+            memo.recent[slot] = (read, memo.reads.len() as u32 + 1);
+            memo.reads.push(read);
         }
     }
 
