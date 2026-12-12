@@ -6,6 +6,11 @@
 # == soundness ==
 
 # == precision ==
+# owner param (ask agent 2026-12-12, fable-param DESIGN stage 1, parked NO-GO): a kept effect guards a list it only tested for
+# membership and appended to by its whole text, so a call after the list changed runs again. Needs asks (Match + Inert/Splice). Numbers S/r1212/ask.
+incremental::asked_membership_replays_after_an_append
+incremental::an_append_replays_on_the_list_it_finds
+incremental::a_list_of_fonts_replays_after_an_append
 # main (testdef agent 2026-12-11): an arm that fires the output routine waits at its end (passed(): at_output) until the other arm ends the document,
 # so the rest runs per arm. Releasing the wait joins page-builder states unsoundly (label page {2}, truth 1|2). MWE S/r1211/testdef/t2.tex, rejected-release-output-wait.patch.
 join::a_path_waiting_at_an_output_routines_end_joins_the_one_that_passed

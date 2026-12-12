@@ -2339,3 +2339,140 @@ fn a_kept_effect_that_looked_at_the_list_runs_again_after_text() {
     }
     assert_eq!(first_difference(&said_but_steps(&on), &said_but_steps(&off)), None);
 }
+
+/// A list `\L` of items each followed by a comma, a membership test `\inl` as microtype's
+/// `\MT@in@clist` (the list's text taken whole by one argument scan), `\reg` appending an item
+/// not in the list by `\xdef\L{\L…}`, and `\work`: `\<reg>`, then eight calls of `\x`. One `\x`
+/// is 41 steps, below `limits.call_memo_steps`, so only a whole `\work` is ever kept, and any
+/// replay is one of `\work`.
+fn listed(reg_defs: &str, reg: &str, body: &str) -> String {
+    format!(
+        "\\documentclass{{article}}\n\\makeatletter\n\\let\\L\\@empty \\newif\\ifinl\n\
+         \\def\\inl#1#2{{\\def\\r@a##1,#1,##2##3\\@nnil{{\\ifx##2\\@empty\\inlfalse\\else\\inltrue\\fi}}%\n\
+         \\expandafter\\r@a\\expandafter,#2,#1,\\@empty\\@nnil}}\n\
+         \\def\\reg#1{{\\inl{{#1}}\\L \\ifinl\\else\\xdef\\L{{\\L#1,}}\\fi}}\n{reg_defs}\n\
+         \\def\\y{{\\relax\\relax\\relax\\relax}}\\def\\x{{\\y\\y\\y\\y\\y\\y\\y\\y}}\n\
+         \\def\\work#1{{\\{reg}{{#1}}\\x\\x\\x\\x\\x\\x\\x\\x}}\n\\makeatother\n\
+         \\begin{{document}}\n{body}\n\\end{{document}}\n"
+    )
+}
+
+/// Rounds of `\work` calls, the list set to each `starts` entry before its round: a call is
+/// recorded where it is met again (`limits.call_memo_entries`), so the first round is met, the
+/// second keeps its effects, the third may replay them.
+fn rounds(starts: &[&str], items: &[&str]) -> String {
+    let round = |items: &[&str]| items.iter().map(|i| format!("\\work{{{i}}}\\relax ")).collect::<String>();
+    starts.iter().map(|s| format!("\\gdef\\L{{{s}}}{}\n", round(items))).collect()
+}
+
+/// `text` analyzed with kept effects and without.
+fn memo_on_off(text: &str) -> (Analysis, Analysis) {
+    let mut off = crate::support::config();
+    off.limits.call_memo_steps = 0;
+    (Machine::analyze(text, None, &crate::support::config()), Machine::analyze(text, None, &off))
+}
+
+/// `on` says and leaves in `names` what `off` does.
+fn same_as_off(on: &Analysis, off: &Analysis, names: &[&str]) {
+    for name in names {
+        assert_eq!(text_of(on, name), text_of(off, name), "\\{name}");
+    }
+    assert_eq!(first_difference(&said_but_steps(on), &said_but_steps(off)), None);
+}
+
+/// Intuition: a call that tests whether its item is in a list and appends it when not depends
+/// on the list only through that answer and the list's text, which the append copies through.
+/// Another list with the same answer gives the same effect, with the list it finds spliced in.
+/// Bug pinned: a kept effect guarded the list by its whole text, so every call after the list
+/// grew ran again (microtype's font list in a thesis's rerun).
+#[test]
+fn asked_membership_replays_after_an_append() {
+    if !installed() {
+        return;
+    }
+    // Each round starts from another list without its items.
+    let (on, off) = memo_on_off(&listed("", "reg", &rounds(&["", "c,", "d,"], &["a", "b"])));
+    assert_eq!(text_of(&off, "L"), "d,a,b,");
+    assert!(on.call_memo[1] > 0, "the third round replays the second's: {:?}", on.call_memo);
+    same_as_off(&on, &off, &["L"]);
+}
+
+/// Intuition: the items of a list come in another order (a rerun loads fonts in another order),
+/// and an item in the list must not be appended again. The replay splices in the list it finds
+/// and holds only where the item is absent; a present item runs.
+/// Bug pinned: as `asked_membership_replays_after_an_append`; and a splice must not take the
+/// recorded list for the one it finds.
+#[test]
+fn an_append_replays_on_the_list_it_finds() {
+    if !installed() {
+        return;
+    }
+    // The last round meets `b` then `a` absent, then `b` present.
+    let body = rounds(&["", "c,"], &["a", "b"]) + &rounds(&["d,"], &["b", "a", "b"]);
+    let (on, off) = memo_on_off(&listed("", "reg", &body));
+    assert_eq!(text_of(&off, "L"), "d,b,a,");
+    assert!(on.call_memo[1] > 0, "{:?}", on.call_memo);
+    same_as_off(&on, &off, &["L"]);
+}
+
+/// Intuition: a call that reads the list some other way (`\let`) depends on all of it: no
+/// answer stands in for the text. Bug pinned: an ask must not hide a whole read of the same
+/// list in the same call.
+#[test]
+fn a_list_read_whole_is_no_ask() {
+    if !installed() {
+        return;
+    }
+    let reg = "\\def\\regm#1{\\reg{#1}\\global\\let\\M\\L}";
+    let (on, off) = memo_on_off(&listed(reg, "regm", &rounds(&["", "c,", "d,"], &["a", "b"])));
+    assert_eq!(on.call_memo[1], 0, "{:?}", on.call_memo);
+    same_as_off(&on, &off, &["L", "M"]);
+}
+
+/// Intuition: a list of control sequences (microtype's font list holds font identifiers) is
+/// copied through an `\xdef` as it is: each item is unexpandable. The ask holds for any such
+/// list where the item is absent.
+/// Bug pinned: only lists of characters were copied through, so a font list was read whole.
+#[test]
+fn a_list_of_fonts_replays_after_an_append() {
+    if !installed() {
+        return;
+    }
+    let reg = "\\font\\fa=cmr10 \\font\\fb=cmr12 \\font\\fc=cmr8 \\font\\fd=cmr9 \
+               \\def\\regf#1{\\expandafter\\inl\\expandafter{\\csname f#1\\endcsname}\\L\n\
+               \\ifinl\\else\\xdef\\L{\\L\\csname f#1\\endcsname,}\\fi}";
+    let (on, off) = memo_on_off(&listed(reg, "regf", &rounds(&["", "\\fc,", "\\fd,"], &["a", "b"])));
+    assert_eq!(text_of(&off, "L"), "\\fd ,\\fa ,\\fb ,");
+    assert!(on.call_memo[1] > 0, "{:?}", on.call_memo);
+    same_as_off(&on, &off, &["L"]);
+}
+
+/// Intuition: what may change the effect of an append besides the answer: an item that is a
+/// macro (an `\xdef` expands it, the list is not copied as it is), a plain write of the list
+/// inside the call (no splice: the write is the text), an append inside a group (undone at its
+/// end). Each must say and leave what a run without kept effects does.
+/// Bug pinned: a splice applied where the text was not inert, or where the write was not the
+/// append it recorded.
+#[test]
+fn list_mutations_agree_with_no_kept_effects() {
+    if !installed() {
+        return;
+    }
+    let ab = ["a", "b"];
+    let cases = [
+        // An item that is a macro, redefined before the last round.
+        ("\\def\\m{p}", "reg", rounds(&["", "\\m,"], &ab) + "\\def\\m{q}" + &rounds(&["\\m,"], &ab)),
+        // A plain write of the list in the call.
+        ("\\def\\regw#1{\\reg{#1}\\xdef\\L{w,\\L}}", "regw", rounds(&["", "c,", "d,"], &ab)),
+        // A local append inside a group.
+        (
+            "\\def\\regl#1{\\begingroup\\inl{#1}\\L \\ifinl\\else\\edef\\L{\\L#1,}\\fi\\xdef\\N{\\L}\\endgroup}",
+            "regl",
+            rounds(&["", "c,", "d,"], &ab),
+        ),
+    ];
+    for (defs, reg, body) in cases {
+        let (on, off) = memo_on_off(&listed(defs, reg, &body));
+        same_as_off(&on, &off, &["L", "N"]);
+    }
+}
