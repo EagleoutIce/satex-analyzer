@@ -110,7 +110,7 @@ impl Machine<'_> {
         self.end_used_up_lists();
         self.open_call(sym, node);
         let before = self.input.len();
-        self.push_parts(vec![(body, len)], sym);
+        self.push_parts(smallvec::smallvec![(body, len)], sym);
         if self.input.len() == before {
             self.close_call(sym);
         }

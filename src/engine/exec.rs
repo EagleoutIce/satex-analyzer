@@ -490,9 +490,14 @@ fn absolute(abs: bool, [x, y]: [Operand; 2]) -> (Operand, Operand) {
 }
 
 /// The common answer when every member gives one and all agree.
-fn alike_option(answers: impl Iterator<Item = Option<bool>>) -> Option<Option<bool>> {
-    let answers: Option<Vec<bool>> = answers.collect();
-    answers.map(|a| alike(a.into_iter()))
+fn alike_option(mut answers: impl Iterator<Item = Option<bool>>) -> Option<Option<bool>> {
+    let Some(first) = answers.next() else { return Some(None) };
+    let first = first?;
+    let mut same = true;
+    for answer in answers {
+        same &= answer? == first;
+    }
+    Some(same.then_some(first))
 }
 
 /// Common answer if all members agree, else `None`.

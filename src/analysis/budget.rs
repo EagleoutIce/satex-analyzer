@@ -9,9 +9,45 @@
 use std::alloc::System;
 use std::alloc::{GlobalAlloc, Layout};
 
-/// The allocator the count wraps (feature `mimalloc`).
+/// The allocator the count wraps (feature `mimalloc`): mimalloc's plain entry points
+/// where every block it hands out is aligned enough, its aligned ones (a slower path
+/// that takes a call more per allocation) only for the rest.
 #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
-use mimalloc::MiMalloc as System;
+struct System;
+
+#[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+impl System {
+    /// mimalloc aligns every block to a word at least.
+    const PLAIN: usize = std::mem::size_of::<usize>();
+}
+
+#[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+unsafe impl GlobalAlloc for System {
+    #[inline]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if layout.align() <= Self::PLAIN {
+            // SAFETY: a nonzero size (GlobalAlloc's contract); the block is word-aligned,
+            // which is all the layout asks.
+            return unsafe { libmimalloc_sys::mi_malloc(layout.size()) }.cast();
+        }
+        unsafe { mimalloc::MiMalloc.alloc(layout) }
+    }
+
+    #[inline]
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        // SAFETY: mi_free takes a block of either entry point.
+        unsafe { mimalloc::MiMalloc.dealloc(pointer, layout) }
+    }
+
+    #[inline]
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if layout.align() <= Self::PLAIN {
+            // SAFETY: `pointer` came from this allocator; the moved block is word-aligned too.
+            return unsafe { libmimalloc_sys::mi_realloc(pointer.cast(), new_size) }.cast();
+        }
+        unsafe { mimalloc::MiMalloc.realloc(pointer, layout, new_size) }
+    }
+}
 use std::cell::Cell;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
@@ -160,6 +196,8 @@ const BATCH: isize = 256 << 10;
 
 /// Counts `bytes` more as live (negative: freed); false, counting nothing,
 /// when the run may not hold them ([`Counter::admit`]).
+/// Inline, its rare batch flush out of line: every allocation and free runs it.
+#[inline(always)]
 fn count(bytes: isize) -> bool {
     match PENDING.try_with(|p| {
         let now = p.get() + bytes;
@@ -167,11 +205,20 @@ fn count(bytes: isize) -> bool {
         now
     }) {
         Ok(now) if now.abs() < BATCH => true,
-        Ok(now) => {
+        now => count_batch(now.ok(), bytes),
+    }
+}
+
+/// [`count`] past a batch, or on a thread torn down (`now` is `None`).
+#[cold]
+#[inline(never)]
+fn count_batch(now: Option<isize>, bytes: isize) -> bool {
+    match now {
+        Some(now) => {
             _ = PENDING.try_with(|p| p.set(0));
             flush(now, bytes)
         }
-        Err(_) => flush(bytes, bytes),
+        None => flush(bytes, bytes),
     }
 }
 
@@ -215,10 +262,12 @@ fn footprint(size: usize) -> usize {
     (size + WORD).max(4 * WORD).next_multiple_of(16)
 }
 
+#[inline(always)]
 fn take(bytes: usize) -> bool {
     count(bytes as isize)
 }
 
+#[inline(always)]
 fn give(bytes: usize) {
     count(-(bytes as isize));
 }
@@ -239,11 +288,15 @@ unsafe impl GlobalAlloc for Counted {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(pointer, layout) };
+        // Counted first: the free is then the last call, nothing kept across it.
         give(footprint(layout.size()));
+        unsafe { System.dealloc(pointer, layout) };
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // A growing list's moves are sampled with the allocations.
+        #[cfg(feature = "alloc-sites")]
+        super::alloc_sites::note(new_size);
         let (old, new) = (footprint(layout.size()), footprint(new_size));
         if new > old && !take(new - old) {
             return std::ptr::null_mut();

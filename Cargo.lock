@@ -1298,6 +1298,7 @@ dependencies = [
  "globset",
  "ignore",
  "libc",
+ "libmimalloc-sys",
  "lsp-server",
  "lsp-types",
  "md-5",

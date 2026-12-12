@@ -119,10 +119,16 @@ pub mod fixed {
 
         /// The entry, made by `make` where the map has none.
         pub fn get_or_insert_with(&mut self, key: &K, make: impl FnOnce() -> V) -> &mut V {
-            if !self.hot.contains_key(key) && self.get_mut(key).is_none() {
-                self.hot.insert(key.clone(), make());
+            if self.hot.len() >= HOT {
+                self.settle();
             }
-            self.hot.get_mut(key).expect("in the front table")
+            // One probe of the front table.
+            match self.hot.entry(key.clone()) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(self.layers.iter().rev().find_map(|l| l.get(key)).cloned().unwrap_or_else(make))
+                }
+            }
         }
 
         pub fn insert_mut(&mut self, key: K, value: V) {
@@ -228,15 +234,23 @@ pub mod fixed {
     impl<K: Eq + std::hash::Hash + Clone + serde::Serialize + 'static, V: Clone + serde::Serialize + 'static>
         serde::Serialize for HotMap<K, V>
     {
-        /// Through a trie, whose order is its keys' hashes: one content, one encoding,
-        /// whatever layers it had (cache files are compared by their bytes). Among run
-        /// states ([`shared::states`]) as its layers, which the states share.
+        /// Sorted by key hash: one content, one encoding, whatever layers it had
+        /// (cache files are compared by their bytes). A trie gave the same but
+        /// allocated a node per entry. Among run states ([`shared::states`]) as its
+        /// layers, which the states share.
         fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            use std::hash::BuildHasher;
             if shared::states() {
                 return (shared::all::Of(&self.layers), &self.hot).serialize(s);
             }
-            let all: SharedMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            all.serialize(s)
+            let mut all: Vec<(u64, &K, &V)> = match (self.layers.as_slice(), self.hot.is_empty()) {
+                // One table: no entry is shadowed.
+                ([], _) => self.hot.iter().map(|(k, v)| (Hasher::default().hash_one(k), k, v)).collect(),
+                ([one], true) => one.iter().map(|(k, v)| (Hasher::default().hash_one(k), k, v)).collect(),
+                _ => self.iter().map(|(k, v)| (Hasher::default().hash_one(k), k, v)).collect(),
+            };
+            all.sort_unstable_by_key(|e| e.0);
+            s.collect_map(all.into_iter().map(|(_, k, v)| (k, v)))
         }
     }
 
@@ -1086,9 +1100,9 @@ pub mod fixed {
         }
     }
 
-    /// A [`HotMap`] is the trie it fronts: every lookup, size, iteration, comparison and
-    /// encoding agrees with a plain [`SharedMap`] given the same writes, across settles and
-    /// copies. Pins the per-call site tables: a stale trie entry shadowing a newer front one
+    /// A [`HotMap`] is the trie it fronts: every lookup, size, iteration and comparison
+    /// agrees with a plain [`SharedMap`] given the same writes, across settles and copies,
+    /// and its encoding depends on its content only. Pins the per-call site tables: a stale trie entry shadowing a newer front one
     /// would bring back a site's old repeat count, and the format cache's bytes would change.
     #[cfg(test)]
     #[test]
@@ -1123,7 +1137,12 @@ pub mod fixed {
             assert_eq!(hot.iter().count(), plain.size(), "each entry once");
             assert!(hot.iter().all(|(k, v)| plain.get(k) == Some(v)));
             assert!(*hot == hot.iter().map(|(k, v)| (*k, *v)).collect::<HotMap<_, _>>());
-            assert_eq!(postcard::to_allocvec(hot).expect("encodes"), postcard::to_allocvec(plain).expect("encodes"));
+            // One content, one encoding, whatever layers hold it.
+            let one: HotMap<u32, u64> = plain.iter().map(|(k, v)| (*k, *v)).collect();
+            assert_eq!(postcard::to_allocvec(hot).expect("encodes"), postcard::to_allocvec(&one).expect("encodes"));
+            let back: HotMap<u32, u64> =
+                postcard::from_bytes(&postcard::to_allocvec(hot).expect("encodes")).expect("decodes");
+            assert!(back == *hot);
         }
     }
 

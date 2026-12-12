@@ -2114,7 +2114,7 @@ fn step(
         err.0 |= any_err;
         if out.len() <= members {
             out.sort_unstable();
-            return (Num::range(out[0], out[out.len() - 1]), Some(out.into()));
+            return (Num::range(out[0], out[out.len() - 1]), Some(out));
         }
     }
     (settle(Num::lift(nums, range, wrap, exact, ideal), err), None)

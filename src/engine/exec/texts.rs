@@ -736,12 +736,13 @@ impl Machine<'_> {
 
     /// Characters produced by the gullet are `other`, except the space.
     pub(crate) fn text_tokens(&mut self, text: &str, span: Span) -> Vec<Token> {
-        text.chars()
-            .map(|c| {
-                let catcode = if c == ' ' { Catcode::Space } else { Catcode::Other };
-                Token::new(Tok::Chr(c, catcode), span)
-            })
-            .collect()
+        // Sized once: `chars` guesses a quarter of the bytes, so collecting grew the list.
+        let mut out = Vec::with_capacity(text.len());
+        out.extend(text.chars().map(|c| {
+            let catcode = if c == ' ' { Catcode::Space } else { Catcode::Other };
+            Token::new(Tok::Chr(c, catcode), span)
+        }));
+        out
     }
 
     /// `\csname` reads with `get_x_token`, so it stops at the `\endcsname`

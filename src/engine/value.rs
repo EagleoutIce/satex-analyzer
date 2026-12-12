@@ -334,12 +334,13 @@ impl Num {
         sets: &[&[i64]],
         members: usize,
         exact: impl Fn(&[i64]) -> Option<i64>,
-    ) -> Option<(Vec<i64>, bool)> {
+    ) -> Option<(Exacts, bool)> {
         let count = sets.iter().map(|s| s.len()).product::<usize>();
         if count > 64 {
             return None;
         }
-        let (mut out, mut err) = (Vec::new(), false);
+        // Mostly one or two points: held inline, as the result keeps them.
+        let (mut out, mut err) = (Exacts::new(), false);
         // An operator takes one to three operands: the combination stays off the heap.
         let mut c: smallvec::SmallVec<[i64; 4]> = smallvec::smallvec![0; sets.len()];
         // The combinations in order, the last set's member changing fastest.

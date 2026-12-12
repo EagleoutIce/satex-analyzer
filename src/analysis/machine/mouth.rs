@@ -1154,7 +1154,7 @@ impl<'a> Machine<'a> {
         crate::push_shared(&mut self.within, (sym, node));
         let before = self.input.len();
         let held = toks.len();
-        self.push_parts(vec![(toks, held)], sym);
+        self.push_parts(smallvec::smallvec![(toks, held)], sym);
         if self.input.len() == before {
             Rc::make_mut(&mut self.within).pop();
         }
@@ -1162,7 +1162,7 @@ impl<'a> Machine<'a> {
 
     /// [`Machine::push_tokens`] for an expansion made of several lists, in
     /// reading order. Either all are pushed (and held as one) or none.
-    pub(super) fn push_parts(&mut self, mut parts: Vec<(Rc<[Token]>, usize)>, sym: Sym) {
+    pub(super) fn push_parts(&mut self, mut parts: super::Parts, sym: Sym) {
         parts.retain(|(toks, _)| !toks.is_empty());
         let held: usize = parts.iter().map(|(_, n)| n).sum();
         if parts.is_empty() || self.held_tokens + held > self.cfg.limits.held_tokens {

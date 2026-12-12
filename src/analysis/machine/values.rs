@@ -142,13 +142,11 @@ impl<'a> Machine<'a> {
             Tok::Cs(sym) => {
                 // A name an expl3 module function defines is a variable of that module. In the
                 // project's text, only the first argument of the function it called on it is:
-                // `\prop_get:NnN` stores into a `tl`.
+                // `\prop_get:NnN` stores into a `tl`. Library text records neither (`arg_type`
+                // keeps the project's types only), so its names are not looked at.
                 let own = self.own_file(t.span.file);
                 let kind = |f: Sym| Some((crate::analysis::roles::VarKind::of_function(self.name(f))?, f));
-                let var = match own {
-                    true => self.project_call.filter(|(_, at)| *at == t.span).and_then(|(f, _)| kind(f)),
-                    false => self.file_calls().iter().find_map(|(f, _)| kind(*f)),
-                };
+                let var = self.project_call.filter(|(_, at)| own && *at == t.span).and_then(|(f, _)| kind(f));
                 crate::analysis::observe::arg_type(
                     self,
                     t.span,

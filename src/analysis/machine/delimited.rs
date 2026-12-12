@@ -9,7 +9,8 @@ impl<'a> Machine<'a> {
     /// parameter the ends leave the input at different places, which no one
     /// path covers: a hot site does not refuse that fork.
     pub(super) fn read_delimited(&mut self, delimiter: &[Tok], last: bool) -> Vec<Token> {
-        let mut out: Vec<Token> = Vec::new();
+        // Room for most arguments: grown a token at a time, it moved three times on the way.
+        let mut out: Vec<Token> = Vec::with_capacity(16);
         let mut depth = 0usize;
         // Set once unknown text is read inside a group: it may hold a `{`
         // or `}`, so `depth` is only a guess from there on and the
@@ -59,14 +60,20 @@ impl<'a> Machine<'a> {
         // Unknown or one-of tokens of the delimiter match any token they
         // may be, so the argument ends at the earliest possible end.
         let span = self.position_span();
-        let vague: Vec<Option<classes::TokenClass>> = (delimiter.iter())
-            .map(|&d| Token::new(d, span))
-            .map(|d| d.cs().filter(|&s| self.is_unknown_marker(s)).map(|_| self.token_class(d, false)))
-            .collect();
+        // Empty where no token of the delimiter is vague: most delimiters, no allocation.
+        let vague: Vec<Option<classes::TokenClass>> =
+            match delimiter.iter().any(|d| matches!(d, Tok::Cs(s) if self.is_unknown_marker(*s))) {
+                true => (delimiter.iter())
+                    .map(|&d| Token::new(d, span))
+                    .map(|d| d.cs().filter(|&s| self.is_unknown_marker(s)).map(|_| self.token_class(d, false)))
+                    .collect(),
+                false => Vec::new(),
+            };
         let matches = |i: usize, t: &Token| {
             t.tok == delimiter[i]
-                || vague[i]
-                    .as_ref()
+                || vague
+                    .get(i)
+                    .and_then(Option::as_ref)
                     .is_some_and(|c| !matches!(t.tok, Tok::Chr(_, Catcode::Begin | Catcode::End)) && c.may_be(t.tok))
         };
         // Where the argument of a call begun in library code first took the
@@ -119,7 +126,8 @@ impl<'a> Machine<'a> {
                     from_file = 0;
                 }
                 if met {
-                    let after = out.split_off(out.len() - delimiter.len());
+                    let at = out.len() - delimiter.len();
+                    let after = split_tail(&mut out, at);
                     self.delimiter_met = true;
                     return self.found_end(out, &after, unforked, fuzzy);
                 }
@@ -420,7 +428,7 @@ impl<'a> Machine<'a> {
                     };
                     match ends {
                         Some(0) => {
-                            let after = out.split_off(p - j);
+                            let after = split_tail(&mut out, p - j);
                             out.extend(rest);
                             self.delimiter_met = true;
                             return self.found_end(out, &after, unforked, fuzzy);
@@ -487,7 +495,7 @@ impl<'a> Machine<'a> {
                     if from_file >= delimiter.len() && out[at].cs().is_some() {
                         self.carried.absorbed = Some(out[at].span);
                     }
-                    let after = out.split_off(at);
+                    let after = split_tail(&mut out, at);
                     self.delimiter_met = true;
                     return self.found_end(out, &after, unforked, fuzzy);
                 }
@@ -1086,7 +1094,7 @@ impl<'a> Machine<'a> {
                     i += 1;
                 }
                 ParamItem::Param(n, _) => {
-                    let mut delimiter = Vec::new();
+                    let mut delimiter = smallvec::SmallVec::<[Tok; 8]>::new();
                     let mut j = i + 1;
                     while let Some(ParamItem::Lit(tok)) = text.items.get(j) {
                         delimiter.push(*tok);
@@ -1319,4 +1327,11 @@ fn lits_from(items: &[ParamItem], from: usize) -> impl Iterator<Item = &Tok> {
 /// Read per macro call, so it takes the literals as they stand, not a list.
 pub(super) fn cat_bits<'t>(toks: impl IntoIterator<Item = &'t Tok>) -> u32 {
     toks.into_iter().fold(0, |m, t| if let Tok::Chr(_, cat) = t { m | 1 << *cat as u32 } else { m })
+}
+
+/// `out` from `at` on, taken off: a delimiter's tokens mostly, held inline.
+fn split_tail(out: &mut Vec<Token>, at: usize) -> smallvec::SmallVec<[Token; 8]> {
+    let tail = out[at..].iter().copied().collect();
+    out.truncate(at);
+    tail
 }

@@ -4067,6 +4067,10 @@ pub fn substitute(m: &MacroDef, args: &[Vec<Token>], limit: usize) -> Option<Rc<
     }
 }
 
+/// An expansion's lists in reading order, each with the tokens it newly holds: one list
+/// mostly, kept inline.
+pub type Parts = smallvec::SmallVec<[(Rc<[Token]>, usize); 1]>;
+
 /// Arguments at least this long are shared by the replacement text, not copied.
 const SHARED_ARGUMENT: usize = 4096;
 
@@ -4074,9 +4078,9 @@ const SHARED_ARGUMENT: usize = 4096;
 /// it newly holds. An argument of [`SHARED_ARGUMENT`] tokens or more is one
 /// shared list wherever it stands: each use costs O(1), and it is held once.
 /// `limit` bounds what is held, not the copies a shared argument stands for.
-pub fn substitute_parts(m: &MacroDef, args: &[Vec<Token>], limit: usize) -> Option<Vec<(Rc<[Token]>, usize)>> {
+pub fn substitute_parts(m: &MacroDef, args: &[Vec<Token>], limit: usize) -> Option<Parts> {
     if args.is_empty() || !m.replacement_text.iter().any(|t| matches!(t.tok, Tok::Param(_))) {
-        return Some(vec![(m.replacement_text.clone(), m.replacement_text.len())]);
+        return Some(smallvec::smallvec![(m.replacement_text.clone(), m.replacement_text.len())]);
     }
     fn text<'t>(t: &'t Token, args: &'t [Vec<Token>]) -> &'t [Token] {
         match t.tok {
@@ -4097,10 +4101,10 @@ pub fn substitute_parts(m: &MacroDef, args: &[Vec<Token>], limit: usize) -> Opti
             now.copy_from_slice(text(t, args));
             rest = after;
         }
-        return Some(vec![(list, len)]);
+        return Some(smallvec::smallvec![(list, len)]);
     }
     let mut shared: Vec<Option<Rc<[Token]>>> = vec![None; args.len()];
-    let mut parts = Vec::new();
+    let mut parts = Parts::new();
     let copied: usize = args.iter().map(Vec::len).filter(|&n| n < SHARED_ARGUMENT).sum();
     let mut run: Vec<Token> = Vec::with_capacity(m.replacement_text.len() + copied);
     let mut held = 0;
