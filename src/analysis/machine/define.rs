@@ -74,12 +74,7 @@ impl<'a> Machine<'a> {
             self.link_reads(node, name, &defs);
         }
 
-        // A replacement text with unknown text in it is one of many.
-        // So is one made on a path before it has met the others again.
-        let certain = self.cds.is_empty()
-            && !self.on_paths()
-            && !self.after_maybe_end()
-            && !mac.as_ref().is_some_and(|m| self.has_unknown(&m.replacement_text));
+        let certain = self.def_certain(mac.as_deref());
         let environment = (&*spelled == "@currenvir").then(|| crate::analysis::observe::current_environment(self));
         // One of several names was defined: each may now mean it. So may
         // each name typed text lists: its first token is one of them.
@@ -309,57 +304,71 @@ impl<'a> Machine<'a> {
                 }
             }
         }
-        // A new context got its own fact above. Else the site's fact holds
-        // the text each path last gave it: a path running it again replaces
-        // its own, another path's is an alternative (`one of`).
+        // A new context got its own fact above. Else the site's fact holds the text each path last gave it.
         if let Some(i) = existing
             && !context_is_new
         {
-            let (id, had) = (self.path_id, self.out.facts.defs[i].mac.clone());
-            let mac = match self.on_paths() {
-                // Every run takes this path: its text replaces what the paths before gave.
-                false => {
-                    self.scratch.site_texts.remove(&i);
-                    mac
-                }
-                true => {
-                    let key = mac.as_deref().map_or(0, site_key);
-                    if !self.scratch.site_texts.contains_key(&i) {
-                        let runs = (self.site_members(had).into_iter())
-                            .map(|d| (BEFORE_PATHS, d.clone(), d.as_deref().map_or(0, site_key)))
-                            .collect();
-                        self.scratch.site_texts.insert(i, SiteRuns { runs, ..SiteRuns::default() });
-                    }
-                    let site = self.scratch.site_texts.get_mut(&i).expect("recorded");
-                    // One copy per text, spans and all: paths that ran the same code hold the same
-                    // one, so the join below compares addresses, not texts, however many paths passed.
-                    let held = |d: &Rc<MacroDef>| {
-                        let known = site.runs.iter().filter(|r| r.2 == key).filter_map(|r| r.1.as_ref());
-                        known.into_iter().find(|k| identical_text(k, d)).cloned()
-                    };
-                    let mac = mac.map(|d| held(&d).unwrap_or(d));
-                    let was = match site.runs.iter_mut().find(|r| r.0 == id) {
-                        Some(run) => Some(std::mem::replace(run, (id, mac.clone(), key)).1),
-                        None => {
-                            site.runs.push((id, mac.clone(), key));
-                            None
-                        }
-                    };
-                    // The path's text is the one it gave last: the join stands.
-                    let stands = was.is_some_and(|was| match (&was, &mac) {
-                        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-                        (a, b) => a.is_none() && b.is_none(),
-                    });
-                    self.site_text(i, span, stands)
-                }
-            };
-            crate::analysis::facts::Definition::rerun(&mut self.out.facts.defs, i, certain, mac);
+            self.site_rerun(i, span, certain, mac);
         }
         // The kernel's own run defines nothing a document reports.
         if self.budget.is_none() {
             self.record_metadata(name);
         }
         node
+    }
+
+    /// Site `i`'s fact met its definition again, with `mac`: it holds the text each path last
+    /// gave it. A path running it again replaces its own, another path's is an alternative
+    /// (`one of`). A replayed call's definitions meet it so too ([`super::calls`]).
+    pub(super) fn site_rerun(&mut self, i: usize, span: Span, certain: bool, mac: Option<Rc<MacroDef>>) {
+        let (id, had) = (self.path_id, self.out.facts.defs[i].mac.clone());
+        let mac = match self.on_paths() {
+            // Every run takes this path: its text replaces what the paths before gave.
+            false => {
+                self.scratch.site_texts.remove(&i);
+                mac
+            }
+            true => {
+                let key = mac.as_deref().map_or(0, site_key);
+                if !self.scratch.site_texts.contains_key(&i) {
+                    let runs = (self.site_members(had).into_iter())
+                        .map(|d| (BEFORE_PATHS, d.clone(), d.as_deref().map_or(0, site_key)))
+                        .collect();
+                    self.scratch.site_texts.insert(i, SiteRuns { runs, ..SiteRuns::default() });
+                }
+                let site = self.scratch.site_texts.get_mut(&i).expect("recorded");
+                // One copy per text, spans and all: paths that ran the same code hold the same
+                // one, so the join below compares addresses, not texts, however many paths passed.
+                let held = |d: &Rc<MacroDef>| {
+                    let known = site.runs.iter().filter(|r| r.2 == key).filter_map(|r| r.1.as_ref());
+                    known.into_iter().find(|k| identical_text(k, d)).cloned()
+                };
+                let mac = mac.map(|d| held(&d).unwrap_or(d));
+                let was = match site.runs.iter_mut().find(|r| r.0 == id) {
+                    Some(run) => Some(std::mem::replace(run, (id, mac.clone(), key)).1),
+                    None => {
+                        site.runs.push((id, mac.clone(), key));
+                        None
+                    }
+                };
+                // The path's text is the one it gave last: the join stands.
+                let stands = was.is_some_and(|was| match (&was, &mac) {
+                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                    (a, b) => a.is_none() && b.is_none(),
+                });
+                self.site_text(i, span, stands)
+            }
+        };
+        crate::analysis::facts::Definition::rerun(&mut self.out.facts.defs, i, certain, mac);
+    }
+
+    /// Whether a definition of `mac` made now is certain: not one of many, as one with unknown
+    /// text in it is, or one made on a path before it has met the others again.
+    pub(super) fn def_certain(&self, mac: Option<&MacroDef>) -> bool {
+        self.cds.is_empty()
+            && !self.on_paths()
+            && !self.after_maybe_end()
+            && !mac.is_some_and(|m| self.has_unknown(&m.replacement_text))
     }
 
     /// The texts paths gave one definition site, as one: the text they

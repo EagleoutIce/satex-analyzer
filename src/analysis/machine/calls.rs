@@ -161,6 +161,9 @@ impl Use {
     }
 }
 
+/// A definition site a run met ([`Use::Definition`]) and the text it left the site's fact with.
+type DefText = ((Span, Sym, Option<Sym>), Option<Rc<crate::engine::tex::MacroDef>>);
+
 /// What a run ended early left: the `\\endgroup` that ended it, if one did, and tokens ([`Memo::rest`]).
 type Rest = (Option<Token>, Rc<[Token]>);
 
@@ -209,6 +212,9 @@ pub(crate) struct Memo {
     /// matched to the labels once the run ended: a replay reads them at its own call.
     names: Rc<[Sym]>,
     writes: Vec<(Sym, Binding, bool)>,
+    /// The text each definition site the run met was left with: a replay gives the site's
+    /// fact that text, as the run did ([`Machine::site_rerun`]).
+    texts: Rc<[DefText]>,
     /// The expl3 variables it passed in the user's files ([`crate::analysis::facts::Facts::vars`]):
     /// rows a run adds every time, so a replay adds them again.
     vars: Rc<[crate::analysis::facts::VarUse]>,
@@ -242,6 +248,7 @@ impl Memo {
             + size_of_val(&self.uses[..])
             + size_of_val(&self.names[..])
             + size_of_val(&self.writes[..])
+            + size_of_val(&self.texts[..])
             + size_of_val(&self.vars[..])
             + self.rest.as_ref().map_or(0, |r| tokens(&r.1))
     }
@@ -388,6 +395,14 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.uses == n.uses
         && e.vars == n.vars
         && e.said == n.said
+        && e.texts.len() == n.texts.len()
+        && e.texts.iter().zip(n.texts.iter()).all(|(a, b)| {
+            a.0 == b.0
+                && match (&a.1, &b.1) {
+                    (Some(x), Some(y)) => super::identical_text(x, y),
+                    (x, y) => x.is_none() && y.is_none(),
+                }
+        })
         && rest(e) == rest(n)
         && e.writes.iter().zip(&n.writes).all(|((s, b, g), (t, c, h))| {
             s == t
@@ -2278,8 +2293,20 @@ impl Machine<'_> {
         let said = said
             .map(|s| s.iter().map(|(k, key, detail, at)| (*k, key.clone(), detail.clone(), here(*k, *at))).collect());
         let uses = self.uses_since(start.uses);
+        let texts = uses.iter().filter_map(|&(u, _)| match u {
+            Use::Definition(at, name, package) => {
+                let i = *self.definition_sites.get(&(at, name, package))?;
+                // On paths the site holds a join: this path's own text is the one it gave.
+                let runs = self.scratch.site_texts.get(&i).map(|s| &s.runs);
+                let own = runs.and_then(|r| r.iter().find(|r| r.0 == self.path_id)).map(|r| r.1.clone());
+                Some(((at, name, package), own.unwrap_or_else(|| self.out.facts.defs[i].mac.clone())))
+            }
+            _ => None,
+        });
+        let texts = texts.collect();
         Some(Memo {
             said,
+            texts,
             uses,
             logged,
             own,
@@ -2352,6 +2379,12 @@ impl Machine<'_> {
         }
         for (sym, b, global) in &memo.writes {
             self.env.set(*sym, b.clone(), *global);
+        }
+        for (site, mac) in memo.texts.iter() {
+            if let Some(&at) = self.definition_sites.get(site) {
+                let certain = self.def_certain(mac.as_deref());
+                self.site_rerun(at, self.out.facts.defs[at].span, certain, mac.clone());
+            }
         }
         let room = self.cfg.limits.facts.saturating_sub(self.out.facts.vars.len());
         self.out.facts.vars.extend(memo.vars.iter().take(room).cloned());
