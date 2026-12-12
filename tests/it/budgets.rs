@@ -457,7 +457,9 @@ fn a_growing_document_stays_under_its_memory_limit() {
 /// definitions and writes an `.aux` the second reads on its first line, so the second runs it
 /// all again. Pins the build keeping run 1 three times while run 2 ran: its analysis (the
 /// fallback report), its end and its last checkpoint (to meet it again), all sharing its tables.
-/// On a thesis run 1's 4 GB stayed under run 2, which then stopped at the 8 GiB limit.
+/// On a thesis run 1's 4 GB stayed under run 2, which then stopped at the 8 GiB limit. Pins too
+/// that run 1 is no more kept encoded (1.5 to 1.65 times one run's peak here): the report of
+/// a stopped run 2 runs run 1 again from its files, and the encoding cost seconds per run.
 #[test]
 fn a_build_run_holds_no_earlier_run() {
     let dir = fresh("memory-build");
@@ -485,12 +487,12 @@ fn a_build_run_holds_no_earlier_run() {
     let (one, _) = peak("1");
     let (two, stderr) = peak("2");
     assert!(stderr.contains("build run 2 took"), "no second run: {stderr}");
-    // One run, its encoded report and the allocator's slack: 1.5 times, both runs held 2.3 times.
-    assert!(two * 5 <= one * 9, "two runs peak at {two} MiB, one at {one} MiB");
+    // One run and the allocator's slack: 1.25 times; with run 1 encoded 1.5 times, both runs held 2.3 times.
+    assert!(two * 5 <= one * 7, "two runs peak at {two} MiB, one at {one} MiB");
 }
 
-/// A build whose second run a budget stops reports its first run, now kept encoded beside the
-/// second ([`a_build_run_holds_no_earlier_run`]): run 1 defines `\First`; run 2 reads the `.aux`
+/// A build whose second run a budget stops reports its first run, run again from the files it
+/// read ([`a_build_run_holds_no_earlier_run`]): run 1 defines `\First`; run 2 reads the `.aux`
 /// that run 1 wrote and loops past `limits.steps`. The report is run 1's, decoded whole, and
 /// says that run 2 was stopped.
 #[test]
@@ -512,6 +514,35 @@ fn a_build_stopped_in_its_second_run_reports_its_first() {
     assert!(crate::support::defined(&analysis, "First"), "the report is not run 1's");
     let said = |d: &satex::analysis::facts::Diagnostic| d.code == "budget-exhausted" && d.message.contains("run 2");
     assert!(analysis.facts.diagnostics.iter().any(said), "run 2 was not stopped: {:?}", analysis.limits);
+}
+
+/// Intuition: the report of a build whose third run a budget stops is its second run, which
+/// read the `.aux` of the first. Each run reads `\stage` from the `.aux` and writes it one
+/// higher; at stage 2 (run 3) the document loops past `limits.steps`. Bug pinned: run 2 is
+/// run again for the report, from the files as they were before it. Taking back only the
+/// files run 2 changed (or none) runs it from run 3's files, which loops again: no `\Second`.
+#[test]
+fn a_build_stopped_in_its_third_run_reports_its_second() {
+    let dir = fresh("build-fallback-third");
+    let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6\n\
+        \\def\\stage{0}\\openin1=\\jobname.aux \\ifeof1 \\else\\closein1 \\input \\jobname.aux \\fi\n\
+        \\ifnum\\stage=1 \\def\\Second{}\\fi\n\
+        \\ifnum\\stage=2 \\def\\l{\\advance\\count1 1 \\ifnum\\count1<100000000 \\expandafter\\l\\fi}\\l\\fi\n\
+        \\count2=\\stage \\advance\\count2 1\n\
+        \\immediate\\openout2=\\jobname.aux \\immediate\\write2{\\def\\noexpand\\stage{\\the\\count2}}\\immediate\\closeout2\n";
+    let main = dir.join("doc.tex");
+    std::fs::write(&main, source).expect("write document");
+    let mut cfg = satex::project::config::Config {
+        cache: Cache { dir: Some(dir.clone()), document: false, ..Default::default() },
+        load: Load { format: false, ..Default::default() },
+        ..crate::support::config()
+    };
+    (cfg.limits.steps, cfg.limits.seconds, cfg.limits.build_runs) = (1_000_000, 0, 4);
+    let analysis = Machine::analyze_build(source, Some(&main), &cfg);
+    assert!(crate::support::defined(&analysis, "Second"), "the report is not run 2's: {:?}", analysis.limits);
+    assert_eq!(analysis.build_runs, 2);
+    let said = |d: &satex::analysis::facts::Diagnostic| d.code == "budget-exhausted" && d.message.contains("run 3");
+    assert!(analysis.facts.diagnostics.iter().any(said), "run 3 was not stopped: {:?}", analysis.limits);
 }
 
 /// A document that only makes small things (a name and a one-token body

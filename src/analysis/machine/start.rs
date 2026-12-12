@@ -610,12 +610,18 @@ impl<'a> Machine<'a> {
         let was = IN_BUILD.replace(true);
         let choices = LINE_CHOICES.replace(cfg.limits.line_choices.into());
         let first = run;
+        // What keeping the last run for the report took ([`Report`]), said with the next run.
+        let mut kept_in = std::time::Duration::ZERO;
         let mut analysis = loop {
             let before = elapsed(checkpoints);
+            let stat = RunStat::now().filter(|_| cfg.verbose >= 1);
             crate::util::progress::set_run(run, runs);
             let mut laps = crate::util::progress::Laps::new(cfg.verbose >= 2, "build run");
             let bbl = Machine::bbl_path(&base, path);
             let early = bbl.as_ref().filter(|at| !crate::project::overlay::holds(at));
+            // Each build file as it was before this run, where the build changes it after
+            // ([`Report::Files`]): a `.bbl` the run makes itself was not there.
+            let mut undo: Vec<(PathBuf, Option<String>)> = early.iter().map(|at| ((*at).clone(), None)).collect();
             CUT_NOW.set(RUN_CUT.get() == run);
             let mut analysis = checkpoints.analyze(source, path);
             CUT_NOW.set(false);
@@ -630,32 +636,37 @@ impl<'a> Machine<'a> {
                     crate::project::overlay::remove(at);
                 }
             }
-            // The bibliography tool's and makeindex's files, made from what the run wrote. One a
-            // tool makes no more is gone, as in a fresh build: a copy an earlier build left stays
-            // no input (an entry removed from the `.bib` leaves its `\cite` undefined).
-            let mut gone: Vec<PathBuf> = Vec::new();
-            for (at, text) in [Machine::virtual_bbl(&analysis, &base, path), Machine::virtual_ind(&analysis, path)]
-                .into_iter()
-                .flatten()
-            {
-                match (text, at.file_name()) {
-                    (Some(text), Some(name)) => analysis.written.push((name.to_string_lossy().into(), Some(text))),
-                    (None, _) if crate::project::overlay::holds(&at) => gone.push(at),
-                    _ => {}
-                }
-            }
+            let gone = Machine::tool_files(&mut analysis, &base, path);
             laps.lap("bibliography, index");
             history.push(analysis.written.clone());
             caches.get_or_insert_with(|| (analysis.package_caches.clone(), analysis.format.clone()));
             // A budget stopped it: no other run, and the last one that ran
             // to its end says more than this one.
             if analysis.exhausted {
-                let Some(mut earlier) = complete.take().and_then(Report::open) else { break analysis };
+                // A hit's place names a file of this run's table: kept by path.
+                let hits = |a: &mut Analysis| -> Vec<(LimitHit, Option<String>)> {
+                    let hits = std::mem::take(&mut a.limits);
+                    let path = |h: &LimitHit| a.files.get(h.at.file as usize).map(|f| f.path.clone());
+                    hits.into_iter().map(|h| (path(&h), h)).map(|(at, h)| (h, at)).collect()
+                };
+                let (mut earlier, hits) = match complete.take() {
+                    Some(Report::Files(before)) => {
+                        // This run goes before the last runs again: two runs are never held at once.
+                        let hits = hits(&mut analysis);
+                        drop(analysis);
+                        let again =
+                            Machine::run_again(checkpoints, source, path, run - 1, [&undo, &before], cfg.verbose >= 1);
+                        (again, hits)
+                    }
+                    Some(Report::Encoded(e)) => match e.open() {
+                        Some(earlier) => (earlier, hits(&mut analysis)),
+                        None => break analysis,
+                    },
+                    None => break analysis,
+                };
                 // Not a green: the file table may differ, so said at no place.
-                // A hit's place names a file of this run's table: map it by path.
-                for mut hit in std::mem::take(&mut analysis.limits) {
-                    let path = analysis.files.get(hit.at.file as usize).map(|f| &f.path);
-                    hit.at = match earlier.files.iter().position(|f| Some(&f.path) == path) {
+                for (mut hit, path) in hits {
+                    hit.at = match earlier.files.iter().position(|f| Some(&f.path) == path.as_ref()) {
                         Some(id) => Span { file: id as FileId, ..hit.at },
                         None => Span::default(),
                     };
@@ -787,9 +798,21 @@ impl<'a> Machine<'a> {
                 let names: Vec<_> = (changed.iter().filter(|c| c.2).filter_map(|(at, ..)| at.file_name()))
                     .map(|n| n.to_string_lossy())
                     .collect();
+                let a = &analysis;
+                let resident = stat.as_ref().map_or(0, |s| s.resident);
+                let stat = stat.zip(RunStat::now()).map(|(s, e)| e.since(&s)).unwrap_or_default();
                 crate::util::progress::note!(
-                    "satex: build run {run} took {:.1}s, changed: {}",
+                    "satex: build run {run} took {:.1}s ({} steps run, {} served; replays saved {}, carried {}; \
+                     {} MiB resident at start; {:.1}s cpu, {} faults; report kept in {:.2}s), changed: {}",
                     took.as_secs_f64(),
+                    a.steps,
+                    a.served_steps,
+                    a.call_memo[2],
+                    a.call_memo_carried[2],
+                    resident >> 20,
+                    stat.cpu,
+                    stat.faults,
+                    kept_in.as_secs_f64(),
                     names.join(", ")
                 );
             }
@@ -842,6 +865,7 @@ impl<'a> Machine<'a> {
             // and a later process goes on from the files.
             let rejoins = cfg.cache.rejoin && changed.iter().filter(|c| c.2).all(|(at, ..)| !missing(at));
             for (at, text, _) in changed {
+                undo.push((at.clone(), crate::project::overlay::text(&at)));
                 match text {
                     Some(text) => crate::project::overlay::set(&at, text),
                     None => crate::project::overlay::remove(&at),
@@ -865,8 +889,16 @@ impl<'a> Machine<'a> {
                 hear(&analysis);
             }
             run += 1;
-            // Its tables would stay beside the next run's: only the report is kept.
-            complete = Report::keep(analysis, cfg.verbose >= 2);
+            // Its tables would stay beside the next run's: only its files are kept, to run it
+            // again should the next run stop. Where the time left holds no two runs as long as
+            // this one, the next may stop at the time limit and leave none for this one again:
+            // the run is kept encoded.
+            let clock = std::time::Instant::now();
+            complete = match cfg.limits.seconds > 0 && elapsed(checkpoints) + took * 2 >= budget {
+                true => Report::keep(analysis, cfg.verbose >= 2),
+                false => Some(Report::Files(undo)),
+            };
+            kept_in = clock.elapsed();
             checkpoints.meet = false;
         };
         IN_BUILD.set(was);
@@ -882,6 +914,57 @@ impl<'a> Machine<'a> {
         }
         (analysis.package_caches, analysis.format) = caches.unwrap_or_default();
         analysis.written_runs = history;
+        analysis
+    }
+
+    /// The bibliography tool's and makeindex's files, made from what the run wrote, added to
+    /// it. One a tool makes no more is gone, as in a fresh build: a copy an earlier build left
+    /// stays no input (an entry removed from the `.bib` leaves its `\cite` undefined).
+    fn tool_files(analysis: &mut Analysis, base: &Path, path: &Path) -> Vec<PathBuf> {
+        let mut gone = Vec::new();
+        for (at, text) in
+            [Machine::virtual_bbl(analysis, base, path), Machine::virtual_ind(analysis, path)].into_iter().flatten()
+        {
+            match (text, at.file_name()) {
+                (Some(text), Some(name)) => analysis.written.push((name.to_string_lossy().into(), Some(text))),
+                (None, _) if crate::project::overlay::holds(&at) => gone.push(at),
+                _ => {}
+            }
+        }
+        gone
+    }
+
+    /// Build run `run` once more, from the files it read ([`Report::Files`]): `undo` holds the
+    /// files as they were before each run since, the latest run first. The runs left the
+    /// files as they are now, and so does this one. Its time is its own: the build's may be up.
+    fn run_again(
+        checkpoints: &mut checkpoint::Checkpoints<'a>,
+        source: &str,
+        path: &Path,
+        run: u32,
+        undo: [&[(PathBuf, Option<String>)]; 2],
+        verbose: bool,
+    ) -> Analysis {
+        let put = |files: Vec<(PathBuf, Option<String>)>| {
+            for (at, text) in files {
+                match text {
+                    Some(text) => crate::project::overlay::set(&at, text),
+                    None => crate::project::overlay::remove(&at),
+                }
+            }
+        };
+        let now = undo.iter().flat_map(|u| u.iter()).map(|(at, _)| (at.clone(), crate::project::overlay::text(at)));
+        let now: Vec<_> = now.collect();
+        // Each file's first change is taken back last: it is left as before run `run`.
+        put(undo.iter().flat_map(|u| u.iter().rev()).cloned().collect());
+        if verbose {
+            crate::util::progress::note!("satex: build run {run} again, for the report");
+        }
+        checkpoints.build_started = None;
+        let mut analysis = checkpoints.analyze(source, path);
+        analysis.build_runs = run;
+        Machine::tool_files(&mut analysis, &Machine::base_of(Some(path)), path);
+        put(now);
         analysis
     }
 
@@ -1443,5 +1526,31 @@ impl<'a> Machine<'a> {
             }
         }
         out
+    }
+}
+
+/// What the process spent so far, as `/proc/self/stat` counts it (Linux): CPU seconds (user
+/// and system), page faults (minor and major) and resident bytes. Said per build run at `-v`.
+#[derive(Default)]
+struct RunStat {
+    cpu: f64,
+    faults: u64,
+    resident: usize,
+}
+
+impl RunStat {
+    fn now() -> Option<RunStat> {
+        let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+        // Fields after the command name, which may hold spaces: state is field 3 of proc(5).
+        let at = |i: usize| stat.rsplit_once(')')?.1.split_whitespace().nth(i - 3)?.parse::<u64>().ok();
+        let (minor, major, user, system) = (at(10)?, at(12)?, at(14)?, at(15)?);
+        // Clock ticks: USER_HZ is 100 on every Linux ABI.
+        // Pages of 4 KiB, as on every Linux ABI satex is built for.
+        let resident = at(24)? as usize * 4096;
+        Some(RunStat { cpu: (user + system) as f64 / 100.0, faults: minor + major, resident })
+    }
+
+    fn since(&self, start: &RunStat) -> RunStat {
+        RunStat { cpu: self.cpu - start.cpu, faults: self.faults.saturating_sub(start.faults), resident: self.resident }
     }
 }

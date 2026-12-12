@@ -195,9 +195,20 @@ pub struct BuildPending {
 }
 
 /// A build run kept while the next one runs, for the report should a budget stop that one.
-/// Encoded as the document cache stores it: its tables share no chunks with the next
-/// run's, so held whole the build held two runs at once (Lars: run 1's 5 GB under run 2).
-struct Report {
+/// Held whole, the build held two runs at once (Lars: run 1's 5 GB under run 2): its tables
+/// share no chunks with the next run's.
+enum Report {
+    /// The build files as they were before the run: what it read. A run is a function of its
+    /// files, so the run is run again from them should the next stop. Most builds never show
+    /// it, and encoding it cost seconds per run (Lars: 2.4 to 4.6 s).
+    Files(Vec<(PathBuf, Option<String>)>),
+    /// Encoded as the document cache stores it, where running it again may not fit the time
+    /// left or its files are not at hand (a run an earlier process left).
+    Encoded(Encoded),
+}
+
+/// [`Report::Encoded`].
+struct Encoded {
     bytes: Vec<u8>,
     /// What the encoding leaves out that the report shows (`--stats`).
     timings: Timings,
@@ -222,9 +233,11 @@ impl Report {
             crate::util::progress::note!("satex: build run kept as its report, {mib} MiB in {took:.2}s");
         }
         let (timings, hot) = (std::mem::take(&mut a.timings), a.hot.take());
-        Some(Report { bytes, timings, started: a.started, caching: a.caching, hot, run: a.run })
+        Some(Report::Encoded(Encoded { bytes, timings, started: a.started, caching: a.caching, hot, run: a.run }))
     }
+}
 
+impl Encoded {
     fn open(self) -> Option<Analysis> {
         let mut a: Analysis = crate::fixed::shared::with(|| postcard::from_bytes(&self.bytes)).ok()?;
         (a.timings, a.started, a.caching, a.hot, a.run) =
