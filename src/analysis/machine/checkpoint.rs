@@ -760,6 +760,35 @@ impl Machine<'_> {
         let loose = |f: crate::engine::tex::FileId| {
             self.out.files.get(usize::from(f)).is_some_and(|f| self.out.build_file(Path::new(&f.path)))
         };
+        if self.recording_package().is_some() || self.cacheable_load.is_some() || self.mode != old.machine.mode {
+            return Err("inside a load");
+        }
+        // The stretch to the next state, which every target holds: what refuses it reads no state.
+        let stale = &taking.prior.stale;
+        let ahead = |i: usize| -> Result<&Uses, &'static str> {
+            let u = stale[i].used.as_deref().ok_or("no state ahead")?;
+            let (clock, reads) = i.checked_sub(1).map_or((old.clock, old.reads), |p| (stale[p].clock, stale[p].reads));
+            if u.since > clock {
+                return Err("uses not kept");
+            }
+            let log = taking.prior.log.get(reads..stale[i].reads).ok_or("read log")?;
+            match log.iter().all(crate::project::overlay::Read::holds) {
+                true => Ok(u),
+                false => Err("the stretch reads a changed file"),
+            }
+        };
+        if stale.is_empty() {
+            return Err("no state ahead");
+        }
+        // Renumbering copies the last run's state whole: first what refuses without it. Only
+        // bindings (their definitions' vertices), the graph and the rows read vertex numbers.
+        if apart {
+            ahead(0)?;
+            let numbered = ["bindings", "graph", "facts", "pages"];
+            if let Some(d) = self.differences(&old.machine, false).into_iter().find(|d| !numbered.contains(d)) {
+                return Err(d);
+            }
+        }
         let renumbered = match apart {
             true => {
                 if self.out.graph.len() > self.cfg.cache.rejoin_apart as usize {
@@ -781,9 +810,6 @@ impl Machine<'_> {
             false => None,
         };
         let c = renumbered.as_ref().unwrap_or(&old.machine);
-        if self.recording_package().is_some() || self.cacheable_load.is_some() || self.mode != c.mode {
-            return Err("inside a load");
-        }
         // The count of pages broken is the machine's own: no TeX code reads it (the page number
         // is a binding), only relative to an earlier count. The end goes on with the target's count
         // and its paths' loops counted alike.
@@ -912,20 +938,17 @@ impl Machine<'_> {
         };
         // The latest state ahead the stretch to which leaves alone what differs. Each one's uses
         // go on from the one before: where they do not, what the stretch used is not known.
-        let (mut found, mut why, mut stretch, mut held) = (None, "no state ahead", None::<Uses>, old.reads);
-        for (i, t) in taking.prior.stale.iter().enumerate() {
-            let Some(u) = t.used.as_deref() else { break };
-            if u.since > if i == 0 { old.clock } else { taking.prior.stale[i - 1].clock } {
-                why = "uses not kept";
-                break;
-            }
+        let (mut found, mut why, mut stretch) = (None, "no state ahead", None::<Uses>);
+        for (i, t) in stale.iter().enumerate() {
+            let u = match ahead(i) {
+                Ok(u) => u,
+                Err("read log") => return Err("read log"),
+                Err(e) => {
+                    why = e;
+                    break;
+                }
+            };
             let u = stretch.take().map_or_else(|| u.clone(), |s| s.then(u));
-            let log = taking.prior.log.get(held..t.reads).ok_or("read log")?;
-            if !log.iter().all(crate::project::overlay::Read::holds) {
-                why = "the stretch reads a changed file";
-                break;
-            }
-            held = t.reads;
             if let Err(e) = alone(t, &u) {
                 why = e;
                 break;

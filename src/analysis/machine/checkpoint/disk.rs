@@ -150,6 +150,7 @@ pub(super) fn roundtrip(m: Machine<'_>) -> Machine<'_> {
 pub(super) fn renumbered<'a>(m: &Machine<'a>, map: Vec<u32>) -> Option<Machine<'a>> {
     let mut m = m.clone();
     m.out.graph = Default::default();
+    unread(&mut m);
     let mut back: Machine = renumbered_value(&m, map)?;
     settle(&mut back, m.base_cfg);
     if let std::borrow::Cow::Borrowed(cfg) = m.cfg {
@@ -353,6 +354,20 @@ fn prune(dir: &Path, bound: u64) {
         total += size;
         if total > bound {
             let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// `m` less what a rejoin never reads of the last run's state: the kept effects of calls (the end
+/// takes the rerun's; carried ones number the vertices of the run before),
+/// and the definitions of the bindings a site noted for its next round, which only
+/// [`crate::engine::env::same_binding`] reads. Renumbering would copy them whole, and a vertex
+/// they name that the map lacks would refuse the rejoin.
+fn unread(m: &mut Machine) {
+    (m.memos, m.memo_codes, m.memo_seen, m.memo_carry) = Default::default();
+    for (_, written) in m.site_writes.values_mut() {
+        for b in written.iter_mut().flat_map(|(_, b)| b) {
+            b.defs = Default::default();
         }
     }
 }

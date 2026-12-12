@@ -30,16 +30,17 @@ impl serde::Serialize for NodeId {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let id = RENUMBER.with_borrow_mut(|r| match r {
             Some((map, lost)) if self.0 != u32::MAX => match map.get(self.0 as usize).copied() {
-                Some(id) if id != u32::MAX => id,
-                Some(_) if self.0 < NodeId::FOREIGN => self.0 | NodeId::FOREIGN,
+                Some(id) if id != u32::MAX => Some(id),
+                Some(_) if self.0 < NodeId::FOREIGN => Some(self.0 | NodeId::FOREIGN),
                 _ => {
                     *lost = true;
-                    self.0
+                    None
                 }
             },
-            _ => self.0,
+            _ => Some(self.0),
         });
-        s.serialize_u32(id)
+        // One lost number loses the whole value: the rest of it is not written.
+        s.serialize_u32(id.ok_or_else(|| serde::ser::Error::custom("a vertex numbered apart"))?)
     }
 }
 
