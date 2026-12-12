@@ -2306,9 +2306,7 @@ impl Machine<'_> {
             let e = &mut self.out.facts.expansions[fact];
             (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(self.mode));
         }
-        for &(u, n) in memo.uses.iter() {
-            self.note_use(u, n);
-        }
+        self.note_uses(&memo.uses);
         for &name in memo.names.iter() {
             crate::analysis::observe::read_sym(self, name);
         }
@@ -2359,6 +2357,22 @@ impl Machine<'_> {
         }
         *slot = base + self.memo_uses.len();
         self.memo_uses.push((u, n));
+    }
+
+    /// A replay met `uses` (counted once each): one part of the log, not an entry per use.
+    /// It takes one place of the log, which no recording begun after it covers, and counts
+    /// toward `limits.call_memo_uses` as [`Self::note_use`] counts them one by one.
+    fn note_uses(&mut self, uses: &Rc<[(Use, u32)]>) {
+        let (Some(first), Some(last)) = (uses.first(), uses.last()) else { return };
+        if !self.env.memo_recording() {
+            return;
+        }
+        let count = &mut self.memo_uses_count;
+        *count = (count.0 + uses.len() - usize::from(count.1 == Some(first.0)), Some(last.0));
+        let at = self.memo_uses_base + self.memo_uses.len();
+        // The place holder: the part stands in its place, so no reader takes it.
+        self.memo_uses.push((first.0, 0));
+        self.memo_use_parts.insert(at, (at + 1, uses.clone()));
     }
 
     /// The uses since `from` once each ([`counted`]), kept as a part of the log: a recording

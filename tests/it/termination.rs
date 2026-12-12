@@ -1721,6 +1721,30 @@ fn a_replayed_call_counts_the_uses_of_the_kept_calls_inside() {
     assert_eq!(counts(&kept), counts(&ran));
 }
 
+/// Intuition: a replay inside a recorded run hands that run its uses as one part of the log,
+/// and the part takes one place of it. Two replays in a row, and a call recorded right after a
+/// replay, then count only what each met. Bug class pinned: a part without a place of its own
+/// is taken by a recording begun right after it, which then counts the replay's uses as its
+/// own, and every replay of that recording counts them again.
+#[test]
+fn replays_in_a_row_and_a_call_right_after_one_count_their_own_uses() {
+    let [kept, ran] = memo_runs(
+        "\\def\\cnt#1{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{\\the\\numexpr#1+1\\expandafter}\\else#1\\fi}
+\\countdef\\r=11 \\countdef\\s=12 \\def\\upto{{\\global\\r=\\cnt{300}\\relax}}
+\\def\\tail{{\\global\\s=\\cnt{450}\\relax}}
+\\def\\after{{\\upto\\upto\\tail\\upto}}
+\\upto\\upto\\tail\\tail\\after\\after\\after\\after
+",
+    );
+    assert!(kept.call_memo[1] >= 6, "{:?} kept, replayed, saved", kept.call_memo);
+    let counts = |a: &satex::analysis::machine::Analysis| {
+        let mut c: Vec<_> = a.facts.expansions.iter().map(|e| (e.span.line, e.span.col, e.count)).collect();
+        c.sort();
+        c
+    };
+    assert_eq!(counts(&kept), counts(&ran));
+}
+
 /// Intuition: `limits.call_memo_uses` bounds the uses a run met, not the entries its log
 /// holds: a loop over a few sites logs few entries but meets its sites 300 times apart.
 /// Pins: the bound keeps its meaning while the log holds each site once.
