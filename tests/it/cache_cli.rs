@@ -35,6 +35,28 @@ fn cache_status_never_reads_the_project() {
     }
 }
 
+/// `satex cache status` only reports: with no kernel cache for this build it
+/// says so and builds none. Bug pinned: status interpreted the kernel to show
+/// it, so an empty cache made `satex cache status` build the kernel cache.
+#[test]
+fn cache_status_builds_no_kernel_cache() {
+    let dir = project("status-empty");
+    let cache = dir.join("cache");
+    let out = crate::support::satex()
+        .args(["cache", "status"])
+        .env("SATEX_CACHE", &cache)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("none for this satex build"), "{stdout}");
+    assert!(!stderr.contains("building kernel cache"), "{stderr}");
+    let built = std::fs::read_dir(&cache).into_iter().flatten().flatten();
+    assert!(built.filter(|e| e.file_name().to_string_lossy().starts_with("format-")).count() == 0);
+}
+
 /// `satex cache show` without a package lists every package cache, never an
 /// empty "no cache file for" line.
 #[test]

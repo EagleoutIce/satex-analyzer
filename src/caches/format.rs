@@ -690,6 +690,23 @@ pub(crate) fn temporary_for(target: &Path) -> PathBuf {
     target.with_extension(format!("{}-{n}.tmp", std::process::id()))
 }
 
+/// This build's kernel caches in `directory` as (engine and release, bytes), read from the
+/// file names alone: nothing is loaded or built.
+pub fn kernel_caches(directory: &Path) -> Vec<(String, u64)> {
+    let Ok(entries) = std::fs::read_dir(directory) else { return Vec::new() };
+    let mut found: Vec<(String, u64)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let (family, key, _) = split_cache_name(&name)?;
+            let family = family.strip_prefix("format-").filter(|_| key == cache_key())?;
+            Some((family.to_string(), e.metadata().ok()?.len()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 /// How many package caches the directory holds, and their total size.
 pub fn package_caches(directory: &Path) -> (usize, u64) {
     let Ok(entries) = std::fs::read_dir(directory) else { return (0, 0) };

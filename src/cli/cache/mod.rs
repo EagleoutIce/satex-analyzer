@@ -3,7 +3,6 @@
 
 use std::io::Write;
 
-use super::{Context, Format, Output};
 use crate::cli::render;
 use crate::project::config::Config;
 
@@ -18,67 +17,45 @@ fn directory(cfg: &Config) -> Option<std::path::PathBuf> {
 }
 
 /// Status of the kernel cache and the package caches: what `satex cache`
-/// prints without a further action.
-pub fn status(context: &Context, out: &mut impl Write) -> Result<Output, String> {
-    let analysis = context.analysis;
-    let directory = directory(&analysis.settings);
-    let as_json = context.format == Format::Json;
-
-    let Some(fmt) = &analysis.format else {
-        return Err("no format was read. Check `satex query distribution`".into());
-    };
-    let state = if fmt.cached { "cached" } else { "interpreted for this run" };
+/// prints without a further action. It reads the cache files only: a missing
+/// kernel cache is said, never built.
+pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), String> {
+    let directory = directory(cfg);
+    let kernels = directory.as_deref().map(crate::caches::format::kernel_caches).unwrap_or_default();
+    let packages = directory.as_deref().map(crate::caches::format::package_caches).unwrap_or_default();
+    let background = directory.as_deref().map(background::status);
     if as_json {
         let json = serde_json::json!({
-            "source": fmt.source,
-            "definitions": fmt.definitions,
-            "cached": fmt.cached,
-            "state": state,
             "cache_dir": directory.as_ref().map(|d| d.display().to_string()),
             "key": crate::caches::format::cache_key(),
-            "preload": analysis.plugins.preload.as_ref().map(|preload| serde_json::json!({
-                "name": preload.name,
-                "how": preload.how,
-                "source": preload.source.as_ref().map(|p| p.display().to_string()),
-            })),
-            "background": directory.as_deref().map(|d| {
-                let (state, last) = background::status(d);
-                serde_json::json!({ "state": state, "last": last, "setting": analysis.settings.cache.background.as_str() })
+            "kernels": kernels.iter().map(|(name, bytes)| serde_json::json!({ "name": name, "bytes": bytes })).collect::<Vec<_>>(),
+            "packages": { "count": packages.0, "bytes": packages.1 },
+            "background": background.as_ref().map(|(state, last)| {
+                serde_json::json!({ "state": state, "last": last, "setting": cfg.cache.background.as_str() })
             }),
-            "lines_read": fmt.reached,
-            "lines_total": fmt.lines,
-            "complete": fmt.complete(),
         });
         let _ = writeln!(out, "{}", serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?);
-        return Ok(Output::Done);
+        return Ok(());
     }
 
     let row = |name: &str| render::label(&format!("{name:<11}"));
+    let kernel = match kernels.is_empty() {
+        true => "none for this satex build: the next run or `satex cache build` builds it".to_string(),
+        false => kernels
+            .iter()
+            .map(|(name, bytes)| format!("{name} {} ({})", render::good("cached"), bytesize::ByteSize(*bytes)))
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
     let _ = writeln!(
         out,
-        "{} {}\n  {}{} · {} definitions · {}",
+        "{} {}\n  {}{kernel}",
         render::heading("cache"),
         directory.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| "disabled".into()),
         row("kernel"),
-        fmt.source,
-        crate::analysis::machine::compact_count(fmt.definitions as u64),
-        if fmt.cached { render::good("cached") } else { state.to_string() },
     );
-    if let Some(preload) = &analysis.plugins.preload {
-        let _ = writeln!(
-            out,
-            "  {}{} ({}){}",
-            row("preloaded"),
-            preload.name,
-            preload.how,
-            match &preload.source {
-                Some(path) => format!(" from {}", path.display()),
-                None => ", no source found".to_string(),
-            }
-        );
-    }
     if let Some(directory) = &directory {
-        let pruned = crate::analysis::machine::prune_caches(directory, analysis.settings.limits.cache_size.as_u64());
+        let pruned = crate::analysis::machine::prune_caches(directory, cfg.limits.cache_size.as_u64());
         if pruned.files > 0 {
             let _ = writeln!(
                 out,
@@ -88,8 +65,7 @@ pub fn status(context: &Context, out: &mut impl Write) -> Result<Output, String>
                 bytesize::ByteSize(pruned.bytes)
             );
         }
-        let (count, bytes) = crate::caches::format::package_caches(directory);
-        let index = &analysis.settings.cache.index;
+        let index = &cfg.cache.index;
         let prepares: Vec<String> = if index.packages.is_empty() {
             let found = build::discover_expensive(directory, build::EXPENSIVE_BYTES);
             let found = found.into_iter().map(|(name, _)| name).filter(|name| !index.common.contains(name));
@@ -101,33 +77,26 @@ pub fn status(context: &Context, out: &mut impl Write) -> Result<Output, String>
         let more = prepares.len().saturating_sub(SHOWN);
         let _ = writeln!(
             out,
-            "  {}{count} stored, {}\n  {}`satex cache build` builds {} packages: {}{}",
+            "  {}{} stored, {}\n  {}`satex cache build` builds {} packages: {}{}",
             row("packages"),
-            bytesize::ByteSize(bytes),
+            packages.0,
+            bytesize::ByteSize(packages.1),
             row("prepare"),
             prepares.len(),
             prepares[..prepares.len().min(SHOWN)].join(", "),
             if more > 0 { format!(", … +{more}") } else { String::new() },
         );
-        let (state, last) = background::status(directory);
-        let _ = writeln!(
-            out,
-            "  {}{state} · cache.background: {}{}",
-            row("background"),
-            analysis.settings.cache.background.as_str(),
-            last.map(|l| format!(", {l}")).unwrap_or_default()
-        );
+        if let Some((state, last)) = background {
+            let _ = writeln!(
+                out,
+                "  {}{state} · cache.background: {}{}",
+                row("background"),
+                cfg.cache.background.as_str(),
+                last.map(|l| format!(", {l}")).unwrap_or_default()
+            );
+        }
     }
-    if fmt.lines > 0 {
-        let _ = writeln!(
-            out,
-            "  {}to line {} of {}",
-            row(if fmt.complete() { "read" } else { "partial" }),
-            fmt.reached,
-            fmt.lines
-        );
-    }
-    Ok(Output::Done)
+    Ok(())
 }
 
 /// `satex cache export`: write the valid caches to `target`.

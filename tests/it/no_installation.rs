@@ -84,12 +84,12 @@ fn every_command_survives_with_no_installation() {
         let full: Vec<&str> = args.iter().chain(FILE.iter()).copied().collect();
         let out = run(&full);
         assert_clean(&out, &full);
-        // `cache` reports the kernel it interpreted, and there is none to
-        // report; everything else must still succeed with document-level
-        // results even though only engine primitives are known.
+        // `cache` reads the cache files only and says there is no kernel cache;
+        // everything else must still succeed with document-level results even
+        // though only engine primitives are known.
         if args == ["cache"] {
-            assert!(!out.status.success(), "`satex cache` should fail cleanly with no kernel to report");
-            assert!(out.stderr.contains("no format was read"), "stderr: {}", out.stderr);
+            assert!(out.status.success(), "`satex cache` failed: {}", out.stderr);
+            assert!(out.stdout.contains("none for this satex build"), "stdout: {}", out.stdout);
         } else {
             assert!(
                 out.status.success(),

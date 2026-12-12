@@ -476,7 +476,7 @@ impl Command {
                 | Command::Gui { .. }
                 | Command::Completions { .. }
                 | Command::New { list: true, .. }
-        ) && !matches!(self, Command::Cache { action: Some(a) } if !matches!(a, CacheAction::Status))
+        ) && !matches!(self, Command::Cache { .. })
     }
 
     /// A plain `lint` of the document: its early findings ([`crate::linter::early`]) print first.
@@ -630,11 +630,10 @@ impl Command {
             }
             Command::Controls { names, all } => inspect::controls(context, names, *all),
             Command::Dependencies => graph::run(context, out),
-            Command::Cache { action: None | Some(CacheAction::Status) } => cache::status(context, out),
-            // `main.rs` special-cases every `Cache { action: Some(_) }` and
+            // `main.rs` special-cases every `Cache { .. }` and
             // `Lsp` before a `Context` exists, the same way it does
             // `Query { request: Some(_) }`.
-            Command::Cache { action: Some(_) } => Ok(Output::Done),
+            Command::Cache { .. } => Ok(Output::Done),
             Command::Lsp { .. } | Command::Gui { .. } | Command::Completions { .. } => Ok(Output::Done),
             // `main.rs` writes the project and lists the templates: the run read the new main file
             Command::New { list: true, .. } => Ok(Output::Records(new::list())),

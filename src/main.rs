@@ -573,12 +573,10 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     if !matches!(cli.command, Some(Command::Cache { .. })) {
         satex::cli::cache::background::at_start(&cfg, !cli.command().reads_terminal());
     }
-    if let Some(Command::Cache { action: Some(action) }) = &cli.command
-        && !matches!(action, CacheAction::Status)
-    {
+    if let Some(Command::Cache { action }) = &cli.command {
         let mut out = anstream::stdout().lock();
         let json = cli.format == Format::Json;
-        return match action {
+        return match action.as_ref().unwrap_or(&CacheAction::Status) {
             CacheAction::Build { packages, refresh, engines, preamble, background } => {
                 let engines = engines
                     .iter()
@@ -607,7 +605,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             CacheAction::Prune => satex::cli::cache::prune(&cfg, json, &mut out),
             CacheAction::Stop => satex::cli::cache::stop(&cfg, json, &mut out),
             CacheAction::Show { packages } => satex::cli::cache::show(&cfg, packages, json, &mut out),
-            CacheAction::Status => unreachable!("handled with a context"),
+            CacheAction::Status => satex::cli::cache::status(&cfg, json, &mut out),
         };
     }
     if let Some(Command::Query { request: Some(request), .. }) = &cli.command {
