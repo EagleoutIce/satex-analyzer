@@ -2372,6 +2372,28 @@ fn a_replay_gives_its_definition_sites_their_last_text() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
+/// Intuition: two kept variants of a call that differ in one value it read and leave the same
+/// writes are one kept effect for either value, and each value gave the call's definition
+/// site another text (here a local `\edef` in a group, so no write shows it). The replay of
+/// that merged effect would give the site one text for both. Bug class pinned: variants merged
+/// without comparing the texts their runs gave definition sites, so the site's fact (S053
+/// compares bodies) showed the text of the variant that was kept first, not the one that ran.
+#[test]
+fn variants_that_gave_a_site_other_texts_are_not_merged() {
+    if !installed() {
+        return;
+    }
+    let body =
+        "\\def\\see{{\\upto{300}\\edef\\seen{\\sw}}}\\def\\sw{p}\\see\\see\\def\\sw{q}\\see\\see\\def\\sw{p}\\see";
+    let text = format!("\\documentclass{{article}}\n{COUNTING}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let mut off = crate::support::config();
+    off.limits.call_memo_steps = 0;
+    let on = Machine::analyze(&text, None, &crate::support::config());
+    let off = Machine::analyze(&text, None, &off);
+    assert!(on.call_memo[1] > 0, "a call replays: {:?}", on.call_memo);
+    assert_eq!(fact_texts(&on, "seen"), fact_texts(&off, "seen"));
+}
+
 /// `body` set in one paragraph after the counting loop and `\probe`, which counts and then
 /// keeps in `\got` the space factor of the list being built.
 fn in_a_paragraph(body: &str, memo: bool) -> Analysis {

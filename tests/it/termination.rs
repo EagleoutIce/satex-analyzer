@@ -1520,6 +1520,13 @@ fn memo_runs(source: &str) -> [satex::analysis::machine::Analysis; 2] {
     })
 }
 
+/// Every expansion site of `a` with how often it was met, sorted: what a replay must leave as a run does.
+fn expansion_counts(a: &satex::analysis::machine::Analysis) -> Vec<(u32, u32, u32)> {
+    let mut c: Vec<_> = a.facts.expansions.iter().map(|e| (e.span.line, e.span.col, e.count)).collect();
+    c.sort();
+    c
+}
+
 /// Intuition: a call whose run passed `limits.call_memo_longest` keeps no effect, also when
 /// the record stack is full. A tail-recursive loop keeps its first records open to its end
 /// (each call's text ends where the next begins), so no new record is pushed. Bug pinned:
@@ -1690,13 +1697,8 @@ fn a_replay_counts_the_expansions_its_run_made() {
 ",
     );
     assert_eq!(kept.call_memo[1], 2, "{:?} kept, replayed, saved", kept.call_memo);
-    let counts = |a: &satex::analysis::machine::Analysis| {
-        let mut c: Vec<_> = a.facts.expansions.iter().map(|e| (e.span.line, e.span.col, e.count)).collect();
-        c.sort();
-        c
-    };
-    assert!(counts(&ran).iter().any(|c| c.2 >= 4 * 300), "the loop's sites count every round");
-    assert_eq!(counts(&kept), counts(&ran));
+    assert!(expansion_counts(&ran).iter().any(|c| c.2 >= 4 * 300), "the loop's sites count every round");
+    assert_eq!(expansion_counts(&kept), expansion_counts(&ran));
 }
 
 /// Intuition: a loop's sites take turns, so a site met again adds to its entry in the use log,
@@ -1713,12 +1715,7 @@ fn a_replayed_call_counts_the_uses_of_the_kept_calls_inside() {
 ",
     );
     assert!(kept.call_memo[1] >= 3, "{:?} kept, replayed, saved", kept.call_memo);
-    let counts = |a: &satex::analysis::machine::Analysis| {
-        let mut c: Vec<_> = a.facts.expansions.iter().map(|e| (e.span.line, e.span.col, e.count)).collect();
-        c.sort();
-        c
-    };
-    assert_eq!(counts(&kept), counts(&ran));
+    assert_eq!(expansion_counts(&kept), expansion_counts(&ran));
 }
 
 /// Intuition: a replay inside a recorded run hands that run its uses as one part of the log,
@@ -1737,12 +1734,47 @@ fn replays_in_a_row_and_a_call_right_after_one_count_their_own_uses() {
 ",
     );
     assert!(kept.call_memo[1] >= 6, "{:?} kept, replayed, saved", kept.call_memo);
-    let counts = |a: &satex::analysis::machine::Analysis| {
-        let mut c: Vec<_> = a.facts.expansions.iter().map(|e| (e.span.line, e.span.col, e.count)).collect();
-        c.sort();
-        c
+    assert_eq!(expansion_counts(&kept), expansion_counts(&ran));
+}
+
+/// Intuition: a loop calls a kept call from one site, round after round: each round's run met
+/// the same sites as the last, and a recording that begins after the previous run ended counts
+/// its own uses, not the entries the previous run left in the log. Bug class pinned: a use met
+/// again merged into an entry of a run already ended (the log's place a part or a record holds),
+/// so the later run lost uses and the replays counted fewer expansions than the runs made.
+#[test]
+fn a_call_met_again_from_one_site_counts_its_own_uses() {
+    let [kept, ran] = memo_runs(
+        "\\def\\cnt#1{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{\\the\\numexpr#1+1\\expandafter}\\else#1\\fi}
+\\countdef\\r=11 \\def\\upto{{\\global\\r=\\cnt{300}\\relax}}
+\\def\\lp#1{\\upto\\ifnum#1>0 \\expandafter\\lp\\expandafter{\\the\\numexpr#1-1\\expandafter}\\fi}
+\\lp{6}
+",
+    );
+    assert!(kept.call_memo[1] > 0, "{:?} kept, replayed, saved", kept.call_memo);
+    assert_eq!(expansion_counts(&kept), expansion_counts(&ran));
+}
+
+/// Intuition: a kept call has a variant per state it read (here the meaning of `\sw`), and a
+/// call in a state it was kept in replays that variant, whichever order the states came in.
+/// Each of the three trailing calls replays one of three variants kept before. Bug class
+/// pinned: the lookup tree (`Sieve`) followed one branch of a read only, so the variants of the
+/// other values were never found and ran again. Counted as the difference of two runs, no
+/// absolute number.
+#[test]
+fn each_variant_of_a_call_kept_in_three_states_replays() {
+    let replays = |trailing: &str| {
+        let [kept, _] = memo_runs(&format!(
+            "\\def\\cnt#1{{\\ifnum#1<600 \\expandafter\\cnt\\expandafter{{\\the\\numexpr#1+1\\expandafter}}\\else#1\\fi}}
+\\countdef\\r=11 \\countdef\\s=12 \\def\\a{{}}\\def\\b{{x}}\\def\\c{{y}}
+\\def\\v{{{{\\global\\r=\\cnt{{300}}\\relax\\ifx\\sw\\a\\global\\s=1 \\else\\ifx\\sw\\b\\global\\s=2 \\else\\global\\s=3 \\fi\\fi}}}}
+\\let\\sw\\a \\v\\v \\let\\sw\\b \\v\\v \\let\\sw\\c \\v\\v {trailing}
+"
+        ));
+        kept.call_memo[1]
     };
-    assert_eq!(counts(&kept), counts(&ran));
+    let more = replays("\\let\\sw\\a \\v \\let\\sw\\b \\v \\let\\sw\\c \\v") - replays("");
+    assert_eq!(more, 3, "each trailing call replays its state's variant");
 }
 
 /// Intuition: `limits.call_memo_uses` bounds the uses a run met, not the entries its log

@@ -4338,6 +4338,52 @@ mod loop_table_tests {
         assert_eq!(table.iter().map(|e| e[0]).collect::<Vec<_>>(), [1, 2, 3], "the oldest goes");
         assert!(std::ptr::eq(table.back().expect("three"), newest), "the others stay where they are");
     }
+
+    /// Intuition: the main loop refuses a head for the fast path by its meaning alone, before it
+    /// copies any token ahead. Only meanings a certain command can be pass: macros, count and
+    /// dimen registers, and the primitives that run without a choice (`\relax`, a prefix,
+    /// `\def`, `\let`, arithmetic). Conditionals, `\expandafter`, `\fi`, `\begingroup`, other
+    /// registers and unknown or undefined names are refused. Bug class pinned: a filter too
+    /// narrow drops certain commands to the slow path (perf), one too wide hands choices to the
+    /// certain-command check that assumes a fixed shape.
+    #[test]
+    fn a_head_is_refused_by_its_meaning_unless_a_certain_command_may_have_it() {
+        use crate::engine::builtins::{Arith, Cond, Prefix, Primitive as P};
+        use crate::engine::tex::{MacroDef, Meaning, RegKind};
+        let mac = Meaning::Macro(std::rc::Rc::new(MacroDef {
+            parameter_text: Default::default(),
+            arg_spec: None,
+            replacement_text: Default::default(),
+            long: false,
+            outer: false,
+            protected: false,
+        }));
+        let may = [
+            mac,
+            Meaning::Register(RegKind::Count, 3),
+            Meaning::Register(RegKind::Dimen, 3),
+            Meaning::Primitive(P::Relax),
+            Meaning::Primitive(P::Prefix(Prefix::Global)),
+            Meaning::Primitive(P::Let { global: false, future: false }),
+            Meaning::Primitive(P::Def { global: false, expand: true }),
+            Meaning::Primitive(P::Arith(Arith::Advance)),
+            Meaning::Primitive(P::Register(RegKind::Count)),
+            Meaning::Primitive(P::Register(RegKind::Dimen)),
+        ];
+        let refused = [
+            Meaning::Undefined,
+            Meaning::Unknown,
+            Meaning::Register(RegKind::Skip, 3),
+            Meaning::Primitive(P::Prefix(Prefix::Long)),
+            Meaning::Primitive(P::Register(RegKind::Skip)),
+            Meaning::Primitive(P::ExpandAfter),
+            Meaning::Primitive(P::Fi),
+            Meaning::Primitive(P::BeginGroup),
+            Meaning::Primitive(P::If(Cond::IfX)),
+        ];
+        assert!(may.iter().all(super::may_be_certain), "{may:?}");
+        assert!(!refused.iter().any(super::may_be_certain), "{refused:?}");
+    }
 }
 
 /// Tokens [`Machine::certain_head`] looks ahead at most: operands beyond are not certain.

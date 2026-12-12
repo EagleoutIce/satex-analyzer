@@ -303,6 +303,22 @@ pub mod fixed {
             }
         }
 
+        /// `insert_get` is `insert_mut` that hands back the entry: for a new key, one held in the
+        /// front table, and one frozen in a layer, it is the new value, written through the
+        /// reference it returns and read back by `get`, the old one shadowed. Pins the one-probe
+        /// insert a site table uses to read the site it just wrote.
+        #[test]
+        fn insert_get_gives_the_entry_it_wrote() {
+            let mut map: HotMap<u32, u32> = HotMap::default();
+            *map.insert_get(1, 10) += 1;
+            assert_eq!(map.get(&1), Some(&11));
+            *map.insert_get(1, 20) += 1;
+            assert_eq!(map.get(&1), Some(&21));
+            map.settle();
+            *map.insert_get(1, 30) += 1;
+            assert_eq!((map.get(&1), map.size()), (Some(&31), 1));
+        }
+
         /// A filled front table is frozen and a new one made at its size, so a run that meets a
         /// new site per token never grows it by doubling; a copy (a checkpoint, which settles
         /// first) takes none of that room. Pins the per-site cost of the run loop.

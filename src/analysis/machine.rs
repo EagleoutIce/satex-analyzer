@@ -7560,3 +7560,28 @@ mod loop_bounds_tests {
         assert_eq!(up.get(&id(1)), Some((Some(1), (1, 1))), "copies leave the original alone");
     }
 }
+
+#[cfg(test)]
+mod name_accum_tests {
+    use super::{NameAccum, Narrowed};
+    use crate::engine::tex::Sym;
+    use crate::engine::value::Num;
+
+    /// Intuition: a name read for `\ifcsname` that is one of several spellings goes on with each
+    /// of them, and a number of few values with each value, remembering which value that name
+    /// took (the path that built it narrows the number to it). Bug pinned: a name over a page
+    /// of few values parted a path per value at the test; the names now stay in one accumulator
+    /// and the test asks them all, each name knowing its own value.
+    #[test]
+    fn a_name_goes_on_with_each_spelling_and_each_value_it_took() {
+        let mut n = NameAccum::default();
+        n.push('l');
+        n.spell(&["a".to_string(), "b".to_string()]);
+        let names = |n: &NameAccum| n.names.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&n), ["la", "lb"]);
+        n.spell_number(Sym(9), 3..=4);
+        assert_eq!(names(&n), ["la3", "la4", "lb3", "lb4"], "each name with each value, in order");
+        let took = |v| (Sym(9), Narrowed::Number(Num::exact(v)));
+        assert_eq!(n.took, [vec![took(3)], vec![took(4)], vec![took(3)], vec![took(4)]]);
+    }
+}

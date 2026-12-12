@@ -5413,6 +5413,82 @@ mod tests {
         assert_eq!(env.memo_since(outer).expect("not full").1, [1]);
     }
 
+    /// Reads that part in time (`A B A`) are logged once past the latest record's start, but a
+    /// record opened between them has the second `A` of its own: the fold only drops what every
+    /// open record holds already. Bug class pinned: a fold by name alone lost the reads of a
+    /// record that began after the first sight. A name sharing the fold's slot is logged again,
+    /// never lost.
+    #[test]
+    fn a_name_read_again_later_is_folded_only_where_every_open_record_has_it() {
+        let slot = |sym: u32| (sym.wrapping_mul(0x9E37_79B9) >> 27) as usize;
+        let mut env = Env::with_capacity(8);
+        let outer = env.memo_open();
+        env.skip_prim(Sym(1));
+        env.skip_prim(Sym(2));
+        env.skip_prim(Sym(1));
+        let (len, count) = (env.memo.borrow().reads.len(), env.memo.borrow().count);
+        assert_eq!((len, count), (2, 3), "the second sight of 1 folds, the bound counts all three");
+        let inner = env.memo_open();
+        env.skip_prim(Sym(1));
+        assert_eq!(env.memo.borrow().reads.len(), 3, "a record begun after the first sight logs its own");
+        assert_eq!(env.memo_since(inner).expect("not full").1, [1]);
+        let other = (3..4096u32).find(|&s| slot(s) == slot(1)).expect("some name shares a slot");
+        env.memo_floor(Some(outer));
+        env.skip_prim(Sym(1));
+        env.skip_prim(Sym(other));
+        env.skip_prim(Sym(1));
+        let kinds = env.memo_since(outer).expect("not full").1;
+        assert!(kinds.contains(&1) && kinds.contains(&other), "{kinds:?}");
+    }
+
+    /// An assignment of the run changes what a read sees: the same name read before and after
+    /// it are two reads (the second sees the run's own write, which guards nothing). Pins that
+    /// the fold compares the whole read, its mark too, not the name.
+    #[test]
+    fn a_name_read_after_the_runs_own_write_is_a_read_of_its_own() {
+        let mut env = Env::with_capacity(8);
+        let mark = env.memo_open();
+        env.get(Sym(4));
+        let before = env.memo.borrow().reads.len();
+        env.set(Sym(4), Binding::builtin(Meaning::Undefined), false);
+        env.get(Sym(4));
+        assert_eq!(env.memo.borrow().reads.len(), before + 1);
+        let reads = env.memo_since(mark).expect("not full").0;
+        assert_eq!(reads, [(4, true)], "the first read stands, once");
+    }
+
+    /// The mark filter of [`Shadow`] answers as the table does: a mark is found for a name set
+    /// this epoch, not for one that shares its bit (`sym` and `sym + 2048`), and none after
+    /// [`Shadow::next`]. Pins the bit set standing in for the table without changing a mark.
+    #[test]
+    fn a_shadow_marks_only_what_this_epoch_set() {
+        let mut s = Shadow::default();
+        s.set(5, 7);
+        assert_eq!((s.mark(5), s.mark(5 + 2048), s.mark(6)), (7, 0, 0));
+        s.set(5 + 2048, 9);
+        assert_eq!((s.mark(5), s.mark(5 + 2048)), (7, 9));
+        s.next();
+        assert_eq!((s.mark(5), s.mark(5 + 2048)), (0, 0), "a new epoch forgets every mark");
+        s.set(5, 0);
+        assert_eq!(s.mark(5), 0);
+    }
+
+    /// An entry is noted when its number is past the table, and the table grows to it: a use
+    /// of entry 1000 is found by [`LastUse::since`] and the entries between are never used.
+    #[test]
+    fn a_use_past_the_table_grows_it() {
+        let last = LastUse::default();
+        last.track(Vec::new(), 0, 0);
+        last.tick(10);
+        last.note(3);
+        last.tick(20);
+        last.note(1000);
+        last.note(3);
+        let times = last.times();
+        assert_eq!((times.len(), times[3], times[1000], times[4]), (1001, 20, 20, 0));
+        assert_eq!(last.since(1), [(3, 20), (1000, 20)]);
+    }
+
     /// A record's reads are each name once, by name, a read of the whole value winning over
     /// a read of the meaning, whether the read was its own or an ended inner record's. Pins
     /// the merge of an inner record's sorted part into the outer one's raw reads.
@@ -5582,6 +5658,55 @@ mod tests {
         mixed.may = Some(vec![def(a), def(either)].into());
         let mixed = widened(mixed, &typed, SetLimits::default());
         assert_eq!(mixed.may.as_deref(), Some(&[def(a), def(either)][..]));
+    }
+
+    /// What [`one_names`] takes for a pointer and what it refuses: only parameterless macros of
+    /// one kind whose text is one plain name, where "undefined" stays in the set and the set
+    /// stays within `meanings`. Anything else is no pointer and widens by the hull, so a
+    /// macro with a body or another prefix (`\long`) is never turned into "one of these names".
+    #[test]
+    fn one_names_takes_only_pointers_of_one_kind() {
+        let mut interner = Interner::default();
+        let names: Vec<Sym> = (0..4).map(|i| interner.intern(&format!("font{i}"))).collect();
+        let marker = interner.intern("\u{1}x");
+        let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
+        let minted = Default::default();
+        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let text = |toks: &[Sym], long: bool| {
+            let replacement_text: Rc<[Token]> = toks.iter().map(|s| Token::new(Tok::Cs(*s), Span::default())).collect();
+            Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
+                parameter_text: Default::default(),
+                arg_spec: None,
+                replacement_text,
+                long,
+                outer: false,
+                protected: false,
+            }))
+        };
+        let set = |members: Vec<Meaning>| {
+            let mut b = Binding::builtin(Meaning::Unknown);
+            b.may = Some(members.into());
+            b
+        };
+        let one = |n: Sym| text(&[n], false);
+        let kept = one_names(&set(vec![one(names[0]), one(names[1]), one(names[0])]), &typed, 8).expect("a pointer");
+        assert_eq!(kept.1.as_deref(), Some(&[one(names[0]), one(names[1])][..]), "each name once");
+        let with_undefined = set(vec![one(names[0]), Meaning::Undefined]);
+        let kept = one_names(&with_undefined, &typed, 8).expect("a pointer");
+        assert_eq!(kept.1.as_deref(), Some(&[one(names[0]), Meaning::Undefined][..]));
+        assert!(
+            one_names(&set(vec![one(names[0]), one(names[1]), one(names[2])]), &typed, 2).is_none(),
+            "past the bound"
+        );
+        assert!(one_names(&set(vec![one(names[0]), text(&[names[1]], true)]), &typed, 8).is_none(), "another prefix");
+        assert!(
+            one_names(&set(vec![one(names[0]), text(&[names[1], names[2]], false)]), &typed, 8).is_none(),
+            "two tokens"
+        );
+        assert!(one_names(&set(vec![one(names[0]), one(marker)]), &typed, 8).is_none(), "a marker is no name");
+        assert!(one_names(&set(vec![one(names[0]), Meaning::Unknown]), &typed, 8).is_none(), "an unknown meaning");
+        let undefined = one_names(&set(vec![Meaning::Undefined]), &typed, 8);
+        assert_eq!(undefined, Some((Meaning::Undefined, None)), "undefined alone stays undefined");
     }
 
     /// Numbers joined at a loop head keep the operator between them, and

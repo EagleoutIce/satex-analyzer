@@ -917,6 +917,10 @@ fn a_cut_keeps_a_pointer_to_one_name() {
     assert!(defined(&a, "SatexReachedEnd"), "{}", crate::support::presence(&a, "SatexReachedEnd"));
     assert!(defined(&a, "Spelled"), "\\string spelled no name: {}", crate::support::presence(&a, "Spelled"));
     assert!(a.forks <= CUT_POINTER_FORKS, "{} forks, budget {CUT_POINTER_FORKS}", a.forks);
+    // The pointer the arms set differently spells as the two names' shared start, not as unknown text.
+    let either = crate::support::definition(&a, "either").expect("\\either is defined");
+    let texts = crate::support::site_bodies(&a, either);
+    assert!(!texts.is_empty() && texts.iter().all(|t| t.starts_with("font")), "{texts:?}");
 }
 
 /// The diagnostic codes of `a` with their counts, for failure messages.

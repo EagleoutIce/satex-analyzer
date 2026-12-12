@@ -2884,3 +2884,40 @@ impl Machine<'_> {
         (!stale.get()).then_some(Some(b))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::tex::{Catcode, CatcodeTable};
+
+    /// Kept effects taken under one category table share it, so [`Stand::fits`] compares them by
+    /// address: the table handed out last is handed out again while the live one equals it, and
+    /// a changed table gets a copy of its own that the older holders do not see change. Bug class
+    /// pinned: sharing a live table by pointer (a later `\catcode` change rewrote every kept
+    /// effect's table), or never sharing (256 bytes compared per variant per call).
+    #[test]
+    fn equal_category_tables_are_shared_and_a_changed_one_is_a_copy() {
+        let mut live = CatcodeTable::default();
+        let first = shared_catcodes(&live);
+        assert!(Rc::ptr_eq(&first, &shared_catcodes(&live)), "equal tables share one");
+        live.set('@', Catcode::Letter);
+        let changed = shared_catcodes(&live);
+        assert!(!Rc::ptr_eq(&first, &changed), "a changed table is a copy");
+        assert_ne!(first.get('@'), Catcode::Letter, "the earlier holders keep what they had");
+        assert_eq!(changed.get('@'), Catcode::Letter);
+    }
+
+    /// `counted` sums the uses of one site over a log with repeats and keeps the order sites
+    /// were first met; `Use::slot` is a stable cell of the 256 the recent-use index has, equal
+    /// for equal uses. Pins the merge a replay's part and a recording's entries meet in.
+    #[test]
+    fn uses_count_once_per_site_in_the_order_first_met() {
+        let at = |line| Span { line, ..Span::default() };
+        let (a, b) = (Use::Expansion(at(1), Sym(7)), Use::Expansion(at(2), Sym(7)));
+        let log = [(a, 2), (b, 1), (a, 3), (b, u32::MAX)];
+        let counted = counted(&log);
+        assert_eq!(&counted[..], [(a, 5), (b, u32::MAX)], "sums per site, saturating, first met first");
+        assert!(a.slot() < 256 && b.slot() < 256);
+        assert_eq!(a.slot(), Use::Expansion(at(1), Sym(7)).slot());
+    }
+}

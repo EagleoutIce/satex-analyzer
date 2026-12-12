@@ -94,6 +94,19 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\def\Z{3}\countdef\Z=1\Z=5 \edef\seen{\the\count1}",
         &[("seen", "5")],
     ),
+    // tex.web § 478: a token a scan reads and finds expandable is expanded, once, by the
+    // main step. Intuition: a scan hands that token to the step as read again, without a
+    // put-back frame, in every scan that does it: a number, a dimension, a token list, a
+    // name, a conditional's tokens. Bug class pinned: a token read again twice (a macro
+    // expanded two times) or not at all, in one of the places that share the shortcut.
+    (
+        "every_scan_that_finds_an_expandable_token_expands_it_once",
+        r"\def\a{12}\def\b{{xy}}\def\c{b}
+\count1=\a \edef\n{\the\count1}\dimen0=\a pt \edef\d{\the\dimen0}
+\toks0=\b \edef\t{\the\toks0}\expandafter\def\csname n\c\endcsname{ok}
+\if\c b\def\yes{y}\fi\edef\e{\c\a}\count3=\a\a \edef\k{\the\count3}",
+        &[("n", "12"), ("d", "12.0pt"), ("t", "xy"), ("nb", "ok"), ("yes", "y"), ("e", "b12"), ("k", "1212")],
+    ),
 ];
 
 #[test]

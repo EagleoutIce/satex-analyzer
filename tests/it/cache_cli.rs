@@ -57,6 +57,39 @@ fn cache_status_builds_no_kernel_cache() {
     assert!(built.filter(|e| e.file_name().to_string_lossy().starts_with("format-")).count() == 0);
 }
 
+/// `satex cache status` names the kernel caches it finds by their file names: those of this
+/// build, with their size, in text and in JSON, and no kernel of another build. Bug pinned:
+/// status described the kernel the run had interpreted, so it said nothing of what the
+/// directory held and built what it lacked. The files here are stand-ins: status must not
+/// open them.
+#[test]
+fn cache_status_lists_the_kernel_caches_of_this_build_by_file_name() {
+    let dir = project("status-found");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let key = satex::caches::format::cache_key();
+    let stand_in = |name: String, bytes: usize| std::fs::write(cache.join(name), vec![0u8; bytes]).unwrap();
+    stand_in(format!("format-pdftex-2026-{key}-1.postcard"), 2048);
+    stand_in(format!("format-pdftex-2026-{key}x-2.postcard"), 4096);
+    let status = |args: &[&str]| {
+        let out = crate::support::satex()
+            .args(args)
+            .env("SATEX_CACHE", &cache)
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let text = status(&["cache", "status"]);
+    assert!(text.contains("pdftex-2026") && text.contains("cached"), "{text}");
+    assert!(!text.contains("none for this satex build"), "{text}");
+    let json: serde_json::Value = serde_json::from_str(&status(&["cache", "status", "--format", "json"])).unwrap();
+    assert_eq!(json["kernels"], serde_json::json!([{ "name": "pdftex-2026", "bytes": 2048 }]), "{json}");
+    assert_eq!(json["key"], key);
+}
+
 /// `satex cache show` without a package lists every package cache, never an
 /// empty "no cache file for" line.
 #[test]

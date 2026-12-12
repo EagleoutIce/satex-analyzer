@@ -1235,6 +1235,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Intuition: `satex cache status` names the kernel caches from file names alone: those
+    /// of this build's key, as (engine and release, bytes), sorted. Other builds' kernels,
+    /// package caches and stray files are not this build's kernel, and a missing directory
+    /// is no cache. Bug pinned: status loaded (or built) the kernel to show it.
+    #[test]
+    fn kernel_caches_lists_this_builds_kernels_from_file_names() {
+        let (key, other) = (cache_key(), format!("{}x", cache_key()));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/scratch/kernel-caches-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: String, bytes: u64| std::fs::File::create(dir.join(name)).unwrap().set_len(bytes).unwrap();
+        file(format!("format-pdftex-2026-{key}-1.postcard"), 30);
+        file(format!("format-luatex-2025-{key}-2.postcard"), 20);
+        file(format!("format-pdftex-2026-{other}-3.postcard"), 10);
+        file(format!("package-hyperref-{key}-4.postcard"), 40);
+        file("notes.txt".to_string(), 5);
+        let kernels = kernel_caches(&dir);
+        assert_eq!(kernels, [("luatex-2025".to_string(), 20), ("pdftex-2026".to_string(), 30)]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(kernel_caches(&dir).is_empty(), "no directory, no kernels");
+    }
+
     #[test]
     fn pruning_keeps_what_a_build_can_read_within_the_bound() {
         let key = cache_key();
