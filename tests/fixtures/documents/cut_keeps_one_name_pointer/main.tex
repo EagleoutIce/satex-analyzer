@@ -1,0 +1,20 @@
+\documentclass{article}
+% Pointers to one name (as microtype's \MT@font names the font), set
+% inside a long argument that a runaway expansion then cuts. The cut
+% widens what the argument wrote: each pointer must stay one of its
+% names, so \string spells one and the file test reads a known name.
+\def\fontA{}
+\def\fontB{}
+\long\def\wrap#1{#1}
+\def\runaway{\number\runaway}
+\begin{document}
+\wrap{\xdef\ptr{\noexpand\fontA}%
+  \ifodd\pdfuniformdeviate 2 \xdef\pair{\noexpand\fontA}\else\xdef\pair{\noexpand\fontB}\fi
+  \runaway}
+\edef\want{\detokenize{fontA}}
+{\escapechar=-1 \xdef\spelled{\expandafter\string\ptr}\xdef\either{\expandafter\string\pair}}
+\ifx\spelled\want \gdef\Spelled{}\fi
+\IfFileExists{mt-\spelled.cfg}{}{}
+\IfFileExists{mt-\either.cfg}{}{}
+\gdef\SatexReachedEnd{}
+\end{document}

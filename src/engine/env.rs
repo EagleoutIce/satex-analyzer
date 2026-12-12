@@ -2731,7 +2731,7 @@ impl Env {
         // loop of groups widening long texts each pass meets the line budget.
         let texts = binding.may.as_deref().unwrap_or(std::slice::from_ref(&binding.meaning));
         self.walked.add(1 + texts.iter().filter_map(|m| m.as_macro()).map(|d| d.replacement_text.len()).sum::<usize>());
-        let binding = widened(binding, typed, self.sets.text_names);
+        let binding = widened(binding, typed, self.sets);
         // Skip a slot that is already fully wide: widening it again changes
         // nothing a later read could see.
         if same_slot(&self.slots[i], &Some(binding.clone())) {
@@ -4055,7 +4055,7 @@ pub fn widen_slot(
                 // Macros that take arguments are code, whose texts no pass makes
                 // up: the set stays what the join kept, each read with its arguments.
                 None if takes_arguments(&joined) => (joined.meaning.clone(), joined.may.clone()),
-                None => hull_meaning(&joined, typed, reach, sets.text_names),
+                None => hull_meaning(&joined, typed, reach, sets),
             },
         };
     }
@@ -4115,9 +4115,45 @@ type Hulled = (Meaning, Option<std::rc::Rc<[Meaning]>>);
 
 /// The meaning and set a widened binding keeps: the macros' hull, still
 /// perhaps undefined where the set held that.
-fn hull_meaning(b: &Binding, typed: &Typed, reach: Reach, limit: usize) -> Hulled {
+fn hull_meaning(b: &Binding, typed: &Typed, reach: Reach, sets: SetLimits) -> Hulled {
+    if let Some(kept) = one_names(b, typed, sets.meanings) {
+        return kept;
+    }
+    let limit = sets.text_names;
     let hull = |t: &[&[Token]]| names_hull(t, typed, limit).or_else(|| Some(text_hull(t, typed, reach)));
     hull_by(b, &hull).unwrap_or((Meaning::Unknown, None))
+}
+
+/// Pointers: parameterless macros of like prefixes whose texts are each
+/// one token, a known name (microtype's `\MT@font` holds a font's name) or
+/// a token for one of several such texts. Widened, each is still one of
+/// those texts, as [`macro_hull`] keeps a length all texts share: the set
+/// of their meanings while it fits `meanings`, one meaning for one text.
+/// The set is bounded, as a one-of token's texts are. `None` for other
+/// bindings.
+fn one_names(b: &Binding, typed: &Typed, meanings: usize) -> Option<Hulled> {
+    let members = b.may.as_deref().unwrap_or(std::slice::from_ref(&b.meaning));
+    let (mut kept, mut first): (Vec<Meaning>, Option<&crate::engine::tex::MacroDef>) = (Vec::new(), None);
+    for m in members.iter().filter(|m| **m != Meaning::Undefined) {
+        let Meaning::Macro(d) = m else { return None };
+        let name = typed.one_name(&d.replacement_text)?;
+        let f = *first.get_or_insert(d);
+        if !d.plain() || (d.long, d.outer, d.protected) != (f.long, f.outer, f.protected) {
+            return None;
+        }
+        if !kept.iter().any(|k| k.as_macro().is_some_and(|k| k.replacement_text[0].cs() == Some(name))) {
+            kept.push(m.clone());
+        }
+    }
+    if members.contains(&Meaning::Undefined) {
+        kept.push(Meaning::Undefined);
+    }
+    match kept.len() {
+        0 => None,
+        1 => Some((kept.pop().expect("one"), None)),
+        n if n <= meanings => Some((Meaning::Unknown, Some(kept.into()))),
+        _ => None,
+    }
 }
 
 /// Meanings a family of names was given, widened: two or more parameterless
@@ -4607,6 +4643,16 @@ impl Typed<'_> {
         (!names.is_empty()).then_some(names)
     }
 
+    /// The token `text` is when it is one known control sequence or one
+    /// token for one of several lists of names ([`Typed::one_of_names`]):
+    /// no other marker for text, no name minted here.
+    pub fn one_name(&self, text: &[Token]) -> Option<Sym> {
+        let [t] = text else { return None };
+        let sym = t.cs().filter(|s| (s.0 as usize) < self.interner.len())?;
+        let plain = !self.interner.name(sym).starts_with(|c: char| c < ' ');
+        (plain || self.one_of_names(t).is_some()).then_some(sym)
+    }
+
     /// The names texts of names only may hold, and whether every text holds
     /// one: plain names, typed text of names ([`named_text`]) and one-of
     /// tokens of such lists. `None` for other texts or past `limit` names.
@@ -4769,10 +4815,10 @@ pub fn unknown_runs_apart(a: &[Token], b: &[Token], typed: &Typed) -> Option<Vec
 /// [`join`] for the loop heads in [`crate::analysis::machine`].
 /// `binding` with any value, and where it held a macro the [`macro_hull`]
 /// of its meanings, else any meaning.
-fn widened(mut binding: Binding, typed: &Typed, limit: usize) -> Binding {
+fn widened(mut binding: Binding, typed: &Typed, sets: SetLimits) -> Binding {
     binding.value = Value::Unknown;
     if !is_code(&binding) && (matches!(binding.meaning, Meaning::Macro(_)) || binding.may.is_some()) {
-        (binding.meaning, binding.may) = hull_meaning(&binding, typed, Reach::Havoc, limit);
+        (binding.meaning, binding.may) = hull_meaning(&binding, typed, Reach::Havoc, sets);
     }
     binding.certain = false;
     binding
@@ -5461,8 +5507,7 @@ mod tests {
             outer: false,
             protected: false,
         };
-        let b =
-            widened(Binding::builtin(Meaning::Macro(std::rc::Rc::new(def))), &typed, SetLimits::default().text_names);
+        let b = widened(Binding::builtin(Meaning::Macro(std::rc::Rc::new(def))), &typed, SetLimits::default());
         let Meaning::Macro(d) = &b.meaning else { panic!("not a macro: {:?}", b.meaning) };
         // Two digits widen to digits of that length.
         let two = syms[bounded_index(TextClass::DIGIT, true, 2, 0).expect("bounded")];
@@ -5501,6 +5546,44 @@ mod tests {
         }
     }
 
+    /// A summary widens a pointer whose texts are each one known name (a
+    /// font's, as microtype's `\MT@font`) or a token for one of such names:
+    /// it stays exactly one of them, a set of meanings or the one meaning,
+    /// never "these names, any number", which `\string` can only print as
+    /// unknown text.
+    #[test]
+    fn widened_pointer_stays_one_name() {
+        let mut interner = Interner::default();
+        let (a, b) = (interner.intern("fontA"), interner.intern("fontB"));
+        // A token for one of the two names, as `\csname` makes from an unknown family.
+        use crate::analysis::machine::{UNKNOWN_NAME, UNKNOWN_NAME_GAP as GAP, explore::ONE_OF};
+        let either = interner.intern(&format!("{UNKNOWN_NAME}{ONE_OF}[1, 2]{CLASS_MARK}x+{GAP}fontA{GAP}fontB"));
+        let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
+        let minted = Default::default();
+        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let def = |s: Sym| {
+            Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
+                parameter_text: Default::default(),
+                arg_spec: None,
+                replacement_text: vec![Token::new(Tok::Cs(s), Span::default())].into(),
+                long: false,
+                outer: false,
+                protected: false,
+            }))
+        };
+        let one = widened(Binding::builtin(def(a)), &typed, SetLimits::default());
+        assert_eq!((one.meaning, one.may), (def(a), None));
+        let mut both = Binding::builtin(Meaning::Unknown);
+        both.may = Some(vec![def(a), def(b), def(a)].into());
+        let both = widened(both, &typed, SetLimits::default());
+        assert_eq!(both.may.as_deref(), Some(&[def(a), def(b)][..]));
+        // The one-of token stays as it is: one of its names on each path.
+        let mut mixed = Binding::builtin(Meaning::Unknown);
+        mixed.may = Some(vec![def(a), def(either)].into());
+        let mixed = widened(mixed, &typed, SetLimits::default());
+        assert_eq!(mixed.may.as_deref(), Some(&[def(a), def(either)][..]));
+    }
+
     /// Numbers joined at a loop head keep the operator between them, and
     /// the run structure comes before [`numbers`]: `12+1` and `345+1`
     /// widen to a printed integer, `+`, the `1` both hold. A summary
@@ -5524,9 +5607,7 @@ mod tests {
         let mut b = Binding::builtin(Meaning::Unknown);
         b.may = Some(vec![def("12+1"), def("345+1")].into());
         // A summary's widening may be any text of the kind: one token.
-        let Meaning::Macro(d) = &widened(b, &typed, SetLimits::default().text_names).meaning else {
-            panic!("not a macro")
-        };
+        let Meaning::Macro(d) = &widened(b, &typed, SetLimits::default()).meaning else { panic!("not a macro") };
         assert_eq!(d.replacement_text.len(), 1);
         let plus = Tok::Chr('+', Catcode::Other);
         let lead = syms[lead_index(true, 3).expect("lead")];

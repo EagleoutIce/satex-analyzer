@@ -38,6 +38,10 @@ const SPLIT_BOX_PATHS: usize = 16;
 /// a few hundred (soul's word loop); room for the scrbook page code.
 const SOUL_CLEARPAGE_FORKS: u64 = 2_000;
 
+/// Forks of the pointer fixture: 14 measured on 2026-12-12, with room. A storm
+/// over an unknown file name runs to the line budget.
+const CUT_POINTER_FORKS: u64 = 50;
+
 /// Diagnostics that mean the run was cut short.
 const CUT_CODES: [&str; 3] = ["limit-reached", "budget-exhausted", "analysis-ended-early"];
 
@@ -891,6 +895,28 @@ fn cut_widened_fp_read_back_reaches_the_end() {
     let text = meaning.as_ref().and_then(|m| m.as_macro()).map(|m| m.replacement_text.clone()).unwrap_or_default();
     let fp = satex::engine::tex::detokenize(&text, &a.interner);
     assert!(fp.starts_with("\\s__fp \\__fp_chk:w "), "the fp lost its shape: {fp}");
+}
+
+/// Intuition: a cut widens what its region wrote, but a macro whose text
+/// is exactly one known name (microtype's `\MT@font`) stays exactly one of
+/// those names, as a widened text keeps a length all its texts share. So
+/// `\string` of it under `\escapechar=-1` spells the name, and the file
+/// tests read known names (for two names, their shared start). Bug (a thesis, a pgf picture in a
+/// `\savebox` argument cut mid-way): the pointer became "these names, any
+/// number", `\string` printed unknown text, and `\IfFileExists{mt-…}`
+/// forked at every step of l3file (110k forks, cut at the line budget).
+#[test]
+fn a_cut_keeps_a_pointer_to_one_name() {
+    if !installed() {
+        return;
+    }
+    let root = dir("cut_keeps_one_name_pointer");
+    let path = root.join("main.tex");
+    let source = std::fs::read_to_string(&path).expect("fixture source");
+    let a = Machine::analyze(&source, Some(&path), &crate::support::discover(&root));
+    assert!(defined(&a, "SatexReachedEnd"), "{}", crate::support::presence(&a, "SatexReachedEnd"));
+    assert!(defined(&a, "Spelled"), "\\string spelled no name: {}", crate::support::presence(&a, "Spelled"));
+    assert!(a.forks <= CUT_POINTER_FORKS, "{} forks, budget {CUT_POINTER_FORKS}", a.forks);
 }
 
 /// The diagnostic codes of `a` with their counts, for failure messages.

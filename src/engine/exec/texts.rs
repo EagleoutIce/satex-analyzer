@@ -153,6 +153,15 @@ impl Machine<'_> {
                 if self.split_one_of(token) {
                     return self.produce_text(kind, by, span);
                 }
+                // One of several names where no path may part: one of their
+                // spellings, not unknown text (microtype's `\MT@font` read
+                // past a fork backstop).
+                if kind == TextOf::String
+                    && let Some(texts) = self.spellings_of_one_of(token, by)
+                {
+                    let token = self.one_of(texts, token.span);
+                    return self.unread(token);
+                }
                 // tex.web §§ 358, 227: an expandable token behind `\noexpand`'s
                 // marker is `relax`, printed `\relax`.
                 if kind == TextOf::Meaning
@@ -573,6 +582,29 @@ impl Machine<'_> {
     }
 
     /// `\escapechar` as a character. `Some(None)` names none, `None` is unknown.
+    /// What `\string` (`by`) prints for each name a one-of token stands for,
+    /// when each of its texts is one known name and `\escapechar` is known.
+    fn spellings_of_one_of(&mut self, t: Token, by: Sym) -> Option<Vec<Rc<[Token]>>> {
+        let texts = self.one_of_members(t)?;
+        let escape = match self.name(self.env.identity(by)) == "csstring" {
+            true => None,
+            false => self.escape_state()?,
+        };
+        let mut out = Vec::with_capacity(texts.len());
+        for text in texts {
+            let [x] = &text[..] else { return None };
+            let name = self.name(x.cs()?);
+            // A marker stands for text; an empty name prints `\csname\endcsname`.
+            if name.is_empty() || name.starts_with(|c: char| c < ' ') {
+                return None;
+            }
+            let spelled =
+                format!("{}{}", escape.map(String::from).unwrap_or_default(), crate::engine::tex::printed_name(name));
+            out.push(self.text_tokens(&spelled, x.span).into());
+        }
+        Some(out)
+    }
+
     pub(crate) fn escape_state(&mut self) -> Option<Option<char>> {
         let sym = self.intern("escapechar");
         self.env.value(sym).as_int().map(|code| u8::try_from(code).ok().map(char::from))
