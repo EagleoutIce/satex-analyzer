@@ -2685,3 +2685,130 @@ fn a_scale_by_an_unknown_ratio_reads_a_number() {
         ["missing-number", "illegal-unit"].iter().flat_map(|c| crate::support::diagnosed(&a, c)).collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// Loop detection on demand (`limits.loop_watch_after`): a lone path on known values runs as TeX
+/// runs it, so the call sites' loop checks there change nothing but when a loop TeX never leaves
+/// is ended. Each test runs a source watched always (`0`), on demand (the default) and never
+/// (`u64::MAX`, the line budget of [`satex::analysis::machine::Machine::charge`] alone).
+mod loop_watch {
+    use super::{CUT_STEPS, INPUTS, cfg};
+    use satex::analysis::machine::{Analysis, Machine};
+    use satex::project::config::Config;
+
+    const ALWAYS: u64 = 0;
+    const NEVER: u64 = u64::MAX;
+
+    fn run(source: &str, after: u64) -> Analysis {
+        let mut c = cfg(2_000_000);
+        c.limits.loop_watch_after = after;
+        Machine::analyze(source, None, &c)
+    }
+
+    fn codes(a: &Analysis) -> Vec<String> {
+        let mut c: Vec<String> = a.facts.diagnostics.iter().map(|d| d.code.to_string()).collect();
+        c.sort();
+        c
+    }
+
+    /// The default the tests below lean on: a few hundred rounds of a tight loop.
+    fn default_after() -> u64 {
+        Config::default().limits.loop_watch_after
+    }
+
+    /// Intuition: finite loops on known values end where TeX ends them, watched or not.
+    /// `\loop…\repeat`, a tail recursion, a recursion nesting in conditionals and a mutual
+    /// recursion each run far past `loop_watch_after` steps; every setting reaches the
+    /// exact count with the same findings. Pins that
+    /// skipping the checks never cuts (or fails to cut) a loop TeX ends.
+    #[test]
+    fn concrete_loops_end_alike_watched_or_not() {
+        let loops = [
+            (
+                "loop repeat",
+                r"\def\loop#1\repeat{\def\body{#1}\iterate}\def\iterate{\body\let\next\iterate\else\let\next\relax\fi\next}\let\repeat\fi
+                  \loop\advance\count1 1 \ifnum\count1<5000 \repeat",
+                5000,
+            ),
+            ("tail recursion", r"\def\a{\advance\count1 1 \ifnum\count1<5000 \expandafter\a\fi}\a", 5000),
+            ("nesting recursion", r"\def\a{\advance\count1 1 \ifnum\count1<90 \a\fi}\a", 90),
+            ("mutual recursion", r"\def\b{\a}\def\a{\advance\count1 1 \ifnum\count1<5000 \expandafter\b\fi}\a", 5000),
+        ];
+        for (what, body, n) in loops {
+            let source = format!(r"{}{body}\ifnum\count1={n} \def\exact{{}}\fi\def\done{{}}", crate::support::PRELUDE);
+            let runs = [ALWAYS, default_after(), NEVER].map(|after| run(&source, after));
+            for (a, after) in runs.iter().zip([ALWAYS, default_after(), NEVER]) {
+                assert!(crate::support::defined(a, "exact"), "{what}, after {after}: {:?}", codes(a));
+                assert!(crate::support::defined(a, "done"), "{what}, after {after}");
+                assert!(a.steps > default_after(), "{what}: the loop is too short to test anything");
+                assert_eq!(codes(a), codes(&runs[0]), "{what}, after {after}");
+            }
+        }
+    }
+
+    /// Intuition: a loop on known values whose counter turns unknown midway (read from
+    /// `\pdfelapsedtime`) approximates, and from then on the checks watch it at once: it
+    /// converges and the run reads on, as when watched from the start, never left to the
+    /// line budget. Pins the hand-over from unwatched to watched rounds of one site.
+    #[test]
+    fn a_loop_whose_key_turns_unknown_midway_is_watched() {
+        let source = format!(
+            r"{}\def\a{{\advance\count1 1 \ifnum\count1=3000 \count1=\pdfelapsedtime\fi
+              \ifnum\count1<6000 \expandafter\a\fi}}\a\def\done{{}}",
+            crate::support::PRELUDE
+        );
+        for after in [ALWAYS, default_after(), NEVER] {
+            let a = run(&source, after);
+            let codes = codes(&a);
+            assert!(crate::support::maybe_defined(&a, "done"), "after {after}: {codes:?}");
+            assert!(!codes.iter().any(|c| c == "limit-reached" || c == "budget-exhausted"), "after {after}: {codes:?}");
+        }
+    }
+
+    /// Intuition: a loop TeX never leaves, in a state it was in before (`\def\a{\a}`) or
+    /// stacking deeper (`\def\a{\a x}` in an `\edef`), is still ended by the checks with the
+    /// report of a watched run, only up to `loop_watch_after` steps later. With the checks off
+    /// the line budget ends it. Pins that the checks resume on a source that stands still.
+    #[test]
+    fn an_endless_loop_is_reported_as_when_watched() {
+        for body in [r"\def\a{\a}\a", r"\def\a{\a x}\edef\b{\a}", r"\def\b{\b x}\def\a{\b\a y}\edef\c{\a}"] {
+            let source = format!(r"{}{body}\def\done{{}}", crate::support::PRELUDE);
+            let (watched, lazy) = (run(&source, ALWAYS), run(&source, default_after()));
+            assert_eq!(codes(&lazy), codes(&watched), "{body}");
+            assert!(lazy.steps < default_after() + CUT_STEPS, "{body}: {} steps", lazy.steps);
+            let off = run(&source, NEVER);
+            assert!(off.steps <= 2_000_000 + 1, "{body}: {} steps", off.steps);
+        }
+    }
+
+    /// Intuition: a loop TeX never leaves that never meets a state twice (a counter goes up)
+    /// is no loop the checks see: the line budget ([`Machine::charge`]) ends it, watched or
+    /// not, with the same report, and the text after it is read.
+    #[test]
+    fn an_endless_counting_loop_ends_at_the_line_budget() {
+        let source = format!(r"{}\def\spin{{\advance\count1 by 1 \spin}}\spin\def\done{{}}", crate::support::PRELUDE);
+        let (watched, lazy) = (run(&source, ALWAYS), run(&source, default_after()));
+        assert!(!watched.facts.diagnostics.is_empty(), "the endless loop was not reported");
+        assert_eq!(codes(&lazy), codes(&watched));
+        assert!(lazy.steps <= 2_000_000 + 1, "{} steps", lazy.steps);
+    }
+
+    /// Intuition: the never-hang guarantee does not rest on the loop checks. Every
+    /// pathological input of [`INPUTS`] (growing texts, groups, `\scantokens`, …) ends within
+    /// its step budget with the checks off on known values.
+    #[test]
+    fn pathological_input_ends_at_the_budget_unwatched() {
+        for &(what, source) in INPUTS {
+            let mut c = cfg(200_000);
+            c.limits.loop_watch_after = NEVER;
+            let steps = std::thread::scope(|s| {
+                std::thread::Builder::new()
+                    .stack_size(256 << 20)
+                    .spawn_scoped(s, || Machine::analyze(source, None, &c).steps)
+                    .unwrap()
+                    .join()
+                    .unwrap()
+            });
+            assert!(steps <= 200_000 + 1, "{what}: {steps} steps past the budget");
+        }
+    }
+}

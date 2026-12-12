@@ -271,6 +271,11 @@ pub struct Limits {
         /// path is ended (the only path is summarized instead): TeX repeats
         /// that state forever; 0 never ends one.
     pub cycle_after: u16 = 2,
+        /// How many steps a lone path on known values may run while no source is read
+        /// before the call sites' loop checks watch it, from then on in windows of a share of
+        /// the stretch. TeX runs such a path as satex does, so the checks only end a loop TeX
+        /// never leaves, later. 0 = always.
+    pub loop_watch_after: u64 = 1_000,
         /// How many possible meanings a name keeps after branches merge. Past
         /// them its meaning is unknown.
     pub meaning_set: u16 = 8 => precision,

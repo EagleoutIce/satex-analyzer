@@ -215,7 +215,51 @@ impl<'a> Machine<'a> {
         node: Option<NodeId>,
         arguments: Vec<Box<[Token]>>,
     ) {
-        self.count_site(name, span, meaning, node, arguments, |_| ());
+        let watch = self.watch_loops(None);
+        self.count_site(name, span, meaning, node, arguments, watch, |_| ());
+    }
+
+    /// Whether the loop checks run at this call. A lone path that approximated nothing and took
+    /// no arm of a split runs as TeX runs it (an arm may hold unknown values its test did not
+    /// pin, so it is no run of TeX's): no check changes what it does but end a loop TeX never leaves (a cut, or
+    /// `endless-loop`). So they wait until the source has stood still for
+    /// `limits.loop_watch_after` steps. Then they watch in windows: the first
+    /// `1 / 2^`[`WATCH_SHARE`] of each doubling of that stretch, so a window spans more rounds
+    /// of a loop each time and one TeX never leaves is ended with the report of a watched run,
+    /// at most some constant factor of steps later. A long finite computation pays the checks
+    /// for that share only. [`Machine::charge`] bounds the line whatever they do. Paths apart,
+    /// an approximation, a package
+    /// being recorded, a pending loop cut or a call of `sym` open more than `recursion_depth`
+    /// times (a nesting recursion meets `expansion_depth` long before the source stood still)
+    /// watch at once. The sites then start over ([`LoopWatch::since`]): the rounds run
+    /// unwatched never reached them.
+    pub(super) fn watch_loops(&mut self, sym: Option<Sym>) -> bool {
+        let (apart, files) = (self.on_paths(), self.file_calls.len());
+        let (steps, w) = (self.out.steps, &mut self.loop_watch);
+        if w.reread > files {
+            w.reread = 0;
+        }
+        // A file opened again inside itself (`\input` in its own expansion) is read again, not on.
+        if w.progress != self.source_progress {
+            w.progress = self.source_progress;
+            if w.reread == 0 {
+                w.quiet_from = steps;
+            }
+        }
+        let after = self.limits.loop_watch_after;
+        let watch = !self.lone
+            || apart
+            || self.approximated
+            || self.package_capture.is_some()
+            || self.loop_cut.is_some()
+            || after == 0
+            || window(steps.wrapping_sub(w.quiet_from), after)
+            || sym.is_some_and(|s| self.expanding.get(s.0 as usize).is_some_and(|&n| n > self.limits.recursion_depth));
+        if watch && w.off {
+            w.since = steps;
+        }
+        w.off = !watch;
+        watch
     }
 
     /// [`Machine::count_expansion`], giving what `f` reads of the site as counted: no second lookup.
@@ -226,6 +270,7 @@ impl<'a> Machine<'a> {
         meaning: MeaningKind,
         node: Option<NodeId>,
         arguments: Vec<Box<[Token]>>,
+        watch: bool,
         f: impl FnOnce(&Site) -> R,
     ) -> R {
         // A join left the name undefined on some arm (env.rs `join`): it runs
@@ -245,7 +290,8 @@ impl<'a> Machine<'a> {
         };
         self.note_site(span, name, self.mode);
         self.note_use(calls::Use::Expansion(span, name), 1);
-        let progress = self.site_progress();
+        // Unwatched, the loop checks' counters stand ([`Machine::watch_loops`]).
+        let progress = if watch { self.site_progress() } else { 0 };
         // The macro whose text held the call, as its vertex was made: a list
         // used up by the call's last token has ended since (tex.web § 390).
         // Only a new fact needs it: a site met again keeps its first.
@@ -269,6 +315,12 @@ impl<'a> Machine<'a> {
             let count =
                 self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
             capture.log.touched.insert((span, name), (fact, count));
+        }
+        if !watch && let Some(site) = self.expansion_sites.get(&(span, name)) {
+            let previous = &mut self.out.facts.expansions[site.fact()];
+            previous.count = previous.count.saturating_add(1);
+            previous.mode = previous.mode.union(self.mode);
+            return f(site);
         }
         let (active, written) = (self.open_depth(name) > 0, self.env.assignments);
         self.note_recent_site((span, name), progress);
@@ -297,14 +349,19 @@ impl<'a> Machine<'a> {
         }
         let made = fact(self, 1, arguments);
         let fact = self.out.facts.expansions.len();
-        let site = Site {
-            repeats: 1,
-            progress,
-            source: self.source_progress,
-            unread: 1,
-            recent: self.env.assignments,
-            saved: u32::try_from(self.undo.len()).unwrap_or(u32::MAX),
-            ..Site::fresh(fact)
+        let saved = u32::try_from(self.undo.len()).unwrap_or(u32::MAX);
+        // Unwatched, a site is met as if for the first time when the checks next watch it.
+        let site = match watch {
+            true => Site {
+                repeats: 1,
+                progress,
+                source: self.source_progress,
+                unread: 1,
+                recent: self.env.assignments,
+                saved,
+                ..Site::fresh(fact)
+            },
+            false => Site { saved, ..Site::fresh(fact) },
         };
         if self.undo_mark != NO_UNDO {
             self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
@@ -728,51 +785,58 @@ impl<'a> Machine<'a> {
         // tail-recursive loop would have already consumed the next round's
         // tokens, and with them the rest of the file.
         self.end_used_up_lists();
-        let depth = self.open_depth(sym);
-        // A round that finds the input under the last round read on (popped,
-        // replaced or read further) begins a new recursion: a cut widens only
-        // what was written since. The source line need not have moved.
-        // The repeat count only counts while the source position does not move.
-        // Otherwise a site that tripped once would stay tripped (it once stopped
-        // `\DeclareMathSymbol` after 32 calls).
-        let progress = self.site_progress();
-        let repeats = self.expansion_sites.get_mut(&(span, sym)).and_then(|site| {
-            if site.rest.under.0 != u32::MAX && site.rest.under.1 != input_at(&self.input, site.rest.under.0 as usize) {
-                site.save((span, sym), &mut self.undo, self.undo_mark, false);
-                (site.recent, site.rest.under.0) = (self.env.assignments, u32::MAX);
+        let watch = self.watch_loops(Some(sym));
+        if watch {
+            let depth = self.open_depth(sym);
+            // A round that finds the input under the last round read on (popped,
+            // replaced or read further) begins a new recursion: a cut widens only
+            // what was written since. The source line need not have moved.
+            // The repeat count only counts while the source position does not move.
+            // Otherwise a site that tripped once would stay tripped (it once stopped
+            // `\DeclareMathSymbol` after 32 calls).
+            let progress = self.site_progress();
+            let repeats = self.expansion_sites.get_mut(&(span, sym)).and_then(|site| {
+                if site.rest.under.0 != u32::MAX
+                    && site.rest.under.1 != input_at(&self.input, site.rest.under.0 as usize)
+                {
+                    site.save((span, sym), &mut self.undo, self.undo_mark, false);
+                    (site.recent, site.rest.under.0) = (self.env.assignments, u32::MAX);
+                }
+                (site.progress == progress).then_some(site.repeats)
+            });
+            if repeats.is_some() {
+                self.note_recent_site((span, sym), progress);
             }
-            (site.progress == progress).then_some(site.repeats)
-        });
-        if repeats.is_some() {
-            self.note_recent_site((span, sym), progress);
-        }
-        let site = repeats.unwrap_or(0);
-        // On an approximated path, a call site open more than `recursion_depth`
-        // times at once is a recursion over unknown values that nests instead
-        // of reading on, and no round would end it. With known values it runs
-        // as in TeX.
-        let rounds = usize::from(self.limits.recursion_depth);
-        if usize::from(depth) > rounds && self.approximated {
-            let graph = &self.out.graph;
-            let here =
-                self.file_calls().iter().filter(|(s, n)| *s == sym && graph.vertex(*n).is_some_and(|v| v.span == span));
-            let nested = here.count();
-            if nested > rounds {
-                self.cut_call(sym, span, "recursion_depth", true, format!("open {nested} times at this call"));
+            let site = repeats.unwrap_or(0);
+            // On an approximated path, a call site open more than `recursion_depth`
+            // times at once is a recursion over unknown values that nests instead
+            // of reading on, and no round would end it. With known values it runs
+            // as in TeX.
+            let rounds = usize::from(self.limits.recursion_depth);
+            if usize::from(depth) > rounds && self.approximated {
+                let graph = &self.out.graph;
+                let here = self
+                    .file_calls()
+                    .iter()
+                    .filter(|(s, n)| *s == sym && graph.vertex(*n).is_some_and(|v| v.span == span));
+                let nested = here.count();
+                if nested > rounds {
+                    self.cut_call(sym, span, "recursion_depth", true, format!("open {nested} times at this call"));
+                    return;
+                }
+            }
+            if depth >= self.limits.expansion_depth || site > self.limits.site_expansions {
+                let key = if depth >= self.limits.expansion_depth { "expansion_depth" } else { "site_expansions" };
+                let nested = depth >= self.limits.expansion_depth;
+                self.cut_call(
+                    sym,
+                    span,
+                    key,
+                    nested,
+                    format!("re-entered {depth} times, expanded {site} times at this call"),
+                );
                 return;
             }
-        }
-        if depth >= self.limits.expansion_depth || site > self.limits.site_expansions {
-            let key = if depth >= self.limits.expansion_depth { "expansion_depth" } else { "site_expansions" };
-            let nested = depth >= self.limits.expansion_depth;
-            self.cut_call(
-                sym,
-                span,
-                key,
-                nested,
-                format!("re-entered {depth} times, expanded {site} times at this call"),
-            );
-            return;
         }
 
         self.scan_abandoned = false;
@@ -876,8 +940,7 @@ impl<'a> Machine<'a> {
         let resolved = MeaningKind::Macro(definition.unwrap_or(node));
         // The site as the rest of this call finds it: nothing before the round's own update
         // below writes it.
-        let last = self.count_site(sym, span, resolved, Some(node), recorded, Site::clone);
-        let visits = last.repeats;
+        let last = self.count_site(sym, span, resolved, Some(node), recorded, watch, |s| watch.then(|| s.clone()));
         self.note_repeated_load(sym, &arguments);
         let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);
         // A kept effect compares arguments by their characters: none for ambient ones.
@@ -889,189 +952,206 @@ impl<'a> Machine<'a> {
             return;
         }
         let unknown_operands = arguments.iter().any(|a| self.has_unknown(a));
+        // Unknown text the call walks is a loop key that may stop changing: watched either way.
+        if watch || unknown_operands {
+            let mut last = match last {
+                Some(last) => last,
+                None => self.expansion_sites.get(&(span, sym)).cloned().expect("the call was counted"),
+            };
+            // A rest from before the last unwatched rounds missed them: the site starts over.
+            let stale = last.rest.stepped < self.loop_watch.since;
+            if stale {
+                last.rest = Rest::default();
+            }
+            let visits = last.repeats;
 
-        let depth = self.open_depth(sym);
-        // Compare this expansion's arguments with the last one at this site. A
-        // recursion that re-enters the same site without reading further only
-        // terminates if its arguments get smaller.
-        let size: usize = arguments.iter().map(Vec::len).sum();
-        let below = last.rest.levels;
-        let (shape, levels, under, vague) = self.call_shape_hash(&arguments, below);
-        let nest = (self.conds.len(), self.env.depth());
-        let effective = self.env.effective;
-        let rewritten = self.rewrites_last_round((span, sym), &last, shape, nest);
-        let below_mark = input_mark(&self.input);
-        let (other, assigned) = (effective - self.env.slot_changes, self.env.assignments);
-        let (shrinking, unread, deeper, cycled, vagued, since) = match self.expansion_sites.get_mut(&(span, sym)) {
-            Some(site) => {
-                let since = site.rest.assigned;
-                site.save((span, sym), &mut self.undo, self.undo_mark, true);
-                let rest = &mut *site.rest;
-                let outside = nest.0 >= rest.nest.0 && nest.1 >= rest.nest.1;
-                // Deeper on the input stack, with the last round's input still
-                // unread below what that round left on top, and nothing written
-                // since: this round reads what the last one did and stacks the
-                // same again (tex.web § 366).
-                let stacked = under == Some(rest.shape) && levels > rest.levels && rest.effective == effective;
-                // At a shallower scan than the last round: nested scans are
-                // unwinding (l3fp's `\__fp_fixed_div_int_pack:Nw` closes one
-                // `\numexpr` each time), which ends with the scans. The count is
-                // kept, so a recursion that dips between rounds still counts.
-                let unwinding = self.step_depth < rest.scans;
-                // Deeper in groups only counts inside the last round's innermost
-                // group: a sibling path met the site in groups of its own.
-                let inside = self.env.group_id_at(rest.nest.1) == rest.group;
-                let grew = outside && inside && !unwinding && (stacked || rest.shape == shape && nest != rest.nest);
-                rest.deeper = if grew {
-                    rest.deeper + 1
-                } else if unwinding {
-                    rest.deeper
-                } else {
-                    0
-                };
-                rest.stacked = if grew && stacked { rest.stacked + 1 } else { 0 };
-                let same = rest.shape == shape
-                    && nest == rest.nest
-                    && (rest.effective == effective || rewritten)
-                    && rest.scans == self.step_depth;
-                // Only fresh rests differ: the round split them off the text it walks.
-                let alike = vague.is_some_and(|v| v == rest.vague)
-                    && shape != rest.shape
-                    && nest == rest.nest
-                    && rest.scans == self.step_depth;
-                rest.vagued = if alike { rest.vagued + 1 } else { 0 };
-                rest.vague = vague.unwrap_or(0);
-                rest.scans = self.step_depth;
-                rest.cycled = if same { rest.cycled + 1 } else { 0 };
-                (rest.shape, rest.levels, rest.nest, rest.effective) = (shape, levels, nest, effective);
-                rest.group = self.env.group_id();
-                (rest.other, rest.assigned, rest.under, rest.stepped) = (other, assigned, below_mark, self.out.steps);
-                let shrank = size < std::mem::replace(&mut rest.size, size);
-                (shrank, site.unread, (rest.deeper, rest.stacked), rest.cycled, rest.vagued, since)
-            }
-            None => (true, 1, (0, 0), 0, 0, u64::MAX),
-        };
-        // The state of the last round again, through an arm `page_arm`
-        // assumed: the next meeting of that choice takes the exit, no cut.
-        let flipped = (cycled > 0 || vagued > 0) && self.flip_page_arm(last.rest.stepped);
-        if !flipped && self.loop_cut.take_if(|s| *s == sym).is_some() {
-            self.cut_call(
-                sym,
-                span,
-                "cycle_after",
-                false,
-                "it carries a loop that meets a state it was in before".into(),
-            );
-            return;
-        }
-        // A state seen before repeats forever (tex.web § 366). The path ends if
-        // another one waits; otherwise it is summarized and the run continues.
-        if !flipped && self.limits.cycle_after > 0 && cycled >= u32::from(self.limits.cycle_after) {
-            let alone = !self.on_paths() || self.waiting == 0;
-            self.diagnose(
-                Severity::Warning,
-                "endless-loop",
-                span,
-                format!("\\{} meets the state it was in before: possible endless loop", self.name(sym)),
-            );
-            // A call in a loop's body (`\null` in `\@whilesw`) repeats with
-            // the loop, and cutting it leaves the loop running. The loop is
-            // the outermost expansion opened since this call's last round. A
-            // carrier that is not called again leaves the cut to the next
-            // round here.
-            let carrier = self.loop_carrier(since);
-            match (alone, carrier) {
-                (true, Some(carrier)) if carrier != sym && cycled == u32::from(self.limits.cycle_after) => {
-                    self.loop_cut = Some(carrier)
+            let depth = self.open_depth(sym);
+            // Compare this expansion's arguments with the last one at this site. A
+            // recursion that re-enters the same site without reading further only
+            // terminates if its arguments get smaller.
+            let size: usize = arguments.iter().map(Vec::len).sum();
+            let below = last.rest.levels;
+            let (shape, levels, under, vague) = self.call_shape_hash(&arguments, below);
+            let nest = (self.conds.len(), self.env.depth());
+            let effective = self.env.effective;
+            let rewritten = self.rewrites_last_round((span, sym), &last, shape, nest);
+            let below_mark = input_mark(&self.input);
+            let (other, assigned) = (effective - self.env.slot_changes, self.env.assignments);
+            let (shrinking, unread, deeper, cycled, vagued, since) = match self.expansion_sites.get_mut(&(span, sym)) {
+                Some(site) => {
+                    site.save((span, sym), &mut self.undo, self.undo_mark, true);
+                    if stale {
+                        site.rest = Rest::default();
+                    }
+                    let since = site.rest.assigned;
+                    let rest = &mut *site.rest;
+                    let outside = nest.0 >= rest.nest.0 && nest.1 >= rest.nest.1;
+                    // Deeper on the input stack, with the last round's input still
+                    // unread below what that round left on top, and nothing written
+                    // since: this round reads what the last one did and stacks the
+                    // same again (tex.web § 366).
+                    let stacked = under == Some(rest.shape) && levels > rest.levels && rest.effective == effective;
+                    // At a shallower scan than the last round: nested scans are
+                    // unwinding (l3fp's `\__fp_fixed_div_int_pack:Nw` closes one
+                    // `\numexpr` each time), which ends with the scans. The count is
+                    // kept, so a recursion that dips between rounds still counts.
+                    let unwinding = self.step_depth < rest.scans;
+                    // Deeper in groups only counts inside the last round's innermost
+                    // group: a sibling path met the site in groups of its own.
+                    let inside = self.env.group_id_at(rest.nest.1) == rest.group;
+                    let grew = outside && inside && !unwinding && (stacked || rest.shape == shape && nest != rest.nest);
+                    rest.deeper = if grew {
+                        rest.deeper + 1
+                    } else if unwinding {
+                        rest.deeper
+                    } else {
+                        0
+                    };
+                    rest.stacked = if grew && stacked { rest.stacked + 1 } else { 0 };
+                    let same = rest.shape == shape
+                        && nest == rest.nest
+                        && (rest.effective == effective || rewritten)
+                        && rest.scans == self.step_depth;
+                    // Only fresh rests differ: the round split them off the text it walks.
+                    let alike = vague.is_some_and(|v| v == rest.vague)
+                        && shape != rest.shape
+                        && nest == rest.nest
+                        && rest.scans == self.step_depth;
+                    rest.vagued = if alike { rest.vagued + 1 } else { 0 };
+                    rest.vague = vague.unwrap_or(0);
+                    rest.scans = self.step_depth;
+                    rest.cycled = if same { rest.cycled + 1 } else { 0 };
+                    (rest.shape, rest.levels, rest.nest, rest.effective) = (shape, levels, nest, effective);
+                    rest.group = self.env.group_id();
+                    (rest.other, rest.assigned, rest.under, rest.stepped) =
+                        (other, assigned, below_mark, self.out.steps);
+                    let shrank = size < std::mem::replace(&mut rest.size, size);
+                    (shrank, site.unread, (rest.deeper, rest.stacked), rest.cycled, rest.vagued, since)
                 }
-                (true, _) => {
-                    return self.cut_call(
-                        sym,
-                        span,
-                        "cycle_after",
-                        false,
-                        "it meets the state it was in before".into(),
-                    );
-                }
-                (false, _) => return self.end_path(),
-            }
-        }
-        // The state of the last round but for the rests of unknown text the
-        // call walks, `widen_after` rounds in a row: a loop over unknown text
-        // that need not fork. Cut like a loop (forced convergence), never an
-        // endless loop: TeX may end it.
-        // At least one repeat: `widen_after: 0` must not cut calls that never recurred.
-        // A call in a loop's body is cut through its loop, as above: cut alone, it is cut
-        // again each pass and the loop never ends (an `\ior_map_inline:Nn` over lines of
-        // unknown text).
-        let after = u32::from(self.limits.widen_after).max(1);
-        if !flipped && vagued >= after {
-            match self.loop_carrier(since) {
-                Some(carrier) if carrier != sym && vagued == after => self.loop_cut = Some(carrier),
-                _ => {
-                    let reason = "re-entered in the state it was in but for which unknown text it walks".into();
-                    return self.cut_call(sym, span, "widen_after", false, reason);
-                }
-            }
-        }
-        // Same arguments and input, only deeper in conditionals or groups each
-        // time: every round repeats the last, so none ends it.
-        let (deeper, stacked) = deeper;
-        let nesting = deeper > u32::from(self.limits.widen_after);
-        // A re-entry with an abandoned scan and no shrinking argument looks in
-        // the same place again, so widen at `recursion_depth`, not the site bound.
-        let rounds = u32::from(self.limits.recursion_depth);
-        // A quark (`\q_nil`) expands to itself: a fixed point, cut after `rounds`.
-        let self_fixed_point = arguments.is_empty()
-            && m.replacement_text.len() == 1
-            && matches!(m.replacement_text[0].tok, Tok::Cs(s) if s == sym);
-        // `abandoned` cuts even while the arguments shrink: the remainder of a
-        // guessed split can shrink forever (a corrupted `array` column preamble).
-        let stuck = nesting
-            || (abandoned && visits > rounds && visits <= self.limits.site_expansions)
-            || (self_fixed_point && !shrinking && visits > rounds && visits <= self.limits.site_expansions);
-        // A recursion that assigns in every round escapes `repeats`, so also
-        // count rounds that read nothing new (tex.web § 366). The factor 16 was
-        // measured.
-        let never_read = self.limits.site_expansions.saturating_mul(16);
-        let spinning = self.approximated && unread > never_read;
-        if depth >= self.limits.expansion_depth || visits > self.limits.site_expansions || stuck || spinning {
-            // No counts in the message, so the same cut met again is one finding.
-            let reason = if depth >= self.limits.expansion_depth {
-                "re-entered past limits.expansion_depth".to_string()
-            } else if spinning {
-                "expanded again and again without reading on, whatever it assigned".to_string()
-            } else if nesting {
-                "re-entered with the same arguments and input, nested deeper each time".to_string()
-            } else if self_fixed_point {
-                "expanded again and again into itself".to_string()
-            } else if stuck {
-                "expanded again and again without finding the delimiter its argument ends at".to_string()
-            } else {
-                "expanded past limits.site_expansions without reading on".to_string()
+                None => (true, 1, (0, 0), 0, 0, u64::MAX),
             };
-            let key = match () {
-                _ if depth >= self.limits.expansion_depth => "expansion_depth",
-                _ if stuck => "recursion_depth",
-                _ => "site_expansions",
-            };
-            // Every round the same, in the same state, each on the last one's
-            // input: on a path TeX takes this never returns, and TeX's stacks
-            // overflow (tex.web § 94), a fatal error.
-            if nesting && stacked > u32::from(self.limits.widen_after) {
-                let msg = format!("TeX capacity exceeded, sorry (\\{} never returns)", self.name(sym));
-                // on TeX's own path, met with no approximation behind it, the run ends here as TeX's does
-                let certain = self.exact()
-                    && !self.approximated
-                    && self.scratch.approximations == self.scratch.approximations_at_command;
-                let msg = if certain { format!("{msg}: TeX stops here, and so does satex") } else { msg };
-                self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
-                self.cut_call(sym, span, key, true, reason);
-                self.halted |= certain;
+            // The state of the last round again, through an arm `page_arm`
+            // assumed: the next meeting of that choice takes the exit, no cut.
+            let flipped = (cycled > 0 || vagued > 0) && self.flip_page_arm(last.rest.stepped);
+            if !flipped && self.loop_cut.take_if(|s| *s == sym).is_some() {
+                self.cut_call(
+                    sym,
+                    span,
+                    "cycle_after",
+                    false,
+                    "it carries a loop that meets a state it was in before".into(),
+                );
                 return;
             }
-            self.cut_call(sym, span, key, nesting || depth >= self.limits.expansion_depth, reason);
-            return;
+            // A state seen before repeats forever (tex.web § 366). The path ends if
+            // another one waits; otherwise it is summarized and the run continues.
+            if !flipped && self.limits.cycle_after > 0 && cycled >= u32::from(self.limits.cycle_after) {
+                let alone = !self.on_paths() || self.waiting == 0;
+                self.diagnose(
+                    Severity::Warning,
+                    "endless-loop",
+                    span,
+                    format!("\\{} meets the state it was in before: possible endless loop", self.name(sym)),
+                );
+                // A call in a loop's body (`\null` in `\@whilesw`) repeats with
+                // the loop, and cutting it leaves the loop running. The loop is
+                // the outermost expansion opened since this call's last round. A
+                // carrier that is not called again leaves the cut to the next
+                // round here.
+                let carrier = self.loop_carrier(since);
+                match (alone, carrier) {
+                    (true, Some(carrier)) if carrier != sym && cycled == u32::from(self.limits.cycle_after) => {
+                        self.loop_cut = Some(carrier)
+                    }
+                    (true, _) => {
+                        return self.cut_call(
+                            sym,
+                            span,
+                            "cycle_after",
+                            false,
+                            "it meets the state it was in before".into(),
+                        );
+                    }
+                    (false, _) => return self.end_path(),
+                }
+            }
+            // The state of the last round but for the rests of unknown text the
+            // call walks, `widen_after` rounds in a row: a loop over unknown text
+            // that need not fork. Cut like a loop (forced convergence), never an
+            // endless loop: TeX may end it.
+            // At least one repeat: `widen_after: 0` must not cut calls that never recurred.
+            // A call in a loop's body is cut through its loop, as above: cut alone, it is cut
+            // again each pass and the loop never ends (an `\ior_map_inline:Nn` over lines of
+            // unknown text).
+            let after = u32::from(self.limits.widen_after).max(1);
+            if !flipped && vagued >= after {
+                match self.loop_carrier(since) {
+                    Some(carrier) if carrier != sym && vagued == after => self.loop_cut = Some(carrier),
+                    _ => {
+                        let reason = "re-entered in the state it was in but for which unknown text it walks".into();
+                        return self.cut_call(sym, span, "widen_after", false, reason);
+                    }
+                }
+            }
+            // Same arguments and input, only deeper in conditionals or groups each
+            // time: every round repeats the last, so none ends it.
+            let (deeper, stacked) = deeper;
+            let nesting = deeper > u32::from(self.limits.widen_after);
+            // A re-entry with an abandoned scan and no shrinking argument looks in
+            // the same place again, so widen at `recursion_depth`, not the site bound.
+            let rounds = u32::from(self.limits.recursion_depth);
+            // A quark (`\q_nil`) expands to itself: a fixed point, cut after `rounds`.
+            let self_fixed_point = arguments.is_empty()
+                && m.replacement_text.len() == 1
+                && matches!(m.replacement_text[0].tok, Tok::Cs(s) if s == sym);
+            // `abandoned` cuts even while the arguments shrink: the remainder of a
+            // guessed split can shrink forever (a corrupted `array` column preamble).
+            let stuck = nesting
+                || (abandoned && visits > rounds && visits <= self.limits.site_expansions)
+                || (self_fixed_point && !shrinking && visits > rounds && visits <= self.limits.site_expansions);
+            // A recursion that assigns in every round escapes `repeats`, so also
+            // count rounds that read nothing new (tex.web § 366). The factor 16 was
+            // measured.
+            let never_read = self.limits.site_expansions.saturating_mul(16);
+            let spinning = self.approximated && unread > never_read;
+            if depth >= self.limits.expansion_depth || visits > self.limits.site_expansions || stuck || spinning {
+                // No counts in the message, so the same cut met again is one finding.
+                let reason = if depth >= self.limits.expansion_depth {
+                    "re-entered past limits.expansion_depth".to_string()
+                } else if spinning {
+                    "expanded again and again without reading on, whatever it assigned".to_string()
+                } else if nesting {
+                    "re-entered with the same arguments and input, nested deeper each time".to_string()
+                } else if self_fixed_point {
+                    "expanded again and again into itself".to_string()
+                } else if stuck {
+                    "expanded again and again without finding the delimiter its argument ends at".to_string()
+                } else {
+                    "expanded past limits.site_expansions without reading on".to_string()
+                };
+                let key = match () {
+                    _ if depth >= self.limits.expansion_depth => "expansion_depth",
+                    _ if stuck => "recursion_depth",
+                    _ => "site_expansions",
+                };
+                // Every round the same, in the same state, each on the last one's
+                // input: on a path TeX takes this never returns, and TeX's stacks
+                // overflow (tex.web § 94), a fatal error.
+                if nesting && stacked > u32::from(self.limits.widen_after) {
+                    let msg = format!("TeX capacity exceeded, sorry (\\{} never returns)", self.name(sym));
+                    // on TeX's own path, met with no approximation behind it, the run ends here as TeX's does
+                    let certain = self.exact()
+                        && !self.approximated
+                        && self.scratch.approximations == self.scratch.approximations_at_command;
+                    let msg = if certain { format!("{msg}: TeX stops here, and so does satex") } else { msg };
+                    self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+                    self.cut_call(sym, span, key, true, reason);
+                    self.halted |= certain;
+                    return;
+                }
+                self.cut_call(sym, span, key, nesting || depth >= self.limits.expansion_depth, reason);
+                return;
+            }
         }
 
         // The detail is what this exact definition inserts; later definitions
@@ -1408,4 +1488,17 @@ fn input_at(input: &Input, i: usize) -> u64 {
         None => (0, 0),
     };
     a as u64 ^ (b as u64).rotate_left(48)
+}
+
+/// The share of a quiet stretch the loop checks watch, as a power of two ([`Machine::watch_loops`]).
+const WATCH_SHARE: u32 = 3;
+
+/// Whether `quiet` steps without source read fall in a watch window: from `after` on, the first
+/// `1 / 2^WATCH_SHARE` of each band `[after * 2^k, after * 2^(k + 1))`.
+fn window(quiet: u64, after: u64) -> bool {
+    if quiet < after {
+        return false;
+    }
+    let band = after << (quiet / after).ilog2();
+    quiet - band <= band >> WATCH_SHARE
 }

@@ -2462,6 +2462,8 @@ pub struct Machine<'a> {
     /// The expansion that carries a loop whose body met a state it was in
     /// before: cut at its next call.
     loop_cut: Option<Sym>,
+    /// When the call sites' loop checks run ([`Machine::watch_loops`]).
+    loop_watch: LoopWatch,
     /// The body the fast path expanded last, the assignment count then, and how often in a
     /// row it met both again without reading a token ([`Machine::expand_concrete`]).
     fast_loop: (usize, u64, u32),
@@ -3551,6 +3553,23 @@ impl PartialEq for Place {
 
 /// [`Site`]s by call site.
 type Sites = crate::fixed::HotMap<(Span, Sym), Site>;
+
+/// Loop detection on demand. A lone path on known values runs as TeX runs it: a loop check
+/// there only ends a loop TeX never leaves, so it waits until the source has stood still for
+/// `limits.loop_watch_after` steps ([`Machine::watch_loops`]).
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+struct LoopWatch {
+    /// [`Machine::source_progress`] as last seen, and the step it was first seen at.
+    progress: u64,
+    quiet_from: u64,
+    /// The step the checks last began to watch: a site's rest from before then missed rounds.
+    since: u64,
+    /// The depth of open files from which a file already open below was opened again, or 0:
+    /// reading it again is a round of a loop, no progress.
+    reread: usize,
+    /// Whether the last call went unwatched.
+    off: bool,
+}
 
 /// What one call site has done so far.
 /// The fields every expansion reads and writes come first, in one cache line: a primitive's

@@ -3500,6 +3500,16 @@
           ],
           "x-example": "a document with thousands of `\\foreach` loops may need more"
         },
+        "loop_watch_after": {
+          "default": 1000,
+          "description": "how many steps a lone path on known values may run while no source is read before the loop checks watch it, then in windows of a share of the stretch. TeX runs such a path as satex does, so the checks only end a loop TeX never leaves, later. 0 = always",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "a `\\loop` over known counters runs unwatched; `\\def\\a{\\a}\\a` is ended after 1000 steps"
+        },
         "may_run_depth": {
           "default": 3,
           "description": "how many macro levels deep satex follows code a join made unknown to find what it may assign",

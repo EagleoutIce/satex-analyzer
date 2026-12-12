@@ -1983,6 +1983,7 @@ impl Machine<'_> {
             undo_kept: _,
             waiting: _,
             loop_cut: _,
+            loop_watch: _,
             fast_loop: _,
             fast: _,
             apart: _,

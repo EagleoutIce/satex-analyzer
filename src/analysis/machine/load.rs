@@ -284,6 +284,10 @@ impl<'a> Machine<'a> {
         if let Some(path) = resolved.as_ref() {
             self.note_opened(&path.display().to_string());
         }
+        if self.file_calls.iter().any(|&(f, _)| f == id) {
+            let w = &mut self.loop_watch;
+            w.reread = if w.reread == 0 { self.file_calls.len() + 1 } else { w.reread.min(self.file_calls.len() + 1) };
+        }
         self.file_calls.push((id, self.file_call));
         // An `\endinput` still waiting on the line that opened this file
         // belongs to this file now (tex.web § 362), so the file ends after

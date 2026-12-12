@@ -4643,6 +4643,35 @@ fn the_build_reruns_only_for_what_it_read() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Intuition: the loop checks only end loops TeX never leaves, so watching them always
+/// (`limits.loop_watch_after: 0`) or on demand (the default) gives the same build: the same runs
+/// and the same joined lines. Bug: `\edef\X{\N\P}` with LaTeX's `\P` in the first run reads
+/// the kernel's first-aid file again inside itself each round. Each round read file tokens, which
+/// counted as source progress, so the loop was never watched: the run was stopped, the build
+/// ended after one run and `\K` was empty instead of `7`.
+#[test]
+fn loop_checks_on_demand_build_as_when_always_on() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-loop-watch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shift.tex");
+    let source = "\\def\\N{0}\\openin2=\\jobname.lof \\ifeof2 \\else\\closein2 \\input\\jobname.lof \\fi\\immediate\\openout1=\\jobname.lof \\immediate\\write1{\\string\\gdef\\string\\N{\\number\\numexpr\\N+1\\relax}}\\ifnum\\N=0 \\immediate\\write1{\\string\\gdef\\string\\E{}}\\fi\\immediate\\write1{\\string\\gdef\\string\\K{7}}\\immediate\\write1{\\string\\gdef\\string\\P{\\N}}\\edef\\X{\\N\\P}\n";
+    std::fs::write(&path, source).unwrap();
+    let build = |after: u64| {
+        let mut config = crate::support::config();
+        config.limits.loop_watch_after = after;
+        let a = Machine::analyze(source, Some(&path), &config);
+        let bodies: Vec<String> = ["N", "K", "P", "X"].iter().map(|n| crate::support::body(&a, n)).collect();
+        (a.build_runs, bodies)
+    };
+    let (always, lazy) = (build(0), build(satex::project::config::Config::default().limits.loop_watch_after));
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(lazy, always);
+    assert_eq!(always.1[1], "7");
+}
+
 /// Intuition: varioref writes its `N@xvr`/`N@vr` labels only where a `\vpageref` runs, and a
 /// document may guard it by its label being known (Lars' margin references test `\r@⟨key⟩`) and
 /// hide it once a flag it wrote comes back. TeX then writes 0, 3, 0, 0 such labels in its runs and

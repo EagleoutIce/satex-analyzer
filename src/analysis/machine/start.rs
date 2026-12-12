@@ -186,6 +186,7 @@ impl<'a> Machine<'a> {
             undo_kept: 0,
             waiting: 0,
             loop_cut: None,
+            loop_watch: LoopWatch::default(),
             fast_loop: (0, 0, 0),
             fast: Default::default(),
             apart: None,
