@@ -263,11 +263,11 @@ impl<'a> Machine<'a> {
         // it: the package records the fact it would have made, for a run
         // that does not have the site.
         if let (Some(capture), Some(fact)) = (&mut self.package_capture, captured)
-            && self.expansion_sites.get(&(span, name)).is_some_and(|site| site.fact < capture.expansions_start)
+            && self.expansion_sites.get(&(span, name)).is_some_and(|site| site.fact() < capture.expansions_start)
             && !capture.log.touched.contains_key(&(span, name))
         {
             let count =
-                self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact].count);
+                self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
             capture.log.touched.insert((span, name), (fact, count));
         }
         let (active, written) = (self.open_depth(name) > 0, self.env.assignments);
@@ -290,7 +290,7 @@ impl<'a> Machine<'a> {
             let read = self.source_progress;
             site.unread = if site.source == read { site.unread.saturating_add(1) } else { 1 };
             site.source = read;
-            let previous = &mut self.out.facts.expansions[site.fact];
+            let previous = &mut self.out.facts.expansions[site.fact()];
             previous.count = previous.count.saturating_add(1);
             previous.mode = previous.mode.union(self.mode);
             return f(site);

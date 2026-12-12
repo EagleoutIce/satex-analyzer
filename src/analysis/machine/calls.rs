@@ -73,7 +73,9 @@ struct Stand {
     tail: (crate::engine::mode::Last, crate::engine::mode::Dim),
     after: usize,
     conds: (usize, Option<Span>),
-    catcodes: crate::engine::tex::CatcodeTable,
+    /// Shared by the stands taken under one table: most compare by address.
+    #[serde(with = "crate::fixed::shared")]
+    catcodes: Rc<crate::engine::tex::CatcodeTable>,
     pending: (Option<crate::engine::tex::Tok>, [bool; 5], i64),
     /// Whether what it defines is certain ([`Machine::exact`], no choice open).
     certain: (bool, bool),
@@ -228,9 +230,11 @@ impl Memo {
     pub(crate) fn bytes(&self) -> usize {
         use std::mem::size_of_val;
         let tokens = |t: &[Token]| size_of_val(t) + 2 * size_of::<usize>();
-        // The list counts as held by value, as it was before it was shared: the cap admits what it admitted.
+        // The list and the categories count as held by value, as before they were shared: the cap admits what it admitted.
         type List = Option<crate::engine::mode::Natural>;
-        size_of::<Memo>() + size_of::<Option<List>>() - size_of::<Option<Rc<List>>>()
+        type Cats = crate::engine::tex::CatcodeTable;
+        size_of::<Memo>() + size_of::<Option<List>>() - size_of::<Option<Rc<List>>>() + size_of::<Cats>()
+            - size_of::<Rc<Cats>>()
             + self.args.iter().map(|a| tokens(a)).sum::<usize>()
             + (self.reads.len() + self.more.len()) * size_of::<(u32, bool, Option<Binding>)>()
             + size_of_val(&self.kinds[..])
@@ -423,6 +427,16 @@ pub(super) fn recent_uses() -> Box<[usize; 256]> {
     Box::new([0; 256])
 }
 
+/// `now` as one shared table, the last one handed out where equal: kept effects taken
+/// under one table share it, and [`Stand::fits`] compares them by address, not 256 bytes.
+fn shared_catcodes(now: &crate::engine::tex::CatcodeTable) -> Rc<crate::engine::tex::CatcodeTable> {
+    thread_local!(static LAST: std::cell::RefCell<Option<Rc<crate::engine::tex::CatcodeTable>>> = Default::default());
+    LAST.with_borrow_mut(|last| match last {
+        Some(t) if **t == *now => t.clone(),
+        _ => last.insert(Rc::new(now.clone())).clone(),
+    })
+}
+
 /// `uses` once each with how often, in the order first met.
 fn counted<'a>(uses: impl IntoIterator<Item = &'a (Use, u32)>) -> Rc<[(Use, u32)]> {
     type At = std::collections::HashMap<Use, usize, crate::engine::tex::NameHash>;
@@ -546,16 +560,30 @@ fn read_print(value: bool, b: Option<&Binding>) -> u64 {
 /// agrees with, not once per variant. A filter only: [`Machine::stands`] decides.
 #[derive(Debug, Clone)]
 struct Sieve {
-    /// Per node: its edges (name, read for more than its meaning, print, child), and the
-    /// variants whose reads end there.
-    nodes: Vec<(Vec<(u32, bool, u64, usize)>, Vec<Rc<Memo>>)>,
+    /// Per node: its first edge ([`Sieve::NONE`] for none) and the variants whose reads end there.
+    nodes: Vec<(u32, Vec<Rc<Memo>>)>,
+    /// Every node's edges in one list, each linking to its node's next: a variant's chain of
+    /// reads lies in a row, so a lookup walks it without a jump per node.
+    edges: Vec<Edge>,
     /// Variants taken out: past the ones left the tree is built anew.
     gone: usize,
 }
 
+/// A [`Sieve`] edge: a name, read for more than its meaning or not, the print of what it held.
+#[derive(Debug, Clone, Copy)]
+struct Edge {
+    sym: u32,
+    child: u32,
+    next: u32,
+    value: bool,
+    print: u64,
+}
+
 impl Sieve {
+    const NONE: u32 = u32::MAX;
+
     fn of(kept: &[Rc<Memo>]) -> Sieve {
-        let mut sieve = Sieve { nodes: vec![Default::default()], gone: 0 };
+        let mut sieve = Sieve { nodes: vec![(Self::NONE, Vec::new())], edges: Vec::new(), gone: 0 };
         kept.iter().for_each(|m| sieve.insert(m));
         sieve
     }
@@ -566,14 +594,24 @@ impl Sieve {
         // A read of several values ends the path: the variant is a candidate past its prefix.
         let upto = m.more.iter().map(|(i, _)| *i as usize).min().unwrap_or(m.reads.len());
         for (sym, value, b) in &m.reads[..upto] {
-            let edge = (*sym, *value, read_print(*value, b.as_deref()));
-            at = match self.nodes[at].0.iter().find(|e| (e.0, e.1, e.2) == edge) {
-                Some(e) => e.3,
+            let (sym, value, print) = (*sym, *value, read_print(*value, b.as_deref()));
+            let (mut e, mut last) = (self.nodes[at].0, Self::NONE);
+            while let Some(x) = self.edges.get(e as usize)
+                && (x.sym, x.value, x.print) != (sym, value, print)
+            {
+                (last, e) = (e, x.next);
+            }
+            at = match self.edges.get(e as usize) {
+                Some(x) => x.child as usize,
                 None => {
-                    self.nodes.push(Default::default());
-                    let child = self.nodes.len() - 1;
-                    self.nodes[at].0.push((edge.0, edge.1, edge.2, child));
-                    child
+                    let (child, edge) = (self.nodes.len() as u32, self.edges.len() as u32);
+                    self.nodes.push((Self::NONE, Vec::new()));
+                    self.edges.push(Edge { sym, child, next: Self::NONE, value, print });
+                    match last {
+                        Self::NONE => self.nodes[at].0 = edge,
+                        last => self.edges[last as usize].next = edge,
+                    }
+                    child as usize
                 }
             };
         }
@@ -595,18 +633,20 @@ impl Sieve {
     fn candidates(&self, now: impl Fn(u32, bool) -> u64) -> Vec<*const Memo> {
         let (mut found, mut todo) = (Vec::new(), vec![0]);
         while let Some(at) = todo.pop() {
-            let (edges, ends) = &self.nodes[at];
+            let (first, ends) = &self.nodes[at];
+            let mut e = *first;
             found.extend(ends.iter().map(Rc::as_ptr));
             let mut last: Option<(u32, bool, u64)> = None;
-            for &(sym, value, print, child) in edges {
+            while let Some(&Edge { sym, child, next, value, print }) = self.edges.get(e as usize) {
                 let p = match last {
                     Some((s, v, p)) if (s, v) == (sym, value) => p,
                     _ => now(sym, value),
                 };
                 last = Some((sym, value, p));
                 if p == print {
-                    todo.push(child);
+                    todo.push(child as usize);
                 }
+                e = next;
             }
         }
         found
@@ -1941,7 +1981,7 @@ impl Machine<'_> {
             tail: (self.main_tail, self.main_depth),
             after: self.env.after_len(),
             conds: (self.conds.len(), self.conds.last().map(|c| c.at)),
-            catcodes: (*self.catcodes).clone(),
+            catcodes: shared_catcodes(&self.catcodes),
             certain: (self.exact(), self.cds.is_empty()),
             cell: self.cell_base,
             pending: (
@@ -2302,7 +2342,7 @@ impl Machine<'_> {
                 }
                 Use::Definition(..) => continue,
             };
-            let Some(fact) = self.expansion_sites.get(&(at, name)).map(|site| site.fact) else { continue };
+            let Some(fact) = self.expansion_sites.get(&(at, name)).map(|site| site.fact()) else { continue };
             let e = &mut self.out.facts.expansions[fact];
             (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(self.mode));
         }

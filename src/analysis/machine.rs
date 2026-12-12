@@ -3546,7 +3546,10 @@ type Sites = crate::fixed::HotMap<(Span, Sym), Site>;
 #[repr(C)]
 #[cfg_attr(test, derive(PartialEq, Debug))]
 struct Site {
-    fact: usize,
+    /// Its expansion fact. With `saved` beside it a site and its key fill one cache line.
+    fact: u32,
+    /// Where in [`Machine::undo`] the site was last saved ([`Site::save`]).
+    saved: u32,
     /// Expansions since the last one that read something new from a file.
     repeats: u32,
     unread: u32,
@@ -3558,12 +3561,13 @@ struct Site {
     /// [`Env::assignments`] when the recursion through this site began:
     /// a cut widens only what was written after it.
     recent: u64,
-    /// Where in [`Machine::undo`] the site was last saved ([`Site::save`]).
-    saved: u32,
     /// The fields only a macro call reads and writes, shared until written: a site
     /// met by primitives alone keeps none of its own.
     rest: Rest,
 }
+
+// A site with its key fills one cache line of the sites' table.
+const _: () = assert!(std::mem::size_of::<((Span, Sym), Site)>() == 64);
 
 /// The fields of a [`Site`] past its head.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -3672,7 +3676,7 @@ impl Site {
     /// The site as a first expansion finds it.
     fn fresh(fact: usize) -> Site {
         Site {
-            fact,
+            fact: u32::try_from(fact).expect("facts fit u32"),
             repeats: 0,
             progress: u64::MAX,
             source: u64::MAX,
@@ -3710,6 +3714,11 @@ impl Site {
         undo.push(old);
     }
 
+    /// Index of its fact in [`crate::analysis::facts::Facts::expansions`].
+    fn fact(&self) -> usize {
+        self.fact as usize
+    }
+
     fn head(&self) -> SiteHead {
         let Site { fact, repeats, unread, progress, source, recent, saved, .. } = *self;
         SiteHead { fact, repeats, unread, progress, source, recent, saved }
@@ -3725,13 +3734,13 @@ impl Site {
 /// The first fields of a [`Site`], as [`Site::save`] saves them alone.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct SiteHead {
-    fact: usize,
+    fact: u32,
+    saved: u32,
     repeats: u32,
     unread: u32,
     progress: u64,
     source: u64,
     recent: u64,
-    saved: u32,
 }
 
 // Tests switch the check in [`Site::save`] off to compare a run with one that saves the whole site every time.

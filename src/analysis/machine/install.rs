@@ -995,7 +995,7 @@ will look undefined",
     /// Every site as a first expansion finds it.
     pub(in crate::analysis) fn forget_site_rounds(&mut self) {
         self.keep_site_rests();
-        let fresh = self.expansion_sites.iter().map(|(k, s)| (*k, Site::fresh(s.fact)));
+        let fresh = self.expansion_sites.iter().map(|(k, s)| (*k, Site::fresh(s.fact())));
         self.expansion_sites = fresh.collect();
     }
 

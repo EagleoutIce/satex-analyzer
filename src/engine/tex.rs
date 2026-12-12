@@ -998,6 +998,9 @@ pub struct CatcodeTable {
     known: Rc<std::collections::BTreeSet<char>>,
 }
 
+/// Equal tables are equal fields: an `Rc` of one compares by address first.
+impl Eq for CatcodeTable {}
+
 impl PartialEq for CatcodeTable {
     fn eq(&self, other: &Self) -> bool {
         self.ascii == other.ascii

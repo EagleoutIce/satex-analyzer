@@ -2832,7 +2832,7 @@ impl Machine<'_> {
                 }
                 Undo::Head(key, head) => match self.expansion_sites.get_mut(&key) {
                     Some(site) => *site = site.with_head(head),
-                    None => self.expansion_sites.insert_mut(key, Site::fresh(head.fact).with_head(head)),
+                    None => self.expansion_sites.insert_mut(key, Site::fresh(head.fact as usize).with_head(head)),
                 },
                 Undo::Count(i, count) => self.out.facts.diagnostics[i].count = count,
             }

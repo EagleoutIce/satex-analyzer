@@ -278,7 +278,6 @@ impl Machine<'_> {
         self.definition_sites.settle();
         self.call_runs.settle();
         self.out.graph.settle();
-        self.out.calls.index.settle();
     }
 
     /// Whether to take a checkpoint now. Only at a line start in a user's file,
@@ -1051,10 +1050,15 @@ impl Machine<'_> {
                 }
                 continue;
             }
-            let fact =
-                at(n, a, s.fact, c.expansion_sites.get(k).map(|s| s.fact), self.expansion_sites.get(k).map(|s| s.fact));
+            let fact = at(
+                n,
+                a,
+                s.fact(),
+                c.expansion_sites.get(k).map(|s| s.fact()),
+                self.expansion_sites.get(k).map(|s| s.fact()),
+            );
             match fact.ok_or("expansion rows numbered apart")? {
-                fact if fact != s.fact => moved.push((*k, super::Site { fact, ..s.clone() })),
+                fact if fact != s.fact() => moved.push((*k, super::Site { fact: fact as u32, ..s.clone() })),
                 _ => {}
             }
         }

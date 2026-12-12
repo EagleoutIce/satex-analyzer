@@ -3371,7 +3371,7 @@ impl Machine<'_> {
             let key = (span_in(e.span, site), e.name);
             self.note_replayed_site(key, e.mode);
             if let Some(existing) = self.expansion_sites.get(&key) {
-                let fact = existing.fact;
+                let fact = existing.fact();
                 let previous = &mut self.out.facts.expansions[fact];
                 previous.count = previous.count.saturating_add(e.count);
                 previous.mode = previous.mode.union(e.mode);
@@ -3410,10 +3410,8 @@ impl Machine<'_> {
                 mode: e.mode,
                 depth: f.depth,
             });
-            self.expansion_sites.insert_mut(
-                key,
-                Site { fact, repeats: e.repeats, progress: 0, source: 0, unread: 1, ..Site::fresh(fact) },
-            );
+            self.expansion_sites
+                .insert_mut(key, Site { repeats: e.repeats, progress: 0, source: 0, unread: 1, ..Site::fresh(fact) });
             sites.push((key, fact, e.repeats, e.current));
         }
         let base_loads = before.loads as i64;
@@ -3661,8 +3659,7 @@ impl Machine<'_> {
         self.keep_site_rests();
         for (key, fact, repeats, current) in sites {
             let progress = if current { now } else { !now };
-            self.expansion_sites
-                .insert_mut(key, Site { fact, repeats, progress, source: 0, unread: 1, ..Site::fresh(fact) });
+            self.expansion_sites.insert_mut(key, Site { repeats, progress, source: 0, unread: 1, ..Site::fresh(fact) });
         }
         Ok(written)
     }
@@ -4088,11 +4085,11 @@ impl Machine<'_> {
     fn note_replayed_site(&mut self, key: (Span, Sym), mode: crate::engine::mode::Modes) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         if let Some(site) = self.expansion_sites.get(&key)
-            && site.fact < rec.expansions_start
+            && site.fact() < rec.expansions_start
             && !rec.log.touched.contains_key(&key)
         {
-            let fact = Expansion { count: 0, ..self.out.facts.expansions[site.fact].clone() };
-            let count = self.out.facts.expansions[site.fact].count;
+            let fact = Expansion { count: 0, ..self.out.facts.expansions[site.fact()].clone() };
+            let count = self.out.facts.expansions[site.fact()].count;
             if let Some(rec) = self.package_capture.as_mut() {
                 rec.log.touched.insert(key, (fact, count));
             }
@@ -4109,7 +4106,7 @@ impl Machine<'_> {
             return;
         }
         let count =
-            self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact].count);
+            self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
         rec.log.sites.push(((span, name), count));
     }
 
@@ -4586,7 +4583,7 @@ impl Machine<'_> {
         let mut expansions = Vec::new();
         for (key, base) in &rec.log.sites {
             let Some(site_state) = self.expansion_sites.get(key) else { continue };
-            let current = &self.out.facts.expansions[site_state.fact];
+            let current = &self.out.facts.expansions[site_state.fact()];
             let template = match rec.log.touched.get(key) {
                 Some((fact, _)) => fact,
                 None => current,

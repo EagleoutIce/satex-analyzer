@@ -928,8 +928,10 @@ impl DependencyGraph {
 pub struct CallGraph {
     #[serde(with = "crate::fixed::flat")]
     pub nodes: crate::fixed::Chunked<Sym>,
-    /// Where each node stands: the names looked up lately one probe away ([`crate::fixed::HotMap`]).
-    pub(crate) index: crate::fixed::HotMap<Sym, usize>,
+    /// Per name, by its number, where its node stands ([`CallGraph::NONE`] for none):
+    /// an array read, not a hash probe, on every call.
+    #[serde(with = "crate::fixed::flat")]
+    index: crate::fixed::Chunked<u32>,
     #[serde(with = "crate::fixed::flat")]
     pub edges: crate::fixed::Chunked<Vec<usize>>,
     /// While a package cache is being captured: every distinct `node` and
@@ -954,6 +956,8 @@ pub enum CallEvent {
 }
 
 impl CallGraph {
+    const NONE: u32 = u32::MAX;
+
     /// What has been recorded so far, in order.
     pub fn recorded(&self) -> &[CallEvent] {
         self.log.as_ref().map_or(&[][..], |(_, order)| &order[..])
@@ -974,13 +978,8 @@ impl CallGraph {
     }
 
     /// Forget what `s` calls: a redefinition replaces it.
-    /// Where `s` is, if it is a node.
-    fn at(&mut self, s: Sym) -> Option<usize> {
-        self.index.get_mut(&s).map(|i| *i)
-    }
-
     pub fn clear(&mut self, s: Sym) {
-        if let Some(i) = self.at(s) {
+        if let Some(i) = self.get(s) {
             let targets = std::mem::take(&mut self.edges[i]);
             if let Some((seen, _)) = &mut self.log {
                 for t in targets {
@@ -1004,19 +1003,22 @@ impl CallGraph {
 
     pub fn node(&mut self, s: Sym) -> usize {
         self.note(CallEvent::Node(s));
-        if let Some(i) = self.at(s) {
+        if let Some(i) = self.get(s) {
             return i;
         }
         let i = self.nodes.len();
         self.nodes.push(s);
-        self.index.insert_mut(s, i);
+        if self.index.len() <= s.0 as usize {
+            self.index.resize(s.0 as usize + 1, Self::NONE);
+        }
+        self.index[s.0 as usize] = u32::try_from(i).expect("nodes fit u32");
         self.edges.push(Vec::new());
         i
     }
 
     /// Whether `from` calls `to` already and no log waits for the edge.
     pub fn has(&mut self, from: Sym, to: Sym) -> bool {
-        self.log.is_none() && self.at(from).zip(self.at(to)).is_some_and(|(a, b)| self.edges[a].contains(&b))
+        self.log.is_none() && self.get(from).zip(self.get(to)).is_some_and(|(a, b)| self.edges[a].contains(&b))
     }
 
     pub fn add(&mut self, from: Sym, to: Sym) {
@@ -1072,7 +1074,7 @@ impl CallGraph {
     }
 
     pub fn get(&self, s: Sym) -> Option<usize> {
-        self.index.get(&s).copied()
+        self.index.get(s.0 as usize).filter(|&&i| i != Self::NONE).map(|&i| i as usize)
     }
 
     /// Names that are directly or mutually recursive: the strongly
@@ -1219,5 +1221,16 @@ mod call_splice_tests {
         // The rest adds to the name both starts recorded otherwise: what the run makes is unknown here.
         rest.add(Sym(3), Sym(1));
         assert!(rest.spliced(&new, &at).is_none());
+    }
+
+    /// Intuition: a node is found by its name's number, whatever names lie between or beyond.
+    /// Pins the dense index: a name never added, below the highest node's number or past it,
+    /// is no node, and an edge is found between names added far apart.
+    #[test]
+    fn a_call_graph_finds_its_nodes_by_name_number() {
+        let mut g = graph(&[(3000, 2), (2, 3000)]);
+        assert_eq!((g.get(Sym(3000)), g.get(Sym(2))), (Some(0), Some(1)));
+        assert_eq!((g.get(Sym(5)), g.get(Sym(5000))), (None, None));
+        assert!(g.has(Sym(2), Sym(3000)) && !g.has(Sym(2), Sym(5)));
     }
 }
