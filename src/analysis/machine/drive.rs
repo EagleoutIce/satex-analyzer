@@ -560,7 +560,7 @@ impl<'a> Machine<'a> {
     /// Whether a definition at the site of fact `i` is made in environments no recent fact
     /// of the name there is on record with: it then gets a fact of its own, read or served.
     pub(super) fn context_is_new(
-        &self,
+        &mut self,
         i: usize,
         name: Sym,
         span: Span,
@@ -568,12 +568,7 @@ impl<'a> Machine<'a> {
         context: &[Sym],
     ) -> bool {
         let defs = &self.out.facts.defs;
-        defs[i].context.as_ref() != context
-            && !defs
-                .iter()
-                .rev()
-                .take(256)
-                .any(|d| d.name == name && d.span == span && d.package == package && d.context.as_ref() == context)
+        defs[i].context.as_ref() != context && !self.recent_defs.any_recent(defs, 256, (name, span, package, context))
     }
 
     /// Whether `file` is the document's own: the main file, or one beside
@@ -690,7 +685,35 @@ impl<'a> Machine<'a> {
             return true;
         }
         self.step_depth += 1;
-        let stepped = self.step_once();
+        let stepped = self.step_once(None);
+        self.step_depth -= 1;
+        stepped
+    }
+
+    /// [`Machine::unread_uncounted`] of `token`, just read by a scan, then [`Machine::step`]:
+    /// the step that expands it. Where nothing between the two looks at the input, the token
+    /// is handed to the step as read again ([`Machine::read_again`]), with no put-back frame.
+    pub(crate) fn step_read(&mut self, token: Token) -> bool {
+        // Each test is what makes `step` or `step_once` look at the input before the read:
+        // the nesting cut, the tier, a repeat cut and a budget check.
+        let quiet = !self.command_level
+            && !(self.building_kernel && self.cfg.fast)
+            && self.step_depth < self.cfg.limits.nesting
+            && !self.stack_spent()
+            && self.scratch.repeat_cut.is_none()
+            && !self.halted
+            && self.out.steps < self.cfg.limits.steps
+            && self.out.steps.wrapping_sub(self.checked_at) < CHECK_INTERVAL
+            && self.plain_reread(token);
+        if !quiet {
+            self.unread_uncounted(token);
+            return self.step();
+        }
+        // [`Machine::fast_run`] takes it and declines: a step below the head, or one at the head
+        // that is no command.
+        self.fast.many = false;
+        self.step_depth += 1;
+        let stepped = self.step_once(Some(token));
         self.step_depth -= 1;
         stepped
     }

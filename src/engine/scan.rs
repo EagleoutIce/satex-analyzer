@@ -228,9 +228,8 @@ impl Machine<'_> {
                 return Some(token);
             }
             // read again to be expanded: one step, as in TeX
-            self.unread_uncounted(token);
             self.fast.many |= !protected;
-            if !self.step() {
+            if !self.step_read(token) {
                 return None;
             }
         }

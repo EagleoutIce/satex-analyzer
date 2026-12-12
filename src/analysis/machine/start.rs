@@ -291,6 +291,7 @@ impl<'a> Machine<'a> {
             minted: Default::default(),
             def_body_depth: None,
             definition_sites: Default::default(),
+            recent_defs: Default::default(),
             site_one_ofs: Default::default(),
             expansion_sites: Default::default(),
             site_writes: Default::default(),

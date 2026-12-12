@@ -1143,8 +1143,7 @@ impl Machine<'_> {
                 // `\let\bgroup={` makes the control sequence that character.
                 Meaning::Char(c, cat) => return one((c as u32, cat as u8)),
                 meaning if self.expandable_meaning(&meaning) => {
-                    self.unread_uncounted(token);
-                    if !self.step() {
+                    if !self.step_read(token) {
                         return None;
                     }
                 }

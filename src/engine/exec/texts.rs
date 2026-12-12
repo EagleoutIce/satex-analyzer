@@ -14,8 +14,7 @@ impl Machine<'_> {
         match cs {
             Some(sym) if self.expandable(sym) && !self.read_noexpanded(token) => {
                 // read again to be expanded: one step, as in TeX
-                self.unread_uncounted(token);
-                self.step();
+                self.step_read(token);
             }
             // An unknown meaning may expand to anything, unless every meaning a
             // join left it with does not expand.
@@ -361,8 +360,7 @@ impl Machine<'_> {
                 }
                 break sym;
             }
-            self.unread_uncounted(token);
-            if !self.step() {
+            if !self.step_read(token) {
                 return Vec::new();
             }
         };

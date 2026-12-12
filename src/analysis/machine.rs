@@ -2741,6 +2741,9 @@ pub struct Machine<'a> {
     /// does not duplicate what it observed. Packages running one kernel site
     /// (`\DeclareOption*`'s `\edef\default@ds`) each keep their own fact.
     definition_sites: crate::fixed::HotMap<(Span, Sym, Option<Sym>), usize>,
+    /// What [`Machine::context_is_new`] looks up in the facts: rebuilt, never copied.
+    #[serde(skip)]
+    recent_defs: RecentDefs,
     /// The one-of tokens of joined definition facts, with their texts: bound only
     /// when the run ends ([`Machine::conclude`]), so no path meets them.
     site_one_ofs: crate::fixed::SharedMap<Sym, Rc<[Rc<MacroDef>]>>,
@@ -3167,6 +3170,55 @@ macro_rules! path_fields {
             }
         }
     };
+}
+
+/// The latest definition fact per name, site, package and environments' hash, indexed up to
+/// `upto` facts: [`Machine::context_is_new`] without a walk over the recent facts. A copy starts
+/// empty and is rebuilt from the facts, so it never outlives the list it indexes.
+#[derive(Default)]
+pub(crate) struct RecentDefs {
+    upto: usize,
+    last: crate::fixed::LookupMap<(Sym, Span, Option<Sym>, u64), usize>,
+}
+
+impl Clone for RecentDefs {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl RecentDefs {
+    fn key(name: Sym, span: Span, package: Option<Sym>, context: &[Sym]) -> (Sym, Span, Option<Sym>, u64) {
+        use std::hash::BuildHasher;
+        (name, span, package, crate::fixed::Hasher::default().hash_one(context))
+    }
+
+    /// Whether a fact among the last `window` of `defs` has this name, site, package and
+    /// environments. The index says no where no such fact is recorded since the window began;
+    /// a hash shared by other environments is checked by a walk, as before.
+    pub(crate) fn any_recent(
+        &mut self,
+        defs: &crate::fixed::Chunked<crate::analysis::facts::Definition>,
+        window: usize,
+        (name, span, package, context): (Sym, Span, Option<Sym>, &[Sym]),
+    ) -> bool {
+        if defs.len() < self.upto {
+            *self = Self::default();
+        }
+        for (j, d) in defs.iter_from(self.upto).enumerate() {
+            self.last.insert(Self::key(d.name, d.span, d.package, &d.context), self.upto + j);
+        }
+        self.upto = defs.len();
+        let same = |d: &crate::analysis::facts::Definition| {
+            d.name == name && d.span == span && d.package == package && d.context.as_ref() == context
+        };
+        match self.last.get(&Self::key(name, span, package, context)) {
+            None => false,
+            Some(&j) if j + window < defs.len() => false,
+            Some(&j) if same(&defs[j]) => true,
+            Some(_) => defs.iter().rev().take(window).any(same),
+        }
+    }
 }
 
 thread_local! {

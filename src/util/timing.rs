@@ -51,6 +51,10 @@ pub struct Timings {
     /// read, per line (`main_line`, 0 before the first), what a view's heat shows.
     main_line: u32,
     main_lines: Vec<u64>,
+    /// Tokens read in all, and that count where `main_line` began: its tokens are added to
+    /// `main_lines` when the line changes, not one by one.
+    main_tokens: u64,
+    main_since: u64,
     /// Each lint rule's last run over this analysis: its time and findings.
     rules: crate::fixed::Mutex<crate::fixed::HashMap<&'static str, (Duration, usize)>>,
 }
@@ -151,22 +155,31 @@ impl Timings {
 
     /// The main file's line read last: the tokens read next are its heat.
     pub fn at_main_line(&mut self, line: u32) {
-        self.main_line = line;
+        if line != self.main_line {
+            let (old, n) = (self.main_line as usize, self.main_tokens - self.main_since);
+            if old > 0 && n > 0 {
+                if self.main_lines.len() <= old {
+                    self.main_lines.resize(old + 1, 0);
+                }
+                self.main_lines[old] += n;
+            }
+            (self.main_line, self.main_since) = (line, self.main_tokens);
+        }
     }
 
+    #[inline]
     pub fn count_main_token(&mut self) {
-        let line = self.main_line as usize;
-        if line > 0 {
-            if self.main_lines.len() <= line {
-                self.main_lines.resize(line + 1, 0);
-            }
-            self.main_lines[line] += 1;
-        }
+        self.main_tokens += 1;
     }
 
     /// The main file's lines that read tokens: (line, tokens).
     pub fn main_heat(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
-        self.main_lines.iter().enumerate().filter(|(_, n)| **n > 0).map(|(line, n)| (line as u32, *n))
+        let (line, open) = (self.main_line as usize, self.main_tokens - self.main_since);
+        let len = self.main_lines.len().max(if line > 0 && open > 0 { line + 1 } else { 0 });
+        (0..len).filter_map(move |i| {
+            let n = self.main_lines.get(i).copied().unwrap_or(0) + if i == line && i > 0 { open } else { 0 };
+            (n > 0).then_some((i as u32, n))
+        })
     }
 
     /// A lint rule ran over this analysis in `elapsed`, finding `found`.

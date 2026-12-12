@@ -911,6 +911,7 @@ will look undefined",
         self.out.facts.shapes.clear();
         self.call_shape = None;
         self.definition_sites = Default::default();
+        self.recent_defs = Default::default();
         self.site_one_ofs = Default::default();
         self.keep_site_rests();
         self.expansion_sites = Default::default();

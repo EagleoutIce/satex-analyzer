@@ -544,9 +544,8 @@ impl Machine<'_> {
                         return self.toks_of(storage, token.span);
                     }
                     meaning if self.expandable_meaning(&meaning) => {
-                        self.unread_uncounted(token);
                         self.fast.many = true;
-                        if !self.step() {
+                        if !self.step_read(token) {
                             return Vec::new();
                         }
                     }

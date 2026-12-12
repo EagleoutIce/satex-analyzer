@@ -752,3 +752,19 @@ fn a_run_stopped_before_the_body_reports_only_the_stop() {
         satex::linter::lint(&analysis).iter().filter_map(|r| r["code"].as_str().map(str::to_string)).collect();
     assert!(codes.iter().all(|c| c == "limit-reached" || c == "analysis-ended-early"), "{codes:?}");
 }
+
+/// Tokens count toward the main file's line read last, also when it is read again later;
+/// before any line (line 0) they are not shown. Pins the batched count: a line's tokens
+/// are added when another line is read, and the open line's are shown too.
+#[test]
+fn main_heat_counts_tokens_per_line_read_last() {
+    let mut t = satex::util::timing::Timings::new(false);
+    t.count_main_token();
+    t.at_main_line(3);
+    (0..2).for_each(|_| t.count_main_token());
+    t.at_main_line(5);
+    t.count_main_token();
+    t.at_main_line(3);
+    t.count_main_token();
+    assert_eq!(t.main_heat().collect::<Vec<_>>(), [(3, 3), (5, 1)]);
+}

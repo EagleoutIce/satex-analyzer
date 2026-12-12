@@ -1860,6 +1860,8 @@ impl Machine<'_> {
             color_specs: _,
             env,
             definition_sites: _,
+            // A cache of the facts, rebuilt from them.
+            recent_defs: _,
             site_one_ofs: _,
             expansion_sites: _,
             site_writes: _,

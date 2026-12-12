@@ -3,7 +3,8 @@
 use super::*;
 
 impl<'a> Machine<'a> {
-    pub(super) fn step_once(&mut self) -> bool {
+    /// One step. `read`: the token a scan just read for it ([`Machine::step_read`]).
+    pub(super) fn step_once(&mut self, read: Option<Token>) -> bool {
         if let Some((code, at)) = self.scratch.repeat_cut.take() {
             self.abandon_repeat(code, at);
         }
@@ -20,7 +21,10 @@ impl<'a> Machine<'a> {
             self.maybe_resume();
         }
         self.reading_command = command;
-        let token = self.read(true);
+        let token = match read {
+            Some(t) => self.read_again(t, true),
+            None => self.read(true),
+        };
         self.reading_command = false;
         let Some(token) = token else { return false };
         if command && self.run_directives(token) {

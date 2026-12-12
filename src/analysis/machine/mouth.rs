@@ -298,18 +298,27 @@ impl<'a> Machine<'a> {
                 Some(t) => break t,
             }
         };
-        // The token read again at once: what `unread_uncounted` and the read after it leave,
-        // without the put-back frame, where that read would be a list read and [`Machine::read`]
-        // only counts its brace (net nothing) and asks a name whether it is `\outer`. Not a `}`:
-        // [`Machine::after_cut`] counts the put-back frame.
-        if t.span.col & Span::TAG != 0
-            || t.is_cat(Catcode::End)
-            || self.out.timings.is_enabled()
-            || !self.uncounted.is_empty()
-            || !self.plain_read(t)
-        {
+        self.read_again(t, false)
+    }
+
+    /// Whether [`Machine::read_again`] of `t` can skip the put-back frame: the read after it
+    /// would be a list read where [`Machine::read`] only counts its brace (net nothing) and
+    /// asks a name whether it is `\outer`. Not a `}`: [`Machine::after_cut`] counts the frame.
+    pub(super) fn plain_reread(&self, t: Token) -> bool {
+        t.span.col & Span::TAG == 0
+            && !t.is_cat(Catcode::End)
+            && !self.out.timings.is_enabled()
+            && self.uncounted.is_empty()
+            && self.cell_base.is_none()
+            && self.plain_read(t)
+    }
+
+    /// `t`, just read, read again at once: what [`Machine::unread_uncounted`] and the read
+    /// after it leave, without the put-back frame where [`Machine::plain_reread`] allows.
+    pub(super) fn read_again(&mut self, t: Token, across_files: bool) -> Option<Token> {
+        if !self.plain_reread(t) {
             self.unread_uncounted(t);
-            return self.next_token();
+            return self.read(across_files);
         }
         self.noexpanded = None;
         if self.last_file == Some(t.span.file) {
@@ -321,7 +330,7 @@ impl<'a> Machine<'a> {
             self.count_brace(&t, -1);
             self.push_returned(std::slice::from_ref(&t));
             self.uncounted.push(t);
-            return self.next_token();
+            return self.read(across_files);
         }
         self.reread = true;
         self.given_back(t);

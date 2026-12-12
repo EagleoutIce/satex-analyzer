@@ -805,6 +805,27 @@ fn identical_redefinitions_in_different_environments_are_one_meaning() {
     assert_eq!(str_field(&records[0], "context"), Some("outside environments, in loud"));
 }
 
+/// A definition site run in a second environment gets a fact for it once while that fact is
+/// among the last 256 facts; after 300 other definitions the next run there gets one again.
+/// Pins the window `context_is_new` keeps, now read through an index of the facts.
+#[test]
+fn a_context_fact_repeats_only_after_the_recent_window() {
+    let analysis = analyze_kernel(
+        r"\makeatletter
+\newcommand{\setgreet}{\def\greet{hi}}
+\newenvironment{first}{\setgreet}{}
+\newenvironment{second}{\setgreet}{}
+\begin{first}\end{first}
+\begin{second}\end{second}
+\begin{second}\end{second}
+\count@=0
+\loop\ifnum\count@<300 \advance\count@ 1 \expandafter\def\csname filler\the\count@\endcsname{}\repeat
+\begin{second}\end{second}",
+    );
+    let greet = analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "greet").count();
+    assert_eq!(greet, 3, "first, second, and second again past the window");
+}
+
 /// latex.ltx `\let`s `\documentclass` to `\@twoclasseserror` once a class
 /// is loaded. The preamble view must show the meaning the call ran with:
 /// an optional argument and a mandatory one, not the error's `#1#{`.
