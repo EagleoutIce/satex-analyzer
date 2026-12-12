@@ -622,3 +622,55 @@ fn a_run_the_stack_cut_is_not_stored() {
     assert!(!served(&analyze(&other, &deep, &cfg)), "a stack-cut run was served from the cache");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Intuition: a build's report is the run of its last inputs. A build that ends after 1, 2
+/// or 3 runs shows what one fresh run shows that starts from the files the build left, with
+/// no checkpoint, rejoin or kept effect of an earlier run. Pinned for lean build runs (runs
+/// that only make build files): the shown run may then be run again whole, which is sound
+/// only where this holds.
+#[test]
+fn a_builds_report_is_a_fresh_run_of_its_last_files() {
+    if !installed() {
+        return;
+    }
+    let dir = project("last-files");
+    let mut cfg = config(&dir);
+    cfg.cache.document = false;
+    let doc = dir.join("doc.tex");
+    // `\stage` counts up to `cap` through the `.aux`: each step is one more run.
+    let staged = |cap: u32| {
+        format!(
+            "\\documentclass{{article}}\\providecommand\\stage{{0}}\\makeatletter\
+             \\AtEndDocument{{\\immediate\\write\\@auxout{{\\gdef\\string\\stage{{\\ifnum\\stage<{cap} \
+             \\the\\numexpr\\stage+1\\relax\\else{cap}\\fi}}}}}}\\makeatother\
+             \\begin{{document}}\\section{{A}}\\label{{a}}Stage \\stage, see \\ref{{a}}.\\end{{document}}\n"
+        )
+    };
+    let nofiles = "\\documentclass{article}\\nofiles\\begin{document}Text.\\end{document}\n".to_string();
+    for (source, runs) in [(nofiles, 1), (staged(1), 2), (staged(2), 3)] {
+        std::fs::write(&doc, &source).expect("the document");
+        // On warm package caches, as the fresh run below reads them.
+        Machine::analyze_build(&source, Some(&doc), &cfg);
+        let built = Machine::analyze_build(&source, Some(&doc), &cfg);
+        assert_eq!(built.build_runs, runs, "{source}");
+        assert!(!built.stopped(), "{:?}", built.limits);
+        for (at, text) in &built.build_files {
+            satex::project::overlay::set(at, text.clone());
+        }
+        let mut once = cfg.clone();
+        once.limits.build_runs = 1;
+        let mut checkpoints = satex::analysis::machine::Checkpoints::new(&once);
+        let mut fresh = Machine::build(&mut checkpoints, &source, &doc, &once, false);
+        for (at, _) in &built.build_files {
+            satex::project::overlay::remove(at);
+        }
+        fresh.build_runs = built.build_runs;
+        fresh.written_runs.clone_from(&built.written_runs);
+        assert_eq!(
+            differs_unordered(&built, &fresh),
+            None,
+            "{runs} runs: the report is no fresh run of the last files"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
