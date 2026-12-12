@@ -118,8 +118,6 @@ pub(crate) struct MemoStart {
     /// TeX's steps at the start ([`super::Analysis::tex_steps`]): a run counts what the
     /// replays inside it stood for, so a replay of it stands for all a run takes.
     steps: u64,
-    /// Replays before the start ([`Machine::memo_steps`]).
-    replays: u64,
     counts: Counts,
     stand: Stand,
     /// [`Machine::natural`]'s looks at the start.
@@ -229,6 +227,8 @@ pub(crate) struct Memo {
     minted: bool,
     /// Whether the run was one of the build run before, not yet made this run's ([`Machine::moved_memo`]).
     carried: bool,
+    /// Whether its places still name files by the run before's numbers ([`Machine::translated`]).
+    foreign: bool,
 }
 
 impl Memo {
@@ -385,7 +385,8 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
     };
     let size = |m: &Memo| (m.args.len(), m.reads.len(), m.writes.len(), m.uses.len(), m.names.len(), m.kinds.len());
     let same_effect = size(e) == size(n)
-        && (e.own, e.approximated, e.minted, e.carried) == (n.own, n.approximated, n.minted, n.carried)
+        && (e.own, e.approximated, e.minted, e.carried, e.foreign)
+            == (n.own, n.approximated, n.minted, n.carried, n.foreign)
         && n.more.is_empty()
         && e.stand == n.stand
         && e.kinds == n.kinds
@@ -723,9 +724,12 @@ fn carries(b: &Binding, spans: &[Span]) -> bool {
 /// A definition by its text and where that text stands, not by its allocation: a run that
 /// read a package and one that replayed it hold equal definitions in different allocations
 /// (shared by `\let` in one, apart in the other), and must keep and replay alike.
+/// A place is its file's path, line and column, never the file's number: runs number files
+/// in the order they read them, and a build's rerun reads its `.aux` first, so only the path
+/// keys one code alike in every run ([`Machine::moved_memo`] takes the run before's effects).
 /// Each call asks, so the hash is kept per allocation; the entry holds the definition, so
-/// its address names no other while it stands.
-pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>) -> u64 {
+/// its address names no other while it stands. `files` is the run's table.
+pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::FileInfo]) -> u64 {
     use std::hash::{BuildHasher, Hash, Hasher};
     thread_local! {
         static IDS: std::cell::RefCell<crate::fixed::LookupMap<usize, (Rc<crate::engine::tex::MacroDef>, u64)>> =
@@ -738,7 +742,20 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>) -> u64 {
     let mut h = crate::engine::tex::NameHash.build_hasher();
     (code.arity(), code.parameter_text.items.len(), code.parameter_text.brace_end).hash(&mut h);
     (code.long, code.outer, code.protected, code.arg_spec.is_some()).hash(&mut h);
-    code.replacement_text.iter().for_each(|t| (t.tok, t.span).hash(&mut h));
+    let mut paths: Vec<(crate::engine::tex::FileId, u64)> = Vec::new();
+    for t in code.replacement_text.iter() {
+        let f = t.span.file;
+        let path = match paths.iter().find(|p| p.0 == f) {
+            Some(p) => p.1,
+            None => {
+                let mut k = crate::engine::tex::NameHash.build_hasher();
+                files.get(usize::from(f)).map(|i| i.path.as_str()).hash(&mut k);
+                paths.push((f, k.finish()));
+                k.finish()
+            }
+        };
+        (t.tok, path, t.span.line, t.span.col).hash(&mut h);
+    }
     let id = h.finish();
     IDS.with_borrow_mut(|ids| {
         if ids.len() >= 1 << 14 {
@@ -749,10 +766,10 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>) -> u64 {
     id
 }
 
-fn memo_key(code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>]) -> u64 {
+fn memo_key(code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>], files: &[super::FileInfo]) -> u64 {
     use std::hash::{BuildHasher, Hash, Hasher};
     let mut h = crate::engine::tex::NameHash.build_hasher();
-    code_id(code).hash(&mut h);
+    code_id(code, files).hash(&mut h);
     for a in args {
         a.len().hash(&mut h);
         a.iter().for_each(|t| t.tok.hash(&mut h));
@@ -865,8 +882,8 @@ enum Written {
 const HANDED: &str = "\u{2}handed argument:";
 
 /// The key under which a definition's learned runs are stored.
-fn learned_key(code: &Rc<crate::engine::tex::MacroDef>) -> CallKey {
-    (NodeId::default(), Span::default(), code_id(code))
+fn learned_key(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::FileInfo]) -> CallKey {
+    (NodeId::default(), Span::default(), code_id(code, files))
 }
 
 impl Machine<'_> {
@@ -956,14 +973,14 @@ impl Machine<'_> {
         let learn = !round
             && self.step_depth == 1
             && self.learns()
-            && !self.call_runs.get(&learned_key(code)).is_some_and(|r| r.leaky);
+            && !self.call_runs.get(&learned_key(code, &self.out.files)).is_some_and(|r| r.leaky);
         let memo = head && !round && self.memo_records(code) && self.memo_seen(code, args);
         // No entry where none can be recorded: a missing one reads as empty. A site that has
         // its runs, or is leaky, is decided: a lookup, no write.
         let decided = |r: &CallRuns| {
             !unknown
                 && r.precise.as_ref().is_some_and(|(k, read)| {
-                    read.iter().all(|&(s, t)| self.env.stamp_of(s) == t) && *k == memo_key(code, args)
+                    read.iter().all(|&(s, t)| self.env.stamp_of(s) == t) && *k == memo_key(code, args, &self.out.files)
                 })
         };
         let site = needed > 0
@@ -1025,7 +1042,6 @@ impl Machine<'_> {
                         mark: self.env.memo_open(),
                         assignments: self.env.assignments,
                         steps: self.out.tex_steps(),
-                        replays: self.out.call_memo[1],
                         counts: self.memo_counts(),
                         stand: self.stand(),
                         looks: self.natural.looks(),
@@ -1337,7 +1353,7 @@ impl Machine<'_> {
             // The names are read already: looking again reads nothing new.
             if !rec.unknown && !reads.iter().any(|&sym| self.env.peek(sym.0).is_some_and(|b| self.imprecise(b))) {
                 let read = reads.iter().map(|&s| (s, self.env.stamp_of(s))).collect();
-                self.runs_of(rec.key).precise = Some((memo_key(&rec.code, &rec.args), read));
+                self.runs_of(rec.key).precise = Some((memo_key(&rec.code, &rec.args, &self.out.files), read));
                 continue;
             }
             let writes: Vec<_> = self
@@ -1382,7 +1398,7 @@ impl Machine<'_> {
     /// definition unless it forked. A run that did more than a learned effect
     /// can express, or runs that disagree, stop learning for the definition.
     fn learn_run(&mut self, rec: &CallRec, whole: bool, closes: bool, peeks: bool, typeset: Option<u8>) {
-        let key = learned_key(&rec.code);
+        let key = learned_key(&rec.code, &self.out.files);
         if !self.learns() {
             return;
         }
@@ -1471,7 +1487,8 @@ impl Machine<'_> {
         let k = usize::from(self.limits.call_learn_after);
         let after = self.limits.call_learn_forks;
         let at = self.call_recs.iter().position(|rec| {
-            let learned = self.call_runs.get(&learned_key(&rec.code)).filter(|r| !r.leaky && r.runs.len() >= k);
+            let learned =
+                self.call_runs.get(&learned_key(&rec.code, &self.out.files)).filter(|r| !r.leaky && r.runs.len() >= k);
             !rec.leaky
                 && self.learn_forks - rec.forks_at >= u64::from(after)
                 && learned.is_some()
@@ -1487,7 +1504,7 @@ impl Machine<'_> {
     /// Returns `false` when a load dropped the learned runs in the meantime.
     pub(super) fn end_learned_call(&mut self, at: usize) -> bool {
         let Some(rec) = self.call_recs.get(at).cloned() else { return false };
-        let key = learned_key(&rec.code);
+        let key = learned_key(&rec.code, &self.out.files);
         if !self.call_runs.get(&key).is_some_and(|r| !r.runs.is_empty()) {
             return false;
         }
@@ -1825,7 +1842,8 @@ impl Machine<'_> {
             let floor = end.call_recs.iter().rev().find_map(|r| r.memo_mark());
             end.set_memo_floor(floor);
         }
-        let ended: Vec<CallKey> = at.call_recs[open..].iter().flat_map(|r| [r.key, learned_key(&r.code)]).collect();
+        let ended: Vec<CallKey> =
+            at.call_recs[open..].iter().flat_map(|r| [r.key, learned_key(&r.code, &self.out.files)]).collect();
         let same = |a: Option<&Rc<CallRuns>>, b: Option<&Rc<CallRuns>>| match (a, b) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b) || super::provisional::same(&**a, &**b),
             (a, b) => a.is_none() && b.is_none(),
@@ -1954,7 +1972,7 @@ impl Machine<'_> {
             return false;
         }
         let probes = self.limits.call_memo_probes;
-        let Some(c) = self.memo_codes.get_mut(&code_id(code)) else { return true };
+        let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) else { return true };
         // Kept effects that are never replayed cost their record and every lookup.
         let dry = self.limits.call_memo_dry;
         if probes == 0 || (c.kept > 0 || c.misses < probes) && (dry == 0 || c.dry < dry) {
@@ -1972,7 +1990,7 @@ impl Machine<'_> {
     /// Whether a call of `code` on `args` was met before: only a repeated
     /// call is recorded, so a call met once costs a hash, not a record.
     fn memo_seen(&mut self, code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>]) -> bool {
-        let key = memo_key(code, args);
+        let key = memo_key(code, args, &self.out.files);
         if self.memos.map.contains_key(&key) {
             return true;
         }
@@ -2080,17 +2098,16 @@ impl Machine<'_> {
         self.memo_verdict(&rec.code, kept);
     }
 
-    /// The steps a run since `start` stands for. A replay counts one step more than its run
-    /// (its call's, besides the run's), so each replay inside the run is taken off again:
-    /// else a replay of this run counts those too, and nested replays pile up.
+    /// The steps a run since `start` stands for: all it counted but the step of its call, which
+    /// a replay counts at the call as the run did. So TeX's steps
+    /// ([`super::Analysis::tex_steps`]) are the same whichever calls replayed.
     fn memo_steps(&self, start: &MemoStart) -> u64 {
-        let inner = self.out.call_memo[1] - start.replays;
-        (self.out.tex_steps() - start.steps).saturating_sub(inner)
+        (self.out.tex_steps() - start.steps).saturating_sub(1)
     }
 
     /// Counts a recorded run of `code` as kept or missed ([`Self::memo_records`]).
     fn memo_verdict(&mut self, code: &Rc<crate::engine::tex::MacroDef>, kept: bool) {
-        let entry = self.memo_codes.entry(code_id(code)).or_insert_with(|| MemoCode {
+        let entry = self.memo_codes.entry(code_id(code, &self.out.files)).or_insert_with(|| MemoCode {
             misses: 0,
             kept: 0,
             refused: 0,
@@ -2107,7 +2124,7 @@ impl Machine<'_> {
         let Some(memo) = self.memo_effect(rec, start, steps, rest) else { return false };
         self.memo_stats[MemoStat::KeptSteps as usize] += memo.steps;
         self.out.call_memo[3] += (memo.reads.len() + memo.logged.as_ref().map_or(0, |l| l.len())) as u64;
-        self.hold_memo(memo_key(&rec.code, &rec.args), memo);
+        self.hold_memo(memo_key(&rec.code, &rec.args, &self.out.files), memo);
         self.out.call_memo[0] += 1;
         true
     }
@@ -2132,8 +2149,21 @@ impl Machine<'_> {
     /// whose reads all print as the state's now is compared ([`Sieve`]); a lone variant is
     /// compared outright: the comparison stops at the first read that differs. `stand` is
     /// taken when first needed.
-    fn native_memo(&mut self, key: u64, code: &crate::engine::tex::MacroDef, args: &[Vec<Token>]) -> Option<Rc<Memo>> {
+    fn native_memo(&mut self, key: u64, args: &[Vec<Token>]) -> Option<Rc<Memo>> {
         let stand = &std::cell::OnceCell::new();
+        // The run before's effects name places by its file numbers: each is read in this run's
+        // first, before its places are compared ([`Self::translated`]).
+        if let Some(carry) = self.memo_carry.clone()
+            && self.memos.map.get(&key)?.iter().any(|m| m.foreign)
+        {
+            for at in (0..self.memos.map.get(&key)?.len()).rev() {
+                let m = self.memos.map.get(&key)?[at].clone();
+                if m.foreign {
+                    let here = self.translated(&carry, &m);
+                    self.memos.replace(key, at, here);
+                }
+            }
+        }
         let kept = self.memos.map.get(&key)?;
         self.memo_stats[MemoStat::Lookups as usize] += 1;
         self.memo_stats[MemoStat::Variants as usize] += kept.len() as u64;
@@ -2154,7 +2184,7 @@ impl Machine<'_> {
         let mut memo = kept[at].clone();
         if memo.carried {
             let carry = self.memo_carry.clone()?;
-            let moved = self.moved_memo(&carry, code, &memo);
+            let moved = self.moved_memo(&carry, &memo);
             memo = self.memos.replace(key, at, moved)?;
             self.out.call_memo_carried[1] += 1;
             self.out.call_memo_carried[2] += memo.steps;
@@ -2328,6 +2358,7 @@ impl Machine<'_> {
             approximated: self.approximated,
             minted: self.mints != start.mints,
             carried: false,
+            foreign: false,
         })
     }
 
@@ -2337,13 +2368,13 @@ impl Machine<'_> {
         if self.memos.map.is_empty() || !self.memo_records(code) {
             return false;
         }
-        let key = memo_key(code, args);
+        let key = memo_key(code, args, &self.out.files);
         if !self.memos.map.contains_key(&key) {
             return false;
         }
-        let memo = self.native_memo(key, code, args);
+        let memo = self.native_memo(key, args);
         // A lookup that stands is what the records are for: the probing starts over.
-        if let Some(c) = self.memo_codes.get_mut(&code_id(code)) {
+        if let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) {
             (c.dry, c.rounds) = if memo.is_some() { (0, 0) } else { (c.dry.saturating_add(1), c.rounds) };
         }
         let Some(memo) = memo else { return false };
@@ -2546,24 +2577,51 @@ impl Machine<'_> {
         self.memo_seen.extend(carry.seen.iter().copied());
         for (&key, kept) in carry.memos.iter() {
             for m in kept {
-                self.hold_memo(key, Memo { carried: true, ..(**m).clone() });
+                self.hold_memo(key, Memo { carried: true, foreign: true, ..(**m).clone() });
                 self.out.call_memo_carried[0] += 1;
             }
         }
         self.memo_carry = Some(carry);
     }
 
-    /// `m` as this run's: each file it and `code` name is the file of that number here, and
-    /// each definition site it holds is moved into this run's graph. `None` where one is not.
-    fn moved_memo(&mut self, carry: &MemoCarry, code: &crate::engine::tex::MacroDef, m: &Memo) -> Option<Memo> {
-        let files = memo_files(code, m)?;
-        let held = |f: crate::engine::tex::FileId| {
-            let here = self.out.files.get(usize::from(f)).map(|f| f.path.as_str());
-            here.is_some() && here == carry.paths.get(usize::from(f)).map(|p| &**p)
+    /// The number this run gives file `f` of the run before: the one of its path. `None` for
+    /// a file this run has not read (yet).
+    fn file_here(&self, carry: &MemoCarry, f: crate::engine::tex::FileId) -> Option<crate::engine::tex::FileId> {
+        let path = carry.paths.get(usize::from(f))?;
+        self.file_index(path).map(|i| i as crate::engine::tex::FileId)
+    }
+
+    /// `m`, kept by the run before, with every place in this run's file numbers: a file is
+    /// its path, so the effect means here what it meant there. Names and lists are numbered
+    /// alike already ([`super::Checkpoints::analyze`]). `None` where it names a file this run
+    /// has not read: a call there runs.
+    fn translated(&self, carry: &MemoCarry, m: &Memo) -> Option<Memo> {
+        use crate::engine::tex::codec::{self, Mode};
+        let mode = Mode::Encode {
+            syms: Default::default(),
+            sym_order: Vec::new(),
+            files: Default::default(),
+            file_order: Vec::new(),
         };
-        if !files.into_iter().all(held) {
-            return None;
-        }
+        let (bytes, mode) = codec::with(mode, || crate::fixed::shared::with(|| postcard::to_allocvec(m)));
+        let Mode::Encode { sym_order, file_order, .. } = mode else { return None };
+        let files: Vec<_> = file_order.iter().map(|&f| self.file_here(carry, f)).collect::<Option<_>>()?;
+        let mut here = match files.iter().zip(&file_order).all(|(a, b)| a == b) {
+            true => m.clone(),
+            false => {
+                let syms = sym_order.into_iter().map(crate::engine::tex::Sym).collect();
+                let mode = Mode::Decode { syms, files, moved: Default::default() };
+                let bytes = bytes.ok()?;
+                codec::with(mode, || crate::fixed::shared::with(|| postcard::from_bytes::<Memo>(&bytes))).0.ok()?
+            }
+        };
+        here.foreign = false;
+        Some(here)
+    }
+
+    /// `m`, its places this run's ([`Self::translated`]), with each definition site it holds
+    /// moved into this run's graph. `None` where one is not.
+    fn moved_memo(&mut self, carry: &MemoCarry, m: &Memo) -> Option<Memo> {
         let mut moved = crate::fixed::HashMap::default();
         let mut writes = m.writes.clone();
         for (_, b, _) in &mut writes {
@@ -2574,8 +2632,8 @@ impl Machine<'_> {
         Some(Memo { writes, carried: false, ..m.clone() })
     }
 
-    /// Vertex `old` of the run before in this run's graph: found at its site, else made with
-    /// its row moved alike. `None` where it lies in a file this run numbers otherwise.
+    /// Vertex `old` of the run before in this run's graph: found at its site (its file by
+    /// path), else made with its row moved alike. `None` where its file is not read here.
     fn vertex_here(
         &mut self,
         carry: &MemoCarry,
@@ -2586,10 +2644,8 @@ impl Machine<'_> {
             return Some(id);
         }
         let v = carry.vertices.get(old.index())?;
-        let file = usize::from(v.span.file);
-        if self.out.files.get(file).map(|f| f.path.as_str()) != carry.paths.get(file).map(|p| &**p) {
-            return None;
-        }
+        let span = crate::engine::tex::Span { file: self.file_here(carry, v.span.file)?, ..v.span };
+        let v = &crate::analysis::graph::Vertex { span, ..v.clone() };
         let id = match self.out.graph.find(v.span, v.name, v.tag) {
             Some(id) => id,
             None => {
@@ -2642,32 +2698,6 @@ pub(crate) struct MemoCarry {
     /// The run's files by number and its graph's vertices: what the effects' numbers meant.
     paths: Vec<Rc<str>>,
     vertices: crate::fixed::Chunked<crate::analysis::graph::Vertex>,
-}
-
-/// The files a kept effect and the code it ran name, through their spans.
-fn memo_files(code: &crate::engine::tex::MacroDef, m: &Memo) -> Option<Vec<crate::engine::tex::FileId>> {
-    use crate::engine::tex::codec::{self, Mode};
-    let mode = Mode::Encode {
-        syms: Default::default(),
-        sym_order: Vec::new(),
-        files: Default::default(),
-        file_order: Vec::new(),
-    };
-    let (written, mode) = codec::with(mode, || {
-        crate::fixed::shared::with(|| {
-            let reads: Vec<_> = m.reads.iter().map(|r| &r.2).collect();
-            let writes: Vec<_> = m.writes.iter().map(|w| &w.1).collect();
-            let rest = m.rest.as_ref().map(|r| (r.0, &r.1[..]));
-            postcard::to_allocvec(&(code, &m.args[..], reads, writes, rest)).is_ok()
-        })
-    });
-    let Mode::Encode { mut file_order, .. } = mode else { return None };
-    let raised = m.said.iter().flat_map(|said| said.iter().filter_map(|s| s.3));
-    let used = m.uses.iter().map(|(u, _)| match *u {
-        Use::Expansion(at, _) | Use::Definition(at, ..) | Use::Type(at, _) => at,
-    });
-    file_order.extend(used.chain(raised).chain(m.vars.iter().map(|v| v.span)).map(|s| s.file));
-    written.then_some(file_order)
 }
 
 /// expl3's message wrapping: the macro that breaks the token list into lines,

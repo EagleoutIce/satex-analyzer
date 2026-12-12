@@ -10,9 +10,21 @@ fn at(analysis: &Analysis, span: satex::engine::tex::Span) -> String {
 }
 
 /// Everything compared: the diagnostics, the facts in the order they were
-/// recorded, what was typeset, and how many steps it took.
+/// recorded, what was typeset, and how many steps TeX takes ([`Analysis::tex_steps`]). Not the
+/// steps the run counted itself: those leave out what kept effects replayed, and which ones a
+/// run holds depends on its history (a rerun that rejoined the last run holds its own, not the
+/// ones the skipped stretch kept).
 fn said(analysis: &Analysis) -> Vec<String> {
     let name = |sym| analysis.interner.name(sym).to_string();
+    // A vertex by what it is: its number only links facts within one run, and a build that
+    // numbers like its last run (a rerun that may rejoin it) numbers it otherwise.
+    let meaning = |m: satex::analysis::facts::MeaningKind| match m {
+        satex::analysis::facts::MeaningKind::Macro(id) => match analysis.graph.vertex(id) {
+            Some(v) => format!("Macro({:?} {} {})", v.tag, name(v.name), at(analysis, v.span)),
+            None => "Macro(?)".to_string(),
+        },
+        other => format!("{other:?}"),
+    };
     let diagnostics = analysis
         .facts
         .diagnostics
@@ -27,10 +39,10 @@ fn said(analysis: &Analysis) -> Vec<String> {
         .facts
         .expansions
         .iter()
-        .map(|e| format!("use|{}|{}|{}|{:?}", name(e.name), at(analysis, e.span), e.count, e.meaning));
+        .map(|e| format!("use|{}|{}|{}|{}", name(e.name), at(analysis, e.span), e.count, meaning(e.meaning)));
     let occurrences =
         analysis.facts.occurrences.iter().map(|o| format!("occ|{:?}|{}|{}", o.kind, o.key, at(analysis, o.span)));
-    let summary = [format!("steps|{}", analysis.steps), format!("typeset|{}", analysis.typeset)];
+    let summary = [format!("steps|{}", analysis.tex_steps()), format!("typeset|{}", analysis.typeset)];
     diagnostics.chain(defs).chain(expansions).chain(occurrences).chain(summary).chain(keyed(analysis)).collect()
 }
 
@@ -356,8 +368,16 @@ fn relabeled(late: &str, rejoin: bool) -> (Analysis, u64, Option<String>) {
 
 /// [`relabeled`] with `two` the line that writes label `two`.
 fn labeled(two: &str, late: &str, rejoin: bool) -> (Analysis, u64, Option<String>) {
+    labeled_in(two, late, rejoin, false)
+}
+
+/// [`labeled`], with `wrapped` the paragraphs read from a file of their own that `\input` reads
+/// inside a macro's argument (`\wrapped{...}`), whose expansion stays open over them. Once the
+/// `.aux` defines label `two`, the argument assigns `\count255` before the file: an assignment
+/// more under that expansion than in the run before. Every run assigns it again at the end.
+fn labeled_in(two: &str, late: &str, rejoin: bool, wrapped: bool) -> (Analysis, u64, Option<String>) {
     let dir = crate::support::tmp_root().join(format!(
-        "incremental-relabel-{}-{}-{}",
+        "incremental-relabel-{}-{}-{wrapped}-{}",
         two.len(),
         late.len(),
         std::process::id()
@@ -366,6 +386,14 @@ fn labeled(two: &str, late: &str, rejoin: bool) -> (Analysis, u64, Option<String
     let main = dir.join("main.tex");
     let lines: Vec<String> = (1..=12).map(|i| format!("Paragraph {i} has words in it.\n")).collect();
     let (head, tail) = lines.split_at(6);
+    let body = format!("{}{late}\n{}", head.join("\n"), tail.join("\n"));
+    let body = match wrapped {
+        true => {
+            std::fs::write(dir.join("body.tex"), format!("{body}\\count255=0\n")).unwrap();
+            r"\long\def\wrapped#1{#1}\wrapped{\ifx\r@two\undefined\else\count255=1 \fi\input{body}}".to_string()
+        }
+        false => body,
+    };
     let text = format!(
         r"\documentclass{{article}}
 \makeatletter
@@ -375,16 +403,13 @@ fn labeled(two: &str, late: &str, rejoin: bool) -> (Analysis, u64, Option<String
 \immediate\write\@auxout{{\string\newlabel{{one}}{{{{1}}{{1}}}}}}
 Text.
 
-{}{late}
-{}
+{body}
 \newwrite\sumout
 \immediate\openout\sumout=\jobname.sum
 \immediate\write\sumout{{\seen}}
 \immediate\closeout\sumout
 \end{{document}}
-",
-        head.join("\n"),
-        tail.join("\n")
+"
     );
     std::fs::write(&main, &text).unwrap();
     let mut cfg = crate::support::config();
@@ -427,6 +452,28 @@ fn a_rerun_rejoins_the_last_run_in_the_body_until_it_reads_a_changed_label() {
     assert_eq!(sum.as_deref().map(str::trim_end), Some("{1}{1}"), "the line that reads the label ran");
     let (said, sum_full) = full(late);
     assert_eq!((first_difference(&said_but_steps(&a), &said), sum), (None, sum_full));
+}
+
+/// Intuition: a document may read its whole body inside a macro's argument (a thesis's
+/// `\hideindraft{...}` around chapters it `\input`s), so that expansion stays open where the
+/// runs meet. A rerun that assigned more under it (a label the `.aux` now defines) counts more
+/// assignments since it began. What a cut would make of that count is only which names were
+/// written since: those are alike, so the rerun rejoins the last run as with no wrapper.
+/// Bug pinned: the count itself was compared, so a thesis's reruns never rejoined ("path
+/// state") and each ran its whole body again (370M steps of a 4-run build's last run).
+#[test]
+fn a_rerun_rejoins_the_last_run_inside_an_argument_that_assigned_more() {
+    if !installed() {
+        return;
+    }
+    let two = r"\ifx\r@one\undefined\else\immediate\write\@auxout{\string\newlabel{two}{{1}{1}}}\fi";
+    let (full, skipped, sum) = labeled_in(two, "", false, true);
+    assert_eq!((full.build_runs, skipped), (3, 0), "without rejoining");
+    let (a, skipped, rejoined) = labeled_in(two, "", true, true);
+    assert_eq!(a.build_runs, 3);
+    assert!(skipped > 0, "the rerun ran its body again");
+    assert_eq!((first_difference(&said_but_steps(&a), &said_but_steps(&full)), rejoined), (None, sum));
+    assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
 }
 
 /// Intuition: a rerun's `.aux` may hold more lines than the last run's (a label written once
@@ -2118,11 +2165,19 @@ fn a_rerun_meets_the_run_before_in_a_file_it_numbered_apart() {
 /// Builds `text` as `main.tex` of a directory of its own, the kept call effects of a run carried
 /// into the rerun (`limits.call_memo_carry`) as `carry` says: each run's analysis.
 fn carried_build(tag: &str, text: &str, carry: u8) -> Vec<Analysis> {
+    carried_build_with(tag, text, &[], carry)
+}
+
+/// [`carried_build`] with `files` (name, text) beside `main.tex`.
+fn carried_build_with(tag: &str, text: &str, files: &[(&str, &str)], carry: u8) -> Vec<Analysis> {
     let dir = crate::support::tmp_root().join(format!("incremental-carry-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
     std::fs::write(&main, text).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
     let mut cfg = crate::support::config();
     cfg.limits.call_memo_carry = carry;
     let runs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -2172,16 +2227,50 @@ fn a_rerun_replays_the_calls_its_first_run_kept() {
     assert_eq!(first.steps, first_off.steps, "the first run carries nothing in");
     let [_, replayed, saved] = rerun.call_memo_carried;
     assert!(replayed > 0, "no kept effect of the first run was replayed: {:?}", rerun.call_memo_carried);
-    // A replay counts the step of its call besides the steps its run took: one per replay.
     let memo = |a: &Analysis| (a.steps, a.call_memo, a.call_memo_carried);
     let apart = rerun.tex_steps().abs_diff(rerun_off.tex_steps());
-    assert!(apart <= rerun.call_memo[1], "{:?} {:?}", memo(rerun), memo(rerun_off));
+    assert_eq!(apart, 0, "TeX's steps whichever calls replayed: {:?} {:?}", memo(rerun), memo(rerun_off));
     assert!(
         rerun.steps + saved / replayed <= rerun_off.steps,
         "{} steps carried, {} not",
         rerun.steps,
         rerun_off.steps
     );
+    assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
+}
+
+/// Intuition: a file is its path, not the number a run gave it. A rerun reads the `.aux` the
+/// first run did not have before the file that defines `\keep`, so that file has another
+/// number in it. The call's code and its kept effect (which defines `\last` with a text of
+/// that file) are keyed and placed by the path: the rerun still replays what the first run
+/// kept, and says what it says without the carry.
+/// Bug pinned: the key hashed file numbers and a carried effect naming a file of another
+/// number was dropped ("files numbered apart", 8.7 % of a thesis's missed steps in run 2).
+#[test]
+fn a_rerun_replays_calls_of_a_file_it_numbers_otherwise() {
+    if !installed() {
+        return;
+    }
+    // `\input` of a name the project scan cannot read: the file is numbered as the run reads it.
+    let text = "\\documentclass{article}\n\\newcount\\n\n\\begin{document}\n\\def\\which{keeping}\\input{\\which}\n\\section{One}\\label{one}\n\\keep{a}\\keep{b}\\keep{b}\nSee \\ref{one}.\n\\end{document}\n";
+    // `\last`'s text holds tokens of the file: the effect names it.
+    let files = [("keeping.tex", &KEEPING.replace("\\gdef\\last{#1}", "\\gdef\\last{#1 kept}")[..])];
+    let (on, off) = (carried_build_with("files", text, &files, 1), carried_build_with("files", text, &files, 0));
+    assert_eq!((on.len(), off.len()), (2, 2), "a label and its reference take two runs");
+    let (first, rerun, rerun_off) = (&on[0], &on[1], &off[1]);
+    let number = |a: &Analysis| a.files.iter().position(|f| f.path.ends_with("keeping.tex"));
+    assert_ne!(number(first), number(rerun), "the rerun numbers the file otherwise");
+    // The same document reading the file in its preamble, before the `.aux`: numbered alike.
+    let early = text
+        .replace("\\def\\which{keeping}\\input{\\which}\n", "")
+        .replace("\\begin{document}", "\\input{keeping}\n\\begin{document}");
+    let named = carried_build_with("named", &early, &files, 1);
+    assert_eq!(number(&named[0]), number(&named[1]), "read before the .aux, the file keeps its number");
+    let [_, replayed, saved] = rerun.call_memo_carried;
+    assert!(replayed > 0, "no kept effect of the first run was replayed: {:?}", rerun.call_memo_carried);
+    assert_eq!([replayed, saved], named[1].call_memo_carried[1..], "replays depend on file numbers");
+    assert_eq!(text_of(rerun, "last"), "b kept");
+    assert_eq!(fact_texts(rerun, "last"), fact_texts(rerun_off, "last"));
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
@@ -2207,7 +2296,7 @@ fn a_carried_effect_that_read_what_the_aux_changed_runs_again() {
     assert_eq!(text_of(rerun, "got"), "300x", "the first run's effect replayed");
     let memo = |a: &Analysis| (a.steps, a.call_memo, a.call_memo_carried);
     let apart = rerun.tex_steps().abs_diff(rerun_off.tex_steps());
-    assert!(apart <= rerun.call_memo[1], "{apart} apart: {:?} {:?}", memo(rerun), memo(rerun_off));
+    assert_eq!(apart, 0, "TeX's steps whichever calls replayed: {:?} {:?}", memo(rerun), memo(rerun_off));
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
@@ -2314,8 +2403,7 @@ fn a_kept_effect_that_never_looked_at_the_list_stands_after_text() {
     assert!(close.call_memo[1] > 0, "the third call replays the second: {:?}", close.call_memo);
     assert_eq!(apart.call_memo[1], close.call_memo[1], "words between the calls: {:?}", apart.call_memo);
     let off = in_a_paragraph("\\upto{300}\\upto{300} two words \\upto{300}", false);
-    // A replay counts the step of its call besides the steps its run took.
-    assert!(apart.tex_steps().abs_diff(off.tex_steps()) <= apart.call_memo[1]);
+    assert_eq!(apart.tex_steps(), off.tex_steps(), "TeX's steps whichever calls replayed");
 }
 
 /// Intuition: a call that asks for the list's space factor looked at the

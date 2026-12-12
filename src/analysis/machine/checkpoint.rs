@@ -1598,10 +1598,12 @@ impl<'a> Checkpoints<'a> {
         // after: what both runs make is numbered alike, whatever the edit made in between. A
         // name is only ever asked for its meaning (tex.web § 259 `id_lookup`: one never seen
         // and one undefined are the same to TeX), so more names change nothing.
-        // After an edit only: a rerun of the same text meets nothing, and numbers as a run from the start does.
-        // `limits.call_memo_carry`: a rerun numbered so takes the kept effects of the run before.
+        // After an edit, and in every rerun of a build (`!meet`): its states compare with the
+        // last run's where it may rejoin it, and its kept effects of the run before
+        // (`limits.call_memo_carry`) mean what they meant. A rerun of the same text meets
+        // nothing, and numbers as a run from the start does.
         let carry = self.memo_carry.take().filter(|_| !self.meet);
-        let like_last = change.is_some() || carry.is_some() && !self.meet;
+        let like_last = change.is_some() || !self.meet;
         let mut alike = false;
         if let Some(end) = self.end.as_ref().filter(|_| self.resumed.is_some() && like_last) {
             let lists = m.kp.grown(&end.kp, self.cfg.limits.list_items);

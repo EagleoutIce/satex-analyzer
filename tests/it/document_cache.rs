@@ -50,9 +50,77 @@ fn differs(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     facts(a).into_iter().zip(facts(b)).find(|(x, y)| x != y).map(|(x, _)| x.0)
 }
 
+/// `t` written with names spelled and files by path ([`satex::engine::tex::codec::Mode::Hash`]):
+/// equal bytes mean equal values whichever numbers each run gave its names and files.
+fn named(x: &Analysis, t: &impl serde::Serialize) -> Vec<u8> {
+    use satex::engine::tex::codec::{self, Mode};
+    let files = x.files.iter().map(|f| std::rc::Rc::from(f.path.as_str())).collect();
+    let mode = Mode::Hash { names: x.interner.names(), files, own: Vec::new(), seen: Vec::new() };
+    codec::with(mode, || postcard::to_allocvec(t).expect("encodable")).0
+}
+
+/// [`facts`], each part [`named`], and the bindings by name: a build's rerun numbers names
+/// like the run before it (its own new ones after), a fresh run in the order it meets them.
+/// Numbers only name: what runs say is the same either way. The names themselves are not
+/// compared: a rerun holds the last run's too, and a name never met is one never bound.
+fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
+    // The tables beside the slots, one entry per name too: its group level, last write, trail.
+    let mut env = serde_json::to_value(&x.env).expect("encodable");
+    let mut row = |field: &str| {
+        fn flat(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
+            match v {
+                serde_json::Value::Array(items) => items.iter().for_each(|i| flat(i, out)),
+                other => out.push(other.clone()),
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(v) = env.get_mut(field) {
+            flat(v, &mut out);
+            *v = serde_json::Value::Null;
+        }
+        out
+    };
+    let (level, stamp, trailed) = (row("level"), row("stamp"), row("trailed"));
+    env["slots"] = serde_json::Value::Null;
+    let at = |t: &[serde_json::Value], i: usize| t.get(i).map(|v| v.to_string()).unwrap_or_default();
+    let mut bound: Vec<Vec<u8>> = (0..x.interner.len() as u32)
+        .map(satex::engine::tex::Sym)
+        .filter_map(|s| {
+            let i = s.0 as usize;
+            Some(named(x, &(s, x.env.slot(s)?, at(&level, i), at(&stamp, i), at(&trailed, i))))
+        })
+        .collect();
+    bound.sort_unstable();
+    let env = env.to_string();
+    vec![
+        ("facts", named(x, &x.facts)),
+        ("graph", named(x, &x.graph)),
+        // Its edges by the names they join: a table beside them is indexed by name number.
+        (
+            "calls",
+            named(
+                x,
+                &[&x.calls, &x.observed].map(|g| {
+                    let mut edges: Vec<(&str, &str)> = (g.edges.iter().enumerate())
+                        .flat_map(|(i, to)| to.iter().map(move |&j| (i, j)))
+                        .map(|(i, j)| (x.interner.name(g.nodes[i]), x.interner.name(g.nodes[j])))
+                        .collect();
+                    let mut nodes: Vec<&str> = g.nodes.iter().map(|&n| x.interner.name(n)).collect();
+                    (edges.sort_unstable(), nodes.sort_unstable());
+                    (nodes, edges)
+                }),
+            ),
+        ),
+        ("files", named(x, &x.files)),
+        ("env", named(x, &(bound, &env, &x.catcodes, &x.preamble))),
+        ("rest", named(x, &(&x.fonts, &x.font_states, &x.metadata, &x.written, x.steps))),
+    ]
+}
+
 /// [`differs`] for two runs that were not served from one another: the maps
 /// of facts filled per site hold the same entries, in the order each run met
-/// them (a run that resumes at a checkpoint meets them in another order).
+/// them (a run that resumes at a checkpoint meets them in another order), and
+/// names are compared by their text ([`facts_named`]).
 fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(map: impl IntoIterator<Item = (K, V)>) -> Vec<String> {
         let mut entries: Vec<String> = map.into_iter().map(|e| format!("{e:?}")).collect();
@@ -79,7 +147,8 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     // values (maps sorted), which hold some 3.5 GiB per side (OOM-killed shards).
     let bytes = |x: &Analysis| postcard::to_allocvec(&(&x.env, &x.catcodes, &x.preamble)).expect("encodable");
     let env = |x: &Analysis| serde_json::to_value((&x.env, &x.catcodes, &x.preamble)).expect("encodable");
-    if bytes(&a) != bytes(&b) && env(&a) != env(&b) {
+    let by_name = |x: &Analysis| facts_named(x).into_iter().find(|(name, _)| *name == "env").map(|(_, b)| b);
+    if bytes(&a) != bytes(&b) && by_name(&a) != by_name(&b) && env(&a) != env(&b) {
         return Some("env");
     }
     // The graph's and the calls' tables too: the same bytes, in the order each run filled them.
@@ -90,7 +159,7 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
         (name, bytes)
     };
     let ordered =
-        |x: &Analysis| facts(x).into_iter().filter(|(name, _)| *name != "env").map(multiset).collect::<Vec<_>>();
+        |x: &Analysis| facts_named(x).into_iter().filter(|(name, _)| *name != "env").map(multiset).collect::<Vec<_>>();
     let found = ordered(&a).into_iter().zip(ordered(&b)).find(|(x, y)| x != y).map(|(x, _)| x.0);
     // the fact table that differs, named
     if found == Some("facts") {
