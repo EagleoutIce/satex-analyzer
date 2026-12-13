@@ -14,6 +14,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Findings while a run goes on
 
+- `fix` **Two `\edef`s that hold the same value are no clones.** `clones` told one to become an alias of the other.
 - `feat` **A long run shows its findings as it reads.** After a second the editor and the playground show what the lines read so far gave, dimmed until the run ends. `stream` in `satex.yaml` sets the pace or switches it off.
 - `perf` **`satex lint` runs its rules at the very start and the very end only.** No run of a build is linted on the way. `stream.command_line: true` brings that back.
 

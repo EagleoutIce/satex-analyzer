@@ -898,7 +898,8 @@ fn same_bodies(report: &mut Report) {
         // Written with `\def` and its kin, or with `\newcommand`'s, whose body a fix can rewrite.
         let by = analysis.interner.name(def.by);
         let command = match analysis.env.meaning(def.by).prim() {
-            Some(crate::engine::builtins::Primitive::Def { .. }) => None,
+            // `\edef` stores a value: equal ones are no copy.
+            Some(crate::engine::builtins::Primitive::Def { expand: false, .. }) => None,
             None if matches!(by, "newcommand" | "renewcommand" | "providecommand") => {
                 report.edits().call_before(def.span, by)
             }

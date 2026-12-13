@@ -224,6 +224,20 @@ fn equal_macro_bodies_define_one_through_the_other() {
     assert_eq!(found[0]["edits"][0]["replacement"], "\\strong{#1}", "{found:?}");
 }
 
+/// Intuition: `\\edef` and `\\xdef` store what their text expands to now. Two names that hold the same
+/// number come from different sources, so neither may be defined through the other.
+/// Bug pinned: `\\edef\\last{\\thepage}` was told to become an alias of a counter that held the same
+/// number at the end of the run.
+#[test]
+fn equal_values_of_two_edefs_are_no_copy() {
+    if !installed() {
+        return;
+    }
+    let preamble = "\\count255=7\n\\edef\\one{\\number\\count255}\n\\xdef\\two{\\number\\count255}\n";
+    let found = found("values", &document(preamble, "\\one\\two\n"), Clones::default());
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// A 300-page thesis worth of source: the search stays well under a second.
 #[test]
 fn a_thesis_sized_source_is_searched_fast() {
