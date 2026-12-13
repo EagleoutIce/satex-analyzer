@@ -2039,6 +2039,7 @@ impl Machine<'_> {
             stream_files,
             call_parts: _,
             body: _,
+            spare_args: _,
             key_names,
             held,
             command_level: _,

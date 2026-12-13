@@ -1100,13 +1100,13 @@ impl Machine<'_> {
     /// (tex.web § 506). `\ifcat\noexpand~\noexpand#1` tests for active.
     pub(super) fn if_operand(&mut self) -> Option<Operands> {
         use crate::analysis::machine::classes::CONTROL_SEQUENCE;
-        let one = |o: (u32, u8)| Some((vec![vec![o]], None));
+        let one = |o: (u32, u8)| Some((smallvec::smallvec![smallvec::smallvec![o]], None));
         // tex.web § 506: a token behind a `\noexpand` marker is taken as it
         // stands, an active character as that character, a name by each
         // meaning it may have.
         let unexpanded = |m: &mut Self, token: Token| match token.tok {
             Tok::Chr(c, cat) => one((c as u32, cat as u8)),
-            Tok::Cs(inner) => Some((vec![m.meaning_operands(inner, true)], None)),
+            Tok::Cs(inner) => Some((smallvec::smallvec![m.meaning_operands(inner, true)], None)),
             _ => one(CONTROL_SEQUENCE),
         };
         loop {
@@ -1132,7 +1132,7 @@ impl Machine<'_> {
             match self.env.meaning(sym) {
                 // One of several meanings: the operands they give, when
                 // none expands.
-                Meaning::Unknown => return Some((vec![self.meaning_operands(sym, false)], None)),
+                Meaning::Unknown => return Some((smallvec::smallvec![self.meaning_operands(sym, false)], None)),
                 Meaning::Primitive(Primitive::NoExpand) => {
                     let next = self.noexpanded_next()?;
                     if let Some(operands) = self.abstract_operands(next, true) {
@@ -1155,7 +1155,7 @@ impl Machine<'_> {
     /// The `\if` operands of `sym`, one per meaning a join left it: unknown
     /// where a meaning is not known, or expands and no `\noexpand` makes
     /// it `\relax` (tex.web § 506).
-    pub(super) fn meaning_operands(&mut self, sym: Sym, noexpanded: bool) -> Vec<(u32, u8)> {
+    pub(super) fn meaning_operands(&mut self, sym: Sym, noexpanded: bool) -> super::Pairs {
         use crate::analysis::machine::classes::CONTROL_SEQUENCE;
         let operand = |m: &Self, x: &Meaning| match x {
             Meaning::Char(c, cat) => Some((*c as u32, *cat as u8)),
@@ -1169,9 +1169,9 @@ impl Machine<'_> {
                 let may = self.env.slot(sym).and_then(|b| b.may.clone());
                 may.and_then(|may| may.iter().map(|x| operand(self, x)).collect())
             }
-            x => operand(self, &x).map(|o| vec![o]),
+            x => operand(self, &x).map(|o| smallvec::smallvec![o]),
         };
-        all.unwrap_or(vec![UNKNOWN_OPERAND])
+        all.unwrap_or(smallvec::smallvec![UNKNOWN_OPERAND])
     }
 
     /// The operands of an abstract token `t` ([`Machine::token_class`]):
@@ -1185,14 +1185,14 @@ impl Machine<'_> {
             return None;
         }
         self.approximated = true;
-        let unknown = Some((vec![vec![UNKNOWN_OPERAND]], None));
+        let unknown = Some((smallvec::smallvec![smallvec::smallvec![UNKNOWN_OPERAND]], None));
         let Some(texts) = one_of else {
-            return self.class_operands(t, noexpanded).map(|o| (vec![o], Some(t))).or(unknown);
+            return self.class_operands(t, noexpanded).map(|o| (smallvec::smallvec![o.into()], Some(t))).or(unknown);
         };
 
         // Per text, from its first token.
-        let members: Option<Vec<Vec<(u32, u8)>>> =
-            texts.iter().map(|x| self.class_operands(*x.first()?, noexpanded)).collect();
+        let members: Option<smallvec::SmallVec<[super::Pairs; 1]>> =
+            texts.iter().map(|x| Some(self.class_operands(*x.first()?, noexpanded)?.into())).collect();
         let Some(members) = members else { return unknown };
         self.unread_rests(&texts, t.span);
         Some((members, Some(t)))

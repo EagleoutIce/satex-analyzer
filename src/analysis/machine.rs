@@ -2777,7 +2777,7 @@ pub struct Machine<'a> {
     /// Unused start states, one per drive nesting level, newest last: the next
     /// command's at that level is written over it ([`Machine::save_start`]).
     #[serde(skip)]
-    spare_start: Spare,
+    spare_start: Spare<Box<PathState>>,
     /// Each evaluated conditional's fact, by its `\if…`.
     cond_sites: crate::fixed::LookupMap<Span, usize>,
     /// Tokens taken from a file so far: the measure of progress through the
@@ -2877,6 +2877,10 @@ pub struct Machine<'a> {
     /// Where [`Machine::read_group_body`] collects a body, kept between
     /// calls so a long body is not grown anew each time.
     body: Vec<Token>,
+    /// Argument lists a call gave back once its body held them: the next arguments are read
+    /// into them, not into new ones ([`Machine::argument_of`]).
+    #[serde(skip)]
+    spare_args: Spare<Vec<Token>>,
     /// Names document calls defined from their arguments: the name, the key,
     /// the calling command and the call.
     pub key_names: Vec<crate::analysis::observe::KeyName>,
@@ -3409,12 +3413,17 @@ fn save_frame(own: &mut Frame, live: &Frame) {
     }
 }
 
-/// Start states kept for reuse. A copy of the machine keeps none.
-#[derive(Default)]
-struct Spare(Vec<Box<PathState>>);
+/// Start states or token lists kept for reuse. A copy of the machine keeps none.
+struct Spare<T>(Vec<T>);
 
-impl Clone for Spare {
-    fn clone(&self) -> Spare {
+impl<T> Default for Spare<T> {
+    fn default() -> Spare<T> {
+        Spare(Vec::new())
+    }
+}
+
+impl<T> Clone for Spare<T> {
+    fn clone(&self) -> Spare<T> {
         Spare(Vec::new())
     }
 }

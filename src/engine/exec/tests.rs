@@ -335,7 +335,8 @@ impl Machine<'_> {
                 let (a, ta) = self.if_operand()?;
                 let (b, tb) = self.if_operand()?;
                 let by_code = cond == Cond::Chars;
-                let (fa, fb) = (a.concat(), b.concat());
+                let flat = |x: &[super::Pairs]| x.iter().flatten().copied().collect::<super::Pairs>();
+                let (fa, fb) = (flat(&a), flat(&b));
                 let digit = |t: Option<Token>, other: &[(u32, u8)], m: &Self| match other {
                     [(c, 12)] => m.digit_narrowing(t?, char::from_u32(*c)?),
                     _ => None,
@@ -349,7 +350,7 @@ impl Machine<'_> {
                 }
                 // Texts that each decide it, some one way and some the
                 // other: a path per answer.
-                let decides = |xs: &[Vec<(u32, u8)>], ys: &[(u32, u8)]| {
+                let decides = |xs: &[super::Pairs], ys: &[(u32, u8)]| {
                     xs.iter().all(|x| crate::analysis::machine::decide(x, ys, by_code).is_some())
                 };
                 let parts = [(ta, decides(&a, &fb)), (tb, decides(&b, &fa))];

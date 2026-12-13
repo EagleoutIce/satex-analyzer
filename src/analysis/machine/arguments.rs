@@ -111,6 +111,27 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// An argument holding `toks`, in a list a call gave back if there is one.
+    fn argument_of(&mut self, toks: &[Token]) -> Vec<Token> {
+        let mut argument = self.spare_args.0.pop().unwrap_or_default();
+        argument.extend_from_slice(toks);
+        argument
+    }
+
+    /// A call's arguments, copied into its body: their lists hold the next call's.
+    pub(super) fn keep_spare(&mut self, arguments: Vec<Vec<Token>>) {
+        /// Lists kept.
+        const SPARE: usize = 32;
+        /// The room of the largest list kept.
+        const LONGEST: usize = 256;
+        for mut argument in arguments {
+            if self.spare_args.0.len() < SPARE && argument.capacity() <= LONGEST {
+                argument.clear();
+                self.spare_args.0.push(argument);
+            }
+        }
+    }
+
     /// The contents of a `{…}` group, braces stripped, nesting preserved.
     ///
     /// tex.web § 392: the group ends at the matching `}`, however far away.
@@ -121,7 +142,7 @@ impl<'a> Machine<'a> {
         let mut out = std::mem::take(&mut self.body);
         out.clear();
         if self.group_from_list(&mut out) {
-            let body = out.to_vec();
+            let body = self.argument_of(&out);
             self.body = out;
             return body;
         }
@@ -137,7 +158,7 @@ impl<'a> Machine<'a> {
                 Tok::Chr(_, Catcode::End) => {
                     depth -= 1;
                     if depth == 0 {
-                        let body = out.to_vec();
+                        let body = self.argument_of(&out);
                         self.body = out;
                         return body;
                     }
@@ -425,7 +446,7 @@ impl<'a> Machine<'a> {
             Some(t) => {
                 self.note_shape(t.span, "{}");
                 match self.one_token(t, true) {
-                    Some(t) => vec![t],
+                    Some(t) => self.argument_of(&[t]),
                     None => self.read_undelimited(),
                 }
             }

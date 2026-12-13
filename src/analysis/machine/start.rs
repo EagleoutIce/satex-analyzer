@@ -339,6 +339,7 @@ impl<'a> Machine<'a> {
             stream_files: HashMap::default(),
             call_parts: None,
             body: Vec::new(),
+            spare_args: Default::default(),
             key_names: Vec::new(),
             counter_namespace: None,
             held: Vec::new(),

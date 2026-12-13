@@ -10,7 +10,8 @@ impl<'a> Machine<'a> {
     /// path covers: a hot site does not refuse that fork.
     pub(super) fn read_delimited(&mut self, delimiter: &[Tok], last: bool) -> Vec<Token> {
         // Room for most arguments: grown a token at a time, it moved three times on the way.
-        let mut out: Vec<Token> = Vec::with_capacity(16);
+        // A list a call gave back has room already ([`Machine::keep_spare`]).
+        let mut out: Vec<Token> = self.spare_args.0.pop().unwrap_or_else(|| Vec::with_capacity(16));
         let mut depth = 0usize;
         // Set once unknown text is read inside a group: it may hold a `{`
         // or `}`, so `depth` is only a guess from there on and the

@@ -1203,6 +1203,7 @@ impl<'a> Machine<'a> {
         if self.input.len() == before {
             self.close_call(sym);
         }
+        self.keep_spare(arguments);
     }
 
     pub(super) fn record_argument_values(&mut self, sym: Sym, node: NodeId, arguments: &[Vec<Token>]) {

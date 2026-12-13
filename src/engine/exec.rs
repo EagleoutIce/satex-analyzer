@@ -33,7 +33,10 @@ type Learn = (
 /// The operands of `\if` or `\ifcat` a token may stand for, one list of
 /// (character, category) pairs per text, and the rest of a one-of text to
 /// put back.
-type Operands = (Vec<Vec<(u32, u8)>>, Option<Token>);
+/// Inline: a test reads one pair per operand, and allocates none for it.
+type Operands = (smallvec::SmallVec<[Pairs; 1]>, Option<Token>);
+/// (character, category) pairs of one text.
+type Pairs = smallvec::SmallVec<[(u32, u8); 2]>;
 pub(crate) type Narrowing = (
     Sym,
     crate::engine::value::Quantity,
