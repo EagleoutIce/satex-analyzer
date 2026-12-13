@@ -3713,6 +3713,11 @@ impl Config {
         // full run says, so they change nothing a cache holds.
         (l.checkpoints, l.checkpoint_steps, l.checkpoints_after_edit) = (0, 0, 0);
         (l.checkpoint_memory, l.checkpoint_disk) = Default::default();
+        (l.checkpoint_body_share, l.checkpoint_meet_steps) = (0, 0);
+        // How many calls keep their effect, and for how long: a replayed call does what its run did.
+        (l.call_memo_steps, l.call_memo_longest, l.call_memo_uses, l.call_memo_probes) = Default::default();
+        (l.call_memo_dry, l.call_memo_variants, l.call_memo_values, l.call_memo_entries) = Default::default();
+        (l.call_memo_bytes, l.call_memo_carry) = Default::default();
         // How many runs a build makes and when it widens is the build's driver's: a load in any
         // run sees the files the run before left, which its segments check by lookup and stamp.
         (l.build_runs, l.build_widen_after) = (0, 0);

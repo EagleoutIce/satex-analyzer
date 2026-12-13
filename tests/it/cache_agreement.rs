@@ -501,6 +501,28 @@ fn a_build_setting_is_no_part_of_a_package_cache_key() {
     assert_eq!(key(&|c| c.limits.build_widen_after += 1), plain, "limits.build_widen_after keys the caches");
 }
 
+/// Intuition: a replayed call leaves what its run left, so how many calls keep their effect, and
+/// for how long, changes no package and no kernel. Every `limits.call_memo_*` is such a setting:
+/// they are listed from the configuration, so a new one is covered.
+/// Bug pinned: another `limits.call_memo_carry` built the kernel and all 203 package caches of a
+/// thesis again ("root differs: configuration").
+#[test]
+fn a_replay_setting_is_no_part_of_a_cache_key() {
+    let key =
+        |cfg: &Config| serde_json::to_string(&cfg.interpretation(&|p| p.clone(), Default::default())).expect("encodes");
+    let plain = crate::support::config();
+    let limits = serde_json::to_value(&plain.limits).expect("encodes");
+    let names: Vec<&String> =
+        limits.as_object().expect("a map").keys().filter(|k| k.starts_with("call_memo_")).collect();
+    assert!(!names.is_empty(), "the replay settings are named call_memo_*");
+    for name in names {
+        let mut cfg = plain.clone();
+        cfg.set(&format!("limits.{name}"), "1").expect("a setting");
+        assert_ne!(serde_json::to_value(&cfg.limits).expect("encodes"), limits, "{name} was set");
+        assert_eq!(key(&cfg), key(&plain), "limits.{name} keys the caches");
+    }
+}
+
 /// Intuition: the kernel is read before the document, so what only the document's run reads
 /// cannot change it, and one kernel serves every such setting: stubs, opaque switches, the
 /// load switches, `pretex`, what a file expects, the build's runs. Where files are searched is

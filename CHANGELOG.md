@@ -67,6 +67,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **Hot tables fit the cache better.** An expansion site fills one cache line, kept effects share their category tables, a memo's variants lie in one array, and the call graph finds a node by its name number: about 2 % fewer cycles on a 110-page thesis, findings unchanged.
 - `fix` **A carried replay gives definition sites their last text.** A kept call replayed from the last build run now records the text each definition site it met was given, as a full run does.
 - `perf` **An uncertain command no longer copies the input stack.** Each frame is logged at its first write, and the start is rebuilt only for the rare command that chooses.
+- `perf` **Another replay setting no longer rebuilds the caches.** `limits.call_memo_*` and two checkpoint settings were part of the key of the kernel and every package, though they change nothing in them.
 - `fix` **The content-hash file keeps no hashes of deleted folders.** One process saved every folder's hashes into each cache folder, so the file grew past the cache's bound.
 - `perf` **Calls that expand the document's own macros inside package code are replayed.** The replay makes the expansion sites again where a run makes them.
 - `fix` **A replayed call counts TeX's steps exactly.** A run ended by its group's closer counted one step too few, so `tex_steps` drifted with how many calls replayed.
