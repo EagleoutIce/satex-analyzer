@@ -220,11 +220,23 @@ impl Machine<'_> {
             };
             // [`Env::meaning_to_move`] differs from a plain read only for tagged text. The
             // hottest meaning read: inlined, its value is no copy through memory.
-            let meaning = if self.env.tagged(sym) { self.env.meaning_to_move(sym) } else { self.env.meaning(sym) };
-            if meaning.prim() == Some(Primitive::NoExpand) {
+            // Looked at in place, not cloned: only its kind is asked.
+            let look = |m: &Self, meaning: &Meaning| {
+                let noexpand = meaning.prim() == Some(Primitive::NoExpand);
+                (
+                    noexpand,
+                    m.expandable_meaning(meaning)
+                        && !(protected && matches!(meaning, Meaning::Macro(d) if d.protected)),
+                )
+            };
+            let (noexpand, expands) = match self.env.tagged(sym) {
+                true => look(self, &self.env.meaning_to_move(sym)),
+                false => self.env.read_meaning(sym).map_or((false, false), |b| look(self, &b.meaning)),
+            };
+            if noexpand {
                 return self.noexpanded_next();
             }
-            if !self.expandable_meaning(&meaning) || protected && matches!(&meaning, Meaning::Macro(m) if m.protected) {
+            if !expands {
                 return Some(token);
             }
             // read again to be expanded: one step, as in TeX

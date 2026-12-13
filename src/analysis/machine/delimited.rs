@@ -540,7 +540,6 @@ impl<'a> Machine<'a> {
             if !plain || !self.plain_read(t) {
                 break;
             }
-            self.take_reads(std::slice::from_ref(&t));
             read += 1;
             if library && source_at.is_none() && self.own_file(t.span.file) {
                 *source_at = Some(out.len());
@@ -555,9 +554,12 @@ impl<'a> Machine<'a> {
             let n = delimiter.len();
             if *depth == 0 && out.len() >= n && out[out.len() - n..].iter().map(|t| t.tok).eq(delimiter.iter().copied())
             {
+                self.take_reads(&toks[at..at + read]);
                 return (read, true);
             }
         }
+        // The reads are taken at once where the run stops.
+        self.take_reads(&toks[at..at + read]);
         (read, false)
     }
 

@@ -193,20 +193,21 @@ impl<'a> Machine<'a> {
         if let Some(Frame::Tokens { pos, .. }) = self.input.last_mut() {
             *pos += run.len();
         }
-        let scanning = self.scanner != Scanner::Normal;
+        let Some(last) = run.last() else { return };
+        // What each read sets, set once for the run.
+        self.out.steps += run.len() as u64;
+        self.read += run.len() as u64;
+        (self.read_at, self.last_file, self.noexpanded) = (last.span, None, None);
+        let (scanning, main) = (self.scanner != Scanner::Normal, self.out.main_file);
         for &t in run {
-            self.out.steps += 1;
-            self.read += 1;
             self.out.timings.count_main_token();
-            self.read_at = t.span;
-            if t.span.file == self.out.main_file {
+            if t.span.file == main {
                 self.out.timings.at_main_line(t.span.line);
             }
             self.count_brace(&t, 1);
             if scanning && let Tok::Cs(s) = t.tok {
                 self.env.is_outer(s);
             }
-            (self.last_file, self.noexpanded) = (None, None);
         }
     }
 
@@ -629,6 +630,7 @@ impl<'a> Machine<'a> {
     /// scanning a definition, use, conditional text or token list is forbidden there.
     /// The scan is abandoned with the token that would have ended it, and the control
     /// sequence is read again as a command. A space takes its place.
+    #[inline]
     pub(super) fn outer_while_scanning(&mut self, token: Token) -> Option<Token> {
         if self.scanner == Scanner::Normal {
             return None;
@@ -638,6 +640,12 @@ impl<'a> Machine<'a> {
         if sym.is_none() && !end_template {
             return None;
         }
+        self.forbidden_outer(token, sym)
+    }
+
+    /// [`Machine::outer_while_scanning`] where `token` is forbidden: rare, out of line.
+    #[inline(never)]
+    fn forbidden_outer(&mut self, token: Token, sym: Option<Sym>) -> Option<Token> {
         let (what, recovery) = match self.scanner {
             Scanner::Normal => return None,
             Scanner::Skipping => ("conditional text", Tok::Cs(self.intern("fi"))),
@@ -889,7 +897,14 @@ impl<'a> Machine<'a> {
 
     /// Whether the read about to be made takes a token [`Machine::unread_uncounted`] gave back:
     /// it is then no step. Any other read forgets them: what took them read none again.
+    #[inline]
     pub(super) fn reread_now(&mut self) -> bool {
+        // Asked on every list read: mostly nothing was given back uncounted.
+        !self.uncounted.is_empty() && self.reread_given()
+    }
+
+    #[inline(never)]
+    fn reread_given(&mut self) -> bool {
         let Some(&want) = self.uncounted.last() else { return false };
         let next = match self.input.last() {
             Some(Frame::Returned(back)) => back.last(),

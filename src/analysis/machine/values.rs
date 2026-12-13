@@ -350,21 +350,25 @@ impl<'a> Machine<'a> {
     fn pass_list(&mut self, nesting: &mut CondDepth, to_fi: bool) -> Option<(Primitive, Span)> {
         let (toks, at) = self.list_run()?;
         let room = self.run_room();
+        // The reads are taken at once where the run stops.
+        let (mut n, mut found) = (0, None);
         for &t in toks[at..].iter().take(room) {
             if !self.plain_read(t) {
-                return None;
+                break;
             }
-            self.take_reads(std::slice::from_ref(&t));
+            n += 1;
             if let Some(log) = &mut self.skip_log {
                 log.push(t);
             }
             match nesting.feed(self.cond_prim(t)) {
-                Some(Primitive::Fi) => return Some((Primitive::Fi, t.span)),
-                Some(kind) if !to_fi => return Some((kind, t.span)),
-                _ => {}
+                Some(Primitive::Fi) => found = Some((Primitive::Fi, t.span)),
+                Some(kind) if !to_fi => found = Some((kind, t.span)),
+                _ => continue,
             }
+            break;
         }
-        None
+        self.take_reads(&toks[at..at + n]);
+        found
     }
 
     /// What skipped text sees of `t` (tex.web § 494): only control
