@@ -1781,7 +1781,30 @@ pub struct LineRead {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Directive {
     pub span: Span,
+    #[serde(deserialize_with = "directive_text")]
     pub text: std::rc::Rc<str>,
+}
+
+/// Set once a [`Directive`] was read or loaded in this process. Until then no reader holds
+/// one, and the main loop need not look for one per step.
+static DIRECTIVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether some reader may hold a [`Directive`]: false only while none was ever made.
+pub fn directives_seen() -> bool {
+    DIRECTIVES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Directive {
+    pub fn new(span: Span, text: std::rc::Rc<str>) -> Directive {
+        DIRECTIVES.store(true, std::sync::atomic::Ordering::Relaxed);
+        Directive { span, text }
+    }
+}
+
+/// A loaded directive's text: a directive exists from here on ([`directives_seen`]).
+fn directive_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::rc::Rc<str>, D::Error> {
+    DIRECTIVES.store(true, std::sync::atomic::Ordering::Relaxed);
+    <std::rc::Rc<str> as serde::Deserialize>::deserialize(d)
 }
 
 /// The prefix that makes a comment a [`Directive`].
@@ -2221,7 +2244,7 @@ impl Mouth {
         if rest.len() >= DIRECTIVE.len() && rest.iter().zip(DIRECTIVE.chars()).all(|(a, b)| *a == b) {
             let col = comment.col + 1 + u32::try_from(lead).unwrap_or(0);
             let text = rest[DIRECTIVE.len()..].iter().collect::<String>();
-            self.directives.push(Directive { span: Span::new(self.file, comment.line, col), text: text.into() });
+            self.directives.push(Directive::new(Span::new(self.file, comment.line, col), text.into()));
         }
     }
 

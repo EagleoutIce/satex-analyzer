@@ -4094,13 +4094,19 @@ pub fn substitute_parts(m: &MacroDef, args: &[Vec<Token>], limit: usize) -> Opti
         if len > limit {
             return None;
         }
-        let mut list: Rc<[Token]> = std::iter::repeat_n(m.replacement_text[0], len).collect();
+        // Written once, in place: a filled list first wrote every token twice.
+        let mut list = Rc::<[Token]>::new_uninit_slice(len);
         let mut rest = &mut Rc::get_mut(&mut list).expect("new")[..];
         for t in m.replacement_text.iter() {
-            let (now, after) = std::mem::take(&mut rest).split_at_mut(text(t, args).len());
-            now.copy_from_slice(text(t, args));
+            let part = text(t, args);
+            let (now, after) = std::mem::take(&mut rest).split_at_mut(part.len());
+            now.write_copy_of_slice(part);
             rest = after;
         }
+        assert!(rest.is_empty(), "len counts every token");
+        // SAFETY: the parts are `text` of each token, whose lengths sum to `len`, and each was
+        // written to its own slots in turn; `rest` is empty, so every slot is written.
+        let list = unsafe { list.assume_init() };
         return Some(smallvec::smallvec![(list, len)]);
     }
     let mut shared: Vec<Option<Rc<[Token]>>> = vec![None; args.len()];

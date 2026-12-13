@@ -107,7 +107,13 @@ impl Machine<'_> {
         // directive still runs before the next token. Check read-only first,
         // since a mutable borrow of a shared frame copies it.
         let none = |f: &Frame| matches!(f, Frame::File { mouth, .. } if mouth.directives.is_empty());
-        if self.input.iter().rev().find(|f| matches!(f, Frame::File { .. })).is_none_or(none) {
+        let top_file = || self.input.iter().rev().find(|f| matches!(f, Frame::File { .. }));
+        // Asked per step: while no directive was ever made, the walk down the stack finds none.
+        if !crate::engine::tex::directives_seen() {
+            debug_assert!(top_file().is_none_or(none), "a directive made past Directive::new");
+            return false;
+        }
+        if top_file().is_none_or(none) {
             return false;
         }
         let Some(mouth) = self.file_mouth() else { return false };
