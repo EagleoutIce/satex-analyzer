@@ -271,6 +271,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Caches
 
+- `fix` **A line whose unread input grows with every command stops at its budget at once.** A saved path copies that input, which now counts as the line's work.
+- `perf` **A changed setting no longer rebuilds the kernel.** The kernel is read under the defaults and notes each setting it asks for. Only a project that changes one of those keeps a kernel of its own.
+- `perf` **The kernel cache leaves out the names only its build used.** The file is 45 % smaller and loads faster.
+- `perf` **A short document keeps no saved states on disk.** Writing and reading them took longer than the run. With the smaller kernel, a new or edited one-page document takes about half the instructions. `limits.checkpoint_disk_steps` sets the bound.
 - `fix` **No cache is written from a file that changed during the run.** It held the old text's meanings under the new text's hash.
 
 ### Landing page

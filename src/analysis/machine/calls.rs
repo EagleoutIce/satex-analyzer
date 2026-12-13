@@ -1533,7 +1533,9 @@ impl Machine<'_> {
 
     /// Whether runs are learned from. Never while the kernel is built, since its cache keeps no runs.
     fn learns(&self) -> bool {
-        self.limits.call_learn_after > 0 && self.cfg.analysis.assume_call_learned_effect && self.budget.is_none()
+        self.budget.is_none()
+            && self.limits.call_learn_after > 0
+            && self.assumes("assume_call_learned_effect", |a| a.assume_call_learned_effect)
     }
 
     /// Called before an undecided choice. Finds the outermost running call
@@ -2991,10 +2993,10 @@ impl Machine<'_> {
     /// the text becomes unknown string text on one path, instead of forking on
     /// each unknown chunk. Returns `true` when it applied.
     pub(crate) fn message_output_only(&mut self, sym: Sym, m: &crate::engine::tex::MacroDef, span: Span) -> bool {
-        if !self.cfg.analysis.assume_messages_output_only
-            || m.parameter_text.arity != 0
+        if m.parameter_text.arity != 0
             || self.name(sym) != WRAP.0
             || self.env.group_level() == 0
+            || !self.assumes("assume_messages_output_only", |a| a.assume_messages_output_only)
         {
             return false;
         }

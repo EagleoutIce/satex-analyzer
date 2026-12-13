@@ -99,7 +99,7 @@ impl<'a> Machine<'a> {
             // Joined where the document goes on, such a path would carry
             // what library code did on no run into it. Past a refused fork
             // (`fuzzy`) the argument may have ended sooner: a run, kept.
-            if m.cfg.compiles() && m.probe.is_none() && fuzzy.is_none() {
+            if m.assumes("assume_compiles", |a| a.assume_compiles) && m.probe.is_none() && fuzzy.is_none() {
                 m.refute();
                 return Vec::new();
             }

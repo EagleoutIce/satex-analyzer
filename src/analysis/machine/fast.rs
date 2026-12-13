@@ -638,9 +638,9 @@ impl Machine<'_> {
                 .iter()
                 .any(|&c| self.env.peek(c.0).and_then(|b| b.meaning.as_macro()).is_some_and(|d| Rc::ptr_eq(d, m)))
             || self.font_watch.pick.is_none_or(|(pick, _, load)| sym == pick || sym == load)
-            || (self.cfg.analysis.assume_messages_output_only
-                && m.parameter_text.arity == 0
-                && self.name(sym) == super::calls::WRAP.0)
+            || (m.parameter_text.arity == 0
+                && self.name(sym) == super::calls::WRAP.0
+                && self.assumes("assume_messages_output_only", |a| a.assume_messages_output_only))
     }
 
     /// Makes the records a run owes, in the order the full machine makes them, through the same

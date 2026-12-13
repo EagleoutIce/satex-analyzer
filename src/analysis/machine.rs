@@ -3419,6 +3419,9 @@ fn next_save() -> u64 {
 macro_rules! path_fields {
     ($($kind:ident $field:ident: $($live:ident).+;)*) => {
         pub(super) fn save_path(&self) -> PathState {
+            // Work the line pays for ([`Machine::charge`]): copying an input that grows by a level
+            // per step took a time square in the steps.
+            self.env.walked.add(self.input.len());
             let dropping = (self.dropping.clone(), self.dropping_possible, self.dropping_breaks, self.dropping_nested);
             PathState { $($field: path_fields!(@get $kind self.$($live).+),)* dropping, saved: SaveId(0) }
         }

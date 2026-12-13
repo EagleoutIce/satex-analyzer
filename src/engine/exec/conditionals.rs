@@ -981,7 +981,7 @@ impl Machine<'_> {
         };
         if self.conds.len() > opened as usize
             || self.own_file(span.file)
-            || !self.cfg.compiles()
+            || !self.assumes("assume_compiles", |a| a.assume_compiles)
             || self.probe.is_some()
         {
             return false;

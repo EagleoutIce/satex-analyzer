@@ -980,8 +980,8 @@ fn a_watch_recovers_from_a_failing_build() {
     let at = watch.wait(0, "watch: watching");
     std::fs::write(dir.join("doc.tex"), doc("Broken \\undefinedcommand.")).unwrap();
     // the first rebuild shows its findings: the error, explained by its rule
-    let at = watch.wait(at, "Undefined control sequence");
-    let at = watch.wait(at, "watch: watching");
+    // and the status: two streams, so either may be read first
+    let at = watch.wait(at, "Undefined control sequence").max(watch.wait(at, "watch: watching"));
     std::fs::write(dir.join("doc.tex"), doc("Fixed.")).unwrap();
     watch.wait(at, "satex: findings: 0 (+0 new, −1 fixed)");
 }

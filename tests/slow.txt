@@ -201,7 +201,7 @@ warm::the_suite_s_kernels_build
 # Build a LaTeX kernel inside the test, on purpose (about a minute each time, also with warm
 # caches): what they pin is the run that builds it, so none can be seeded.
 cache_agreement::a_kernel_cache_serves_every_document_setting_and_only_where_its_files_are_found
-cache_agreement::a_kernel_built_under_another_configuration_is_never_loaded
+cache_agreement::a_kernel_is_the_same_under_every_limit_of_the_document
 cache_agreement::the_fast_path_builds_the_kernel_the_full_machine_builds
 coldwarm::a_graph_does_not_depend_on_what_the_cache_holds
 coldwarm::a_limit_a_served_load_reached_is_named_once

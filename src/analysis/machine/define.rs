@@ -13,7 +13,7 @@ impl<'a> Machine<'a> {
         // The names themselves: a name `\let` to one may be redefined.
         if matches!(self.name(name), "fi" | "else" | "or")
             && !self.own_file(span.file)
-            && self.cfg.compiles()
+            && self.assumes("assume_compiles", |a| a.assume_compiles)
             && self.probe.is_none()
         {
             self.dropping = Some(format!("library code redefines \\{}", self.name(name)));

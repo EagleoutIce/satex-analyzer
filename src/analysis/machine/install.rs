@@ -337,7 +337,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    pub(super) fn install_format(&mut self) {
+    /// Installs the kernel, from its cache or by reading it.
+    /// `built`: the run before this one built and stored the kernel, which this one reads. Answers
+    /// whether this one did: what it holds then names the build's names, which the cache left out
+    /// in part ([`Format::compacted`]), so the caller starts over.
+    pub(super) fn install_format(&mut self, built: Option<FormatInfo>) -> bool {
         // A ConTeXt run never reads a kernel file: its format is built from
         // `cont-en` on top of ConTeXt's own Lua layer, which satex does not
         // interpret.  `none` asks for the same thing deliberately.
@@ -354,7 +358,7 @@ impl<'a> Machine<'a> {
                 );
             }
             self.run_without_format();
-            return;
+            return false;
         };
         let source = self
             .cfg
@@ -367,7 +371,7 @@ impl<'a> Machine<'a> {
             .flatten();
         let Some(source) = source else {
             self.run_without_format();
-            return;
+            return false;
         };
         let cache_dir = self.cache_dir();
         let roots = self.cache_roots();
@@ -376,17 +380,18 @@ impl<'a> Machine<'a> {
         // the document, so it is no finding, only a notice on stderr.
         // One build at a time, in this process and across processes: runs
         // that miss together wait for it and read what it stored.
+        let building;
         let (mut _building, mut _across) = (None, None);
         let mut rebuilt: Option<String> = if cache_dir.is_none() {
             Some("cache disabled".into())
         } else {
-            self.cfg.cache.rebuild.then(|| "asked for (cache.rebuild)".into())
+            (self.cfg.cache.rebuild && built.is_none()).then(|| "asked for (cache.rebuild)".into())
         };
         let keys = self.kernel_keys();
-        if let (Some(directory), false) = (&cache_dir, self.cfg.cache.rebuild) {
+        let named = self.out.interner.len();
+        if let (Some(directory), None) = (&cache_dir, &rebuilt) {
             let mut cached = self.load_format(directory, &source, keys);
             if cached.is_err() {
-                _building = Some(crate::caches::format::BUILDING.lock().unwrap_or_else(|e| e.into_inner()));
                 let target = crate::caches::format::cache_file(
                     directory,
                     &source,
@@ -394,6 +399,8 @@ impl<'a> Machine<'a> {
                     keys[0],
                     &roots,
                 );
+                building = crate::caches::format::building(&target);
+                _building = Some(building.lock().unwrap_or_else(|e| e.into_inner()));
                 // The background builder takes none: no run waits on it.
                 _across = (!self.cfg.cache.index.background)
                     .then(|| {
@@ -441,41 +448,43 @@ impl<'a> Machine<'a> {
                     let deltas = cached.install(&mut self.out.interner, &mut self.env);
                     *self.catcodes = self.format_catcodes(&deltas);
                     self.replay_calls();
-                    self.out.format = Some(FormatInfo {
-                        source: source.display().to_string(),
-                        definitions,
-                        cached: true,
-                        cache: Some(
-                            crate::caches::format::cache_file(
-                                directory,
-                                &source,
-                                self.out.plugins.engine.as_str(),
-                                key,
-                                &roots,
-                            )
-                            .display()
-                            .to_string(),
-                        ),
-                        reached: 0,
-                        lines: 0,
-                        steps: 0,
-                        fast: 0,
-                        rebuilt: None,
-                        definers,
-                        catcodes: deltas,
-                    });
-                    return;
+                    self.out.format = Some(built.unwrap_or_else(|| {
+                        FormatInfo {
+                            source: source.display().to_string(),
+                            definitions,
+                            cached: true,
+                            cache: Some(
+                                crate::caches::format::cache_file(
+                                    directory,
+                                    &source,
+                                    self.out.plugins.engine.as_str(),
+                                    key,
+                                    &roots,
+                                )
+                                .display()
+                                .to_string(),
+                            ),
+                            reached: 0,
+                            lines: 0,
+                            steps: 0,
+                            fast: 0,
+                            rebuilt: None,
+                            definers,
+                            catcodes: deltas,
+                        }
+                    }));
+                    return false;
                 }
             }
         }
 
         let Ok(text) = crate::project::overlay::read_bytes(&source).map(|b| crate::engine::source::decode(&b)) else {
             self.run_without_format();
-            return;
+            return false;
         };
         // What the run looked up before is the document's, not the kernel's.
         let asked: HashSet<(String, LoadKind)> = self.resolver.lookups().map(|(key, _)| key.clone()).collect();
-        let plain = self.format_catcodes(&[]);
+        let plain = CatcodeTable::latex();
         // The kernel is read under the table it hands on (see below).
         *self.catcodes = plain.clone();
         self.catcodes.at_letter(true);
@@ -490,6 +499,14 @@ impl<'a> Machine<'a> {
             ends_at: None,
             calls: 0,
         });
+        // The kernel runs under its own configuration, the one its cache is keyed by, so what that
+        // leaves out cannot change it. The preloaded format below is the document's again.
+        let cfg = self.cfg.as_ref().clone().kernel(self.checks_lookups());
+        self.out.plugins.take_asked();
+        let limits = std::mem::replace(&mut self.limits, cfg.limits.clone());
+        let own = (limits, std::mem::replace(&mut self.cfg, std::borrow::Cow::Owned(cfg)));
+        // Its clock too: a document's own is installed over it (an unknown one makes thousands of names).
+        self.install_clock();
         // A format is dumped by a job of its own, named after the program (tex.web § 1337), not
         // by the document: `hyphen.cfg` asks for `babel-\jobname.cfg`.
         let job = self.text_tokens(self.out.plugins.engine.program(), Span::default());
@@ -503,6 +520,8 @@ impl<'a> Machine<'a> {
         (self.building_kernel, self.out.graph.vertices_only) = (true, true);
         self.run();
         (self.building_kernel, self.out.graph.vertices_only) = (false, false);
+        (self.limits, self.cfg) = own;
+        let read = self.out.plugins.take_asked();
         // A kernel cut short leaves its files open: the format ends where the cut was, and the
         // document never reads the rest of latex.ltx as its own text.
         while self.input.len() > below {
@@ -629,6 +648,7 @@ will look undefined",
                     .with_definers(definers)
                     .with_lua(self.lua.dumped.to_vec())
                     .with_catcodes(kernel.clone())
+                    .with_asked(read.clone())
                     .with_lookups(self.resolver.lookups().filter(|(key, _)| !asked.contains(*key)), &roots)
             });
         // What the kernel looked for and found, as a cached kernel has it ([`Format::lookups`]).
@@ -637,39 +657,33 @@ will look undefined",
             .filter_map(|(_, hit)| Some(hit.as_ref()?.display().to_string()))
             .collect();
         self.out.facts.found.extend(found);
-        // A kernel that read a file outside the TeX trees is this project's own.
-        let preload_key = keys[usize::from(!captured.as_ref().is_some_and(Format::shared))];
+        // A kernel that read a file outside the TeX trees, or asked for a setting that is not the
+        // default here, is this project's own.
+        let shared = captured.as_ref().is_some_and(Format::shared) && self.unusual(&read).is_none();
+        let preload_key = keys[usize::from(!shared)];
         if let (Some(format), Some(dir)) = (&mut self.out.format, &cache_dir) {
             let engine = self.out.plugins.engine.as_str();
             format.cache = Some(
                 crate::caches::format::cache_file(dir, &source, engine, preload_key, &roots).display().to_string(),
             );
         }
-        // Go on from the captured format whether it is stored or not, as a run that reads the
-        // cache does: a cache never changes an answer, and cold, warm and uncached runs start the
-        // document from the same state. Read back from disk where it was stored: the bytes share
-        // no macro body between names, the capture does, and kept call effects are keyed by body.
+        // A run that built the kernel starts over from its cache, and one that keeps none goes on
+        // from the captured format as if it had read it: a cache never changes an answer, and cold,
+        // warm and uncached runs start the document from the same state.
         if let Some(captured) = captured {
-            let stored = match (cacheable, &cache_dir) {
-                (true, Some(directory)) => {
-                    let stored = captured.store(
-                        directory,
-                        &source,
-                        self.out.plugins.engine.as_str(),
-                        preload_key,
-                        self.cfg.eviction_bound(),
-                        &roots,
-                    );
-                    if let (Err(e), true) = (&stored, self.cfg.verbose >= 1) {
+            if let (true, true, Some(directory)) = (cacheable, built.is_none(), &cache_dir)
+                && let Some(small) = captured.compacted(named)
+            {
+                let (engine, bound) = (self.out.plugins.engine.as_str(), self.cfg.eviction_bound());
+                match small.store(directory, &source, engine, preload_key, bound, &roots) {
+                    Ok(()) => return true,
+                    Err(e) if self.cfg.verbose >= 1 => {
                         crate::util::progress::note!("satex: the kernel cache could not be written: {e}");
                     }
-                    let engine = self.out.plugins.engine.as_str();
-                    let bound = self.cfg.eviction_bound();
-                    stored.ok().and_then(|_| Format::load(directory, &source, engine, preload_key, bound, &roots).ok())
+                    Err(_) => {}
                 }
-                _ => None,
-            };
-            stored.unwrap_or(captured).install(&mut self.out.interner, &mut self.env);
+            }
+            captured.install(&mut self.out.interner, &mut self.env);
             // the installed bindings name no vertex of the kernel's graph
             self.out.graph = self.out.graph.cleared();
         }
@@ -689,6 +703,7 @@ will look undefined",
                 }
             );
         }
+        false
     }
 
     /// The keys a kernel cache is stored under beside its source and engine: the one every
@@ -702,7 +717,7 @@ will look undefined",
         use crate::caches::format::digest;
         let roots = self.cache_roots();
         let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
-        let settings = self.cfg.interpretation(&local, self.out.plugins.shell_escape);
+        let settings = self.cfg.interpretation(&local, self.out.plugins.shell_escape());
         let of = |c: &crate::project::config::Config| digest(serde_json::to_string(c).unwrap_or_default().as_bytes());
         let names = (0..self.out.interner.len())
             .fold(0, |h: u64, i| h.rotate_left(5) ^ digest(self.out.interner.name(Sym(i as u32)).as_bytes()));
@@ -715,9 +730,37 @@ will look undefined",
                 }
                 own
             }
-            None => of(&settings.kernel(self.out.plugins.engine != crate::project::config::Engine::LuaTeX)) ^ names,
+            None => of(&settings.kernel(self.checks_lookups())) ^ names,
         };
         [shared, own ^ digest(self.base.display().to_string().as_bytes()).rotate_left(1)]
+    }
+
+    /// A setting of `analysis`, by its name. The kernel's build runs under the defaults but for
+    /// the ones it asks for here, which its cache names ([`Machine::unusual`]).
+    #[inline]
+    pub(crate) fn assumes<T>(&self, name: &'static str, of: fn(&crate::project::config::AnalysisConfig) -> T) -> T {
+        if self.building_kernel {
+            self.out.plugins.ask(name);
+            return of(&self.base_cfg.analysis);
+        }
+        of(&self.cfg.analysis)
+    }
+
+    /// The first of the settings `asked` that is not the default here: a kernel whose build asked
+    /// for no such setting is this run's too.
+    fn unusual<'n>(&self, asked: &'n [String]) -> Option<&'n str> {
+        let of = |c: &crate::project::config::AnalysisConfig| serde_json::to_value(c).unwrap_or_default();
+        let (here, default) = (of(&self.base_cfg.analysis), of(&Default::default()));
+        let usual = |name: &str| match name {
+            crate::plugins::SHELL_ESCAPE => self.out.plugins.shell_escape() == Default::default(),
+            _ => here.get(name).is_some_and(|value| default.get(name) == Some(value)),
+        };
+        asked.iter().map(String::as_str).find(|name| !usual(name))
+    }
+
+    /// Whether a kernel cache says all its build looked up: LuaTeX's own file searches are not among it.
+    fn checks_lookups(&self) -> bool {
+        self.out.plugins.engine != crate::project::config::Engine::LuaTeX
     }
 
     /// The kernel cache this run may install and the key it has: one whose every file lookup
@@ -727,6 +770,12 @@ will look undefined",
         let mut miss = None;
         for key in keys {
             let loaded = Format::load(dir, source, self.out.plugins.engine.as_str(), key, bound, &roots);
+            // The project's own is keyed by every setting.
+            let asked = loaded.as_ref().ok().filter(|_| key == keys[0]).and_then(|f| self.unusual(f.asked()));
+            if let Some(name) = asked {
+                miss = Some(format!("the cached kernel was read under another {name}"));
+                continue;
+            }
             let other = loaded.as_ref().ok().and_then(|format| {
                 let mut all = format.lookups(&roots);
                 all.find_map(|(name, kind, found)| {

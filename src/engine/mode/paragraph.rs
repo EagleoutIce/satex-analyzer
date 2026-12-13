@@ -692,7 +692,7 @@ impl Machine<'_> {
         if rounds > self.cfg.limits.site_expansions {
             // Without `analysis.assume_compiles` it is TeX's endless loop, and
             // the path goes on as the one that ends would.
-            let (severity, message) = match self.cfg.compiles() {
+            let (severity, message) = match self.assumes("assume_compiles", |a| a.assume_compiles) {
                 true => (
                     Severity::Assumption,
                     "\\par was put before this command and the paragraph did not end. As in a run that compiles, it is assumed to have ended",

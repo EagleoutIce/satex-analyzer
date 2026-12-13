@@ -140,8 +140,14 @@ pub struct Plugins {
     #[serde(with = "crate::fixed::leaked_pairs")]
     pub sources: Vec<(Kind, crate::fixed::Str)>,
     /// What `\write18` may do: configured, else what the build asks for.
-    pub shell_escape: crate::project::config::ShellEscape,
+    /// Read by [`Plugins::shell_escape`] only, which notes that it was.
+    shell_escape: crate::project::config::ShellEscape,
+    #[serde(skip)]
+    asked: std::cell::RefCell<std::collections::BTreeSet<&'static str>>,
 }
+
+/// The name [`Plugins::shell_escape`] is asked by.
+pub(crate) const SHELL_ESCAPE: &str = "shell_escape";
 
 impl Plugins {
     /// Configuration first, then what the build system says, then what the
@@ -258,7 +264,24 @@ impl Plugins {
             discovery: Discovery::default(),
             sources,
             shell_escape: cfg.shell_escape.unwrap_or_default(),
+            asked: Default::default(),
         }
+    }
+
+    /// What `\write18` may do here.
+    pub fn shell_escape(&self) -> crate::project::config::ShellEscape {
+        self.ask(SHELL_ESCAPE);
+        self.shell_escape
+    }
+
+    /// Notes that the run asked for the setting `name`.
+    pub(crate) fn ask(&self, name: &'static str) {
+        self.asked.borrow_mut().insert(name);
+    }
+
+    /// The settings asked for since this was last called.
+    pub(crate) fn take_asked(&self) -> Vec<String> {
+        self.asked.take().into_iter().map(String::from).collect()
     }
 
     /// The `\write18` access the build files and magic comments ask for,

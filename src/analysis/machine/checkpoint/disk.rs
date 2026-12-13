@@ -266,8 +266,8 @@ fn file_for(dir: &Path, path: &Path, cfg: &Config) -> PathBuf {
     // Not how a run reports, nor the budgets of the machine: a cut run's checkpoints are exact states.
     let mut key = cfg.clone();
     (key.verbose, key.timings) = (0, false);
-    (key.limits.seconds, key.limits.memory, key.limits.checkpoint_disk) =
-        (Default::default(), Default::default(), Default::default());
+    (key.limits.seconds, key.limits.memory, key.limits.checkpoint_disk, key.limits.checkpoint_disk_steps) =
+        Default::default();
     hash.put(&serde_json::to_string(&key).unwrap_or_default());
     hash.put(&format::cache_key());
     dir.join(format!("checkpoints-{plain}-{:016x}.postcard", hash.0))

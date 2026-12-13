@@ -176,6 +176,7 @@ impl<'a> Machine<'a> {
         // Resolved afresh: a sandbox runs once per written line.
         self.join_commands.clear();
         self.join_hooks.clear();
+        // The kernel's own run takes the usual points: every run of a document takes its own here.
         let points = self.cfg.analysis.join_paths_at.clone();
         for point in points {
             if let Some(name) = point.command {

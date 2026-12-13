@@ -844,7 +844,7 @@ impl Machine<'_> {
                 let n = self.scan_int()?;
                 self.par_shape_item(item, n).map(Value::Dimen)
             }
-            L::ShellEscape => int(self.out.plugins.shell_escape.level()),
+            L::ShellEscape => int(self.out.plugins.shell_escape().level()),
             // pdfTeX's clock: scaled seconds since the run began, stopping
             // at 2^31-1, so never negative. Its interval is left to the
             // test or assignment that reads it, as a register's is.
@@ -855,7 +855,7 @@ impl Machine<'_> {
             L::RandomSeed => None,
             // Where a mark lands on the page is layout, which satex does not follow.
             // The one point is the page's middle: arithmetic against the page's size stays on it.
-            L::LastXPos | L::LastYPos if self.cfg.analysis.assume_positions => {
+            L::LastXPos | L::LastYPos if self.assumes("assume_positions", |a| a.assume_positions) => {
                 let at = self.position_span();
                 let text = "a saved position reads as the page's middle: marks are assumed to sit at one point (`analysis.assume_positions`)";
                 self.diagnose(crate::analysis::facts::Severity::Assumption, "position-assumed", at, text.into());
@@ -2914,7 +2914,7 @@ impl Machine<'_> {
                 if let Some((class, path)) = own {
                     // `class - 1` digits: all the run knows of the size, unless switched off
                     let (max, digits) = (crate::engine::value::MAX_INT, class as u32 - 1);
-                    let known = self.cfg.analysis.file_size_digits && (1..=10).contains(&digits);
+                    let known = self.assumes("file_size_digits", |a| a.file_size_digits) && (1..=10).contains(&digits);
                     let lo = if known { 10i64.pow(digits - 1) } else { 1 };
                     let size = crate::engine::value::Num::range(lo, if known { (lo * 10 - 1).min(max) } else { max });
                     // Named by the path, in digits and dots as every typed number is.

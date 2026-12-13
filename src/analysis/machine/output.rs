@@ -38,7 +38,7 @@ impl<'a> Machine<'a> {
             memoize-extract.pl memoize-extract.py repstopdf r-mpost texosquery-jre8";
         let mut words = command.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\''));
         let Some(program) = words.next() else { return };
-        let runs = match self.out.plugins.shell_escape {
+        let runs = match self.out.plugins.shell_escape() {
             ShellEscape::None => false,
             ShellEscape::Restricted => RESTRICTED.split_whitespace().any(|p| p == program),
             ShellEscape::Full => true,

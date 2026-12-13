@@ -427,7 +427,7 @@ fn state(m: &mut Machine) -> Option<State> {
         };
         let os: Table = lua.globals().raw_get("os").ok()?;
         os.raw_set("type", kind).ok()?;
-        if m.cfg.analysis.assume_environment {
+        if m.assumes("assume_environment", |a| a.assume_environment) {
             let getenv = lua.create_function(|_, name: String| Ok(std::env::var(name).ok())).ok()?;
             os.raw_set("getenv", getenv).ok()?;
         }
@@ -1557,7 +1557,7 @@ fn ini_version<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -
 
 /// `status.shell_escape`: what `\shellescape` gives (LuaTeX manual, "status").
 fn shell_escape<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
-    ret(lua, run.borrow().m.out.plugins.shell_escape.level())
+    ret(lua, run.borrow().m.out.plugins.shell_escape().level())
 }
 
 /// `status.filename`: the file TeX reads, named as kpathsea found it: a name relative to

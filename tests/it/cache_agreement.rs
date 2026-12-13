@@ -525,10 +525,13 @@ fn a_replay_setting_is_no_part_of_a_cache_key() {
 
 /// Intuition: the kernel is read before the document, so what only the document's run reads
 /// cannot change it, and one kernel serves every such setting: stubs, opaque switches, the
-/// load switches, `pretex`, what a file expects, the build's runs. Where files are searched is
-/// left out only where the cache checks the kernel's lookups itself. A limit, `at_letter` and
-/// `load.skip` still key it. Pins the fast tier building 55 kernels, about 30 of them for such
-/// settings, a minute each.
+/// load switches, `pretex`, what a file expects, the build's runs. Nor can a limit that trades
+/// precision for work: they bound the document, and the kernel is read under their defaults.
+/// Where files are searched is left out only where the cache checks the kernel's lookups itself.
+/// `@`'s category is the document's, set over the kernel's, and what `\write18` may do and the
+/// assumptions are asked for by name, so a kernel that never asked serves every answer. What can
+/// cut a kernel short (`limits.nesting`) and `load.skip` still key it. Pins the fast tier building 55 kernels,
+/// about 30 of them for such settings, a minute each, and later one per limit a test sets.
 #[test]
 fn a_document_setting_is_no_part_of_the_kernel_s_key() {
     let key = |lookups: bool, edit: &dyn Fn(&mut Config)| {
@@ -539,7 +542,7 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
     let plain = key(true, &|_| {});
     let stub =
         || Stub { args: None, until: None, result: StubResult::Plain(StubKind::Nothing), sets: Default::default() };
-    let document: [Edit; 12] = [
+    let document: [Edit; 20] = [
         ("stubs", &|c| drop(c.stubs.insert("\\x".into(), stub()))),
         ("opaque_conditionals", &|c| c.opaque_conditionals.push("draft".into())),
         ("load.classes", &|c| c.load.classes = !c.load.classes),
@@ -551,6 +554,14 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
         ("pretex", &|c| c.pretex.push_str("\\relax")),
         ("bib.early", &|c| c.bib.early = !c.bib.early),
         ("limits.build_runs", &|c| c.limits.build_runs += 1),
+        ("at_letter", &|c| c.at_letter = !c.at_letter),
+        ("call_rows", &|c| c.call_rows = !c.call_rows),
+        ("shell_escape", &|c| c.shell_escape = Some(satex::project::config::ShellEscape::Full)),
+        ("plugins.augment", &|c| c.plugins.augment.clear()),
+        ("analysis.assume_positions", &|c| c.analysis.assume_positions = !c.analysis.assume_positions),
+        ("limits.choices", &|c| c.limits.choices += 1),
+        ("limits.line_steps", &|c| c.limits.line_steps += 1),
+        ("limits.site_forks", &|c| c.limits.site_forks += 1),
         ("the three at once", &|c| (c.load.classes, c.load.packages, c.load.inputs) = (false, false, false)),
     ];
     for (name, edit) in document {
@@ -566,9 +577,8 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
         assert_eq!(key(true, edit), plain, "{name} keys a kernel that checks its lookups");
         assert_ne!(key(false, edit), key(false, &|_| {}), "{name} does not key a kernel that checks no lookup");
     }
-    let read: [Edit; 4] = [
-        ("limits.choices", &|c| c.limits.choices += 1),
-        ("at_letter", &|c| c.at_letter = !c.at_letter),
+    let read: [Edit; 3] = [
+        ("limits.nesting", &|c| c.limits.nesting += 1),
         ("load.skip", &|c| c.load.skip.push("x".into())),
         ("load.format", &|c| c.load.format = !c.load.format),
     ];
@@ -635,6 +645,74 @@ fn a_kernel_cache_serves_every_document_setting_and_only_where_its_files_are_fou
     assert!(!built(&again) && kernel(&again) == kernel(&first), "the project's kernel became the shared one");
     assert_eq!(codes(&again), codes(&plain));
     let _ = (std::fs::remove_dir_all(stock), std::fs::remove_dir_all(shadow), std::fs::remove_dir_all(suite));
+}
+
+/// A configuration of `dir` whose kernel is `text`, in a TeX tree of its own: built in no time.
+fn small_kernel(dir: &Path, text: &str) -> Config {
+    let tree = dir.join("texmf-dist");
+    std::fs::create_dir_all(tree.join("tex/plain")).expect("the tree");
+    let kernel = format!("\\catcode`\\{{=1 \\catcode`\\}}=2 {text}\n");
+    std::fs::write(tree.join("tex/plain/plain.tex"), kernel).expect("plain.tex");
+    let mut plain = Config { kernel: Some(satex::plugins::Kernel::Plain), ..config(dir) };
+    (plain.texmf.roots, plain.texmf.kpsewhich) = (vec![tree], false);
+    plain
+}
+
+/// Intuition: an engine has one kernel, however a run comes to the engine and whatever its own
+/// clock. Pins kernels built again for a magic comment, which left the names of the engine
+/// assumed first in the key, and for an unknown clock, which left thousands there.
+#[test]
+fn an_engine_has_one_kernel_however_a_run_names_it() {
+    use satex::project::config::{Clock, Engine};
+    let dir = project("kernel-engine");
+    let plain = small_kernel(&dir, "\\def\\kernel{}");
+    let run = |source: &str, edit: &dyn Fn(&mut Config)| {
+        let mut cfg = plain.clone();
+        edit(&mut cfg);
+        let a = analyze(&dir, source, &cfg);
+        let format = a.format.expect("a kernel");
+        (a.plugins.engine, format.cache.expect("cached"), format.cached)
+    };
+    for engine in [Engine::PdfTeX, Engine::LuaTeX] {
+        let (named, kernel, cached) = run("\\relax\n", &|c| c.engine = Some(engine));
+        assert!(!cached && named == engine, "{named:?}");
+        let comment = format!("% !TeX program = {}\n\\relax\n", engine.program());
+        let unknown: &dyn Fn(&mut Config) = &|c| (c.engine, c.clock) = (Some(engine), Clock::Unknown);
+        for (how, again) in [("comment", run(&comment, &|_| {})), ("clock", run("\\relax\n", unknown))] {
+            assert_eq!(again, (engine, kernel.clone(), true), "{how}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Intuition: a kernel whose build asked for a setting is only as good as the answer. Here a
+/// kernel in a TeX tree stores `\pdfshellescape`: each `\write18` access reads its own value, a
+/// second run of either is served its own cache, and a setting the build never asked for
+/// (`analysis.assume_positions`) shares the default's. Pins a kernel cache that leaves the access
+/// out of its key and serves one project's answer to the other.
+#[test]
+fn a_kernel_that_asked_for_a_setting_is_served_only_where_the_answer_is_the_same() {
+    use satex::project::config::ShellEscape;
+    let dir = project("kernel-asked");
+    let plain = small_kernel(&dir, "\\edef\\shell{\\number\\pdfshellescape}");
+    let run = |edit: &dyn Fn(&mut Config)| {
+        let mut cfg = plain.clone();
+        edit(&mut cfg);
+        let a = analyze(&dir, "\\relax\n", &cfg);
+        let shell = a.interner.lookup("shell").and_then(|s| a.env.meaning(s).as_macro().cloned());
+        let text = shell.map(|m| satex::engine::tex::detokenize(&m.replacement_text, &a.interner));
+        (text, a.format.is_some_and(|f| f.cached))
+    };
+    let access = |mode| run(&|c| c.shell_escape = Some(mode));
+    let answers = [ShellEscape::default(), ShellEscape::Full].map(|mode| (access(mode), access(mode)));
+    for ((first, built), (second, served)) in &answers {
+        assert!(!built && *served, "each access builds one kernel: {answers:?}");
+        assert!(first.is_some() && first == second, "{answers:?}");
+    }
+    assert_ne!(answers[0].0.0, answers[1].0.0, "one access read the other's kernel");
+    let other = run(&|c| c.analysis.assume_positions = !c.analysis.assume_positions);
+    assert_eq!(other, (answers[0].0.0.clone(), true), "a setting the kernel never asked for keys it");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Intuition: the fast path is TeX on concrete input, which is what the full machine does
@@ -787,15 +865,14 @@ fn the_fast_path_binds_arguments_that_end_far_behind() {
     assert_eq!(more.1.0 - more.0.0, twice.0 - once.0, "the full machine read part of a piece");
 }
 
-/// Intuition: a kernel cache holds what the kernel's code did under the
-/// configuration that read it, so another configuration never loads it. A
-/// kernel built under `limits.choices: 1` first, then a run under the
-/// default configuration over the same cache reads a kernel file of its
-/// own and gives what a fresh default run gives. Pins the kernel cache keyed without its configuration: the
-/// first test of a CI shard to build it decided what every later one
-/// loaded (a cut l3fp loop took 5.96M steps there, 1.89M alone).
+/// Intuition: the limits bound the document, and the kernel is read under their defaults
+/// whatever the run sets. A kernel built under `limits.choices: 1` and `limits.site_forks: 1`
+/// is byte for byte the default one, and a default run over the same cache gives what a fresh
+/// default run gives. Pins the kernel cache keyed without its configuration while its build
+/// still followed the run's limits: the first test of a CI shard to build it decided what
+/// every later one loaded (a cut l3fp loop took 5.96M steps there, 1.89M alone).
 #[test]
-fn a_kernel_built_under_another_configuration_is_never_loaded() {
+fn a_kernel_is_the_same_under_every_limit_of_the_document() {
     if !installed() {
         return;
     }
@@ -805,7 +882,7 @@ fn a_kernel_built_under_another_configuration_is_never_loaded() {
     let source = std::fs::read_to_string(fixture).expect("the fixture");
     let (shared, fresh) = (project("kernel-config-shared"), project("kernel-config-fresh"));
     let mut other = config(&shared);
-    other.limits.choices = 1;
+    (other.limits.choices, other.limits.site_forks, other.call_rows) = (1, 1, false);
     let first = analyze(&shared, "\\relax\n", &other);
     let cut = |dir: &Path| Config {
         limits: satex::project::config::Limits { line_steps: 1_000_000, ..config(dir).limits },
@@ -815,9 +892,10 @@ fn a_kernel_built_under_another_configuration_is_never_loaded() {
     let alone = analyze(&fresh, &source, &cut(&fresh));
     let steps = |a: &Analysis| a.steps - a.load_steps;
     let codes = |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code, d.span, d.count)).collect::<Vec<_>>();
-    let kernel = |a: &Analysis| a.format.as_ref().and_then(|f| f.cache.clone());
-    assert!(kernel(&first).is_some(), "the first run left no kernel cache");
-    assert_ne!(kernel(&after), kernel(&first), "the other configuration's kernel was loaded");
+    let kernel = |a: &Analysis| a.format.as_ref().and_then(|f| f.cache.clone()).expect("a kernel cache");
+    let bytes = |a: &Analysis| std::fs::read(kernel(a)).expect("the kernel cache");
+    assert_eq!(kernel(&after), kernel(&first), "a limit of the document keys the kernel");
+    assert!(bytes(&first) == bytes(&alone), "a limit of the document changed the kernel");
     assert_eq!(steps(&after), steps(&alone));
     assert_eq!(codes(&after), codes(&alone));
     let _ = (std::fs::remove_dir_all(shared), std::fs::remove_dir_all(fresh));

@@ -1547,7 +1547,7 @@ impl Machine<'_> {
             parts.push(("engine".into(), std::mem::replace(&mut hash, Fnv::new()).0));
             let roots = self.cache_roots();
             let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
-            let settings = self.cfg.interpretation(&local, self.out.plugins.shell_escape);
+            let settings = self.cfg.interpretation(&local, self.out.plugins.shell_escape());
             hash.write(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
             parts.push(("configuration".into(), std::mem::replace(&mut hash, Fnv::new()).0));
             hash.put(&(self.prefixes.global, self.prefixes.long, self.prefixes.outer, self.prefixes.protected));

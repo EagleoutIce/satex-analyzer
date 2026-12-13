@@ -1503,7 +1503,7 @@ fn shell_escape_commands(locator: &str) -> Vec<String> {
 
 fn shell_escape(report: &mut Report) {
     let analysis = report.analysis;
-    let mode = analysis.plugins.shell_escape;
+    let mode = analysis.plugins.shell_escape();
     let provider = analysis.plugins.provider;
     for occurrence in &analysis.facts.occurrences {
         if occurrence.kind != OccKind::ShellEscape {

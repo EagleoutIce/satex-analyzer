@@ -8,7 +8,7 @@ use crate::analysis::facts::{Diagnostic, Severity};
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::LoadKind;
 use crate::engine::env::{Binding, Env};
-use crate::engine::tex::{Interner, Meaning, Span, Sym};
+use crate::engine::tex::{Interner, Meaning, Name, Span, Sym};
 use crate::engine::value::Value;
 
 /// The key every cache file name carries: the digest build.rs takes of the
@@ -34,7 +34,7 @@ type CachedDiagnostic = (u8, String, String, Span, u32);
 pub struct Format {
     /// The kernel file, as [`Roots::encode`] writes it.
     source: String,
-    names: Vec<String>,
+    names: Vec<Name>,
     bindings: Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)>,
     catcodes: Vec<(char, u8)>,
     /// The files the kernel was read from, in the order they were read.  The
@@ -66,6 +66,8 @@ pub struct Format {
     /// Every file name the kernel's build looked up and what it found, as `files` are written:
     /// a run installs the cache only where each still finds the same.
     lookups: Vec<(String, LoadKind, Option<String>)>,
+    /// The settings its build asked for, beside what its key holds.
+    asked: Vec<String>,
 }
 
 /// The run's diagnostic codes, fact tags and metadata fields are
@@ -269,8 +271,13 @@ impl Roots {
     }
 }
 
-/// Held while a run interprets the kernel to cache it.
-pub static BUILDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Held while a run of this process interprets the kernel to cache it in `target`: one lock per
+/// kernel, so two different ones are built side by side.
+pub(crate) fn building(target: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    type Locks = std::collections::BTreeMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>;
+    static BUILDING: std::sync::Mutex<Locks> = std::sync::Mutex::new(Locks::new());
+    BUILDING.lock().unwrap_or_else(|e| e.into_inner()).entry(target.to_path_buf()).or_default().clone()
+}
 
 pub fn default_cache_dir() -> Option<PathBuf> {
     match std::env::var_os("SATEX_CACHE").filter(|value| !value.is_empty()) {
@@ -765,7 +772,7 @@ impl Format {
             .collect();
         Some(Format {
             source: roots.encode(&source.display().to_string()),
-            names: (0..interner.len()).map(|i| interner.name(Sym(i as u32)).to_string()).collect(),
+            names: interner.names().iter().cloned().map(Name).collect(),
             bindings,
             catcodes: Vec::new(),
             files,
@@ -784,6 +791,7 @@ impl Format {
             definers: Vec::new(),
             lua: Vec::new(),
             lookups: Vec::new(),
+            asked: Vec::new(),
         })
     }
 
@@ -881,6 +889,50 @@ impl Format {
         self.catcodes
     }
 
+    /// The format with only the names something in it uses, and the `kept` first ones, which the
+    /// run had before the kernel: a build names every text it ever looked up (expl3's Unicode
+    /// tables, a third of them), which each run and each state kept of one would carry. The rest
+    /// move up in order. `None` where what it holds cannot be renumbered.
+    pub(crate) fn compacted(&self, kept: usize) -> Option<Format> {
+        use crate::engine::tex::codec::{Mode, with};
+        let files: crate::fixed::HashMap<_, _> = (0..=self.files.len()).map(|f| (f as _, f as u32)).collect();
+        let write = |syms| {
+            let mode = Mode::Encode { syms, sym_order: Vec::new(), files: files.clone(), file_order: Vec::new() };
+            with(mode, || postcard::to_allocvec(&self.bindings))
+        };
+        let (_, Mode::Encode { sym_order, .. }) = write(Default::default()) else { return None };
+        let mut used = vec![false; self.names.len()];
+        used.iter_mut().take(kept).for_each(|u| *u = true);
+        let sites = self.sites.iter().map(|s| s.0);
+        let own = self.bindings.iter().map(|b| b.0).chain(sites).chain(self.gaps.iter().map(|g| g.1));
+        let aliases = self.aliases.iter().flat_map(|&(a, b)| [a, b]);
+        own.chain(aliases).chain(sym_order).for_each(|i| used[i as usize] = true);
+        let mut next = 0;
+        let map: Vec<u32> = used.iter().map(|&u| (next, next += u32::from(u)).0).collect();
+        let to = |i: u32| map[i as usize];
+        let all = used.iter().enumerate().filter(|u| *u.1).map(|(i, _)| (i as u32, map[i])).collect();
+        let mut bindings: Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)> =
+            postcard::from_bytes(&write(all).0.ok()?).ok()?;
+        bindings.iter_mut().for_each(|b| b.0 = to(b.0));
+        Some(Format {
+            names: self.names.iter().zip(&used).filter(|n| *n.1).map(|n| n.0.clone()).collect(),
+            bindings,
+            sites: self.sites.iter().map(|&(sym, file, line, col)| (to(sym), file, line, col)).collect(),
+            gaps: self.gaps.iter().map(|(code, sym)| (code.clone(), to(*sym))).collect(),
+            aliases: self.aliases.iter().map(|&(a, b)| (to(a), to(b))).collect(),
+            source: self.source.clone(),
+            catcodes: self.catcodes.clone(),
+            files: self.files.clone(),
+            hashes: self.hashes.clone(),
+            wild: self.wild.clone(),
+            diagnostics: self.diagnostics.clone(),
+            definers: self.definers.clone(),
+            lua: self.lua.clone(),
+            lookups: self.lookups.clone(),
+            asked: self.asked.clone(),
+        })
+    }
+
     pub fn definitions(&self) -> usize {
         self.bindings.len()
     }
@@ -906,6 +958,15 @@ impl Format {
 
     pub(crate) fn with_lua(mut self, lua: Vec<(i64, Vec<u8>)>) -> Format {
         self.lua = lua;
+        self
+    }
+
+    pub(crate) fn asked(&self) -> &[String] {
+        &self.asked
+    }
+
+    pub(crate) fn with_asked(mut self, asked: Vec<String>) -> Format {
+        self.asked = asked;
         self
     }
 
@@ -1061,7 +1122,7 @@ mod tests {
         env.set_value(name, Value::Dimen(65536), true);
         Format {
             source: "latex.ltx".into(),
-            names: (0..interner.len()).map(|i| interner.name(Sym(i as u32)).to_string()).collect(),
+            names: interner.names().iter().cloned().map(Name).collect(),
             bindings: (0..interner.len() as u32)
                 .filter_map(|i| {
                     let binding = env.get(Sym(i))?;
@@ -1078,6 +1139,7 @@ mod tests {
             definers: vec!["def".into()],
             lua: vec![(1, b"return {}".to_vec())],
             lookups: vec![("texsys.cfg".into(), LoadKind::Input, None)],
+            asked: vec!["assume_positions".into()],
             wild: {
                 let mut wild = crate::analysis::machine::Wild::default();
                 wild.add("MT@inh@".into(), String::new(), false, Some(crate::engine::tex::Meaning::Unknown));
@@ -1100,6 +1162,35 @@ mod tests {
         assert!(!back.wild.is_empty());
     }
 
+    /// Intuition: a build names every text it looks up, and a run needs only those its meanings
+    /// mention. The names the run had first keep their numbers, the others move up together with
+    /// all that points at them. Pins kernel caches a third of whose names nothing used, which
+    /// every run, checkpoint and document cache then carried.
+    #[test]
+    fn a_stored_kernel_keeps_only_the_names_it_uses() {
+        let mut format = sample();
+        let (first, body) = (format.names.clone(), format.bindings[0].clone());
+        format.names = ["had", "looked up", "mymacro", "looked up too", "other"].map(|n| Name(n.into())).to_vec();
+        let Meaning::Macro(mac) = &body.1 else { panic!("a macro") };
+        let call = |sym| Token::new(Tok::Cs(Sym(sym)), Span::new(1, 2, 3));
+        let text =
+            |sym| Meaning::Macro(Rc::new(MacroDef { replacement_text: Rc::from([call(sym)]), ..(**mac).clone() }));
+        format.bindings = vec![(2, text(4), body.2.clone(), Some(vec![text(4), text(0)]))];
+        (format.sites, format.aliases, format.gaps) = (vec![(2, 1, 7, 1)], vec![(4, 2)], vec![("gap".into(), 2)]);
+        let small = format.compacted(1).expect("renumbered");
+        assert_eq!(small.names, ["had", "mymacro", "other"].map(|n| Name(n.into())));
+        assert_eq!(
+            (small.sites, small.aliases, small.gaps),
+            (vec![(1, 1, 7, 1)], vec![(2, 1)], vec![("gap".into(), 1)])
+        );
+        let [(1, meaning, _, Some(may))] = &small.bindings[..] else { panic!("one binding of `mymacro`") };
+        let called = |m: &Meaning| m.as_macro().map(|m| (m.replacement_text[0].tok, m.replacement_text[0].span));
+        let expected = |sym| Some((Tok::Cs(Sym(sym)), Span::new(1, 2, 3)));
+        assert_eq!(called(meaning), expected(2));
+        assert_eq!([called(&may[0]), called(&may[1])], [expected(2), expected(0)]);
+        assert_eq!(sample().compacted(1).expect("nothing unused").names, first);
+    }
+
     /// A name a join left maybe undefined stays so: without its set it
     /// would come back certainly defined.
     #[test]
@@ -1108,7 +1199,7 @@ mod tests {
         let mut format = sample();
         let relax = Meaning::Primitive(Primitive::Relax);
         let set = vec![relax.clone(), Meaning::Undefined];
-        format.names.push("maybe".into());
+        format.names.push(Name("maybe".into()));
         let index = format.names.len() as u32 - 1;
         format.bindings.push((index, relax, Value::Unknown, Some(set.clone())));
         let bytes = postcard::to_allocvec(&format).expect("encodes");

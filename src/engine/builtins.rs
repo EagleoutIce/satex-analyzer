@@ -1246,7 +1246,7 @@ const NOT_IN_LUATEX: &[&str] = &["TeXXeTstate", "beginL", "beginR", "endL", "end
 /// engine misses the newer ones (`\partokenname` came with TeX Live 2022).
 pub fn initial_meanings(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     let mut table = catalog(it, engine);
-    let absent = absent_primitives(engine);
+    let absent = absent_primitives(engine, |_, ask| ask());
     if !absent.is_empty() {
         table.retain(|sym, _| !absent.contains(it.name(*sym)));
     }
@@ -1254,19 +1254,26 @@ pub fn initial_meanings(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meani
 }
 
 /// The catalog names the installed `engine` does not define, asked once per
-/// engine with `\ifcsname` in an INITEX run.  Empty without the binary.
-fn absent_primitives(engine: Engine) -> &'static crate::fixed::HashSet<String> {
+/// engine with `\ifcsname` in an INITEX run.  Empty without the binary. `kept` answers the
+/// text of that run, from a cache or by making it: it takes longer than loading a kernel.
+pub(crate) fn absent_primitives(
+    engine: Engine,
+    kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
+) -> &'static crate::fixed::HashSet<String> {
     static SETS: Mutex<Vec<(Engine, &'static crate::fixed::HashSet<String>)>> = Mutex::new(Vec::new());
     let mut sets = SETS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, s)) = sets.iter().find(|(e, _)| *e == engine) {
         return s;
     }
-    let set: &'static _ = Box::leak(Box::new(probe_absent(engine).unwrap_or_default()));
+    let set: &'static _ = Box::leak(Box::new(probe_absent(engine, kept).unwrap_or_default()));
     sets.push((engine, set));
     set
 }
 
-fn probe_absent(engine: Engine) -> Option<crate::fixed::HashSet<String>> {
+fn probe_absent(
+    engine: Engine,
+    kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
+) -> Option<crate::fixed::HashSet<String>> {
     // Knuth's TeX has no `\ifcsname`, and its catalog is fixed.
     if !engine.has_etex() {
         return None;
@@ -1275,6 +1282,7 @@ fn probe_absent(engine: Engine) -> Option<crate::fixed::HashSet<String>> {
     let mut it = Interner::from_names(Vec::<String>::new());
     let mut names: Vec<String> = catalog(&mut it, engine).keys().map(|s| it.name(*s).to_string()).collect();
     names.retain(|n| n.chars().all(|c| c.is_ascii_alphabetic()));
+    names.sort_unstable();
     let mut probe = String::from("\\catcode`\\{=1 \\catcode`\\}=2 ");
     // LuaTeX's INITEX starts with TeX's primitives only; a LaTeX format
     // enables the rest the same way.
@@ -1285,7 +1293,18 @@ fn probe_absent(engine: Engine) -> Option<crate::fixed::HashSet<String>> {
     for n in &names {
         probe.push_str(&format!("\\ifcsname {n}\\endcsname\\else\\immediate\\write0{{{n}}}\\fi\n"));
     }
-    probe.push_str("\\immediate\\write0{done}\\immediate\\closeout0 \\end\n");
+    probe.push_str(&format!("\\immediate\\write0{{{PROBED}}}\\immediate\\closeout0 \\end\n"));
+    let lines = kept(&probe, &|| ask_engine(engine, &binary, &probe).unwrap_or_default());
+    // No answer, or one without a working `\ifcsname`, says nothing.
+    let (done, absent) = lines.split_last()?;
+    (done == PROBED && !absent.iter().any(|n| n == "ifcsname")).then(|| absent.iter().cloned().collect())
+}
+
+/// The last line of a probe's answer that was not cut short.
+const PROBED: &str = "done";
+
+/// What `probe` wrote to `absent.txt` in an INITEX run of `binary`, if it ran to its end.
+fn ask_engine(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
     let dir = std::env::temp_dir().join(format!("satex-primitives-{}-{}", engine.as_str(), std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
     let ran = std::fs::write(dir.join("probe.tex"), probe).ok().and_then(|()| {
@@ -1298,12 +1317,8 @@ fn probe_absent(engine: Engine) -> Option<crate::fixed::HashSet<String>> {
     });
     let found = ran.and_then(|_| std::fs::read_to_string(dir.join("absent.txt")).ok());
     let _ = std::fs::remove_dir_all(&dir);
-    let lines: Vec<&str> = found.as_deref()?.lines().collect();
-    // A probe cut short, or one without a working `\ifcsname`, says nothing.
-    if lines.last() != Some(&"done") || lines.contains(&"ifcsname") {
-        return None;
-    }
-    Some(lines[..lines.len() - 1].iter().map(|n| n.to_string()).collect())
+    let lines: Vec<String> = found?.lines().map(str::to_string).collect();
+    (lines.last()? == PROBED).then_some(lines)
 }
 
 /// Every primitive satex models for `engine`, as the newest engine has it;

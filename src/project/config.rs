@@ -378,6 +378,9 @@ pub struct Limits {
         /// directory: a run from the command line then resumes after an edit as one in the editor
         /// does. The least recently used document's go first.  Zero keeps none on disk.
     pub checkpoint_disk: bytesize::ByteSize = bytesize::ByteSize::gib(4),
+        /// The steps of a run, those served from caches among them, from which on its checkpoints
+        /// are kept on disk: writing and reading them back takes longer than a shorter run.
+    pub checkpoint_disk_steps: u64 = 1 << 21,
         /// Steps between two checkpoints at first, and how many a run keeps: past
         /// that number every other one goes and the spacing doubles.
     pub checkpoint_steps: u64 = 1 << 23,
@@ -1570,11 +1573,6 @@ impl Config {
     /// never evict a cache documents use to fit one of its own.
     pub fn eviction_bound(&self) -> u64 {
         if self.cache.index.background { 0 } else { self.limits.cache_size.as_u64() }
-    }
-
-    /// `analysis.assume_compiles`.
-    pub fn compiles(&self) -> bool {
-        self.analysis.assume_compiles
     }
 }
 
@@ -3639,6 +3637,30 @@ pub fn on_stack<R>(stack: bytesize::ByteSize, run: impl FnOnce() -> R) -> R {
     run()
 }
 
+impl Limits {
+    /// The limits the kernel is read under: the machine's bounds (time, memory, steps, nesting)
+    /// as set, since a kernel one of them cuts is never kept, and the rest at the default. They
+    /// bound the document's analysis, and a kernel read less exactly gains it nothing.
+    fn of_kernel(self) -> Limits {
+        Limits {
+            steps: self.steps,
+            format_steps: self.format_steps,
+            nesting: self.nesting,
+            seconds: self.seconds,
+            lock_seconds: self.lock_seconds,
+            stack: self.stack,
+            memory: self.memory,
+            degrade_at_percent: self.degrade_at_percent,
+            threads: self.threads,
+            cache_size: self.cache_size,
+            facts: self.facts,
+            vertices: self.vertices,
+            trace: self.trace,
+            ..Limits::default()
+        }
+    }
+}
+
 impl Config {
     /// What of the configuration changes the interpretation, the rest at its
     /// default: the key every cache of interpreted code (the kernel, a
@@ -3713,7 +3735,7 @@ impl Config {
         // full run says, so they change nothing a cache holds.
         (l.checkpoints, l.checkpoint_steps, l.checkpoints_after_edit) = (0, 0, 0);
         (l.checkpoint_memory, l.checkpoint_disk) = Default::default();
-        (l.checkpoint_body_share, l.checkpoint_meet_steps) = (0, 0);
+        (l.checkpoint_body_share, l.checkpoint_meet_steps, l.checkpoint_disk_steps) = (0, 0, 0);
         // How many calls keep their effect, and for how long: a replayed call does what its run did.
         (l.call_memo_steps, l.call_memo_longest, l.call_memo_uses, l.call_memo_probes) = Default::default();
         (l.call_memo_dry, l.call_memo_variants, l.call_memo_values, l.call_memo_entries) = Default::default();
@@ -3724,26 +3746,44 @@ impl Config {
         settings
     }
 
-    /// An [`Config::interpretation`] as the kernel's build reads it, so that one kernel serves
-    /// every value of the rest. Left at the default is what only the document's run reads:
-    /// `pretex`, `load.expect`, `load.expect_detect`, `load.alone` and `limits.build_runs` are
-    /// read once the format is in place or by the build's driver, and `stubs`,
-    /// `opaque_conditionals`, `load.classes`, `load.packages`, `load.inputs` and `bib.early`
-    /// have one reader each, which does not ask while the kernel is read. With `lookups`, where
-    /// files are searched is left out too: only the resolver reads it, and a kernel cache is
-    /// installed where every lookup finds what it found (`Format::lookups`).
-    pub fn kernel(mut self, lookups: bool) -> Config {
+    /// The configuration the kernel's build runs under, and an [`Config::interpretation`] of it
+    /// the key of its cache: what is left at the default here is so in the build too, and one
+    /// kernel serves every value of it. That is what only the document's run reads (`pretex`,
+    /// `stubs`, `opaque_conditionals`, `at_letter`, the load switches, `bib.early`, and `call_rows`,
+    /// which a kernel's graph of vertices alone never has), every limit
+    /// that trades precision for work ([`Limits::of_kernel`]), and the clock, which is fixed: the
+    /// run's own is installed over it. `analysis` and the `\write18` access are asked for by name
+    /// ([`crate::analysis::machine::Machine::assumes`], [`crate::plugins::Plugins::shell_escape`]):
+    /// a kernel that asked for one set otherwise than the default is stored as the project's own,
+    /// under the whole configuration. With `lookups`, where files are searched is left out too:
+    /// only the resolver reads it, and a kernel cache is installed where every lookup finds what
+    /// it found (`Format::lookups`).
+    pub fn kernel(self, lookups: bool) -> Config {
         let d = Config::default();
-        (self.pretex, self.stubs, self.opaque_conditionals) = (d.pretex, d.stubs, d.opaque_conditionals);
-        (self.bib.early, self.limits.build_runs) = (d.bib.early, d.limits.build_runs);
-        let load = std::mem::replace(&mut self.load, d.load);
-        (self.load.format, self.load.skip) = (load.format, load.skip);
-        if lookups {
-            (self.search_paths, self.paths) = (d.search_paths, d.paths);
-        } else {
-            (self.load.build_files, self.load.build_extensions) = (load.build_files, load.build_extensions);
+        let mut load = Load { format: self.load.format, skip: self.load.skip, ..d.load };
+        if !lookups {
+            (load.build_files, load.build_extensions) = (self.load.build_files, self.load.build_extensions);
         }
-        self
+        let mut kernel = Config {
+            load,
+            pretex: d.pretex,
+            stubs: d.stubs,
+            opaque_conditionals: d.opaque_conditionals,
+            at_letter: d.at_letter,
+            call_rows: d.call_rows,
+            plugins: PluginSwitches { augment: d.plugins.augment, ..self.plugins },
+            bib: crate::plugins::bib::BibConfig { early: d.bib.early, ..self.bib },
+            limits: self.limits.of_kernel(),
+            analysis: d.analysis,
+            shell_escape: None,
+            // before every release: `latex.ltx` complains where it is years older than the clock
+            clock: Clock::At(time::OffsetDateTime::UNIX_EPOCH),
+            ..self
+        };
+        if lookups {
+            (kernel.search_paths, kernel.paths) = (d.search_paths, d.paths);
+        }
+        kernel
     }
 
     pub fn distribution_request(&self) -> crate::caches::distribution::Request {

@@ -691,6 +691,39 @@ impl std::ops::Index<usize> for Names {
     }
 }
 
+/// A name as a cache holds it, read straight into the string the interner keeps: a kernel has
+/// some hundred thousand.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Name(pub(crate) Rc<str>);
+
+impl Serialize for Name {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for Name {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Text;
+        impl serde::de::Visitor<'_> for Text {
+            type Value = Name;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a name")
+            }
+            fn visit_str<E>(self, name: &str) -> Result<Name, E> {
+                Ok(Name(name.into()))
+            }
+        }
+        d.deserialize_str(Text)
+    }
+}
+
+impl From<Name> for Rc<str> {
+    fn from(name: Name) -> Self {
+        name.0
+    }
+}
+
 /// Written as its names: the rest is rebuilt from them. In a shared table, as the names past
 /// those of the interner written before, where that one's are where this one's begin
 /// ([`crate::fixed::shared::names_kept`]).
@@ -704,7 +737,7 @@ impl Serialize for Interner {
 
 impl<'de> Deserialize<'de> for Interner {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (kept, more) = <(u32, Vec<String>)>::deserialize(d)?;
+        let (kept, more) = <(u32, Vec<Name>)>::deserialize(d)?;
         // The interner read before, which shares its table, and the names since.
         let interner = match kept {
             0 => Interner::from_names(more),
@@ -712,7 +745,7 @@ impl<'de> Deserialize<'de> for Interner {
                 let last = crate::fixed::shared::last_read::<Interner>().filter(|i| i.len() == kept as usize);
                 let mut last = last.ok_or_else(|| serde::de::Error::custom("names kept from no interner"))?;
                 for name in &more {
-                    last.intern(name);
+                    last.intern(&name.0);
                 }
                 last
             }

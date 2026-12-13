@@ -255,7 +255,7 @@ impl Machine<'_> {
             return;
         }
         // what filled before this break, while pages break only where forced
-        if self.cfg.analysis.assume_forced_page_breaks {
+        if self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
             crate::analysis::observe::page_fill(self);
         }
         self.page_touched = false;
@@ -448,7 +448,7 @@ impl Machine<'_> {
         self.set_engine("page.wait", Value::Int(0), true);
         self.take_contributions();
         self.page_so_far_moved(false);
-        if self.cfg.analysis.assume_forced_page_breaks {
+        if self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
             crate::analysis::observe::page_fill(self);
             return;
         }

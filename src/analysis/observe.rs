@@ -823,7 +823,7 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
 /// without it its number (`\count0`, LaTeX's `\c@page`) is not known.
 pub(crate) fn shipped(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     m.env.push_group(crate::engine::env::GroupKind::SemiSimple, Span::default());
-    if !m.cfg.analysis.assume_forced_page_breaks {
+    if !m.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
         let page = m.register_sym(crate::engine::tex::RegKind::Count, 0);
         m.env.set_value(page, crate::engine::value::Value::Unknown, false);
     }

@@ -428,7 +428,7 @@ impl Machine<'_> {
     /// This is a named assumption, reported once per site. A site whose
     /// assumed arm repeated a loop ([`Machine::flip_page_arm`]) takes the next arm.
     fn page_arm(&mut self, span: Span, arms: usize) -> Option<usize> {
-        if !self.cfg.analysis.assume_page_one_arm {
+        if !self.assumes("assume_page_one_arm", |a| a.assume_page_one_arm) {
             return None;
         }
         if !self.output_active() && !self.clearing_page() {
@@ -857,7 +857,7 @@ impl Machine<'_> {
     /// ends as the `\end` paths did.
     fn end_with_the_job(&mut self, paths: &mut Paths, fork: &Fork) {
         let (jobs, inputs) = (std::mem::take(&mut paths.job_ends), std::mem::take(&mut paths.input_ends));
-        let aborted = !self.job_ended && !jobs.is_empty() && self.cfg.compiles();
+        let aborted = !self.job_ended && !jobs.is_empty() && self.assumes("assume_compiles", |a| a.assume_compiles);
         if aborted {
             let span = self.position_span();
             self.report_dropped("*** (job aborted, no legal \\end found)", span);
@@ -2503,7 +2503,8 @@ impl Machine<'_> {
             return;
         };
         let span = self.position_span();
-        if self.own_file(span.file) || !self.cfg.analysis.assume_packages_close_groups {
+        if self.own_file(span.file) || !self.assumes("assume_packages_close_groups", |a| a.assume_packages_close_groups)
+        {
             let live = Config::new(self.save_path(), self.env.path(fork), false);
             if let Some((parked, live)) = self.widen_stacks(fork, &paths.parked[i], &live) {
                 paths.parked[i] = parked;

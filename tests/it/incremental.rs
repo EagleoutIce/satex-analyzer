@@ -2069,8 +2069,9 @@ fn call_rows_keep_the_graph_the_run_keeps() {
         std::fs::create_dir_all(&dir).unwrap();
         let main = dir.join("main.tex");
         let mut cfg = crate::support::config();
-        // No caches, as for the edge worker: a kernel cache another test stores changes the graph.
-        (cfg.call_rows, cfg.cache.enabled) = (on, false);
+        // A cache of its own with only the kernel: what another test stores would change the graph.
+        (cfg.call_rows, cfg.cache.dir) = (on, Some(dir.join("cache")));
+        crate::support::seed_kernel(&cfg);
         let mut checkpoints = Checkpoints::new(&cfg).every(64);
         std::fs::write(&main, &doc).unwrap();
         let mut out = vec![graph(&checkpoints.analyze(&doc, &main))];

@@ -82,6 +82,12 @@ impl Timings {
         }
     }
 
+    /// Puts the phases of the run this one started over from first.
+    pub fn after(&mut self, mut earlier: Timings) {
+        earlier.finish();
+        self.phases.splice(..0, earlier.phases);
+    }
+
     // always on: two clock reads per file
     pub fn enter_file(&mut self, file: FileId) {
         self.stack.push((file, Instant::now(), Duration::ZERO));

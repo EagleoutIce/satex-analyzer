@@ -2,7 +2,46 @@
 
 use super::*;
 
+/// The names a machine holds, the first after the empty one whatever the engine. No file can
+/// spell the odd ones with the catcodes a run starts with.
+const FIRST_NAMES: [&str; 8] = [
+    "\u{2}notexpanded:",
+    "par",
+    END_TEMPLATE,
+    crate::engine::tex::UNKNOWN_CS,
+    "\u{2}unknown digits:",
+    "\u{2}unknown more digits:",
+    "\u{2}pseudo file:",
+    "output",
+];
+
 impl<'a> Machine<'a> {
+    /// The names and meanings `engine` starts INITEX with.
+    fn initex(cfg: &Config, engine: crate::project::config::Engine) -> (Interner, Env) {
+        crate::engine::builtins::absent_primitives(engine, |probe, ask| {
+            // The question is part of the topic: another catalog asks anew.
+            let topic = format!("primitives-{:016x}", format::digest(probe.as_bytes()));
+            let cache = format::enabled_cache_dir(cfg);
+            crate::caches::distribution::probed(engine.as_str(), &topic, cache.as_deref(), ask)
+        });
+        let mut interner = Interner::default();
+        // Sym(0) is the empty name, used where an event has no subject.
+        interner.intern("");
+        let [.., unknown, unknown_digits, unknown_more, _, _] = FIRST_NAMES.map(|name| interner.intern(name));
+        let table = kernel_meanings(&mut interner, engine);
+        let mut env = Env::with_capacity(interner.len());
+        for (sym, meaning) in table {
+            env.set(sym, Binding::builtin(meaning), true);
+        }
+        set_primitive_aliases(&mut env, &mut interner, engine);
+        env.set(unknown, Binding::builtin(Meaning::Unknown), true);
+        for digits in [unknown_digits, unknown_more] {
+            let digit = Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other);
+            env.set(digits, Binding::builtin(digit), true);
+        }
+        (interner, env)
+    }
+
     pub fn new(cfg: &'a Config, base: PathBuf) -> Self {
         crate::analysis::graph::use_call_rows(cfg.call_rows);
         let project = Project::discover_with(&base, &cfg.l3build);
@@ -11,30 +50,9 @@ impl<'a> Machine<'a> {
         // the project's `latexmkrc`/Makefile, then `satex.yaml`'s `paths.*`.
         let resolver = Resolver::for_project(cfg, &project);
         let engine = plugins.engine;
-        let mut interner = Interner::default();
-        // Sym(0) is the empty name, used where an event has no subject.
-        interner.intern("");
-        // No file can spell this name with the catcodes a run starts with.
-        let (dont_expand, par) = (interner.intern("\u{2}notexpanded:"), interner.intern("par"));
-        let end_template = interner.intern(END_TEMPLATE);
-        let unknown = interner.intern(crate::engine::tex::UNKNOWN_CS);
-        let unknown_digits = interner.intern("\u{2}unknown digits:");
-        let unknown_more = interner.intern("\u{2}unknown more digits:");
-        let pseudo_file = interner.intern("\u{2}pseudo file:");
-        let output_sym = interner.intern("output");
-        let table = kernel_meanings(&mut interner, engine);
-        let mut env = Env::with_capacity(interner.len());
-        for (sym, meaning) in table {
-            env.set(sym, Binding::builtin(meaning), true);
-        }
-        set_primitive_aliases(&mut env, &mut interner, engine);
-        env.set(unknown, Binding::builtin(Meaning::Unknown), true);
-        env.set(
-            unknown_digits,
-            Binding::builtin(Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other)),
-            true,
-        );
-        env.set(unknown_more, Binding::builtin(Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other)), true);
+        let (mut interner, env) = Self::initex(cfg, engine);
+        let [dont_expand, par, end_template, unknown, unknown_digits, unknown_more, pseudo_file, output_sym] =
+            FIRST_NAMES.map(|name| interner.intern(name));
         // No format yet: INITEX's table. A format installs its own.
         let mut catcodes = CatcodeTable::initex();
         catcodes.at_letter(cfg.at_letter);
@@ -485,7 +503,7 @@ impl<'a> Machine<'a> {
                 };
                 checkpoints.pending = pending;
                 let analysis = Machine::build(&mut checkpoints, source, path, cfg, false);
-                if disk {
+                if disk && analysis.tex_steps() >= cfg.limits.checkpoint_disk_steps {
                     checkpoints.to_disk(path);
                 }
                 analysis
@@ -1159,6 +1177,12 @@ impl<'a> Machine<'a> {
     /// A run of `source` set up to read it: the format installed, the
     /// file's frame pushed, `\everyjob` run.
     pub(super) fn begin(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Self, FileId) {
+        Self::begin_after(source, path, cfg, None)
+    }
+
+    /// [`Machine::begin`], after a run that built and stored the kernel, where `built`
+    /// ([`Machine::install_format`]).
+    fn begin_after(source: &str, path: Option<&Path>, cfg: &'a Config, built: Option<FormatInfo>) -> (Self, FileId) {
         let mut m = Machine::new(cfg, Machine::base_of(path));
         let engine = m.out.plugins.engine;
         // A `.dtx` is documentation with code in it; docstrip decides which
@@ -1195,18 +1219,9 @@ impl<'a> Machine<'a> {
         // comment may have named a different engine than the table installed
         // in `Machine::new` assumed.
         if m.out.plugins.engine != engine {
-            let table = kernel_meanings(&mut m.out.interner, m.out.plugins.engine);
-            // The other engine's own primitives are not there at all:
-            // XeTeX has no `\pdftexversion`.
-            for sym in kernel_meanings(&mut m.out.interner, engine).into_keys() {
-                if !table.contains_key(&sym) {
-                    m.env.set(sym, Binding::builtin(Meaning::Undefined), true);
-                }
-            }
-            for (sym, meaning) in table {
-                m.env.set(sym, Binding::builtin(meaning), true);
-            }
-            set_primitive_aliases(&mut m.env, &mut m.out.interner, m.out.plugins.engine);
+            // No name is held yet but those every engine starts with, so the run starts as one
+            // configured for this engine does and shares its kernel.
+            (m.out.interner, m.env) = Self::initex(cfg, m.out.plugins.engine);
         }
         // The engine is settled: every source read from here on, the kernel
         // and the document included, is decoded the way it reads a file.
@@ -1220,8 +1235,11 @@ impl<'a> Machine<'a> {
             m.out.plugins.read_preload(source, &project, &base, configured.as_deref());
         }
         m.install_parameters();
-        m.install_clock();
-        m.install_format();
+        if m.install_format(built) {
+            let (mut next, id) = Self::begin_after(source, path, cfg, m.out.format.take());
+            next.out.timings.after(m.out.timings);
+            return (next, id);
+        }
         m.install_clock();
         m.install_ambient();
         m.env.sets = set_limits(&m.cfg.limits);

@@ -152,7 +152,9 @@ impl<'a> Machine<'a> {
         let (lo, hi) = abs.map_or((0, top), |n| (n.lo.clamp(0, top), n.hi.clamp(0, top)));
         self.leak_call_recs();
         self.catcodes.set_reach(lo as u32, hi as u32, cats);
-        if self.cfg.analysis.assume_unknown_char_catcode && self.catcodes.keep_structural(lo as u32, hi as u32) {
+        if self.assumes("assume_unknown_char_catcode", |a| a.assume_unknown_char_catcode)
+            && self.catcodes.keep_structural(lo as u32, hi as u32)
+        {
             self.diagnose(
                 Severity::Assumption,
                 "unknown-char-catcode",

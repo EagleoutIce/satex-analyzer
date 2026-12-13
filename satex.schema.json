@@ -3189,6 +3189,16 @@
           ],
           "x-example": "`checkpoint_disk: 0` keeps no states on disk, a command-line run after an edit then runs the whole document"
         },
+        "checkpoint_disk_steps": {
+          "default": 2097152,
+          "description": "a run's saved states are kept on disk from this many steps on, those served from caches counted. A shorter run takes less time than writing them and reading them back",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`checkpoint_disk_steps: 0` keeps those of every run"
+        },
         "checkpoint_meet_steps": {
           "default": 4194304,
           "description": "after an edit far from every saved state the text before the edit is run again to save states around it. At most this many steps past the edit's line",

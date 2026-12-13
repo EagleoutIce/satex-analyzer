@@ -665,7 +665,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn page_holds_several(&self) -> bool {
         let text = &self.out.facts.text;
         let shipped = text.pages.len() as u32;
-        self.cfg.analysis.assume_forced_page_breaks
+        self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks)
             && self.output_active()
             && (text.fills.iter().any(|f| f.2 == shipped) || text.open_pages.contains(&shipped))
     }
@@ -703,7 +703,7 @@ impl<'a> Machine<'a> {
     /// text of their middles' classes ([`crate::engine::env::ends_hull`]).
     /// `None` for other names or kinds whose constants share no ends.
     pub(super) fn kind_shape(&mut self, name: Sym) -> Option<Vec<Token>> {
-        if !self.cfg.analysis.assume_variable_kind_shape {
+        if !self.assumes("assume_variable_kind_shape", |a| a.assume_variable_kind_shape) {
             return None;
         }
         let full = self.name(name);
@@ -762,7 +762,10 @@ impl<'a> Machine<'a> {
     /// Whether `analysis.assume_compiles` applies to a fault opened at
     /// `opener`. Only library code is assumed to compile, never the document's text.
     pub(super) fn may_refute(&mut self, opener: Span) -> bool {
-        self.cfg.compiles() && self.probe.is_none() && !self.keep_errors && !self.own_file(opener.file)
+        self.assumes("assume_compiles", |a| a.assume_compiles)
+            && self.probe.is_none()
+            && !self.keep_errors
+            && !self.own_file(opener.file)
     }
 
     /// A fault opened by library code at `opener` (a runaway scan) on an arm

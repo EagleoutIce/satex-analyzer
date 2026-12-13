@@ -14,8 +14,10 @@ fn project(name: &str) -> PathBuf {
 }
 
 fn config(dir: &Path) -> Config {
-    let cfg =
+    let mut cfg =
         Config { cache: Cache { dir: Some(dir.join("cache")), ..Default::default() }, ..crate::support::config() };
+    // Short documents here stand for long ones, whose checkpoints are kept on disk.
+    cfg.limits.checkpoint_disk_steps = 0;
     crate::support::seed_kernel(&cfg);
     cfg
 }
@@ -499,6 +501,28 @@ fn checkpoint_files(dir: &Path) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+/// Intuition: writing a state and reading it back costs the same for the shortest document, whose
+/// whole run costs less. Pins a one-line document that spent most of its time on checkpoints:
+/// a run below `limits.checkpoint_disk_steps` leaves none, one at it does.
+#[test]
+fn a_run_shorter_than_its_checkpoints_take_leaves_none_on_disk() {
+    if !installed() {
+        return;
+    }
+    let dir = project("short-checkpoints");
+    let mut cfg = config(&dir);
+    let doc = dir.join("doc.tex");
+    let short = "\\documentclass{article}\n\\begin{document}\none\n\\end{document}\n";
+    cfg.limits.checkpoint_disk_steps = satex::project::config::Config::default().limits.checkpoint_disk_steps;
+    let steps = analyze(&doc, short, &cfg).tex_steps();
+    assert!(steps < cfg.limits.checkpoint_disk_steps, "{steps}");
+    assert_eq!(checkpoint_files(&dir).len(), 0, "a short run's checkpoints");
+    cfg.limits.checkpoint_disk_steps = steps;
+    analyze(&doc, &short.replace("one", "two"), &cfg);
+    assert_eq!(checkpoint_files(&dir).len(), 1, "a long run's checkpoints");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A run a budget cut leaves its checkpoints for the next process: each is an exact state,
