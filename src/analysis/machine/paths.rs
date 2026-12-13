@@ -129,7 +129,7 @@ impl<'a> Machine<'a> {
         *self.recent_file_spans = state.recent_file_spans;
         *self.file_calls = state.file_calls;
         self.out.graph.set_reader(state.reader);
-        *self.scans = state.scans;
+        self.scans.set(state.scans);
         self.at_join = state.at_join;
         self.fi_mark = state.fi_mark;
         self.mode_split = state.mode_split;

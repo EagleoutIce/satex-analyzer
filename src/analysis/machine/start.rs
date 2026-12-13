@@ -177,7 +177,7 @@ impl<'a> Machine<'a> {
             replayable: false,
             unit: Unit::Command,
             lone: false,
-            scans: Kept::default(),
+            scans: Scans::default(),
             infeasible: false,
             absent: false,
             ended_run: false,

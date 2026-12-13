@@ -2441,7 +2441,7 @@ pub struct Machine<'a> {
     /// tokens until one of them makes a choice.
     pub(crate) lone: bool,
     /// Expanding scans in flight, innermost last.
-    pub(crate) scans: Kept<Vec<Accum>>,
+    pub(crate) scans: Scans,
     /// The running command's path is no run of the document: its arm does
     /// not exist, or it was refuted.
     infeasible: bool,
@@ -3134,6 +3134,132 @@ impl<T> std::ops::DerefMut for Kept<T> {
     }
 }
 
+/// The expanding scans in flight, innermost last. Like a [`Kept`] field, but per scan: a start
+/// snapshot copies only the scans from the lowest one written since it was last saved into,
+/// since an enclosing scan stands still while the one inside it runs. A copy holds no save.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Scans {
+    list: Vec<Accum>,
+    /// The save the list was last copied into, and the lowest scan written since.
+    #[serde(skip)]
+    saved: std::cell::Cell<(u64, usize)>,
+}
+
+impl Clone for Scans {
+    fn clone(&self) -> Scans {
+        Scans { list: self.list.clone(), saved: Default::default() }
+    }
+}
+
+impl std::ops::Deref for Scans {
+    type Target = Vec<Accum>;
+    fn deref(&self) -> &Vec<Accum> {
+        &self.list
+    }
+}
+
+impl Scans {
+    /// The scans from `i` on may change.
+    fn touch(&mut self, i: usize) {
+        let low = &mut self.saved.get_mut().1;
+        *low = (*low).min(i);
+    }
+
+    pub(crate) fn last_mut(&mut self) -> Option<&mut Accum> {
+        self.touch(self.list.len().saturating_sub(1));
+        self.list.last_mut()
+    }
+
+    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, Accum> {
+        self.touch(0);
+        self.list.iter_mut()
+    }
+
+    pub(crate) fn push(&mut self, acc: Accum) {
+        self.touch(self.list.len());
+        self.list.push(acc);
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<Accum> {
+        self.touch(self.list.len().saturating_sub(1));
+        self.list.pop()
+    }
+
+    pub(crate) fn truncate(&mut self, n: usize) {
+        self.touch(n);
+        self.list.truncate(n);
+    }
+
+    /// The whole list replaced: no save holds it.
+    pub(crate) fn set(&mut self, list: Vec<Accum>) {
+        self.list = list;
+        *self.saved.get_mut() = (0, 0);
+    }
+
+    /// Into `mine`, last saved as `was`: the scans written since, or all where `mine` holds
+    /// another save. Saved as `now` after.
+    fn save_into(&self, mine: &mut Vec<Accum>, (was, now): (u64, u64)) {
+        let (save, low) = self.saved.get();
+        let from = if was != 0 && save == was { low } else { 0 };
+        self.saved.set((now, self.list.len()));
+        own_scans(mine, &self.list, from);
+    }
+}
+
+#[cfg(test)]
+mod scans_save {
+    use super::*;
+
+    fn acc(chars: &str) -> Accum {
+        let tok = |c| Token { tok: Tok::Chr(c, Catcode::Letter), span: Span::default() };
+        Accum { tail: chars.chars().map(tok).collect(), ..Accum::default() }
+    }
+
+    fn texts(scans: &[Accum]) -> Vec<String> {
+        let chr = |t: Token| match t.tok {
+            Tok::Chr(c, _) => c,
+            _ => '?',
+        };
+        scans.iter().map(|a| a.to_vec().into_iter().map(chr).collect()).collect()
+    }
+
+    /// A start snapshot copies only the scans written since it was last saved into, so every
+    /// write must lower that mark: a scan popped and pushed anew, the top one grown, or the
+    /// list replaced must all reach the next save. The bug it pins: a stale enclosing scan in
+    /// a saved start, which a rerun of the command would read as the scan's text.
+    #[test]
+    fn a_save_copies_every_scan_written_since() {
+        let mut live = Scans::default();
+        for s in ["ab", "cd", "ef"] {
+            live.push(acc(s));
+        }
+        let mut mine = Vec::new();
+        live.save_into(&mut mine, (0, 1));
+        assert_eq!(texts(&mine), texts(&live));
+        live.last_mut().expect("three").tail.push(acc("g").tail[0]);
+        live.save_into(&mut mine, (1, 2));
+        assert_eq!(texts(&mine), ["ab", "cd", "efg"]);
+        (live.pop(), live.pop(), live.push(acc("xy")));
+        live.save_into(&mut mine, (2, 3));
+        assert_eq!(texts(&mine), ["ab", "xy"]);
+        live.iter_mut().for_each(|a| a.tail.push(acc("z").tail[0]));
+        live.save_into(&mut mine, (3, 4));
+        assert_eq!(texts(&mine), ["abz", "xyz"]);
+        live.truncate(1);
+        live.push(acc("q"));
+        live.save_into(&mut mine, (4, 5));
+        assert_eq!(texts(&mine), ["abz", "q"]);
+        // Another start, or a list set whole, holds no save: all is copied.
+        let mut other = vec![acc("stale"), acc("old"), acc("x")];
+        live.save_into(&mut other, (9, 6));
+        assert_eq!(texts(&other), ["abz", "q"]);
+        live.set(vec![acc("new")]);
+        live.save_into(&mut mine, (5, 7));
+        assert_eq!(texts(&mine), ["new"]);
+    }
+}
+
 /// Which save a [`PathState`] holds: a copy holds none.
 #[derive(Debug, Default)]
 struct SaveId(u64);
@@ -3180,7 +3306,7 @@ macro_rules! path_fields {
     (@share $mine:ident, $live:expr, $s:expr) => { $mine.refresh(&$live) };
     (@own $mine:ident, $live:expr, $s:expr) => { if $live.save($s) { $mine.clone_from(&$live) } };
     (@table $mine:ident, $live:expr, $s:expr) => { if $live.save($s) { $mine.refresh(&$live) } };
-    (@pool $mine:ident, $live:expr, $s:expr) => { if $live.save($s) { own_scans($mine, &$live) } };
+    (@pool $mine:ident, $live:expr, $s:expr) => { $live.save_into($mine, $s) };
     (@stack $mine:ident, $live:expr, $s:expr) => {
         if $live.save($s) {
             match Rc::ptr_eq($mine, &$live) {
@@ -3248,9 +3374,12 @@ thread_local! {
 /// The saved scans brought up to `live` in the buffers they have. A scan opened per command
 /// (`\csname`) is saved into one an earlier save let go, not copied anew. The spares
 /// keep no tokens, and there are never more than the saves once held.
-fn own_scans(mine: &mut Vec<Accum>, live: &[Accum]) {
-    if mine.is_empty() && live.is_empty() {
-        return;
+/// `live` into `mine`, whose scans below `from` are the same already.
+fn own_scans(mine: &mut Vec<Accum>, live: &[Accum], from: usize) {
+    // Mostly as many scans as at the last save: the spare pool is not needed.
+    if mine.len() == live.len() {
+        let from = from.min(live.len());
+        return mine[from..].iter_mut().zip(&live[from..]).for_each(|(m, l)| m.clone_from(l));
     }
     SPARE_SCANS.with_borrow_mut(|spare| {
         while mine.len() > live.len() {
@@ -3259,7 +3388,8 @@ fn own_scans(mine: &mut Vec<Accum>, live: &[Accum]) {
             spare.push(a);
         }
         let n = mine.len();
-        mine.iter_mut().zip(live).for_each(|(m, l)| m.clone_from(l));
+        let from = from.min(n);
+        mine[from..].iter_mut().zip(&live[from..]).for_each(|(m, l)| m.clone_from(l));
         for l in &live[n..] {
             match spare.pop() {
                 Some(mut a) => {
