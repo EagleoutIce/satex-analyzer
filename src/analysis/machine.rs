@@ -1256,12 +1256,57 @@ pub(crate) enum Frame {
 }
 
 /// The input stack (tex.web § 300). Frames are small and kept by value: a
-/// token list's text and a file's reader are shared, so a path snapshot,
-/// taken before every command, copies only the frames that changed.
+/// token list's text and a file's reader are shared. A command's start is not
+/// copied: its [`Trail`] keeps each frame as it was before its first write.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Input(Vec<Frame>, Shapes);
+pub(crate) struct Input(Vec<Frame>, Shapes, #[serde(skip)] Trail);
+
+/// The frames as they were where each open command began ([`Input::begin`]), kept as an undo
+/// log: a command that makes no choice, nearly all of them, never needs its start again, so
+/// a copy of the input per command would be thrown away. Every write goes through [`Input`]'s
+/// methods, which log a frame before its first write since the innermost begin. A copy holds
+/// no trail: a copied machine has no command open.
+#[derive(Debug, Default)]
+struct Trail {
+    /// (frame index, the frame before its first write in an epoch), oldest first.
+    entries: Vec<(usize, Frame)>,
+    epochs: Vec<Epoch>,
+    /// The innermost epoch's lowest frame written: every frame from there up is logged or
+    /// new. 0 with none open, so a write logs nothing.
+    low: usize,
+    /// Lists of logged put-back frames, for the next one logged.
+    spare: Vec<Vec<Token>>,
+    /// Tests: each epoch also copies the frames, to hold the trail against.
+    check: bool,
+}
+
+impl Clone for Trail {
+    fn clone(&self) -> Trail {
+        Trail::default()
+    }
+}
+
+/// One open command's start: where its entries begin, the frames then, and, while a command
+/// inside it runs, its [`Trail::low`].
+#[derive(Debug)]
+struct Epoch {
+    start: usize,
+    len: usize,
+    low: usize,
+    copy: Option<Vec<Frame>>,
+}
 
 type ShapeLists<'a> = (std::cell::RefMut<'a, Vec<(u64, usize)>>, std::cell::RefMut<'a, Vec<(u64, bool)>>);
+
+/// A logged frame no epoch needs: its put-back list kept for the next one logged.
+fn recycle(spare: &mut Vec<Vec<Token>>, frame: Frame) {
+    if let Frame::Returned(mut toks) = frame
+        && spare.len() < 64
+    {
+        toks.clear();
+        spare.push(toks);
+    }
+}
 
 /// Per frame of an [`Input`], the hash of the levels up to it and their
 /// number ([`Machine::call_shape_hash`]), for the lowest frames unchanged
@@ -1269,16 +1314,8 @@ type ShapeLists<'a> = (std::cell::RefMut<'a, Vec<(u64, usize)>>, std::cell::RefM
 /// The second list is the same chain of loose hashes, filled by approximated calls, each
 /// with whether a level up to it holds rests of unknown text.
 /// Entries from `valid` on may be stale: a read only lowers the mark, the next call drops them.
-/// The last two fields serve the start snapshot ([`Input`]'s `Refresh`): the save the frames were
-/// last copied into, and the lowest frame changed since. A copy starts with no save.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-struct Shapes(
-    std::cell::RefCell<Vec<(u64, usize)>>,
-    std::cell::RefCell<Vec<(u64, bool)>>,
-    std::cell::Cell<usize>,
-    #[serde(skip)] std::cell::Cell<u64>,
-    #[serde(skip)] std::cell::Cell<usize>,
-);
+struct Shapes(std::cell::RefCell<Vec<(u64, usize)>>, std::cell::RefCell<Vec<(u64, bool)>>, std::cell::Cell<usize>);
 
 impl Clone for Shapes {
     fn clone(&self) -> Shapes {
@@ -1291,8 +1328,6 @@ impl Shapes {
     fn keep(&mut self, frames: usize) {
         let valid = self.2.get_mut();
         *valid = (*valid).min(frames);
-        let low = self.4.get_mut();
-        *low = (*low).min(frames);
     }
 }
 
@@ -1349,7 +1384,7 @@ impl Input {
     }
 
     pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, Frame> {
-        self.1.keep(0);
+        self.write(0);
         self.0.iter_mut()
     }
 
@@ -1361,13 +1396,15 @@ impl Input {
         self.0.last()
     }
 
+    #[inline]
     pub(crate) fn last_mut(&mut self) -> Option<&mut Frame> {
-        self.1.keep(self.0.len().saturating_sub(1));
+        self.write(self.0.len().saturating_sub(1));
         self.0.last_mut()
     }
 
+    #[inline]
     pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut Frame> {
-        self.1.keep(i);
+        self.write(i);
         self.0.get_mut(i)
     }
 
@@ -1375,9 +1412,105 @@ impl Input {
         self.0.push(frame);
     }
 
+    #[inline]
     pub(crate) fn pop(&mut self) -> Option<Frame> {
-        self.1.keep(self.0.len().saturating_sub(1));
+        self.write(self.0.len().saturating_sub(1));
         self.0.pop()
+    }
+
+    /// The frames from `i` on may change: the open command's trail keeps them first.
+    #[inline]
+    fn write(&mut self, i: usize) {
+        self.1.keep(i);
+        if i < self.2.low {
+            self.log_from(i);
+        }
+    }
+
+    #[inline(never)]
+    fn log_from(&mut self, i: usize) {
+        let Trail { entries, low, spare, .. } = &mut self.2;
+        for j in i..*low {
+            // A put-back list is copied into a spare one: they change on nearly every read.
+            let frame = match &self.0[j] {
+                Frame::Returned(toks) => {
+                    let mut copy = spare.pop().unwrap_or_default();
+                    copy.extend_from_slice(toks);
+                    Frame::Returned(copy)
+                }
+                frame => frame.clone(),
+            };
+            entries.push((j, frame));
+        }
+        *low = i;
+    }
+
+    /// The whole stack replaced, as [`Machine::restore_path`] does: logged as every frame written.
+    pub(crate) fn replace(&mut self, input: Input) {
+        self.write(0);
+        (self.0, self.1) = (input.0, input.1);
+    }
+
+    /// A command begins: from here its start can be rebuilt ([`Input::at`]). The epoch number.
+    pub(crate) fn begin(&mut self) -> usize {
+        let len = self.0.len();
+        let copy = self.2.check.then(|| self.0.clone());
+        let t = &mut self.2;
+        if let Some(outer) = t.epochs.last_mut() {
+            outer.low = t.low;
+        }
+        t.epochs.push(Epoch { start: t.entries.len(), len, low: len, copy });
+        t.low = len;
+        t.epochs.len()
+    }
+
+    /// The open epochs.
+    pub(crate) fn depth(&self) -> usize {
+        self.2.epochs.len()
+    }
+
+    /// The input as it was at the begin of epoch `epoch`, the live one left as it is.
+    pub(crate) fn at(&self, epoch: usize) -> Input {
+        let e = &self.2.epochs[epoch - 1];
+        let mut was: Vec<Option<&Frame>> = vec![None; e.len];
+        // The first entry of a frame since the begin holds it as it was then.
+        for (j, frame) in &self.2.entries[e.start..] {
+            if let Some(slot) = was.get_mut(*j)
+                && slot.is_none()
+            {
+                *slot = Some(frame);
+            }
+        }
+        let frames = was.into_iter().enumerate().map(|(j, f)| f.unwrap_or_else(|| &self.0[j]).clone()).collect();
+        Input(frames, Shapes::default(), Trail::default())
+    }
+
+    /// The commands from epoch `depth` up are over: their entries go to the command around
+    /// them where it still needs them, else away.
+    pub(crate) fn end_to(&mut self, depth: usize) {
+        while self.2.epochs.len() > depth {
+            if let Some(copy) = &self.2.epochs.last().expect("deeper").copy {
+                let show = |frames: &[Frame]| format!("{frames:?}");
+                assert_eq!(show(&self.at(self.2.epochs.len()).0), show(copy), "the trail rebuilds the start");
+            }
+            let Trail { entries, epochs, low, spare, .. } = &mut self.2;
+            let e = epochs.pop().expect("deeper");
+            let Some(outer) = epochs.last() else {
+                entries.drain(..).for_each(|(_, f)| recycle(spare, f));
+                *low = 0;
+                continue;
+            };
+            // A frame the outer command wrote already is logged there.
+            let mut kept = e.start;
+            for r in e.start..entries.len() {
+                if entries[r].0 < outer.low {
+                    entries.swap(kept, r);
+                    kept += 1;
+                }
+            }
+            entries.drain(kept..).for_each(|(_, f)| recycle(spare, f));
+            *low = outer.low.min(*low);
+        }
     }
 }
 
@@ -1391,7 +1524,7 @@ impl<'a> IntoIterator for &'a Input {
 
 impl FromIterator<Frame> for Input {
     fn from_iter<I: IntoIterator<Item = Frame>>(frames: I) -> Input {
-        Input(frames.into_iter().collect(), Shapes::default())
+        Input(frames.into_iter().collect(), Shapes::default(), Trail::default())
     }
 }
 
@@ -1404,7 +1537,7 @@ impl std::ops::Index<usize> for Input {
 
 impl std::ops::IndexMut<usize> for Input {
     fn index_mut(&mut self, i: usize) -> &mut Frame {
-        self.1.keep(i);
+        self.write(i);
         &mut self.0[i]
     }
 }
@@ -3300,9 +3433,11 @@ macro_rules! path_fields {
         }
     };
     (@get copy $live:expr) => { $live };
+    (@get trail $live:expr) => { $live.clone() };
     (@get share $live:expr) => { $live.clone() };
     (@get $kind:ident $live:expr) => { (*$live).clone() };
     (@copy $mine:ident, $live:expr, $s:expr) => { *$mine = $live };
+    (@trail $mine:ident, $live:expr, $s:expr) => { let _ = $mine; };
     (@share $mine:ident, $live:expr, $s:expr) => { $mine.refresh(&$live) };
     (@own $mine:ident, $live:expr, $s:expr) => { if $live.save($s) { $mine.clone_from(&$live) } };
     (@table $mine:ident, $live:expr, $s:expr) => { if $live.save($s) { $mine.refresh(&$live) } };
@@ -3444,102 +3579,6 @@ impl<T: Clone> Refresh for crate::engine::mode::Looked<T> {
 impl Refresh for Wild {
     fn refresh(&mut self, live: &Wild) {
         self.0.refresh(&live.0);
-    }
-}
-
-impl Refresh for Input {
-    /// The top frame gets a reader of its own, not a shared one: the command
-    /// reads on in it, and a shared reader would be copied then. A frame
-    /// below is copied only where it changed.
-    /// Frames below the lowest one changed since the last save into this
-    /// very copy are equal already and not looked at.
-    fn refresh(&mut self, live: &Input) {
-        self.1.keep(0);
-        let from = match self.1.3.get() {
-            0 => 0,
-            save if save == live.1.3.get() => live.1.4.get().min(self.0.len()),
-            _ => 0,
-        };
-        self.0.truncate(live.0.len());
-        let top = live.0.len().wrapping_sub(1);
-        for (i, frame) in live.0.iter().enumerate().skip(from) {
-            match self.0.get_mut(i) {
-                Some(mine) if i == top => save_top(mine, frame),
-                Some(mine) if !same_frame(mine, frame) => save_frame(mine, frame),
-                Some(_) => {}
-                None if i == top => self.0.push(own_top(frame)),
-                None => self.0.push(frame.clone()),
-            }
-        }
-        let save = next_save();
-        self.1.3.set(save);
-        live.1.3.set(save);
-        live.1.4.set(live.0.len());
-    }
-}
-
-/// Whether `a` is a copy of `b`: the same text or reader at the same place.
-fn same_frame(a: &Frame, b: &Frame) -> bool {
-    match (a, b) {
-        (
-            Frame::Tokens { toks: t, pos: p, expanding: e, held: h, upper: u, at: a },
-            Frame::Tokens { toks, pos, expanding, held, upper, at },
-        ) => Rc::ptr_eq(t, toks) && (p, e, h, u, a) == (pos, expanding, held, upper, at),
-        (
-            Frame::File { mouth: m, package: p, depth: d, conds: c, eof_seen: e, ends_at: a, calls: k },
-            Frame::File { mouth, package, depth, conds, eof_seen, ends_at, calls },
-        ) => Rc::ptr_eq(m, mouth) && (p, d, c, e, a, k) == (package, depth, conds, eof_seen, ends_at, calls),
-        (Frame::Pseudo { mouth: m, at: a, eof: e, pos: p }, Frame::Pseudo { mouth, at, eof, pos }) => {
-            Rc::ptr_eq(m, mouth) && Rc::ptr_eq(e, eof) && (a, p) == (at, pos)
-        }
-        (Frame::Returned(a), Frame::Returned(b)) => a == b,
-        (Frame::Boundary, Frame::Boundary) => true,
-        _ => false,
-    }
-}
-
-/// A copy of the top frame with its own mouth: shared, the command's first read would
-/// copy the whole mouth for the live frame.
-fn own_top(frame: &Frame) -> Frame {
-    let mut copy = Frame::clone(frame);
-    if let Frame::File { mouth, .. } = &mut copy {
-        *mouth = Rc::new(Mouth::clone(mouth));
-    }
-    copy
-}
-
-/// [`own_top`] into the frame a start state already holds, its lists reused.
-fn save_top(own: &mut Frame, live: &Frame) {
-    if let (Frame::Tokens { .. }, Frame::Tokens { .. }) = (&*own, live) {
-        return save_frame(own, live);
-    }
-    match (own, live) {
-        (
-            Frame::File { mouth: m, package: p, depth: d, conds: c, eof_seen: e, ends_at: a, calls: k },
-            Frame::File { mouth, package, depth, conds, eof_seen, ends_at, calls },
-        ) => {
-            match Rc::get_mut(m) {
-                Some(mine) => mine.clone_from(mouth),
-                None => *m = Rc::new(Mouth::clone(mouth)),
-            }
-            (*p, *d, *c, *e, *a, *k) = (*package, *depth, *conds, *eof_seen, *ends_at, *calls);
-        }
-        (Frame::Returned(mine), Frame::Returned(toks)) => mine.clone_from(toks),
-        (own, live) => *own = own_top(live),
-    }
-}
-
-/// `live` into a frame below the top: a token list's text is kept where it is the same.
-fn save_frame(own: &mut Frame, live: &Frame) {
-    match (own, live) {
-        (
-            Frame::Tokens { toks: t, pos: p, expanding: e, held: h, upper: u, at: a },
-            Frame::Tokens { toks, pos, expanding, held, upper, at },
-        ) => {
-            t.refresh(toks);
-            (*p, *e, *h, *u, *a) = (*pos, *expanding, *held, *upper, *at);
-        }
-        (own, live) => own.clone_from(live),
     }
 }
 
@@ -7190,7 +7229,7 @@ mod refresh_tests {
 
 #[cfg(test)]
 mod kept_tests {
-    use super::{Frame, Input, Kept, Refresh, next_save};
+    use super::{Frame, Input, Kept, next_save};
     use crate::engine::tex::{Catcode, Span, Tok, Token};
     use std::rc::Rc;
 
@@ -7237,51 +7276,80 @@ mod kept_tests {
         assert!(skipped > 0, "the walk saved twice with no write between");
     }
 
-    /// Intuition: a start state's input is brought up to the live one from the lowest
-    /// frame changed since this very state took it; the frames below are equal already.
-    /// A random walk of pushes, pops, reads in the top frame, writes to a lower one,
-    /// saves into two reused states, restores by move and copies: after each save the
-    /// state's frames print as the live ones. Pins the mark: were a pop or a write below
-    /// the top to leave it high, a rerun would start with a stale frame.
+    /// Intuition: a command's start input is not copied but rebuilt from an undo trail
+    /// ([`Input::begin`]): each frame is logged before its first write since the innermost open
+    /// command began, and a command that ends hands its log to the one around it. A random walk
+    /// of pushes, pops, writes to the top and to lower frames, through `last_mut`, `get_mut`,
+    /// indexing and `iter_mut`, whole replacements, nested begins and ends: after each step the
+    /// input rebuilt for every open command prints as the copy taken at its begin. Pins that
+    /// every kind of write logs: were one to skip it, a rerun would start from a frame a later
+    /// read moved on, and a command's start would hold tokens it already read.
     #[test]
-    fn an_input_save_skips_only_frames_unchanged_since_this_save() {
+    fn every_open_command_rebuilds_the_input_it_began_with() {
         let text: Rc<[Token]> =
             (0..8).map(|i| Token::new(Tok::Chr(char::from(b'a' + i), Catcode::Letter), Span::default())).collect();
         let frame =
             |pos| Frame::Tokens { toks: text.clone(), pos, expanding: None, held: 0, upper: false, at: (0, 0, 0) };
         let show = |input: &Input| format!("{:?}", input.iter().collect::<Vec<_>>());
-        let mut live: Input = [frame(0)].into_iter().collect();
-        let mut starts = [Input::default(), Input::default()];
-        let mut seed = 7u64;
-        for step in 1..=10_000u64 {
-            seed = walk(seed);
-            let which = (seed >> 40) as usize % starts.len();
-            let at = (seed >> 20) as usize % 8;
-            match (seed >> 33) % 9 {
-                0 => live.push(frame(at)),
-                1 if live.len() > 1 => _ = live.pop(),
-                2 => {
-                    if let Some(Frame::Tokens { pos, .. }) = live.last_mut() {
-                        *pos = at;
-                    }
-                }
-                3 if live.len() > 1 => {
-                    let i = at % live.len();
-                    if let Some(Frame::Tokens { pos, .. }) = live.get_mut(i) {
-                        *pos = (*pos + 1) % 8;
-                    }
-                }
-                4 => live = live.clone(),
-                5 => live = std::mem::take(&mut starts[which]),
-                _ => {
-                    starts[which].refresh(&live);
-                    assert_eq!(show(&starts[which]), show(&live), "step {step}");
-                }
+        let bump = |f: &mut Frame| {
+            if let Frame::Tokens { pos, .. } = f {
+                *pos = (*pos + 1) % 8;
             }
-            if live.is_empty() {
-                live.push(frame(at));
+        };
+        let mut live: Input = [frame(0)].into_iter().collect();
+        let mut begun: Vec<(usize, String)> = Vec::new();
+        let (mut seed, mut deepest) = (7u64, 0);
+        for step in 1..=20_000u64 {
+            seed = walk(seed);
+            let at = (seed >> 20) as usize % 8;
+            match (seed >> 33) % 11 {
+                0 | 1 => live.push(frame(at)),
+                2 => _ = live.pop(),
+                3 => live.last_mut().into_iter().for_each(bump),
+                4 => live.get_mut(at % live.len().max(1)).into_iter().for_each(bump),
+                5 if !live.is_empty() => {
+                    let i = at % live.len();
+                    bump(&mut live[i]);
+                }
+                6 => live.iter_mut().filter(|_| at < 2).for_each(bump),
+                7 => live.replace((0..at % 4).map(frame).collect()),
+                8 if begun.len() < 4 => begun.push((live.begin(), show(&live))),
+                9 if !begun.is_empty() => {
+                    let (epoch, _) = begun.pop().expect("open");
+                    live.end_to(epoch - 1);
+                }
+                _ => {}
+            }
+            deepest = deepest.max(begun.len());
+            for (epoch, was) in &begun {
+                assert_eq!(show(&live.at(*epoch)), *was, "step {step}, epoch {epoch}");
             }
         }
+        assert!(deepest >= 3, "the walk nested commands");
+    }
+
+    /// Intuition: on a document whose conditionals on the clock and the terminal are undecided,
+    /// so commands make real choices and run again, every command's trail rebuilds the input
+    /// it began with: the check mode copies the frames at each begin and compares them with the
+    /// rebuilt ones when the command ends. Pins the trail against the copy it replaced, through
+    /// nested commands, scans, reruns and restores of other paths.
+    #[test]
+    fn the_trail_of_every_command_rebuilds_its_start_on_a_document_with_choices() {
+        let cfg = crate::project::config::Config {
+            load: crate::project::config::Load { format: false, ..Default::default() },
+            texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
+            ..Default::default()
+        };
+        let source = r"\count1=\pdfuniformdeviate 1000 \count2=\pdfuniformdeviate 3
+\def\a#1{\ifnum\count1>#1 x\else yy\fi}\def\b{\a{100}\a{700}}
+\ifnum\count2>1 \def\c{\b\b}\else\def\c{\b}\fi
+\c \edef\d{\ifnum\count1<5 p\else q\fi}\d
+\setbox0\hbox{\c\d}\ifdim\wd0>1pt a\else b\fi
+";
+        let (mut m, _) = super::Machine::begin(source, None, &cfg);
+        m.input.2.check = true;
+        m.run_guarded();
+        assert!(m.out.forks > 0, "the document makes choices");
     }
 }
 

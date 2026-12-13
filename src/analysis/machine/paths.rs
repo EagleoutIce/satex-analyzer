@@ -8,7 +8,7 @@ impl<'a> Machine<'a> {
     // (`save_into`): what it still shares with the running state is kept, so
     // a command that makes no choice pays no reference count or free for it.
     path_fields! {
-        share input: input;
+        trail input: input;
         table catcodes: catcodes;
         copy end_line: end_line;
         copy prefixes: prefixes;
@@ -81,29 +81,35 @@ impl<'a> Machine<'a> {
     /// The state a command starts from, for its reruns ([`Machine::explore`]),
     /// written over the last unused one.
     pub(super) fn save_start(&mut self) -> Box<PathState> {
-        match self.spare_start.0.pop() {
+        let mut start = match self.spare_start.0.pop() {
             Some(mut start) => {
                 self.save_into(&mut start);
                 start
             }
             None => Box::new(self.save_path()),
+        };
+        // The input is the trail's ([`Input::begin`]): a stale one would share the live readers.
+        if !start.input.is_empty() {
+            start.input = Input::default();
         }
+        start
     }
 
     pub(super) fn restore_path(&mut self, state: PathState) {
         self.loop_cut = None;
         // How often a name is being expanded is the number of its levels on
         // the input stack, so it follows the input instead of being copied.
-        for (frames, delta) in [(std::mem::take(&mut self.input), -1), (state.input.clone(), 1)] {
-            for frame in &frames {
-                match frame {
-                    Frame::Tokens { expanding: Some(sym), upper: false, .. } => self.bump_expanding(*sym, delta),
-                    Frame::Pseudo { .. } => self.bump_expanding(self.pseudo_file, delta),
-                    _ => {}
-                }
-            }
-        }
-        self.input = state.input;
+        let pseudo = self.pseudo_file;
+        let level = |frame: &Frame| match frame {
+            Frame::Tokens { expanding: Some(sym), upper: false, .. } => Some(*sym),
+            Frame::Pseudo { .. } => Some(pseudo),
+            _ => None,
+        };
+        let (gone, back): (Vec<Sym>, Vec<Sym>) =
+            (self.input.iter().filter_map(level).collect(), state.input.iter().filter_map(level).collect());
+        gone.into_iter().for_each(|sym| self.bump_expanding(sym, -1));
+        back.into_iter().for_each(|sym| self.bump_expanding(sym, 1));
+        self.input.replace(state.input);
         *self.catcodes = state.catcodes;
         self.end_line = state.end_line;
         self.prefixes = state.prefixes;

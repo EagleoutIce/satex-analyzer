@@ -995,10 +995,19 @@ impl Machine<'_> {
     /// arms its choices allow. Without `head` it is not checked against the
     /// loop heads, because it starts from one.
     fn explore(&mut self, paths: &mut Paths, head: bool) -> Next {
-        let outer = self.undo_mark;
+        let (outer, depth) = (self.undo_mark, self.input.depth());
         let next = self.explore_command(paths, head);
         self.undo_mark = outer;
+        // The command's trail is over, however it ended ([`Input::begin`]).
+        self.input.end_to(depth);
         next
+    }
+
+    /// The input `start` began with, from the trail of `epoch`, once.
+    fn start_input(&self, start: &mut PathState, epoch: Option<usize>, rebuilt: &mut bool) {
+        if !std::mem::replace(rebuilt, true) {
+            start.input = self.input.at(epoch.expect(UNDECIDED));
+        }
     }
 
     fn explore_command(&mut self, paths: &mut Paths, head: bool) -> Next {
@@ -1011,7 +1020,10 @@ impl Machine<'_> {
         if !certain || self.undo_mark != NO_UNDO {
             self.undo_mark = self.undo.len();
         }
-        let start = (!certain).then(|| self.save_start());
+        let mut start = (!certain).then(|| self.save_start());
+        // Its input is rebuilt from the trail only for a run that is undone.
+        let epoch = start.as_ref().map(|_| self.input.begin());
+        let mut rebuilt = false;
         let file = self.file_level();
         let mut fork = (!certain).then(|| self.env.fork());
         let replayable = self.replayable;
@@ -1111,7 +1123,8 @@ impl Machine<'_> {
                 let others = !paths.parked.is_empty() || !paths.arrived.is_empty();
                 paths.failed |= error.is_some() && !others;
                 if let Some(error) = error.filter(|_| others) {
-                    let (start, fork) = (start.expect(UNDECIDED), fork.expect(UNDECIDED));
+                    let (mut start, fork) = (start.expect(UNDECIDED), fork.expect(UNDECIDED));
+                    self.start_input(&mut start, epoch, &mut rebuilt);
                     let base = paths.fork.as_ref().expect("others wait");
                     let (state, env, at) = (self.save_path(), self.env.path(base), self.position_span());
                     let counts = self.made_counts(counters.0);
@@ -1157,7 +1170,9 @@ impl Machine<'_> {
                     None => outcomes.push(config),
                 }
             }
-            self.restore_path(PathState::clone(start.as_ref().expect(UNDECIDED)));
+            let start = start.as_mut().expect(UNDECIDED);
+            self.start_input(start, epoch, &mut rebuilt);
+            self.restore_path(PathState::clone(start));
             self.env.rewind(fork.as_ref().expect(UNDECIDED));
             self.undo_counters(counters);
             match next {
@@ -1189,7 +1204,11 @@ impl Machine<'_> {
         // must not take it for refuted.
         (self.infeasible, self.ended_run, self.absent) = (false, false, false);
         match first {
-            Some(choice) if head => self.loop_head(paths, choice, *start, outcomes),
+            Some(choice) if head => {
+                let mut start = start;
+                self.start_input(&mut start, epoch, &mut rebuilt);
+                self.loop_head(paths, choice, *start, outcomes)
+            }
             _ => {
                 self.spare_start.0.push(start);
                 Next::Many(outcomes)
@@ -3947,7 +3966,7 @@ fn fi_frames_dropped(input: &Input, places: usize, is_fi: &dyn Fn(Tok) -> bool) 
         }
         out.push(frame.clone());
     }
-    Input(out, Default::default())
+    Input(out, Default::default(), Default::default())
 }
 
 /// The text a token-list level still has to read.
