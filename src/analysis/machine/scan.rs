@@ -501,12 +501,18 @@ impl<'a> Machine<'a> {
             return true;
         }
         if matches!(unit, Unit::Name) {
-            let done = self.name_step();
+            let done = self.fast_scan(unit) || self.name_step();
             if let Some(acc) = self.scans.last_mut() {
                 acc.done |= done;
             }
             return done;
         }
+        // The tier reads on as far as it can. Past a gap each token is asked where it comes from.
+        let gap = matches!(unit, Unit::Body { opened_in: None, gaps } if self.gaps_raised != gaps);
+        if !gap && self.fast_scan(unit) {
+            return true;
+        }
+        let Some(acc) = self.scans.last_mut() else { return true };
         let (mut out, mut depth, mut own) = (std::mem::take(&mut acc.tail), acc.depth, acc.own);
         let frozen = acc.len();
         let before = frozen + out.len();

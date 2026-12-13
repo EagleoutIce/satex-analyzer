@@ -1707,6 +1707,22 @@ impl NameAccum {
         }
     }
 
+    /// A character token of the name, read at `span`. One the calling file wrote in this call names the place.
+    pub(crate) fn take_char(&mut self, c: char, span: Span, file_call: Option<(Sym, Span)>) {
+        self.push(c);
+        if !self.files.contains(&span.file) {
+            self.files.push(span.file);
+        }
+        let written =
+            file_call.is_some_and(|(_, call)| call.file == span.file && (span.line, span.col) >= (call.line, call.col));
+        if span.line > 0 && (self.at.is_none() || written && !self.at_written) {
+            (self.at, self.at_written) = (Some(span), written);
+            if written {
+                self.written_from = Some(self.names[0].1.chars().count() - 1);
+            }
+        }
+    }
+
     /// An unknown part, digits or not: what came before it is the
     /// prefix, and the name goes on after it. Text between two unknown
     /// parts becomes part of the gap.
@@ -1893,6 +1909,11 @@ impl Accum {
         if self.tail.len() >= Self::CHUNK {
             self.chunks.push(Rc::from(std::mem::take(&mut self.tail)));
         }
+    }
+
+    /// The tokens in shared chunks.
+    fn frozen(&self) -> usize {
+        self.chunks.iter().map(|c| c.len()).sum()
     }
 
     /// What it made past `len` tokens, as one `unknown` token.

@@ -447,6 +447,12 @@ impl Machine<'_> {
 
     /// ⟨number⟩ (tex.web § 440); see [`crate::engine::scan`].
     pub fn scan_number(&mut self) -> Option<i64> {
+        if let Some(n) = self.fast_number() {
+            (self.amb, self.amb_base, self.abs, self.abs_from) = (None, None, None, None);
+            (self.abs_spell, self.abs_exact, self.abs_parts, self.abs_odd) = (None, None, None, None);
+            self.abs_whole = false;
+            return Some(n);
+        }
         self.scanning_value(Self::scan_int)
     }
 

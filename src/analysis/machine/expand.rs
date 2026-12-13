@@ -246,20 +246,35 @@ impl<'a> Machine<'a> {
                 w.quiet_from = steps;
             }
         }
-        let after = self.limits.loop_watch_after;
-        let watch = !self.lone
-            || apart
-            || self.approximated
-            || self.package_capture.is_some()
-            || self.loop_cut.is_some()
-            || after == 0
-            || window(steps.wrapping_sub(w.quiet_from), after)
+        let watch = apart
+            || self.watched_at(steps)
             || sym.is_some_and(|s| self.expanding.get(s.0 as usize).is_some_and(|&n| n > self.limits.recursion_depth));
+        let w = &mut self.loop_watch;
         if watch && w.off {
             w.since = steps;
         }
         w.off = !watch;
         watch
+    }
+
+    /// Whether the loop checks watch at step `steps` whatever is called, files and paths as they stand.
+    pub(super) fn watched_at(&self, steps: u64) -> bool {
+        let after = self.limits.loop_watch_after;
+        !self.lone
+            || self.approximated
+            || self.package_capture.is_some()
+            || self.loop_cut.is_some()
+            || after == 0
+            || window(steps.wrapping_sub(self.loop_watch.quiet_from), after)
+    }
+
+    /// The steps from `steps` on until a window opens, where the checks do not watch at `steps`.
+    pub(super) fn unwatched_for(&self, steps: u64) -> u64 {
+        let (quiet, after) = (steps.wrapping_sub(self.loop_watch.quiet_from), self.limits.loop_watch_after);
+        match quiet < after {
+            true => after - quiet,
+            false => (after << ((quiet / after).ilog2() + 1)) - quiet,
+        }
     }
 
     /// [`Machine::count_expansion`], giving what `f` reads of the site as counted: no second lookup.
@@ -979,7 +994,11 @@ impl<'a> Machine<'a> {
         // below writes it.
         let last = self.count_site(sym, span, resolved, Some(node), recorded, watch, |s| watch.then(|| s.clone()));
         self.note_repeated_load(sym, &arguments);
-        let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);
+        // Only the main loop's calls are summarized or recorded by it ([`Machine::summary_after`]).
+        let call_key = match self.step_depth == 1 {
+            true => self.call_key(definition.unwrap_or(node), &m, span, &arguments),
+            false => (node, span, 0),
+        };
         // A kept effect compares arguments by their characters: none for ambient ones.
         let tagged = || arguments.iter().flatten().chain(m.replacement_text.iter()).any(|t| t.span.tag().is_some());
         if head && !tagged() && self.replay_memo(&m, &arguments, (sym, node)) {

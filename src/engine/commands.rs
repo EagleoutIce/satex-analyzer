@@ -1951,6 +1951,12 @@ impl Machine<'_> {
         }
     }
 
+    /// `\fontdimen k` of `font` where an assignment left it a known value, read as
+    /// [`Machine::font_entry_value`] reads it first.
+    pub(crate) fn assigned_font_dimen(&mut self, font: u32, k: u32) -> Option<Value> {
+        Some(self.font_field(font, Key::Param(k))).filter(|v| !matches!(v, Value::Unknown))
+    }
+
     pub(crate) fn font_dimen(&mut self, font: u32, k: usize) -> Option<Value> {
         let text;
         let field = match u32::try_from(k) {

@@ -23,7 +23,7 @@ pub(crate) type CallKey = (NodeId, Span, u64);
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CallRec {
     key: CallKey,
-    base: usize,
+    pub(super) base: usize,
     reads: usize,
     /// [`crate::engine::env::Env::assignments`] at the start.
     assigned: u64,
@@ -419,16 +419,39 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
     let tokens = |a: &[Token], b: &[Token]| {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
     };
-    // Sizes and the stand first: they tell most variants apart (on a thesis 9 in 10 differ in the stand).
+    // Sizes, the stand, writes and reads first: they tell most variants apart (on a thesis 9 in 10 differ in the stand).
     let rest = |m: &Memo| {
         m.rest.as_ref().map(|(c, r)| (c.is_some(), c.iter().chain(&r[..]).map(|t| (t.tok, t.span)).collect::<Vec<_>>()))
     };
     let size = |m: &Memo| (m.args.len(), m.reads.len(), m.writes.len(), m.uses.len(), m.names.len(), m.kinds.len());
-    let same_effect = size(e) == size(n)
-        && (e.own, e.approximated, e.minted, e.carried, e.foreign)
-            == (n.own, n.approximated, n.minted, n.carried, n.foreign)
+    if size(e) != size(n) || e.stand != n.stand {
+        return None;
+    }
+    let same_writes = e.writes.iter().zip(&n.writes).all(|((s, b, g), (t, c, h))| {
+        s == t
+            && g == h
+            && same_part(Some(b), Some(c), true)
+            && (b.global, &b.defs, &b.may) == (c.global, &c.defs, &c.may)
+    });
+    if !same_writes {
+        return None;
+    }
+    let mut differ = None;
+    for (i, ((s, v, a), (t, w, b))) in e.reads.iter().zip(&n.reads).enumerate() {
+        if (s, v) != (t, w) {
+            return None;
+        }
+        let held = part(a, b, *v) || e.more.iter().any(|(j, m)| *j as usize == i && part(m, b, *v));
+        if !held {
+            if differ.is_some() {
+                return None;
+            }
+            differ = Some(i);
+        }
+    }
+    let same_effect = (e.own, e.approximated, e.minted, e.carried, e.foreign)
+        == (n.own, n.approximated, n.minted, n.carried, n.foreign)
         && n.more.is_empty()
-        && e.stand == n.stand
         && e.kinds == n.kinds
         && e.logged == n.logged
         && e.names == n.names
@@ -447,28 +470,9 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
                     (x, y) => x.is_none() && y.is_none(),
                 }
         })
-        && rest(e) == rest(n)
-        && e.writes.iter().zip(&n.writes).all(|((s, b, g), (t, c, h))| {
-            s == t
-                && g == h
-                && same_part(Some(b), Some(c), true)
-                && (b.global, &b.defs, &b.may) == (c.global, &c.defs, &c.may)
-        });
+        && rest(e) == rest(n);
     if !same_effect {
         return None;
-    }
-    let mut differ = None;
-    for (i, ((s, v, a), (t, w, b))) in e.reads.iter().zip(&n.reads).enumerate() {
-        if (s, v) != (t, w) {
-            return None;
-        }
-        let held = part(a, b, *v) || e.more.iter().any(|(j, m)| *j as usize == i && part(m, b, *v));
-        if !held {
-            if differ.is_some() {
-                return None;
-            }
-            differ = Some(i);
-        }
     }
     let mut m = e.clone();
     m.steps = e.steps.max(n.steps);
@@ -1009,6 +1013,23 @@ impl Machine<'_> {
         if self.step_depth == 1 { usize::from(self.limits.call_summary_after) } else { 0 }
     }
 
+    /// A run past `limits.call_memo_longest` steps or `limits.call_memo_uses` uses keeps
+    /// nothing: what it said, read and met grows with it, and its log costs every read.
+    pub(super) fn drop_long_records(&mut self) {
+        let (now, longest) = (self.out.tex_steps(), self.limits.call_memo_longest);
+        let (end, most) = (self.memo_uses_count.0, self.limits.call_memo_uses as usize);
+        let over = |m: &MemoStart| now - m.steps > longest || end - m.count > most;
+        if self.call_recs.iter().any(|r| r.memo.as_deref().is_some_and(over)) {
+            for rec in Rc::make_mut(&mut self.call_recs) {
+                if rec.memo.as_deref().is_some_and(over) {
+                    Rc::make_mut(rec).memo = None;
+                }
+            }
+            let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
+            self.set_memo_floor(floor);
+        }
+    }
+
     /// Called when a call's body is pushed. Records the run while the site has
     /// too few runs, and every run of a definition that may still learn or use its effect.
     pub(crate) fn record_call(
@@ -1047,20 +1068,7 @@ impl Machine<'_> {
                 self.runs_entry(key).active += 1;
                 true
             };
-        // A run past `limits.call_memo_longest` steps or `limits.call_memo_uses` uses keeps
-        // nothing: what it said, read and met grows with it, and its log costs every read.
-        let (now, longest) = (self.out.tex_steps(), self.limits.call_memo_longest);
-        let (end, most) = (self.memo_uses_count.0, self.limits.call_memo_uses as usize);
-        let over = |m: &MemoStart| now - m.steps > longest || end - m.count > most;
-        if self.call_recs.iter().any(|r| r.memo.as_deref().is_some_and(over)) {
-            for rec in Rc::make_mut(&mut self.call_recs) {
-                if rec.memo.as_deref().is_some_and(over) {
-                    Rc::make_mut(rec).memo = None;
-                }
-            }
-            let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
-            self.set_memo_floor(floor);
-        }
+        self.drop_long_records();
         // Nested recordings are capped: every call pays for the length of this stack.
         if (site || learn || memo) && self.call_recs.len() < usize::from(self.limits.call_rec_depth) {
             if self.call_recs.is_empty() {

@@ -343,6 +343,10 @@ pub struct Env {
     /// [`Env::reads_since`] folded. The bound counts these, so folding never moves it.
     #[serde(default)]
     read_count: std::cell::Cell<usize>,
+    /// Per hash of a name, the read last logged since the latest record began (name plus one,
+    /// stamp): every open record has it, so it is counted again, not logged again.
+    #[serde(skip)]
+    read_recent: std::cell::Cell<[(u32, u64); RECENT_READS]>,
     /// When the log was cleared, how long it was then, and how long when last asked
     /// ([`Env::read_log_peak`]).
     #[serde(skip)]
@@ -658,6 +662,8 @@ const PARTS: u32 = MORE | 1 << 31;
 
 /// How many reads the log holds. A call that reads more cannot be summarized.
 pub const READ_LOG: usize = 1 << 22;
+/// Reads [`Env::log_name`] remembers, to log none twice.
+const RECENT_READS: usize = 32;
 
 /// Which part of a binding a read looked at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1113,7 +1119,7 @@ impl Env {
             self.note_read(sym, ReadKind::Meaning);
             self.note_read(sym, ReadKind::Value);
         }
-        self.slot(sym)
+        self.slot_again(sym)
     }
 
     /// The binding, without recording a read.
@@ -1125,6 +1131,22 @@ impl Env {
             (0..n as u32).for_each(|i| _ = self.get(Sym(i)));
         }
         self.slots.clone()
+    }
+
+    /// [`Env::slot`] right after [`Env::log_read`] of `sym`: the second read is only counted.
+    #[inline]
+    fn slot_again(&self, sym: Sym) -> Option<&Binding> {
+        if self.memo_on.get() {
+            let mut memo = self.memo.borrow_mut();
+            match memo.count < READ_LOG && !memo.full {
+                true => memo.count += 1,
+                false => {
+                    drop(memo);
+                    self.memo_log(sym.0, true);
+                }
+            }
+        }
+        self.peek(sym.0)
     }
 
     pub fn slot(&self, sym: Sym) -> Option<&Binding> {
@@ -1519,6 +1541,7 @@ impl Env {
         if !on {
             self.read_span(self.read_count.replace(0));
             self.read_log.borrow_mut().clear();
+            self.read_recent.take();
         }
     }
 
@@ -1622,15 +1645,19 @@ impl Env {
 
     /// Logs a read of `sym` with the assignment its binding came from.
     fn log_name(&self, sym: Sym) {
-        let mut log = self.read_log.borrow_mut();
         if self.read_count.get() >= READ_LOG {
             self.read_span(self.read_count.replace(0));
-            log.clear();
+            self.read_log.borrow_mut().clear();
+            self.read_recent.take();
             self.logging.set(false);
             self.log_full.set(true);
-        } else {
-            self.read_count.set(self.read_count.get() + 1);
-            log.push((sym.0, self.stamp_of(sym)));
+            return;
+        }
+        self.read_count.set(self.read_count.get() + 1);
+        let read = (sym.0, self.stamp_of(sym));
+        let recent = &self.read_recent.as_array_of_cells()[sym.0 as usize % RECENT_READS];
+        if recent.replace((read.0 + 1, read.1)) != (read.0 + 1, read.1) {
+            self.read_log.borrow_mut().push(read);
         }
     }
 
@@ -1789,7 +1816,7 @@ impl Env {
     /// never came that near the bound, or was last asked that long before it ran over.
     pub fn read_log_alike(&self, at: u64, longer: usize) -> bool {
         let spans = self.read_spans.borrow();
-        let (len, asked) = spans.iter().find(|s| s.0 >= at).map_or((self.read_log.borrow().len(), 0), |s| (s.1, s.2));
+        let (len, asked) = spans.iter().find(|s| s.0 >= at).map_or((self.read_count.get(), 0), |s| (s.1, s.2));
         len + longer < READ_LOG || (len >= READ_LOG && asked + longer < READ_LOG)
     }
 
@@ -1800,6 +1827,7 @@ impl Env {
 
     /// Where a record's part of the log begins.
     pub fn read_mark(&self) -> usize {
+        self.read_recent.take();
         self.read_log.borrow().len()
     }
 
@@ -2248,7 +2276,7 @@ impl Env {
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Value);
         }
-        self.slot(sym)
+        self.slot_again(sym)
     }
 
     /// The abstract number a register holds (whether it is a dimension,
@@ -2258,7 +2286,7 @@ impl Env {
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Value);
         }
-        self.slot(sym)?.value.num()
+        self.slot_again(sym)?.value.num()
     }
 
     /// Records what a test taught a path about a register: its value is

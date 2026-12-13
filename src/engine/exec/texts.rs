@@ -1045,22 +1045,7 @@ impl Machine<'_> {
                 return true;
             }
             Tok::Chr(c, cat) if cat != Catcode::Active => {
-                n.push(c);
-                if !n.files.contains(&t.span.file) {
-                    n.files.push(t.span.file);
-                }
-                // A character the calling file wrote in this call names
-                // the place.
-                let written = file_call.is_some_and(|(_, call)| {
-                    call.file == t.span.file && (t.span.line, t.span.col) >= (call.line, call.col)
-                });
-                if t.span.line > 0 && (n.at.is_none() || written && !n.at_written) {
-                    n.at = Some(t.span);
-                    n.at_written = written;
-                    if written {
-                        n.written_from = Some(n.names[0].1.chars().count() - 1);
-                    }
-                }
+                n.take_char(c, t.span, file_call);
                 return false;
             }
             Tok::Param(_) => return false,

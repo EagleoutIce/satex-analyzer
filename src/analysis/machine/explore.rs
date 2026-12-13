@@ -352,9 +352,6 @@ impl Drive {
     }
 }
 
-/// What only a command that may choose has: a certain one returns after its one run.
-const UNDECIDED: &str = "an undecided command";
-
 impl Machine<'_> {
     /// The arm to take at an undecided choice. Every one of `arms` is taken,
     /// each on its own path, by rerunning the command. `None` when the command
@@ -619,8 +616,10 @@ impl Machine<'_> {
                 self.apart = Some((paths.parked.len(), why.unwrap_or_default().into()));
             }
             self.report_progress();
-            self.report_paths(&paths, commands);
-            self.report_memory(&paths);
+            if self.cfg.verbose >= 4 {
+                self.report_paths(&paths, commands);
+                self.report_memory(&paths);
+            }
             commands += 1;
             let live = match next {
                 Some(Next::One) if self.at_join.is_some() && paths.top && paths.fork.is_some() => {
@@ -996,7 +995,11 @@ impl Machine<'_> {
     /// loop heads, because it starts from one.
     fn explore(&mut self, paths: &mut Paths, head: bool) -> Next {
         let (outer, depth) = (self.undo_mark, self.input.depth());
-        let next = self.explore_command(paths, head);
+        let alone = paths.top && paths.fork.is_none() && paths.parked.is_empty() && paths.arrived.is_empty();
+        let next = match head && alone && self.certain_head() {
+            true => self.run_certain(paths),
+            false => self.explore_command(paths, head),
+        };
         self.undo_mark = outer;
         // The command's trail is over, however it ended ([`Input::begin`]).
         self.input.end_to(depth);
@@ -1004,30 +1007,64 @@ impl Machine<'_> {
     }
 
     /// The input `start` began with, from the trail of `epoch`, once.
-    fn start_input(&self, start: &mut PathState, epoch: Option<usize>, rebuilt: &mut bool) {
+    fn start_input(&self, start: &mut PathState, epoch: usize, rebuilt: &mut bool) {
         if !std::mem::replace(rebuilt, true) {
-            start.input = self.input.at(epoch.expect(UNDECIDED));
+            start.input = self.input.at(epoch);
+        }
+    }
+
+    /// A certain command makes no choice, so it runs once with no start to come back to, as
+    /// TeX's main loop runs it. Its choices are refused, should one come up after all. It is
+    /// the only path: [`Machine::explore_command`] with nothing to undo, join or try next.
+    fn run_certain(&mut self, paths: &mut Paths) -> Next {
+        // A site saves itself once per command ([`Site::save`]): one that runs inside another
+        // begins here. With none around it nothing runs again.
+        if self.undo_mark != NO_UNDO {
+            self.undo_mark = self.undo.len();
+        }
+        let file = self.file_level();
+        let replayable = std::mem::replace(&mut self.replayable, false);
+        self.charge(&mut self.out.steps.wrapping_sub(1));
+        self.script.clear();
+        self.choices.clear();
+        (self.runs, self.at_join) = (0, None);
+        (self.infeasible, self.ended_run, self.absent) = (false, false, false);
+        (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = Default::default();
+        let from = self.raised_mark();
+        self.raise_run(true);
+        self.trim_raised(from);
+        let going = self.command();
+        (self.replayable, self.runs) = (replayable, 1);
+        self.raise_run(false);
+        if self.infeasible && !self.ended_run {
+            let raised = self.raised_rows(from..self.raised_mark());
+            self.retract(&raised);
+        }
+        if let Some(e) = self.dropping.take().filter(|_| !self.infeasible) {
+            match self.dropping_possible && !Self::exact_other(paths, &[]) {
+                true if going && self.dropping_breaks && !self.dropping_nested => self.contain_fault(&e, file),
+                true => {}
+                false => paths.failed = true,
+            }
+        }
+        self.choices.clear();
+        match (self.infeasible, going) {
+            (true, _) => Next::None,
+            (false, true) => Next::One,
+            (false, false) => Next::Ended,
         }
     }
 
     fn explore_command(&mut self, paths: &mut Paths, head: bool) -> Next {
         let own = paths.fork.is_none();
-        // A certain command makes no choice, so it runs once with no start to come back to, as
-        // TeX's main loop runs it. Its choices are refused, should one come up after all.
-        let certain = head && own && paths.parked.is_empty() && paths.arrived.is_empty() && self.certain_head();
-        // A site saves itself once per command ([`Site::save`]): this one begins here, unless
-        // it and every command around it are certain, so none runs again.
-        if !certain || self.undo_mark != NO_UNDO {
-            self.undo_mark = self.undo.len();
-        }
-        let mut start = (!certain).then(|| self.save_start());
+        // A site saves itself once per command ([`Site::save`]): this one begins here.
+        self.undo_mark = self.undo.len();
+        let mut start = self.save_start();
         // Its input is rebuilt from the trail only for a run that is undone.
-        let epoch = start.as_ref().map(|_| self.input.begin());
+        let epoch = self.input.begin();
         let mut rebuilt = false;
         let file = self.file_level();
-        let mut fork = (!certain).then(|| self.env.fork());
-        let replayable = self.replayable;
-        self.replayable &= !certain;
+        let mut fork = self.env.fork();
         let counters = (self.undo.len(), self.env.assignments, self.gaps_raised, self.gap_depth, self.tex_errors);
         self.script.clear();
         self.runs = 0;
@@ -1046,18 +1083,10 @@ impl Machine<'_> {
             (self.infeasible, self.ended_run, self.absent) = (false, false, false);
             self.at_join = None;
             // A top-level run starts with no pending error. A nested one keeps its path's.
-            // A certain command runs once from where it stands: its path's error is the one pending.
-            match (paths.top, &start) {
-                (true, _) => {
-                    (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) =
-                        Default::default()
-                }
-                (false, Some(start)) => {
-                    (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) =
-                        start.dropping.clone()
-                }
-                (false, None) => {}
-            }
+            (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = match paths.top {
+                true => Default::default(),
+                false => start.dropping.clone(),
+            };
             let rows_from = self.raised_mark();
             self.raise_run(true);
             // Before a top-level run no raise may be retracted by its place in the log any more.
@@ -1069,7 +1098,6 @@ impl Machine<'_> {
                 Unit::Command => self.command(),
                 unit => self.scan_step(unit),
             };
-            self.replayable = replayable;
             if self.runs > 0
                 && paths.top
                 && let Some(hot) = &mut self.out.hot
@@ -1123,7 +1151,6 @@ impl Machine<'_> {
                 let others = !paths.parked.is_empty() || !paths.arrived.is_empty();
                 paths.failed |= error.is_some() && !others;
                 if let Some(error) = error.filter(|_| others) {
-                    let (mut start, fork) = (start.expect(UNDECIDED), fork.expect(UNDECIDED));
                     self.start_input(&mut start, epoch, &mut rebuilt);
                     let base = paths.fork.as_ref().expect("others wait");
                     let (state, env, at) = (self.save_path(), self.env.path(base), self.position_span());
@@ -1143,10 +1170,8 @@ impl Machine<'_> {
                 if own {
                     paths.fork = None;
                 }
-                if let Some(fork) = fork {
-                    self.env.unfork(fork);
-                }
-                self.spare_start.0.extend(start);
+                self.env.unfork(fork);
+                self.spare_start.0.push(start);
                 return match (self.infeasible, going) {
                     (true, _) => Next::None,
                     (false, true) => Next::One,
@@ -1154,8 +1179,7 @@ impl Machine<'_> {
                 };
             }
             if paths.fork.is_none() {
-                let fork = fork.as_mut().expect(UNDECIDED);
-                self.env.part(fork);
+                self.env.part(&mut fork);
                 paths.fork = Some(fork.clone());
             }
             if !self.infeasible {
@@ -1170,17 +1194,15 @@ impl Machine<'_> {
                     None => outcomes.push(config),
                 }
             }
-            let start = start.as_mut().expect(UNDECIDED);
-            self.start_input(start, epoch, &mut rebuilt);
-            self.restore_path(PathState::clone(start));
-            self.env.rewind(fork.as_ref().expect(UNDECIDED));
+            self.start_input(&mut start, epoch, &mut rebuilt);
+            self.restore_path(PathState::clone(&start));
+            self.env.rewind(&fork);
             self.undo_counters(counters);
             match next {
                 Some(script) => self.script = script,
                 None => break,
             }
         }
-        let (start, fork) = (start.expect(UNDECIDED), fork.expect(UNDECIDED));
         self.choices.clear();
         self.script.clear();
         if !own {
@@ -3235,9 +3257,6 @@ impl Machine<'_> {
 
     /// At `-vvvv`, prints the sizes of the main tables at each new 256 MiB high.
     fn report_memory(&mut self, paths: &Paths) {
-        if self.cfg.verbose < 4 {
-            return;
-        }
         let mb = crate::analysis::budget::in_use() >> 28;
         if mb <= self.out.memory_reported {
             return;
@@ -3308,7 +3327,7 @@ impl Machine<'_> {
         const EVERY: u64 = 20_000;
         /// Places a report names.
         const SHOWN: usize = 6;
-        if self.cfg.verbose < 4 || paths.parked.is_empty() || !commands.is_multiple_of(EVERY) {
+        if paths.parked.is_empty() || !commands.is_multiple_of(EVERY) {
             return;
         }
         let mut places: HashMap<String, Vec<usize>> = HashMap::default();

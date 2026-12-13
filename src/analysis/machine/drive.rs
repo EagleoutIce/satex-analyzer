@@ -381,18 +381,22 @@ impl<'a> Machine<'a> {
 
     /// `-vv` and `-vvv`: say where the run is, so a long one does not look
     /// like a hang.
+    #[inline]
     pub(super) fn report_progress(&mut self) {
-        // Progress shows regardless of `--verbose`: of the one-time caching
-        // work, or else of the document. A written line replayed for what
-        // it names is no part of that.
-        if self.line_defined.is_some() {
-            return;
-        }
         // Steps jump by more than one (a replay, a summary): every 2048th
         // step on, not on its exact multiple, or the bar stands still.
         let steps = self.out.steps;
-        let due = steps >= self.progress_next || self.progress_next > steps + 4096;
-        if due {
+        if steps >= self.progress_next || self.progress_next > steps + 4096 {
+            self.progress_due(steps);
+        }
+    }
+
+    #[cold]
+    fn progress_due(&mut self, steps: u64) {
+        // Progress shows regardless of `--verbose`: of the one-time caching
+        // work, or else of the document. A written line replayed for what
+        // it names is no part of that.
+        if self.line_defined.is_none() {
             self.progress_next = steps + 2048;
             let probing = self.probe.as_ref().map(|w| w.sym);
             let (label, frame, phase) = match (self.format_progress, self.recording_package()) {
@@ -698,7 +702,7 @@ impl<'a> Machine<'a> {
         // Each test is what makes `step` or `step_once` look at the input before the read:
         // the nesting cut, the tier, a repeat cut and a budget check.
         let quiet = !self.command_level
-            && !(self.building_kernel && self.cfg.fast)
+            && !self.cfg.fast
             && self.step_depth < self.cfg.limits.nesting
             && !self.stack_spent()
             && self.scratch.repeat_cut.is_none()

@@ -524,11 +524,15 @@ impl Machine<'_> {
     /// At a line start, compares the state with the last run's checkpoint on
     /// the same line with the same text to come. States that differ cannot go
     /// on alike. Alike ones are where the old run's rest could be reused. Only recorded for now.
+    #[inline]
     pub(super) fn probe_convergence(&mut self) {
-        let Some(taking) = &self.checkpoints.on else { return };
-        if taking.prior.stale.is_empty() || taking.converged.is_some() {
-            return;
+        if self.checkpoints.on.as_ref().is_some_and(|t| !t.prior.stale.is_empty() && t.converged.is_none()) {
+            self.probe_stale();
         }
+    }
+
+    fn probe_stale(&mut self) {
+        let Some(taking) = &self.checkpoints.on else { return };
         if self.env.forking() || !self.scans.is_empty() {
             if let Some(t) = self.checkpoints.on.as_mut() {
                 t.unprobed[0] += 1;

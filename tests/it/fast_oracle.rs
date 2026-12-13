@@ -455,3 +455,68 @@ fn heads_refused_by_meaning_across_lists_agree() {
     let body = "\\n=0 \\l\\g x\\endgroup\\b y\\endgroup\\edef\\e{{a{\\the\\n}}\\a{b}}\\e\\iftrue\\expandafter\\fi\\relax c\\par";
     agree("refusedheads", &doc(pre, body));
 }
+
+/// Intuition: a body is read in runs, and what `\the`, `\unexpanded` or a protected macro gives
+/// is stored as it stands, next to text that is expanded on. Pins a last token of a list given
+/// back (its list was dropped with the `}` behind it), an `\xdef` that appends to itself, and a
+/// body whose text ends inside a call.
+#[test]
+fn bodies_read_in_runs_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newtoks\\t \\t={a\\q#}\\def\\q{Q}\\protected\\def\\p{P}\\def\\l{}\\def\\end@{\\q}\\def\\o{\\expandafter\\q\\q}\\def\\br{{\\q}\\iffalse{\\fi}}";
+    let body = "\\edef\\a{\\the\\t\\q\\unexpanded{\\q\\p}\\p\\o\\o}\\xdef\\l{\\l\\q}\\xdef\\l{\\l\\q}\\edef\\b{\\o{\\q}\\expandafter\\noexpand\\q}\\def\\mk{\\edef\\c{\\detokenize\\expandafter{\\q\\q}\\q}}\\mk\\mk\\expandafter\\gdef\\csname z\\expandafter\\endcsname\\expandafter{}\\a\\b\\c\\l";
+    agree("bodies", &doc(pre, body));
+}
+
+/// Intuition: a number may begin at a token put back, end at one, or stop at something only the
+/// full machine reads, after calls were expanded on its way. Pins a scan given up after an
+/// expansion (the expansion was lost), a list left open by `\relax`, and `\fontdimen` as a
+/// number where it was assigned and where it was not.
+#[test]
+fn numbers_read_in_runs_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\newdimen\\d \\font\\f=cmr10 at 11.5pt \\fontdimen8\\f=7sp \\def\\one{1}\\def\\r{\\one\\relax}\\def\\w#1{\\number\\fontdimen\\numexpr#1\\relax\\f}";
+    let body = "\\n=\\r \\n=\\one\\one\\relax \\n=-\\one\\advance\\n by\\one\\one \\n=\\d \\n=\\fontdimen8\\f \\edef\\a{\\w{7+1}\\w2\\number\\fontdimen1\\f}\\ifnum\\w8=7 A\\else B\\fi\\count\\one\\one=\\number\\n \\a\\the\\count11";
+    agree("numbers", &doc(pre, body));
+}
+
+/// Intuition: a macro that calls itself inside a scan runs on in the tier while the loop checks
+/// do not watch, and one kept call holds another's scans. Pins a nested recursion in an `\edef`
+/// and a number, and a kept call whose end lies within a scan begun in it.
+#[test]
+fn recursion_in_scans_agrees() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\def\\rep#1{\\ifnum#1>0 x\\expandafter\\rep\\expandafter{\\number\\numexpr#1-1\\relax}\\fi}\\def\\nest#1{\\ifnum#1>0 (\\nest{\\numexpr#1-1\\relax})\\fi}\\newcount\\n \\def\\take{\\n=1}\\def\\outer#1{\\edef\\u{\\rep{#1}\\nest{9}}\\take}";
+    agree("recursion", &doc(pre, "\\edef\\a{\\rep{300}}\\outer{40}2\\relax\\outer{40}3\\relax\\outer{41}4 \\u\\a"));
+}
+
+/// Intuition: `\if` and `\ifcat` compare what stands after a `\noexpand` as it stands. Pins
+/// both operands behind one, one that comes out of a call, and a name `\let` to a character.
+#[test]
+fn operands_not_expanded_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\let\\lx=x \\def\\q{Q}\\def\\nq{\\noexpand\\q}\\def\\c#1#2{\\ifcat\\noexpand#1\\noexpand#2T\\else F\\fi\\if\\noexpand#1#2T\\else F\\fi}";
+    let body = "\\edef\\a{\\c\\q\\relax\\c\\lx x\\c ab\\c\\undefinedone\\q\\ifcat\\nq\\relax T\\fi\\c~~}\\a";
+    agree("noexpanded", &doc(pre, body));
+}
+
+/// Intuition: numbers that begin with numbers nest a scan in a scan. The full machine cuts them at
+/// `limits.nesting`, so the tier counts its own levels too. Pins a runaway `\number` (the tier
+/// expanded ahead until the input stack was full) and a long chain that ends.
+#[test]
+fn numbers_in_numbers_are_cut_alike() {
+    if !installed() {
+        return;
+    }
+    let chain = "\\number".repeat(2000);
+    let body = format!("\\edef\\k{{{chain}7}}\\k\\def\\a{{\\number\\a}}\\a");
+    agree("nestednumbers", &doc("", &body));
+}
