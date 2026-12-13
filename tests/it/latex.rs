@@ -6907,7 +6907,10 @@ fn a_call_that_tests_a_color_the_document_names_is_replayed() {
 /// Intuition: a color use a kept effect makes again says whether the color was defined as a
 /// run would say it there: `\md` tests `blue`, defines it and tests it again, so a replay that
 /// took the run's answer from another state would differ from a run without kept effects.
-/// Bug class pinned: a replayed fact copied from the run instead of made in the replay's state.
+/// Bug class pinned: a replayed fact copied from the run instead of made in the replay's state,
+/// and a kept write that carried the user's tokens of an earlier call's
+/// line, read by text alone: \definecolor after the replay built `\color@blue` from them and placed
+/// its facts at xcolor's line.
 #[test]
 fn a_replayed_color_use_says_what_a_run_would_say_there() {
     if !installed() {

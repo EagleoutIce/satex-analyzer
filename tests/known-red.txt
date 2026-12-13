@@ -4,10 +4,6 @@
 # entry: owner, root guess, MWE. S = target/scratch. Clean with target/scratch/reds/ledger-clean.py.
 
 # == soundness ==
-# owner U (units helper 2026-12-13, red on ed6e3e95 before any change): `\md{blue}` = `\mc` (kept, replayed) then `\definecolor{blue}`:
-# with kept effects the definition and color facts of `\color@blue` stand at xcolor's line, not at the user's `blue`. A replay leaves
-# some state a later definition places its fact by (not `name_token`: tried). MWE: latex.rs `color_name_doc(5, 200, "md")`.
-latex::a_replayed_color_use_says_what_a_run_would_say_there
 
 # == precision ==
 # owner param (ask agent 2026-12-12, fable-param DESIGN stage 1, parked NO-GO): a kept effect guards a list it only tested for

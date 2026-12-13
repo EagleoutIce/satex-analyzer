@@ -757,6 +757,19 @@ pub struct Diagnostic {
 /// it: no finding after it in run order is certain. The one place that says
 /// which rows do: a gap, and an assumption that stands in for state the
 /// run lost and that no value carries.
+/// Codes of code the run did not follow: what it would have written there is unknown. A call
+/// summarized by its effect runs no body, so it writes none of its output.
+pub const SKIPS: &[&str] = &[
+    "undecided-condition",
+    "undecided-number",
+    "paths-budget",
+    "site-forks-widened",
+    "recursion-widened",
+    "region-skipped",
+    "fault-contained",
+    "call-summarized",
+];
+
 pub fn rest(severity: Severity, code: &str) -> Option<Rest> {
     match severity {
         Severity::Unsupported => Some(Rest::Gap),
@@ -864,6 +877,11 @@ pub struct Facts {
     #[serde(with = "crate::fixed::flat")]
     pub literals: crate::fixed::Chunked<Literal>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Where code was not followed ([`SKIPS`]), each time: the count of occurrences then, in
+    /// order. A row says only its first time ([`Diagnostic::after`]); a site skipped again later
+    /// skips code there too.
+    #[serde(default)]
+    pub skips: Vec<usize>,
     /// What each `\csname` site formed its control sequence for, the first
     /// time it ran.
     pub csnames: crate::fixed::HashMap<Span, CsnameRole>,
@@ -956,6 +974,14 @@ pub enum CsnameRole {
 }
 
 impl Facts {
+    /// Whether code the run did not follow ([`SKIPS`]) lies between the `from`th and the `to`th
+    /// occurrence, any time it was skipped: what it wrote there is unknown.
+    pub fn skipped_between(&self, from: usize, to: usize) -> bool {
+        let first = self.skips.partition_point(|&m| m < from);
+        self.skips.get(first).is_some_and(|&m| m <= to)
+            || self.diagnostics.iter().any(|d| SKIPS.contains(&d.code) && (from..=to).contains(&d.after))
+    }
+
     /// Merges reads of lines: a comment column only where every read had
     /// one (the last of them), a skipped space only where every read skipped it.
     pub fn note_reads(&mut self, file: crate::engine::tex::FileId, reads: Vec<crate::engine::tex::LineRead>) {

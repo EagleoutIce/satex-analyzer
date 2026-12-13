@@ -489,6 +489,35 @@ fn marked_content_left_open_is_reported_where_it_opens() {
     assert!(findings(&analysis, "undefined-optional-content").is_empty(), "no resources were observed");
 }
 
+/// Intuition: a site skipped again (a widened fork, a call summarized by its effect) skips code
+/// each time, but says its row only the first time. A `q` opened between the first skip and a
+/// later one at the same site may lose its `Q` to the later one, so the balance there is unknown.
+/// Bug pinned: only each row's first place counted, so a `q` before a repeated skip was reported
+/// as never closed (`literals_around_skipped_code_have_unknown_balance` turned red once kept
+/// effects stopped replaying a TikZ key handler and its calls ran and were summarized).
+#[test]
+fn a_skip_met_again_counts_where_it_is_met() {
+    use satex::analysis::facts::{Diagnostic, Facts, Severity};
+    let mut facts = Facts::default();
+    let row = |code: &'static str, after| Diagnostic {
+        severity: Severity::Imprecision,
+        code,
+        message: String::new(),
+        span: satex::engine::tex::Span::default(),
+        count: 2,
+        origin: None,
+        after,
+    };
+    facts.diagnostics.push(row("site-forks-widened", 2));
+    facts.skips = vec![2, 9];
+    assert!(facts.skipped_between(5, 12), "the second skip lies after the opener");
+    assert!(!facts.skipped_between(3, 8), "no skip between");
+    assert!(facts.skipped_between(0, 2), "the first one counts as before");
+    let mut summarized = Facts::default();
+    summarized.diagnostics.push(row("call-summarized", 4));
+    assert!(summarized.skipped_between(4, 4), "a summarized call runs no body");
+}
+
 /// Code the run skipped may write any `q` or `Q`: thirty TikZ nodes of
 /// random width, whose pgfmath parse the run widens or skips in part,
 /// leave the balance of `\end{tikzpicture}`'s `Q` unknown.

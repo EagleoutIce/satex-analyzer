@@ -109,20 +109,11 @@ pub fn doubt(analysis: &Analysis, index: usize) -> Option<Unsure> {
 /// Diagnostics of code the run did not follow: an undecided conditional
 /// whose arms were skipped, a call or loop summarized, an expansion cut.
 /// What that code wrote out is not known.
-const SKIPS: &[&str] = &[
-    "undecided-condition",
-    "undecided-number",
-    "paths-budget",
-    "site-forks-widened",
-    "recursion-widened",
-    "region-skipped",
-    "fault-contained",
-];
 
 /// Whether code the run did not follow ([`SKIPS`]) lies between the
 /// `from`th and the `to`th occurrence: what it wrote there is unknown.
 pub fn skipped_between(analysis: &Analysis, from: usize, to: usize) -> bool {
-    analysis.facts.diagnostics.iter().any(|d| SKIPS.contains(&d.code) && (from..=to).contains(&d.after))
+    analysis.facts.skipped_between(from, to)
 }
 
 /// [`doubt`] between the `from`th and the `to`th occurrence: what the run

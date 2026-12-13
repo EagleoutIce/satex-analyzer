@@ -570,7 +570,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _,
         role_sources: _, tagging: _, probed_roles: _, bib: _, scope_rows: _, said: _, build_pending: _, build_files: _ } = end;
     let crate::analysis::facts::Facts { defs, written_files, absent, found, shapes, types, length_fonts, vars,
-        letters, expansions, loads, occurrences, literals, diagnostics, csnames, slots, groups, raised, spaces,
+        letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
         overfull, lines: line_reads, label_counters: _ } = facts;
     let (n, a) = (&new.facts, &at.facts);
@@ -655,6 +655,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (rows(&n.literals, &at_literals, literals, |r| s(&r.at)), "literals"),
         // A repeat is counted on its first row, which `diag_seen` names by index.
         (n.diagnostics.len() == a.diagnostics.len() && rows(&n.diagnostics, &a.diagnostics, diagnostics, |r| s(&r.span)), "diagnostics"),
+        // Skips stand at occurrence counts: alike, the end's stand as they are.
+        (n.skips == a.skips, "skips"),
         (rows(&n.groups, &a.groups, groups, |r| s(&r.0)), "groups"), (rows(&n.raised, &a.raised, raised, |r| s(&r.span)), "raised"),
         (rows(&n.conditionals, &a.conditionals, conditionals, |r| s(&r.at)), "conditionals"),
         (rows(&n.quantities, &a.quantities, quantities, |r| s(&r.span)), "quantities"),

@@ -238,6 +238,10 @@ pub(crate) struct Memo {
     /// The colors it used, tested or aliased at the document's call ([`crate::analysis::facts::ColorUse`]), in order: a
     /// replay uses them again at its own call ([`Machine::color_uses_moved`]).
     colors: Rc<[(String, crate::analysis::facts::CsnameRole)]>,
+    /// The reads (by index) it took tokens of the user's files from that it wrote: it holds only
+    /// where these hold them at the same places ([`Machine::stands`]).
+    #[serde(default)]
+    pinned: Rc<[u32]>,
 }
 
 impl Memo {
@@ -407,6 +411,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.vars == n.vars
         && e.said == n.said
         && e.colors == n.colors
+        && e.pinned == n.pinned
         && e.texts.len() == n.texts.len()
         && e.texts.iter().zip(n.texts.iter()).all(|(a, b)| {
             a.0 == b.0
@@ -719,17 +724,32 @@ pub(crate) struct MemoCode {
 }
 
 /// Whether `b` holds a token at one of `spans`.
+/// The places of the tokens `b` holds ([`carries_where`]), in order.
+fn spans_of(b: &Binding) -> Vec<Span> {
+    let mut out = Vec::new();
+    carries_where(b, &mut |s| {
+        out.push(s);
+        false
+    });
+    out
+}
+
 fn carries(b: &Binding, spans: &[Span]) -> bool {
-    fn value(v: &crate::engine::value::Value, spans: &[Span]) -> bool {
+    carries_where(b, &mut |s| spans.contains(&s))
+}
+
+/// Whether a token `b` holds, in its meaning, the meanings it may have, or its value, stands where `at` says.
+fn carries_where(b: &Binding, at: &mut impl FnMut(Span) -> bool) -> bool {
+    fn value(v: &crate::engine::value::Value, at: &mut impl FnMut(Span) -> bool) -> bool {
         use crate::engine::value::Value;
         match v {
-            Value::Toks(t) => t.iter().any(|t| spans.contains(&t.span)),
-            Value::OneOf(vs) => vs.iter().any(|v| value(v, spans)),
+            Value::Toks(t) => t.iter().any(|t| at(t.span)),
+            Value::OneOf(vs) => vs.iter().any(|v| value(v, at)),
             _ => false,
         }
     }
-    let text = |m: &Meaning| m.as_macro().is_some_and(|d| d.replacement_text.iter().any(|t| spans.contains(&t.span)));
-    text(&b.meaning) || b.may.iter().flat_map(|m| m.iter()).any(text) || value(&b.value, spans)
+    let mut text = |m: &Meaning| m.as_macro().is_some_and(|d| d.replacement_text.iter().any(|t| at(t.span)));
+    text(&b.meaning) || b.may.iter().flat_map(|m| m.iter()).any(&mut text) || value(&b.value, at)
 }
 
 /// A definition by its text and where that text stands, not by its allocation: a run that
@@ -1259,6 +1279,7 @@ impl Machine<'_> {
             self.env.set(sym, b, global);
         }
         let reported = std::mem::replace(&mut self.runs_of(key).reported, true);
+        self.mark_skip();
         self.runs_of(key).runs = all;
         self.approximated = true;
         if self.cfg.verbose >= 4 {
@@ -2109,6 +2130,28 @@ impl Machine<'_> {
         Some(out.into())
     }
 
+    /// Whether a write or the rest holds a token of the user's files outside `spans` ([`Self::memo_effect`]).
+    fn stale_spans(&mut self, writes: &[(Sym, Binding, bool)], rest: Option<&Rest>, spans: &[Span]) -> Vec<Span> {
+        let mut out: Vec<Span> = Vec::new();
+        let mut note = |s: Span| {
+            if !spans.contains(&s) {
+                out.push(s);
+            }
+            false
+        };
+        for (_, b, _) in writes {
+            carries_where(b, &mut note);
+        }
+        rest.iter().flat_map(|r| r.1.iter()).for_each(|t| {
+            note(t.span);
+        });
+        out.sort_unstable_by_key(|s| (s.file, s.line, s.col));
+        out.dedup();
+        out.retain(|s| s.line > 0);
+        let own: Vec<bool> = out.iter().map(|s| self.own_file(s.file)).collect();
+        out.into_iter().zip(own).filter_map(|(s, own)| own.then_some(s)).collect()
+    }
+
     fn facts_mine(&mut self, from: [usize; 12]) -> bool {
         let f = &self.out.facts;
         // a counter named for labels has no place: any is the user's
@@ -2351,6 +2394,28 @@ impl Machine<'_> {
                 spans.push(t.span);
             }
         }
+        // A token of the user's files it wrote that is none of its arguments' came from what it
+        // read, which a replay compares by text alone: written again, it would stand where the run
+        // read it, not where the replay's state has it (a definition's fact placed at another
+        // call's line). Such a run holds only where what it read stands at the same places
+        // ([`Memo::pinned`]); one whose token came from no read is not kept.
+        // Its own text's tokens are the code's, which its key names ([`memo_key`]).
+        let code: Vec<Span> = rec.code.replacement_text.iter().map(|t| t.span).collect();
+        let mut stale = self.stale_spans(&writes, rest.as_ref(), &spans);
+        stale.retain(|s| !code.contains(s));
+        let mut pinned = Vec::new();
+        for (i, r) in reads.iter().enumerate() {
+            let Some(b) = r.2.as_deref() else { continue };
+            let held = spans_of(b);
+            if stale.iter().any(|s| held.contains(s)) {
+                stale.retain(|s| !held.contains(s));
+                pinned.push(i as u32);
+            }
+        }
+        if !stale.is_empty() {
+            return None;
+        }
+        let pinned: Rc<[u32]> = pinned.into();
         let vars: Rc<[_]> = self.out.facts.vars.get(start.facts[2]..).unwrap_or_default().into();
         let own = !spans.is_empty()
             && (writes.iter().any(|(_, b, _)| carries(b, &spans))
@@ -2401,6 +2466,7 @@ impl Machine<'_> {
             carried: false,
             foreign: false,
             colors,
+            pinned,
         })
     }
 
@@ -2586,12 +2652,15 @@ impl Machine<'_> {
                         .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)))
             },
             &|| {
+                // A pinned run's reads hold at the same places too ([`Memo::pinned`]).
+                let same = |i: usize, now: Option<&Binding>, b: Option<&Binding>, value| {
+                    crate::engine::env::same_part(now, b, value)
+                        && (!m.pinned.contains(&(i as u32)) || now.map(spans_of) == b.map(spans_of))
+                };
                 m.reads.iter().enumerate().all(|(i, (sym, value, b))| {
                     let now = env.peek(*sym);
-                    crate::engine::env::same_part(now, b.as_deref(), *value)
-                        || m.more
-                            .iter()
-                            .any(|(j, b)| *j as usize == i && crate::engine::env::same_part(now, b.as_deref(), *value))
+                    same(i, now, b.as_deref(), *value)
+                        || m.more.iter().any(|(j, b)| *j as usize == i && same(i, now, b.as_deref(), *value))
                 }) && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
             },
             // Comparing the list is a look at it: the caller's run now hangs on it too. Last

@@ -245,6 +245,9 @@ impl<'a> Machine<'a> {
         }
         // Said again, a finding only counts up: a kept effect does not replay that.
         self.env.memo_odd();
+        if crate::analysis::facts::SKIPS.contains(&code) {
+            self.mark_skip();
+        }
         // What TeX would say about text a cut left after its `\unknown` is
         // not known: that text may have been taken as arguments.
         if severity == Severity::Warning && self.after_cut() {
@@ -341,6 +344,15 @@ impl<'a> Machine<'a> {
         self.log_raise(n);
         let after = self.out.facts.occurrences.len();
         self.push_row(key, Diagnostic { severity, code, message, span, count: 1, origin, after });
+    }
+
+    /// Code was not followed here, met again or not ([`crate::analysis::facts::Facts::skips`]).
+    pub(crate) fn mark_skip(&mut self) {
+        let at = self.out.facts.occurrences.len();
+        let skips = &mut self.out.facts.skips;
+        if skips.last().is_none_or(|&last| last < at) {
+            skips.push(at);
+        }
     }
 
     /// A new row, counted into from now on. Rows made before without a
