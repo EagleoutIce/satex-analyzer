@@ -772,13 +772,13 @@ pub struct StreamConfig {
     /// The share of the run's time the hand-ons may take at most: after one that took
     /// `t`, the next waits `t * (100 - share) / share`.
     pub share_percent: u8,
-    /// Whether `satex lint` hands them on where standard error is no terminal (a pipe, a file).
-    pub piped: bool,
+    /// Whether `satex lint` on the command line shows them: off, its rules run once, after the last run.
+    pub command_line: bool,
 }
 
 impl Default for StreamConfig {
     fn default() -> StreamConfig {
-        StreamConfig { enabled: true, after_ms: 1000, every_ms: 2000, share_percent: 5, piped: false }
+        StreamConfig { enabled: true, after_ms: 1000, every_ms: 2000, share_percent: 5, command_line: false }
     }
 }
 

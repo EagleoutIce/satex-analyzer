@@ -911,7 +911,7 @@ l3build:  # how an l3build bundle's configuration is read (satex query type-plug
     #! example: `checks: true`: each .lvt is a root document
     #! plugin: l3build
 
-stream:  # a run's findings while it goes on: the editor, the playground and a terminal show what the lines read so far gave, marked provisional, and the run's end replaces them
+stream:  # a run's findings while it goes on: the editor and the playground show what the lines read so far gave, marked provisional, and the run's end replaces them
   enabled: true  # hand on what a run found so far
     #! affects: speed
     #! example: `false`: findings show only once a run ended
@@ -924,9 +924,9 @@ stream:  # a run's findings while it goes on: the editor, the playground and a t
   share_percent: 5  # the share of a run's time the updates may take at most: after an update that took t, the next waits t * (100 - share) / share
     #! affects: speed
     #! example: `2`: a big document updates rarely, its run takes 2 % longer at most
-  piped: false  # whether satex lint shows them where standard error is no terminal. Off, a batch lint makes none and saves their time
+  command_line: false  # whether satex lint on the command line shows them too. Off, its rules run once, when the last run of the build has ended, and the runs lose no time to them
     #! affects: speed
-    #! example: `true`: a lint piped into a log shows the findings of the lines read so far there
+    #! example: `true`: a long lint lists the findings of the lines read so far
 
 type_plugins:  # editor features by type, grouped by category: widget, hover, completion, lint, incremental (satex query type-plugins)
   color:  # color names and xcolor expressions

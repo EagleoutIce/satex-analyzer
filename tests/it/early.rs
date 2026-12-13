@@ -156,7 +156,7 @@ fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back
     let body = "\\makeatletter\n\\ifcsname r@two\\endcsname\\else\\onlyinthefirstrun\\fi\n\nText \\stays.\n\n\\section{Two}\\label{two}\n";
     let project = project("cli-stream", &[("doc.tex", &document(body))]);
     let out = crate::support::satex()
-        .args(["lint", "--set", "limits.seconds=0", "--set", "stream.piped=true"])
+        .args(["lint", "--set", "limits.seconds=0", "--set", "stream.command_line=true"])
         .args(["--set", "stream.after_ms=0", "--set", "stream.every_ms=0", "--set", "stream.share_percent=100", "-f"])
         .arg(project.0.join("doc.tex"))
         .env("SATEX_CACHE", crate::support::test_cache())
@@ -171,12 +171,12 @@ fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back
     assert!(stdout.contains("stays") && !stdout.contains("onlyinthefirstrun"), "{stdout}");
 }
 
-/// Intuition: a lint whose standard error is no terminal (a batch job, a log file) has nobody
-/// who watches the findings of the lines read so far: it makes none, unless `stream.piped`
-/// asks for them, and its result is the same. Each such set is a copy of the run concluded and
+/// Intuition: the rules of a lint on the command line run once, when the build's last run has
+/// ended: no run is linted on the way, unless `stream.command_line` asks for it, and the
+/// result is the same. Each such set is a copy of the run concluded and
 /// linted. Bug pinned: they cost Lars 37.5 s of a 709 s lint with stdout in a file.
 #[test]
-fn a_lint_without_a_terminal_hands_on_nothing_while_it_goes_on() {
+fn a_lint_runs_its_rules_once_the_build_has_ended() {
     if !crate::support::installed() {
         return;
     }
@@ -184,7 +184,7 @@ fn a_lint_without_a_terminal_hands_on_nothing_while_it_goes_on() {
     let project = project("cli-batch", &[("doc.tex", &document(body))]);
     let lint = |piped: &str| {
         let out = crate::support::satex()
-            .args(["lint", "-vv", "--set", "limits.seconds=0", "--set", &format!("stream.piped={piped}")])
+            .args(["lint", "-vv", "--set", "limits.seconds=0", "--set", &format!("stream.command_line={piped}")])
             .args([
                 "--set",
                 "stream.after_ms=0",

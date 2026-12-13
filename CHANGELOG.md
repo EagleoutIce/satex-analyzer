@@ -14,7 +14,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Findings while a run goes on
 
-- `feat` **A long run shows its findings as it reads.** After a second the editor, the playground and `satex lint` show what the lines read so far gave, dimmed until the run ends. `stream` in `satex.yaml` sets the pace or switches it off.
+- `feat` **A long run shows its findings as it reads.** After a second the editor and the playground show what the lines read so far gave, dimmed until the run ends. `stream` in `satex.yaml` sets the pace or switches it off.
+- `perf` **`satex lint` runs its rules at the very start and the very end only.** No run of a build is linted on the way. `stream.command_line: true` brings that back.
 
 ### Typing in the PDF
 

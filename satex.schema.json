@@ -6123,7 +6123,7 @@
       "type": "object"
     },
     "stream": {
-      "description": "a run's findings while it goes on: the editor, the playground and a terminal show what the lines read so far gave, marked provisional, and the run's end replaces them",
+      "description": "a run's findings while it goes on: the editor and the playground show what the lines read so far gave, marked provisional, and the run's end replaces them",
       "properties": {
         "after_ms": {
           "default": 1000,
@@ -6134,6 +6134,15 @@
             "speed"
           ],
           "x-example": "`5000`: only runs longer than five seconds show findings early"
+        },
+        "command_line": {
+          "default": false,
+          "description": "whether satex lint on the command line shows them too. Off, its rules run once, when the last run of the build has ended, and the runs lose no time to them",
+          "type": "boolean",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`true`: a long lint lists the findings of the lines read so far"
         },
         "enabled": {
           "default": true,
@@ -6153,15 +6162,6 @@
             "speed"
           ],
           "x-example": "`10000`: an update every ten seconds at most"
-        },
-        "piped": {
-          "default": false,
-          "description": "whether satex lint shows them where standard error is no terminal. Off, a batch lint makes none and saves their time",
-          "type": "boolean",
-          "x-affects": [
-            "speed"
-          ],
-          "x-example": "`true`: a lint piped into a log shows the findings of the lines read so far there"
         },
         "share_percent": {
           "default": 5,

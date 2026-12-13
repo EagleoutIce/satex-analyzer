@@ -637,11 +637,8 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     if !early.is_empty() {
         *listed.lock().unwrap_or_else(|e| e.into_inner()) = listing(&early, true);
     }
-    // Shown on a terminal, or where asked for (`stream.piped`): elsewhere no run makes them.
-    let streams = cli.command().lints_early()
-        && cli.format.is_text()
-        && cfg.stream.enabled
-        && (cfg.stream.piped || satex::util::progress::terminal(io::stderr()));
+    // Only where asked for: the rules run once, when the last run of the build has ended.
+    let streams = cli.command().lints_early() && cli.format.is_text() && cfg.stream.enabled && cfg.stream.command_line;
     // on a terminal one line counts them and `l` lists them
     let keys = match early.is_empty() && !streams {
         true => None,
