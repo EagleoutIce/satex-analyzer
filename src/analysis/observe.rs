@@ -72,6 +72,7 @@ pub fn slot(m: &mut Machine, name: &str, from: usize, at: Span) {
     if let Some((_, kind)) = NAMED.iter().find(|(p, _)| *p == prefix) {
         arg_type(m, at, crate::analysis::roles::Ty::Key(*kind));
     }
+    m.memo_slot(at, &prefix);
     m.out.facts.slots.entry(at).or_insert(prefix);
 }
 
@@ -118,11 +119,7 @@ fn color_use(m: &mut Machine, full: &str, color_name: &str, role: CsnameRole, sp
     }
     // the document's call, not the package macro that formed the name
     let span = m.call_site(span);
-    let defined = m
-        .out
-        .interner
-        .lookup(full)
-        .is_some_and(|sym| !matches!(m.env.meaning(sym), crate::engine::tex::Meaning::Undefined));
+    let defined = color_name_defined(m, full);
     m.out.facts.color_uses.push(crate::analysis::facts::ColorUse {
         name: color_name.to_string(),
         role,
@@ -132,6 +129,21 @@ fn color_use(m: &mut Machine, full: &str, color_name: &str, role: CsnameRole, sp
         package: m.package(),
         certain: m.exact(),
     });
+}
+
+fn color_name_defined(m: &mut Machine, full: &str) -> bool {
+    let sym = m.out.interner.lookup(full);
+    sym.is_some_and(|sym| !matches!(m.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
+}
+
+/// Whether color `name` is defined, as a use of it now says ([`color_use`]).
+pub(crate) fn color_defined(m: &mut Machine, name: &str) -> bool {
+    color_name_defined(m, &format!("{COLOR_NAME_PREFIX}{name}"))
+}
+
+/// A use of color `name` a kept effect makes again ([`color_use`]), at the call standing now.
+pub(crate) fn color_use_named(m: &mut Machine, name: &str, role: CsnameRole, span: Span) {
+    color_use(m, &format!("{COLOR_NAME_PREFIX}{name}"), name, role, span);
 }
 
 /// `\color@⟨name⟩` was just (re)defined or `\let`-aliased: xcolor stores

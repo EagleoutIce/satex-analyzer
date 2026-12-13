@@ -189,7 +189,7 @@ fn every_fact(a: &Analysis) -> Vec<(&'static str, Vec<String>)> {
 }
 
 /// Each field a read and a replayed run disagree on.
-fn differing_facts(read: &Analysis, replayed: &Analysis) -> Vec<String> {
+pub(crate) fn differing_facts(read: &Analysis, replayed: &Analysis) -> Vec<String> {
     every_fact(read)
         .into_iter()
         .zip(every_fact(replayed))

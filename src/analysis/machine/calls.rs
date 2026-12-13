@@ -131,6 +131,8 @@ pub(crate) struct MemoStart {
     count: usize,
     /// [`Machine::mints`] at the start.
     mints: u64,
+    /// Where the document's call stands ([`Machine::call_site`]): a color use the run makes there is the replay's.
+    place: Option<Span>,
     /// Where an occurrence made now stands ([`Machine::occurrences_move`]): the raise, the place
     /// it raises at, the file call's command and the package.
     occ: (Raise, Option<Span>, Option<(Sym, Span)>, Option<Sym>),
@@ -144,6 +146,9 @@ pub(crate) enum Use {
     Definition(Span, Sym, Option<Sym>),
     /// What TeX read a token of the user's files as: an argument's token stands at the replay's.
     Type(Span, crate::analysis::roles::Ty),
+    /// A `\csname` formed a name from the user's text there, after this prefix
+    /// ([`crate::analysis::observe::slot`]): an argument's token stands at the replay's.
+    Slot(Span, Sym),
 }
 
 impl Use {
@@ -153,6 +158,7 @@ impl Use {
             Use::Expansion(at, name) => (at, name.0),
             Use::Definition(at, name, _) => (at, !name.0),
             Use::Type(at, _) => (at, u32::MAX),
+            Use::Slot(at, prefix) => (at, !prefix.0 ^ 1),
         };
         let h = (u64::from(at.line) << 32 | u64::from(at.col)) ^ u64::from(at.file) << 48 ^ u64::from(n);
         (h.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
@@ -229,6 +235,9 @@ pub(crate) struct Memo {
     carried: bool,
     /// Whether its places still name files by the run before's numbers ([`Machine::translated`]).
     foreign: bool,
+    /// The colors it used, tested or aliased at the document's call ([`crate::analysis::facts::ColorUse`]), in order: a
+    /// replay uses them again at its own call ([`Machine::color_uses_moved`]).
+    colors: Rc<[(String, crate::analysis::facts::CsnameRole)]>,
 }
 
 impl Memo {
@@ -251,6 +260,7 @@ impl Memo {
             + size_of_val(&self.texts[..])
             + size_of_val(&self.vars[..])
             + self.rest.as_ref().map_or(0, |r| tokens(&r.1))
+            + self.colors.iter().map(|c| size_of_val(c) + c.0.len()).sum::<usize>()
     }
 }
 
@@ -396,6 +406,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.uses == n.uses
         && e.vars == n.vars
         && e.said == n.said
+        && e.colors == n.colors
         && e.texts.len() == n.texts.len()
         && e.texts.iter().zip(n.texts.iter()).all(|(a, b)| {
             a.0 == b.0
@@ -1050,6 +1061,7 @@ impl Machine<'_> {
                         uses: self.memo_uses_base + self.memo_uses.len(),
                         count: self.memo_uses_count.0,
                         mints: self.mints,
+                        place: Some(self.call_site(Span::default())).filter(|s| *s != Span::default()),
                         occ: (
                             self.raise(),
                             self.file_call.map(|_| self.raised_at(Span::default())),
@@ -2068,6 +2080,35 @@ impl Machine<'_> {
     /// ([`Memo::vars`], [`Memo::said`]).
     /// Every table a run's hooks fill is here: a replay runs no hook ([`crate::analysis::observe`]),
     /// so a fact the call made in the user's files would be lost where it replays.
+    /// The color uses a run since `start` made in the user's files, each one a replay makes
+    /// again at its own call, or `None` where one is not. Lemma: [`crate::analysis::facts::ColorUse`] is a function of
+    /// the name, its role, the document's call place, the file call, the package, whether the
+    /// run is certain, and whether `\color@⟨name⟩` is defined. A use made at the call's place
+    /// under the call's file call and package, as certain as the call ([`Stand::certain`]), takes
+    /// all but the last from the call, which a replay at its own call has as its own. Whether the
+    /// color is defined a replay asks after its writes: equal to the run's answer at the use where
+    /// the run's end says the same (a run that defined it in between is refused), as the name's
+    /// meaning is a read the replay holds, or a write it makes.
+    fn color_uses_moved(&mut self, start: &MemoStart) -> Option<Rc<[(String, crate::analysis::facts::CsnameRole)]>> {
+        let from = start.facts[8];
+        let rows: Vec<_> = self.out.facts.color_uses.iter_from(from).cloned().collect();
+        let mut out = Vec::new();
+        for c in rows {
+            if !self.own_file(c.span.file) {
+                continue;
+            }
+            let via = start.occ.0.0.map(|(sym, _)| sym);
+            let now = crate::analysis::observe::color_defined(self, &c.name);
+            if Some(c.span) != start.place
+                || (c.via, c.package, c.certain, c.defined) != (via, start.occ.3, start.stand.certain.0, now)
+            {
+                return None;
+            }
+            out.push((c.name, c.role));
+        }
+        Some(out.into())
+    }
+
     fn facts_mine(&mut self, from: [usize; 12]) -> bool {
         let f = &self.out.facts;
         // a counter named for labels has no place: any is the user's
@@ -2081,7 +2122,6 @@ impl Machine<'_> {
             .chain(f.items[from[5]..].iter().map(|i| i.span.file))
             .chain(f.quantities[from[6]..].iter().map(|q| q.span.file))
             .chain(f.colors.iter_from(from[7]).map(|c| c.span.file))
-            .chain(f.color_uses.iter_from(from[8]).map(|c| c.span.file))
             .chain(f.groups[from[9]..].iter().map(|g| g.0.file))
             .collect();
         files.sort_unstable();
@@ -2248,6 +2288,7 @@ impl Machine<'_> {
         if now != want {
             return None;
         }
+        let colors = self.color_uses_moved(start)?;
         if self.env.written_since(start.assignments).is_none() || self.facts_mine(start.facts) {
             return None;
         }
@@ -2359,6 +2400,7 @@ impl Machine<'_> {
             minted: self.mints != start.mints,
             carried: false,
             foreign: false,
+            colors,
         })
     }
 
@@ -2378,6 +2420,10 @@ impl Machine<'_> {
             (c.dry, c.rounds) = if memo.is_some() { (0, 0) } else { (c.dry.saturating_add(1), c.rounds) };
         }
         let Some(memo) = memo else { return false };
+        // Its color uses stand at the document's call: a replay with none makes the call.
+        if !memo.colors.is_empty() && self.call_site(Span::default()) == Span::default() {
+            return false;
+        }
         // Records around this call read what its run read.
         let reads: Vec<(u32, bool)> = memo.reads.iter().map(|(sym, value, _)| (*sym, *value)).collect();
         let kinds: Vec<u32> = memo.kinds.iter().map(|k| k.0).collect();
@@ -2398,6 +2444,16 @@ impl Machine<'_> {
                     (0..n).for_each(|_| crate::analysis::observe::arg_type(self, at, ty));
                     continue;
                 }
+                // Lemma: the slot is the run's prefix at the token the run's was, moved with its
+                // argument; inserted as the run does, first prefix kept, within the user's files.
+                Use::Slot(at, prefix) => {
+                    let at = was.iter().position(|&w| w == at).map_or(at, |i| now[i]);
+                    if self.own_file(at.file) && self.out.facts.slots.len() < self.cfg.limits.facts {
+                        let prefix = self.out.interner.name(prefix).to_string();
+                        self.out.facts.slots.entry(at).or_insert(prefix);
+                    }
+                    continue;
+                }
                 Use::Definition(..) => continue,
             };
             let Some(fact) = self.expansion_sites.get(&(at, name)).map(|site| site.fact()) else { continue };
@@ -2410,6 +2466,10 @@ impl Machine<'_> {
         }
         for (sym, b, global) in &memo.writes {
             self.env.set(*sym, b.clone(), *global);
+        }
+        // After the writes: a color the run defined before it used it is defined here too.
+        for (name, role) in memo.colors.iter() {
+            crate::analysis::observe::color_use_named(self, name, *role, Span::default());
         }
         for (site, mac) in memo.texts.iter() {
             if let Some(&at) = self.definition_sites.get(site) {
@@ -2438,6 +2498,14 @@ impl Machine<'_> {
     /// A recorded run read the token at `span` as `ty` ([`Use::Type`]).
     pub(crate) fn memo_type(&mut self, span: Span, ty: crate::analysis::roles::Ty) {
         self.note_use(Use::Type(span, ty), 1);
+    }
+
+    /// A recorded run formed a name from the user's text at `span` after `prefix` ([`Use::Slot`]).
+    pub(crate) fn memo_slot(&mut self, span: Span, prefix: &str) {
+        if self.env.memo_recording() {
+            let prefix = self.intern(prefix);
+            self.note_use(Use::Slot(span, prefix), 1);
+        }
     }
 
     /// A recorded run met `u` `n` times: adds to an entry of `u` that every open recording
@@ -2541,7 +2609,7 @@ impl Machine<'_> {
                 m.uses.iter().all(|(u, _)| match *u {
                     Use::Expansion(at, name) => self.expansion_sites.get(&(at, name)).is_some(),
                     Use::Definition(at, name, package) => self.definition_sites.get(&(at, name, package)).is_some(),
-                    Use::Type(..) => true,
+                    Use::Type(..) | Use::Slot(..) => true,
                 })
             },
             &|| {

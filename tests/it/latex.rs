@@ -6856,3 +6856,64 @@ fn lastbox_takes_each_line_of_a_broken_paragraph() {
     assert_eq!(body(&analysis, "Probe"), body(&analysis, "Expect"), "forks {}", analysis.forks);
     assert_eq!(analysis.forks, 0);
 }
+
+/// A document with `calls` lines of `\{name}{blue}` under `measure.sty`, analysed with kept
+/// effects from `steps` up (0: none). Each config runs twice: caches are keyed by it.
+fn color_name_doc(calls: usize, steps: u32, name: &str) -> Analysis {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = crate::support::tmp_root().join(format!("memo-color-name-{name}{calls}"));
+    let (lib, doc) = (root.join("lib"), root.join("doc"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir_all(&doc).unwrap();
+    let sty = "\\RequirePackage{xcolor}\n\\newcount\\mck
+\\def\\mc#1{\\mck=0 \\loop\\advance\\mck 1 \\ifnum\\mck<100 \\repeat
+\\@ifundefinedcolor{#1}{\\xdef\\W{u\\the\\mck}}{\\xdef\\W{d\\the\\mck}}}
+\\def\\md#1{\\mc{#1}\\definecolor{#1}{rgb}{0,0,1}\\mc{#1}}\n\\def\\mce#1{}\n";
+    std::fs::write(lib.join("measure.sty"), sty).unwrap();
+    let source = format!(
+        "\\documentclass{{article}}\n\\usepackage{{measure}}\n\\begin{{document}}\n{}\\end{{document}}\n",
+        format!("\\{name}{{blue}}\n").repeat(calls)
+    );
+    let path = doc.join("doc.tex");
+    std::fs::write(&path, &source).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.search_paths.push(lib.clone());
+    cfg.limits.call_memo_steps = steps;
+    drop(Machine::analyze(&source, Some(&path), &cfg));
+    Machine::analyze(&source, Some(&path), &cfg)
+}
+
+/// Intuition: a package command that tests a color the document names (`fill=blue` in tikz,
+/// sankey's node styles) makes a color-use fact at the document's call, and does the same each
+/// time it is called alike. Its fourth call (the first runs in `\begin{document}`'s look-ahead,
+/// the next are noted and recorded) replays, and makes that fact at its own line. Bug pinned
+/// (census of the sankey MWE, 2026-12-13): `facts_mine` refused every run that made a fact in
+/// the user's files, 14M steps of color uses alone on the MWE's second build run.
+#[test]
+fn a_call_that_tests_a_color_the_document_names_is_replayed() {
+    if !installed() {
+        return;
+    }
+    let (kept, ran) = (color_name_doc(4, 200, "mc"), color_name_doc(4, 0, "mc"));
+    assert_eq!(body(&kept, "W"), "d100");
+    assert_eq!(crate::package_cache::differing_facts(&ran, &kept), Vec::<String>::new());
+    let (three, empty_three, empty) =
+        (color_name_doc(3, 200, "mc"), color_name_doc(3, 0, "mce"), color_name_doc(4, 0, "mce"));
+    let (fourth, line) = (kept.steps - three.steps, empty.steps - empty_three.steps);
+    assert!(fourth <= line + 1, "the fourth call took {fourth} steps, its line {line}: {:?}", kept.call_memo);
+}
+
+/// Intuition: a color use a kept effect makes again says whether the color was defined as a
+/// run would say it there: `\md` tests `blue`, defines it and tests it again, so a replay that
+/// took the run's answer from another state would differ from a run without kept effects.
+/// Bug class pinned: a replayed fact copied from the run instead of made in the replay's state.
+#[test]
+fn a_replayed_color_use_says_what_a_run_would_say_there() {
+    if !installed() {
+        return;
+    }
+    let (kept, ran) = (color_name_doc(5, 200, "md"), color_name_doc(5, 0, "md"));
+    assert_eq!(body(&kept, "W"), body(&ran, "W"));
+    assert_eq!(crate::package_cache::differing_facts(&ran, &kept), Vec::<String>::new());
+}
