@@ -158,6 +158,19 @@ pub struct Nest {
     /// its own gives back at its end (tex.web §§ 216, 1244: the nest's).
     #[serde(default)]
     pub graf: Option<crate::engine::value::Num>,
+    /// The looks at `natural` when the group opened ([`Looked`]).
+    #[serde(default)]
+    pub looks: Looks,
+}
+
+/// A count of looks a [`Nest`] keeps: no part of what the group saved, so any two are equal.
+#[derive(Clone, Copy, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Looks(pub u64);
+
+impl PartialEq for Looks {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// What an `\halign` keeps while its rows go onto the enclosing list
@@ -219,6 +232,8 @@ impl Nest {
                 (Some(a), Some(b)) => Some(a.join(b)),
                 _ => None,
             },
+            // No record began at this count: the joined list counts as looked at.
+            looks: Looks(u64::MAX),
         }
     }
 }
@@ -1783,8 +1798,20 @@ impl Machine<'_> {
         state
     }
 
-    /// Box register `register` now holds text set in these character ranges.
-    fn set_box_chars(&mut self, register: Option<i64>, ranges: Vec<(u32, u32)>, global: bool) {
+    /// Box register `register` now holds text set in these character ranges. No text in a
+    /// register that held none changes nothing, so a kept effect may set such a box (the
+    /// `\strutbox` of every `\selectfont`): its replay asks here again, as the register may
+    /// hold text there ([`Machine::replay_memo`]).
+    pub(crate) fn set_box_chars(&mut self, register: Option<i64>, ranges: Vec<(u32, u32)>, global: bool) {
+        let empty = |v: &[(u32, u32)]| v.iter().all(|r| r.0 >= r.1);
+        if let Some(n) = register
+            && empty(&ranges)
+            && self.box_chars.get(&n).is_none_or(|v| empty(v))
+            && !(global && self.box_saves.iter().any(|s| s.1 == n))
+            && self.exact()
+        {
+            return;
+        }
         self.side_effects += 1;
         let text = &mut self.out.facts.text;
         for &r in ranges.iter().filter(|r| r.0 < r.1) {

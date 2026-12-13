@@ -1663,6 +1663,12 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
     if m.package().is_some() || m.reading_format() || m.output_active() {
         return;
     }
+    let zero = |d: Option<Option<i64>>| d == Some(Some(0));
+    if zero(width) && vertical || !vertical && zero(height) && (depth.is_none() || zero(depth)) {
+        return;
+    }
+    // More than an assignment, also where the last row says the same.
+    m.side_effects += 1;
     // a rule in a line may stand under the box placed next: `\colorbox`'s `\color@block`
     if vertical {
         m.text_fill = Some(match width.flatten() {
@@ -1670,15 +1676,12 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
             None => Fill::Drawn,
         });
     }
-    let zero = |d: Option<Option<i64>>| d == Some(Some(0));
     let kind = match vertical {
-        true if zero(width) => return,
         true if width.flatten().is_some_and(|w| w > 65536) => {
             let size = |d: Option<Option<i64>>| d.flatten().unwrap_or(0);
             crate::analysis::facts::Rule::Bar(size(width), size(height) + size(depth))
         }
         true => crate::analysis::facts::Rule::Vertical,
-        false if zero(height) && (depth.is_none() || zero(depth)) => return,
         false => crate::analysis::facts::Rule::Horizontal,
     };
     let site = m.call_site(span);
@@ -1724,6 +1727,7 @@ pub fn align(m: &mut Machine, mark: crate::analysis::facts::Align) {
     }
     let text = &mut m.out.facts.text;
     let at = text.at.len() as u32;
+    m.side_effects += 1;
     if text.align.len() < m.cfg.limits.facts && !text.align.ends_with(&[(at, mark)]) {
         text.align.push((at, mark));
     }
@@ -1920,18 +1924,36 @@ pub fn close_overhang(m: &mut Machine) {
 /// (tex.web § 1034), but `12{,}5 km` is still one quantity.
 pub fn word_break(m: &mut Machine) {
     m.text_broken = true;
+    m.text_breaks[0] += 1;
 }
 
 /// A box began or ended, or a box's list was placed: the next character
 /// set may stand anywhere on the page relative to the last one.
 pub fn box_break(m: &mut Machine) {
     m.text_apart = true;
+    m.text_breaks[2] += 1;
     text_break(m);
+}
+
+/// The strongest break made since `was` ([`Machine::text_breaks`]): 3 a box's, 0 none.
+pub fn breaks_since(m: &Machine, was: [u64; 3]) -> u8 {
+    (0..3).rev().find(|&i| m.text_breaks[i] != was[i]).map_or(0, |i| i as u8 + 1)
+}
+
+/// The break a kept effect makes again ([`breaks_since`]): a stronger one makes the weaker too.
+pub fn break_again(m: &mut Machine, strongest: u8) {
+    match strongest {
+        0 => {}
+        1 => word_break(m),
+        2 => text_break(m),
+        _ => box_break(m),
+    }
 }
 
 /// The same, and the number-and-unit run ends too: `\sum_{i=1}^{N}` sets a
 /// `1` and an `N`, not one newton.
 pub fn text_break(m: &mut Machine) {
+    m.text_breaks[1] += 1;
     word_break(m);
     let run = m.quantity.run.take();
     m.quantity.after_letter = false;

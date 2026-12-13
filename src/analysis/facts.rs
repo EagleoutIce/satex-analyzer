@@ -662,6 +662,31 @@ impl Rule {
 }
 
 impl Text {
+    /// How many rows it holds besides its characters: a run that leaves the count alone set no mark.
+    pub(crate) fn marks(&self) -> usize {
+        self.backgrounds.len()
+            + self.closed.len()
+            + self.pars.len()
+            + self.par_starts.len()
+            + self.kept.len()
+            + self.open.len()
+            + self.placed.len()
+            + self.dropped.len()
+            + self.boxed.len()
+            + self.inserts.len()
+            + self.rules.len()
+            + self.align.len()
+            + self.skips.len()
+            + self.just.len()
+            + self.indents.len()
+            + self.pages.len()
+            + self.fills.len()
+            + self.open_pages.len()
+            + self.frames.len()
+            + self.breaks.len()
+            + self.lines.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.at.is_empty()
     }

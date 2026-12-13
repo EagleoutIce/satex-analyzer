@@ -121,7 +121,9 @@ pub(crate) struct MemoStart {
     counts: Counts,
     stand: Stand,
     /// [`Machine::natural`]'s looks at the start.
-    looks: u64,
+    looks: std::cell::Cell<u64>,
+    /// [`Machine::text_breaks`] at the start.
+    breaks: [u64; 3],
     facts: [usize; 12],
     /// [`Machine::memo_said`]'s length at the start.
     said: usize,
@@ -238,6 +240,13 @@ pub(crate) struct Memo {
     /// matched to the labels once the run ended: a replay reads them at its own call.
     names: Rc<[Sym]>,
     writes: Vec<(Sym, Binding, bool)>,
+    /// The box registers among `writes`, and whether set globally. They held no text and got none
+    /// ([`Machine::set_box_chars`]); where one holds text, a replay empties it.
+    #[serde(default)]
+    boxes: Rc<[(i64, bool)]>,
+    /// How it broke the text ([`crate::analysis::observe::breaks_since`]).
+    #[serde(default)]
+    breaks: u8,
     /// The text each definition site the run met was left with: a replay gives the site's
     /// fact that text, as the run did ([`Machine::site_rerun`]).
     texts: Rc<[DefText]>,
@@ -1110,7 +1119,8 @@ impl Machine<'_> {
                         steps: self.out.tex_steps(),
                         counts: self.memo_counts(),
                         stand: self.stand(),
-                        looks: self.natural.looks(),
+                        looks: self.natural.looks().into(),
+                        breaks: self.text_breaks,
                         facts: self.fact_lens(),
                         said: self.memo_said.len(),
                         uses: self.memo_uses_base + self.memo_uses.len(),
@@ -2130,7 +2140,7 @@ impl Machine<'_> {
                 self.out.written.len(),
                 self.written_lines.len(),
                 self.out.package_caches.len(),
-                f.text.at.len(),
+                f.text.at.len() + f.text.marks(),
                 self.gaps.len(),
             ],
             side: self.side_effects,
@@ -2355,6 +2365,16 @@ impl Machine<'_> {
         }
     }
 
+    /// A `\setbox` box ended. The enclosing list was put aside at `looks` looks and is back
+    /// as it was: the box had a list of its own (tex.web § 1083). A recorded run that had not
+    /// looked at the enclosing list by then still has not, and holds on any.
+    pub(crate) fn box_set_aside(&mut self, looks: crate::engine::mode::Looks) {
+        let now = self.natural.looks();
+        for start in self.call_recs.iter().filter_map(|r| r.memo.as_ref()).filter(|m| m.looks.get() == looks.0) {
+            start.looks.set(now);
+        }
+    }
+
     fn keep_memo(&mut self, rec: &CallRec, start: &MemoStart, steps: u64, rest: Option<Rest>) -> bool {
         let Some(memo) = self.memo_effect(rec, start, steps, rest) else { return false };
         self.memo_stats[MemoStat::KeptSteps as usize] += memo.steps;
@@ -2558,12 +2578,13 @@ impl Machine<'_> {
         stale.retain(|s| !code.contains(s));
         let mut pinned = Vec::new();
         for (i, r) in reads.iter().enumerate() {
-            let Some(b) = r.2.as_deref() else { continue };
-            let held = spans_of(b);
-            if stale.iter().any(|s| held.contains(s)) {
-                stale.retain(|s| !held.contains(s));
-                pinned.push(i as u32);
+            if stale.is_empty() {
+                break;
             }
+            let Some(b) = r.2.as_deref().filter(|b| carries(b, &stale)) else { continue };
+            let held = spans_of(b);
+            stale.retain(|s| !held.contains(s));
+            pinned.push(i as u32);
         }
         if !stale.is_empty() {
             return None;
@@ -2593,7 +2614,14 @@ impl Machine<'_> {
             _ => None,
         });
         let texts = texts.collect();
+        let boxes = writes.iter().filter_map(|(sym, _, global)| {
+            let (kind, n) = super::package_cache::storage_register(self.name(*sym))?;
+            (kind == crate::engine::tex::RegKind::Box).then_some((n, *global))
+        });
+        let boxes = boxes.collect();
         Some(Memo {
+            boxes,
+            breaks: crate::analysis::observe::breaks_since(self, start.breaks),
             said,
             texts,
             uses,
@@ -2602,7 +2630,7 @@ impl Machine<'_> {
             args: rec.args.clone(),
             // A run that never looked at the list holds on any.
             stand: Stand {
-                natural: start.stand.natural.clone().filter(|_| self.natural.looks() != start.looks),
+                natural: start.stand.natural.clone().filter(|_| self.natural.looks() != start.looks.get()),
                 ..start.stand.clone()
             },
             names: self.name_reads.list.iter_from(start.facts[11]).map(|r| r.name).collect(),
@@ -2702,6 +2730,10 @@ impl Machine<'_> {
         }
         for (sym, b, global) in &memo.writes {
             self.env.set(*sym, b.clone(), *global);
+        }
+        crate::analysis::observe::break_again(self, memo.breaks);
+        for &(n, global) in memo.boxes.iter() {
+            self.set_box_chars(Some(n), Vec::new(), global);
         }
         // After the writes: a color the run defined before it used it is defined here too.
         for (name, role) in memo.colors.iter() {

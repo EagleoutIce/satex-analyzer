@@ -6187,6 +6187,7 @@ mod tests {
             align: None,
             conds: 0,
             graf: None,
+            looks: Default::default(),
         };
         let (before, after) = (nest(1), nest(2));
         env.push_group(GroupKind::Simple, Span::default());

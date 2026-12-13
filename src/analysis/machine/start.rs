@@ -191,6 +191,7 @@ impl<'a> Machine<'a> {
             script_groups: Kept::default(),
             redefines_hint: None,
             text_apart: false,
+            text_breaks: [0; 3],
             text_fill: None,
             packages: Rc::default(),
             load_start: None,

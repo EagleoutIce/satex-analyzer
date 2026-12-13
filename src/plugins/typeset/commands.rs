@@ -57,6 +57,7 @@ impl Machine<'_> {
             (true, Some(true)) => Placed::Row { x: along, shift },
             (true, _) => Placed::Column { down: along.zip(dims[1].known()).map(|(a, h)| a + h), shift },
         };
+        self.side_effects += 1;
         let Some(r) = self.command_text.as_deref_mut() else { return };
         r.size = dims.map(|d| d.known());
         if vertical {

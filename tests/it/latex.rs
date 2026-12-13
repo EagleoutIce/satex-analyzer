@@ -3196,6 +3196,37 @@ fn a_replayed_expl3_call_adds_the_variables_its_run_added() {
     assert_eq!(vars(&kept), vars(&ran));
 }
 
+/// Intuition: `\selectfont` sets `\strutbox` to a box with no text, over a box that had none. That
+/// is an assignment like any other, so its effect is kept. Where the register holds text by the
+/// time of a replay, the replay empties it, as the run would: the text never reaches the page.
+/// Bug pinned: every `\setbox` counted as more than an assignment, so no size change was ever
+/// kept and each ran its hundreds of steps again.
+#[test]
+fn a_kept_call_may_set_a_box_without_text() {
+    if !installed() {
+        return;
+    }
+    let strut = r"\fontsize{12}{14}\selectfont\fontsize{10}{12}\selectfont A\fontsize{10}{12}\selectfont b\par ";
+    let set = r"\count4=0 \loop\advance\count4 by 1 \ifnum\count4<80 \repeat\setbox3\hbox{\vrule height 1pt width 0pt}";
+    let source = format!(
+        "\\documentclass{{article}}\n\\def\\mk{{{set}}}\n\\begin{{document}}\n{}\n{}\n\\setbox3\\hbox{{lost}}\\mk\n\\setbox3\\hbox{{kept}}\\copy3 {{\\setbox3\\hbox{{inner}}\\mk}}\\box3\n\\end{{document}}\n",
+        strut.repeat(8),
+        "\\mk ".repeat(8),
+    );
+    let path = crate::support::tmp_root().join(format!("memo-box-{}.tex", std::process::id()));
+    std::fs::write(&path, &source).unwrap();
+    let [kept, ran] = [200, 0].map(|steps| {
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_steps = steps;
+        Machine::analyze(&source, Some(&path), &cfg)
+    });
+    let _ = std::fs::remove_file(&path);
+    // Each size change past the first few, and the repeated `\mk`.
+    assert!(kept.call_memo[1] >= 16, "replayed: {:?}", kept.call_memo);
+    let text = |a: &Analysis| postcard::to_allocvec(&a.facts.text).expect("text facts");
+    assert!(text(&kept) == text(&ran), "the text set aside, boxed and dropped is that of a run");
+}
+
 /// Intuition: a package call that changes a category inside its own group (listings sets keys
 /// so on every `\lstinline`) makes one catcode occurrence at the document line that called it.
 /// Called alike from other lines, a kept effect makes that occurrence again at the line it

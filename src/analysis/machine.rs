@@ -2563,6 +2563,9 @@ pub struct Machine<'a> {
     pub(crate) redefines_hint: Option<(Sym, (bool, bool))>,
     /// See [`crate::analysis::facts::Spot::apart`].
     pub(crate) text_apart: bool,
+    /// How often the text was broken: as a word, as a number with its unit, by a box
+    /// ([`crate::analysis::observe::breaks_since`]).
+    pub(crate) text_breaks: [u64; 3],
     /// What was drawn since the last character: the next box placed with characters stands
     /// on it ([`crate::analysis::facts::Text::backgrounds`]).
     pub(crate) text_fill: Option<crate::analysis::observe::Fill>,

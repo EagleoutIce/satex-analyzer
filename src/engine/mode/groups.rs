@@ -92,6 +92,7 @@ impl Machine<'_> {
     /// What a group opened here saves of the nest: the modes, the list and
     /// its natural size, nothing to shift, pack or fill.
     pub(super) fn nest_here(&self, code: Option<u8>, level: bool, part: u8) -> Nest {
+        let looks = Looks(self.natural.looks());
         Nest {
             mode: self.mode,
             list: self.list,
@@ -110,6 +111,7 @@ impl Machine<'_> {
             align: None,
             conds: self.conds.len() as u32,
             graf: None,
+            looks,
         }
     }
 
@@ -271,6 +273,9 @@ impl Machine<'_> {
         let material = std::mem::replace(&mut self.material, nest.material);
         self.end_word();
         let natural = std::mem::replace(&mut *self.natural, nest.natural);
+        if nest.target.is_some() {
+            self.box_set_aside(nest.looks);
+        }
         // tex.web § 1100: what the output routine left on its list goes
         // back onto the page, ahead of what waits.
         if nest.code == Some(group::OUTPUT) {

@@ -1410,7 +1410,7 @@ fn relocate_text(text: &str, relocate: &dyn Fn(RegKind, i64) -> i64) -> String {
 }
 
 /// The register a storage name stands for, `\count45` for its slot.
-fn storage_register(name: &str) -> Option<(RegKind, i64)> {
+pub(super) fn storage_register(name: &str) -> Option<(RegKind, i64)> {
     let rest = name.strip_prefix(super::REGISTER)?;
     REGISTERS.iter().find_map(|kind| {
         let digits = rest.strip_prefix(kind.as_str())?;
@@ -2098,6 +2098,7 @@ impl Machine<'_> {
             script_groups: _,
             redefines_hint: _,
             text_apart: _,
+            text_breaks: _,
             text_fill: _,
             // Scratch of one widened conditional.
             skip_log: _,
