@@ -713,7 +713,7 @@ impl Machine<'_> {
         let end = self.checkpoints.on.as_ref().and_then(|t| t.prior.end.as_ref()).ok_or("no end of the last run")?;
         let mut end = Box::new((**end).clone());
         laps.lap("copy of the end");
-        provisional::splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, false)?;
+        provisional::splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, false, false)?;
         laps.lap("record");
         provisional::splice_records(self, old, &mut end, Some(window))?;
         end.env.carry(&self.env, &delta);
@@ -965,9 +965,34 @@ impl Machine<'_> {
         let (i, u) = found.ok_or(why)?;
         let target = &taking.prior.stale[i];
         // What refuses on rows alone, before the end is built.
-        if shared {
-            provisional::rows_take(&self.out.facts, &c.out.facts, &target.machine.out.facts)?;
-        }
+        // Seeded, the rows the rest ran again are found by their sites: rows this run added before
+        // the meeting move none of the last run's ([`provisional::rows_by_site`]).
+        let joined = match shared {
+            true => {
+                let (mine, theirs, end) = (&self.out.facts, &c.out.facts, &target.machine.out.facts);
+                let t = &target.machine;
+                let fact = |s: &super::Site| s.fact();
+                let sites = t.expansion_sites.iter().map(|(k, s)| {
+                    (s.fact(), c.expansion_sites.get(k).map(fact), self.expansion_sites.get(k).map(fact))
+                });
+                let expansions = provisional::rows_by_site(
+                    &mine.expansions,
+                    &theirs.expansions,
+                    &end.expansions,
+                    sites,
+                    provisional::expansion_rerun,
+                )
+                .ok_or("expansions")?;
+                let sites = t
+                    .definition_sites
+                    .iter()
+                    .map(|(k, &r)| (r, c.definition_sites.get(k).copied(), self.definition_sites.get(k).copied()));
+                let defs = provisional::rows_by_site(&mine.defs, &theirs.defs, &end.defs, sites, |_, _, _| None)
+                    .ok_or("defs")?;
+                Some((defs, expansions))
+            }
+            false => None,
+        };
         let (t, drive) = match apart {
             true => {
                 let then = &target.machine.out.graph;
@@ -993,7 +1018,10 @@ impl Machine<'_> {
         let more_lists = self.kp.holds(&t.kp);
         let mut end = Box::new(t.clone());
         let window = None;
-        provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false)?;
+        provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false, joined.is_some())?;
+        if let Some((defs, expansions)) = joined {
+            (end.out.facts.defs, end.out.facts.expansions) = (defs, expansions);
+        }
         provisional::splice_records(self, c, &mut end, window)?;
         end.env.carry(&self.env, &delta);
         self.records_onto(c, &mut end, apart);
@@ -1431,6 +1459,8 @@ pub struct Checkpoints<'a> {
     pub ran: (u64, u64),
     /// Steps of the last run's that it skipped where it rejoined the run before ([`Machine::rejoin`]).
     pub skipped: u64,
+    /// The runs seeded with the vertices of the run before ([`crate::analysis::graph::DependencyGraph::seed`]).
+    pub seeded: u32,
     /// Steps the last run first took through the old text to place its checkpoints
     /// ([`Checkpoints::plant`]); none where they stood already ([`Checkpoints::place_at`]).
     pub placed: u64,
@@ -1538,6 +1568,7 @@ impl<'a> Checkpoints<'a> {
             texts: HashMap::default(),
             ran: (0, 0),
             skipped: 0,
+            seeded: 0,
             placed: 0,
             end: None,
             build_started: None,
@@ -1666,10 +1697,32 @@ impl<'a> Checkpoints<'a> {
         // A build's rerun numbers the last run's vertices as that run did, its own new ones after
         // ([`crate::analysis::graph::DependencyGraph::seed`]): its states compare with that run's
         // as they are, whatever else the grown `.aux` made it make first ([`Machine::rejoin`]).
-        if let Some(end) = self.end.as_ref().filter(|_| !self.meet && self.cfg.cache.rejoin) {
+        // Not after a run that looked for a file it then wrote (a first `.aux`): this run finds it
+        // where that run did not, reads it there, and so numbers its files otherwise. No state of
+        // that run past the read can be met ([`Machine::probe_convergence`]), so its vertices
+        // would only stand unmade, in this run's tables and in the next one's.
+        let read = |end: &Machine| {
+            let name = |p: &str| Path::new(p).file_name().map(std::ffi::OsStr::to_os_string);
+            let wrote: std::collections::HashSet<_> =
+                end.out.facts.written_files.iter().filter_map(|w| name(w)).collect();
+            !end.out.facts.absent.iter().filter_map(|a| name(a)).any(|a| wrote.contains(&a))
+        };
+        if let Some(end) = self.end.as_ref().filter(|e| !self.meet && self.cfg.cache.rejoin && read(e)) {
             let files = &end.out.files;
             let loose = |f: FileId| files.get(usize::from(f)).is_some_and(|f| end.out.build_file(Path::new(&f.path)));
-            m.out.graph.seed(&end.out.graph, loose);
+            let (had, seeded) = (m.out.graph.len(), m.out.graph.seed(&end.out.graph, loose));
+            self.seeded += u32::from(seeded.is_ok());
+            if self.cfg.verbose >= 2 {
+                let (n, all) = (end.out.graph.len(), m.out.graph.len());
+                match seeded {
+                    Ok(()) => crate::util::progress::note!(
+                        "satex: rerun seeded: {had} vertices resumed, {all} with the last run's {n}"
+                    ),
+                    Err(why) => crate::util::progress::note!(
+                        "satex: rerun not seeded: {why} ({had} resumed, the last run's {n})"
+                    ),
+                }
+            }
         }
         if let Some(carry) = carry.filter(|_| alike) {
             m.import_memos(carry);

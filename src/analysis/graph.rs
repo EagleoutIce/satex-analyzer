@@ -736,19 +736,22 @@ impl DependencyGraph {
     /// last run's `end` past that state: each keeps its number, unmade until this run makes it
     /// at its site, or in a `loose` file (a build file, whose lines move) as the k-th of its kind
     /// ([`Seed::loose`]). `false`, with nothing seeded, where this graph is not where `end`'s began.
-    pub(crate) fn seed(&mut self, end: &Self, loose: impl Fn(FileId) -> bool) -> bool {
+    pub(crate) fn seed(&mut self, end: &Self, loose: impl Fn(FileId) -> bool) -> Result<(), &'static str> {
         let n = self.vertices.len();
         let site = |v: &Vertex| (v.span, v.name, v.tag);
         // A vertex in a build file may sit elsewhere at `end` (made later at another line).
         let kin = |v: &Vertex| (v.span.file, v.name, v.tag);
-        if end.vertices.len() < n || end.overflow.is_some() || self.overflow.is_some() {
-            return false;
+        if end.vertices.len() < n {
+            return Err("the end holds fewer vertices");
         }
-        if self.vertices.differing(&end.vertices, |a, b| a.is_none() || a.map(kin) == b.map(kin)).first().is_some() {
-            return false;
+        if end.overflow.is_some() || self.overflow.is_some() {
+            return Err("a graph overflowed");
+        }
+        if !self.vertices.differing(&end.vertices, |a, b| a.is_none() || a.map(kin) == b.map(kin)).is_empty() {
+            return Err("the resumed vertices are not the end's first");
         }
         if end.vertices.iter_from(n).any(|v| self.sites.get(&site(v)).is_some()) {
-            return false;
+            return Err("a site of the end's later vertices has one here");
         }
         let mut seed = self.seed.take().map_or_else(
             || Box::new(Seed { lo: n as u32, made: n as u32, ..Default::default() }),
@@ -784,7 +787,7 @@ impl DependencyGraph {
             seed.loose.entry((v.span.file, v.name, v.tag)).or_default().0.push(i);
         }
         self.seed = Some(seed);
-        true
+        Ok(())
     }
 
     /// Whether this graph numbers `other`'s vertices as `other` does: seeded with the vertices of
@@ -1575,7 +1578,7 @@ mod seeded {
         let (a, b, c) = (call(&mut end, 1, 1, 1), call(&mut end, 1, 2, 2), call(&mut end, 1, 3, 3));
         let mut g = DependencyGraph::default();
         assert_eq!(call(&mut g, 1, 1, 1), a);
-        assert!(g.seed(&end, |_| false));
+        assert!(g.seed(&end, |_| false).is_ok());
         assert_eq!((g.len(), g.made()), (3, 1));
         assert_eq!(g.find(at(1, 2), Sym(2), VertexTag::MacroCall), None, "a seeded vertex stands for nothing yet");
         let d = call(&mut g, 1, 9, 4);
@@ -1606,7 +1609,7 @@ mod seeded {
         let first = call(&mut end, 7, 1, 5);
         let second = call(&mut end, 7, 2, 5);
         let mut g = DependencyGraph::default();
-        assert!(g.seed(&end, |f| f == 7));
+        assert!(g.seed(&end, |f| f == 7).is_ok());
         let new_line = call(&mut g, 7, 1, 6);
         assert_eq!(new_line, NodeId::at(2), "another name is new");
         assert_eq!(call(&mut g, 7, 2, 5), first, "the first of its kind, moved a line down");
@@ -1626,11 +1629,11 @@ mod seeded {
         call(&mut first, 7, 4, 5);
         call(&mut first, 7, 5, 5);
         let mut end = DependencyGraph::default();
-        assert!(end.seed(&first, |f| f == 7));
+        assert!(end.seed(&first, |f| f == 7).is_ok());
         let a = call(&mut end, 7, 5, 5);
         assert_eq!(a, NodeId::at(0), "the first of its kind, a line down");
         let mut g = DependencyGraph::default();
-        assert!(g.seed(&end, |f| f == 7));
+        assert!(g.seed(&end, |f| f == 7).is_ok());
         assert_eq!(call(&mut g, 7, 5, 5), a);
         assert_eq!(g.find(at(7, 5), Sym(5), VertexTag::MacroCall), Some(a));
         assert_eq!(call(&mut g, 7, 5, 5), a, "met again: the same vertex");

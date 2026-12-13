@@ -127,11 +127,16 @@ fn settle<'a>(m: &mut Machine<'a>, cfg: &'a Config) {
     }
 }
 
+/// Whether `SATEX_CHECKPOINT_ROUNDTRIP` is set: states are checked against their encoding.
+fn roundtrips() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SATEX_CHECKPOINT_ROUNDTRIP").is_some())
+}
+
 /// `m` as the next process reads it back, where `SATEX_CHECKPOINT_ROUNDTRIP` is set: every
 /// checkpoint is then one, so the tests of resumed runs test the encoding too.
 pub(super) fn roundtrip(m: Machine<'_>) -> Machine<'_> {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("SATEX_CHECKPOINT_ROUNDTRIP").is_some()) {
+    if !roundtrips() {
         return m;
     }
     let bytes = crate::fixed::shared::with_states(|| postcard::to_allocvec(&m)).expect("a checkpoint written");
@@ -185,21 +190,43 @@ pub(super) fn own_vertices<T: serde::Serialize + serde::de::DeserializeOwned>(m:
 pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
     let Some(mut map) = a.graph.compaction() else { return };
     let graph = std::mem::take(&mut a.graph);
+    // Checked: the whole analysis renumbered as one ([`roundtrips`]), its untaken tables left out.
+    let encode =
+        |a: &crate::analysis::machine::Analysis| crate::fixed::shared::with_states(|| postcard::to_allocvec(a)).ok();
+    let mut whole = roundtrips().then(|| renumbered_value(&*a, map.clone())).flatten().map(|mut w| {
+        (w.interner, w.calls, w.observed, w.files, w.kernel_sites) = Default::default();
+        encode(&w)
+    });
+    // Tables whose types hold no vertex number stay out of the copy: the names (the biggest), the
+    // call graphs (by name), the files and the kernel's sites.
+    let names = std::mem::take(&mut a.interner);
+    let calls = (std::mem::take(&mut a.calls), std::mem::take(&mut a.observed));
+    let (files, sites) = (std::mem::take(&mut a.files), std::mem::take(&mut a.kernel_sites));
     let back = renumbered_value(&*a, map.clone()).or_else(|| {
+        whole = None;
         let mut next = graph.made() as u32;
         map.iter_mut().filter(|a| **a == u32::MAX).for_each(|a| (*a, next) = (next, next + 1));
         renumbered_value(&*a, map.clone())
     });
     match back {
         Some(mut back) => {
+            if let Some(whole) = whole {
+                assert!(encode(&back) == whole, "a compacted analysis differs from the whole one renumbered");
+            }
             // What is not stored names no vertex: kept as it is.
+            (back.interner, (back.calls, back.observed)) = (names, calls);
+            (back.files, back.kernel_sites) = (files, sites);
             back.timings = std::mem::take(&mut a.timings);
             (back.started, back.caching, back.run, back.since) = (a.started, a.caching, a.run, a.since.take());
             (back.build_pending, back.build_files) = (a.build_pending.take(), std::mem::take(&mut a.build_files));
             *a = back;
             a.graph = graph.compacted(&map);
         }
-        None => a.graph = graph,
+        None => {
+            a.graph = graph;
+            (a.interner, (a.calls, a.observed)) = (names, calls);
+            (a.files, a.kernel_sites) = (files, sites);
+        }
     }
 }
 

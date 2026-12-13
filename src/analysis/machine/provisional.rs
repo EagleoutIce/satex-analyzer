@@ -33,7 +33,7 @@ impl Machine<'_> {
             return;
         }
         let (id, source, mut end) = (*id, source.clone(), (**end).clone());
-        if splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, true).is_err()
+        if splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, true, false).is_err()
             || splice_records(self, old, &mut end, Some(window)).is_err()
         {
             return;
@@ -147,22 +147,66 @@ fn rows<T: PartialEq + Clone, R: Rows<T>>(new: &R, at: &R, end: &mut R, edited: 
     true
 }
 
-/// Whether the definition and expansion rows of `end`, a later state of the run `at` is a state
-/// of, take `new`'s ([`splice_out`] with no window), tried on copies: a rejoin refused there
-/// is refused before the state it would go on from is built.
-pub(super) fn rows_take(
-    new: &crate::analysis::facts::Facts,
-    at: &crate::analysis::facts::Facts,
-    end: &crate::analysis::facts::Facts,
-) -> Result<(), &'static str> {
-    match (
-        rows(&new.defs, &at.defs, &mut end.defs.clone(), |_| true),
-        rows(&new.expansions, &at.expansions, &mut end.expansions.clone(), |_| true),
-    ) {
-        (true, true) => Ok(()),
-        (false, _) => Err("defs"),
-        (_, false) => Err("expansions"),
+/// The rows of a run that rejoins the last one: this run's (`mine`), with what the last run did
+/// to its rows from its state `at` to its later state `end`. A row it ran again in place is
+/// found by the site that names it (`sites`: per site of `end`'s run its row there, at `at` and
+/// in this run), so rows this run added before the meeting move nothing; the rows it added come
+/// after this run's, as [`super::Machine::rows_renumbered`] numbers them. `None` where a row it
+/// changed is named by no site both runs held at that row, or where a site that made a row past
+/// `at` already has one here. A changed row this run holds otherwise than at `at` takes the
+/// rest's change as `rerun` gives it (mine, at, end); `None` where it gives none.
+pub(super) fn rows_by_site<T: Clone + PartialEq>(
+    mine: &crate::fixed::Chunked<T>,
+    at: &crate::fixed::Chunked<T>,
+    end: &crate::fixed::Chunked<T>,
+    sites: impl Iterator<Item = (usize, Option<usize>, Option<usize>)>,
+    rerun: impl Fn(&T, &T, &T) -> Option<T>,
+) -> Option<crate::fixed::Chunked<T>> {
+    let n = at.len();
+    if end.len() < n {
+        return None;
     }
+    let changed: Vec<usize> = end.differing(at, |a, b| a == b).into_iter().filter(|&j| j < n).collect();
+    let mut wanted: crate::fixed::HashMap<usize, Option<usize>> = changed.iter().map(|&j| (j, None)).collect();
+    for (row, was, here) in sites {
+        if row >= n {
+            // A site the rest met first: this run must not have met it before.
+            if here.is_some() {
+                return None;
+            }
+            continue;
+        }
+        let Some(slot) = wanted.get_mut(&row) else { continue };
+        let here = here.filter(|_| was == Some(row))?;
+        if slot.replace(here).is_some_and(|m| m != here) {
+            return None;
+        }
+    }
+    let mut out = mine.clone();
+    for (j, m) in wanted {
+        let m = m?;
+        out[m] = match mine[m] == at[j] {
+            true => end[j].clone(),
+            false => rerun(&mine[m], &at[j], &end[j])?,
+        };
+    }
+    out.extend(end.iter_from(n).cloned());
+    Some(out)
+}
+
+/// [`rows_by_site`]'s `rerun` for expansions: a site met again adds to its count and modes
+/// ([`super::Machine::expand`]). Rows apart only by their count take the rest's added count;
+/// rows apart by their modes cannot tell which the rest added: refused.
+pub(super) fn expansion_rerun(
+    mine: &crate::analysis::facts::Expansion,
+    at: &crate::analysis::facts::Expansion,
+    end: &crate::analysis::facts::Expansion,
+) -> Option<crate::analysis::facts::Expansion> {
+    let bare = |e: &crate::analysis::facts::Expansion| crate::analysis::facts::Expansion { count: 0, ..e.clone() };
+    (bare(mine) == bare(at) && end.count >= at.count).then(|| crate::analysis::facts::Expansion {
+        count: mine.count.saturating_add(end.count - at.count),
+        ..end.clone()
+    })
 }
 
 /// A list [`rows`] reads by index: a `Vec`, or a [`crate::fixed::Chunked`] checkpoints share.
@@ -514,7 +558,7 @@ members! { HashSet: std::hash::Hash, Eq; BTreeSet: Ord; }
 /// ([`Machine::rejoin`], where nothing the rest reads differs).
 /// End names are this run's where it holds them all, else must equal its own.
 #[rustfmt::skip]
-pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool) -> Result<(), &'static str> {
+pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool, joined: bool) -> Result<(), &'static str> {
     let span = |s: &Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
     let line = |k: &(crate::engine::tex::FileId, u32)| window.is_none_or(|w| k.0 == w.0 && (w.1..=w.2).contains(&k.1));
     // Kept as the run's end has them: its clock and the caches filled after it.
@@ -600,9 +644,9 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     *typeset = format!("{}{}", new.typeset, rest.ok_or("typeset")?);
     let s = |r: &Span| span(r);
     let checks = [
-        (rows(&n.defs, &a.defs, defs, |r| s(&r.span)), "defs"), (rows(&n.vars, &a.vars, vars, |r| s(&r.span)), "vars"),
+        (joined || rows(&n.defs, &a.defs, defs, |r| s(&r.span)), "defs"), (rows(&n.vars, &a.vars, vars, |r| s(&r.span)), "vars"),
         (rows(&n.letters, &a.letters, letters, |r| s(&r.0)), "letters"),
-        (rows(&n.expansions, &a.expansions, expansions, |r| s(&r.span)), "expansions"),
+        (joined || rows(&n.expansions, &a.expansions, expansions, |r| s(&r.span)), "expansions"),
         (rows(&n.loads, &a.loads, loads, |r| s(&r.span)), "loads"),
         // Raised in a package's file by a call on an edited line: that call's place is what moved.
         (rows(&n.occurrences, &a.occurrences, occurrences, |r| {

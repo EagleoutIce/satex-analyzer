@@ -2668,3 +2668,62 @@ fn a_build_whose_first_run_interprets_the_kernel_rejoins_as_one_that_loads_it() 
     assert_eq!(skipped, cached_skipped, "the rerun after the kernel's own run rejoined otherwise");
     assert_eq!(said_but_steps(&built), said_but_steps(&cached));
 }
+
+/// A thesis-like build: chapters `\include`d from `segments/<name>/`, an `.aux` each that grows
+/// (label `two:<name>` once `one` stands), references across chapters. Gives per mode
+/// (`rejoin` off, on) what the build said, its graph and facts, its final vertex count and the
+/// steps the last rejoin skipped, with the build's runs and those seeded.
+fn thesis(rejoin: bool) -> (Vec<String>, (usize, std::collections::BTreeSet<String>, [usize; 3]), u64, (u32, u32)) {
+    let dir =
+        crate::support::tmp_root().join(format!("incremental-thesis-{}-{}", std::process::id(), THREAD.with(|t| *t)));
+    let _ = std::fs::remove_dir_all(&dir);
+    let chapters = ["intro", "evaluation"];
+    for (c, name) in chapters.iter().enumerate() {
+        let sub = dir.join("segments").join(name);
+        std::fs::create_dir_all(&sub).unwrap();
+        let next = chapters[(c + 1) % chapters.len()];
+        let body: String = (1..=4)
+            .map(|i| format!("\\section{{{name} {i}}}\\label{{{name}:{i}}}\nSee \\ref{{{next}:{i}}} on \\pageref{{{next}:{i}}}.\n\n"))
+            .collect();
+        let grow = format!(
+            r"\ifx\r@one\undefined\else\immediate\write\@auxout{{\string\newlabel{{two:{name}}}{{{{1}}{{1}}}}}}\fi"
+        );
+        std::fs::write(
+            sub.join(format!("{name}.tex")),
+            format!("\\makeatletter{grow}\\makeatother\\label{{one}}\n{body}"),
+        )
+        .unwrap();
+    }
+    let include: String = chapters.iter().map(|c| format!("\\include{{segments/{c}/{c}}}\n")).collect();
+    let text =
+        format!("\\documentclass{{report}}\n\\begin{{document}}\n\\tableofcontents\n{include}\\end{{document}}\n");
+    let main = dir.join("thesis.tex");
+    std::fs::write(&main, &text).unwrap();
+    let mut cfg = crate::support::config();
+    (cfg.cache.rejoin, cfg.limits.checkpoint_steps, cfg.limits.checkpoints) = (rejoin, 1, 64);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let a = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    (said_but_steps(&a), graph_and_facts(&a), checkpoints.skipped, (a.build_runs, checkpoints.seeded))
+}
+
+/// A thesis's rerun meets the run before by the numbers it seeded from it, and no run is seeded
+/// that cannot meet its last. Pins two bugs a thesis hit: (1) the run after the first, which
+/// found the `.aux` files the first looked for in vain, was seeded with all of the first run's
+/// vertices though no state of that run can be met: they stood unmade in its tables and the next
+/// run's (a third more vertices); every later run is seeded; (2) a rejoin was refused at every state ("expansions") where
+/// this run had expanded a site more often than the last run had at that state, as a chapter's
+/// `\ref` does when its `.aux` grew.
+#[test]
+fn a_thesis_rerun_rejoins_by_shared_numbers() {
+    if !installed() {
+        return;
+    }
+    let (said, graph, _, _) = thesis(false);
+    let (joined_said, joined_graph, skipped, (runs, seeded)) = thesis(true);
+    assert!(skipped > 0, "the last run did not rejoin the run before");
+    assert_eq!(seeded, runs - 2, "seeded otherwise than every run after the second");
+    assert_eq!(joined_said, said);
+    assert_eq!(joined_graph, graph);
+}
