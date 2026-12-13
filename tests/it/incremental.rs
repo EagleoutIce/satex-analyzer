@@ -2379,6 +2379,32 @@ fn a_replay_gives_its_definition_sites_their_last_text() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
+/// Intuition: a call whose text ends early leaves a rest that its replay reads again: a hop to
+/// a macro with parameters, or the close of a group opened before it. TeX's steps are the same
+/// with and without kept effects. Bug pinned: the rest's first read was counted in the kept
+/// steps and again when the replay read it, so `tex_steps` depended on which calls replayed.
+#[test]
+fn a_call_that_ends_early_replays_its_steps() {
+    if !installed() {
+        return;
+    }
+    let spin = "\\def\\spin{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step}";
+    for (defs, uses) in [
+        ("\\def\\b#1{\\relax}\\def\\a{\\spin\\b}", "\\a x\\a x\\a x\\a x\\a x"),
+        ("\\def\\a{\\spin\\endgroup}", "\\begingroup\\a\\begingroup\\a\\begingroup\\a\\begingroup\\a x"),
+    ] {
+        let text = format!(
+            "\\documentclass{{article}}\n{COUNTING}{spin}{defs}\n\\begin{{document}}\n{uses}\n\\end{{document}}\n"
+        );
+        let mut off = crate::support::config();
+        off.limits.call_memo_steps = 0;
+        let on = Machine::analyze(&text, None, &crate::support::config());
+        let off = Machine::analyze(&text, None, &off);
+        assert!(on.call_memo[1] > 0, "{defs}: a call replays: {:?}", on.call_memo);
+        assert_eq!(on.tex_steps(), off.tex_steps(), "{defs}: {:?}", on.call_memo);
+    }
+}
+
 /// Intuition: two kept variants of a call that differ in one value it read and leave the same
 /// writes are one kept effect for either value, and each value gave the call's definition
 /// site another text (here a local `\edef` in a group, so no write shows it). The replay of

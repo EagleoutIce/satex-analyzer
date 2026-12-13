@@ -67,6 +67,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A carried replay gives definition sites their last text.** A kept call replayed from the last build run now records the text each definition site it met was given, as a full run does.
 - `perf` **An uncertain command no longer copies the input stack.** Each frame is logged at its first write, and the start is rebuilt only for the rare command that chooses.
 - `fix` **The content-hash file keeps no hashes of deleted folders.** One process saved every folder's hashes into each cache folder, so the file grew past the cache's bound.
+- `perf` **Calls that expand the document's own macros inside package code are replayed.** The replay makes the expansion sites again where a run makes them.
+- `fix` **A replayed call counts TeX's steps exactly.** A run ended by its group's closer counted one step too few, so `tex_steps` drifted with how many calls replayed.
 - `fix` **A replay no longer writes document text with an earlier call's places.** A kept effect whose writes carry text the run read (not took as arguments) holds only where that text stands at the same places. Definitions made from it stand at the document's token again.
 - `fix` **The PDF-balance lint sees every skipped stretch.** A skip met again at the same place, and a call summarized by its effect, now count as skipped code, so `unbalanced-pdf-content` no longer reports a `q` closed in such code.
 - `perf-fix` **A rerun that cannot meet the last run drops its states at once, and every rerun says at `-vv` why it did not rejoin.** One moved build-file line no longer refuses the whole seed.

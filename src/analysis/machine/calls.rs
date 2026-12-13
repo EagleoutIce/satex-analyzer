@@ -131,6 +131,10 @@ pub(crate) struct MemoStart {
     count: usize,
     /// [`Machine::mints`] at the start.
     mints: u64,
+    /// The conditionals around the call, the group level, and the call's vertex
+    /// ([`Machine::sites_again`]).
+    #[serde(skip)]
+    context: (Vec<crate::analysis::graph::ControlDep>, usize, Option<NodeId>),
     /// Where the document's call stands ([`Machine::call_site`]): a color use the run makes there is the replay's.
     place: Option<Span>,
     /// Where an occurrence made now stands ([`Machine::occurrences_move`]): the raise, the place
@@ -163,6 +167,24 @@ impl Use {
         let h = (u64::from(at.line) << 32 | u64::from(at.col)) ^ u64::from(at.file) << 48 ^ u64::from(n);
         (h.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
     }
+}
+
+/// A vertex by its site: its place, name and tag ([`crate::analysis::graph::DependencyGraph::find`]).
+type VertexKey = (Span, Sym, crate::analysis::graph::VertexTag);
+
+/// An expansion site a run made at a token of its arguments, as a replay makes it again
+/// ([`Machine::sites_again`]).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SiteAgain {
+    name: Sym,
+    at: Span,
+    meaning: Option<crate::analysis::facts::MeaningKind>,
+    within: Option<VertexKey>,
+    held: Option<Sym>,
+    cds: Vec<(VertexKey, bool)>,
+    depth: usize,
+    mode: crate::engine::mode::Modes,
+    package: Option<Sym>,
 }
 
 /// A definition site a run met ([`Use::Definition`]) and the text it left the site's fact with.
@@ -242,6 +264,10 @@ pub(crate) struct Memo {
     /// where these hold them at the same places ([`Machine::stands`]).
     #[serde(default)]
     pinned: Rc<[u32]>,
+    /// The expansion sites it made at its arguments' tokens: a replay makes each again at its own
+    /// ([`Machine::remake_sites`]).
+    #[serde(default)]
+    sites: Rc<[SiteAgain]>,
 }
 
 impl Memo {
@@ -412,6 +438,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.said == n.said
         && e.colors == n.colors
         && e.pinned == n.pinned
+        && e.sites == n.sites
         && e.texts.len() == n.texts.len()
         && e.texts.iter().zip(n.texts.iter()).all(|(a, b)| {
             a.0 == b.0
@@ -1081,6 +1108,7 @@ impl Machine<'_> {
                         uses: self.memo_uses_base + self.memo_uses.len(),
                         count: self.memo_uses_count.0,
                         mints: self.mints,
+                        context: (self.cds.to_vec(), self.env.group_level(), self.within.last().map(|w| w.1)),
                         place: Some(self.call_site(Span::default())).filter(|s| *s != Span::default()),
                         occ: (
                             self.raise(),
@@ -1973,7 +2001,7 @@ impl Machine<'_> {
                 _ => rest = None,
             }
         }
-        let steps = self.memo_steps(&start);
+        let steps = self.memo_steps(&start, closer.is_none());
         let kept = rest.is_some_and(|rest| {
             steps >= u64::from(self.limits.call_memo_steps)
                 && self.keep_memo(&rec, &start, steps, Some((closer, rest.into())))
@@ -2152,6 +2180,95 @@ impl Machine<'_> {
         out.into_iter().zip(own).filter_map(|(s, own)| own.then_some(s)).collect()
     }
 
+    /// The expansion sites a run since `start` made in the user's files, each at a token of its
+    /// arguments, or `None` where one is not. Each keeps what decides its fact and vertex beyond
+    /// the call's context: the vertex it was made within (`None`: the call's own), the
+    /// conditionals within the call it hung on, its group level past the call's, its meaning
+    /// (`None`: the name's macro, its definition read now), the macro whose text held it.
+    fn sites_again(&mut self, rec: &CallRec, start: &MemoStart) -> Option<Rc<[SiteAgain]>> {
+        let (cds, level, call) = &start.context;
+        let rows: Vec<crate::analysis::facts::Expansion> =
+            self.out.facts.expansions.iter_from(start.facts[1]).cloned().collect();
+        let key = |graph: &crate::analysis::graph::DependencyGraph, id: NodeId| {
+            let v = graph.vertex(id)?;
+            (graph.find(v.span, v.name, v.tag) == Some(id)).then_some((v.span, v.name, v.tag))
+        };
+        let mut out = Vec::new();
+        for e in rows {
+            if !self.own_file(e.span.file) {
+                continue;
+            }
+            let graph = &self.out.graph;
+            let v = graph.vertex(e.node?)?;
+            let within = match v.within {
+                w if w == *call => None,
+                Some(w) => Some(key(graph, w)?),
+                None => return None,
+            };
+            let inner = v.cds.strip_prefix(&cds[..])?;
+            let inner = inner.iter().map(|c| Some((key(graph, c.on)?, c.taken))).collect::<Option<Vec<_>>>()?;
+            if !e.arguments.is_empty()
+                || (v.span, v.name) != (e.span, e.name)
+                || !rec.args.iter().flatten().any(|t| t.span == e.span)
+            {
+                return None;
+            }
+            out.push(SiteAgain {
+                name: e.name,
+                at: e.span,
+                meaning: (!matches!(e.meaning, crate::analysis::facts::MeaningKind::Macro(_))).then_some(e.meaning),
+                within,
+                held: e.within,
+                cds: inner,
+                depth: usize::from(e.depth).checked_sub(*level)?,
+                mode: e.mode,
+                package: e.package,
+            });
+        }
+        Some(out.into())
+    }
+
+    /// Whether every vertex `s` names stands here, and the package is the run's ([`SiteAgain`]).
+    fn site_ready(&self, s: &SiteAgain) -> bool {
+        let found = |k: &VertexKey| self.out.graph.find(k.0, k.1, k.2).is_some();
+        s.within.as_ref().is_none_or(found) && s.cds.iter().all(|(k, _)| found(k)) && s.package == self.package()
+    }
+
+    /// Makes the sites a replayed run made at its arguments' tokens again at the replay's, `moved`
+    /// there: each vertex made within `call` or the vertex the run's was made within, under the
+    /// conditionals around the replay and those the run met within it; each fact with no uses yet
+    /// (the replay counts them, [`Use::Expansion`]). A site already there is only counted.
+    /// Lemma: a site's fact and vertex are functions of its name, place, the name's definitions,
+    /// the vertex it is made within, the conditionals it hangs on, the group level, the mode and
+    /// the package; all but place, definitions and the context around the call are the run's, and
+    /// those the replay's, as a run of the call here would make them.
+    fn remake_sites(&mut self, sites: &[SiteAgain], moved: &impl Fn(Span) -> Span, call: (Sym, NodeId)) {
+        let level = self.env.group_level();
+        for s in sites {
+            let at = moved(s.at);
+            if self.expansion_sites.get(&(at, s.name)).is_some() {
+                continue;
+            }
+            let find = |m: &Self, k: &VertexKey| m.out.graph.find(k.0, k.1, k.2);
+            let within = match &s.within {
+                None => Some(call),
+                Some(k) => find(self, k).map(|id| (k.1, id)),
+            };
+            let inner: Option<Vec<_>> = s
+                .cds
+                .iter()
+                .map(|(k, taken)| find(self, k).map(|on| crate::analysis::graph::ControlDep { on, taken: *taken }))
+                .collect();
+            // Checked by `site_ready` before the replay began.
+            let (Some(within), Some(inner)) = (within, inner) else { continue };
+            let cds: Vec<_> = self.cds.iter().copied().chain(inner).collect();
+            let (node, def) = self.remake_call(s.name, at, within, cds.clone());
+            let meaning = s.meaning.unwrap_or(crate::analysis::facts::MeaningKind::Macro(def.unwrap_or(node)));
+            let depth = u16::try_from(level + s.depth).unwrap_or(u16::MAX);
+            self.remake_site(s.name, at, node, meaning, s.package, s.held, cds, s.mode, depth);
+        }
+    }
+
     fn facts_mine(&mut self, from: [usize; 12]) -> bool {
         let f = &self.out.facts;
         // a counter named for labels has no place: any is the user's
@@ -2159,7 +2276,6 @@ impl Machine<'_> {
             return true;
         }
         let mut files: Vec<_> = (f.defs.iter_from(from[0]).map(|d| d.span.file))
-            .chain(f.expansions.iter_from(from[1]).map(|e| e.span.file))
             .chain(f.literals.iter_from(from[3]).map(|l| l.at.file))
             .chain(f.letters[from[4]..].iter().map(|l| l.0.file))
             .chain(f.items[from[5]..].iter().map(|i| i.span.file))
@@ -2176,16 +2292,17 @@ impl Machine<'_> {
     /// effect is kept when it ran `limits.call_memo_steps`, did nothing but
     /// assignments, and left everything else as it found it.
     fn end_memo_run(&mut self, rec: &CallRec, start: &MemoStart, clean: bool) {
-        let steps = self.memo_steps(start);
+        let steps = self.memo_steps(start, true);
         let kept = clean && steps >= u64::from(self.limits.call_memo_steps) && self.keep_memo(rec, start, steps, None);
         self.memo_verdict(&rec.code, kept);
     }
 
-    /// The steps a run since `start` stands for: all it counted but the step of its call, which
-    /// a replay counts at the call as the run did. So TeX's steps
+    /// The steps a run since `start` stands for: all it counted but its last read where the
+    /// replay reads that token again (`again`): the caller's token past its text, or the hop of
+    /// its rest. A group's closer is not read again: the replay closes the group. So TeX's steps
     /// ([`super::Analysis::tex_steps`]) are the same whichever calls replayed.
-    fn memo_steps(&self, start: &MemoStart) -> u64 {
-        (self.out.tex_steps() - start.steps).saturating_sub(1)
+    fn memo_steps(&self, start: &MemoStart, again: bool) -> u64 {
+        (self.out.tex_steps() - start.steps).saturating_sub(u64::from(again))
     }
 
     /// Counts a recorded run of `code` as kept or missed ([`Self::memo_records`]).
@@ -2332,6 +2449,7 @@ impl Machine<'_> {
             return None;
         }
         let colors = self.color_uses_moved(start)?;
+        let sites = self.sites_again(rec, start)?;
         if self.env.written_since(start.assignments).is_none() || self.facts_mine(start.facts) {
             return None;
         }
@@ -2467,12 +2585,18 @@ impl Machine<'_> {
             foreign: false,
             colors,
             pinned,
+            sites,
         })
     }
 
     /// A call of `code` on `args` that a kept effect stands for: makes its
     /// assignments instead of running it. `true` when it did.
-    pub(crate) fn replay_memo(&mut self, code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>]) -> bool {
+    pub(crate) fn replay_memo(
+        &mut self,
+        code: &Rc<crate::engine::tex::MacroDef>,
+        args: &[Vec<Token>],
+        call: (Sym, NodeId),
+    ) -> bool {
         if self.memos.map.is_empty() || !self.memo_records(code) {
             return false;
         }
@@ -2502,18 +2626,29 @@ impl Machine<'_> {
         }
         let tokens = |a: &[Vec<Token>]| a.iter().flatten().map(|t| t.span).collect::<Vec<_>>();
         let (was, now) = (tokens(&memo.args), tokens(args));
-        for &(key, n) in memo.uses.iter() {
+        let moved = |at: Span| was.iter().position(|&w| w == at).map_or(at, |i| now[i]);
+        self.remake_sites(&memo.sites, &moved, call);
+        // Its uses at its arguments' tokens are the replay's: so the records around it meet them.
+        let uses: Rc<[(Use, u32)]> = memo
+            .uses
+            .iter()
+            .map(|&(u, n)| match u {
+                Use::Expansion(at, name) => (Use::Expansion(moved(at), name), n),
+                Use::Type(at, ty) => (Use::Type(moved(at), ty), n),
+                Use::Slot(at, p) => (Use::Slot(moved(at), p), n),
+                u => (u, n),
+            })
+            .collect();
+        for &(key, n) in uses.iter() {
             let (at, name) = match key {
                 Use::Expansion(at, name) => (at, name),
                 Use::Type(at, ty) => {
-                    let at = was.iter().position(|&w| w == at).map_or(at, |i| now[i]);
                     (0..n).for_each(|_| crate::analysis::observe::arg_type(self, at, ty));
                     continue;
                 }
                 // Lemma: the slot is the run's prefix at the token the run's was, moved with its
                 // argument; inserted as the run does, first prefix kept, within the user's files.
                 Use::Slot(at, prefix) => {
-                    let at = was.iter().position(|&w| w == at).map_or(at, |i| now[i]);
                     if self.own_file(at.file) && self.out.facts.slots.len() < self.cfg.limits.facts {
                         let prefix = self.out.interner.name(prefix).to_string();
                         self.out.facts.slots.entry(at).or_insert(prefix);
@@ -2526,7 +2661,7 @@ impl Machine<'_> {
             let e = &mut self.out.facts.expansions[fact];
             (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(self.mode));
         }
-        self.note_uses(&memo.uses);
+        self.note_uses(&uses);
         for &name in memo.names.iter() {
             crate::analysis::observe::read_sym(self, name);
         }
@@ -2675,11 +2810,18 @@ impl Machine<'_> {
             &|| m.logged.is_some() || !env.logging(),
             &|| !closes || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none(),
             &|| {
-                m.uses.iter().all(|(u, _)| match *u {
-                    Use::Expansion(at, name) => self.expansion_sites.get(&(at, name)).is_some(),
-                    Use::Definition(at, name, package) => self.definition_sites.get(&(at, name, package)).is_some(),
-                    Use::Type(..) | Use::Slot(..) => true,
-                })
+                let was: Vec<Span> = m.args.iter().flatten().map(|t| t.span).collect();
+                let now: Vec<Span> = args.iter().flatten().map(|t| t.span).collect();
+                let moved = |at: Span| was.iter().position(|&w| w == at).map_or(at, |i| now[i]);
+                m.sites.iter().all(|s| self.site_ready(s))
+                    && m.uses.iter().all(|(u, _)| match *u {
+                        Use::Expansion(at, name) => {
+                            self.expansion_sites.get(&(moved(at), name)).is_some()
+                                || m.sites.iter().any(|s| (s.at, s.name) == (at, name))
+                        }
+                        Use::Definition(at, name, package) => self.definition_sites.get(&(at, name, package)).is_some(),
+                        Use::Type(..) | Use::Slot(..) => true,
+                    })
             },
             &|| {
                 m.said.as_ref().is_none_or(|said| {

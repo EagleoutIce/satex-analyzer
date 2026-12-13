@@ -66,6 +66,24 @@ impl Machine<'_> {
         (node, defs.first().copied())
     }
 
+    /// A call a kept effect makes again ([`Machine::remake_sites`]): its vertex made `within` that
+    /// call and under `cds`, as the run made it, wired to the definitions the name has now.
+    pub(super) fn remake_call(
+        &mut self,
+        sym: Sym,
+        span: Span,
+        within: (Sym, NodeId),
+        cds: Vec<ControlDep>,
+    ) -> (NodeId, Option<NodeId>) {
+        let mut calls = (**self.within).clone();
+        calls.push(within);
+        let calls = std::mem::replace(&mut *self.within, Rc::new(calls));
+        let cds = std::mem::replace(&mut *self.cds, Rc::new(cds));
+        let made = self.note_call(sym, span);
+        (*self.within, *self.cds) = (calls, cds);
+        made
+    }
+
     /// The vertex of a use or call (`tag`) of `sym` at `span`, wired to the definitions it
     /// reads, made within the running call. A site met again in the same context adds nothing
     /// ([`crate::analysis::graph::DependencyGraph::call`]).

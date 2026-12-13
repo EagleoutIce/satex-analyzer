@@ -6920,3 +6920,69 @@ fn a_replayed_color_use_says_what_a_run_would_say_there() {
     assert_eq!(body(&kept, "W"), body(&ran, "W"));
     assert_eq!(crate::package_cache::differing_facts(&ran, &kept), Vec::<String>::new());
 }
+
+/// A document defining `\foo` with `calls` lines of `\{name}{\foo}` under `sites.sty`, analysed
+/// with kept effects from `steps` up (0: none). Each config runs twice: caches are keyed by it.
+fn user_macro_doc(calls: usize, steps: u32, name: &str) -> Analysis {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = crate::support::tmp_root().join(format!("memo-user-macro-{name}{calls}"));
+    let (lib, doc) = (root.join("lib"), root.join("doc"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir_all(&doc).unwrap();
+    let sty =
+        "\\newcount\\mfk\n\\def\\mf#1{\\mfk=0 \\loop\\advance\\mfk 1 \\ifnum\\mfk<100 \\repeat\\xdef\\W{#1\\the\\mfk}}
+\\def\\mg#1{\\mf{#1}\\ifx\\W\\empty\\else\\xdef\\W{#1\\W}\\fi}\n\\def\\mfe#1{}\n\\def\\mge#1{}\n";
+    std::fs::write(lib.join("sites.sty"), sty).unwrap();
+    let source = format!(
+        "\\documentclass{{article}}\n\\usepackage{{sites}}\n\\newcommand\\foo{{x}}\n\\begin{{document}}\n{}\\end{{document}}\n",
+        format!("\\{name}{{\\foo}}\n").repeat(calls)
+    );
+    let path = doc.join("doc.tex");
+    std::fs::write(&path, &source).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.search_paths.push(lib.clone());
+    cfg.limits.call_memo_steps = steps;
+    drop(Machine::analyze(&source, Some(&path), &cfg));
+    Machine::analyze(&source, Some(&path), &cfg)
+}
+
+/// Intuition: a package command handed a macro of the document (`\mf{\foo}`, a node label
+/// `\sankeynode{label=\foo}`) expands it at the document's token, a new expansion site per
+/// call line, and does the same each time it is called alike. Its fourth call (the first runs
+/// in `\begin{document}`'s look-ahead, the next are noted and recorded) replays, and makes the
+/// site again at its own argument: the facts and graph sites are those of a run without kept
+/// effects. Bug pinned (census of the sankey MWE, 2026-12-13): `facts_mine` refused every run
+/// that made a site in the user's files, 25M steps of expansion sites on the MWE.
+#[test]
+fn a_call_that_expands_a_document_macro_is_replayed() {
+    if !installed() {
+        return;
+    }
+    let (kept, ran) = (user_macro_doc(4, 200, "mf"), user_macro_doc(4, 0, "mf"));
+    assert_eq!(body(&kept, "W"), "x100");
+    assert_eq!(crate::package_cache::differing_facts(&ran, &kept), Vec::<String>::new());
+    let (three, empty_three, empty) =
+        (user_macro_doc(3, 200, "mf"), user_macro_doc(3, 0, "mfe"), user_macro_doc(4, 0, "mfe"));
+    let (fourth, line) = (kept.steps - three.steps, empty.steps - empty_three.steps);
+    assert!(fourth <= line + 1, "the fourth call took {fourth} steps, its line {line}: {:?}", kept.call_memo);
+}
+
+/// Intuition: a call whose run expands the document's macro inside another package call
+/// (`\mg` runs `\mf` on its argument, then expands it in its own text) is replayed too, and the
+/// sites it makes again stand where a run makes them: within the call whose text held each, as
+/// often. Its seventh call costs its line. Bug class pinned: a run that made such a site was not
+/// kept, and a remade site placed within the wrong call or counted twice.
+#[test]
+fn a_remade_expansion_site_stands_where_a_run_makes_it() {
+    if !installed() {
+        return;
+    }
+    let (kept, ran) = (user_macro_doc(7, 200, "mg"), user_macro_doc(7, 0, "mg"));
+    assert_eq!(body(&kept, "W"), body(&ran, "W"));
+    assert_eq!(crate::package_cache::differing_facts(&ran, &kept), Vec::<String>::new());
+    let (six, empty_six, empty) =
+        (user_macro_doc(6, 200, "mg"), user_macro_doc(6, 0, "mge"), user_macro_doc(7, 0, "mge"));
+    let (last, line) = (kept.steps - six.steps, empty.steps - empty_six.steps);
+    assert!(last <= line + 1, "the seventh call took {last} steps, its line {line}: {:?}", kept.call_memo);
+}

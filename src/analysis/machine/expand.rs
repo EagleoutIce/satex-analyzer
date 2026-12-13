@@ -370,6 +370,43 @@ impl<'a> Machine<'a> {
         f(self.expansion_sites.insert_get((span, name), site))
     }
 
+    /// An expansion site a kept effect makes again ([`Machine::remake_sites`]): the fact
+    /// [`Machine::count_site`] makes for a new site, with no use counted yet.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn remake_site(
+        &mut self,
+        name: Sym,
+        span: Span,
+        node: NodeId,
+        meaning: MeaningKind,
+        package: Option<Sym>,
+        within: Option<Sym>,
+        cds: Vec<ControlDep>,
+        mode: crate::engine::mode::Modes,
+        depth: u16,
+    ) {
+        let made = Expansion {
+            name,
+            span,
+            package,
+            node: Some(node),
+            meaning,
+            within,
+            arguments: Vec::new(),
+            cds,
+            count: 0,
+            mode,
+            depth,
+        };
+        let fact = self.out.facts.expansions.len();
+        let saved = u32::try_from(self.undo.len()).unwrap_or(u32::MAX);
+        if self.undo_mark != NO_UNDO {
+            self.undo.push(Undo::Site((span, name), Site::fresh(fact)));
+        }
+        self.out.facts.expansions.push(made);
+        self.expansion_sites.insert_get((span, name), Site { saved, ..Site::fresh(fact) });
+    }
+
     /// A conditional at `at` was evaluated: `taken` is the arm its test
     /// selected, `None` when undecided.  Package code is left out, as a
     /// cached package's run would not see it.
@@ -945,7 +982,7 @@ impl<'a> Machine<'a> {
         let call_key = self.call_key(definition.unwrap_or(node), &m, span, &arguments);
         // A kept effect compares arguments by their characters: none for ambient ones.
         let tagged = || arguments.iter().flatten().chain(m.replacement_text.iter()).any(|t| t.span.tag().is_some());
-        if head && !tagged() && self.replay_memo(&m, &arguments) {
+        if head && !tagged() && self.replay_memo(&m, &arguments, (sym, node)) {
             return;
         }
         if self.summarize_call(call_key, &arguments) {
