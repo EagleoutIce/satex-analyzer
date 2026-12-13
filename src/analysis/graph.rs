@@ -154,18 +154,45 @@ pub struct DependencyGraph {
     pub vertices_only: bool,
     #[serde(skip)]
     rows: CallRows,
+    /// In a build's rerun: the last run's vertices it has not made yet ([`DependencyGraph::seed`]).
+    seed: Option<Box<Seed>>,
 }
 
+/// A rerun's table seeded with the last run's vertices: each keeps its number there, so the
+/// rerun's states compare with that run's as they are, and new ones come after. A seeded vertex
+/// stands for nothing until the rerun makes it. Numbers then no longer tell the order vertices
+/// were made in: a stamp does ([`DependencyGraph::stamp`]).
+#[derive(PartialEq, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Seed {
+    /// The first vertex made out of order.
+    lo: u32,
+    /// One past the last run's last vertex.
+    hi: u32,
+    /// For each vertex from `lo` on, how many were made before it; [`UNMADE`] for one not made yet.
+    #[serde(with = "crate::fixed::flat")]
+    stamps: crate::fixed::Chunked<u32>,
+    /// How many vertices were made.
+    made: u32,
+    /// The unmade ones in a build file by file, name and tag, in the order the last run made them,
+    /// and how many of each this run took: lines there move from run to run, so a vertex there is
+    /// the k-th of its kind ([`DependencyGraph::renumbering`]).
+    loose: HashMap<(FileId, Sym, VertexTag), (Vec<u32>, usize)>,
+}
+
+/// The stamp of a vertex not made yet ([`Seed::stamps`]).
+const UNMADE: u32 = u32::MAX;
+
 /// What a macro call did to the graph when it was last met at a site ([`DependencyGraph::call`]):
-/// the site, the call being read for, the definitions read, the count of maker changes, and
-/// the call's vertex.
-type CallRow = ((Span, Sym, VertexTag, Option<NodeId>, [NodeId; 2], usize, u64), NodeId);
+/// the site, the call being read for, the name of the one it is made within, the definitions
+/// read, the count of maker changes, and the call's vertex; then the count of forgotten callees
+/// when it was met ([`DependencyGraph::callees_forgotten`]).
+type CallRow = ((Span, Sym, VertexTag, Option<NodeId>, Option<Sym>, [NodeId; 2], usize, u64), NodeId, u64);
 
 /// One [`CallRow`] per site, found by the site in one probe, and the count of maker changes
 /// ([`DependencyGraph::made_by`]). No part of what a graph is: every two are equal, a copy
 /// starts empty, none is stored.
 #[derive(Default)]
-struct CallRows(Vec<Option<CallRow>>, u64);
+struct CallRows(Vec<Option<CallRow>>, u64, u64);
 
 /// Rows a graph keeps: a power of two.
 const CALL_ROWS: usize = 1 << 12;
@@ -402,6 +429,137 @@ impl DependencyGraph {
         Some(end)
     }
 
+    /// [`DependencyGraph::rejoined`] for a graph seeded with the vertices of the run `c` and `t`
+    /// are states of ([`DependencyGraph::holds`]): all three number a vertex alike, so no map is
+    /// needed. Each vertex `t` made that this graph has not is made here as `t` holds it, in the
+    /// order `t`'s run made them: first the ones `c` held already, then the stretch's. `None` where
+    /// the stretch changed a vertex this graph holds otherwise, or ends a read before `c`'s last.
+    pub(crate) fn rejoined_alike(&self, c: &Self, t: &Self) -> Option<Self> {
+        let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
+        if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) || !self.holds(t) {
+            return None;
+        }
+        let made_at = |g: &Self, i: usize| g.is_made(NodeId::at(i));
+        let mut end = self.clone();
+        // A site met again keeps only the branches every visit had ([`DependencyGraph::push_site`]).
+        for b in t.vertices.differing(&c.vertices, |x, y| x == y) {
+            if made_at(c, b) && made_at(t, b) && end.is_made(NodeId::at(b)) {
+                if end.vertices[b] != c.vertices[b] {
+                    return None;
+                }
+                end.vertices[b] = t.vertices[b].clone();
+            }
+        }
+        // What the stretch made, not made here yet. One `c` held that this run has not made stays
+        // unmade: the states are equal, so nothing names it, and what would is refused below.
+        let made = c.made() as u32;
+        let mut fresh: Vec<(u32, usize)> = (0..t.vertices.len())
+            .map(|i| (t.stamp(NodeId::at(i)), i))
+            .filter(|&(s, i)| s != UNMADE && s >= made && !end.is_made(NodeId::at(i)))
+            .collect();
+        fresh.sort_unstable();
+        let base = end.made() as u32;
+        for &(_, i) in &fresh {
+            // A site holds one vertex: this run made another there (a build file's lines moved).
+            let v = &t.vertices[i];
+            if end.sites.get(&(v.span, v.name, v.tag)).is_some_and(|&id| end.is_made(id)) {
+                return None;
+            }
+            end.make(NodeId::at(i), v.clone());
+        }
+        let ours = |g: &Self, id: NodeId| g.is_made(id);
+        for &(_, i) in &fresh {
+            let v = &end.vertices[i];
+            if !v.within.is_none_or(|w| ours(&end, w)) || !v.cds.iter().all(|d| ours(&end, d.on)) {
+                return None;
+            }
+        }
+        // An edge only ever gains kinds ([`edges::Edges::splice`]).
+        let (te, ce) = (t.edges.table(), c.edges.table());
+        let mut added = Vec::new();
+        for b in te.differing(ce, |x, y| x == y) {
+            let (Some(slot), was) = (te.get(b), ce.get(b)) else { continue };
+            for &(to, kind) in slot {
+                let had = was.and_then(|w| w.iter().find(|(x, _)| *x == to)).map_or(0, |(_, k)| k.0);
+                if kind.0 & !had != 0 {
+                    added.push((NodeId::at(b), to, EdgeKind(kind.0 & !had)));
+                }
+            }
+        }
+        for (from, to, kind) in added {
+            if !ours(&end, from) || !ours(&end, to) {
+                return None;
+            }
+            end.edges.add(from, to, kind);
+        }
+        for (k, v) in t.extents.iter().filter(|(k, v)| c.extents.get(*k) != Some(*v)) {
+            end.extents.insert(*k, *v);
+        }
+        for (k, v) in t.made_by.iter().filter(|(k, v)| c.made_by.get(*k) != Some(*v)) {
+            if !ours(&end, *k) || !ours(&end, *v) {
+                return None;
+            }
+            end.made_by.insert(*k, *v);
+        }
+        for (s, k) in t.defs_of.iter() {
+            *end.defs_of.entry(*s).or_default() += k.saturating_sub(c.defs_of.get(s).copied().unwrap_or(0));
+        }
+        // An end counts the vertices made by then: one made past `c`'s last is made past `base`
+        // here. A stretch vertex this run had made already leaves a gap: the end reaches further.
+        for (k, v) in t.ends.iter().filter(|(k, v)| c.ends.get(*k) != Some(*v)) {
+            end.ends.insert(*k, NodeId(base + v.0.checked_sub(made)?));
+        }
+        end.reader = t.reader.filter(|&r| ours(&end, r)).or(t.reader.is_none().then_some(()).and(None));
+        if t.reader.is_some() && end.reader.is_none() {
+            return None;
+        }
+        Some(end)
+    }
+
+    /// For a seeded graph, each vertex's number once only the made ones are kept, in the order
+    /// they were made: its stamp. `u32::MAX` for one never made. `None` outside a seeded run: the
+    /// numbers are that order already.
+    pub(crate) fn compaction(&self) -> Option<Vec<u32>> {
+        self.seed.as_ref()?;
+        Some((0..self.vertices.len()).map(|i| self.stamp(NodeId::at(i))).collect())
+    }
+
+    /// The graph with vertex `i` numbered `map[i]` ([`DependencyGraph::compaction`]), the ones
+    /// `map` drops left out with what names them. Ends count vertices made, as stamps do: kept.
+    pub(crate) fn compacted(&self, map: &[u32]) -> Self {
+        let get = |id: NodeId| map.get(id.index()).copied().filter(|&a| a != u32::MAX).map(NodeId);
+        let mut order: Vec<(u32, usize)> =
+            map.iter().enumerate().filter(|(_, a)| **a != u32::MAX).map(|(i, a)| (*a, i)).collect();
+        order.sort_unstable();
+        let mut g = Self { cap: self.cap, vertices_only: self.vertices_only, ..Default::default() };
+        for &(_, i) in &order {
+            let v = &self.vertices[i];
+            let cds = v.cds.iter().filter_map(|d| Some(ControlDep { on: get(d.on)?, taken: d.taken })).collect();
+            let v = Vertex { cds, within: v.within.and_then(get), ..v.clone() };
+            g.sites.insert_mut((v.span, v.name, v.tag), NodeId::at(g.vertices.len()));
+            g.edges.push_vertex();
+            g.vertices.push(v);
+        }
+        let table = self.edges.table();
+        for &(_, i) in &order {
+            for &(to, kind) in table.get(i).into_iter().flatten() {
+                if let (Some(from), Some(to)) = (get(NodeId::at(i)), get(to)) {
+                    g.edges.add(from, to, kind);
+                }
+            }
+        }
+        g.extents = self.extents.clone();
+        for (k, v) in self.made_by.iter() {
+            if let (Some(k), Some(v)) = (get(*k), get(*v)) {
+                g.made_by.insert(k, v);
+            }
+        }
+        g.defs_of = self.defs_of.clone();
+        g.ends = self.ends.iter().filter_map(|(k, v)| Some((get(*k)?, *v))).collect();
+        g.reader = self.reader.and_then(get);
+        g
+    }
+
     /// Whether the graph is `old` apart from where a vertex stands: the same vertices and edges.
     pub fn alike_but_places(&self, old: &Self) -> bool {
         let moved = |i: usize| Vertex { span: old.vertices[i].span, ..self.vertices[i].clone() } == old.vertices[i];
@@ -492,14 +650,147 @@ impl DependencyGraph {
     /// without the edges [`DependencyGraph::push`] adds: a package cache
     /// replays those itself.
     pub fn push_vertex(&mut self, vertex: Vertex) -> NodeId {
-        if let Some(&id) = self.sites.get(&(vertex.span, vertex.name, vertex.tag)) {
+        let site = (vertex.span, vertex.name, vertex.tag);
+        if let Some(id) = self.site_id(site) {
+            if !self.is_made(id) {
+                self.make(id, vertex);
+            }
             return id;
         }
         let id = NodeId::at(self.vertices.len());
-        self.sites.insert_mut((vertex.span, vertex.name, vertex.tag), id);
+        self.sites.insert_mut(site, id);
         self.edges.push_vertex();
         self.vertices.push(vertex);
+        self.stamp_new();
         id
+    }
+
+    /// `id`, a seeded vertex, made now as `vertex` at its site.
+    fn make(&mut self, id: NodeId, vertex: Vertex) {
+        let seed = self.seed.as_mut().expect("a seeded vertex");
+        let at = id.index() - seed.lo as usize;
+        seed.stamps[at] = seed.made;
+        seed.made += 1;
+        let site = |v: &Vertex| (v.span, v.name, v.tag);
+        let was = site(&self.vertices[id.index()]);
+        if was != site(&vertex) && self.sites.get(&was) == Some(&id) {
+            self.sites.remove(&was);
+        }
+        // Also where it stood there already: a build file's site may name another unmade one.
+        self.sites.insert_mut(site(&vertex), id);
+        self.vertices[id.index()] = vertex;
+    }
+
+    /// The vertex standing for `site`: one made there, else in a seeded rerun the one it makes
+    /// there. In a build file that is the next unmade one of its kind ([`Seed::loose`]), else
+    /// the one seeded at the site.
+    fn site_id(&mut self, site: (Span, Sym, VertexTag)) -> Option<NodeId> {
+        let found = self.sites.get(&site).copied();
+        if found.is_some_and(|id| self.is_made(id)) {
+            return found;
+        }
+        self.loose_placeholder(site).or(found)
+    }
+
+    /// The next unmade seeded vertex of `site`'s kind in a build file, if any.
+    fn loose_placeholder(&mut self, (span, name, tag): (Span, Sym, VertexTag)) -> Option<NodeId> {
+        let seed = self.seed.as_mut()?;
+        let (ids, taken) = seed.loose.get_mut(&(span.file, name, tag))?;
+        while let Some(&id) = ids.get(*taken) {
+            *taken += 1;
+            if seed.stamps[(id - seed.lo) as usize] == UNMADE {
+                return Some(NodeId(id));
+            }
+        }
+        None
+    }
+
+    /// A vertex just pushed is made now.
+    fn stamp_new(&mut self) {
+        if let Some(seed) = &mut self.seed {
+            seed.stamps.push(seed.made);
+            seed.made += 1;
+        }
+    }
+
+    /// When vertex `id` was made: how many were made before it. [`UNMADE`] for a seeded one not
+    /// made yet. Outside a seeded rerun its number.
+    pub fn stamp(&self, id: NodeId) -> u32 {
+        match &self.seed {
+            Some(seed) if id.0 >= seed.lo => seed.stamps.get((id.0 - seed.lo) as usize).copied().unwrap_or(UNMADE),
+            _ => id.0,
+        }
+    }
+
+    /// Whether vertex `id` was made: a seeded one stands for nothing until it is.
+    pub fn is_made(&self, id: NodeId) -> bool {
+        id.index() < self.vertices.len() && self.stamp(id) != UNMADE
+    }
+
+    /// How many vertices were made: the stamp the next one gets.
+    pub fn made(&self) -> usize {
+        self.seed.as_ref().map_or(self.vertices.len(), |s| s.made as usize)
+    }
+
+    /// Seeds this graph, a build rerun's at the state it resumed from, with the vertices of the
+    /// last run's `end` past that state: each keeps its number, unmade until this run makes it
+    /// at its site, or in a `loose` file (a build file, whose lines move) as the k-th of its kind
+    /// ([`Seed::loose`]). `false`, with nothing seeded, where this graph is not where `end`'s began.
+    pub(crate) fn seed(&mut self, end: &Self, loose: impl Fn(FileId) -> bool) -> bool {
+        let n = self.vertices.len();
+        let site = |v: &Vertex| (v.span, v.name, v.tag);
+        // A vertex in a build file may sit elsewhere at `end` (made later at another line).
+        let kin = |v: &Vertex| (v.span.file, v.name, v.tag);
+        if end.vertices.len() < n || end.overflow.is_some() || self.overflow.is_some() {
+            return false;
+        }
+        if self.vertices.differing(&end.vertices, |a, b| a.is_none() || a.map(kin) == b.map(kin)).first().is_some() {
+            return false;
+        }
+        if end.vertices.iter_from(n).any(|v| self.sites.get(&site(v)).is_some()) {
+            return false;
+        }
+        let mut seed = self.seed.take().map_or_else(
+            || Box::new(Seed { lo: n as u32, made: n as u32, ..Default::default() }),
+            |mut s| {
+                s.loose.clear();
+                s
+            },
+        );
+        // Unmade ones stand for what the last run made at their site last.
+        for i in seed.lo as usize..n {
+            let (was, v) = (site(&self.vertices[i]), &end.vertices[i]);
+            if seed.stamps[i - seed.lo as usize] == UNMADE && was != site(v) && self.sites.get(&site(v)).is_none() {
+                self.sites.remove(&was);
+                self.sites.insert_mut(site(v), NodeId::at(i));
+                self.vertices[i] = v.clone();
+            }
+        }
+        for (k, v) in end.vertices.iter_from(n).enumerate() {
+            self.sites.insert_mut(site(v), NodeId::at(n + k));
+            self.edges.push_vertex();
+            self.vertices.push(v.clone());
+            seed.stamps.push(UNMADE);
+        }
+        seed.hi = end.vertices.len() as u32;
+        // In a build file each unmade one by its kind, in the order the last run made them.
+        let mut order: Vec<(u32, u32)> = (seed.lo..self.vertices.len() as u32)
+            .filter(|&i| seed.stamps[(i - seed.lo) as usize] == UNMADE && loose(self.vertices[i as usize].span.file))
+            .map(|i| (end.stamp(NodeId(i)), i))
+            .collect();
+        order.sort_unstable();
+        for (_, i) in order {
+            let v = &self.vertices[i as usize];
+            seed.loose.entry((v.span.file, v.name, v.tag)).or_default().0.push(i);
+        }
+        self.seed = Some(seed);
+        true
+    }
+
+    /// Whether this graph numbers `other`'s vertices as `other` does: seeded with the vertices of
+    /// the run `other` is a state of ([`DependencyGraph::seed`]).
+    pub(crate) fn holds(&self, other: &Self) -> bool {
+        self.seed.as_ref().is_some_and(|s| other.vertices.len() <= s.hi as usize)
     }
 
     fn push_site(
@@ -511,7 +802,16 @@ impl DependencyGraph {
         within: Option<NodeId>,
         cds: &[ControlDep],
     ) -> NodeId {
-        if let Some(id) = self.sites.get_mut(&(span, name, tag)).map(|id| *id) {
+        let found = match self.seed {
+            Some(_) => self.site_id((span, name, tag)),
+            None => self.sites.get(&(span, name, tag)).copied(),
+        };
+        if let Some(id) = found.filter(|&id| !self.is_made(id)) {
+            self.make(id, Vertex { tag, name, key, span, cds: cds.to_vec(), within });
+            self.new_edges(id, within, cds);
+            return id;
+        }
+        if let Some(id) = found {
             // Only a change unshares the vertex's chunk.
             if self.vertices[id.index()].cds != cds {
                 let vertex = &mut self.vertices[id.index()];
@@ -537,6 +837,13 @@ impl DependencyGraph {
         self.sites.insert_mut((span, name, tag), id);
         self.edges.push_vertex();
         self.vertices.push(Vertex { tag, name, key, span, cds: cds.to_vec(), within });
+        self.stamp_new();
+        self.new_edges(id, within, cds);
+        id
+    }
+
+    /// The edges a vertex gets when it is made.
+    fn new_edges(&mut self, id: NodeId, within: Option<NodeId>, cds: &[ControlDep]) {
         // A control dependency is an edge like any other, so that slicing is
         // one walk in each direction rather than a walk plus a special case.
         for cd in cds {
@@ -548,13 +855,12 @@ impl DependencyGraph {
         if let Some(parent) = within {
             self.add_edge(self.reader.unwrap_or(parent), id, EdgeKind::EXPANDS);
         }
-        id
     }
 
     /// Charge what follows to `reader`, noting when the one before stopped.
     pub fn set_reader(&mut self, reader: Option<NodeId>) {
         if let Some(old) = self.reader.filter(|old| reader != Some(*old)) {
-            let now = NodeId::at(self.vertices.len());
+            let now = NodeId::at(self.made());
             let end = self.ends.entry(old).or_insert(now);
             *end = (*end).max(now);
         }
@@ -590,7 +896,7 @@ impl DependencyGraph {
 
     /// The vertex already standing for this source site, if any.
     pub fn find(&self, span: Span, name: Sym, tag: VertexTag) -> Option<NodeId> {
-        self.sites.get(&(span, name, tag)).copied()
+        self.sites.get(&(span, name, tag)).copied().filter(|&id| self.is_made(id))
     }
 
     /// The call read from a file whose expansion last ran `def`.
@@ -625,41 +931,50 @@ impl DependencyGraph {
     /// probe in place of one per table. Not while edges or vertices are logged (a log
     /// keeps every repeat), nor under a control dependency (the vertex keeps their
     /// intersection).
+    ///
+    /// Also whether the row answered and no callee was forgotten since: then the call was met
+    /// before in the same context, made within a call of the same name, so what its caller
+    /// notes of it is noted already.
     pub fn call(
         &mut self,
         tag: VertexTag,
         name: Sym,
         span: Span,
-        within: Option<NodeId>,
+        within: Option<(Sym, NodeId)>,
         cds: &[ControlDep],
         defs: &[NodeId],
-    ) -> NodeId {
+    ) -> (NodeId, bool) {
         let rows = ROWS.get() && cds.is_empty() && defs.len() <= 2 && !self.vertices_only;
         let rows = rows && self.log.is_none() && self.touched.is_none();
         let mut read = [NodeId(0); 2];
         if rows {
             read[..defs.len()].copy_from_slice(defs);
         }
-        let key = (span, name, tag, self.reader, read, defs.len(), self.rows.1);
+        let key = (span, name, tag, self.reader, within.map(|w| w.0), read, defs.len(), self.rows.1);
         let at = (span.line.wrapping_mul(0x9e37) ^ span.col.wrapping_mul(0x85eb) ^ name.0.wrapping_mul(0xc2b3))
             as usize
             ^ usize::from(span.file);
         let at = at & (CALL_ROWS - 1);
         if rows
-            && let Some(Some((row, node))) = self.rows.0.get(at)
+            && let Some(Some((row, node, forgot))) = self.rows.0.get(at)
             && *row == key
         {
-            return *node;
+            return (*node, *forgot == self.rows.2);
         }
-        let node = self.push(tag, name, span, within, cds);
+        let node = self.push(tag, name, span, within.map(|w| w.1), cds);
         for def in defs {
             self.edge(node, *def, EdgeKind::READS);
         }
         if rows {
             self.rows.0.resize(CALL_ROWS, None);
-            self.rows.0[at] = Some((key, node));
+            self.rows.0[at] = Some((key, node, self.rows.2));
         }
-        node
+        (node, false)
+    }
+
+    /// What some name calls was forgotten (a redefinition): a call met again is noted again.
+    pub fn callees_forgotten(&mut self) {
+        self.rows.2 += 1;
     }
 
     pub fn edge(&mut self, from: NodeId, to: NodeId, kind: EdgeKind) {
@@ -1232,5 +1547,93 @@ mod call_splice_tests {
         assert_eq!((g.get(Sym(3000)), g.get(Sym(2))), (Some(0), Some(1)));
         assert_eq!((g.get(Sym(5)), g.get(Sym(5000))), (None, None));
         assert!(g.has(Sym(2), Sym(3000)) && !g.has(Sym(2), Sym(5)));
+    }
+}
+
+#[cfg(test)]
+mod seeded {
+    use super::*;
+
+    fn at(file: FileId, line: u32) -> Span {
+        Span { file, line, col: 1 }
+    }
+
+    fn call(g: &mut DependencyGraph, file: FileId, line: u32, name: u32) -> NodeId {
+        g.push(VertexTag::MacroCall, Sym(name), at(file, line), None, &[])
+    }
+
+    /// Intuition: a rerun seeded with the last run's vertices makes them in its own order, so a
+    /// number no longer tells when a vertex was made; its stamp does. A package cache captured
+    /// after the rerun made a new vertex, which then makes a seeded one, must take that one for
+    /// its own (made during the capture), though its number is below every number the capture
+    /// began with. Bug pinned: the capture told its own vertices by number (`id >= first_new`),
+    /// so it would store such a vertex as one that existed before the load: a replay elsewhere
+    /// would then not make it, nor its edges.
+    #[test]
+    fn a_seeded_vertex_made_during_a_capture_counts_as_made_there() {
+        let mut end = DependencyGraph::default();
+        let (a, b, c) = (call(&mut end, 1, 1, 1), call(&mut end, 1, 2, 2), call(&mut end, 1, 3, 3));
+        let mut g = DependencyGraph::default();
+        assert_eq!(call(&mut g, 1, 1, 1), a);
+        assert!(g.seed(&end, |_| false));
+        assert_eq!((g.len(), g.made()), (3, 1));
+        assert_eq!(g.find(at(1, 2), Sym(2), VertexTag::MacroCall), None, "a seeded vertex stands for nothing yet");
+        let d = call(&mut g, 1, 9, 4);
+        assert_eq!(d, NodeId::at(3), "a new vertex comes after the seeded ones");
+        // A capture begins here: what it makes is stamped from here on.
+        let first_new = g.made() as u32;
+        let len_then = g.len();
+        assert_eq!(call(&mut g, 1, 3, 3), c, "a seeded site keeps its number");
+        assert!(c.index() < len_then, "its number is below the capture's start");
+        assert!(g.stamp(c) >= first_new, "made during the capture");
+        assert!(g.stamp(a) < first_new && g.stamp(d) < first_new);
+        // Compacted, the made ones are numbered in the order they were made; `b` never was.
+        let map = g.compaction().expect("seeded");
+        assert_eq!(map, vec![0, u32::MAX, 2, 1]);
+        let compact = g.compacted(&map);
+        assert_eq!(compact.len(), 3);
+        assert_eq!(compact.find(at(1, 3), Sym(3), VertexTag::MacroCall), Some(NodeId::at(2)));
+        let _ = b;
+    }
+
+    /// Intuition: lines of a build file move from run to run (a label written earlier now), so a
+    /// rerun takes the last run's vertices there by kind and order, as [`DependencyGraph::renumbering`]
+    /// does: the k-th call of a name in that file is the last run's k-th, wherever it sits.
+    /// Bug pinned: matched by place alone, one more `.aux` line numbered every later one apart.
+    #[test]
+    fn a_seeded_vertex_in_a_build_file_is_taken_by_kind_and_order() {
+        let mut end = DependencyGraph::default();
+        let first = call(&mut end, 7, 1, 5);
+        let second = call(&mut end, 7, 2, 5);
+        let mut g = DependencyGraph::default();
+        assert!(g.seed(&end, |f| f == 7));
+        let new_line = call(&mut g, 7, 1, 6);
+        assert_eq!(new_line, NodeId::at(2), "another name is new");
+        assert_eq!(call(&mut g, 7, 2, 5), first, "the first of its kind, moved a line down");
+        assert_eq!(call(&mut g, 7, 3, 5), second);
+        assert_eq!(g.find(at(7, 2), Sym(5), VertexTag::MacroCall), Some(first));
+        assert_eq!(g.made(), 3);
+    }
+
+    /// Intuition: a seeded run's end may hold an unmade vertex at the site where it made another
+    /// of the same kind (the build file's lines moved). Seeded from that end, the next run makes
+    /// the first of the kind there: the site must then name the one it made. Bug pinned: a
+    /// vertex made where it stood already left the site naming the unmade one, so a later
+    /// rejoin made that one there too, and the graph held two vertices at one site.
+    #[test]
+    fn a_site_names_the_vertex_made_there_though_another_stood_there() {
+        let mut first = DependencyGraph::default();
+        call(&mut first, 7, 4, 5);
+        call(&mut first, 7, 5, 5);
+        let mut end = DependencyGraph::default();
+        assert!(end.seed(&first, |f| f == 7));
+        let a = call(&mut end, 7, 5, 5);
+        assert_eq!(a, NodeId::at(0), "the first of its kind, a line down");
+        let mut g = DependencyGraph::default();
+        assert!(g.seed(&end, |f| f == 7));
+        assert_eq!(call(&mut g, 7, 5, 5), a);
+        assert_eq!(g.find(at(7, 5), Sym(5), VertexTag::MacroCall), Some(a));
+        assert_eq!(call(&mut g, 7, 5, 5), a, "met again: the same vertex");
+        assert_eq!(g.made(), 1);
     }
 }

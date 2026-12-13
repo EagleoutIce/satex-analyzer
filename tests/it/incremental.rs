@@ -376,11 +376,14 @@ fn labeled(two: &str, late: &str, rejoin: bool) -> (Analysis, u64, Option<String
 /// `.aux` defines label `two`, the argument assigns `\count255` before the file: an assignment
 /// more under that expansion than in the run before. Every run assigns it again at the end.
 fn labeled_in(two: &str, late: &str, rejoin: bool, wrapped: bool) -> (Analysis, u64, Option<String>) {
+    // One folder per test thread: tests that run the same build at once must not share its
+    // files, and a test's builds must share one, since what they said names its paths.
     let dir = crate::support::tmp_root().join(format!(
-        "incremental-relabel-{}-{}-{wrapped}-{}",
+        "incremental-relabel-{}-{}-{wrapped}-{}-{}",
         two.len(),
         late.len(),
-        std::process::id()
+        std::process::id(),
+        THREAD.with(|t| *t)
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
@@ -412,7 +415,7 @@ Text.
 "
     );
     std::fs::write(&main, &text).unwrap();
-    let mut cfg = crate::support::config();
+    let mut cfg = labeled_config();
     // A state on every line that ends quiet, all of them kept.
     (cfg.cache.rejoin, cfg.limits.checkpoint_steps, cfg.limits.checkpoints) = (rejoin, 1, 64);
     let mut checkpoints = Checkpoints::new(&cfg);
@@ -2038,8 +2041,9 @@ fn letters_typed_between_generated_sections_meet_the_last_run() {
 /// site (the row answers), redefined between two calls (other definitions read), run by
 /// another call from the file (other reader), re-made by another call (other maker), under
 /// an undecided test (a control dependency: no row), and an edit resumed from a checkpoint
-/// copy (a copy starts without rows). A row that answered after any of these changed
-/// would lose a read edge or a side effect edge here.
+/// copy (a copy starts without rows), and a caller redefined at one site between two calls
+/// (what it calls is forgotten, so it is noted again). A row that answered after any of these
+/// changed would lose a read edge, a side effect edge, or a call graph edge here.
 #[test]
 fn call_rows_keep_the_graph_the_run_keeps() {
     if !installed() {
@@ -2049,13 +2053,15 @@ fn call_rows_keep_the_graph_the_run_keeps() {
 \def\again#1{\ifnum#1>0 \outer\expandafter\again\expandafter{\number\numexpr#1-1\relax}\fi}
 \again{9}\outer\remake\outer\again{3}\def\inner{z}\twice{\outer}\remake\again{2}
 \ifnum\pdfuniformdeviate2=0 \outer\remake\outer\fi\again{2}
+\def\mk{\def\caller{\inner}}\mk\caller\mk\caller
 ";
     let doc = PARAGRAPHS.replacen(r"\def\name{first}", &format!("{calls}\\def\\name{{first}}"), 1);
     assert_ne!(doc, PARAGRAPHS, "the calls are in the document");
     let graph = |a: &Analysis| {
         let g = &a.graph;
         let edges: Vec<_> = (0..g.len()).map(|v| g.outgoing(satex::engine::env::NodeId::at(v)).to_vec()).collect();
-        (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"), said(a))
+        let calls = postcard::to_allocvec(&a.calls).expect("encodes");
+        (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"), said(a), calls)
     };
     let runs = |on: bool| {
         // One folder for both: what the runs say names the file.
@@ -2079,6 +2085,7 @@ fn call_rows_keep_the_graph_the_run_keeps() {
         assert!(off.0 == on.0, "graph {i}: edges differ");
         assert!(off.1 == on.1, "graph {i}: stored bytes differ");
         assert_eq!(first_difference(&off.2, &on.2), None, "graph {i}");
+        assert!(off.3 == on.3, "graph {i}: call graphs differ");
     }
 }
 
@@ -2585,4 +2592,79 @@ fn list_mutations_agree_with_no_kept_effects() {
         let (on, off) = memo_on_off(&listed(defs, reg, &body));
         same_as_off(&on, &off, &["L", "N"]);
     }
+}
+
+thread_local! {
+    /// `limits.call_memo_carry` of the builds [`labeled_in`] runs on this thread.
+    static CARRY: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// This test thread's number, for [`labeled_in`]'s folder.
+    static THREAD: usize = {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    };
+    /// `cache.dir` of the builds [`labeled_in`] runs on this thread, if not the suite's.
+    static CACHE: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The settings [`labeled_in`] starts from.
+fn labeled_config() -> satex::project::config::Config {
+    let mut cfg = crate::support::config();
+    cfg.limits.call_memo_carry = CARRY.get();
+    if let Some(dir) = CACHE.with_borrow(Clone::clone) {
+        cfg.cache.dir = Some(dir);
+    }
+    cfg
+}
+
+/// Intuition: a rerun whose `.aux` grew rejoins the last run with that run's state renumbered by
+/// vertex sites. The kept effects of calls are the rerun's own at the end, and the ones a run
+/// carries from the run before name that run's vertices, which no map of this pair holds. They
+/// are left out of the renumbered state, so carrying effects changes nothing of the rejoin.
+/// Bug pinned: the whole state was renumbered, kept effects with it: copied for nothing (up to
+/// `limits.call_memo_bytes` twice per attempt on a thesis), and a vertex they named that the map
+/// lacked refused the rejoin ("state numbered apart"). Then the end's check that it names only its
+/// own vertices read the rerun's carried effects, which name the run before's until replayed: no
+/// rerun that carried effects ever rejoined.
+#[test]
+fn a_rerun_rejoins_past_an_aux_with_more_lines_while_it_carries_kept_effects() {
+    if !installed() {
+        return;
+    }
+    CARRY.set(1);
+    let two = r"\ifx\r@one\undefined\else\immediate\write\@auxout{\string\newlabel{two}{{1}{1}}}\fi";
+    let (full, skipped, sum) = labeled(two, "", false);
+    assert_eq!((full.build_runs, skipped), (3, 0), "without rejoining");
+    let (a, skipped, rejoined) = labeled(two, "", true);
+    CARRY.set(0);
+    assert_eq!(a.build_runs, 3);
+    assert!(skipped > 0, "the rerun ran its body again");
+    assert_eq!((first_difference(&said_but_steps(&a), &said_but_steps(&full)), rejoined), (None, sum));
+    assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
+}
+
+/// Intuition: a run that interprets the kernel itself goes on into the document from the state a
+/// run that loads the kernel's cache starts from. The kernel's graph is dropped there, so nothing
+/// the kernel's run noted may name its vertices: what a site wrote in its last round, the lines
+/// `\\write` handed a file. A build whose first run interpreted the kernel then rejoins its
+/// reruns exactly as one whose kernel was cached.
+/// Bug pinned: the kernel's site writes and written lines stayed (3 and 7, naming vertices of an
+/// 82k-vertex kernel graph in a 5k-vertex document): renumbering the first run's states lost
+/// them, so its rerun never rejoined ("state numbered apart"), depending on which test or
+/// process built the kernel cache first. Likewise the loop watch's marks, which counted the
+/// kernel's steps: the document's checks then ran in other windows than a cached kernel's.
+#[test]
+fn a_build_whose_first_run_interprets_the_kernel_rejoins_as_one_that_loads_it() {
+    if !installed() {
+        return;
+    }
+    let two = r"\ifx\r@one\undefined\else\immediate\write\@auxout{\string\newlabel{two}{{1}{1}}}\fi";
+    let (cached, cached_skipped, _) = labeled(two, "", true);
+    let dir = crate::support::tmp_root().join(format!("incremental-own-kernel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    CACHE.set(Some(dir.clone()));
+    let (built, skipped, _) = labeled(two, "", true);
+    CACHE.set(None);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(skipped, cached_skipped, "the rerun after the kernel's own run rejoined otherwise");
+    assert_eq!(said_but_steps(&built), said_but_steps(&cached));
 }

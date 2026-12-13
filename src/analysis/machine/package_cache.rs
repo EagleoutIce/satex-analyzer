@@ -1695,7 +1695,7 @@ impl Machine<'_> {
             aliases: self.env.aliases.clone(),
             lists: self.lists(),
             def_owner: std::cell::OnceCell::new(),
-            vertices: graph.len(),
+            vertices: graph.made(),
             reader: graph.reader,
             limits: self.out.limits.clone(),
             builder: self.lists_state(),
@@ -3741,10 +3741,10 @@ impl Machine<'_> {
                 cds.push(ControlDep { on, taken: *taken });
             }
         }
-        let fresh = NodeId::at(self.out.graph.len());
+        let made = self.out.graph.made();
         let id = self.out.graph.push_vertex(Vertex { tag, name: v.name, key: v.key, span, cds: cds.clone(), within });
         // Pre-existing vertices lack edges; new ones get them as if read.
-        if id == fresh && !v.new {
+        if self.out.graph.made() > made && !v.new {
             for cd in &cds {
                 self.out.graph.add_raw_edge(id, cd.on, EdgeKind::CONTROL);
             }
@@ -3821,7 +3821,8 @@ impl Machine<'_> {
             steps: self.out.steps,
         };
         let seg_gaps = self.gaps.clone();
-        let seg_vertices = NodeId::at(self.out.graph.len());
+        // Counted as vertices made: a rerun makes the last run's out of their numbers' order.
+        let seg_vertices = NodeId::at(self.out.graph.made());
         let seg_call = self.call_shape.as_deref().map(|(sym, span, ..)| (*sym, *span));
         let _ = self.env.take_read_marks();
         let dirty = self.env.take_dirty();
@@ -4390,7 +4391,7 @@ impl Machine<'_> {
         let table: std::cell::RefCell<(HashMap<NodeId, u32>, Vec<NodeId>)> = Default::default();
         let reached_all: HashSet<NodeId> = graph.touches().iter().copied().collect();
         let vref = |id: NodeId| -> VRef {
-            if id.index() < before.vertices
+            if (graph.stamp(id) as usize) < before.vertices
                 && !reached_all.contains(&id)
                 && let Some(owner) = before.def_owner().get(&id)
             {
@@ -4504,7 +4505,9 @@ impl Machine<'_> {
                             .iter()
                             .map(|d| match own {
                                 Some(own)
-                                    if d.index() < before.vertices && own.contains(d) && !reached_all.contains(d) =>
+                                    if (graph.stamp(*d) as usize) < before.vertices
+                                        && own.contains(d)
+                                        && !reached_all.contains(d) =>
                                 {
                                     VRef::Before(*sym)
                                 }
@@ -4800,7 +4803,7 @@ impl Machine<'_> {
                 tag: index_of(&TAGS, &v.tag),
                 name: v.name,
                 key: v.key,
-                new: id >= first_new,
+                new: graph.stamp(id) >= first_new.0,
                 reader: before.reader == Some(id),
                 span: span_out(v.span, site),
                 cds: cds(&v.cds),

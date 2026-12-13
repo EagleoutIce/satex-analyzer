@@ -141,6 +141,8 @@ pub(super) fn roundtrip(m: Machine<'_>) -> Machine<'_> {
     if let std::borrow::Cow::Borrowed(cfg) = m.cfg {
         back.cfg = std::borrow::Cow::Borrowed(cfg);
     }
+    // A state names only vertices of its own graph, else a rerun cannot compare with it.
+    assert!(own_vertices(&back, &()), "a checkpoint names a vertex beyond its graph");
     back
 }
 
@@ -159,18 +161,46 @@ pub(super) fn renumbered<'a>(m: &Machine<'a>, map: Vec<u32>) -> Option<Machine<'
     Some(back)
 }
 
-/// Whether `m` and `v` name only vertices of `m`'s graph: none [`NodeId::FOREIGN`] marked.
+/// Whether `m` and `v` name only vertices of `m`'s graph: none [`NodeId::FOREIGN`] marked. Kept
+/// effects of calls are left out: a rejoined end holds the rerun's own, and the ones carried from
+/// the run before name that run's vertices until a replay moves them ([`Machine::moved_memo`]).
 ///
 /// [`NodeId::FOREIGN`]: crate::engine::env::NodeId::FOREIGN
 pub(super) fn own_vertices<T: serde::Serialize + serde::de::DeserializeOwned>(m: &Machine, v: &T) -> bool {
     let all: Vec<u32> = (0..m.out.graph.len() as u32).collect();
     let mut m = m.clone();
     m.out.graph = Default::default();
+    (m.memos, m.memo_codes, m.memo_seen, m.memo_carry) = Default::default();
     let fine = |b: Option<Result<Vec<u8>, postcard::Error>>| b.is_some_and(|b| b.is_ok());
     let write = |w: &dyn Fn() -> Result<Vec<u8>, postcard::Error>| {
         fine(crate::engine::env::renumbered(all.clone(), || crate::fixed::shared::with_states(w)))
     };
     write(&|| postcard::to_allocvec(&m)) && write(&|| postcard::to_allocvec(v))
+}
+
+/// `a`, a seeded rerun's ([`crate::analysis::graph::DependencyGraph::seed`]), with only the
+/// vertices it made, numbered in the order it made them: what every reader of an analysis
+/// takes a vertex's number for. One that names a vertex the run never made keeps every
+/// seeded one after the made ones: such a vertex is a site of the last run's, never lost.
+pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
+    let Some(mut map) = a.graph.compaction() else { return };
+    let graph = std::mem::take(&mut a.graph);
+    let back = renumbered_value(&*a, map.clone()).or_else(|| {
+        let mut next = graph.made() as u32;
+        map.iter_mut().filter(|a| **a == u32::MAX).for_each(|a| (*a, next) = (next, next + 1));
+        renumbered_value(&*a, map.clone())
+    });
+    match back {
+        Some(mut back) => {
+            // What is not stored names no vertex: kept as it is.
+            back.timings = std::mem::take(&mut a.timings);
+            (back.started, back.caching, back.run, back.since) = (a.started, a.caching, a.run, a.since.take());
+            (back.build_pending, back.build_files) = (a.build_pending.take(), std::mem::take(&mut a.build_files));
+            *a = back;
+            a.graph = graph.compacted(&map);
+        }
+        None => a.graph = graph,
+    }
 }
 
 /// [`renumbered`] for any value.

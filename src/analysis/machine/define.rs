@@ -554,6 +554,7 @@ impl<'a> Machine<'a> {
         // cycles that `unguarded-recursion` and `recursion` report as real.
         self.out.calls.node(name);
         self.out.calls.clear(name);
+        self.out.graph.callees_forgotten();
         // What an earlier definition was seen to reach is not this one's.
         self.out.observed.clear(name);
         for token in body {

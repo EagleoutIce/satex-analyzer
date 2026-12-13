@@ -147,6 +147,24 @@ fn rows<T: PartialEq + Clone, R: Rows<T>>(new: &R, at: &R, end: &mut R, edited: 
     true
 }
 
+/// Whether the definition and expansion rows of `end`, a later state of the run `at` is a state
+/// of, take `new`'s ([`splice_out`] with no window), tried on copies: a rejoin refused there
+/// is refused before the state it would go on from is built.
+pub(super) fn rows_take(
+    new: &crate::analysis::facts::Facts,
+    at: &crate::analysis::facts::Facts,
+    end: &crate::analysis::facts::Facts,
+) -> Result<(), &'static str> {
+    match (
+        rows(&new.defs, &at.defs, &mut end.defs.clone(), |_| true),
+        rows(&new.expansions, &at.expansions, &mut end.expansions.clone(), |_| true),
+    ) {
+        (true, true) => Ok(()),
+        (false, _) => Err("defs"),
+        (_, false) => Err("expansions"),
+    }
+}
+
 /// A list [`rows`] reads by index: a `Vec`, or a [`crate::fixed::Chunked`] checkpoints share.
 trait Rows<T> {
     fn row(&self, i: usize) -> Option<&T>;
@@ -519,7 +537,12 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         // Or both runs hold the same names here: the end's are those plus the rest's.
         (more_names || new.interner.holds(&at.interner) && at.interner.holds(&new.interner) && interner.holds(&at.interner), "names"),
         // The edited line's nodes sit at other columns: the end takes this run's; the provisional one keeps the last run's.
-        (new.graph.len() == at.graph.len() && (lax || graph.splice(&new.graph, &at.graph, span)), "graph"),
+        // Or this run was seeded with the last run's vertices: the end's graph is this run's and what
+        // the rest made. A rejoin joined it already ([`super::Machine::rejoin`], no window).
+        (match new.graph.holds(&at.graph) {
+            true => window.is_none() || new.graph.rejoined_alike(&at.graph, graph).map(|g| *graph = g).is_some(),
+            false => new.graph.len() == at.graph.len() && (lax || graph.splice(&new.graph, &at.graph, span)),
+        }, "graph"),
         (match (calls.spliced(&new.calls, &at.calls), observed.spliced(&new.observed, &at.observed)) {
             (Some(c), Some(o)) => {
                 (*calls, *observed) = (c, o);

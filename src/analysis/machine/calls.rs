@@ -2649,9 +2649,10 @@ impl Machine<'_> {
         let id = match self.out.graph.find(v.span, v.name, v.tag) {
             Some(id) => id,
             None => {
-                // A row names older vertices only, so the walk ends.
+                // A row names vertices made before its own only, so the walk ends. Not by number:
+                // a seeded rerun makes the last run's vertices out of their numbers' order.
                 let mut older =
-                    |s: &mut Self, at: NodeId| (at < old).then(|| s.vertex_here(carry, at, moved)).flatten();
+                    |s: &mut Self, at: NodeId| (at != old).then(|| s.vertex_here(carry, at, moved)).flatten();
                 let within = match v.within {
                     Some(w) => Some(older(self, w)?),
                     None => None,

@@ -56,8 +56,10 @@ impl Machine<'_> {
     /// the call vertex and the definition it runs.
     pub(super) fn note_call(&mut self, sym: Sym, span: Span) -> (NodeId, Option<NodeId>) {
         let defs = self.env.link_defs(sym);
-        let node = self.site_vertex(VertexTag::MacroCall, sym, span, &defs);
-        if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.building_kernel) {
+        let (node, met) = self.site_vertex_met(VertexTag::MacroCall, sym, span, &defs);
+        // Met in the same context within a caller of the same name: added the last time. Rows
+        // are kept only outside the kernel's build ([`DependencyGraph::call`]).
+        if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.building_kernel && !met) {
             self.out.calls.add(caller, sym);
         }
         self.observe_call(sym, span);
@@ -68,14 +70,19 @@ impl Machine<'_> {
     /// reads, made within the running call. A site met again in the same context adds nothing
     /// ([`crate::analysis::graph::DependencyGraph::call`]).
     pub(super) fn site_vertex(&mut self, tag: VertexTag, sym: Sym, span: Span, defs: &[NodeId]) -> NodeId {
-        let within = self.within.last().map(|(_, n)| *n);
+        self.site_vertex_met(tag, sym, span, defs).0
+    }
+
+    /// [`Machine::site_vertex`], and whether the call was met before in the same context.
+    fn site_vertex_met(&mut self, tag: VertexTag, sym: Sym, span: Span, defs: &[NodeId]) -> (NodeId, bool) {
+        let within = self.within.last().copied();
         if self.package_capture.is_none() {
             return self.out.graph.call(tag, sym, span, within, &self.cds, defs);
         }
         // A package being cached logs the read by name ([`Machine::link_reads`]).
-        let node = self.out.graph.push(tag, sym, span, within, &self.cds);
+        let node = self.out.graph.push(tag, sym, span, within.map(|w| w.1), &self.cds);
         self.link_reads(node, sym, defs);
-        node
+        (node, false)
     }
 
     /// A call's expansion begins: its text is what the input reads next, and calls in it are

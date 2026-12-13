@@ -756,7 +756,10 @@ impl Machine<'_> {
         // Numbered apart (the run made other vertices before): the last run's state is compared,
         // and gone on from, with each vertex renumbered by its site ([`DependencyGraph::renumbering`]).
         let was = &old.machine.out.graph;
-        let apart = self.out.graph.len() != was.len();
+        // Seeded with the last run's vertices, this run numbers them as that run does: its states
+        // compare as they are, and the graphs are told apart where the stretch is added.
+        let shared = self.out.graph.holds(was);
+        let apart = !shared && self.out.graph.len() != was.len();
         let loose = |f: crate::engine::tex::FileId| {
             self.out.files.get(usize::from(f)).is_some_and(|f| self.out.build_file(Path::new(&f.path)))
         };
@@ -782,7 +785,7 @@ impl Machine<'_> {
         }
         // Renumbering copies the last run's state whole: first what refuses without it. Only
         // bindings (their definitions' vertices), the graph and the rows read vertex numbers.
-        if apart {
+        if apart || shared {
             ahead(0)?;
             let numbered = ["bindings", "graph", "facts", "pages"];
             if let Some(d) = self.differences(&old.machine, false).into_iter().find(|d| !numbered.contains(d)) {
@@ -814,7 +817,10 @@ impl Machine<'_> {
         // is a binding), only relative to an earlier count. The end goes on with the target's count
         // and its paths' loops counted alike.
         // Numbered apart, rows came or went too: each table's are told apart where they are spliced.
-        if let Some(d) = self.differences(c, false).into_iter().find(|&d| d != "pages" && !(apart && d == "facts")) {
+        let told = apart || shared;
+        if let Some(d) =
+            self.differences(c, false).into_iter().find(|&d| d != "pages" && !(told && matches!(d, "facts" | "graph")))
+        {
             return Err(d);
         }
         let keys: std::collections::BTreeSet<i64> = self.streams.keys().chain(c.streams.keys()).copied().collect();
@@ -883,7 +889,7 @@ impl Machine<'_> {
             return Err("read log");
         }
         // The names bound otherwise ([`crate::engine::env::Env::touched`]).
-        let mut delta = self.env.differing_by(&c.env, apart);
+        let mut delta = self.env.differing_by(&c.env, told);
         let aliased = (self.env.aliases.iter().chain(&c.env.aliases))
             .filter(|(k, _)| self.env.aliases.get(k) != c.env.aliases.get(k))
             .map(|(k, _)| k.0);
@@ -958,6 +964,10 @@ impl Machine<'_> {
         }
         let (i, u) = found.ok_or(why)?;
         let target = &taking.prior.stale[i];
+        // What refuses on rows alone, before the end is built.
+        if shared {
+            provisional::rows_take(&self.out.facts, &c.out.facts, &target.machine.out.facts)?;
+        }
         let (t, drive) = match apart {
             true => {
                 let then = &target.machine.out.graph;
@@ -968,6 +978,13 @@ impl Machine<'_> {
                 t.out.graph = graph;
                 self.rows_renumbered(&old.machine, &mut t, loose)?;
                 (std::borrow::Cow::Owned(t), drive)
+            }
+            false if shared => {
+                let then = &target.machine.out.graph;
+                let mut t = target.machine.clone();
+                t.out.graph = self.out.graph.rejoined_alike(was, then).ok_or("graph numbered apart")?;
+                self.rows_renumbered(&old.machine, &mut t, loose)?;
+                (std::borrow::Cow::Owned(t), target.drive.clone())
             }
             false => (std::borrow::Cow::Borrowed(&target.machine), target.drive.clone()),
         };
@@ -1030,7 +1047,7 @@ impl Machine<'_> {
             .map_err(|_| "a file open there changed")?;
         (end.input, drive.mark) = (input, end.out.steps);
         // A vertex only the last run made may stand in the states compared, never in the end.
-        if apart && !disk::own_vertices(&end, &drive) {
+        if told && !disk::own_vertices(&end, &drive) {
             return Err("state numbered apart");
         }
         if self.cfg.verbose >= 2 {
@@ -1646,6 +1663,14 @@ impl<'a> Checkpoints<'a> {
             }
             alike = names && m.kp.holds(&end.kp);
         }
+        // A build's rerun numbers the last run's vertices as that run did, its own new ones after
+        // ([`crate::analysis::graph::DependencyGraph::seed`]): its states compare with that run's
+        // as they are, whatever else the grown `.aux` made it make first ([`Machine::rejoin`]).
+        if let Some(end) = self.end.as_ref().filter(|_| !self.meet && self.cfg.cache.rejoin) {
+            let files = &end.out.files;
+            let loose = |f: FileId| files.get(usize::from(f)).is_some_and(|f| end.out.build_file(Path::new(&f.path)));
+            m.out.graph.seed(&end.out.graph, loose);
+        }
         if let Some(carry) = carry.filter(|_| alike) {
             m.import_memos(carry);
         }
@@ -1812,7 +1837,8 @@ impl<'a> Checkpoints<'a> {
     /// `m` concluded, the run this call returns: the kept end is numbered as it is, so the next
     /// run that takes its rest names it ([`super::Since::run`]).
     fn concluded(&mut self, m: Machine<'a>, id: crate::engine::tex::FileId, source: &str) -> Analysis {
-        let analysis = m.conclude(id, source);
+        let mut analysis = m.conclude(id, source);
+        disk::compacted(&mut analysis);
         if let Some(end) = &mut self.end {
             end.out.run = analysis.run;
         }

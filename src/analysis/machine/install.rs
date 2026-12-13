@@ -675,6 +675,7 @@ will look undefined",
         }
         self.out.calls = CallGraph::default();
         self.out.observed = CallGraph::default();
+        self.out.graph.callees_forgotten();
         self.replay_calls();
         if self.cfg.verbose >= 1 && self.cfg.cache.enabled && !cacheable {
             crate::util::progress::note!(
@@ -915,6 +916,11 @@ will look undefined",
         self.site_one_ofs = Default::default();
         self.keep_site_rests();
         self.expansion_sites = Default::default();
+        // These name vertices of the kernel's graph, which is dropped: a cached kernel brings none.
+        self.site_writes = Default::default();
+        (self.written_lines, self.name_reads, self.key_names) = Default::default();
+        // Its marks count the kernel's steps: the document's start from 0 again.
+        self.loop_watch = Default::default();
         self.out.facts.spaces.clear();
         self.out.facts.kept_spaces.clear();
         self.out.facts.overfull.clear();
