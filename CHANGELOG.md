@@ -67,6 +67,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A carried replay gives definition sites their last text.** A kept call replayed from the last build run now records the text each definition site it met was given, as a full run does.
 - `perf` **An uncertain command no longer copies the input stack.** Each frame is logged at its first write, and the start is rebuilt only for the rare command that chooses.
 - `fix` **The content-hash file keeps no hashes of deleted folders.** One process saved every folder's hashes into each cache folder, so the file grew past the cache's bound.
+- `perf-fix` **A rerun that cannot meet the last run drops its states at once, and every rerun says at `-vv` why it did not rejoin.** One moved build-file line no longer refuses the whole seed.
 - `perf-fix` **A rerun is seeded only when it can meet the last run.** A run that found no `.aux` is no longer a seed, so its vertices no longer pile up from run to run, and an expansion that a grown `.aux` used more often no longer refuses the rejoin. `-vv` says whether and why a rerun was seeded.
 - `perf` **A call that names a document color or forms a name from the document's text replays.** Its color uses and csname slots are made again at the replay's own call.
 - `perf` **An uncertain command's start state copies only the scans written since the last save.**

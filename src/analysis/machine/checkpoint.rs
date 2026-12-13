@@ -207,6 +207,9 @@ pub(super) struct Taking<'a> {
     skipped: u64,
     /// How many of this run's files the last run's states were matched against ([`Machine::probe_convergence`]).
     met_files: usize,
+    /// Line starts a rerun did not compare with the last run's states ([`Machine::probe_convergence`]):
+    /// while forking or scanning, and with no state of the last run there.
+    unprobed: [u32; 2],
     /// The main file's text, which a rejoined state rereads.
     source: Rc<str>,
 }
@@ -523,7 +526,13 @@ impl Machine<'_> {
     /// on alike. Alike ones are where the old run's rest could be reused. Only recorded for now.
     pub(super) fn probe_convergence(&mut self) {
         let Some(taking) = &self.checkpoints.on else { return };
-        if taking.prior.stale.is_empty() || taking.converged.is_some() || self.env.forking() || !self.scans.is_empty() {
+        if taking.prior.stale.is_empty() || taking.converged.is_some() {
+            return;
+        }
+        if self.env.forking() || !self.scans.is_empty() {
+            if let Some(t) = self.checkpoints.on.as_mut() {
+                t.unprobed[0] += 1;
+            }
             return;
         }
         // A rerun's states are kept to rejoin it ([`Machine::rejoin`]).
@@ -544,8 +553,20 @@ impl Machine<'_> {
                 ours.iter().all(|a| theirs.iter().any(|b| a.path == b.path))
             };
             if let Some(t) = self.checkpoints.on.as_mut() {
+                let had = !t.prior.stale.is_empty();
+                // The file the last of them lacks, for the note.
+                let lacked = t.prior.stale.last().and_then(|c| {
+                    let theirs = &c.machine.out.files;
+                    ours.iter().find(|a| !theirs.iter().any(|b| a.path == b.path)).map(|a| a.path.clone())
+                });
                 t.prior.stale.retain(meets);
                 t.met_files = self.out.files.len();
+                if had && t.prior.stale.is_empty() && self.cfg.verbose >= 2 {
+                    let read = lacked.unwrap_or_default();
+                    crate::util::progress::note!(
+                        "satex: rerun meets no state of the last run: it read {read}, the last run did not there"
+                    );
+                }
             }
         }
         let Some(taking) = &self.checkpoints.on else { return };
@@ -556,6 +577,9 @@ impl Machine<'_> {
         let here = files_at(&self.input, &self.out.files);
         let Some(i) = taking.prior.stale.iter().position(|c| files_at(&c.machine.input, &c.machine.out.files) == here)
         else {
+            if let Some(t) = self.checkpoints.on.as_mut() {
+                t.unprobed[1] += 1;
+            }
             return;
         };
         let (line, path) = (mouth.position().0, self.out.files[usize::from(mouth.file)].path.clone());
@@ -1461,6 +1485,8 @@ pub struct Checkpoints<'a> {
     pub skipped: u64,
     /// The runs seeded with the vertices of the run before ([`crate::analysis::graph::DependencyGraph::seed`]).
     pub seeded: u32,
+    /// Per rerun of the build, how many of the last run's states it kept to meet ([`Machine::rejoin`]).
+    pub kept: Vec<usize>,
     /// Steps the last run first took through the old text to place its checkpoints
     /// ([`Checkpoints::plant`]); none where they stood already ([`Checkpoints::place_at`]).
     pub placed: u64,
@@ -1569,6 +1595,7 @@ impl<'a> Checkpoints<'a> {
             ran: (0, 0),
             skipped: 0,
             seeded: 0,
+            kept: Vec::new(),
             placed: 0,
             end: None,
             build_started: None,
@@ -1694,6 +1721,10 @@ impl<'a> Checkpoints<'a> {
             }
             alike = names && m.kp.holds(&end.kp);
         }
+        // Whether this run numbers the last run's vertices as it did ([`crate::analysis::graph::DependencyGraph::seed`]).
+        let mut numbered_alike = false;
+        // Else a state of the last run is met only renumbered, which too big a graph refuses.
+        let too_big = self.end.as_ref().is_some_and(|e| e.out.graph.len() > self.cfg.cache.rejoin_apart as usize);
         // A build's rerun numbers the last run's vertices as that run did, its own new ones after
         // ([`crate::analysis::graph::DependencyGraph::seed`]): its states compare with that run's
         // as they are, whatever else the grown `.aux` made it make first ([`Machine::rejoin`]).
@@ -1712,6 +1743,7 @@ impl<'a> Checkpoints<'a> {
             let loose = |f: FileId| files.get(usize::from(f)).is_some_and(|f| end.out.build_file(Path::new(&f.path)));
             let (had, seeded) = (m.out.graph.len(), m.out.graph.seed(&end.out.graph, loose));
             self.seeded += u32::from(seeded.is_ok());
+            numbered_alike = seeded.is_ok();
             if self.cfg.verbose >= 2 {
                 let (n, all) = (end.out.graph.len(), m.out.graph.len());
                 match seeded {
@@ -1738,8 +1770,12 @@ impl<'a> Checkpoints<'a> {
         }
         // Not met, the last run's states go before this run, not after it: they stay where a
         // rerun may go on from them ([`Machine::rejoin`]).
-        if !self.meet && !self.cfg.cache.rejoin {
+        // Nor where no state of the last run can be met: they would only hold its memory.
+        if !self.meet && (!self.cfg.cache.rejoin || too_big && !numbered_alike) {
             old.clear();
+        }
+        if !self.meet && self.end.is_some() {
+            self.kept.push(old.len());
         }
         let next = m.out.steps + self.every;
         let edited = edit.as_ref().map(|(path, _)| path.clone());
@@ -1789,6 +1825,7 @@ impl<'a> Checkpoints<'a> {
             rejoined: None,
             skipped: 0,
             met_files: 0,
+            unprobed: [0; 2],
             source: Rc::from(source),
         };
         m.checkpoints.on = Some(Box::new(taking));
@@ -1824,6 +1861,17 @@ impl<'a> Checkpoints<'a> {
         let after = crate::project::overlay::log(false);
         if let Some(taking) = m.checkpoints.on.take() {
             let mut taking = *taking;
+            if self.cfg.verbose >= 2
+                && taking.prior.steps > 0
+                && taking.prior.end.is_none()
+                && self.cfg.cache.rejoin
+                && skipped == 0
+            {
+                let ([forking, unmet], left) = (taking.unprobed, taking.prior.stale.len());
+                crate::util::progress::note!(
+                    "satex: rerun not rejoined: line starts unprobed {forking} forking or scanning, {unmet} at no state of the last run, {left} of its states left"
+                );
+            }
             self.hooks.provisional = taking.provisional.take().map(|(.., then)| then);
             (self.list, self.log, self.every) = (taking.list, taking.log, taking.every);
             self.converged = taking.converged;
@@ -2008,6 +2056,7 @@ impl<'a> Checkpoints<'a> {
             rejoined: None,
             skipped: 0,
             met_files: 0,
+            unprobed: [0; 2],
             source: Rc::from(source),
         }));
         m.run_guarded();

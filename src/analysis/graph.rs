@@ -735,7 +735,7 @@ impl DependencyGraph {
     /// Seeds this graph, a build rerun's at the state it resumed from, with the vertices of the
     /// last run's `end` past that state: each keeps its number, unmade until this run makes it
     /// at its site, or in a `loose` file (a build file, whose lines move) as the k-th of its kind
-    /// ([`Seed::loose`]). `false`, with nothing seeded, where this graph is not where `end`'s began.
+    /// ([`Seed::loose`]). Refused, with nothing seeded, where this graph is not where `end`'s began.
     pub(crate) fn seed(&mut self, end: &Self, loose: impl Fn(FileId) -> bool) -> Result<(), &'static str> {
         let n = self.vertices.len();
         let site = |v: &Vertex| (v.span, v.name, v.tag);
@@ -749,9 +749,6 @@ impl DependencyGraph {
         }
         if !self.vertices.differing(&end.vertices, |a, b| a.is_none() || a.map(kin) == b.map(kin)).is_empty() {
             return Err("the resumed vertices are not the end's first");
-        }
-        if end.vertices.iter_from(n).any(|v| self.sites.get(&site(v)).is_some()) {
-            return Err("a site of the end's later vertices has one here");
         }
         let mut seed = self.seed.take().map_or_else(
             || Box::new(Seed { lo: n as u32, made: n as u32, ..Default::default() }),
@@ -769,8 +766,15 @@ impl DependencyGraph {
                 self.vertices[i] = v.clone();
             }
         }
+        // A later vertex's site may name one here already: in a build file the last run made an
+        // unmade one at another line, then a new one at the line that one stood for
+        // ([`DependencyGraph::make`]). An unmade one gives up the site, a made one keeps it.
         for (k, v) in end.vertices.iter_from(n).enumerate() {
-            self.sites.insert_mut(site(v), NodeId::at(n + k));
+            let made =
+                |id: NodeId| id.0 < seed.lo || seed.stamps.get((id.0 - seed.lo) as usize).is_none_or(|&s| s != UNMADE);
+            if !self.sites.get(&site(v)).is_some_and(|&id| made(id)) {
+                self.sites.insert_mut(site(v), NodeId::at(n + k));
+            }
             self.edges.push_vertex();
             self.vertices.push(v.clone());
             seed.stamps.push(UNMADE);
@@ -1638,5 +1642,29 @@ mod seeded {
         assert_eq!(g.find(at(7, 5), Sym(5), VertexTag::MacroCall), Some(a));
         assert_eq!(call(&mut g, 7, 5, 5), a, "met again: the same vertex");
         assert_eq!(g.made(), 1);
+    }
+
+    /// Intuition: a seeded run makes an unmade build-file vertex at another line (the lines
+    /// moved), which frees the line it stood for, then a new vertex at that line. The next run
+    /// resumes from a state of that run taken before, where the line still names the unmade one:
+    /// seeding it with the end must hand the line to the end's new vertex, not refuse. Bug
+    /// pinned: such a site refused the whole seed ("a site of the end's later vertices has one
+    /// here"), so a thesis's fourth run fell back to renumbering and was refused as too big.
+    #[test]
+    fn a_seed_takes_a_site_an_unmade_vertex_named_at_the_resumed_state() {
+        let mut before = DependencyGraph::default();
+        let x = call(&mut before, 7, 4, 5);
+        let mut end = DependencyGraph::default();
+        assert!(end.seed(&before, |f| f == 7).is_ok());
+        let resumed = end.clone();
+        assert_eq!(call(&mut end, 7, 3, 5), x, "the first of its kind, a line up");
+        let y = call(&mut end, 7, 4, 5);
+        assert_eq!(y, NodeId::at(1), "its old line is new");
+        let mut g = resumed;
+        assert_eq!(g.seed(&end, |f| f == 7), Ok(()));
+        assert_eq!(g.len(), 2);
+        assert_eq!(call(&mut g, 7, 3, 5), x);
+        assert_eq!(call(&mut g, 7, 4, 5), y, "numbered as the last run did");
+        assert_eq!(g.made(), 2);
     }
 }

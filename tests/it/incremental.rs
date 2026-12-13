@@ -2672,8 +2672,12 @@ fn a_build_whose_first_run_interprets_the_kernel_rejoins_as_one_that_loads_it() 
 /// A thesis-like build: chapters `\include`d from `segments/<name>/`, an `.aux` each that grows
 /// (label `two:<name>` once `one` stands), references across chapters. Gives per mode
 /// (`rejoin` off, on) what the build said, its graph and facts, its final vertex count and the
-/// steps the last rejoin skipped, with the build's runs and those seeded.
-fn thesis(rejoin: bool) -> (Vec<String>, (usize, std::collections::BTreeSet<String>, [usize; 3]), u64, (u32, u32)) {
+/// steps the last rejoin skipped, with the build's runs and those seeded, and per rerun the
+/// last run's states it kept to meet. `apart` bounds the graph a rejoin renumbers.
+fn thesis(
+    rejoin: bool,
+    apart: u32,
+) -> (Vec<String>, (usize, std::collections::BTreeSet<String>, [usize; 3]), u64, (u32, u32), Vec<usize>) {
     let dir =
         crate::support::tmp_root().join(format!("incremental-thesis-{}-{}", std::process::id(), THREAD.with(|t| *t)));
     let _ = std::fs::remove_dir_all(&dir);
@@ -2701,11 +2705,13 @@ fn thesis(rejoin: bool) -> (Vec<String>, (usize, std::collections::BTreeSet<Stri
     std::fs::write(&main, &text).unwrap();
     let mut cfg = crate::support::config();
     (cfg.cache.rejoin, cfg.limits.checkpoint_steps, cfg.limits.checkpoints) = (rejoin, 1, 64);
+    cfg.cache.rejoin_apart = apart;
     let mut checkpoints = Checkpoints::new(&cfg);
     let a = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
     satex::project::overlay::clear();
     let _ = std::fs::remove_dir_all(&dir);
-    (said_but_steps(&a), graph_and_facts(&a), checkpoints.skipped, (a.build_runs, checkpoints.seeded))
+    let kept = checkpoints.kept.clone();
+    (said_but_steps(&a), graph_and_facts(&a), checkpoints.skipped, (a.build_runs, checkpoints.seeded), kept)
 }
 
 /// A thesis's rerun meets the run before by the numbers it seeded from it, and no run is seeded
@@ -2720,10 +2726,25 @@ fn a_thesis_rerun_rejoins_by_shared_numbers() {
     if !installed() {
         return;
     }
-    let (said, graph, _, _) = thesis(false);
-    let (joined_said, joined_graph, skipped, (runs, seeded)) = thesis(true);
+    let apart = crate::support::config().cache.rejoin_apart;
+    let (said, graph, ..) = thesis(false, apart);
+    let (joined_said, joined_graph, skipped, (runs, seeded), _) = thesis(true, apart);
     assert!(skipped > 0, "the last run did not rejoin the run before");
     assert_eq!(seeded, runs - 2, "seeded otherwise than every run after the second");
     assert_eq!(joined_said, said);
     assert_eq!(joined_graph, graph);
+}
+
+/// A rerun keeps the last run's states only where it can meet one: numbered as that run did
+/// (seeded), or renumbering a graph small enough. Pins memory a thesis held for nothing: its
+/// rerun after the first run, not seeded, with a graph too big to renumber, kept every state of
+/// the run before all run long beside its own (a gigabyte more at once on a 100-page thesis).
+#[test]
+fn a_rerun_keeps_no_state_of_the_last_run_it_cannot_meet() {
+    if !installed() {
+        return;
+    }
+    let (.., kept) = thesis(true, 0);
+    assert_eq!(kept.first(), Some(&0), "the unseeded rerun kept states it can only renumber");
+    assert!(kept.get(1).is_some_and(|&k| k > 0), "the seeded rerun kept none to meet: {kept:?}");
 }
