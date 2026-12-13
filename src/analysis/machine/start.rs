@@ -4,7 +4,19 @@ use super::*;
 
 /// The names a machine holds, the first after the empty one whatever the engine. No file can
 /// spell the odd ones with the catcodes a run starts with.
-const FIRST_NAMES: [&str; 8] = [
+///
+/// Those a learned run's writes are named by (`calls::HANDED`) are among them: made when one is
+/// first learned, they numbered every later name by how the calls before were run.
+const FIRST_NAMES: [&str; 17] = [
+    "\u{2}handed argument:0",
+    "\u{2}handed argument:1",
+    "\u{2}handed argument:2",
+    "\u{2}handed argument:3",
+    "\u{2}handed argument:4",
+    "\u{2}handed argument:5",
+    "\u{2}handed argument:6",
+    "\u{2}handed argument:7",
+    "\u{2}handed argument:8",
     "\u{2}notexpanded:",
     "par",
     END_TEMPLATE,
@@ -51,7 +63,7 @@ impl<'a> Machine<'a> {
         let resolver = Resolver::for_project(cfg, &project);
         let engine = plugins.engine;
         let (mut interner, env) = Self::initex(cfg, engine);
-        let [dont_expand, par, end_template, unknown, unknown_digits, unknown_more, pseudo_file, output_sym] =
+        let [.., dont_expand, par, end_template, unknown, unknown_digits, unknown_more, pseudo_file, output_sym] =
             FIRST_NAMES.map(|name| interner.intern(name));
         // No format yet: INITEX's table. A format installs its own.
         let mut catcodes = CatcodeTable::initex();

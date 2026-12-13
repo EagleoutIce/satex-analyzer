@@ -3190,7 +3190,8 @@ fn a_replayed_expl3_call_adds_the_variables_its_run_added() {
     });
     let _ = std::fs::remove_file(&path);
     assert!(kept.call_memo[1] > 0, "nothing replayed: {:?}", kept.call_memo);
-    let vars = |a: &Analysis| a.facts.vars.iter().map(|v| (v.name, v.span)).collect::<Vec<_>>();
+    let vars =
+        |a: &Analysis| a.facts.vars.iter().map(|v| (a.interner.name(v.name).to_string(), v.span)).collect::<Vec<_>>();
     assert!(!vars(&ran).is_empty(), "the calls set variables of the document");
     assert_eq!(vars(&kept), vars(&ran));
 }

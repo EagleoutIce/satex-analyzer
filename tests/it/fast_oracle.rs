@@ -19,7 +19,10 @@ fn fnv(bytes: &[u8]) -> u64 {
 /// What a run leaves, as text: diagnostics in order, definitions, expansions and occurrences
 /// in order (their counts included), the dependency graph and the call graphs.
 fn digest(a: &Analysis) -> Vec<String> {
-    let mut rows = crate::determinism::rows(a);
+    // The names in the order they were numbered, first: one numbered early shifts all after it.
+    let name = |i: usize| a.interner.name(satex::engine::tex::Sym(i as u32));
+    let mut rows: Vec<String> = (0..a.interner.len()).map(|i| format!("name|{i}|{}", name(i))).collect();
+    rows.extend(crate::determinism::rows(a));
     rows.extend(crate::determinism::facts(a));
     let bytes = |what: &str, b: postcard::Result<Vec<u8>>| format!("{what}|{:x}", fnv(&b.expect("serializable")));
     // The facts the rows above do not spell out, each as a sorted row or a digest of its own.
@@ -38,7 +41,9 @@ fn digest(a: &Analysis) -> Vec<String> {
     // from its record shows here first.
     rows.push(format!("limits|{:?}", a.limits.iter().map(|l| (l.key, l.count)).collect::<Vec<_>>()));
     rows.push(format!("paths|{}|{}", a.peak_paths, a.exhausted));
-    rows.push(format!("memo|{:?}", a.call_memo));
+    // Kept, replayed, steps saved. The fourth counts the names the ended records read: the work of
+    // records, which a call the tier takes has none of.
+    rows.push(format!("memo|{:?}", &a.call_memo[..3]));
     // Each vertex with its edges, so a difference names the site; then the rest of the graph.
     let name = |v: &satex::analysis::graph::Vertex| a.interner.name(v.name).to_string();
     rows.extend(a.graph.vertices.iter().enumerate().map(|(i, v)| {
@@ -212,6 +217,18 @@ fn calls_the_memo_would_keep_agree() {
     }
     let pre = "\\count1=0 \\def\\set#1{\\expandafter\\def\\csname k#1\\endcsname{#1}\\advance\\count1 1 }\\def\\get#1{\\csname k#1\\endcsname}\n\\def\\many{\\set a\\set b\\get a\\get b\\ifnum\\count1<60 \\expandafter\\many\\fi}";
     agree("memo", &doc(pre, "\\many \\set a \\get a \\the\\count1"));
+}
+
+/// Intuition: a definition whose runs all stay short gets no kept effect, so its calls at a
+/// command's head are the tier's. Those of one worth a record stay the call memo's.
+/// Bug pinned: while the call memo was on, the tier refused every call at a command's head, also
+/// of definitions the memo had given up on, and each of them ran through the full machine.
+#[test]
+fn calls_the_memo_gave_up_on_agree() {
+    let short = r"\def\add#1{\advance\count2 by #1 }\def\twice#1{\add{#1}\add{#1}}";
+    let long = r"\def\fill#1{\count4=0 \loop\advance\count4 by 1 \ifnum\count4<80 \repeat\count6=#1 }";
+    let body = [r"\add3\twice5", r"\fill7\add1", r"\begingroup\twice2\endgroup"].join("\n").repeat(40);
+    agree("memo_gave_up", &doc(&format!("{short}\n{long}"), &body));
 }
 
 /// Intuition: with `\advance` run by the tier, a loop's whole round is one run, and the write

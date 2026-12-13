@@ -163,6 +163,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `perf` **The fast path of the expansion loop runs inside commands too.** The text of an `\edef`, a `\csname` name and a number are read in one go, and a macro whose calls proved to be worth no kept effect no longer takes the slow path. A picture-heavy thesis costs 13 % fewer instructions per rerun, a document of long token scans a third fewer.
 - `perf` **Calls that pass expl3 variables in the document replay.** A kept call adds the variable rows its run added, so it no longer runs again for them: about 8 % fewer steps over a four-run thesis build and 20 % fewer in a TikZ sankey diagram. The debug setting `limits.call_memo_verify` and the unused `cache.reruns` are gone.
 - `perf` **Calls that write a name globally and then locally replay.** The kept effect assigns both, the global value first, as the save stack held them. pgf's path processing (rounded corners, shapes) no longer runs in full each time: about 1.5 % fewer steps in a thesis's first run, 2 % in a TikZ sankey diagram.
 - `perf` **Calls that change a category replay at another line.** A kept call makes its catcode occurrences again where the replaying call stands, so key setters and TikZ shapes called from many lines no longer run in full: about 1 % fewer tokens in a thesis's first run.

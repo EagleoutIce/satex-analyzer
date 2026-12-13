@@ -752,6 +752,8 @@ pub(crate) struct MemoCode {
     rounds: u8,
     /// Lookups that found no kept effect since the last that found one.
     dry: u32,
+    /// A recorded run met an undecided choice.
+    forked: bool,
 }
 
 /// Whether `b` holds a token at one of `spans`.
@@ -940,7 +942,8 @@ enum Written {
     Any,
 }
 
-/// The name a learned run wrote that it was handed as argument `i`, spelled `HANDED` and `i`.
+/// The name a learned run wrote that it was handed as argument `i`, spelled `HANDED` and `i`:
+/// numbered at every machine's start (`start::FIRST_NAMES`).
 const HANDED: &str = "\u{2}handed argument:";
 
 /// The key under which a definition's learned runs are stored.
@@ -2016,7 +2019,7 @@ impl Machine<'_> {
             steps >= u64::from(self.limits.call_memo_steps)
                 && self.keep_memo(&rec, &start, steps, Some((closer, rest.into())))
         });
-        self.memo_verdict(&rec.code, kept);
+        self.memo_verdict(&rec.code, kept, self.learn_forks != rec.forks_at);
         for rec in Rc::make_mut(&mut self.call_recs) {
             if ends(rec) && rec.memo.is_some() {
                 Rc::make_mut(rec).memo = None;
@@ -2032,14 +2035,31 @@ impl Machine<'_> {
     /// preamble's facts go into package caches, which a replay must not tell
     /// apart from a read.
     fn memo_records(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> bool {
-        if !(self.step_depth == 1
-            && self.package_capture.is_none()
+        self.step_depth == 1 && self.memo_worth(code)
+    }
+
+    /// Whether the fast tier may take a command that calls `code`. It keeps no record of the
+    /// call, which a run that meets an undecided choice is cut short by ([`Machine::learned_cut`]),
+    /// so only a definition whose recorded runs met none, and whose effects the call memo gave up
+    /// on, is the tier's.
+    pub(super) fn memo_skips(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> bool {
+        let known = |m: &Self| m.memo_codes.get(&code_id(code, &m.out.files)).is_some_and(|c| !c.forked);
+        self.building_kernel || self.memo_place() && known(self) && !self.memo_worth(code)
+    }
+
+    /// Whether calls are recorded for kept effects where the input stands.
+    fn memo_place(&mut self) -> bool {
+        self.package_capture.is_none()
             && !self.in_preamble()
             && self.limits.call_memo_steps > 0
             && self.budget.is_none()
             && self.cacheable_load.is_none()
-            && !self.cfg.trace)
-        {
+            && !self.cfg.trace
+    }
+
+    /// [`Machine::memo_records`] wherever the call is read.
+    fn memo_worth(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> bool {
+        if !self.memo_place() {
             return false;
         }
         let probes = self.limits.call_memo_probes;
@@ -2304,7 +2324,7 @@ impl Machine<'_> {
     fn end_memo_run(&mut self, rec: &CallRec, start: &MemoStart, clean: bool) {
         let steps = self.memo_steps(start, true);
         let kept = clean && steps >= u64::from(self.limits.call_memo_steps) && self.keep_memo(rec, start, steps, None);
-        self.memo_verdict(&rec.code, kept);
+        self.memo_verdict(&rec.code, kept, self.learn_forks != rec.forks_at);
     }
 
     /// The steps a run since `start` stands for: all it counted but its last read where the
@@ -2316,14 +2336,16 @@ impl Machine<'_> {
     }
 
     /// Counts a recorded run of `code` as kept or missed ([`Self::memo_records`]).
-    fn memo_verdict(&mut self, code: &Rc<crate::engine::tex::MacroDef>, kept: bool) {
+    fn memo_verdict(&mut self, code: &Rc<crate::engine::tex::MacroDef>, kept: bool, forked: bool) {
         let entry = self.memo_codes.entry(code_id(code, &self.out.files)).or_insert_with(|| MemoCode {
             misses: 0,
             kept: 0,
             refused: 0,
             rounds: 0,
             dry: 0,
+            forked: false,
         });
+        entry.forked |= forked;
         match kept {
             true => entry.kept += 1,
             false => entry.misses = entry.misses.saturating_add(1),

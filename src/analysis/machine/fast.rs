@@ -569,9 +569,12 @@ impl Machine<'_> {
         };
         // Each token's kind is looked up once: the run hands it on to what expands it.
         let mut kind = self.fast_kind(t);
-        // A call at a command's head is the call memo's: it keeps or replays the call's effect.
-        let memo_head = head && !self.building_kernel && self.limits.call_memo_steps > 0;
-        if matches!(kind, Kind::Plain | Kind::Stores(_) | Kind::No) || (memo_head && matches!(kind, Kind::Macro(_))) {
+        // A call at a command's head whose effect may be kept or replayed is the call memo's.
+        if match &kind {
+            Kind::Plain | Kind::Stores(_) | Kind::No => true,
+            Kind::Macro(m) => head && !self.memo_skips(m),
+            _ => false,
+        } {
             return false;
         }
         // Most commands at the head are none of the tier's: the state is looked at for the others.
@@ -602,7 +605,7 @@ impl Machine<'_> {
                 }
                 kind = self.fast_kind(t);
                 match &kind {
-                    Kind::Macro(_) if memo_head => break,
+                    Kind::Macro(m) if head && !self.memo_skips(m) => break,
                     Kind::Macro(m) if head || !m.protected => {}
                     // `\the` read straight from an `\edef` body leaves its text unexpanded (tex.web
                     // § 478): the body's scan takes it, so a run goes on only up to it.
