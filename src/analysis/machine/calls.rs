@@ -1052,10 +1052,7 @@ impl Machine<'_> {
             let (a, b) = (&self.call_recs[n - 2], &self.call_recs[n - 1]);
             a.base == b.base && Rc::ptr_eq(&a.code, code) && Rc::ptr_eq(&b.code, code)
         };
-        let learn = !round
-            && self.step_depth == 1
-            && self.learns()
-            && !self.call_runs.get(&learned_key(code, &self.out.files)).is_some_and(|r| r.leaky);
+        let learn = !round && self.step_depth == 1 && self.teaches(code);
         let memo = head && !round && self.memo_records(code) && self.memo_seen(code, args);
         // No entry where none can be recorded: a missing one reads as empty. A site that has
         // its runs, or is leaky, is decided: a lookup, no write.
@@ -2038,13 +2035,19 @@ impl Machine<'_> {
         self.step_depth == 1 && self.memo_worth(code)
     }
 
-    /// Whether the fast tier may take a command that calls `code`. It keeps no record of the
-    /// call, which a run that meets an undecided choice is cut short by ([`Machine::learned_cut`]),
-    /// so only a definition whose recorded runs met none, and whose effects the call memo gave up
-    /// on, is the tier's.
+    /// Whether the fast tier may take a command that calls `code`: it leaves no record of the call.
+    /// Missed is one the call memo would keep an effect from, and one its definition would learn
+    /// from, which cuts a run that meets undecided choices ([`Machine::learned_cut`]).
     pub(super) fn memo_skips(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> bool {
-        let known = |m: &Self| m.memo_codes.get(&code_id(code, &m.out.files)).is_some_and(|c| !c.forked);
-        self.building_kernel || self.memo_place() && known(self) && !self.memo_worth(code)
+        self.building_kernel
+            || !self.teaches(code)
+                && !self.memo_codes.get(&code_id(code, &self.out.files)).is_some_and(|c| c.forked)
+                && !self.memo_worth(code)
+    }
+
+    /// Whether a run of `code` may still teach its definition, or be cut by what it taught.
+    fn teaches(&self, code: &Rc<crate::engine::tex::MacroDef>) -> bool {
+        self.learns() && !self.call_runs.get(&learned_key(code, &self.out.files)).is_some_and(|r| r.leaky)
     }
 
     /// Whether calls are recorded for kept effects where the input stands.

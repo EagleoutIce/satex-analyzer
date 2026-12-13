@@ -352,6 +352,10 @@ impl Machine<'_> {
     }
 
     fn fast_kind(&self, t: Token) -> Kind {
+        // An engine input's character: its read is a fact of the full machine's ([`Machine::ambient_read`]).
+        if t.span.tag().is_some() && !self.building_kernel {
+            return Kind::No;
+        }
         let s = match t.tok {
             Tok::Chr(c, cat) if cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c) => {
                 return Kind::Plain;
@@ -369,8 +373,7 @@ impl Machine<'_> {
         // and what a name is formed or tested for is a fact of the full machine's
         // ([`crate::analysis::observe`]), as are a case's arms.
         if !self.building_kernel
-            && (t.span.tag().is_some()
-                || self.env.tagged(s)
+            && (self.env.tagged(s)
                 || matches!(
                     b.meaning,
                     Meaning::Primitive(P::Csname | P::If(Cond::Csname | Cond::Defined | Cond::Case))
@@ -418,12 +421,10 @@ impl Machine<'_> {
             return false;
         }
         // In a document the tier records what the full machine records ([`Machine::fast_record`]).
-        // A package being read is the full machine's: a served one runs none of it, and both must
-        // leave the same records. Stubs and calls deep in the input are its own too.
+        // Stubs and calls deep in the input are the full machine's own.
         // An operation it gave back is the full machine's next ([`Machine::take_noted`]).
         if !self.building_kernel
-            && (!self.packages.is_empty()
-                || !self.cfg.stubs.is_empty()
+            && (!self.cfg.stubs.is_empty()
                 || self.input.len() >= FULL_DEPTH
                 // Paths apart join where one steps onto another's place ([`Machine::meet`]): each step is the full machine's.
                 || !self.lone
@@ -447,8 +448,14 @@ impl Machine<'_> {
             || self.runaway != Runaway::No
             || self.cell_base.is_some()
             || !self.cds.is_empty()
-            || self.package_capture.is_some()
-            || (head && !self.suspended.is_empty()))
+            || (head && self.recorder_looks()))
+    }
+
+    /// Whether a package's recorder may act between two commands here, or a load waits to resume: only
+    /// where its file is read on ([`Machine::maybe_checkpoint`]), so not in a list with tokens left.
+    fn recorder_looks(&self) -> bool {
+        (self.package_capture.is_some() || !self.suspended.is_empty())
+            && !matches!(self.input.last(), Some(Frame::Tokens { toks, pos, .. }) if *pos < toks.len())
     }
 
     /// The lists a run reads: the token lists on top of the input, down to the first frame that is
@@ -612,6 +619,9 @@ impl Machine<'_> {
                     Kind::After | Kind::Cond(_) | Kind::Text(_) | Kind::Csname => {}
                     _ => break,
                 }
+                if head && self.may_give_back(&lists, &kind, cur) {
+                    break;
+                }
             }
             if !self.fast_op(&mut lists, std::mem::replace(&mut kind, Kind::No), t, cur, &mut steps, head) {
                 break;
@@ -654,6 +664,21 @@ impl Machine<'_> {
             (self.command_level, self.head_call) = (false, false);
         }
         true
+    }
+
+    /// Whether the operation `kind`, whose text lies at `cur`, may read operands and give them back
+    /// ([`Machine::fast_give_back`]): they go back in a list of their own. At a command's head it is the
+    /// first of its run, so the command begins where its token stood, as the full machine has it:
+    /// a loop is known by where its choices begin ([`Machine::loop_head`]).
+    fn may_give_back(&self, lists: &Lists, kind: &Kind, cur: Cur) -> bool {
+        match kind {
+            Kind::Text(_) | Kind::Csname | Kind::The => true,
+            Kind::Cond(P::If(cond)) => !matches!(cond, Cond::True | Cond::False | Cond::IfX),
+            Kind::After => get(&lists.stack, cur)
+                .and_then(|(_, c)| get(&lists.stack, c))
+                .is_some_and(|(b, c)| self.may_give_back(lists, &self.fast_kind(b), c)),
+            _ => false,
+        }
     }
 
     /// One operation of a run: [`Machine::fast_expand`] with nothing in front.
@@ -1163,6 +1188,9 @@ impl Machine<'_> {
                     _ => {
                         let Some((a, c1)) = get(&lists.stack, cur) else { return false };
                         let Some((b, c2)) = get(&lists.stack, c1) else { return false };
+                        if lists.record && (a.span.tag().is_some() || b.span.tag().is_some()) {
+                            return false;
+                        }
                         for x in [a, b] {
                             match x.tok {
                                 Tok::Cs(s)
@@ -1174,7 +1202,8 @@ impl Machine<'_> {
                             }
                         }
                         let noexpanded = self.noexpanded.take();
-                        let (ma, mb) = (self.ifx_meaning(a), self.ifx_meaning(b));
+                        // What of each meaning a package reads here is noted as the full machine notes it.
+                        let (ma, mb) = self.untracked(|m| (m.ifx_meaning(a), m.ifx_meaning(b)));
                         // A font that may not exist is perhaps `\nullfont`: the full machine asks and leaves the test open.
                         let font = |m: &Meaning| matches!(m, Meaning::Primitive(P::FontIdent(f)) if *f > 0);
                         let same = (a.tok == b.tok).then_some(true).or_else(|| self.ifx_pair(&ma, &mb));
@@ -1182,6 +1211,9 @@ impl Machine<'_> {
                             self.noexpanded = noexpanded;
                             return false;
                         };
+                        if a.tok != b.tok {
+                            self.note_compared([a, b], [&ma, &mb]);
+                        }
                         lists.align += brace(&a) + brace(&b);
                         (same, c2, 13, 2)
                     }
@@ -1331,6 +1363,7 @@ impl Machine<'_> {
         // The read of each name checks it for `\outer`, a read of its kind ([`Env::is_outer`]).
         let record = lists.record;
         let concrete = |t: &Token| match t.tok {
+            _ if record && t.span.tag().is_some() => false,
             Tok::Cs(s) => {
                 let outer = match record {
                     true => self.env.is_outer(s),
@@ -1438,6 +1471,9 @@ impl Machine<'_> {
         loop {
             let (t, next) = get(stack, cur)?;
             (cur, n, align) = (next, n + 1, align + brace(&t));
+            if log && t.span.tag().is_some() {
+                return None;
+            }
             match t.tok {
                 Tok::Cs(s) => {
                     if self.out.interner.own(s) {
@@ -1578,6 +1614,7 @@ impl Machine<'_> {
         let (close, end) = loop {
             let (x, next) = get(&lists.stack, at)?;
             let plain = match x.tok {
+                _ if lists.record && x.span.tag().is_some() => false,
                 Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
                 // tex.web § 336: an `\outer` macro in a text being absorbed is an error.
                 Tok::Cs(s) => {
@@ -1807,6 +1844,13 @@ impl Machine<'_> {
         b.filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
     }
 
+    /// Whether a read of the register `storage` is an expression over the leaves of the load being
+    /// recorded, the full machine's to keep ([`Env::scanning`]).
+    fn kept_symbolic(&self, storage: crate::engine::tex::Sym) -> bool {
+        let constant = |m: &Meaning| matches!(m, Meaning::Register(k, _) if k.is_constant());
+        self.env.symbolic() && !self.env.peek(storage.0).is_some_and(|b| constant(&b.meaning))
+    }
+
     /// The register `storage`'s binding as TeX code reads its value, logged in a document ([`Env::read_value`]).
     fn fast_value(&self, storage: crate::engine::tex::Sym) -> Option<&crate::engine::env::Binding> {
         let b = if self.building_kernel { self.env.peek(storage.0) } else { self.env.read_value(storage) };
@@ -1956,6 +2000,9 @@ impl Machine<'_> {
     fn fast_register(&mut self, lists: &mut Lists, t: Token, at: Span) -> Option<crate::engine::tex::Sym> {
         let sym = self.fast_sym(t)?;
         let storage = self.storage(sym);
+        if self.kept_symbolic(storage) {
+            return None;
+        }
         lists.refer(sym, at);
         if storage != sym {
             lists.refer(storage, at);
@@ -1970,6 +2017,9 @@ impl Machine<'_> {
             return None;
         }
         let storage = self.register_sym(RegKind::Count, index);
+        if self.kept_symbolic(storage) {
+            return None;
+        }
         lists.refer(storage, at);
         self.fast_value(storage)?.value.as_int()
     }

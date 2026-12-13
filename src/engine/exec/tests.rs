@@ -136,16 +136,8 @@ impl Machine<'_> {
                     watch.compared(a, &mb);
                     watch.compared(b, &ma);
                 }
-                let one_macro = ma.as_macro().is_some() != mb.as_macro().is_some();
-                let kind =
-                    if one_macro { crate::engine::env::ReadKind::Shape } else { crate::engine::env::ReadKind::Meaning };
-                for t in [a, b] {
-                    let sym = t.cs().or_else(|| self.active_cs(t));
-                    if let Some(sym) = sym {
-                        self.env.note_read(sym, kind);
-                    }
-                    operands.extend(sym);
-                }
+                let one_macro = self.note_compared([a, b], [&ma, &mb]);
+                operands.extend([a, b].iter().filter_map(|t| t.cs().or_else(|| self.active_cs(*t))));
                 // A macro with unknown text in it may equal another macro.
                 let vague = |m: &Meaning, me: &Self| {
                     !one_macro && m.as_macro().is_some_and(|m| me.has_unknown(&m.replacement_text))
@@ -417,6 +409,20 @@ impl Machine<'_> {
             return Meaning::Primitive(Primitive::DontExpand);
         }
         meaning
+    }
+
+    /// Notes what an `\ifx` of two tokens reads of their meanings ([`Env::note_read`]), and whether
+    /// just one is a macro: then only that is read, not its text.
+    pub(crate) fn note_compared(&mut self, tokens: [Token; 2], meanings: [&Meaning; 2]) -> bool {
+        use crate::engine::env::ReadKind;
+        let one_macro = meanings[0].as_macro().is_some() != meanings[1].as_macro().is_some();
+        let kind = if one_macro { ReadKind::Shape } else { ReadKind::Meaning };
+        for t in tokens {
+            if let Some(sym) = t.cs().or_else(|| self.active_cs(t)) {
+                self.env.note_read(sym, kind);
+            }
+        }
+        one_macro
     }
 
     pub(super) fn meaning_of(&mut self, token: Token) -> Meaning {

@@ -89,9 +89,10 @@ fn agree(name: &str, source: &str) {
     if let Some(i) = (0..on.len().max(off.len())).find(|&i| on.get(i) != off.get(i)) {
         let cut = |s: Option<&String>| s.map(|s| s.chars().take(300).collect::<String>());
         panic!(
-            "{name}: the fast tier changed the analysis at row {i}:\n on: {:?}\noff: {:?}",
+            "{name}: the fast tier changed the analysis at row {i}:\n on: {:?}\noff: {:?}\nrows before: {:#?}",
             cut(on.get(i)),
-            cut(off.get(i))
+            cut(off.get(i)),
+            (i.saturating_sub(4)..i).map(|k| cut(on.get(k))).collect::<Vec<_>>()
         );
     }
 }
@@ -536,4 +537,124 @@ fn numbers_in_numbers_are_cut_alike() {
     let chain = "\\number".repeat(2000);
     let body = format!("\\edef\\k{{{chain}7}}\\k\\def\\a{{\\number\\a}}\\a");
     agree("nestednumbers", &doc("", &body));
+}
+
+/// Intuition: a run of `\relax` does nothing but leave records, so the main loop need not come
+/// round between two of them. What the loop does there must still hold: a word waiting before the
+/// first one ends, a prefix, `\noexpand`, a math list, an alignment or a call whose text ends with
+/// one keeps its own rules, a recursion made of them is still bounded, and steps count alike.
+/// Pinned: a boundary between two commands that something waited for, skipped by whatever runs several at once.
+#[test]
+fn commands_one_after_another_agree() {
+    if !installed() {
+        return;
+    }
+    let many = "\\relax ".repeat(1500);
+    let body = format!(
+        "\\def\\r{{\\relax\\relax\\relax}}\\def\\w{{f\\relax i\\relax\\relax\\r}}\\w\\r\\w
+\\def\\g{{\\global\\relax\\relax\\def\\k{{1}}\\relax\\relax}}{{\\g}}\\k
+\\def\\n{{\\noexpand\\relax\\relax\\expandafter\\relax\\r\\relax}}\\n\\edef\\m{{\\n}}\\m
+$a\\relax\\relax^\\relax b\\r$ \\halign{{#\\relax\\relax&\\relax#\\cr a\\r&b\\relax\\relax\\cr\\relax\\relax}}
+\\def\\long{{{many}}}\\long\\r\\long
+\\newcount\\c \\def\\l{{\\relax\\relax\\relax\\advance\\c1 \\relax\\relax\\ifnum\\c<900 \\relax\\relax\\expandafter\\l\\fi\\relax\\relax}}\\l
+{{\\global\\c=-7 \\relax}}\\count2 - 12 \\advance\\count2 by -3\\relax{{\\global\\let\\z=\\r\\z}}
+\\halign{{#&#\\cr{{\\c=4 a}}\\relax{{b}}&{{\\relax{{c}}}}\\cr}}\\def\\e{{\\c=\\count2 \\c\\count2\\c5\\relax\\c 12345678901 \\relax{{\\relax}}{{{{}}\\relax}}}}\\e\\e
+\\afterassignment\\r\\c=3\\relax\\relax\\r \\let\\relay\\relax \\def\\q{{\\relay\\relay{{\\let\\relay\\r\\relay\\relay}}\\relay\\relay}}\\q\\q"
+    );
+    agree("inplace", &doc("", &body));
+}
+
+/// Intuition: a package's load is kept with what it read, and served where those reads hold again.
+/// So a load read by the tier must leave the reads the full machine leaves: the same records when it
+/// is read, the same when served from a load the other kind of run kept, and it must not be served
+/// where a meaning it read has changed. The package tests macros it made and macros of the
+/// document, counts of its own and of the document, the job's name and clock, loops and arguments.
+/// Pinned: `\ifx` in the tier noting no read of its operands, a count read there as a plain number,
+/// and a character of an engine input moved without its read.
+#[test]
+fn a_package_read_in_runs_is_kept_and_served_alike() {
+    if !installed() {
+        return;
+    }
+    let package = r"\ProvidesPackage{own}
+\newcount\own \own=3 \newcount\left@
+\def\same{\ifx\before\relax r\else\ifx\before\@empty e\else\ifx\before\twin t\else o\fi\fi\fi}
+\def\twin{x}\edef\kept{\same\same}\edef\num{\ifnum\own<\outer@ less\else more\fi\ifnum 4=\own a\fi}
+\def\pick#1#2{\ifx#1#2\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi}
+\pick\before\twin{\def\found{twin}}{\def\found{other}}\pick\twin\found{\def\no{}}{\def\yes{}}
+\def\step{\advance\left@1 \ifnum\left@<6 \expandafter\step\fi}\step
+\edef\job{\jobname}\def\test#1#2\stop{\ifx#1d\def\first{d}\else\def\first{#1}\fi\def\rest{#2}}
+\expandafter\test\job\stop \ifnum\time>700 \def\late{\number\time}\else\def\late{no}\fi
+\edef\sum{\number\own\romannumeral\left@\ifodd\outer@ odd\fi}\@for\x:=a,b,c\do{\expandafter\let\csname z\x\endcsname\own}
+\newtoks\text@ \text@{a\same}\def\cur{\the\text@}\def\cnt{\the\own}\edef\all{\cur\cur-\cnt\cnt\expandafter\empty\cur}
+\newcommand\after{}
+";
+    let dir = crate::support::tmp_root().join(format!("satex-fast-oracle-load-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temporary directory");
+    std::fs::write(dir.join("own.sty"), package).expect("own.sty");
+    let path = dir.join("doc.tex");
+    let run = |cache: &str, before: &str, fast: bool| {
+        let cfg = Config {
+            cache: Cache { dir: Some(dir.join(cache)), document: false, ..Default::default() },
+            fast,
+            ..crate::support::config()
+        };
+        crate::support::seed_kernel(&cfg);
+        let source = format!(
+            "\\documentclass{{article}}\n{before}\n\\usepackage{{own}}\n\\begin{{document}}\n\
+             \\kept\\num\\found\\first\\rest\\late\\sum\\after\\undefinedcommand\n\\end{{document}}\n"
+        );
+        std::fs::write(&path, &source).expect("doc.tex");
+        digest(&Machine::analyze(&source, Some(&path), &cfg))
+    };
+    let one = r"\def\before{x}\newcount\outer@ \csname outer@\endcsname=5 ";
+    let one = one.replace("\\newcount\\outer@ \\csname", "\\expandafter\\newcount\\csname outer@\\endcsname \\csname");
+    let (two, three) = (one.replace("{x}", "{y}"), one.replace("=5", "=2"));
+    let built = [run("full", &one, false), run("tier", &one, true)];
+    let same = |a: &[String], b: &[String], what: &str| {
+        let at = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+        let off: Vec<_> = a.iter().zip(b).skip(at.saturating_sub(3)).take(4).collect();
+        assert!(a == b, "{what}, row {at}: {} and {} rows, {off:#?}", a.len(), b.len());
+    };
+    same(&built[0], &built[1], "a load read in full and in runs");
+    for (state, before) in [("as it was", &one), ("with a macro changed", &two), ("with a count changed", &three)] {
+        let full = run("full", before, false);
+        same(&full, &run("tier", before, true), &format!("served {state}, each from its own"));
+        // Each from what the other kept.
+        same(&full, &run("full", before, true), &format!("{state}, the tier from a load read in full"));
+        same(&full, &run("tier", before, false), &format!("{state}, in full from a load read in runs"));
+        let text = |rows: &[String]| {
+            rows.iter().filter(|r| r.contains("kept") || r.contains("found")).cloned().collect::<Vec<_>>()
+        };
+        let alone = run(&format!("alone-{}", state.len()), before, false);
+        same(&text(&full), &text(&alone), &format!("{state}, served and read"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a loop is known by where its choices begin: the lists under the command that chooses.
+/// So a command that starts a choice must begin where the full machine begins it. `\setc` and `\setd`
+/// test an unknown count in each round of a loop, after a call or an `\fi` the tier takes at the
+/// command's head; `\setb` computes with it, which the runs of one call site are joined for.
+/// Pinned: the tier read on into `\ifnum`, met the unknown count and gave both back in a list of their
+/// own, so the next command began one level deeper. No round was known as the loop's and the run went on
+/// past its summary.
+#[test]
+fn choices_over_unknown_values_in_a_loop_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = r"\newcount\free \free=\pdfuniformdeviate 100 \newcount\kept \newcount\turn
+\def\seta{}\def\setb{\kept=\free \advance\kept 3 }
+\def\setc{\ifnum\free>50 \def\size{big}\else\def\size{small}\fi}
+\def\setd{\iftrue\fi\ifodd\free \def\size{odd}\else\def\size{even}\fi}
+\def\pick#1{\csname set#1\endcsname}\pick a\pick a
+\def\rounds#1{\turn=0 \loop\pick#1\advance\turn 1 \ifnum\turn<6 \repeat}
+";
+    for name in ["b", "c", "d"] {
+        let uses = format!("\\rounds {name}\\typeout{{\\the\\kept\\size}}");
+        agree(&format!("choice-pre-{name}"), &doc(&format!("{pre}{uses}"), "x"));
+        agree(&format!("choice-body-{name}"), &doc(pre, &format!("\\pick a\\pick a\\pick a {uses}\n{uses} x")));
+    }
 }
