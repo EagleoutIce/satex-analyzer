@@ -799,9 +799,19 @@ impl Machine<'_> {
                 return Err("uses not kept");
             }
             let log = taking.prior.log.get(reads..stale[i].reads).ok_or("read log")?;
-            match log.iter().all(crate::project::overlay::Read::holds) {
-                true => Ok(u),
-                false => Err("the stretch reads a changed file"),
+            match log.iter().find(|r| !r.holds()) {
+                None => Ok(u),
+                Some(r) => {
+                    if self.cfg.verbose >= 2 {
+                        let how = if r.probe { "looked for" } else { "read" };
+                        crate::util::progress::note!(
+                            "satex: rerun: the stretch to step {} {how} {}, changed since",
+                            stale[i].machine.out.steps,
+                            r.path.display()
+                        );
+                    }
+                    Err("the stretch reads a changed file")
+                }
             }
         };
         if stale.is_empty() {
@@ -837,6 +847,9 @@ impl Machine<'_> {
             false => None,
         };
         let c = renumbered.as_ref().unwrap_or(&old.machine);
+        if self.cfg.verbose >= 2 && !Rc::ptr_eq(&self.outputs, &c.outputs) && self.outputs != c.outputs {
+            self.note_outputs_apart(c);
+        }
         // The count of pages broken is the machine's own: no TeX code reads it (the page number
         // is a binding), only relative to an earlier count. The end goes on with the target's count
         // and its paths' loops counted alike.
@@ -1199,6 +1212,30 @@ impl Machine<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Says (at `-vv`) the first file written that `old` holds otherwise, and where its texts part.
+    fn note_outputs_apart(&self, old: &Machine) {
+        let mut names: Vec<&String> = self.outputs.keys().chain(old.outputs.keys()).collect();
+        names.sort();
+        names.dedup();
+        let Some(name) = names.into_iter().find(|n| self.outputs.get(*n) != old.outputs.get(*n)) else { return };
+        let text = |m: &Machine| m.outputs.get(name).cloned().flatten();
+        let (mine, theirs) = (text(self), text(old));
+        let (a, b) = (mine.as_deref().unwrap_or(""), theirs.as_deref().unwrap_or(""));
+        let line =
+            a.lines().zip(b.lines()).position(|(x, y)| x != y).unwrap_or(a.lines().count().min(b.lines().count()));
+        let at = |t: &str| t.lines().nth(line).unwrap_or("").chars().take(120).collect::<String>();
+        crate::util::progress::note!(
+            "satex: rerun: {name} written otherwise ({} vs {} lines, known {}/{}), from line {}: {} | {}",
+            a.lines().count(),
+            b.lines().count(),
+            mine.is_some(),
+            theirs.is_some(),
+            line + 1,
+            at(a),
+            at(b)
+        );
     }
 
     /// Whether the run just spliced the last run's rest or rejoined it: it then keeps a
