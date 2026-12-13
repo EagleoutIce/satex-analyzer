@@ -171,8 +171,15 @@ pub(crate) fn save_hashes(dir: &Path, bound: u64) {
         if !std::mem::take(&mut memo.dirty) {
             return;
         }
-        let mut all: StoredHashes =
-            memo.known.iter().map(|(p, (stamp, hash))| (p.display().to_string(), *stamp, *hash)).collect();
+        // Hashes of files whose folder is gone (a deleted project, a test's) are never asked again:
+        // the memo is per process, so they would pile up in every cache folder it saves to.
+        let mut live: crate::fixed::HashMap<&Path, bool> = Default::default();
+        let mut all: StoredHashes = memo
+            .known
+            .iter()
+            .filter(|(p, _)| p.parent().is_none_or(|d| *live.entry(d).or_insert_with(|| d.is_dir())))
+            .map(|(p, (stamp, hash))| (p.display().to_string(), *stamp, *hash))
+            .collect();
         all.sort();
         all
     };
