@@ -199,18 +199,26 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
 /// takes gzip (`build.py --precompress`), and pages revalidated while
 /// assets, whose names carry their content's hash, are kept for good.
 fn serve(site: &Path, listener: std::net::TcpListener, dev: Option<PathBuf>) -> Result<(), String> {
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let limit = satex::project::config::CompileConfig::default().max_request.as_u64();
     let site = site.canonicalize().map_err(|e| format!("{}: {e}", site.display()))?;
     for stream in listener.incoming().flatten() {
         let (site, dev) = (site.clone(), dev.clone());
         std::thread::spawn(move || {
-            let _ = respond(stream, &site, dev.as_deref());
+            let _ = respond(stream, &site, dev.as_deref(), port, limit);
         });
     }
     Ok(())
 }
 
-fn respond(mut stream: std::net::TcpStream, site: &Path, dev: Option<&Path>) -> std::io::Result<()> {
-    let req = http::Request::read(&stream)?;
+fn respond(
+    mut stream: std::net::TcpStream,
+    site: &Path,
+    dev: Option<&Path>,
+    port: u16,
+    limit: u64,
+) -> std::io::Result<()> {
+    let Some(req) = http::accept(&mut stream, port, limit)? else { return Ok(()) };
     let (method, path) = (req.method.as_str(), req.path.as_str());
     // a newer server asks for the port ([`take_over`])
     if method == "POST" && path == "/__satex/quit" {
@@ -297,7 +305,7 @@ fn take_over(port: &str) {
     let Ok(port) = port.parse::<u16>() else { return };
     let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { return };
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-    let _ = stream.write_all(b"POST /__satex/quit HTTP/1.0\r\n\r\n");
+    let _ = stream.write_all(format!("POST /__satex/quit HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes());
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
     if !reply.contains("x-satex-playground: quit") {

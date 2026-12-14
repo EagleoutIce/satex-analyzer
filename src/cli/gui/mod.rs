@@ -19,7 +19,7 @@
 //! - `GET /__satex/session?s=S`: held open by the worker; its end ends `S`.
 //!
 //! Only this user's browser drives it: the server binds 127.0.0.1, accepts
-//! only its own `Host` (no DNS rebinding), and wants the random token it
+//! only its own `Host` and `Origin` ([`http::accept`]), and wants the random token it
 //! printed, as a `SameSite=Strict` cookie that the first page load sets.
 
 pub mod compile;
@@ -54,6 +54,8 @@ pub struct Gui {
     said: Mutex<String>,
     /// `--config`, `--set` and the other config flags `satex gui` was given.
     flags: Vec<String>,
+    /// The bytes of the largest request taken (`compile.max_request`).
+    max_request: u64,
 }
 
 /// A language server for one page: the flags and directory of its next
@@ -88,6 +90,8 @@ pub struct Options {
     pub dev: bool,
     pub verbose: bool,
     pub flags: Vec<String>,
+    /// `compile.max_request`, in bytes.
+    pub max_request: u64,
 }
 
 pub fn run(dir: &Path, port: u16, site: Option<&Path>, options: Options) -> Result<(), String> {
@@ -112,7 +116,7 @@ pub fn run(dir: &Path, port: u16, site: Option<&Path>, options: Options) -> Resu
 impl Gui {
     /// `verbose`: the language servers' messages go to the terminal, else to a log file.
     pub fn new(dir: &Path, site: Option<&Path>, options: Options, port: u16) -> Result<Arc<Gui>, String> {
-        let Options { dev, verbose, flags, .. } = options;
+        let Options { dev, verbose, flags, max_request, .. } = options;
         let given = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
         // a file names the root document, its folder the project
         let (dir, root) = match given.is_file() {
@@ -145,6 +149,7 @@ impl Gui {
             log,
             said: Mutex::default(),
             flags,
+            max_request,
         }))
     }
 
@@ -158,12 +163,7 @@ impl Gui {
     }
 
     fn respond(&self, mut stream: TcpStream) -> std::io::Result<()> {
-        let req = http::Request::read(&stream)?;
-        // Another site's page, or one reached through another host name, gets nothing.
-        let host = req.header("host").unwrap_or_default();
-        if ![format!("127.0.0.1:{}", self.port), format!("localhost:{}", self.port)].iter().any(|h| h == host) {
-            return http::status(&mut stream, "403 Forbidden", "");
-        }
+        let Some(req) = http::accept(&mut stream, self.port, self.max_request)? else { return Ok(()) };
         let cookie = format!("{COOKIE}={}", self.token);
         let has_cookie = req.header("cookie").is_some_and(|c| c.split(';').any(|c| c.trim() == cookie));
         if req.param("token").as_deref() == Some(&self.token) {

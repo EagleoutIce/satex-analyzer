@@ -16,9 +16,26 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
+/// The next request on `stream`, which a server on `port` may answer: its own page's, or a
+/// program's on this machine. Any other is answered here and gives `None`: one that another
+/// site's page sent (`Origin`), one to another host name (DNS rebinding), one over `limit` bytes.
+pub fn accept(stream: &mut TcpStream, port: u16, limit: u64) -> std::io::Result<Option<Request>> {
+    let Some(request) = Request::read(stream, limit)? else {
+        status(stream, "413 Content Too Large", "")?;
+        return Ok(None);
+    };
+    if !request.own(port) {
+        status(stream, "403 Forbidden", "")?;
+        return Ok(None);
+    }
+    Ok(Some(request))
+}
+
 impl Request {
-    pub fn read(stream: &TcpStream) -> std::io::Result<Request> {
-        let mut reader = std::io::BufReader::new(stream.try_clone()?);
+    /// `None` when its head or its body is over `limit` bytes. The body's memory grows with
+    /// what arrives, not with what the head announces.
+    fn read(stream: &TcpStream, limit: u64) -> std::io::Result<Option<Request>> {
+        let mut reader = std::io::BufReader::new(stream.try_clone()?).take(limit);
         let mut line = String::new();
         reader.read_line(&mut line)?;
         let mut words = line.split_whitespace();
@@ -32,15 +49,32 @@ impl Request {
             if reader.read_line(&mut line)? <= 2 {
                 break;
             }
+            if reader.limit() == 0 {
+                return Ok(None);
+            }
             if let Some((k, v)) = line.split_once(':') {
                 headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
             }
         }
         let mut request = Request { method, path, query, headers, body: Vec::new() };
-        let length = request.header("content-length").and_then(|n| n.parse().ok()).unwrap_or(0);
-        request.body = vec![0; length];
-        reader.read_exact(&mut request.body)?;
-        Ok(request)
+        // a length that is no number (or past `u64`) is no length to trust
+        let length = request.header("content-length").map_or(Ok(0), str::parse::<u64>).unwrap_or(u64::MAX);
+        if length > limit {
+            return Ok(None);
+        }
+        reader.set_limit(length);
+        match reader.read_to_end(&mut request.body)? as u64 == length {
+            true => Ok(Some(request)),
+            false => Err(std::io::ErrorKind::UnexpectedEof.into()),
+        }
+    }
+
+    /// Whether it is addressed to the server on `port`, and sent by its page or by no page.
+    /// A browser names the page behind every POST, and no page can leave the name out.
+    fn own(&self, port: u16) -> bool {
+        let ours = |host: &str| ["127.0.0.1", "localhost"].iter().any(|h| host == format!("{h}:{port}"));
+        self.header("host").is_some_and(ours)
+            && self.header("origin").is_none_or(|o| o.strip_prefix("http://").is_some_and(ours))
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {

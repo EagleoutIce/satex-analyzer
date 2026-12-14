@@ -40,6 +40,8 @@ impl Gui {
         let page = r#"<main><script id="satex-play" type="application/json">{"packages":[{"id":"x"}]}</script></main>"#;
         std::fs::write(site.join("play/index.html"), page).unwrap();
         let mut child = crate::support::satex()
+            // the server's builds, its log: never the user's
+            .env("XDG_CACHE_HOME", root.join("cache-home"))
             .arg("gui")
             .arg(&dir)
             .arg("--site")
@@ -395,4 +397,46 @@ fn gui_builds_copy_ignored_inputs_but_no_build_files() {
     got.sort();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got, [".gitignore", ".latexmkrc", "fig/plot.pdf", "lib/gen.sty", "main.bbl", "main.tex"]);
+}
+
+/// Intuition: the two page servers run programs, so they answer their own page only. `accept` is
+/// the one door both go through. The hole: the playground's server took a build from any web page
+/// the developer had open, and either server set memory aside for whatever length a head named.
+#[test]
+fn a_page_server_refuses_other_pages_and_oversized_requests() {
+    use satex::cli::gui::http;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            if let Ok(Some(req)) = http::accept(&mut stream, port, 1000) {
+                let _ = http::status(&mut stream, "200 OK", "");
+                if req.path == "/quit" {
+                    return;
+                }
+            }
+        }
+    });
+    let ask = |target: &str, headers: &str, body: &str| {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let _ = stream.write_all(format!("POST {target} HTTP/1.1\r\n{headers}\r\n{body}").as_bytes());
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    };
+    let host = format!("Host: 127.0.0.1:{port}\r\n");
+    assert!(ask("/", &host, "").contains("200 OK"), "a program of this machine");
+    for page in [format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")] {
+        assert!(ask("/", &format!("{host}Origin: {page}\r\n"), "").contains("200 OK"), "{page}");
+    }
+    for page in ["https://evil.example", "null", "http://127.0.0.1:1", "http://localhost.evil.example"] {
+        assert!(ask("/", &format!("{host}Origin: {page}\r\n"), "").contains("403"), "{page}");
+    }
+    assert!(ask("/", &format!("Host: evil.example:{port}\r\n"), "").contains("403"));
+    assert!(ask("/", "", "").contains("403"), "no host");
+    assert!(ask("/", &format!("{host}Content-Length: 999999999999\r\n"), "").contains("413"));
+    assert!(ask("/", &format!("{host}Content-Length: 99999999999999999999999\r\n"), "").contains("413"));
+    assert!(ask("/quit", &format!("{host}Content-Length: 2\r\n"), "ab").contains("200 OK"));
+    server.join().unwrap();
 }

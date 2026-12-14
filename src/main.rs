@@ -424,8 +424,13 @@ fn run() -> Result<(), String> {
     #[cfg(not(target_os = "emscripten"))]
     if let Some(Command::Gui { dir, port, site, no_open, dev }) = &cli.command {
         let dir = dir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        let options =
-            satex::cli::gui::Options { open: !no_open, dev: *dev, verbose: cli.verbose > 0, flags: config_flags(&cli) };
+        let options = satex::cli::gui::Options {
+            open: !no_open,
+            dev: *dev,
+            verbose: cli.verbose > 0,
+            flags: config_flags(&cli),
+            max_request: configure(&cli, None)?.0.compile.max_request.as_u64(),
+        };
         return satex::cli::gui::run(&dir, *port, site.as_deref(), options);
     }
     // `satex new`: the project written first, then the run below reads its main file
