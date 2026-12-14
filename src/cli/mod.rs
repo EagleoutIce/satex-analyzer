@@ -2,6 +2,7 @@
 
 pub mod board;
 pub mod cache;
+pub mod clones;
 pub mod compile;
 mod graph;
 #[cfg(not(target_os = "emscripten"))]
@@ -327,6 +328,34 @@ pub enum Command {
     /// Whether each package the document loads is its newest release (`updates.index`), and
     /// with `updates.changes` what the newest defines differently, from running both.
     Updates,
+    /// Code that stands in more than one package: whole files, blocks and definitions copied, also
+    /// with names, values or comments changed, and how much each two packages share.  Reads files
+    /// as TeX's mouth does and runs none.  `satex clones --installed` compares the installed
+    /// packages, `satex clones DIR --installed` asks what DIR copies from them.
+    Clones {
+        /// Package folders, files or TEXMF trees. Compared with each other, or with `--against`
+        /// and `--installed` only with those.
+        #[arg(value_name = "PATH")]
+        paths: Vec<std::path::PathBuf>,
+        /// Compare with the installed TEXMF trees kpathsea names.
+        #[arg(long)]
+        installed: bool,
+        /// Compare with this package folder, file or TEXMF tree (repeatable).
+        #[arg(long, value_name = "PATH")]
+        against: Vec<std::path::PathBuf>,
+        /// Only what this package shares with others (repeatable).
+        #[arg(long, value_name = "NAME")]
+        package: Vec<String>,
+        /// Tokens a copy must hold, instead of `clones.min_tokens`.
+        #[arg(long, value_name = "N")]
+        min_tokens: Option<usize>,
+        /// Copies within one package too.
+        #[arg(long)]
+        within: bool,
+        /// Every row, instead of the largest `clones.rows` of each part.
+        #[arg(long)]
+        all: bool,
+    },
     /// The token stream the mouth produces.
     Tokens,
     /// Print the shell completion script: bash, zsh, fish, elvish or
@@ -520,6 +549,7 @@ impl Command {
                 | Command::Lint { chktex: true, .. }
                 | Command::Lsp { .. }
                 | Command::Gui { .. }
+                | Command::Clones { .. }
                 | Command::Completions { .. }
                 | Command::New { list: true, .. }
         ) && !matches!(self, Command::Cache { .. })
@@ -689,8 +719,8 @@ impl Command {
                 install::run(context, packages, options, out)
             }
             Command::Tokens => tokens::run(context),
-            // `main.rs` runs it with the config
-            Command::Updates => Ok(Output::Done),
+            // `main.rs` runs them with the config
+            Command::Updates | Command::Clones { .. } => Ok(Output::Done),
         }
     }
 }

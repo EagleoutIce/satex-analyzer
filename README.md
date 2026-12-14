@@ -90,6 +90,7 @@ Commands:
   compile       Build the document with its build system (arara directives, a Tectonic.toml, latexmk, or the engine) and explain each error and warning the log reports by what the analysis found there.  The build runs the project's own code and build files, so build only projects you trust
   install       Install the packages the document loads that this machine does not have.  Asks first, never elevates, and is never run by `lint --fix`
   updates       Whether each package the document loads is its newest release (`updates.index`), and with `updates.changes` what the newest defines differently, from running both
+  clones        Code that stands in more than one package: whole files, blocks and definitions copied, also with names, values or comments changed, and how much each two packages share.  Reads files as TeX's mouth does and runs none.  `satex clones --installed` compares the installed packages, `satex clones DIR --installed` asks what DIR copies from them
   tokens        The token stream the mouth produces
   completions   Print the shell completion script: bash, zsh, fish, elvish or powershell.  Values complete from the running binary.  `install [bash|zsh|fish]` registers it in that shell's startup file. Without a shell, it does so in every shell installed or in use
   lsp           A Language Server Protocol server: a thin facade over the queries and lints above, driven by `initialize`/`didOpen`/`didChange` instead of one-shot arguments.  Stdio by default, `--port` switches to TCP

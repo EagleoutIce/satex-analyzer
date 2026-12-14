@@ -121,6 +121,32 @@ With `updates.changes: true` satex also gets the newest release of each outdated
 satex updates main.tex --set updates.fetch=true --set updates.changes=true
 ```
 
+## Code packages share
+
+`satex clones` finds code that stands in more than one package. It is made for people who keep a package archive or prepare an upload. It reads the files as TeX's mouth does and runs none of them.
+
+```sh
+satex clones --installed                          # every installed package against every other
+satex clones mypackage/ --installed               # what mypackage copies from them
+satex clones mypackage.sty --against other/       # one file against one folder
+satex clones --installed --package beamer         # what beamer shares with others
+```
+
+A path is a package folder, a file, a TEXMF tree or a folder of packages. In a tree the package is the one TeX Live's database names, else the folder below the format's (`tex/latex/⟨package⟩`).
+
+The report has four parts, each largest first.
+
+- `files in several packages`: the same bytes, or the same but for comments, spaces, line ends and encoding.
+- `copied blocks`: code and definitions that stand in several packages, with package, file and lines. The percentage is the part of the smaller file. Names, values and tokens that changed are counted. A name only counts as renamed when the file defines it.
+- `packages by what they share`: each pair, with the part of the smaller package.
+- `families`: packages that share at least `clones.family_share` of the larger one.
+
+Sizes are tokens, for a block those that are equal in both places. A command, a brace and a run of text are one token each. `--min-tokens` sets the least a copy must hold. `--all` lists every row, and `--format json` gives them as records with a `kind`: `file`, `block`, `packages`, `family` and one `summary`.
+
+Copies within one package need `--within`. A `.dtx` is left out when a file docstrip wrote from it is there. Tables of data, such as character lists, are left out: few of their token windows differ in more than names and values (`clones.min_variety`). Font definitions (`*.fd`) are not read by default (`clones.files`). The last lines count what was left out, and the windows so common that not every two files were compared (`clones.partners`).
+
+Each file's hashes are kept in the cache directory under `clones`, so the next run only reads what changed and what matches.
+
 ## Command tree as JSON
 
 `satex completions json` prints the subcommands, flags, value names, possible values, query names and config keys as JSON. It is hidden from `--help`. Tools such as the web playground use it.

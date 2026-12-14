@@ -104,6 +104,7 @@ mod no_installation;
 mod observed;
 mod oracle;
 mod package_cache;
+mod package_clones;
 mod packages;
 mod paths;
 mod positions;

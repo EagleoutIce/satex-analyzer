@@ -1188,6 +1188,70 @@ impl Default for UpdatesConfig {
     }
 }
 
+/// `clones:` in `satex.yaml`: what `satex clones` reads and reports of the code packages share.
+/// A command, a brace and a run of text are one token each.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PackageClones {
+    /// Globs on the names of the files read.
+    pub files: Vec<String>,
+    /// The folders of an installed tree that are read.
+    pub folders: Vec<String>,
+    /// Globs on paths that are not read, such as the pre-releases TeX Live installs beside the releases.
+    pub ignore: Vec<String>,
+    /// Tokens a copied block or file must hold.
+    pub min_tokens: usize,
+    /// The share of matching tokens two copies need: inserted and deleted ones count against it.
+    pub similarity: f64,
+    /// The share of a copy's commands and values that may be changed.
+    pub max_changed: f64,
+    /// A stretch of 256 tokens (or a shorter file) is a table of data when fewer than this share of its
+    /// windows differ in more than their values, or fewer than half of it in more than names and
+    /// values: font shapes, character lists. Tables are no blocks, and a file that is mostly tables is
+    /// left out.
+    pub min_variety: f64,
+    /// Tokens of a window whose hash finds candidates.
+    pub seed: usize,
+    /// One window of this many is kept. Equal runs of `seed + window - 1` tokens are always found.
+    pub window: usize,
+    /// How many files with the same window one file is compared with. The report counts the windows more files share.
+    pub partners: usize,
+    /// A regex on the commands that define the name after them: a copy may rename such a name.
+    pub definers: String,
+    /// Report copies within one package too.
+    pub within: bool,
+    /// Packages that share at least this part of the larger one are one family.
+    pub family_share: f64,
+    /// The most rows each part of the text report shows. `--format json` lists all.
+    pub rows: usize,
+    /// Threads that read and compare. 0 takes half the cores.
+    pub jobs: usize,
+}
+
+impl Default for PackageClones {
+    fn default() -> Self {
+        Self {
+            files: ["sty", "cls", "def", "tex", "ldf", "cfg", "clo", "tikz", "bbx", "cbx", "lbx", "dtx"]
+                .map(|e| format!("*.{e}"))
+                .to_vec(),
+            folders: vec!["tex".into()],
+            ignore: vec!["**/latex-dev/**".into()],
+            min_tokens: 60,
+            similarity: 0.8,
+            max_changed: 0.3,
+            min_variety: 0.3,
+            seed: 12,
+            window: 13,
+            partners: 32,
+            definers: r"\\(\w*@)?(\w*def|g?let|futurelet|(re)?new\w*|provide\w*|(New|Renew|Provide|Declare)\w*|\w+_(g?set|new)\w*:\w*)".into(),
+            within: false,
+            family_share: 0.5,
+            rows: 20,
+            jobs: 0,
+        }
+    }
+}
+
 /// `playground:` in `satex.yaml`: what only the web playground reads. The
 /// analysis ignores it, and changing it starts no new run.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -2630,6 +2694,9 @@ pub struct Config {
     /// Where `satex updates` learns of new releases and gets them.
     #[serde(default)]
     pub updates: UpdatesConfig,
+    /// What `satex clones` reads and reports of the code packages share.
+    #[serde(default)]
+    pub clones: PackageClones,
     #[serde(default)]
     pub playground: PlaygroundConfig,
     /// The editor features each type plugin adds.
@@ -2700,6 +2767,7 @@ impl Default for Config {
             slice: SliceConfig::default(),
             templates: TemplatesConfig::default(),
             updates: UpdatesConfig::default(),
+            clones: PackageClones::default(),
             playground: PlaygroundConfig::default(),
             type_plugins: TypePlugins::default(),
             l3build: L3buildConfig::default(),

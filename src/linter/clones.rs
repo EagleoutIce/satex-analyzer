@@ -16,6 +16,8 @@ use crate::linter::verbatim::{self, Bodies};
 use crate::linter::{Category, Report, Rule, Severity};
 use crate::project::config::{CloneScope, Clones};
 
+pub mod tree;
+
 pub static RULES: &[Rule] = &[Rule {
     code: "clones",
     since: "0.2.0",
@@ -87,6 +89,9 @@ struct Unit {
 /// The `norm` of every value.
 const VALUE: u32 = 0;
 
+/// The `norm` of a name its own file defines, where [`tree`] looks for renamed copies.
+const NAME: u32 = u32::MAX;
+
 #[derive(Default)]
 struct Names {
     ids: HashMap<String, u32>,
@@ -109,6 +114,15 @@ impl Names {
     }
 }
 
+/// What `\ExplSyntaxOn` and `\ExplSyntaxOff` make of a character.
+const EXPL: [(char, Catcode, Catcode); 5] = [
+    ('_', Catcode::Letter, Catcode::Sub),
+    (':', Catcode::Letter, Catcode::Other),
+    ('~', Catcode::Space, Catcode::Active),
+    (' ', Catcode::Ignored, Catcode::Space),
+    ('\t', Catcode::Ignored, Catcode::Space),
+];
+
 /// Reads files into one stream of [`Unit`]s, with a cut between files.
 struct Lexer<'a> {
     cfg: &'a Clones,
@@ -119,12 +133,23 @@ struct Lexer<'a> {
     /// An ignored environment being skipped: its name, its nesting and where its units start.
     skip: Option<(u32, u32, usize)>,
     cuts: u32,
+    /// Reads package code, where `@` stays a letter.
+    packages: bool,
 }
 
 impl<'a> Lexer<'a> {
     fn new(cfg: &'a Clones) -> Lexer<'a> {
         let ignore = cfg.ignore.iter().filter_map(|p| Regex::new(&format!("^(?:{p})$")).ok()).collect();
-        Lexer { cfg, ignore, names: Names::default(), out: Vec::new(), value: None, skip: None, cuts: 0 }
+        Lexer {
+            cfg,
+            ignore,
+            names: Names::default(),
+            out: Vec::new(),
+            value: None,
+            skip: None,
+            cuts: 0,
+            packages: false,
+        }
     }
 
     /// One file, from its first line, with `body` telling where the document body is.
@@ -168,7 +193,13 @@ impl<'a> Lexer<'a> {
                             let name = scan.name(&lexeme).unwrap_or_default().to_string();
                             match name.as_str() {
                                 "makeatletter" => scan.set_cat('@', Catcode::Letter),
+                                "makeatother" if self.packages => {}
                                 "makeatother" => scan.set_cat('@', Catcode::Other),
+                                // interface3, `\\ExplSyntaxOn`: names hold `_` and `:`, `~` is the space
+                                "ExplSyntaxOn" | "ProvidesExplPackage" | "ProvidesExplClass" | "ProvidesExplFile" => {
+                                    EXPL.iter().for_each(|&(c, on, _)| scan.set_cat(c, on))
+                                }
+                                "ExplSyntaxOff" => EXPL.iter().for_each(|&(c, _, off)| scan.set_cat(c, off)),
                                 _ => {}
                             }
                             (Kind::Cs, format!("\\{name}"))
@@ -295,6 +326,13 @@ impl Pair {
     }
 }
 
+/// The runs found so far, and up to where each distance between places is searched.
+#[derive(Default)]
+struct Matches {
+    covered: HashMap<u32, u32>,
+    out: Vec<(u32, u32, u32)>,
+}
+
 /// The clone search over one stream of units.
 struct Search<'a> {
     u: &'a [Unit],
@@ -340,38 +378,47 @@ impl Search<'_> {
             }
         }
         drop(windows);
-        let mut covered: HashMap<u32, u32> = HashMap::default();
-        let mut out = Vec::new();
+        let mut found = Matches::default();
         for p in 0..n as u32 {
             let mut q = next[p as usize];
             for _ in 0..self.cfg.partners {
                 if q == u32::MAX {
                     break;
                 }
-                let d = q - p;
-                let floor = covered.get(&d).copied().unwrap_or(0);
-                if d as usize >= k && floor <= p {
-                    let mut l = 0;
-                    while p - l > floor && u[(p - l - 1) as usize].norm == u[(q - l - 1) as usize].norm {
-                        l += 1;
-                    }
-                    let mut r = 0;
-                    while ((q + r) as usize) < n
-                        && p + r < q - l
-                        && u[(p + r) as usize].norm == u[(q + r) as usize].norm
-                    {
-                        r += 1;
-                    }
-                    covered.insert(d, p + r);
-                    if (l + r) as usize >= k {
-                        out.push((p - l, q - l, l + r));
-                    }
-                }
+                self.extend(&mut found, p, q);
                 q = next[q as usize];
             }
         }
-        out.sort_unstable();
-        out
+        found.out.sort_unstable();
+        found.out
+    }
+
+    /// Whether two units match: up to their values, or the same text.
+    fn same(&self, x: u32, y: u32) -> bool {
+        let (x, y) = (self.u[x as usize], self.u[y as usize]);
+        x.kind != Kind::Cut && (x.norm == y.norm || x.exact == y.exact)
+    }
+
+    /// The maximal run through the matching windows at `p` and at `q` after it.
+    fn extend(&self, found: &mut Matches, p: u32, q: u32) {
+        let (n, k) = (self.u.len(), self.cfg.seed.max(2));
+        let d = q - p;
+        let floor = found.covered.get(&d).copied().unwrap_or(0);
+        if (d as usize) < k || floor > p {
+            return;
+        }
+        let mut l = 0;
+        while p - l > floor && self.same(p - l - 1, q - l - 1) {
+            l += 1;
+        }
+        let mut r = 0;
+        while ((q + r) as usize) < n && p + r < q - l && self.same(p + r, q + r) {
+            r += 1;
+        }
+        found.covered.insert(d, p + r);
+        if (l + r) as usize >= k {
+            found.out.push((p - l, q - l, l + r));
+        }
     }
 
     /// Matches chained across small gaps while the pair stays `similarity` alike.

@@ -1220,6 +1220,53 @@ updates:  # how satex updates learns the newest release of each package the docu
     #! affects: output
     #! example: `max_files: 20000` takes a large bundle
 
+clones:  # what satex clones reads and reports of the code packages share. A command, a brace and a run of text are one token each
+  files: ['*.sty', '*.cls', '*.def', '*.tex', '*.ldf', '*.cfg', '*.clo', '*.tikz', '*.bbx', '*.cbx', '*.lbx', '*.dtx']  # globs on the names of the files read. Font definitions (*.fd) are written by tools and left out
+    #! affects: output
+    #! example: `files: ['*.sty', '*.cls']` reads packages and classes only
+  folders: [tex]  # the folders of a TEXMF tree that are read
+    #! affects: output
+    #! example: `folders: [tex, source]` reads the sources too
+  ignore: ['**/latex-dev/**']  # globs on paths that are not read. TeX Live installs the pre-releases in latex-dev beside the releases
+    #! affects: output
+    #! example: `ignore: ['**/context/**']` leaves ConTeXt out
+  min_tokens: 60  # tokens a copied block or file must hold
+    #! affects: output
+    #! example: `min_tokens: 200` lists long copies only
+  similarity: 0.8  # the share of matching tokens two copies need. Inserted and deleted tokens count against it
+    #! affects: output
+    #! example: `similarity: 1` finds no copy with a line inserted
+  max_changed: 0.3  # the share of a copy's commands and values that may be changed
+    #! affects: output
+    #! example: `max_changed: 0` finds exact copies only
+  min_variety: 0.3  # a stretch of 256 tokens is a table of data, and no block, when fewer than this share of its windows differ in more than their values, or fewer than half of it in more than names and values
+    #! affects: output
+    #! example: `min_variety: 0` compares font shapes and character lists too
+  seed: 12  # tokens of a window whose hash finds candidates
+    #! affects: output
+    #! example: `seed: 8` finds copies with many changes close together
+  window: 13  # of this many windows in a row one is kept. Equal runs of seed + window - 1 tokens are always found
+    #! affects: output, speed
+    #! example: `window: 1` keeps every window
+  partners: 32  # how many files with the same window one file is compared with. The report counts the windows more files share
+    #! affects: output, speed
+    #! example: `partners: 200` compares all the classes made from article
+  definers: '\\(\w*@)?(\w*def|g?let|futurelet|(re)?new\w*|provide\w*|(New|Renew|Provide|Declare)\w*|\w+_(g?set|new)\w*:\w*)'  # a regex on the commands that define the name after them. A copy may rename such a name
+    #! affects: output
+    #! example: `definers: '\\[egx]?def'` follows names defined with \def only
+  within: false  # report copies within one package too
+    #! affects: output
+    #! example: `within: true` is --within
+  family_share: 0.5  # packages that share at least this part of the larger one are one family
+    #! affects: output
+    #! example: `family_share: 0.9` keeps near-complete copies only
+  rows: 20  # the most rows each part of the text report shows. --format json lists all
+    #! affects: output
+    #! example: `rows: 100` shows more without --all
+  jobs: 0  # threads that read and compare. 0 takes half the cores
+    #! affects: speed
+    #! example: `jobs: 4` leaves the other cores free
+
 docs:  # where a package's documentation is looked for and which conventions of it are read
   source_root: source  # the folder of a TDS tree that holds the documented sources
     #! affects: output

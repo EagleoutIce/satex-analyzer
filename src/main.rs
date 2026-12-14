@@ -577,6 +577,18 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     if let Some(Command::Lsp { port, host, lines, .. }) = &cli.command {
         return satex::cli::lsp::run(&cfg, cli.file.as_deref(), *port, host.as_deref(), *lines);
     }
+    if let Some(Command::Clones { paths, installed, against, package, min_tokens, within, all }) = &cli.command {
+        cfg.clones.min_tokens = min_tokens.unwrap_or(cfg.clones.min_tokens);
+        cfg.clones.within |= within;
+        let asked = satex::cli::clones::Asked { paths, installed: *installed, against, packages: package, all: *all };
+        let records = satex::cli::clones::run(&asked, &cfg)?;
+        let text = match cli.format.is_text() {
+            true => render::terminal_safe(&satex::cli::clones::text(&records, &asked, &cfg.clones)),
+            false => rendered(&records, cli, cli.link_policy(false)),
+        };
+        let _ = write!(anstream::stdout().lock(), "{text}");
+        return Ok(());
+    }
     // First start: may satex prepare caches in the background? Never for
     // `satex cache …`, which does or reports that itself.
     if !matches!(cli.command, Some(Command::Cache { .. })) {

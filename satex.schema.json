@@ -415,6 +415,185 @@
       ],
       "x-example": "`clock: 2026-09-29`\n`\\today` is September 29, 2026"
     },
+    "clones": {
+      "description": "what satex clones reads and reports of the code packages share. A command, a brace and a run of text are one token each",
+      "properties": {
+        "definers": {
+          "default": "\\\\(\\w*@)?(\\w*def|g?let|futurelet|(re)?new\\w*|provide\\w*|(New|Renew|Provide|Declare)\\w*|\\w+_(g?set|new)\\w*:\\w*)",
+          "description": "a regex on the commands that define the name after them. A copy may rename such a name",
+          "type": "string",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`definers: '\\\\[egx]?def'` follows names defined with \\def only"
+        },
+        "family_share": {
+          "default": 0.5,
+          "description": "packages that share at least this part of the larger one are one family",
+          "minimum": 0,
+          "type": "number",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`family_share: 0.9` keeps near-complete copies only"
+        },
+        "files": {
+          "default": [
+            "*.sty",
+            "*.cls",
+            "*.def",
+            "*.tex",
+            "*.ldf",
+            "*.cfg",
+            "*.clo",
+            "*.tikz",
+            "*.bbx",
+            "*.cbx",
+            "*.lbx",
+            "*.dtx"
+          ],
+          "description": "globs on the names of the files read. Font definitions (*.fd) are written by tools and left out",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`files: ['*.sty', '*.cls']` reads packages and classes only"
+        },
+        "folders": {
+          "default": [
+            "tex"
+          ],
+          "description": "the folders of a TEXMF tree that are read",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`folders: [tex, source]` reads the sources too"
+        },
+        "ignore": {
+          "default": [
+            "**/latex-dev/**"
+          ],
+          "description": "globs on paths that are not read. TeX Live installs the pre-releases in latex-dev beside the releases",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`ignore: ['**/context/**']` leaves ConTeXt out"
+        },
+        "jobs": {
+          "default": 0,
+          "description": "threads that read and compare. 0 takes half the cores",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`jobs: 4` leaves the other cores free"
+        },
+        "max_changed": {
+          "default": 0.3,
+          "description": "the share of a copy's commands and values that may be changed",
+          "minimum": 0,
+          "type": "number",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`max_changed: 0` finds exact copies only"
+        },
+        "min_tokens": {
+          "default": 60,
+          "description": "tokens a copied block or file must hold",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`min_tokens: 200` lists long copies only"
+        },
+        "min_variety": {
+          "default": 0.3,
+          "description": "a stretch of 256 tokens is a table of data, and no block, when fewer than this share of its windows differ in more than their values, or fewer than half of it in more than names and values",
+          "minimum": 0,
+          "type": "number",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`min_variety: 0` compares font shapes and character lists too"
+        },
+        "partners": {
+          "default": 32,
+          "description": "how many files with the same window one file is compared with. The report counts the windows more files share",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "output",
+            "speed"
+          ],
+          "x-example": "`partners: 200` compares all the classes made from article"
+        },
+        "rows": {
+          "default": 20,
+          "description": "the most rows each part of the text report shows. --format json lists all",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`rows: 100` shows more without --all"
+        },
+        "seed": {
+          "default": 12,
+          "description": "tokens of a window whose hash finds candidates",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`seed: 8` finds copies with many changes close together"
+        },
+        "similarity": {
+          "default": 0.8,
+          "description": "the share of matching tokens two copies need. Inserted and deleted tokens count against it",
+          "minimum": 0,
+          "type": "number",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`similarity: 1` finds no copy with a line inserted"
+        },
+        "window": {
+          "default": 13,
+          "description": "of this many windows in a row one is kept. Equal runs of seed + window - 1 tokens are always found",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "output",
+            "speed"
+          ],
+          "x-example": "`window: 1` keeps every window"
+        },
+        "within": {
+          "default": false,
+          "description": "report copies within one package too",
+          "type": "boolean",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`within: true` is --within"
+        }
+      },
+      "type": "object"
+    },
     "compile": {
       "description": "what satex compile runs and shows",
       "properties": {
