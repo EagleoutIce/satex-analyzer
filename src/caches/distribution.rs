@@ -104,8 +104,8 @@ impl Trees {
     /// Where `file` is: the first tree, in search order, that has it. A
     /// tree's `ls-R` may name a file since deleted; kpathsea passes over
     /// it to the next tree, and so does this.
-    pub fn get(&self, file: &str) -> Option<&PathBuf> {
-        self.index.get(file)?.iter().find(|path| path.is_file())
+    pub fn get(&self, file: &str) -> Option<PathBuf> {
+        self.index.tex.get(file).find(|path| path.is_file())
     }
 
     /// Where a name with folders in it is (`thumbnails/x.jpeg`): the first
@@ -114,13 +114,13 @@ impl Trees {
     /// that leaves its folder (`../x`, `/x`) is no tree's. Of the one file
     /// per name and tree the index keeps: a namesake elsewhere in the tree
     /// can hide it, and the name is then not found (as before).
-    pub fn get_under(&self, name: &str) -> Option<&PathBuf> {
+    pub fn get_under(&self, name: &str) -> Option<PathBuf> {
         use std::path::Component::Normal;
         let rel = Path::new(name);
         if !rel.components().all(|c| matches!(c, Normal(_))) {
             return None;
         }
-        self.index.get(rel.file_name()?.to_str()?)?.iter().find(|path| path.ends_with(rel) && path.is_file())
+        self.index.tex.get(rel.file_name()?.to_str()?).find(|path| path.ends_with(rel) && path.is_file())
     }
 }
 
@@ -129,7 +129,7 @@ impl Trees {
 /// once it has been built; another tree (`bibtex/bst`) walked.
 pub fn names_with(roots: &[PathBuf], dir: &str, ext: &str) -> Vec<String> {
     let names: Vec<String> = match dir {
-        "tex" => index_for(roots, None).0.keys().cloned().collect(),
+        "tex" => index_for(roots, None).0.tex.iter().map(|(name, _)| name.to_string()).collect(),
         _ => {
             let mut tree = HashMap::default();
             roots.iter().for_each(|root| walk(&root.join(dir), &mut tree));
@@ -143,7 +143,7 @@ pub fn names_with(roots: &[PathBuf], dir: &str, ext: &str) -> Vec<String> {
 
 /// Where the installation's `tex` tree has the file `name`.
 pub fn tex_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
-    index_for(roots, None).0.get(name)?.iter().find(|path| path.is_file()).cloned()
+    index_for(roots, None).0.tex.get(name).find(|path| path.is_file())
 }
 
 /// Where the first of `roots` has the file `name` under `dir`.
@@ -159,18 +159,27 @@ pub fn file_under(roots: &[PathBuf], dir: &str, name: &str) -> Option<PathBuf> {
 /// each, sorted by name.
 pub fn files_with(roots: &[PathBuf], ext: &str) -> Vec<(String, PathBuf)> {
     let (index, _) = index_for(roots, None);
-    let mut files: Vec<(String, PathBuf)> = index
-        .iter()
-        .filter(|(name, _)| name.ends_with(ext))
-        .filter_map(|(name, paths)| Some((name.clone(), paths.first()?.clone())))
-        .collect();
-    files.sort();
-    files
+    first_with(&index.tex, ext).collect()
+}
+
+fn first_with<'a>(table: &'a Table, ext: &'a str) -> impl Iterator<Item = (String, PathBuf)> + 'a {
+    let named = table.iter().filter(move |(name, _)| name.ends_with(ext));
+    named.filter_map(|(name, mut paths)| Some((name.to_string(), paths.next()?)))
+}
+
+/// The font files `name` of the trees with an `ls-R`, in search order.
+pub fn listed_fonts(roots: &[PathBuf], name: &str) -> Vec<PathBuf> {
+    index_for(roots, None).0.fonts.get(name).collect()
+}
+
+/// The trees' font files ending in `ext`, as their `ls-R` files list them, with where the first tree has each.
+pub fn fonts_with(roots: &[PathBuf], ext: &str) -> Vec<(String, PathBuf)> {
+    first_with(&index_for(roots, None).0.fonts, ext).collect()
 }
 
 /// Whether the index of `roots` (their ls-R files, the playground's bundle) names a file `name`.
 pub fn has_file(roots: &[PathBuf], name: &str) -> bool {
-    index_for(roots, None).0.get(name).is_some_and(|paths| !paths.is_empty())
+    index_for(roots, None).0.tex.get(name).next().is_some()
 }
 
 /// Which index `roots` have now: changes when they are indexed again, so a
@@ -195,8 +204,8 @@ pub fn discover(request: &Request) -> Trees {
     let index_cache = cache.as_deref().map(|dir| index_cache_file(dir, &roots));
     let distribution = Distribution {
         year: request.year.or_else(|| roots.iter().find_map(|r| year_in(r).or_else(|| released(r)))),
-        format_version: format_version(&index),
-        indexed: index.len(),
+        format_version: format_version(&index.tex),
+        indexed: index.tex.count,
         index_cached,
         index_cache,
         bundle: request.bundle.clone().filter(|b| roots.contains(b)),
@@ -305,8 +314,87 @@ fn year_in(path: &Path) -> Option<u32> {
     })
 }
 
-/// Each file name with where every tree has it, in search order.
-type Index = Arc<HashMap<String, Vec<PathBuf>>>;
+/// File names, each with the directories holding it in search order. A line a name, sorted, and
+/// looked up as it stands: a run reads the index of a whole installation and asks for a few names.
+#[derive(Default, Serialize, Deserialize)]
+struct Table {
+    /// `name`, then per directory a tab and where its line begins in `directories`.
+    names: String,
+    directories: String,
+    count: usize,
+}
+
+impl Table {
+    /// A name or directory with a tab or line break in it is no file TeX can be asked for.
+    fn new(found: HashMap<String, Vec<PathBuf>>) -> Table {
+        let plain = |text: &&str| !text.contains(['\t', '\n']);
+        let mut found: Vec<(String, Vec<PathBuf>)> = found.into_iter().filter(|(n, _)| plain(&n.as_str())).collect();
+        // A map's order is the process's: two runs would write different files.
+        found.sort();
+        let (mut table, mut begins) = (Table::default(), HashMap::default());
+        for (name, paths) in found {
+            let directories = paths.iter().filter_map(|p| p.parent()?.to_str().filter(plain));
+            let mut line = name;
+            for directory in directories {
+                let at = *begins.entry(directory.to_string()).or_insert_with(|| {
+                    let at = table.directories.len();
+                    table.directories.push_str(directory);
+                    table.directories.push('\n');
+                    at
+                });
+                line.push_str(&format!("\t{at}"));
+            }
+            line.push('\n');
+            table.names.push_str(&line);
+            table.count += 1;
+        }
+        table
+    }
+
+    fn paths<'a>(&'a self, name: &'a str, rest: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+        rest.split('\t').filter_map(move |at| {
+            let directory = self.directories.get(at.parse().ok()?..)?.split('\n').next()?;
+            Some(Path::new(directory).join(name))
+        })
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&str, impl Iterator<Item = PathBuf>)> {
+        self.names.lines().filter_map(|line| line.split_once('\t')).map(|(name, rest)| (name, self.paths(name, rest)))
+    }
+
+    fn get<'a>(&'a self, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+        let bytes = self.names.as_bytes();
+        // Line starts: the name's line begins at or after `lo` and before `hi`.
+        let (mut lo, mut hi, mut found) = (0, bytes.len(), None);
+        while lo < hi {
+            let middle = lo + (hi - lo) / 2;
+            let begin = bytes[lo..middle].iter().rposition(|&b| b == b'\n').map_or(lo, |i| lo + i + 1);
+            let end = begin + bytes[begin..].iter().position(|&b| b == b'\n').unwrap_or(bytes.len() - begin);
+            let (known, rest) = self.names[begin..end].split_once('\t').unwrap_or_default();
+            match known.cmp(name) {
+                std::cmp::Ordering::Less => lo = end + 1,
+                std::cmp::Ordering::Greater => hi = begin,
+                std::cmp::Ordering::Equal => {
+                    found = Some(rest);
+                    break;
+                }
+            }
+        }
+        found.into_iter().flat_map(move |rest| self.paths(name, rest))
+    }
+}
+
+/// What the trees of an installation hold.
+#[derive(Default, Serialize, Deserialize)]
+struct Files {
+    /// Everything under `tex`.
+    tex: Table,
+    /// The fonts of the trees with an `ls-R`. One without is walked when a font is asked for:
+    /// its stamp does not show that one came.
+    fonts: Table,
+}
+
+type Index = Arc<Files>;
 
 /// The stamp of what a tree was indexed from, so that a cached index is
 /// discarded once the installation changes.
@@ -318,12 +406,12 @@ fn tree_stamp(root: &Path) -> (u64, u64) {
 struct CachedIndex {
     version: u32,
     stamps: Vec<(String, u64, u64)>,
-    entries: Vec<(String, Vec<PathBuf>)>,
+    files: Files,
 }
 
 /// Part of the cache file name, so an index written by an older encoding is
 /// simply a different file.
-const INDEX_VERSION: u32 = 2;
+const INDEX_VERSION: u32 = 3;
 
 fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
     let joined: Vec<u8> = roots.iter().flat_map(|r| r.as_os_str().as_encoded_bytes().to_vec()).collect();
@@ -341,35 +429,24 @@ pub(crate) fn stamps_for(roots: &[PathBuf]) -> Vec<(String, u64, u64)> {
         .collect()
 }
 
-fn read_cached_index(dir: &Path, roots: &[PathBuf]) -> Option<HashMap<String, Vec<PathBuf>>> {
+fn read_cached_index(dir: &Path, roots: &[PathBuf]) -> Option<Files> {
     let bytes = std::fs::read(index_cache_file(dir, roots)).ok()?;
     let cached: CachedIndex = postcard::from_bytes(&bytes).ok()?;
-    (cached.version == INDEX_VERSION && cached.stamps == stamps_for(roots))
-        .then(|| cached.entries.into_iter().collect())
+    (cached.version == INDEX_VERSION && cached.stamps == stamps_for(roots)).then_some(cached.files)
 }
 
-fn write_cached_index(dir: &Path, roots: &[PathBuf], index: &HashMap<String, Vec<PathBuf>>) {
-    let cached = CachedIndex {
-        version: INDEX_VERSION,
-        stamps: stamps_for(roots),
-        entries: {
-            // A map's order is the process's, so the file would differ
-            // between two runs that indexed the same installation.
-            let mut entries: Vec<(String, Vec<PathBuf>)> =
-                index.iter().map(|(name, paths)| (name.clone(), paths.clone())).collect();
-            entries.sort();
-            entries
-        },
-    };
-    let Ok(bytes) = postcard::to_allocvec(&cached) else { return };
-    if std::fs::create_dir_all(dir).is_err() {
-        return;
+fn write_cached_index(dir: &Path, roots: &[PathBuf], files: Files) -> Files {
+    let cached = CachedIndex { version: INDEX_VERSION, stamps: stamps_for(roots), files };
+    if let Ok(bytes) = postcard::to_allocvec(&cached)
+        && std::fs::create_dir_all(dir).is_ok()
+    {
+        let path = index_cache_file(dir, roots);
+        let temporary = path.with_extension("tmp");
+        if std::fs::write(&temporary, &bytes).is_ok() {
+            let _ = std::fs::rename(&temporary, &path);
+        }
     }
-    let path = index_cache_file(dir, roots);
-    let temporary = path.with_extension("tmp");
-    if std::fs::write(&temporary, &bytes).is_ok() {
-        let _ = std::fs::rename(&temporary, &path);
-    }
+    cached.files
 }
 
 /// One process usually analyzes against one installation, so the last index
@@ -388,22 +465,29 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
         remember(cache_entries(), roots, &index);
         return (index, true);
     }
-    let mut index = HashMap::default();
+    let (mut tex, mut fonts) = <(HashMap<_, Vec<PathBuf>>, HashMap<_, Vec<PathBuf>>)>::default();
     // Later roots must not shadow earlier ones, so they are read in order and
     // each adds its path after the earlier ones'.
     for root in roots {
         let mut tree: HashMap<String, (u8, PathBuf)> = HashMap::default();
-        if !read_ls_r(root, &mut tree) {
-            walk(&root.join("tex"), &mut tree);
+        match std::fs::read_to_string(root.join("ls-R")) {
+            Ok(text) => {
+                let mut listed: HashMap<String, PathBuf> = HashMap::default();
+                read_ls_r(root, &text, &mut tree, &mut listed);
+                listed.into_iter().for_each(|(name, path)| fonts.entry(name).or_default().push(path));
+            }
+            Err(_) => walk(&root.join("tex"), &mut tree),
         }
         for (name, (_, path)) in tree {
-            index.entry(name).or_insert_with(Vec::new).push(path);
+            tex.entry(name).or_default().push(path);
         }
     }
-    if let Some(dir) = cache {
-        write_cached_index(dir, roots, &index);
-    }
-    let index: Index = Arc::new(index);
+    let files = Files { tex: Table::new(tex), fonts: Table::new(fonts) };
+    let files = match cache {
+        Some(dir) => write_cached_index(dir, roots, files),
+        None => files,
+    };
+    let index: Index = Arc::new(files);
     remember(cache_entries(), roots, &index);
     (index, false)
 }
@@ -453,9 +537,13 @@ fn offer(index: &mut HashMap<String, (u8, PathBuf)>, name: &str, rank: u8, path:
 }
 
 /// `ls-R` lists a directory as `./path:` followed by its entries.
-fn read_ls_r(root: &Path, index: &mut HashMap<String, (u8, PathBuf)>) -> bool {
-    let Ok(text) = std::fs::read_to_string(root.join("ls-R")) else { return false };
-    let mut current: Option<(PathBuf, u8)> = None;
+fn read_ls_r(
+    root: &Path,
+    text: &str,
+    index: &mut HashMap<String, (u8, PathBuf)>,
+    fonts: &mut HashMap<String, PathBuf>,
+) {
+    let mut current: Option<(PathBuf, Option<u8>)> = None;
     for line in text.lines() {
         if line.is_empty() || line.starts_with('%') {
             continue;
@@ -463,16 +551,19 @@ fn read_ls_r(root: &Path, index: &mut HashMap<String, (u8, PathBuf)>) -> bool {
         match line.strip_suffix(':') {
             Some(relative) => {
                 let relative = relative.trim_start_matches("./");
-                current = rank(relative).map(|rank| (root.join(relative), rank));
+                let rank = rank(relative);
+                let font = crate::engine::tfm::FONT_DIRECTORIES.iter().any(|d| relative.starts_with(d));
+                current = (rank.is_some() || font).then(|| (root.join(relative), rank));
             }
-            None => {
-                if let Some((directory, rank)) = &current {
-                    offer(index, line, *rank, directory.join(line));
+            None => match &current {
+                Some((directory, Some(rank))) => offer(index, line, *rank, directory.join(line)),
+                Some((directory, None)) if line.contains('.') => {
+                    fonts.insert(line.to_string(), directory.join(line));
                 }
-            }
+                _ => {}
+            },
         }
     }
-    true
 }
 
 /// Deep enough for `tex/latex/<bundle>/<package>/<file>` and then some.
@@ -505,8 +596,8 @@ fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>) {
 
 /// `latex.ltx` carries the format date, written as `\edef\fmtversion` with
 /// the value on the following line, plus a patch level.
-fn format_version(index: &HashMap<String, Vec<PathBuf>>) -> Option<String> {
-    let latex = index.get("latex.ltx")?.iter().find(|path| path.is_file())?;
+fn format_version(index: &Table) -> Option<String> {
+    let latex = index.get("latex.ltx").find(|path| path.is_file())?;
     let text = std::fs::read_to_string(latex).ok()?;
     let version = braced_after(&text, "\\fmtversion")?;
     Some(match braced_after(&text, "\\def\\patch@level") {
@@ -682,7 +773,7 @@ mod tests {
         std::fs::write(real.join("tex/latex/x/x.sty"), "").unwrap();
         std::fs::write(real.join("ls-R"), "./tex/latex/x:\nx.sty\n").unwrap();
         let trees = discover(&Request { roots: vec![stale, real.clone()], ..Request::default() });
-        assert_eq!(trees.get("x.sty"), Some(&real.join("tex/latex/x/x.sty")));
+        assert_eq!(trees.get("x.sty"), Some(real.join("tex/latex/x/x.sty")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -697,10 +788,61 @@ mod tests {
         std::fs::create_dir_all(&at).unwrap();
         std::fs::write(at.join("x.jpeg"), "").unwrap();
         let trees = discover(&Request { roots: vec![dir.clone()], ..Request::default() });
-        assert_eq!(trees.get_under("thumbnails/x.jpeg"), Some(&at.join("x.jpeg")));
-        assert_eq!(trees.get_under("pack/thumbnails/x.jpeg"), Some(&at.join("x.jpeg")));
+        assert_eq!(trees.get_under("thumbnails/x.jpeg"), Some(at.join("x.jpeg")));
+        assert_eq!(trees.get_under("pack/thumbnails/x.jpeg"), Some(at.join("x.jpeg")));
         assert_eq!(trees.get_under("nails/x.jpeg"), None);
         assert_eq!(trees.get_under("../thumbnails/x.jpeg"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: the index is searched as it stands in its file. Pins that the first, the last and
+    /// every name between is found with its directories in search order, that a name only beginning
+    /// like another or sorting past either end is not, and that iterating gives what asking gives.
+    #[test]
+    fn every_name_of_a_table_is_found_where_it_is() {
+        let names = ["a.sty", "ab.sty", "b-c.tex", "b.sty", "é.sty", "z"];
+        let at = |name: &str| vec![Path::new("/one").join(name), Path::new("/two/x").join(name)];
+        let table = Table::new(names.iter().map(|n| (n.to_string(), at(n))).collect());
+        assert_eq!(table.count, names.len());
+        for name in names {
+            assert_eq!(table.get(name).collect::<Vec<_>>(), at(name), "{name}");
+        }
+        for name in ["", "a", "a.st", "a.sty2", "b", "zz", "\u{1}", "/one"] {
+            assert_eq!(table.get(name).count(), 0, "{name}");
+        }
+        assert!(table.iter().all(|(name, paths)| paths.eq(at(name))));
+        assert_eq!(Table::default().get("a").count(), 0);
+    }
+
+    /// Intuition: the font index comes from the trees' `ls-R` files, kept with the index of `tex`.
+    /// A tree without one is walked on asking. Pins that a font added to such a tree is found
+    /// though the kept index is as old as before, and that the first tree still wins.
+    #[test]
+    fn fonts_come_from_the_kept_index_and_from_trees_without_a_list() {
+        let dir = std::env::temp_dir().join(format!("satex-fonts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (own, listed) = (dir.join("own"), dir.join("dist"));
+        for (tree, name) in [(&own, "mine.tfm"), (&listed, "cmr10.tfm"), (&listed, "mine.tfm")] {
+            std::fs::create_dir_all(tree.join("fonts/tfm/x")).unwrap();
+            std::fs::create_dir_all(tree.join("tex")).unwrap();
+            std::fs::write(tree.join("fonts/tfm/x").join(name), "").unwrap();
+        }
+        std::fs::write(listed.join("ls-R"), "./fonts/tfm/x:\ncmr10.tfm\nmine.tfm\n\n./doc:\nno.tfm\n").unwrap();
+        let roots = [own.clone(), listed.clone()];
+        let ask =
+            || Request { roots: roots.to_vec(), cache: true, cache_dir: Some(dir.join("cache")), ..Request::default() };
+        assert!(!discover(&ask()).distribution.index_cached);
+        cache_entries().lock().unwrap().retain(|(known, _)| known != &roots);
+        assert!(discover(&ask()).distribution.index_cached);
+        std::fs::write(own.join("fonts/tfm/x/new.tfm"), "").unwrap();
+        let locate = |name| crate::engine::tfm::locate(&dir, &roots, name, "tfm");
+        assert_eq!(locate("cmr10"), Some(listed.join("fonts/tfm/x/cmr10.tfm")));
+        assert_eq!(locate("mine"), Some(own.join("fonts/tfm/x/mine.tfm")));
+        assert_eq!(locate("new"), Some(own.join("fonts/tfm/x/new.tfm")));
+        assert_eq!(locate("no"), None);
+        let all = crate::engine::tfm::font_files(&roots, ".tfm");
+        assert_eq!(all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["cmr10.tfm", "mine.tfm", "new.tfm"]);
+        assert_eq!(all[1].1, own.join("fonts/tfm/x/mine.tfm"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

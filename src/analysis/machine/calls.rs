@@ -629,6 +629,8 @@ fn shared_catcodes(now: &crate::engine::tex::CatcodeTable) -> Rc<crate::engine::
     })
 }
 
+impl crate::fixed::shared::Listed for (Use, u32) {}
+
 /// `uses` once each with how often, in the order first met. Every kept effect asks: the table
 /// is marked by pass, never cleared, as [`crate::engine::env::Distinct`]'s.
 fn counted(uses: &[&[(Use, u32)]]) -> Rc<[(Use, u32)]> {

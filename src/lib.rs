@@ -131,6 +131,12 @@ pub mod fixed {
             }
         }
 
+        /// `f` on every value where it stands; a layer a copy of the map still holds is copied.
+        pub fn update(&mut self, mut f: impl FnMut(&mut V)) {
+            self.layers.iter_mut().for_each(|l| std::rc::Rc::make_mut(l).values_mut().for_each(&mut f));
+            self.hot.values_mut().for_each(f);
+        }
+
         pub fn insert_mut(&mut self, key: K, value: V) {
             self.insert_get(key, value);
         }
@@ -561,7 +567,8 @@ pub mod fixed {
     /// Serde for an `Rc` written once inside [`shared::with`]: a later copy
     /// of the same pointer is its index. Outside, the value as serde writes it.
     pub mod shared {
-        use serde::{Deserialize, Serialize};
+        use serde::de::DeserializeOwned;
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
         use std::any::Any;
         use std::cell::RefCell;
         use std::rc::Rc;
@@ -571,20 +578,59 @@ pub mod fixed {
             Rc(Rc<dyn Any>),
         }
 
-        /// A pointer a table shares, made from what is read for it.
-        pub trait Ptr: Clone + std::ops::Deref {
-            type Read;
-            fn new(t: Self::Read) -> Self;
+        /// A pointer a table shares.
+        pub trait Ptr: Clone {
             fn addr(&self) -> usize;
             fn keep(&self) -> Kept;
             fn kept(k: &Kept) -> Option<Self>;
         }
 
-        impl<T: 'static> Ptr for Rc<[T]> {
-            type Read = Vec<T>;
-            fn new(t: Vec<T>) -> Self {
-                Rc::from(t)
+        /// How what a pointer points to is written.
+        pub trait Put: Ptr {
+            fn put<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error>;
+        }
+
+        /// How a pointer is made from what is read for it.
+        pub trait Take<'de>: Ptr {
+            fn take<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error>;
+        }
+
+        /// How a shared list of these is written: one by one, where the type knows no better.
+        pub trait Listed: Serialize + DeserializeOwned + 'static {
+            fn write<S: Serializer>(list: &[Self], s: S) -> Result<S::Ok, S::Error> {
+                list.serialize(s)
             }
+            fn read<'de, D: Deserializer<'de>>(d: D) -> Result<Rc<[Self]>, D::Error> {
+                Vec::deserialize(d).map(Rc::from)
+            }
+        }
+        impl Listed for char {}
+
+        impl<T: Listed> Put for Rc<[T]> {
+            fn put<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                T::write(self, s)
+            }
+        }
+
+        impl<'de, T: Listed> Take<'de> for Rc<[T]> {
+            fn take<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                T::read(d)
+            }
+        }
+
+        impl<T: Serialize + 'static> Put for Rc<T> {
+            fn put<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                (**self).serialize(s)
+            }
+        }
+
+        impl<'de, T: Deserialize<'de> + 'static> Take<'de> for Rc<T> {
+            fn take<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                T::deserialize(d).map(Rc::new)
+            }
+        }
+
+        impl<T: 'static> Ptr for Rc<[T]> {
             fn addr(&self) -> usize {
                 Rc::as_ptr(self) as *const () as usize
             }
@@ -599,10 +645,6 @@ pub mod fixed {
         }
 
         impl<T: 'static> Ptr for Rc<T> {
-            type Read = T;
-            fn new(t: T) -> Self {
-                Rc::new(t)
-            }
             fn addr(&self) -> usize {
                 Rc::as_ptr(self) as usize
             }
@@ -623,7 +665,7 @@ pub mod fixed {
             /// The pointers written or read, by number.
             all: Vec<Kept>,
             /// The last list of names written.
-            names: Vec<Rc<str>>,
+            names: crate::engine::tex::Names,
             /// The last interner read ([`read_last`]).
             read: Option<Box<dyn Any>>,
             states: bool,
@@ -657,9 +699,24 @@ pub mod fixed {
             TABLE.with_borrow(|t| t.as_ref().is_some_and(|t| t.states))
         }
 
+        /// What a pointer points to, written by [`Put`] and read by [`Take`].
+        struct Inner<P>(P);
+
+        impl<P: Put> Serialize for Inner<&P> {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                self.0.put(s)
+            }
+        }
+
+        impl<'de, P: Take<'de>> Deserialize<'de> for Inner<P> {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                P::take(d).map(Inner)
+            }
+        }
+
         #[derive(Serialize)]
-        enum Out<'a, T: ?Sized> {
-            New(&'a T),
+        enum Out<T> {
+            New(T),
             Seen(u32),
         }
 
@@ -672,16 +729,12 @@ pub mod fixed {
         /// How many of `names` the last list of names written in this table begins with, which
         /// `names` then replaces: the copies of one run's interner each add names to the last.
         /// None outside a table.
-        pub fn names_kept(names: &[Rc<str>]) -> usize {
+        pub fn names_kept(names: &crate::engine::tex::Names) -> usize {
             TABLE.with_borrow_mut(|t| {
                 let Some(Table { names: last, .. }) = t else { return 0 };
-                let same = |(a, b): (&Rc<str>, &Rc<str>)| Rc::ptr_eq(a, b) || a == b;
-                let kept = match last.len() <= names.len() && last.iter().zip(names).all(same) {
-                    true => last.len(),
-                    false => 0,
-                };
-                *last = names.to_vec();
-                kept
+                let kept = Some(last.len()).filter(|&n| last.alike(names) == n);
+                *last = names.clone();
+                kept.unwrap_or(0)
             })
         }
 
@@ -695,13 +748,13 @@ pub mod fixed {
             TABLE.with_borrow_mut(|t| t.as_mut().map(|t| t.read = Some(Box::new(value))));
         }
 
-        pub fn serialize<S: serde::Serializer, P: Ptr<Target: Serialize>>(p: &P, s: S) -> Result<S::Ok, S::Error> {
+        pub fn serialize<S: Serializer, P: Put>(p: &P, s: S) -> Result<S::Ok, S::Error> {
             let at = p.addr().rotate_right(4);
             match TABLE.with_borrow(|t| t.as_ref().map(|t| t.ids.get(&at).copied())) {
-                None => (**p).serialize(s),
-                Some(Some(id)) => Out::<P::Target>::Seen(id).serialize(s),
+                None => p.put(s),
+                Some(Some(id)) => Out::<Inner<&P>>::Seen(id).serialize(s),
                 Some(None) => {
-                    let out = Out::New(&**p).serialize(s)?;
+                    let out = Out::New(Inner(p)).serialize(s)?;
                     // Numbered once written: what it holds is numbered first, as on reading.
                     TABLE.with_borrow_mut(|t| {
                         let t = t.as_mut().expect("the table it was not found in");
@@ -713,15 +766,12 @@ pub mod fixed {
             }
         }
 
-        pub fn deserialize<'de, D: serde::Deserializer<'de>, P: Ptr<Read: Deserialize<'de>>>(
-            d: D,
-        ) -> Result<P, D::Error> {
+        pub fn deserialize<'de, D: Deserializer<'de>, P: Take<'de>>(d: D) -> Result<P, D::Error> {
             if TABLE.with_borrow(Option::is_none) {
-                return P::Read::deserialize(d).map(P::new);
+                return P::take(d);
             }
-            match In::<P::Read>::deserialize(d)? {
-                In::New(t) => {
-                    let p = P::new(t);
+            match In::<Inner<P>>::deserialize(d)? {
+                In::New(Inner(p)) => {
                     TABLE.with_borrow_mut(|t| t.as_mut().map(|t| t.all.push(p.keep())));
                     Ok(p)
                 }
@@ -734,13 +784,13 @@ pub mod fixed {
         /// A pointer as [`shared`](self) stores it, for use inside other types.
         struct Item<P>(P);
 
-        impl<P: Ptr<Target: Serialize>> Serialize for Item<&P> {
+        impl<P: Put> Serialize for Item<&P> {
             fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
                 serialize(self.0, s)
             }
         }
 
-        impl<'de, P: Ptr<Read: Deserialize<'de>>> Deserialize<'de> for Item<P> {
+        impl<'de, P: Take<'de>> Deserialize<'de> for Item<P> {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 deserialize(d).map(Item)
             }
@@ -748,32 +798,27 @@ pub mod fixed {
 
         /// [`shared`](self) for an optional one.
         pub mod opt {
-            use super::{Item, Ptr};
+            use super::{Item, Put, Take};
             use serde::{Deserialize, Serialize};
 
-            pub fn serialize<S: serde::Serializer, P: Ptr<Target: Serialize>>(
-                v: &Option<P>,
-                s: S,
-            ) -> Result<S::Ok, S::Error> {
+            pub fn serialize<S: serde::Serializer, P: Put>(v: &Option<P>, s: S) -> Result<S::Ok, S::Error> {
                 v.as_ref().map(Item).serialize(s)
             }
 
-            pub fn deserialize<'de, D: serde::Deserializer<'de>, P: Ptr<Read: Deserialize<'de>>>(
-                d: D,
-            ) -> Result<Option<P>, D::Error> {
+            pub fn deserialize<'de, D: serde::Deserializer<'de>, P: Take<'de>>(d: D) -> Result<Option<P>, D::Error> {
                 Ok(Option::<Item<P>>::deserialize(d)?.map(|i| i.0))
             }
         }
 
         /// [`shared`](self) for each of a list.
         pub mod all {
-            use super::{Item, Ptr};
+            use super::{Item, Put, Take};
             use serde::{Deserialize, Serialize};
 
             /// A list to write so.
             pub struct Of<'a, P>(pub &'a [P]);
 
-            impl<P: Ptr<Target: Serialize>> Serialize for Of<'_, P> {
+            impl<P: Put> Serialize for Of<'_, P> {
                 fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
                     s.collect_seq(self.0.iter().map(Item))
                 }
@@ -782,22 +827,17 @@ pub mod fixed {
             /// A list read so.
             pub struct Read<P>(pub Vec<P>);
 
-            impl<'de, P: Ptr<Read: Deserialize<'de>>> Deserialize<'de> for Read<P> {
+            impl<'de, P: Take<'de>> Deserialize<'de> for Read<P> {
                 fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                     Ok(Read(Vec::<Item<P>>::deserialize(d)?.into_iter().map(|i| i.0).collect()))
                 }
             }
 
-            pub fn serialize<S: serde::Serializer, P: Ptr<Target: Serialize>>(
-                v: &[P],
-                s: S,
-            ) -> Result<S::Ok, S::Error> {
+            pub fn serialize<S: serde::Serializer, P: Put>(v: &[P], s: S) -> Result<S::Ok, S::Error> {
                 Of(v).serialize(s)
             }
 
-            pub fn deserialize<'de, D: serde::Deserializer<'de>, P: Ptr<Read: Deserialize<'de>>>(
-                d: D,
-            ) -> Result<Vec<P>, D::Error> {
+            pub fn deserialize<'de, D: serde::Deserializer<'de>, P: Take<'de>>(d: D) -> Result<Vec<P>, D::Error> {
                 Ok(Read::deserialize(d)?.0)
             }
         }
@@ -819,11 +859,11 @@ pub mod fixed {
 
         /// [`all`] for the lists a map holds.
         pub mod lists {
-            use super::{Ptr, all};
+            use super::{Put, Take, all};
             use serde::{Deserialize, Serialize};
             type Map<K, P> = crate::fixed::LookupMap<K, Vec<P>>;
 
-            pub fn serialize<S: serde::Serializer, K: Serialize, P: Ptr<Target: Serialize>>(
+            pub fn serialize<S: serde::Serializer, K: Serialize, P: Put>(
                 v: &Map<K, P>,
                 s: S,
             ) -> Result<S::Ok, S::Error> {
@@ -834,7 +874,7 @@ pub mod fixed {
             where
                 D: serde::Deserializer<'de>,
                 K: Deserialize<'de> + Eq + std::hash::Hash,
-                P: Ptr<Read: Deserialize<'de>>,
+                P: Take<'de>,
             {
                 let read: crate::fixed::LookupMap<K, all::Read<P>> = Deserialize::deserialize(d)?;
                 Ok(read.into_iter().map(|(k, list)| (k, list.0)).collect())

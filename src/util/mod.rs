@@ -1,6 +1,7 @@
 #[macro_use]
 pub(crate) mod names;
 pub mod color;
+pub(crate) mod digest;
 pub mod equiv;
 pub mod keys;
 pub mod progress;

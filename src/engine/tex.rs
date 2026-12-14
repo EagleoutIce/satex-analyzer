@@ -43,7 +43,8 @@ pub mod codec {
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{FileId, Span, Sym};
+    use super::{Catcode, FileId, Span, Sym, Tok, Token};
+    use crate::util::digest::Digest;
 
     pub enum Mode {
         /// Names and paths are written out in full: equal bytes mean equal
@@ -78,16 +79,8 @@ pub mod codec {
     fn sym_out(sym: Sym) -> Out {
         MODE.with(|m| match &mut *m.borrow_mut() {
             None | Some(Mode::Decode { .. }) => Out::Plain,
-            Some(Mode::Hash { names, .. }) => {
-                Out::Text(names.get(sym.0 as usize).cloned().unwrap_or_else(|| Rc::from("")))
-            }
-            Some(Mode::Encode { syms, sym_order, .. }) => {
-                let next = syms.len() as u32;
-                Out::Index(*syms.entry(sym.0).or_insert_with(|| {
-                    sym_order.push(sym.0);
-                    next
-                }))
-            }
+            Some(Mode::Hash { names, .. }) => Out::Text(names.get(sym.0 as usize).unwrap_or_default().into()),
+            Some(Mode::Encode { syms, sym_order, .. }) => Out::Index(number(syms, sym_order, sym.0)),
         })
     }
 
@@ -97,14 +90,283 @@ pub mod codec {
             Some(Mode::Hash { files, .. }) => {
                 Out::Text(files.get(file as usize).cloned().unwrap_or_else(|| Rc::from(format!("#{file}"))))
             }
-            Some(Mode::Encode { files, file_order, .. }) => {
-                let next = files.len() as u32;
-                Out::Index(*files.entry(file).or_insert_with(|| {
-                    file_order.push(file);
-                    next
-                }))
-            }
+            Some(Mode::Encode { files, file_order, .. }) => Out::Index(number(files, file_order, file)),
         })
+    }
+
+    /// What a digest takes for a span in an `own` file.
+    const MOVED: u64 = u64::MAX;
+
+    /// A value a cache holds very many of. A list of them is one byte string ([`pack`]), written
+    /// and read without a step of serde per field, the mode's tables looked up once a list.
+    pub trait Packed: Sized {
+        fn pack(&self, to: &mut Packer);
+        fn unpack(from: &mut Unpacker) -> Option<Self>;
+    }
+
+    type Numbers<'a, K> = (&'a mut HashMap<K, u32>, &'a mut Vec<K>);
+
+    /// The bytes of a packed list, and where its last span was: the next is a step from it.
+    pub struct Packer<'a> {
+        bytes: Vec<u8>,
+        tables: Option<(Numbers<'a, u32>, Numbers<'a, FileId>)>,
+        here: Option<Span>,
+    }
+
+    impl Packer<'_> {
+        pub fn num(&mut self, mut n: u64) {
+            while n >= 0x80 {
+                self.bytes.push(n as u8 | 0x80);
+                n >>= 7;
+            }
+            self.bytes.push(n as u8);
+        }
+
+        /// A number whose sign counts, small where it is near zero.
+        pub fn signed(&mut self, n: i64) {
+            self.num((n << 1 ^ n >> 63) as u64);
+        }
+
+        /// What [`Unpacker::sym`] reads `sym` by.
+        pub fn sym(&mut self, sym: Sym) -> u64 {
+            self.tables.as_mut().map_or(sym.0, |((known, order), _)| number(known, order, sym.0)).into()
+        }
+
+        /// Along the line the last span was on, or a new file and line.
+        pub fn span(&mut self, at: Span) {
+            match self.here.replace(at) {
+                Some(last) if (last.file, last.line) == (at.file, at.line) => {
+                    let step = i64::from(at.col) - i64::from(last.col);
+                    self.num(((step << 1 ^ step >> 63) as u64) << 1);
+                }
+                _ => {
+                    let file = self.tables.as_mut().map(|(_, (known, order))| number(known, order, at.file));
+                    self.num(u64::from(file.unwrap_or(at.file.into())) << 1 | 1);
+                    self.num(at.line.into());
+                    self.num(at.col.into());
+                }
+            }
+        }
+
+        pub fn list<T: Packed>(&mut self, list: &[T]) {
+            self.num(list.len() as u64);
+            list.iter().for_each(|item| item.pack(self));
+        }
+    }
+
+    /// A packed list being read, in the numbers of the run that reads it.
+    pub struct Unpacker<'a> {
+        bytes: &'a [u8],
+        tables: Option<(&'a [Sym], &'a [FileId], &'a HashMap<Span, Span>)>,
+        here: Span,
+    }
+
+    impl Unpacker<'_> {
+        #[inline(always)]
+        pub fn num(&mut self) -> Option<u64> {
+            let (&first, mut rest) = self.bytes.split_first()?;
+            let mut n = u64::from(first & 0x7f);
+            if first >= 0x80 {
+                let mut shift = 7;
+                loop {
+                    let (&byte, after) = rest.split_first().filter(|_| shift < 64)?;
+                    n |= u64::from(byte & 0x7f) << shift;
+                    (shift, rest) = (shift + 7, after);
+                    if byte < 0x80 {
+                        break;
+                    }
+                }
+            }
+            self.bytes = rest;
+            Some(n)
+        }
+
+        #[inline(always)]
+        pub fn signed(&mut self) -> Option<i64> {
+            self.num().map(|n| (n >> 1) as i64 ^ -((n & 1) as i64))
+        }
+
+        #[inline]
+        pub fn sym(&self, n: u64) -> Sym {
+            match self.tables {
+                Some((syms, ..)) => syms.get(n as usize).copied().unwrap_or(Sym(0)),
+                None => Sym(n as u32),
+            }
+        }
+
+        #[inline]
+        pub fn span(&mut self) -> Option<Span> {
+            let place = self.num()?;
+            if place & 1 == 0 {
+                let step = place >> 1;
+                self.here.col = self.here.col.wrapping_add((step >> 1) as u32 ^ ((step & 1) as u32).wrapping_neg());
+            } else {
+                let (line, col) = (self.num()? as u32, self.num()? as u32);
+                let file = match self.tables {
+                    Some((_, files, _)) => files.get((place >> 1) as usize).copied().unwrap_or(0),
+                    None => (place >> 1) as FileId,
+                };
+                self.here = Span { file, line, col };
+            }
+            match self.tables {
+                Some((.., moved)) if !moved.is_empty() => moved.get(&self.here).copied(),
+                _ => None,
+            }
+            .or(Some(self.here))
+        }
+
+        pub fn list<T: Packed>(&mut self) -> Option<Vec<T>> {
+            // A byte an item at least: no length a broken file gives asks for more than it holds.
+            let n = self.num().filter(|&n| n <= self.bytes.len() as u64)?;
+            let mut list = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                list.push(T::unpack(self)?);
+            }
+            Some(list)
+        }
+    }
+
+    pub fn pack<T: Packed>(list: &[T]) -> Vec<u8> {
+        MODE.with_borrow_mut(|m| {
+            debug_assert!(!matches!(m, Some(Mode::Hash { .. })), "a packed list holds numbers of this run");
+            let tables = match m {
+                Some(Mode::Encode { syms, sym_order, files, file_order }) => {
+                    Some(((syms, sym_order), (files, file_order)))
+                }
+                _ => None,
+            };
+            let mut to = Packer { bytes: Vec::with_capacity(4 * list.len() + 10), tables, here: None };
+            to.list(list);
+            to.bytes
+        })
+    }
+
+    /// The list [`pack`] wrote as exactly `bytes`.
+    pub fn unpack<T: Packed>(bytes: &[u8]) -> Option<Vec<T>> {
+        MODE.with_borrow(|m| {
+            let tables = match m {
+                Some(Mode::Decode { syms, files, moved }) => Some((&syms[..], &files[..], &**moved)),
+                _ => None,
+            };
+            let mut from = Unpacker { bytes, tables, here: Span::default() };
+            from.list().filter(|_| from.bytes.is_empty())
+        })
+    }
+
+    /// Serde for a list written by [`pack`].
+    pub mod packed {
+        use super::{Deserializer, Packed, Serializer, pack, unpack};
+
+        pub fn serialize<S: Serializer, T: Packed>(list: &[T], s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_bytes(&pack(list))
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>, T: Packed>(d: D) -> Result<Vec<T>, D::Error> {
+            struct List<T>(std::marker::PhantomData<T>);
+            impl<T: Packed> serde::de::Visitor<'_> for List<T> {
+                type Value = Vec<T>;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("a packed list")
+                }
+                fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<Vec<T>, E> {
+                    unpack(bytes).ok_or_else(|| E::custom("a packed list cut short"))
+                }
+            }
+            d.deserialize_bytes(List(std::marker::PhantomData))
+        }
+    }
+
+    impl Packed for Token {
+        fn pack(&self, to: &mut Packer) {
+            let word = match self.tok {
+                Tok::Cs(sym) => to.sym(sym) << 2,
+                Tok::Chr(c, cat) => (u64::from(c) << 4 | cat as u64) << 2 | 1,
+                Tok::Param(n) => u64::from(n) << 2 | 2,
+            };
+            to.num(word);
+            to.span(self.span);
+        }
+
+        #[inline]
+        fn unpack(from: &mut Unpacker) -> Option<Token> {
+            let word = from.num()?;
+            let tok = match word & 3 {
+                0 => Tok::Cs(from.sym(word >> 2)),
+                1 => Tok::Chr(char::from_u32((word >> 6) as u32)?, Catcode::from_u8((word >> 2) as u8 & 15)?),
+                _ => Tok::Param((word >> 2) as u8),
+            };
+            Some(Token { tok, span: from.span()? })
+        }
+    }
+
+    /// Token texts are most of what a cache holds. A digest takes a text's own digest.
+    impl crate::fixed::shared::Listed for Token {
+        fn write<S: Serializer>(text: &[Token], s: S) -> Result<S::Ok, S::Error> {
+            let digest = MODE.with_borrow_mut(|m| match m {
+                Some(Mode::Hash { names, files, own, seen }) => Some(text_digest(text, names, files, own, seen)),
+                _ => None,
+            });
+            match digest {
+                Some(digest) => s.serialize_u64(digest),
+                None => packed::serialize(text, s),
+            }
+        }
+
+        fn read<'de, D: Deserializer<'de>>(d: D) -> Result<Rc<[Token]>, D::Error> {
+            packed::deserialize(d).map(Rc::from)
+        }
+    }
+
+    impl crate::fixed::shared::Listed for Sym {}
+    impl crate::fixed::shared::Listed for super::Meaning {}
+    impl crate::fixed::shared::Listed for Vec<Token> {}
+
+    /// The number of `key` in a table built on the way.
+    fn number<K: Copy + Eq + std::hash::Hash>(known: &mut HashMap<K, u32>, order: &mut Vec<K>, key: K) -> u32 {
+        let next = known.len() as u32;
+        *known.entry(key).or_insert_with(|| {
+            order.push(key);
+            next
+        })
+    }
+
+    /// A text's digest by names and paths, the same in every run. A span in an `own` file counts
+    /// as [`MOVED`] and is kept in `seen`.
+    pub(crate) fn text_digest(
+        text: &[Token],
+        names: &super::Names,
+        files: &[Rc<str>],
+        own: &[bool],
+        seen: &mut Vec<Span>,
+    ) -> u64 {
+        let mut hash = Digest::new();
+        hash.word(text.len() as u64);
+        let mut last: Option<(FileId, bool)> = None;
+        for t in text {
+            match t.tok {
+                Tok::Cs(sym) => hash.write(names.get(sym.0 as usize).map_or("", |n| n).as_bytes()),
+                tok => hash.word(tok.word()),
+            }
+            let file = t.span.file;
+            let moves = match last {
+                Some((l, moves)) if l == file => moves,
+                _ => {
+                    let moves = own.get(file as usize) == Some(&true);
+                    match files.get(file as usize) {
+                        _ if moves => {}
+                        Some(path) => hash.write(path.as_bytes()),
+                        None => hash.word(file.into()),
+                    }
+                    last = Some((file, moves));
+                    moves
+                }
+            };
+            if moves {
+                seen.push(t.span);
+            }
+            hash.word(if moves { MOVED } else { u64::from(t.span.line) << 32 | u64::from(t.span.col) });
+        }
+        hash.0
     }
 
     #[derive(Serialize, Deserialize)]
@@ -568,8 +830,7 @@ pub struct Interner {
     /// costs the names numbered since, not all of them.
     base: Rc<NameTable>,
     /// The names numbered since, after the base's.
-    map: std::collections::HashMap<Rc<str>, Sym, NameHash>,
-    names: Vec<Rc<str>>,
+    rest: Rc<NameTable>,
     /// While a package cache is being captured: every name asked for, in the
     /// order it was first asked for, which is the order a run that does not
     /// have them yet would number them in.
@@ -646,11 +907,115 @@ pub enum KeyKind {
 /// What satex's own names (registers, unknown text) begin with.
 pub const OWN_NAME: char = '\u{2}';
 
-/// Names and their symbols: one layer of an [`Interner`].
+/// Names by number, found by their text: one layer of an [`Interner`]. They stand in one text,
+/// one after the other: a kernel has some two hundred thousand, and a string of its own for each
+/// would cost every run an allocation.
 #[derive(Default, Clone)]
-struct NameTable {
-    map: std::collections::HashMap<Rc<str>, Sym, NameHash>,
-    names: Vec<Rc<str>>,
+pub(crate) struct NameTable {
+    text: String,
+    /// Where each name ends.
+    ends: Vec<u32>,
+    /// By hash, the next place tried the farther the more are taken: half a name's hash above
+    /// its number plus one, 0 where free.
+    index: Vec<u64>,
+}
+
+impl NameTable {
+    pub(crate) fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> Option<&str> {
+        let end = *self.ends.get(i)?;
+        let begin = if i == 0 { 0 } else { self.ends[i - 1] };
+        self.text.get(begin as usize..end as usize)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &str> {
+        (0..self.len()).filter_map(|i| self.get(i))
+    }
+
+    /// The number of the name with this hash, or the free place it would take.
+    #[inline]
+    fn find(&self, name: &str, hash: u64) -> Result<usize, usize> {
+        let mask = self.index.len() - 1;
+        let (mut at, mut step) = (hash as usize & mask, 0);
+        loop {
+            let entry = self.index[at];
+            if entry == 0 {
+                return Err(at);
+            }
+            let i = entry as u32 as usize - 1;
+            if entry >> 32 == hash >> 32 && self.get(i) == Some(name) {
+                return Ok(i);
+            }
+            step += 1;
+            at = (at + step) & mask;
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<usize> {
+        if self.ends.is_empty() {
+            return None;
+        }
+        self.find(name, std::hash::BuildHasher::hash_one(&NameHash, name)).ok()
+    }
+
+    /// Room in the index for `n` names: an eighth stays free.
+    fn fit(&mut self, n: usize) {
+        if self.index.len() / 8 * 7 < n {
+            self.index = vec![0; (n / 7 * 8 + 8).next_power_of_two()];
+            for i in 0..self.len() {
+                let name = self.get(i).unwrap_or_default();
+                let hash = std::hash::BuildHasher::hash_one(&NameHash, name);
+                if let Err(at) = self.find(name, hash) {
+                    self.index[at] = hash >> 32 << 32 | (i as u64 + 1);
+                }
+            }
+        }
+    }
+
+    /// Adds `name`, unless it is there.
+    pub(crate) fn push(&mut self, name: &str) {
+        self.fit(self.len() + 1);
+        let hash = std::hash::BuildHasher::hash_one(&NameHash, name);
+        if let Err(at) = self.find(name, hash) {
+            self.text.push_str(name);
+            self.ends.push(u32::try_from(self.text.len()).expect("names fit 4 GiB"));
+            self.index[at] = hash >> 32 << 32 | self.len() as u64;
+        }
+    }
+}
+
+impl<N: AsRef<str>> FromIterator<N> for NameTable {
+    fn from_iter<I: IntoIterator<Item = N>>(names: I) -> Self {
+        let mut table = NameTable::default();
+        names.into_iter().for_each(|name| table.push(name.as_ref()));
+        table
+    }
+}
+
+impl PartialEq for NameTable {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.text, &self.ends) == (&other.text, &other.ends)
+    }
+}
+
+/// Written as its text and its ends: the index is made anew.
+impl Serialize for NameTable {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (&self.text, &self.ends).serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for NameTable {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (text, ends) = Deserialize::deserialize(d)?;
+        let mut table = NameTable { text, ends, index: Vec::new() };
+        table.fit(table.len());
+        Ok(table)
+    }
 }
 
 /// New names a copy holds apart before they go into the shared base: a fold copies a
@@ -660,75 +1025,52 @@ const FOLD_AFTER: usize = 1024;
 /// Equal when they number the same names alike.
 impl PartialEq for Interner {
     fn eq(&self, other: &Self) -> bool {
-        let names = self.len() == other.len()
-            && (Rc::ptr_eq(&self.base, &other.base) && self.names == other.names
-                || self.names().iter().eq(other.names().iter()));
-        names && self.touched == other.touched
+        self.len() == other.len() && self.alike(other) == self.len() && self.touched == other.touched
     }
 }
 
-/// Every name of an [`Interner`], in symbol order, sharing its strings.
-#[derive(Clone)]
+/// Every name of an [`Interner`], in symbol order, sharing its tables.
+#[derive(Clone, Default)]
 pub struct Names {
     base: Rc<NameTable>,
-    rest: Rc<[Rc<str>]>,
+    rest: Rc<NameTable>,
 }
 
 impl Names {
     pub fn len(&self) -> usize {
-        self.base.names.len() + self.rest.len()
+        self.base.len() + self.rest.len()
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub fn get(&self, i: usize) -> Option<&Rc<str>> {
-        self.base.names.get(i).or_else(|| self.rest.get(i.checked_sub(self.base.names.len())?))
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<&str> {
+        self.base.get(i).or_else(|| self.rest.get(i.checked_sub(self.base.len())?))
     }
-    pub fn last(&self) -> Option<&Rc<str>> {
-        self.rest.last().or_else(|| self.base.names.last())
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.base.iter().chain(self.rest.iter())
     }
-    pub fn iter(&self) -> impl Iterator<Item = &Rc<str>> {
-        self.base.names.iter().chain(self.rest.iter())
+    /// How many of the first names both number alike: a shared table all at once.
+    pub fn alike(&self, other: &Names) -> usize {
+        let n = self.len().min(other.len());
+        let shared = match Rc::ptr_eq(&self.base, &other.base) {
+            true if Rc::ptr_eq(&self.rest, &other.rest) => n,
+            true => self.base.len().min(n),
+            false => 0,
+        };
+        (shared..n).find(|&i| self.get(i) != other.get(i)).unwrap_or(n)
+    }
+    /// The same names, the latest in a table of their own: kept while the interner goes on, it
+    /// makes that copy nothing.
+    pub fn apart(&self) -> Names {
+        Names { base: self.base.clone(), rest: Rc::new(NameTable::clone(&self.rest)) }
     }
 }
 
 impl std::ops::Index<usize> for Names {
-    type Output = Rc<str>;
-    fn index(&self, i: usize) -> &Rc<str> {
+    type Output = str;
+    fn index(&self, i: usize) -> &str {
         self.get(i).expect("a name of the interner")
-    }
-}
-
-/// A name as a cache holds it, read straight into the string the interner keeps: a kernel has
-/// some hundred thousand.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Name(pub(crate) Rc<str>);
-
-impl Serialize for Name {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for Name {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct Text;
-        impl serde::de::Visitor<'_> for Text {
-            type Value = Name;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a name")
-            }
-            fn visit_str<E>(self, name: &str) -> Result<Name, E> {
-                Ok(Name(name.into()))
-            }
-        }
-        d.deserialize_str(Text)
-    }
-}
-
-impl From<Name> for Rc<str> {
-    fn from(name: Name) -> Self {
-        name.0
     }
 }
 
@@ -737,24 +1079,22 @@ impl From<Name> for Rc<str> {
 /// ([`crate::fixed::shared::names_kept`]).
 impl Serialize for Interner {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let names: Vec<Rc<str>> = self.names().iter().cloned().collect();
+        let names = self.names();
         let kept = crate::fixed::shared::names_kept(&names);
-        (kept as u32, &names[kept..]).serialize(s)
+        (kept as u32, names.iter().skip(kept).collect::<NameTable>()).serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for Interner {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (kept, more) = <(u32, Vec<Name>)>::deserialize(d)?;
+        let (kept, more) = <(u32, NameTable)>::deserialize(d)?;
         // The interner read before, which shares its table, and the names since.
         let interner = match kept {
-            0 => Interner::from_names(more),
+            0 => Interner::from_table(more),
             _ => {
                 let last = crate::fixed::shared::last_read::<Interner>().filter(|i| i.len() == kept as usize);
                 let mut last = last.ok_or_else(|| serde::de::Error::custom("names kept from no interner"))?;
-                for name in &more {
-                    last.intern(&name.0);
-                }
+                more.iter().for_each(|name| _ = last.intern(name));
                 last
             }
         };
@@ -766,21 +1106,14 @@ impl<'de> Deserialize<'de> for Interner {
 impl Interner {
     /// Rebuild an interner from a stored name list, so that symbols recorded
     /// against it stay valid.
-    pub fn from_names<N: Into<Rc<str>>>(names: Vec<N>) -> Interner {
-        // Straight into the base: one table, one hash per name, no folds on the way.
-        let mut base = NameTable::default();
-        base.map.reserve(names.len());
-        base.names.reserve(names.len());
-        for name in names {
-            let rc: Rc<str> = name.into();
-            // A repeated name keeps its first symbol, as `intern` would.
-            if let std::collections::hash_map::Entry::Vacant(slot) = base.map.entry(rc.clone()) {
-                slot.insert(Sym(base.names.len() as u32));
-                base.names.push(rc);
-            }
-        }
-        let mut own = vec![0u64; base.names.len().div_ceil(64)];
-        for (i, name) in base.names.iter().enumerate() {
+    pub fn from_names<N: AsRef<str>>(names: Vec<N>) -> Interner {
+        Interner::from_table(names.into_iter().collect())
+    }
+
+    /// [`Interner::from_names`] of names already in a table: it is the base.
+    pub(crate) fn from_table(base: NameTable) -> Interner {
+        let mut own = vec![0u64; base.len().div_ceil(64)];
+        for (i, name) in base.iter().enumerate() {
             own[i / 64] |= u64::from(name.starts_with(OWN_NAME)) << (i % 64);
         }
         Interner { base: Rc::new(base), own: Rc::new(own), ..Interner::default() }
@@ -796,19 +1129,17 @@ impl Interner {
         let sym = match self.lookup(s) {
             Some(sym) => sym,
             None => {
-                let rc: Rc<str> = Rc::from(s);
                 let sym = Sym(self.len() as u32);
                 if s.starts_with(OWN_NAME) {
                     let (own, i) = (Rc::make_mut(&mut self.own), sym.0 as usize);
                     own.resize(own.len().max(i / 64 + 1), 0);
                     own[i / 64] |= 1 << (i % 64);
                 }
-                self.names.push(rc.clone());
-                self.map.insert(rc, sym);
-                if self.names.len() > FOLD_AFTER + self.base.names.len() / 16 {
-                    let base = Rc::make_mut(&mut self.base);
-                    base.names.append(&mut self.names);
-                    base.map.extend(self.map.drain());
+                Rc::make_mut(&mut self.rest).push(s);
+                if self.rest.len() > FOLD_AFTER + self.base.len() / 16 {
+                    let (base, rest) = (Rc::make_mut(&mut self.base), std::mem::take(&mut self.rest));
+                    base.fit(base.len() + rest.len());
+                    rest.iter().for_each(|name| base.push(name));
                 }
                 sym
             }
@@ -907,22 +1238,12 @@ impl Interner {
         previous.map(|(_, order)| order).unwrap_or_default()
     }
     pub fn lookup(&self, s: &str) -> Option<Sym> {
-        match self.base.map.get(s) {
-            Some(&sym) => Some(sym),
-            None if self.map.is_empty() => None,
-            None => self.map.get(s).copied(),
-        }
+        let i = self.base.lookup(s).or_else(|| Some(self.base.len() + self.rest.lookup(s)?))?;
+        Some(Sym(i as u32))
     }
     pub fn name(&self, s: Sym) -> &str {
         let i = s.0 as usize;
-        let at = self.base.names.get(i).or_else(|| self.names.get(i - self.base.names.len()));
-        at.map(|r| &**r).unwrap_or("?")
-    }
-    /// [`Interner::name`], shared: held across a mutation without a copy.
-    pub fn name_rc(&self, s: Sym) -> Rc<str> {
-        let i = s.0 as usize;
-        let at = self.base.names.get(i).or_else(|| self.names.get(i - self.base.names.len()));
-        at.cloned().unwrap_or_else(|| Rc::from("?"))
+        self.base.get(i).or_else(|| self.rest.get(i - self.base.len())).unwrap_or("?")
     }
     /// `\foo`, as TeX prints it (tex.web § 49).
     pub fn cs(&self, s: Sym) -> String {
@@ -946,31 +1267,25 @@ impl Interner {
     }
 
     pub fn len(&self) -> usize {
-        self.base.names.len() + self.names.len()
+        self.base.len() + self.rest.len()
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
     /// How many of the first names both number alike. A run resumed from another's state
-    /// shares its strings, so they compare by pointer, and a shared base all at once.
+    /// shares its tables.
     pub fn alike(&self, other: &Interner) -> usize {
-        let n = self.len().min(other.len());
-        let shared = if Rc::ptr_eq(&self.base, &other.base) { self.base.names.len().min(n) } else { 0 };
-        fn at(me: &Interner, i: usize) -> &Rc<str> {
-            me.base.names.get(i).unwrap_or_else(|| &me.names[i - me.base.names.len()])
-        }
-        (shared..n).find(|&i| !(Rc::ptr_eq(at(self, i), at(other, i)) || at(self, i) == at(other, i))).unwrap_or(n)
+        self.names().alike(&other.names())
     }
 
     /// Whether every name of `other` is a name here, under the same symbol.
     pub fn holds(&self, other: &Interner) -> bool {
-        let (mine, theirs) = (self.names(), other.names());
-        theirs.len() <= mine.len() && theirs.iter().zip(mine.iter()).all(|(a, b)| Rc::ptr_eq(a, b) || a == b)
+        self.alike(other) == other.len()
     }
 
-    /// Every name, in symbol order, sharing the interner's strings.
+    /// Every name, in symbol order, sharing the interner's tables.
     pub fn names(&self) -> Names {
-        Names { base: self.base.clone(), rest: Rc::from(&self.names[..]) }
+        Names { base: self.base.clone(), rest: self.rest.clone() }
     }
 }
 
@@ -3230,5 +3545,109 @@ mod quick_test_tests {
         for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
             assert_eq!(is_unknown_char(c), is_unknown_end(c), "{c:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod token_texts {
+    use super::codec::{Mode, with};
+    use super::*;
+    use crate::fixed::shared;
+
+    #[derive(Serialize, Deserialize)]
+    struct Text(#[serde(with = "crate::fixed::shared")] Rc<[Token]>);
+
+    fn text() -> Rc<[Token]> {
+        let at = |file, line, col| Span { file, line, col };
+        Rc::from([
+            Token::new(Tok::Cs(Sym(300)), at(2, 7, 40)),
+            Token::new(Tok::Chr('a', Catcode::Letter), at(2, 7, 3)),
+            Token::new(Tok::Chr(UNKNOWN_CHAR, Catcode::Other), at(2, 7, Span::TAG | 5)),
+            Token::new(Tok::Param(9), at(2, 8, 0)),
+            Token::new(Tok::Cs(Sym(7)), at(FileId::MAX, 8, u32::MAX)),
+            Token::new(Tok::Cs(Sym(300)), at(FileId::MAX, 8, 0)),
+        ])
+    }
+
+    fn same(a: &[Token], b: &[Token]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.tok == b.tok && a.span == b.span)
+    }
+
+    /// Intuition: a text is stored as one byte string, each place as a step from the last one.
+    /// Pins that every token comes back with its own place, also where the column runs backwards,
+    /// carries a tag or the file changes, and that no shorter or longer string passes for a text:
+    /// a place read wrong would show in a finding only where a cache was served.
+    #[test]
+    fn a_text_is_read_back_as_written_and_never_from_a_part() {
+        let text = text();
+        let bytes = postcard::to_allocvec(&Text(text.clone())).unwrap();
+        assert!(same(&postcard::from_bytes::<Text>(&bytes).unwrap().0, &text));
+        let shared = shared::with(|| postcard::to_allocvec(&[&text, &text].map(|t| Text(t.clone())))).unwrap();
+        let back = shared::with(|| postcard::from_bytes::<[Text; 2]>(&shared)).unwrap();
+        assert!(same(&back[0].0, &text) && Rc::ptr_eq(&back[0].0, &back[1].0));
+        let inner = &bytes[1..];
+        for n in 0..inner.len() {
+            let cut = postcard::to_allocvec(serde_bytes::Bytes::new(&inner[..n])).unwrap();
+            assert!(postcard::from_bytes::<Text>(&cut).is_err(), "{n} of {} bytes", inner.len());
+        }
+        let long = postcard::to_allocvec(serde_bytes::Bytes::new(&[inner, &[0]].concat())).unwrap();
+        assert!(postcard::from_bytes::<Text>(&long).is_err());
+    }
+
+    /// Intuition: a cache numbers names and files in tables of its own, in the order the text
+    /// meets them, so a run that numbers them otherwise reads the same text. A place that moved
+    /// is read where it stands now.
+    #[test]
+    fn a_text_is_renumbered_by_the_tables_of_the_run_that_reads_it() {
+        let text = text();
+        let encode = Mode::Encode {
+            syms: Default::default(),
+            sym_order: Vec::new(),
+            files: Default::default(),
+            file_order: Vec::new(),
+        };
+        let (bytes, mode) = with(encode, || postcard::to_allocvec(&Text(text.clone())).unwrap());
+        let Mode::Encode { sym_order, file_order, .. } = mode else { unreachable!() };
+        assert_eq!((sym_order, file_order), (vec![300, 7], vec![2, FileId::MAX]));
+        let now = Span { file: 4, line: 70, col: 41 };
+        let moved = [(Span { file: 4, ..text[0].span }, now)].into_iter().collect();
+        let decode = Mode::Decode { syms: vec![Sym(1), Sym(2)], files: vec![4, 5], moved: std::sync::Arc::new(moved) };
+        let (back, _) = with(decode, || postcard::from_bytes::<Text>(&bytes).unwrap().0);
+        let names = |t: &[Token]| t.iter().filter_map(Token::cs).collect::<Vec<_>>();
+        assert_eq!(names(&back), [Sym(1), Sym(2), Sym(1)]);
+        assert_eq!(back.iter().map(|t| t.span.file).collect::<Vec<_>>(), [4, 4, 4, 4, 5, 5]);
+        assert_eq!((back[0].span, back[1].span.col), (now, 3));
+    }
+
+    /// Intuition: the digest of a text a cache was recorded under is compared with the one here:
+    /// it must not depend on how this run numbers names and files, must change with every name,
+    /// character and place, and must not change where a project's own text only moved.
+    #[test]
+    fn a_digest_depends_on_names_and_places_and_not_on_numbers() {
+        let digest = |names: &[&str], files: &[&str], own: bool, text: &[(Tok, Span)]| {
+            let names = Interner::from_names(names.to_vec()).names();
+            let files: Vec<Rc<str>> = files.iter().map(|&f| f.into()).collect();
+            let mode = Mode::Hash { names, own: vec![own; files.len()], files, seen: Vec::new() };
+            let text = text.iter().map(|&(tok, span)| Token::new(tok, span)).collect();
+            let (bytes, mode) = with(mode, || postcard::to_allocvec(&Text(text)).unwrap());
+            let Mode::Hash { seen, .. } = mode else { unreachable!() };
+            (bytes, seen)
+        };
+        let at = |file, line, col| Span { file, line, col };
+        let (a, b) = (Tok::Cs(Sym(0)), Tok::Cs(Sym(1)));
+        let here = digest(&["foo", "bar"], &["x", "y"], false, &[(a, at(0, 1, 1)), (b, at(1, 1, 2))]);
+        let other = digest(&["bar", "foo"], &["y", "x"], false, &[(b, at(1, 1, 1)), (a, at(0, 1, 2))]);
+        assert_eq!(here, other);
+        let changed = [
+            digest(&["fo", "obar"], &["x", "y"], false, &[(a, at(0, 1, 1)), (b, at(1, 1, 2))]),
+            digest(&["foo", "bar"], &["x", "x"], false, &[(a, at(0, 1, 1)), (b, at(1, 1, 2))]),
+            digest(&["foo", "bar"], &["x", "y"], false, &[(a, at(0, 1, 1)), (b, at(1, 2, 1))]),
+            digest(&["foo", "bar"], &["x", "y"], false, &[(a, at(0, 1, 1))]),
+            digest(&["foo", "bar"], &["x", "y"], false, &[(Tok::Param(0), at(0, 1, 1)), (b, at(1, 1, 2))]),
+        ];
+        assert!(changed.iter().all(|c| c.0 != here.0));
+        let moved = |line| digest(&["foo"], &["x"], true, &[(a, at(0, line, 1))]);
+        assert_eq!(moved(1).0, moved(9).0);
+        assert_eq!(moved(9).1, [at(0, 9, 1)]);
     }
 }

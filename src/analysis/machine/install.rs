@@ -426,9 +426,8 @@ impl<'a> Machine<'a> {
                 }
                 Ok((cached, key)) => {
                     let definitions = cached.definitions();
+                    self.cached_lines += cached.lines();
                     for (path, kind) in cached.files().to_vec() {
-                        self.cached_lines +=
-                            std::fs::read(&path).map_or(0, |b| b.iter().filter(|&&c| c == b'\n').count() as u64);
                         self.register_file(path, kind);
                     }
                     self.out.kernel_sites = cached
@@ -1050,8 +1049,7 @@ will look undefined",
     /// Every site as a first expansion finds it.
     pub(in crate::analysis) fn forget_site_rounds(&mut self) {
         self.keep_site_rests();
-        let fresh = self.expansion_sites.iter().map(|(k, s)| (*k, Site::fresh(s.fact())));
-        self.expansion_sites = fresh.collect();
+        self.expansion_sites.update(|site| *site = Site::fresh(site.fact()));
     }
 
     /// What the end of a cacheable load leaves alike after a read and after a replay: also

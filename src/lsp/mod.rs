@@ -524,7 +524,7 @@ fn answer_title(answer: &Response) -> Option<&str> {
 /// another meaning is never read back.
 fn hover_store(cfg: &Config, analysis: &Analysis, own: &Path) -> Option<std::path::PathBuf> {
     let dir = crate::caches::format::enabled_cache_dir(cfg)?;
-    let mut hash = crate::caches::format::Fnv::new();
+    let mut hash = crate::caches::format::Digest::new();
     hash.write(crate::caches::format::cache_key().as_bytes());
     for name in analysis.file_names().iter().filter(|f| !crate::project::paths::within(own, Path::new(f))) {
         let meta = std::fs::metadata(name).ok();

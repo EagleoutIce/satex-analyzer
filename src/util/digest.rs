@@ -1,0 +1,44 @@
+//! A digest of bytes that is the same in every process: what caches and stored texts compare.
+
+use serde::Serialize;
+
+const K: u64 = 0x9e37_79b9_7f4a_7c15;
+
+#[inline]
+fn mix(h: u64, word: u64) -> u64 {
+    (h ^ word).wrapping_mul(K).rotate_left(29)
+}
+
+/// Eight bytes a step: the kernel's files hash in milliseconds.
+pub(crate) fn bytes_hash(bytes: &[u8]) -> u64 {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    let mut h = (bytes.len() as u64).wrapping_mul(K);
+    for &chunk in chunks {
+        h = mix(h, u64::from_le_bytes(chunk));
+    }
+    for &byte in remainder {
+        h = mix(h, u64::from(byte) | 0x100);
+    }
+    h ^ (h >> 31)
+}
+
+/// The 64-bit hash every cache name and digest is built from.
+pub(crate) struct Digest(pub(crate) u64);
+
+impl Digest {
+    pub(crate) fn new() -> Digest {
+        Digest(0xcbf2_9ce4_8422_2325)
+    }
+    /// Eight bytes a step, then their number: `ab`, `c` is not `a`, `bc`.
+    pub(crate) fn write(&mut self, bytes: &[u8]) {
+        self.0 = mix(self.0, bytes_hash(bytes));
+    }
+    #[inline]
+    pub(crate) fn word(&mut self, word: u64) {
+        self.0 = mix(self.0, word);
+    }
+    /// A value as its length-prefixed postcard encoding.
+    pub(crate) fn put<T: Serialize + ?Sized>(&mut self, value: &T) {
+        self.write(&postcard::to_allocvec(value).unwrap_or_default());
+    }
+}

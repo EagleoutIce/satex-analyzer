@@ -8,7 +8,7 @@
 //! `limits.checkpoint_disk`: the least recently used go first.
 
 use super::{Checkpoint, Checkpoints, Machine};
-use crate::caches::format::{self, Fnv};
+use crate::caches::format::{self, Digest};
 use crate::project::config::Config;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -261,7 +261,7 @@ fn file_for(dir: &Path, path: &Path, cfg: &Config) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let name = absolute.file_name().map_or("text".into(), |n| n.to_string_lossy());
     let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect();
-    let mut hash = Fnv::new();
+    let mut hash = Digest::new();
     hash.put(&absolute);
     // Not how a run reports, nor the budgets of the machine: a cut run's checkpoints are exact states.
     let mut key = cfg.clone();

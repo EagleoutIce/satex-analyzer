@@ -257,11 +257,11 @@ pub fn store_scaled(fix: i64, z: Scaled) -> Scaled {
     }
 }
 
-/// Font basenames found under a search path list, cached by that list.
-type SearchIndex = HashMap<Vec<PathBuf>, Rc<HashMap<String, PathBuf>>>;
+/// Font basenames found under a tree without an `ls-R`, by tree.
+type Walked = HashMap<PathBuf, Rc<HashMap<String, PathBuf>>>;
 
 thread_local! {
-    static INDEX: RefCell<SearchIndex> = RefCell::new(HashMap::default());
+    static WALKED: RefCell<Walked> = RefCell::new(HashMap::default());
     static LOADED: RefCell<HashMap<PathBuf, Option<Rc<Metrics>>>> = RefCell::new(HashMap::default());
     static INSTALLED: RefCell<Option<Option<HashSet<String>>>> = const { RefCell::new(None) };
     static NAMED: RefCell<HashMap<Vec<PathBuf>, Rc<Named>>> = RefCell::new(HashMap::default());
@@ -270,7 +270,7 @@ thread_local! {
 /// The font directories of a TeX tree kpathsea searches for `\font`:
 /// TFM files, METAFONT sources mktextfm builds them from, and the
 /// OpenType and TrueType fonts XeTeX and LuaTeX load.
-const FONT_DIRECTORIES: [&str; 5] =
+pub(crate) const FONT_DIRECTORIES: [&str; 5] =
     ["fonts/tfm", "fonts/source", "fonts/opentype", "fonts/truetype", "fonts/misc/xetex/fontmapping"];
 
 /// `name.ext` beside the document or under the font directories of the
@@ -285,45 +285,38 @@ pub fn locate(base: &Path, roots: &[PathBuf], name: &str, ext: &str) -> Option<P
     if beside.is_file() {
         return Some(beside);
     }
-    let index =
-        INDEX.with(|cache| cache.borrow_mut().entry(roots.to_vec()).or_insert_with(|| Rc::new(index(roots))).clone());
-    index.get(&file).cloned()
+    let listed = crate::engine::loader::listed_fonts(roots, &file);
+    roots.iter().find_map(|root| match root.join("ls-R").is_file() {
+        true => listed.iter().find(|path| path.starts_with(root)).cloned(),
+        false => walked(root).get(&file).cloned(),
+    })
 }
 
-/// The font files of the installation's font directories ([`locate`]'s index) ending in `ext`, sorted.
+/// The font files of the installation's font directories ([`locate`] finds) ending in `ext`, sorted.
 pub fn font_files(roots: &[PathBuf], ext: &str) -> Vec<(String, PathBuf)> {
-    let mut out: Vec<(String, PathBuf)> = index(roots).into_iter().filter(|(n, _)| n.ends_with(ext)).collect();
-    out.sort();
-    out
-}
-
-fn index(roots: &[PathBuf]) -> HashMap<String, PathBuf> {
-    let mut found = HashMap::default();
-    let wanted = |relative: &str| FONT_DIRECTORIES.iter().any(|d| relative.starts_with(d));
-    for root in roots.iter().rev() {
-        if let Ok(text) = std::fs::read_to_string(root.join("ls-R")) {
-            let mut directory: Option<PathBuf> = None;
-            for line in text.lines() {
-                if let Some(relative) = line.strip_suffix(':') {
-                    let relative = relative.trim_start_matches("./");
-                    directory = wanted(relative).then(|| root.join(relative));
-                } else if let Some(directory) = &directory
-                    && line.contains('.')
-                {
-                    found.insert(line.to_string(), directory.join(line));
-                }
-            }
-        } else {
-            for directory in FONT_DIRECTORIES {
-                for entry in walkdir::WalkDir::new(root.join(directory)).into_iter().flatten() {
-                    if let Some(file) = entry.file_name().to_str().filter(|_| entry.file_type().is_file()) {
-                        found.insert(file.to_string(), entry.path().to_path_buf());
-                    }
-                }
+    let mut found: std::collections::BTreeMap<String, PathBuf> =
+        crate::engine::loader::fonts_with(roots, ext).into_iter().collect();
+    let before = |a: &Path, b: &Path| {
+        let root = |path: &Path| roots.iter().position(|root| path.starts_with(root));
+        root(a) < root(b)
+    };
+    for root in roots.iter().filter(|root| !root.join("ls-R").is_file()) {
+        for (name, path) in walked(root).iter().filter(|(name, _)| name.ends_with(ext)) {
+            if found.get(name).is_none_or(|known| before(path, known)) {
+                found.insert(name.clone(), path.clone());
             }
         }
     }
-    found
+    found.into_iter().collect()
+}
+
+fn walked(root: &Path) -> Rc<HashMap<String, PathBuf>> {
+    let walk = || {
+        let files = FONT_DIRECTORIES.iter().flat_map(|d| walkdir::WalkDir::new(root.join(d)).into_iter().flatten());
+        let files = files.filter(|entry| entry.file_type().is_file());
+        files.filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path().to_path_buf()))).collect()
+    };
+    WALKED.with_borrow_mut(|all| all.entry(root.to_path_buf()).or_insert_with(|| Rc::new(walk())).clone())
 }
 
 /// Whether fontconfig, which XeTeX asks for a font by name, knows a family,
@@ -379,16 +372,14 @@ fn named(roots: &[PathBuf]) -> Rc<Named> {
             .borrow_mut()
             .entry(roots.to_vec())
             .or_insert_with(|| {
-                let files = INDEX
-                    .with(|i| i.borrow_mut().entry(roots.to_vec()).or_insert_with(|| Rc::new(index(roots))).clone());
                 let mut named = Named::default();
                 let mut count = 0;
-                for (file, path) in files.iter() {
+                let fonts = font_files(roots, "").into_iter().filter(|(file, _)| {
                     let file = file.to_lowercase();
-                    if ![".otf", ".ttf", ".otc", ".ttc"].iter().any(|ext| file.ends_with(ext)) {
-                        continue;
-                    }
-                    for face in font_names(path) {
+                    [".otf", ".ttf", ".otc", ".ttc"].iter().any(|ext| file.ends_with(ext))
+                });
+                for (_, path) in fonts {
+                    for face in font_names(&path) {
                         let style = face.subfamily.iter().map(|s| style_bit(&sanitized(s))).fold(0, |a, b| a | b);
                         for family in &face.families {
                             *named.styles.entry(sanitized(family)).or_default() |= style;

@@ -10,7 +10,7 @@
 //! same test as for a build from nothing, mostly after one run.
 
 use crate::analysis::machine::{Analysis, BuildPending, Unfinished};
-use crate::caches::format::{self, Fnv};
+use crate::caches::format::{self, Digest};
 use crate::project::config::{Clock, Config};
 use crate::project::overlay::Read;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,7 @@ fn own_name(name: &str) -> bool {
 fn file_for(dir: &Path, absolute: Option<&Path>) -> PathBuf {
     let name = absolute.and_then(Path::file_name).map_or("text".into(), |n| n.to_string_lossy());
     let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect();
-    let mut hash = Fnv::new();
+    let mut hash = Digest::new();
     hash.put(&absolute);
     dir.join(format!("document-{plain}-{:016x}.postcard", hash.0))
 }
@@ -112,7 +112,7 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     let Some(dir) = cfg.cache.dir.clone().or_else(format::default_cache_dir) else { return Lookup::Off };
     let absolute = path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let settings = serde_json::to_string(cfg).unwrap_or_default();
-    let mut key = Fnv::new();
+    let mut key = Digest::new();
     key.put(&(VERSION, format::cache_key(), &absolute, std::env::current_dir().ok(), environment(), &settings));
     key.put(source);
     // The project around it: build files, plugin discovery, magic comments.

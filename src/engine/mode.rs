@@ -20,6 +20,13 @@ pub struct Modes(u8);
 
 impl Modes {
     pub const NONE: Modes = Modes(0);
+    /// The set as [`Modes::of_bits`] reads it.
+    pub(crate) fn bits(self) -> u8 {
+        self.0
+    }
+    pub(crate) fn of_bits(bits: u8) -> Modes {
+        Modes(bits)
+    }
     /// `vmode`: the main vertical list.
     pub const VERTICAL: Modes = Modes(1);
     /// `-vmode`: internal vertical, in a `\vbox`.

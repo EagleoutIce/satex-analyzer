@@ -723,6 +723,8 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     } else {
         Analysis::empty()
     };
+    // The process ends with it: its memory goes back as a whole, not name by name.
+    let analysis = std::mem::ManuallyDrop::new(analysis);
     // the key reader stops here (a guard only on Linux, nothing to drop elsewhere)
     {
         let _keys = keys;

@@ -1,5 +1,6 @@
 //! Format cache: interpret `latex.ltx` once, cache for reuse.
 
+pub(crate) use crate::util::digest::{Digest, bytes_hash};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +9,8 @@ use crate::analysis::facts::{Diagnostic, Severity};
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::LoadKind;
 use crate::engine::env::{Binding, Env};
-use crate::engine::tex::{Interner, Meaning, Name, Span, Sym};
+use crate::engine::tex::codec::{self, Packed, Packer, Unpacker};
+use crate::engine::tex::{Interner, Meaning, NameTable, Span, Sym};
 use crate::engine::value::Value;
 
 /// The key every cache file name carries: the digest build.rs takes of the
@@ -27,6 +29,33 @@ pub(crate) const SEVERITIES: [Severity; 5] =
 /// span and how often it was raised.
 type CachedDiagnostic = (u8, String, String, Span, u32);
 
+/// The numbers of names one after the other, all dimensions or all integers.
+#[derive(Clone)]
+struct Numbers {
+    first: u32,
+    dimen: bool,
+    values: Vec<i64>,
+}
+
+impl Numbers {
+    fn value(&self, n: i64) -> Value {
+        if self.dimen { Value::Dimen(n) } else { Value::Int(n) }
+    }
+}
+
+impl Packed for Numbers {
+    fn pack(&self, to: &mut Packer) {
+        to.num(u64::from(self.first) << 1 | u64::from(self.dimen));
+        to.num(self.values.len() as u64);
+        self.values.iter().for_each(|&n| to.signed(n));
+    }
+    fn unpack(from: &mut Unpacker) -> Option<Numbers> {
+        let (first, n) = (from.num()?, from.num()?);
+        let values = (0..n).map(|_| from.signed()).collect::<Option<_>>()?;
+        Some(Numbers { first: (first >> 1) as u32, dimen: first & 1 != 0, values })
+    }
+}
+
 /// A cached LaTeX2e kernel: the [`Meaning`]s and catcodes `latex.ltx` leaves
 /// behind, captured once so later runs skip interpreting it again. The
 /// interpreter reads and writes it while it starts a run.
@@ -34,7 +63,12 @@ type CachedDiagnostic = (u8, String, String, Span, u32);
 pub struct Format {
     /// The kernel file, as [`Roots::encode`] writes it.
     source: String,
-    names: Vec<Name>,
+    names: NameTable,
+    /// Those of names that only hold a number, most of them: expl3 keeps its integer arrays in
+    /// fonts' parameters.
+    #[serde(with = "codec::packed")]
+    numbers: Vec<Numbers>,
+    /// All others.
     bindings: Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)>,
     catcodes: Vec<(char, u8)>,
     /// The files the kernel was read from, in the order they were read.  The
@@ -44,6 +78,8 @@ pub struct Format {
     files: Vec<(String, LoadKind)>,
     /// [`content_hash`] of each of `files`, which must all still hold.
     hashes: Vec<Option<u64>>,
+    /// How many lines they hold together, for the progress a served kernel counts.
+    lines: u64,
     /// Where the kernel defined each name, so that `explain` can point at
     /// `latex.ltx:1234` for a name the cache brought in.
     sites: Vec<(u32, u16, u32, u32)>,
@@ -122,21 +158,6 @@ pub(crate) fn content_hash(path: &Path) -> Option<u64> {
     memo.known.insert(path.to_path_buf(), (stamp, hash));
     memo.dirty = true;
     Some(hash)
-}
-
-/// Eight bytes a step: the kernel's files hash in milliseconds.
-pub(crate) fn bytes_hash(bytes: &[u8]) -> u64 {
-    const K: u64 = 0x9e37_79b9_7f4a_7c15;
-    let mix = |h: u64, w: u64| (h ^ w).wrapping_mul(K).rotate_left(29);
-    let (chunks, remainder) = bytes.as_chunks::<8>();
-    let mut h = (bytes.len() as u64).wrapping_mul(K);
-    for &chunk in chunks {
-        h = mix(h, u64::from_le_bytes(chunk));
-    }
-    for &byte in remainder {
-        h = mix(h, u64::from(byte) | 0x100);
-    }
-    h ^ (h >> 31)
 }
 
 #[derive(Default)]
@@ -292,29 +313,8 @@ pub fn enabled_cache_dir(cfg: &crate::project::config::Config) -> Option<PathBuf
     cfg.cache.enabled.then(|| cfg.cache.dir.clone().or_else(default_cache_dir)).flatten()
 }
 
-/// 64-bit FNV-1a, the hash every cache name and digest is built from.
-pub(crate) struct Fnv(pub(crate) u64);
-
-impl Fnv {
-    pub(crate) fn new() -> Fnv {
-        Fnv(0xcbf2_9ce4_8422_2325)
-    }
-    pub(crate) fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 ^= u64::from(*byte);
-            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    /// A value as its length-prefixed postcard encoding.
-    pub(crate) fn put<T: Serialize + ?Sized>(&mut self, value: &T) {
-        let bytes = postcard::to_allocvec(value).unwrap_or_default();
-        self.write(&(bytes.len() as u64).to_le_bytes());
-        self.write(&bytes);
-    }
-}
-
 pub(crate) fn digest(bytes: &[u8]) -> u64 {
-    let mut hash = Fnv::new();
+    let mut hash = Digest::new();
     hash.write(bytes);
     hash.0
 }
@@ -758,25 +758,36 @@ impl Format {
     ) -> Option<Format> {
         content_hash(source)?;
         let hashes = files.iter().map(|(path, _)| content_hash(Path::new(path))).collect();
+        let lines = files.iter().filter_map(|(path, _)| std::fs::read(path).ok());
+        let lines = lines.map(|text| text.iter().filter(|&&c| c == b'\n').count() as u64).sum();
         let files = files.into_iter().map(|(path, kind)| (roots.encode(&path), kind)).collect();
-        let bindings = (0..interner.len() as u32)
-            .filter_map(|i| {
-                let sym = Sym(i);
-                let binding = env.get(sym)?;
-                let may = binding.may.as_ref().map(|may| may.to_vec());
-                match binding.meaning {
-                    Meaning::Undefined if may.is_none() => None,
-                    _ => Some((i, binding.meaning.clone(), binding.value.clone(), may)),
-                }
-            })
-            .collect();
+        let (mut numbers, mut bindings): (Vec<Numbers>, Vec<_>) = Default::default();
+        for i in 0..interner.len() as u32 {
+            let Some(binding) = env.get(Sym(i)) else { continue };
+            let may = binding.may.as_ref().map(|may| may.to_vec());
+            let number = match binding.value {
+                Value::Int(n) => Some((false, n)),
+                Value::Dimen(n) => Some((true, n)),
+                _ => None,
+            };
+            match (&binding.meaning, number) {
+                (Meaning::Undefined, _) if may.is_none() => {}
+                (Meaning::Unknown, Some((dimen, n))) if may.is_none() => match numbers.last_mut() {
+                    Some(l) if l.dimen == dimen && l.first as usize + l.values.len() == i as usize => l.values.push(n),
+                    _ => numbers.push(Numbers { first: i, dimen, values: vec![n] }),
+                },
+                _ => bindings.push((i, binding.meaning.clone(), binding.value.clone(), may)),
+            }
+        }
         Some(Format {
             source: roots.encode(&source.display().to_string()),
-            names: interner.names().iter().cloned().map(Name).collect(),
+            names: interner.names().iter().collect(),
+            numbers,
             bindings,
             catcodes: Vec::new(),
             files,
             hashes,
+            lines,
             sites,
             // Sorted, because a map's order is the process's: two runs that
             // built the same format would otherwise write different bytes.
@@ -876,15 +887,18 @@ impl Format {
 
     /// Reinstate cached meanings (cache has own interner; catalog applied on top).
     pub fn install(self, interner: &mut Interner, env: &mut Env) -> Vec<(char, u8)> {
-        *interner = Interner::from_names(self.names);
-        *env = Env::with_capacity(interner.len());
-        for (index, meaning, value, may) in self.bindings {
-            let mut binding = Binding::builtin(meaning);
-            binding.value = value;
-            binding.certain = may.is_none();
-            binding.may = may.map(Into::into);
-            env.set(Sym(index), binding, true);
-        }
+        *interner = Interner::from_table(self.names);
+        let numbers = self.numbers.iter().flat_map(|run| {
+            let at = |(i, &n): (usize, &i64)| {
+                (run.first + i as u32, Binding { value: run.value(n), ..Binding::builtin(Meaning::Unknown) })
+            };
+            run.values.iter().enumerate().map(at)
+        });
+        let bindings = self.bindings.into_iter().map(|(i, meaning, value, may)| {
+            let (certain, may) = (may.is_none(), may.map(Into::into));
+            (i, Binding { value, certain, may, ..Binding::builtin(meaning) })
+        });
+        *env = Env::holding(interner.len(), numbers.chain(bindings));
         env.aliases = self.aliases.iter().map(|&(a, b)| (Sym(a), Sym(b))).collect();
         self.catcodes
     }
@@ -906,7 +920,8 @@ impl Format {
         let sites = self.sites.iter().map(|s| s.0);
         let own = self.bindings.iter().map(|b| b.0).chain(sites).chain(self.gaps.iter().map(|g| g.1));
         let aliases = self.aliases.iter().flat_map(|&(a, b)| [a, b]);
-        own.chain(aliases).chain(sym_order).for_each(|i| used[i as usize] = true);
+        let numbers = self.numbers.iter().flat_map(|run| run.first..run.first + run.values.len() as u32);
+        own.chain(aliases).chain(sym_order).chain(numbers).for_each(|i| used[i as usize] = true);
         let mut next = 0;
         let map: Vec<u32> = used.iter().map(|&u| (next, next += u32::from(u)).0).collect();
         let to = |i: u32| map[i as usize];
@@ -915,7 +930,9 @@ impl Format {
             postcard::from_bytes(&write(all).0.ok()?).ok()?;
         bindings.iter_mut().for_each(|b| b.0 = to(b.0));
         Some(Format {
-            names: self.names.iter().zip(&used).filter(|n| *n.1).map(|n| n.0.clone()).collect(),
+            names: self.names.iter().zip(&used).filter(|n| *n.1).map(|n| n.0).collect(),
+            // All of them are used, so those of a run stay one after the other.
+            numbers: self.numbers.iter().map(|run| Numbers { first: to(run.first), ..run.clone() }).collect(),
             bindings,
             sites: self.sites.iter().map(|&(sym, file, line, col)| (to(sym), file, line, col)).collect(),
             gaps: self.gaps.iter().map(|(code, sym)| (code.clone(), to(*sym))).collect(),
@@ -924,6 +941,7 @@ impl Format {
             catcodes: self.catcodes.clone(),
             files: self.files.clone(),
             hashes: self.hashes.clone(),
+            lines: self.lines,
             wild: self.wild.clone(),
             diagnostics: self.diagnostics.clone(),
             definers: self.definers.clone(),
@@ -934,7 +952,11 @@ impl Format {
     }
 
     pub fn definitions(&self) -> usize {
-        self.bindings.len()
+        self.bindings.len() + self.numbers.iter().map(|run| run.values.len()).sum::<usize>()
+    }
+
+    pub(crate) fn lines(&self) -> u64 {
+        self.lines
     }
 
     /// The files the kernel was read from, for a run that installs it.
@@ -1121,8 +1143,9 @@ mod tests {
         env.set(name, Binding::builtin(Meaning::Macro(Rc::new(mac))), true);
         env.set_value(name, Value::Dimen(65536), true);
         Format {
+            numbers: Vec::new(),
             source: "latex.ltx".into(),
-            names: interner.names().iter().cloned().map(Name).collect(),
+            names: interner.names().iter().collect(),
             bindings: (0..interner.len() as u32)
                 .filter_map(|i| {
                     let binding = env.get(Sym(i))?;
@@ -1132,6 +1155,7 @@ mod tests {
             catcodes: vec![('@', 11)],
             files: vec![("latex.ltx".to_string(), LoadKind::Input)],
             hashes: vec![Some(1)],
+            lines: 1,
             sites: Vec::new(),
             aliases: Vec::new(),
             diagnostics: vec![(1, "invalid-code".into(), "invalid code (8217)".into(), Span::new(3, 2, 1), 2)],
@@ -1152,7 +1176,7 @@ mod tests {
     fn a_format_survives_the_round_trip() {
         let bytes = postcard::to_allocvec(&sample()).expect("encodes");
         let back: Format = postcard::from_bytes(&bytes).expect("decodes");
-        assert_eq!(back.names, sample().names);
+        assert!(back.names == sample().names);
         assert_eq!(back.bindings.len(), sample().bindings.len());
         assert_eq!(back.catcodes, sample().catcodes);
         assert_eq!(back.diagnostics, sample().diagnostics);
@@ -1170,7 +1194,7 @@ mod tests {
     fn a_stored_kernel_keeps_only_the_names_it_uses() {
         let mut format = sample();
         let (first, body) = (format.names.clone(), format.bindings[0].clone());
-        format.names = ["had", "looked up", "mymacro", "looked up too", "other"].map(|n| Name(n.into())).to_vec();
+        format.names = ["had", "looked up", "mymacro", "looked up too", "other"].into_iter().collect();
         let Meaning::Macro(mac) = &body.1 else { panic!("a macro") };
         let call = |sym| Token::new(Tok::Cs(Sym(sym)), Span::new(1, 2, 3));
         let text =
@@ -1178,7 +1202,7 @@ mod tests {
         format.bindings = vec![(2, text(4), body.2.clone(), Some(vec![text(4), text(0)]))];
         (format.sites, format.aliases, format.gaps) = (vec![(2, 1, 7, 1)], vec![(4, 2)], vec![("gap".into(), 2)]);
         let small = format.compacted(1).expect("renumbered");
-        assert_eq!(small.names, ["had", "mymacro", "other"].map(|n| Name(n.into())));
+        assert!(small.names.iter().eq(["had", "mymacro", "other"]));
         assert_eq!(
             (small.sites, small.aliases, small.gaps),
             (vec![(1, 1, 7, 1)], vec![(2, 1)], vec![("gap".into(), 1)])
@@ -1188,7 +1212,43 @@ mod tests {
         let expected = |sym| Some((Tok::Cs(Sym(sym)), Span::new(1, 2, 3)));
         assert_eq!(called(meaning), expected(2));
         assert_eq!([called(&may[0]), called(&may[1])], [expected(2), expected(0)]);
-        assert_eq!(sample().compacted(1).expect("nothing unused").names, first);
+        assert!(sample().compacted(1).expect("nothing unused").names == first);
+    }
+
+    /// Intuition: a kernel is mostly numbers, the cells of expl3's integer arrays, so those are
+    /// kept apart as runs. Pins that a run read back binds what each name had: a captured
+    /// environment and the one its cache installs hold the same, negative numbers, a name
+    /// between two runs and a change of kind within one included, also after renumbering.
+    #[test]
+    fn names_that_only_hold_numbers_survive_the_cache() {
+        let (mut interner, mut env) = (Interner::default(), Env::default());
+        let values =
+            [Value::Dimen(5), Value::Dimen(-7), Value::Int(3), Value::Unknown, Value::Dimen(1 << 40), Value::Int(-1)];
+        for (i, value) in values.iter().enumerate() {
+            interner.intern(&format!("only looked up {i}"));
+            let sym = interner.intern(&format!("cell{i}"));
+            env.set(sym, Binding { value: value.clone(), ..Binding::builtin(Meaning::Unknown) }, true);
+        }
+        for i in 0..5000 {
+            let sym = interner.intern(&format!("run{i}"));
+            env.set(sym, Binding { value: Value::Dimen(i * i - 9), ..Binding::builtin(Meaning::Unknown) }, true);
+        }
+        let source = std::env::current_exe().expect("a file");
+        let roots = Roots::new(&[], None, None);
+        let format = Format::capture(&source, &interner, &env, Vec::new(), Vec::new(), &Default::default(), &roots);
+        let format = format.expect("captured").compacted(0).expect("renumbered");
+        assert_eq!(format.definitions(), values.len() + 5000);
+        let bytes = postcard::to_allocvec(&format).expect("encodes");
+        let back: Format = postcard::from_bytes(&bytes).expect("decodes");
+        let (mut names, mut installed) = (Interner::default(), Env::default());
+        back.install(&mut names, &mut installed);
+        assert_eq!(names.len(), values.len() + 5000, "a name only looked up is not kept");
+        for i in 0..names.len() as u32 {
+            let was = env.slot(interner.lookup(names.name(Sym(i))).expect("named")).expect("bound");
+            let is = installed.slot(Sym(i)).expect("bound");
+            // By its text: an unknown value equals none.
+            assert_eq!(format!("{is:?}"), format!("{was:?}"));
+        }
     }
 
     /// A name a join left maybe undefined stays so: without its set it
@@ -1199,7 +1259,7 @@ mod tests {
         let mut format = sample();
         let relax = Meaning::Primitive(Primitive::Relax);
         let set = vec![relax.clone(), Meaning::Undefined];
-        format.names.push(Name("maybe".into()));
+        format.names.push("maybe");
         let index = format.names.len() as u32 - 1;
         format.bindings.push((index, relax, Value::Unknown, Some(set.clone())));
         let bytes = postcard::to_allocvec(&format).expect("encodes");

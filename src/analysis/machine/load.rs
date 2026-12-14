@@ -168,7 +168,7 @@ impl<'a> Machine<'a> {
         // Check if a case mismatch was detected when the resolve failed.
         if resolved.is_none()
             && status == LoadStatus::NotFound
-            && let Some((_, found_name)) = self.resolver.case_mismatch(&search, kind)
+            && let Some(found_name) = self.resolver.case_mismatch(&search, kind, &self.base)
         {
             let on_disk = self.intern(&found_name);
             status = LoadStatus::CaseMismatch { on_disk };

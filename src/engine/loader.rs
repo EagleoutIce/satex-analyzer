@@ -1,8 +1,9 @@
 use crate::fixed::HashMap;
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
 use crate::caches::distribution::{self, Distribution, Request, Trees};
+pub(crate) use crate::caches::distribution::{fonts_with, listed_fonts};
 use crate::engine::builtins::LoadKind;
 
 fn extensions(kind: LoadKind) -> &'static [&'static str] {
@@ -40,8 +41,6 @@ pub struct Resolver {
     /// Files the build generates from a `.dtx` before TeX runs, by name:
     /// the `.dtx` and the docstrip guards that extract each.
     unpacked: std::collections::BTreeMap<String, (PathBuf, Vec<String>)>,
-    /// Case mismatches found: (asked_name, found_name on disk) for each lookup.
-    case_mismatches: RefCell<HashMap<(String, LoadKind), (String, String)>>,
     /// Files an earlier build wrote count as absent (`load.build_files` off).
     hidden: Option<crate::project::config::Load>,
 }
@@ -55,7 +54,6 @@ impl Resolver {
             trees: OnceCell::new(),
             cache: HashMap::default(),
             unpacked: Default::default(),
-            case_mismatches: RefCell::new(HashMap::default()),
             hidden: None,
         }
     }
@@ -122,7 +120,7 @@ impl Resolver {
 
     /// This resolver as a new one: the installation indexed again, nothing looked up yet.
     pub(crate) fn fresh(&self) -> Self {
-        Self { trees: OnceCell::new(), cache: HashMap::default(), case_mismatches: RefCell::default(), ..self.clone() }
+        Self { trees: OnceCell::new(), cache: HashMap::default(), ..self.clone() }
     }
 
     /// Whether every name looked up so far resolves in `now` as it did. Then it searches
@@ -152,9 +150,12 @@ impl Resolver {
         self.cache.iter()
     }
 
-    /// Returns the case mismatch detected for a name, if any: (asked, found).
-    pub fn case_mismatch(&self, name: &str, kind: LoadKind) -> Option<(String, String)> {
-        self.case_mismatches.borrow().get(&(name.to_string(), kind)).cloned()
+    /// The file a name that was not found would be under another case. Asked only then: it lists
+    /// every directory searched.
+    pub fn case_mismatch(&self, name: &str, kind: LoadKind, base: &Path) -> Option<String> {
+        let candidates = candidates(name, kind);
+        let searched = self.places(&candidates, base).filter(|(directory, file)| !self.left(directory, file, base));
+        searched.filter_map(|(directory, file)| case_folded_name(directory, file)).last()
     }
 
     /// The places [`Resolver::search_uncached`] tries for a name, in order: each candidate
@@ -201,9 +202,6 @@ impl Resolver {
             if let Some(path) = exact_file(directory, file, HOST) {
                 return Some(path);
             }
-            if let Some(found_name) = case_folded_name(directory, file) {
-                self.case_mismatches.borrow_mut().insert((name.to_string(), kind), (file.to_string(), found_name));
-            }
         }
         if let Some((dtx, _)) = candidates.iter().find_map(|file| self.unpacked.get(file)) {
             return Some(dtx.clone());
@@ -211,8 +209,8 @@ impl Resolver {
         // The distribution index is keyed by bare file names: a name that
         // spells folders is the file under those folders.
         candidates.iter().find_map(|file| match spells_a_path(file) {
-            true => self.trees().get_under(file).cloned(),
-            false => self.trees().get(file).cloned(),
+            true => self.trees().get_under(file),
+            false => self.trees().get(file),
         })
     }
 }
@@ -241,6 +239,14 @@ impl Fs {
     fn is_file(self, path: &Path) -> bool {
         crate::project::overlay::probed(path);
         crate::project::overlay::holds(path) || path.is_file() || (self.folding && folded_file(path))
+    }
+
+    /// Whether it tells `name` in `dir`, which it opens, from the name in the other case: then
+    /// it is spelled as asked for, and the directory need not be listed.
+    fn case_counts(self, dir: &Path, name: &std::ffi::OsStr) -> bool {
+        let turn = |c: char| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() };
+        let turned = name.to_str().filter(|n| n.is_ascii()).map(|n| n.chars().map(turn).collect::<String>());
+        !self.folding && turned.is_some_and(|t| *name != *t && dir.join(t).symlink_metadata().is_err())
     }
 }
 
@@ -337,8 +343,8 @@ fn exact_file(dir: &Path, rel: &str, fs: Fs) -> Option<PathBuf> {
             }
             Step::Name(name) => {
                 let listed =
-                    std::fs::read_dir(&at).is_ok_and(|mut e| e.any(|e| e.is_ok_and(|e| e.file_name() == name)));
-                if !listed {
+                    || std::fs::read_dir(&at).is_ok_and(|mut e| e.any(|e| e.is_ok_and(|e| e.file_name() == name)));
+                if !fs.case_counts(&at, &name) && !listed() {
                     return None;
                 }
                 at.push(name);
@@ -485,6 +491,32 @@ mod tests {
         let doc = dir.join("doc");
         assert_eq!(case_folded_name(&doc, "../template/MyCls.cls"), None);
         assert_eq!(case_folded_name(&doc, "../template/mycls.cls"), Some("MyCls.cls".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: a directory is listed only for a name that was not found, or that the
+    /// filesystem opens in the other case too. Pins that the mismatch of a missing package is
+    /// still named, the last place searched first, and that one that is there has none to look for.
+    #[test]
+    fn the_other_case_of_a_missing_name_is_found_on_asking() {
+        if cfg!(any(target_os = "windows", target_os = "macos")) {
+            return;
+        }
+        let dir = scratch("asked-case");
+        let late = dir.join("late");
+        std::fs::create_dir_all(&late).unwrap();
+        for at in [dir.join("MyPkg.sty"), late.join("MYPKG.sty"), dir.join("there.sty")] {
+            std::fs::write(at, "").unwrap();
+        }
+        let mut resolver = Resolver::new(vec![late], Request::default());
+        assert_eq!(resolver.resolve("mypkg", LoadKind::Package, &dir), None);
+        assert_eq!(resolver.case_mismatch("mypkg", LoadKind::Package, &dir).as_deref(), Some("MYPKG.sty"));
+        assert_eq!(resolver.case_mismatch("nowhere", LoadKind::Package, &dir), None);
+        assert_eq!(resolver.resolve("there", LoadKind::Package, &dir), Some(dir.join("there.sty")));
+        assert!(HOST.case_counts(&dir, "there.sty".as_ref()));
+        assert!(!HOST.case_counts(&dir, "123".as_ref()), "a name without letters has no other case");
+        std::fs::write(dir.join("THERE.STY"), "").unwrap();
+        assert!(!HOST.case_counts(&dir, "there.sty".as_ref()), "both there: the listing tells");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

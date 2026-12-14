@@ -1074,6 +1074,19 @@ impl Env {
         }
     }
 
+    /// `n` slots with these bindings, as [`Env::set`] globally one by one leaves them, without
+    /// the log of writes: no mark is older than a kernel.
+    pub fn holding(n: usize, bindings: impl IntoIterator<Item = (u32, Binding)>) -> Self {
+        let mut env = Env::with_capacity(n);
+        for (i, binding) in bindings {
+            env.assignments += 1;
+            env.stamp.set(i as usize, env.assignments);
+            env.slots[i as usize] = Some(Binding { global: true, ..binding });
+        }
+        (env.effective, env.slot_changes) = (env.assignments, env.assignments);
+        env
+    }
+
     #[inline]
     fn grow(&mut self, sym: Sym) {
         let n = sym.0 as usize + 1;

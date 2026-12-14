@@ -28,7 +28,7 @@ impl<'a> Machine<'a> {
         if !meaning.is_relax() {
             crate::analysis::observe::defined_name(self, name);
         }
-        let spelled = self.out.interner.name_rc(name);
+        let spelled = self.out.interner.name(name).to_string();
         crate::analysis::observe::version_record(self, &spelled, &meaning);
         crate::analysis::observe::color_def(self, &spelled, &meaning, by, span);
         crate::analysis::observe::list_item(self, &spelled, &meaning);

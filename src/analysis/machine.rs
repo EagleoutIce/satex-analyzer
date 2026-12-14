@@ -49,8 +49,8 @@ use crate::engine::builtins::{
 use crate::engine::env::{Binding, Env, GroupKind, NodeId};
 use crate::engine::loader::Resolver;
 use crate::engine::tex::{
-    ArgSpec, Catcode, CatcodeTable, EndLineChar, FileId, Interner, MacroDef, Meaning, Mouth, ParamItem, ParameterText,
-    Span, Sym, TextClass, Tok, Token, text_of,
+    ArgSpec, Catcode, CatcodeTable, EndLineChar, FileId, Interner, MacroDef, Meaning, Mouth, Names, ParamItem,
+    ParameterText, Span, Sym, TextClass, Tok, Token, text_of,
 };
 use crate::plugins::Plugins;
 use crate::project::build_files::Project;
@@ -2408,11 +2408,11 @@ pub(crate) struct Scratch {
 /// The interned names sorted by their text and by their reversed text: a
 /// family of names (`prefix…suffix`) is found without a sweep over all.
 /// Names are only appended, so it catches up with the new ones; a rebuilt
-/// interner (other text at its last indexed place) is indexed afresh.
+/// interner (one that does not begin with the indexed ones) is indexed afresh.
 #[derive(Default)]
 pub(crate) struct NameIndex {
-    last: Option<Rc<str>>,
-    covered: usize,
+    /// The names it holds.
+    covered: Names,
     forward: std::collections::BTreeSet<(Rc<str>, u32)>,
     backward: std::collections::BTreeSet<(Box<[u8]>, u32)>,
 }
@@ -5609,14 +5609,18 @@ impl Machine<'_> {
         let names = self.out.interner.names();
         let mut index = self.name_index.borrow_mut();
         let ix = &mut *index;
-        if ix.covered > names.len() || ix.last.as_ref().is_some_and(|l| !Rc::ptr_eq(l, &names[ix.covered - 1])) {
+        let mut known = ix.covered.alike(&names);
+        if known < ix.covered.len() {
             *ix = NameIndex::default();
+            known = 0;
         }
-        for (i, name) in names.iter().enumerate().skip(ix.covered) {
-            ix.forward.insert((name.clone(), i as u32));
+        for (i, name) in names.iter().enumerate().skip(known) {
+            ix.forward.insert((name.into(), i as u32));
             ix.backward.insert((name.bytes().rev().collect(), i as u32));
         }
-        (ix.covered, ix.last) = (names.len(), names.last().cloned());
+        if known < names.len() {
+            ix.covered = names.apart();
+        }
         let rev: Box<[u8]> = suffix.bytes().rev().collect();
         let mut ahead = (ix.forward.range((Included((Rc::<str>::from(prefix), 0)), Unbounded)))
             .take_while(|(n, _)| n.starts_with(prefix))
@@ -5638,7 +5642,7 @@ impl Machine<'_> {
         // The narrower family is walked: paid like a walk, families grow with the run.
         self.env.walked.add(found.len());
         found.retain(|&s| {
-            let name = &*names[s as usize];
+            let name = &names[s as usize];
             name.len() >= prefix.len() + suffix.len()
                 && name.starts_with(prefix)
                 && name.ends_with(suffix)

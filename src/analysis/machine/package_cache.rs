@@ -42,11 +42,11 @@ use crate::analysis::facts::{
     ColorDef, ColorStack, ColorUse, CsnameRole, Definition, Diagnostic, Expansion, Load, LoadStatus, MeaningKind,
     Occurrence, StackOp,
 };
-use crate::analysis::graph::{ControlDep, EdgeKind, Vertex, VertexTag};
-use crate::caches::format::{Fnv, SEVERITIES, leak};
+use crate::analysis::graph::{CallEvent, ControlDep, EdgeKind, Vertex, VertexTag};
+use crate::caches::format::{Digest, SEVERITIES, leak};
 use crate::engine::builtins::{DefMode, LoadKind, OccKind};
 use crate::engine::env::{Amb, Binding, Expr, Guard, Hole, NodeId, ReadKind, Src};
-use crate::engine::tex::codec::{self, Mode};
+use crate::engine::tex::codec::{self, Mode, Packed, Packer, Unpacker};
 use crate::engine::tex::{
     CatcodeTable, EndLineChar, FileId, LineMark, MacroDef, Meaning, Mouth, RegKind, Span, Sym, Token,
 };
@@ -108,7 +108,7 @@ fn status_index(item: &LoadStatus) -> u8 {
 /// Which node of a tree this is, as a digest of what it holds. Kept for the
 /// node a replay stopped at, so a later store can tell it is still the one read.
 fn node_id(node: &Node) -> u64 {
-    let mut hash = Fnv::new();
+    let mut hash = Digest::new();
     hash.put(&(node.end, node.last, node.steps));
     hash.write(&node.reads);
     hash.write(&node.effect);
@@ -259,7 +259,177 @@ enum VRef {
     Before(Sym),
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+impl Packed for VRef {
+    fn pack(&self, to: &mut Packer) {
+        let n = match *self {
+            VRef::Table(i) => u64::from(i) << 1,
+            VRef::Before(sym) => to.sym(sym) << 1 | 1,
+        };
+        to.num(n);
+    }
+    #[inline]
+    fn unpack(from: &mut Unpacker) -> Option<VRef> {
+        let n = from.num()?;
+        Some(match n & 1 {
+            0 => VRef::Table((n >> 1) as u32),
+            _ => VRef::Before(from.sym(n >> 1)),
+        })
+    }
+}
+
+/// None or the value.
+impl<T: Packed> Packed for Option<T> {
+    fn pack(&self, to: &mut Packer) {
+        to.num(self.is_some().into());
+        self.iter().for_each(|value| value.pack(to));
+    }
+    #[inline]
+    fn unpack(from: &mut Unpacker) -> Option<Option<T>> {
+        match from.num()? {
+            0 => Some(None),
+            _ => T::unpack(from).map(Some),
+        }
+    }
+}
+
+impl Packed for Sym {
+    fn pack(&self, to: &mut Packer) {
+        let n = to.sym(*self);
+        to.num(n);
+    }
+    fn unpack(from: &mut Unpacker) -> Option<Sym> {
+        from.num().map(|n| from.sym(n))
+    }
+}
+
+/// A context: each choice with its arm.
+impl Packed for (VRef, bool) {
+    fn pack(&self, to: &mut Packer) {
+        self.0.pack(to);
+        to.num(self.1.into());
+    }
+    fn unpack(from: &mut Unpacker) -> Option<(VRef, bool)> {
+        Some((VRef::unpack(from)?, from.num()? != 0))
+    }
+}
+
+/// Every edge added, with the charged call.
+type CachedEdge = (VRef, VRef, u16, Option<VRef>);
+
+impl Packed for CachedEdge {
+    fn pack(&self, to: &mut Packer) {
+        self.0.pack(to);
+        self.1.pack(to);
+        to.num(u64::from(self.2) << 1 | u64::from(self.3.is_some()));
+        self.3.iter().for_each(|reader| reader.pack(to));
+    }
+    #[inline]
+    fn unpack(from: &mut Unpacker) -> Option<CachedEdge> {
+        let (a, b, kind) = (VRef::unpack(from)?, VRef::unpack(from)?, from.num()?);
+        let reader = if kind & 1 == 0 { None } else { Some(VRef::unpack(from)?) };
+        Some((a, b, (kind >> 1) as u16, reader))
+    }
+}
+
+impl Packed for CallEvent {
+    fn pack(&self, to: &mut Packer) {
+        let (kind, sym) = match *self {
+            CallEvent::Node(sym) => (0, sym),
+            CallEvent::Edge(sym, _) => (1, sym),
+            CallEvent::Clear(sym) => (2, sym),
+        };
+        let n = to.sym(sym) << 2 | kind;
+        to.num(n);
+        if let CallEvent::Edge(_, callee) = self {
+            callee.pack(to);
+        }
+    }
+    #[inline]
+    fn unpack(from: &mut Unpacker) -> Option<CallEvent> {
+        let n = from.num()?;
+        let sym = from.sym(n >> 2);
+        Some(match n & 3 {
+            0 => CallEvent::Node(sym),
+            1 => CallEvent::Edge(sym, Sym::unpack(from)?),
+            _ => CallEvent::Clear(sym),
+        })
+    }
+}
+
+impl Packed for CachedVertex {
+    fn pack(&self, to: &mut Packer) {
+        let flags = [self.key, self.new, self.reader].iter().fold(0, |n, &flag| n << 1 | u64::from(flag));
+        to.num(u64::from(self.tag) << 3 | flags);
+        self.name.pack(to);
+        to.span(self.span);
+        to.list(&self.cds);
+        self.within.pack(to);
+    }
+    fn unpack(from: &mut Unpacker) -> Option<CachedVertex> {
+        let flags = from.num()?;
+        Some(CachedVertex {
+            tag: (flags >> 3) as u8,
+            key: flags & 4 != 0,
+            new: flags & 2 != 0,
+            reader: flags & 1 != 0,
+            name: Sym::unpack(from)?,
+            span: from.span()?,
+            cds: from.list()?,
+            within: Packed::unpack(from)?,
+        })
+    }
+}
+
+impl Packed for CachedExpansion {
+    fn pack(&self, to: &mut Packer) {
+        self.name.pack(to);
+        to.span(self.span);
+        self.fact.pack(to);
+        to.num(self.count.into());
+        to.num(u64::from(self.mode.bits()) << 1 | u64::from(self.current));
+        to.num(self.repeats.into());
+    }
+    fn unpack(from: &mut Unpacker) -> Option<CachedExpansion> {
+        let (name, span, fact, count) = (Sym::unpack(from)?, from.span()?, Packed::unpack(from)?, from.num()? as u32);
+        let mode = from.num()?;
+        Some(CachedExpansion {
+            name,
+            span,
+            fact,
+            count,
+            mode: crate::engine::mode::Modes::of_bits((mode >> 1) as u8),
+            repeats: from.num()? as u32,
+            current: mode & 1 != 0,
+        })
+    }
+}
+
+impl Packed for CachedFact {
+    fn pack(&self, to: &mut Packer) {
+        self.package.pack(to);
+        self.node.pack(to);
+        to.num(self.meaning.0.into());
+        self.meaning.1.pack(to);
+        self.within.pack(to);
+        to.num(self.arguments.len() as u64);
+        self.arguments.iter().for_each(|text| to.list(text));
+        to.list(&self.cds);
+        to.num(self.depth.into());
+    }
+    fn unpack(from: &mut Unpacker) -> Option<CachedFact> {
+        Some(CachedFact {
+            package: Packed::unpack(from)?,
+            node: Packed::unpack(from)?,
+            meaning: (from.num()? as u8, Packed::unpack(from)?),
+            within: Packed::unpack(from)?,
+            arguments: (0..from.num()?).map(|_| from.list().map(Into::into)).collect::<Option<_>>()?,
+            cds: from.list()?,
+            depth: from.num()? as u16,
+        })
+    }
+}
+
+#[derive(Clone)]
 struct CachedVertex {
     tag: u8,
     name: Sym,
@@ -328,7 +498,6 @@ struct CachedDefinition {
 }
 
 /// A call site the segment reached: the fact it makes and the calls there.
-#[derive(Serialize, Deserialize)]
 struct CachedExpansion {
     name: Sym,
     span: Span,
@@ -341,7 +510,6 @@ struct CachedExpansion {
     current: bool,
 }
 
-#[derive(Serialize, Deserialize)]
 struct CachedFact {
     package: Option<Sym>,
     node: Option<VRef>,
@@ -639,10 +807,12 @@ struct Effect {
     reached: Vec<(u32, Option<VRef>)>,
     /// Every edge added, in order, with the charged call.
     #[serde(skip)]
-    edges: Vec<(VRef, VRef, u16, Option<VRef>)>,
+    edges: Vec<CachedEdge>,
     extents: Vec<(Span, u32)>,
-    calls: Vec<crate::analysis::graph::CallEvent>,
-    observed: Vec<crate::analysis::graph::CallEvent>,
+    #[serde(with = "codec::packed")]
+    calls: Vec<CallEvent>,
+    #[serde(with = "codec::packed")]
+    observed: Vec<CallEvent>,
     /// Names assigned: current binding and bits the load wrote.
     bindings: Vec<(Sym, Option<CachedBinding>, u8)>,
     #[serde(skip)]
@@ -707,10 +877,14 @@ fn chunked<T: Serialize>(items: &[T], per: usize) -> Result<Vec<Vec<u8>>, postca
     items.chunks(per).map(postcard::to_allocvec).collect()
 }
 
+fn packed<T: Packed>(items: &[T], per: usize) -> Vec<Vec<u8>> {
+    items.chunks(per).map(codec::pack).collect()
+}
+
 fn encode_effect(e: &Effect) -> Result<Vec<u8>, postcard::Error> {
     let rest = postcard::to_allocvec(e)?;
-    let (vertices, edges) = (chunked(&e.vertices, 8192)?, chunked(&e.edges, 131_072)?);
-    let (definitions, expansions) = (chunked(&e.definitions, 1024)?, chunked(&e.expansions, 4096)?);
+    let (vertices, edges) = (packed(&e.vertices, 8192), packed(&e.edges, 131_072));
+    let (definitions, expansions) = (chunked(&e.definitions, 1024)?, packed(&e.expansions, 4096));
     fn of(v: &[Vec<u8>]) -> Vec<&serde_bytes::Bytes> {
         v.iter().map(|b| serde_bytes::Bytes::new(b)).collect()
     }
@@ -726,14 +900,9 @@ fn encode_effect(e: &Effect) -> Result<Vec<u8>, postcard::Error> {
 /// Where text in project files a segment read stands now ([`Reads::places`]).
 type Relocated = std::sync::Arc<HashMap<Span, Span>>;
 
-fn decode_part<T: serde::de::DeserializeOwned>(
-    bytes: &[u8],
-    syms: &[Sym],
-    files: &[FileId],
-    moved: &Relocated,
-) -> Option<T> {
-    let mode = Mode::Decode { syms: syms.to_vec(), files: files.to_vec(), moved: moved.clone() };
-    codec::with(mode, || postcard::from_bytes(bytes)).0.ok()
+/// What `read` gives under the numbers of the run the segment is served in.
+fn decoded<T>(syms: &[Sym], files: &[FileId], moved: &Relocated, read: impl FnOnce() -> Option<T>) -> Option<T> {
+    codec::with(Mode::Decode { syms: syms.to_vec(), files: files.to_vec(), moved: moved.clone() }, read).0
 }
 
 /// Drops edges a replay would add again to no effect: a later copy of a raw
@@ -742,9 +911,9 @@ fn decode_part<T: serde::de::DeserializeOwned>(
 /// counts a read's inferred charge depends on). A ref resolves the same
 /// throughout a replay's edge loop, so a copy adds nothing the first did not.
 /// Makers count, all stay. scrbook logs 2.6M edges, 1.0M of them kept.
-fn dedup_edges(edges: &mut Vec<(VRef, VRef, u16, Option<VRef>)>) {
+fn dedup_edges(edges: &mut Vec<CachedEdge>) {
     let mut makers = 0u64;
-    let mut seen: HashMap<(VRef, VRef, u16, Option<VRef>), u64> = HashMap::default();
+    let mut seen: HashMap<CachedEdge, u64> = HashMap::default();
     edges.retain(|e| {
         let kind = EdgeKind(e.2);
         if kind == EdgeKind::default() {
@@ -759,23 +928,25 @@ fn dedup_edges(edges: &mut Vec<(VRef, VRef, u16, Option<VRef>)>) {
 /// One decoded chunk of a bulk list.
 enum Chunk {
     Vertices(Vec<CachedVertex>),
-    Edges(Vec<(VRef, VRef, u16, Option<VRef>)>),
+    Edges(Vec<CachedEdge>),
     Definitions(Vec<CachedDefinition>),
     Expansions(Vec<CachedExpansion>),
 }
 
 fn decode_chunk(kind: u8, bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &Relocated) -> Option<Chunk> {
-    Some(match kind {
-        0 => Chunk::Vertices(decode_part(bytes, syms, files, moved)?),
-        1 => Chunk::Edges(decode_part(bytes, syms, files, moved)?),
-        2 => Chunk::Definitions(decode_part(bytes, syms, files, moved)?),
-        _ => Chunk::Expansions(decode_part(bytes, syms, files, moved)?),
+    decoded(syms, files, moved, || {
+        Some(match kind {
+            0 => Chunk::Vertices(codec::unpack(bytes)?),
+            1 => Chunk::Edges(codec::unpack(bytes)?),
+            2 => Chunk::Definitions(postcard::from_bytes(bytes).ok()?),
+            _ => Chunk::Expansions(codec::unpack(bytes)?),
+        })
     })
 }
 
 fn decode_effect(bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &Relocated) -> Option<Effect> {
     let s: Sections = postcard::from_bytes(bytes).ok()?;
-    let mut e: Effect = decode_part(&s.rest, syms, files, moved)?;
+    let mut e: Effect = decoded(syms, files, moved, || postcard::from_bytes(&s.rest).ok())?;
     let jobs: Vec<(u8, &[u8])> = [&s.vertices, &s.edges, &s.definitions, &s.expansions]
         .iter()
         .enumerate()
@@ -1281,7 +1452,7 @@ fn role_in(kind: u8, global: bool, expand: bool) -> CsnameRole {
 /// and alias, with every name and file written out, and an undefined name
 /// the same whether or not it has a slot.
 fn binding_digest(binding: Option<&Binding>, alias: Option<&str>, kinds: u8) -> u64 {
-    let mut hash = Fnv::new();
+    let mut hash = Digest::new();
     // Which definitions a name has is what the dependency graph links to; a
     // replay links that again, so a meaning read does not look at it.
     if kinds & MEANING != 0 {
@@ -1427,38 +1598,10 @@ pub(super) fn storage_register(name: &str) -> Option<(RegKind, i64)> {
 impl Machine<'_> {
     /// A text's digest by names and places, the same in every run.
     fn text_digest(&self, text: &[Token]) -> u64 {
-        let mut hash = Fnv::new();
-        let (mut file, mut roots) = (None, None);
-        for t in text {
-            match t.tok {
-                crate::engine::tex::Tok::Cs(sym) => {
-                    hash.write(&[0]);
-                    hash.write(self.out.interner.name(sym).as_bytes());
-                }
-                crate::engine::tex::Tok::Chr(c, cat) => hash.write(&[
-                    1,
-                    cat as u8,
-                    (c as u32 >> 24) as u8,
-                    (c as u32 >> 16) as u8,
-                    (c as u32 >> 8) as u8,
-                    c as u32 as u8,
-                ]),
-                crate::engine::tex::Tok::Param(n) => hash.write(&[2, n]),
-            }
-            if file != Some(t.span.file) {
-                file = Some(t.span.file);
-                match self.out.files.get(t.span.file as usize) {
-                    _ if t.span.file == self.out.main_file => hash.write(MAIN.as_bytes()),
-                    Some(f) => {
-                        hash.write(roots.get_or_insert_with(|| self.cache_roots()).canonical(&f.path).as_bytes())
-                    }
-                    None => hash.put(&t.span.file),
-                }
-            }
-            hash.write(&t.span.line.to_le_bytes());
-            hash.write(&t.span.col.to_le_bytes());
-        }
-        hash.0
+        let Mode::Hash { names, files, own, mut seen } = hash_mode(self, false) else {
+            unreachable!("the mode asked for")
+        };
+        codec::text_digest(text, &names, &files, &own, &mut seen)
     }
 
     /// The roots cached paths are written against: this run's TeX trees
@@ -1545,26 +1688,26 @@ impl Machine<'_> {
     pub(super) fn fixed_state(&self, site: Span) -> Vec<(String, u64)> {
         let (digest, _) = codec::with(hash_mode(self, false), || {
             let mut parts: Vec<(String, u64)> = Vec::new();
-            let mut hash = Fnv::new();
+            let mut hash = Digest::new();
             hash.put(&(crate::caches::format::cache_key(), self.out.plugins.engine.as_str()));
-            parts.push(("engine".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("engine".into(), std::mem::replace(&mut hash, Digest::new()).0));
             let roots = self.cache_roots();
             let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
             let settings = self.cfg.interpretation(&local, self.out.plugins.shell_escape());
             hash.write(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
-            parts.push(("configuration".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("configuration".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&(self.prefixes.global, self.prefixes.long, self.prefixes.outer, self.prefixes.protected));
             hash.put(&self.after_assignment);
             hash.put(&(self.long_argument, self.runaway, self.out.document_depth, self.docstrip));
             // The errors counted so far: the hundredth ends the job (tex.web § 82).
             hash.put(&self.tex_errors);
-            parts.push(("prefixes and flags".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("prefixes and flags".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&self.section.as_deref());
-            parts.push(("section".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("section".into(), std::mem::replace(&mut hash, Digest::new()).0));
             let mut streams: Vec<_> = self.streams.iter().collect();
             streams.sort_by_key(|(n, _)| **n);
             hash.put(&streams);
-            parts.push((STREAMS.into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push((STREAMS.into(), std::mem::replace(&mut hash, Digest::new()).0));
             // by name past the job's own (`\jobname.aux`): a package loaded once the aux is open
             // replays in any document
             let job = format!("{}.", self.job_name());
@@ -1575,26 +1718,26 @@ impl Machine<'_> {
                 .collect();
             outputs.sort();
             hash.put(&outputs);
-            parts.push(("files written".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("files written".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&super::plain_pending(&self.pending));
             hash.put(&self.docstrip_dir.as_ref().map(|d| roots.canonical(d)));
-            parts.push(("deferred writes and docstrip".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("deferred writes and docstrip".into(), std::mem::replace(&mut hash, Digest::new()).0));
             // By name: symbol numbers follow the interning order, which a
             // replay changes (pdfescape missed every warm run on it).
             let name = |sym: &Sym| self.out.interner.name(*sym);
             let mut pinned: Vec<Sym> = self.pinned.iter().copied().collect();
             pinned.sort_by_key(name);
             hash.put(&pinned);
-            parts.push(("pinned names".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("pinned names".into(), std::mem::replace(&mut hash, Digest::new()).0));
             // Open expansions are no root part: a file's lines count only their own
             // ([`Machine::open_depth`]), and each segment keys on the `\scantokens` levels.
             // The enclosing expansion the package's vertices hang from, and the ones below it,
             // which a recording that never looks at them leaves open ([`Machine::outer_calls`]).
             let (outer, last) = self.within.split_at(self.within.len().saturating_sub(1));
             hash.put(&last.iter().map(|(sym, _)| *sym).collect::<Vec<Sym>>());
-            parts.push(("enclosing expansion".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("enclosing expansion".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&outer.iter().map(|(sym, _)| *sym).collect::<Vec<Sym>>());
-            parts.push((OUTER_CALLS.into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push((OUTER_CALLS.into(), std::mem::replace(&mut hash, Digest::new()).0));
             let mut recent: Vec<_> = self
                 .expansion_sites
                 .iter()
@@ -1604,20 +1747,20 @@ impl Machine<'_> {
             let file = |f: FileId| self.out.files.get(f as usize).map(|f| f.path.to_string());
             recent.sort_by_cached_key(|(span, sym, _)| (file(span.file), span.line, span.col, name(sym).to_string()));
             hash.put(&recent);
-            parts.push((RECENT_SITES.into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push((RECENT_SITES.into(), std::mem::replace(&mut hash, Digest::new()).0));
             // Decided conditionals the load stands in (latex.ltx reads from `\IfFileExists` arm).
             let conds: Vec<(u8, Option<i8>, Span)> =
                 self.conds.iter().map(|c| (c.limit as u8, c.kind, span_out(c.at, site))).collect();
             hash.put(&conds);
-            parts.push(("the conditionals open".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("the conditionals open".into(), std::mem::replace(&mut hash, Digest::new()).0));
             // Counter namespace known: decides whether package's first counter probes.
             hash.put(&self.counter_namespace);
-            parts.push(("the counter namespace".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("the counter namespace".into(), std::mem::replace(&mut hash, Digest::new()).0));
             // A replay restores them whole, and an undefined name a pattern
             // matches may be defined: the recording must have seen the same.
             // Class options need no key: only a class sets them (see the replay).
             hash.put(&self.wild);
-            parts.push(("the wild names".into(), std::mem::replace(&mut hash, Fnv::new()).0));
+            parts.push(("the wild names".into(), std::mem::replace(&mut hash, Digest::new()).0));
             parts
         });
         digest
@@ -1626,7 +1769,7 @@ impl Machine<'_> {
     /// Tree selector: state every segment assumes (beyond read checks).
     fn root_state(&self, site: Span, path: &str, own: bool) -> Vec<(String, u64)> {
         let mut parts = self.fixed_state(site);
-        let mut hash = Fnv::new();
+        let mut hash = Digest::new();
         hash.put(&(
             CatcodeTable::latex().diff(&self.catcodes),
             self.catcodes.diff(&CatcodeTable::latex()),
@@ -1636,23 +1779,23 @@ impl Machine<'_> {
         // A replay writes each name once, at this level: its locals, the save
         // stack and the facts' depths hold only for loads at the level it was
         // read at (tex.web § 283).
-        let mut hash = Fnv::new();
+        let mut hash = Digest::new();
         hash.put(&self.env.depth());
         parts.push(("the group level".into(), hash.0));
         let roots = self.cache_roots();
-        let mut hash = Fnv::new();
+        let mut hash = Digest::new();
         hash.put(&(roots.canonical(path), crate::caches::format::content_hash(Path::new(path))));
         parts.push(("the package file".into(), hash.0));
         // A document's own file is kept with places in the files it is read from (a call's,
         // a context's): it is served only under the text they held.
-        let mut hash = Fnv::new();
+        let mut hash = Digest::new();
         for frame in self.input.iter().filter(|_| own) {
             if let Frame::File { mouth, .. } = frame {
                 hash.put(&crate::caches::format::content_hash(Path::new(&self.out.files[mouth.file as usize].path)));
             }
         }
         parts.push(("the files it is read from".into(), hash.0));
-        let mut hash = Fnv::new();
+        let mut hash = Digest::new();
         let lua: Vec<String> = self.lua.files().iter().map(|f| roots.canonical(&f.display().to_string())).collect();
         hash.put(&lua);
         parts.push(("the Lua files read".into(), hash.0));
@@ -2197,7 +2340,7 @@ impl Machine<'_> {
         }
         crate::caches::format::load_hashes(&dir);
         let roots = self.cache_roots();
-        let mut key = Fnv::new();
+        let mut key = Digest::new();
         key.put(&(crate::caches::format::cache_key(), name, kind, roots.canonical(&path)));
         let frame = self.live_below(self.input.len());
         let load = Suspended {
@@ -4444,7 +4587,7 @@ impl Machine<'_> {
             .collect();
         // Reads of pre-load definitions are replayed as reads (charged to the call that made them there).
         let logged = &glog.edges[m.edges..];
-        let mut edges: Vec<(VRef, VRef, u16, Option<VRef>)> = Vec::with_capacity(logged.len());
+        let mut edges: Vec<CachedEdge> = Vec::with_capacity(logged.len());
         let mut links = glog.links[m.links..].iter().peekable();
         for (i, (from, to, kind, reader)) in logged.iter().enumerate() {
             while let Some((_, lfrom, name, lreader, lkind)) = links.next_if(|(at, ..)| *at <= m.edges + i) {
