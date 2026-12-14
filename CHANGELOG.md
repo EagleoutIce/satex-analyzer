@@ -176,6 +176,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Each package counts once in the progress line.** Packages loaded by others were counted as read and as served, so the line named more packages than there were.
 - `perf` **Calls that open a group, look ahead or end in text are kept.** Their effect stops in front of the look or the text, which then run as before. The seventh `\ref` of a document takes a quarter fewer steps, a large drawing 5 %.
 - `fix` **A replay keeps what a global assignment left under a local one.** `\gdef` then `\def` of one name, kept outside all groups and replayed in one, left the local value after the group.
+- `fix` **A cached package notices a file that appeared, also where the document looked for it first.** Only a run's first look for a name counted as something the package depends on.
+- `fix` **A stop ends a LaTeX pass that ignores interrupts.** Under a script in the background it ran on.
 - `perf` **Plain text costs less.** A letter typed in a paragraph runs without saving the state first: a paragraph takes 8 % fewer instructions.
 - `perf` **A run starts faster.** The kernel, the packages and the list of installed files are read from packed tables, and a lookup lists no folder. Small documents take about a third fewer instructions and a quarter less memory.
 - `perf` **A kept effect holds wherever its text stands.** A macro that stores its argument, or text it read, ran again at every use, since the stored text has another place each time. A replay now moves the text to its own place. The seventh `\cref` of a document takes a quarter fewer steps, `\textcolor` a fifth.

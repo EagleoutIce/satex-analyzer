@@ -1274,7 +1274,8 @@ pub(super) struct Recorder {
     started: std::time::Instant,
     chain: Vec<Node<'static>>,
     lists: Option<Lists>,
-    lookups: HashSet<(String, LoadKind)>,
+    /// The names asked for before the segment ([`crate::engine::loader::Resolver::asked`]).
+    lookups: usize,
     /// Initial segment state; reads of load changes compare against it.
     seg_gaps: HashSet<(&'static str, Sym)>,
     seg_vertices: NodeId,
@@ -2845,7 +2846,7 @@ impl Machine<'_> {
         if !self.cfg.cache.index.auto && !self.cfg.cache.index.building {
             return end;
         }
-        let lookups = self.resolver.lookups().map(|(key, _)| key.clone()).collect();
+        let lookups = self.resolver.asked();
         let marks = Marks { steps: self.out.steps, ..Marks::default() };
         let mut recorder = Recorder {
             file: id,
@@ -5153,8 +5154,7 @@ impl Machine<'_> {
         }
         let lookups: Vec<(String, LoadKind, Option<PathBuf>)> = self
             .resolver
-            .lookups()
-            .filter(|(key, _)| !rec.lookups.contains(*key))
+            .asked_since(rec.lookups)
             .map(|((name, kind), found)| {
                 (name.clone(), *kind, found.as_ref().map(|f| PathBuf::from(roots.encode(&f.display().to_string()))))
             })
@@ -5185,7 +5185,7 @@ impl Machine<'_> {
             last: mark.ended,
             steps,
             stamps,
-            lookups: lookups.clone(),
+            lookups,
             pseudo: self.pseudo_levels(),
             names,
             paths,
@@ -5193,9 +5193,7 @@ impl Machine<'_> {
             effect: Cow::Owned(effect.ok()?),
         };
         let rec = self.package_capture.as_mut()?;
-        for (name, kind, _) in lookups {
-            rec.lookups.insert((name, kind));
-        }
+        rec.lookups = self.resolver.asked();
         rec.log.site_modes.clear();
         for (key, _) in std::mem::take(&mut rec.log.sites) {
             rec.log.first_seen.insert(key);

@@ -1149,9 +1149,13 @@ impl Interner {
         sym
     }
 
-    /// Whether `sym` names a numbered register ([`Interner::register`]).
+    /// Whether `sym` names a numbered register ([`Interner::register`]), told by its text: a name
+    /// read from a cache was never asked for by its key.
     pub fn is_register(&self, sym: Sym) -> bool {
-        self.keyed.iter().any(|(k, s)| k.0 == KeyKind::Register && *s == sym)
+        let text = self.name(sym);
+        let kind = text.trim_end_matches(|c: char| c.is_ascii_digit());
+        kind.len() < text.len()
+            && kind.strip_prefix('\u{2}').is_some_and(|k| RegKind::parse(k.trim_end_matches('-')).is_some())
     }
 
     /// Whether the numbered register has a name yet ([`Interner::register`]), without making one.
@@ -3323,7 +3327,9 @@ mod register_names {
 
     /// A register's name is formatted and interned once, then found by its key: the kind tells
     /// `\count5` from `\dimen5`, negative and huge numbers are keys like any, and a copy made
-    /// before a register was named does not know it (keys are the copy's own).
+    /// before a register was named does not know it (keys are the copy's own). Whether a name is a
+    /// register's is told by its text: bug pinned: one read from a cache was none, so the check of a
+    /// package's key stopped every development build that loaded tikz.
     #[test]
     fn a_register_is_named_once_and_found_by_kind_and_number() {
         let mut a = Interner::default();
@@ -3338,9 +3344,11 @@ mod register_names {
             assert_eq!(a.name(sym), format!("\u{2}toks{n}"));
         }
         assert!(a.is_register(c5));
-        let plain = a.intern("count5");
-        assert!(!a.is_register(plain));
-        assert!(!older.is_register(c5));
+        assert!(!older.registered("count", 5));
+        for (text, is) in [("count5", false), ("\u{2}count", false), ("\u{2}other5", false), ("\u{2}toks1", true)] {
+            let sym = a.intern(text);
+            assert_eq!(a.is_register(sym), is, "{text:?}");
+        }
     }
 }
 

@@ -38,6 +38,9 @@ pub struct Resolver {
     trees: OnceCell<Trees>,
     #[serde(skip)]
     cache: HashMap<(String, LoadKind), Option<PathBuf>>,
+    /// Every name asked for in order, the answers kept in `cache` among them.
+    #[serde(skip)]
+    asked: Vec<(String, LoadKind)>,
     /// Files the build generates from a `.dtx` before TeX runs, by name:
     /// the `.dtx` and the docstrip guards that extract each.
     unpacked: std::collections::BTreeMap<String, (PathBuf, Vec<String>)>,
@@ -53,6 +56,7 @@ impl Resolver {
             request,
             trees: OnceCell::new(),
             cache: HashMap::default(),
+            asked: Vec::new(),
             unpacked: Default::default(),
             hidden: None,
         }
@@ -120,7 +124,7 @@ impl Resolver {
 
     /// This resolver as a new one: the installation indexed again, nothing looked up yet.
     pub(crate) fn fresh(&self) -> Self {
-        Self { trees: OnceCell::new(), cache: HashMap::default(), ..self.clone() }
+        Self { trees: OnceCell::new(), cache: HashMap::default(), asked: Vec::new(), ..self.clone() }
     }
 
     /// Whether every name looked up so far resolves in `now` as it did. Then it searches
@@ -134,6 +138,7 @@ impl Resolver {
     }
 
     pub fn resolve(&mut self, name: &str, kind: LoadKind, base: &Path) -> Option<PathBuf> {
+        self.asked.push((name.to_string(), kind));
         if let Some(hit) = self.cache.get(&(name.to_string(), kind)) {
             // A lookup answered from here looks at the files all the same: a run that went on
             // from a state without this answer (a build's rerun) depends on them as the first did.
@@ -148,6 +153,19 @@ impl Resolver {
     /// Every name looked up so far and what it resolved to.
     pub fn lookups(&self) -> impl Iterator<Item = (&(String, LoadKind), &Option<PathBuf>)> {
         self.cache.iter()
+    }
+
+    /// How many names were asked for so far: where [`Resolver::asked_since`] counts from.
+    pub fn asked(&self) -> usize {
+        self.asked.len()
+    }
+
+    /// What was asked for since `from` and what it resolved to, each name once: what a stretch
+    /// depends on, also where an earlier one asked the same and the answer was kept.
+    pub fn asked_since(&self, from: usize) -> impl Iterator<Item = (&(String, LoadKind), &Option<PathBuf>)> {
+        let mut seen = std::collections::HashSet::new();
+        let asked = self.asked.get(from..).unwrap_or(&self.asked);
+        asked.iter().filter(move |key| seen.insert(*key)).filter_map(|key| Some((key, self.cache.get(key)?)))
     }
 
     /// The file a name that was not found would be under another case. Asked only then: it lists

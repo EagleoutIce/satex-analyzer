@@ -2198,6 +2198,27 @@ fn the_backend_loaded_by_begin_document_is_served_from_a_cache() {
     );
 }
 
+/// Intuition: whether a file is there is something a package reads, however often the run asked
+/// before. Pins a cached package that went on as if `late.cfg` were missing once it was there:
+/// only the run's first look at a name was kept as a dependency, and the document had looked.
+#[test]
+fn a_file_the_document_looked_for_first_still_keys_the_package_that_looks_again() {
+    if !installed() {
+        return;
+    }
+    let dir = project("asked-before");
+    let asks =
+        "\\ProvidesPackage{asks}\n\\openin9=late.cfg \\ifeof9 \\def\\late{no}\\else\\def\\late{yes}\\fi\\closein9\n";
+    std::fs::write(dir.join("asks.sty"), asks).expect("asks.sty");
+    let document =
+        DOCUMENT.replacen("\\usepackage{outer}", "\\openin9=late.cfg \\closein9\n\\usepackage{outer,asks}", 1);
+    for _ in 0..2 {
+        assert_eq!(text_of(&run(&dir, &document), "late").as_deref(), Some("no"));
+    }
+    std::fs::write(dir.join("late.cfg"), "x\n").expect("late.cfg");
+    assert_eq!(text_of(&run(&dir, &document), "late").as_deref(), Some("yes"));
+}
+
 /// A package loaded inside a group is served from a cache by what it does,
 /// its local assignments local to that group: after the group its `\def` is
 /// gone and its `\gdef` stays, on the fresh run and on the cached one alike.

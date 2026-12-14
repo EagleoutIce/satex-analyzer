@@ -276,7 +276,8 @@ pub fn stop_engine() {
     stop_tree(ENGINE.swap(0, Ordering::SeqCst));
 }
 
-/// Interrupts `root` and every process below it, deepest first (0: none).
+/// Interrupts `root` and every process below it, deepest first (0: none). One that ignores an
+/// interrupt, as all a script starts in its background do, is told to end.
 fn stop_tree(root: u32) {
     if root == 0 {
         return;
@@ -300,7 +301,12 @@ fn stop_tree(root: u32) {
         i += 1;
     }
     for pid in tree.iter().rev() {
-        let _ = std::process::Command::new("kill").args(["-INT", &pid.to_string()]).status();
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        let ignored = status.lines().find_map(|l| l.strip_prefix("SigIgn:"));
+        let ignored = ignored.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok()).unwrap_or(0);
+        // SIGINT is signal 2, the mask's second bit.
+        let signal = if ignored >> 1 & 1 == 1 { "-TERM" } else { "-INT" };
+        let _ = std::process::Command::new("kill").args([signal, &pid.to_string()]).status();
     }
 }
 /// Lines of the tools' output kept for the screen.
@@ -983,7 +989,8 @@ mod tests {
 
     /// A pass whose command waits on a lock another build holds (px-27's `flock build/.lock
     /// pdflatex`) is named by its lock, and a stop ends the waiting process. Pins a board that
-    /// shows a pass stuck at its last share with no word why, and a Ctrl-C that leaves it waiting.
+    /// shows a pass stuck at its last share with no word why, and a Ctrl-C that leaves it waiting,
+    /// also where the pass ignores interrupts, as under a script that runs satex in its background.
     #[test]
     #[cfg(target_os = "linux")]
     fn a_pass_waiting_on_a_lock_is_named_by_it() {
@@ -1002,21 +1009,27 @@ mod tests {
         while held().is_ok_and(|s| s.code() != Some(3)) && Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let mut pass =
-            Command::new("sh").arg("-c").arg(format!("flock {} true", lock.display())).stdout(quiet()).spawn().unwrap();
-        // not through `ENGINE`: other tests run passes of their own
-        let until = Instant::now() + std::time::Duration::from_secs(10);
-        let mut said = waiting_under(pass.id());
-        while !said.contains("lock") && Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            said = waiting_under(pass.id());
+        for first in ["", "trap '' INT; "] {
+            let mut pass = Command::new("sh")
+                .arg("-c")
+                .arg(format!("{first}flock {} true", lock.display()))
+                .stdout(quiet())
+                .spawn()
+                .unwrap();
+            // not through `ENGINE`: other tests run passes of their own
+            let until = Instant::now() + std::time::Duration::from_secs(10);
+            let mut said = waiting_under(pass.id());
+            while !said.contains("lock") && Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                said = waiting_under(pass.id());
+            }
+            assert!(said.contains("waiting for the lock") && said.contains("held.lock"), "{said:?}");
+            stop_tree(pass.id());
+            let ended = pass.wait().unwrap();
+            assert!(!ended.success(), "the stopped pass ran on: {ended:?}");
         }
-        assert!(said.contains("waiting for the lock") && said.contains("held.lock"), "{said:?}");
-        stop_tree(pass.id());
-        let ended = pass.wait().unwrap();
         let _ = holder.kill();
         let _ = holder.wait();
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(!ended.success(), "the stopped pass ran on: {ended:?}");
     }
 }
