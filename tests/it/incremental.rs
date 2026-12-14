@@ -3216,3 +3216,99 @@ fn constant_calls_around_new_arguments_replay_alike() {
         same_as_off(&on, &off, &["a", "c", "all", "last"]);
     }
 }
+
+/// Four `\include`d files with paragraphs of words and a counter, as a thesis has its chapters.
+fn chapters(dir: &Path) -> String {
+    let words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
+    for c in 1..=4 {
+        let mut text = format!("\\section{{Chapter {c}}}\\label{{s:{c}}}\n");
+        for p in 0..6 {
+            let line: Vec<_> = (0..50).map(|i| words[(i * 7 + p * 3 + c) % words.len()]).collect();
+            text += &format!(
+                "{} See~\\ref{{s:{c}}}. \\stepcounter{{note}}\n\\begin{{equation}} x_{p}=1 \\end{{equation}}\n\n",
+                line.join(" ")
+            );
+        }
+        std::fs::write(dir.join(format!("c{c}.tex")), text).unwrap();
+    }
+    "\\documentclass{article}\n\\newcounter{note}\n\\newcommand\\hl[1]{#1}\n\\begin{document}\n\\include{c1}\n\\include{c2}\n\\include{c3}\n\\include{c4}\nFinal: \\ref{s:2}, \\thenote.\n\\end{document}\n".to_string()
+}
+
+/// A word typed into a chapter that is `\include`d: the run resumes at a checkpoint before the
+/// file opens, so it knows the edited file only once it opens it. The states it meets after the
+/// file closed must still know which lines were edited, and the logs of names read may differ
+/// in length (a shorter word reads less). Each edit gives the full run's result, and the
+/// word-sized ones meet the last run again after the chapter.
+/// Bugs pinned: `Prior::window` was taken from the files known at the resume point, so a
+/// run resumed before the chapter never met the old run ("edit elsewhere"), and a state whose
+/// log of reads was shorter than the last run's was refused ("read log") at every line.
+#[test]
+fn a_word_typed_in_an_included_chapter_meets_the_last_run_after_it() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-chapters-edit");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let mut cfg = crate::support::config();
+    // The run starts at the checkpoint before the chapter: none is placed around the edit.
+    cfg.limits.checkpoint_meet_steps = 0;
+    // (the chapter, the text replaced, its replacement, whether the run meets the old one)
+    let edits = [
+        (2, "gamma", "delta", true),
+        (2, "epsilon", "mu", true),
+        (2, "beta", "a longer word than beta", true),
+        (2, "\\label{s:2}", "\\label{s:two}", false),
+        (2, "\\stepcounter{note}", "\\stepcounter{note}\\stepcounter{note}", false),
+    ];
+    for (c, from, to, meets) in edits {
+        let text = chapters(&dir);
+        std::fs::write(&main, &text).unwrap();
+        let mut checkpoints = Checkpoints::new(&cfg).every(64);
+        checkpoints.analyze(&text, &main);
+        let path = dir.join(format!("c{c}.tex"));
+        let was = std::fs::read_to_string(&path).unwrap();
+        assert!(was.contains(from), "{from} in chapter {c}");
+        std::fs::write(&path, was.replacen(from, to, 1)).unwrap();
+        let incremental = checkpoints.analyze(&text, &main);
+        let full = Machine::analyze_once(&text, Some(&main), &cfg);
+        assert_eq!(first_difference(&said(&incremental), &said(&full)), None, "after {from} became {to}");
+        let at = checkpoints.converged.clone();
+        assert_eq!(at.is_some(), meets, "after {from} became {to}: met {at:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A word typed into a chapter that changes its length moves the count of justified
+/// characters (`Analysis::justified_text`, which the microtype lint reads): the run that
+/// met the last one after the chapter must say what a full run says, with checkpoints placed
+/// around the edit (the default) or without.
+/// Bug pinned: the rejoined run kept the last run's count (33727 for 33724 characters on a
+/// four-chapter document) while its states said they were alike.
+#[test]
+fn a_word_typed_in_a_chapter_gives_the_full_runs_count_of_justified_characters() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-chapters-count");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    for meet_steps in [0, crate::support::config().limits.checkpoint_meet_steps] {
+        let mut cfg = crate::support::config();
+        cfg.limits.checkpoint_meet_steps = meet_steps;
+        let text = chapters(&dir);
+        std::fs::write(&main, &text).unwrap();
+        let mut checkpoints = Checkpoints::new(&cfg).every(64);
+        checkpoints.analyze(&text, &main);
+        let path = dir.join("c2.tex");
+        let was = std::fs::read_to_string(&path).unwrap();
+        // In the fourth paragraph, which an equation follows.
+        let from = was.match_indices("\n\n").nth(3).unwrap().0;
+        std::fs::write(&path, format!("{}{}", &was[..from], was[from..].replacen("delta", "mu", 1))).unwrap();
+        let incremental = checkpoints.analyze(&text, &main);
+        let full = Machine::analyze_once(&text, Some(&main), &cfg);
+        assert_eq!(first_difference(&said(&incremental), &said(&full)), None);
+        assert_eq!(incremental.justified_text, full.justified_text, "meeting {meet_steps} steps past the edit");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

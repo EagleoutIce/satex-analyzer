@@ -599,7 +599,9 @@ impl Machine<'_> {
             excess: 0,
             target: 0,
             unsure: false,
+            visits: 0,
         });
+        o.visits += 1;
         match over.filter(|_| exact) {
             _ if o.unsure => {}
             Some((c, e, t)) if o.count == 0 || o.target == t => {

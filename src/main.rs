@@ -702,6 +702,8 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     // A build runs on a sketch, the analysis after it: only where a logged message needs a
     // finding, and no stored explanation of that log has inputs as they are now.
     let mut compiled = None;
+    // The checkpoints the run leaves are written after the findings are said.
+    let mut deferred = None;
     let analysis = if let Some(Command::Compile { system, incremental, view, watch, tui, no_tui, .. }) = &cli.command {
         let system = if *incremental { Some("satex") } else { system.as_deref() };
         let sketch = Analysis::sketch(&source, &cli.file.iter().cloned().collect::<Vec<_>>(), &cfg, Vec::new());
@@ -746,9 +748,14 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             false => sketch,
         }
     } else if cli.command().needs_analysis() && streams {
-        satex::analysis::machine::streaming(stream, || Machine::analyze(&source, cli.file.as_deref(), &cfg))
+        let (analysis, later) =
+            satex::analysis::machine::streaming(stream, || Machine::analyze_later(&source, cli.file.as_deref(), &cfg));
+        deferred = later;
+        analysis
     } else if cli.command().needs_analysis() {
-        Machine::analyze(&source, cli.file.as_deref(), &cfg)
+        let (analysis, later) = Machine::analyze_later(&source, cli.file.as_deref(), &cfg);
+        deferred = later;
+        analysis
     } else {
         Analysis::empty()
     };
@@ -897,6 +904,10 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     }
     if !owns_gaps {
         let _ = write!(out, "{}", safe(&unfollowed));
+    }
+    if let Some(later) = deferred.take() {
+        let _ = out.flush();
+        later.store();
     }
     // After the command, so that the phases it ran are in the table.
     if cfg.timings {

@@ -21,6 +21,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **`satex lint` runs its rules at the very start and the very end only.** No run of a build is linted on the way. `stream.command_line: true` brings that back.
 - `perf` **Recording and replaying a call costs less.** What a call reads is logged with one look per name, and a replay compares only the names changed since it last held: about 5 % fewer instructions on a 110-page thesis, with the same report.
 - `perf` **A rerun after an edit inside a comment is served from the stored run.** On a thesis it takes about 2 % of the time it took, with the same report. Findings that read comments (suppressions, `TODO` markers) follow the new text. Edits that add or remove a line still run.
+- `perf` **A word changed in an `\include`d chapter meets the stored run again after the chapter.** A shorter word, a run that starts before the chapter opens and loops begun on the way to the edit no longer keep the runs apart, so the rest of the document is taken from the stored run with the same report.
+- `perf` **The findings of a rerun come out before its checkpoints are written.** `satex lint` says them and flushes, then writes the files for the next run (aside, then renamed): a word edit on a small document ends about 0.3 s after its findings instead of with them.
+- `fix` **A rerun that met the stored run counted the edited paragraph's characters wrong.** The microtype lint's character count came from the stored run (5 too many or too few); an entry of the overfull table the rest never visits is taken from the new run wherever it lies, and a state before the edit is no longer met.
 
 ### Typing in the PDF
 

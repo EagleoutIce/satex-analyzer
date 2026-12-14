@@ -22,9 +22,18 @@ impl Machine<'_> {
         if self.mode != crate::engine::mode::Modes::VERTICAL || self.differs_from(old, true).is_some() {
             return;
         }
-        let Some(window) = edited_lines(&self.input, &old.input, &self.out.files, edit, taking.prior.window) else {
+        let Some(window) = edited_lines(
+            &self.input,
+            &old.input,
+            &self.out.files,
+            edit,
+            taking.prior.window_in(&self.out.files, &old.out.files),
+        ) else {
             return;
         };
+        if self.before_window(window) {
+            return;
+        }
         let since = taking.since;
         let (mine, theirs) = (comparable_path(self, true, taking.parted), comparable_path(old, true, taking.parted));
         let traces =
@@ -265,7 +274,8 @@ impl<T: Clone + PartialEq> Rows<T> for crate::fixed::Chunked<T> {
 
 /// `end` becomes `new` with the entries the last run changed after `at`. An
 /// entry this run holds differently from the last must be one the rest of the
-/// run cannot touch: on an edited line (`window`), when no token of it is left.
+/// run cannot touch: on an edited line (`window`), when no token of it is left,
+/// or one that counts its visits, which the rest left as `at` has it.
 /// Written where it stands: the end takes this run's entries that differ, nothing is copied.
 fn keyed<K: std::hash::Hash + Eq + Clone, V: PartialEq + Clone, S: std::hash::BuildHasher>(
     new: &std::collections::HashMap<K, V, S>,
@@ -630,6 +640,20 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (peak_output_paths, new.peak_output_paths), (memory_reported, new.memory_reported)] {
         *end = (*end).max(new);
     }
+    // The characters of a paragraph are counted where it ends, from where the end before began. The
+    // rest counts the edited paragraph's as this run set them if the sum so far moved as the
+    // characters did (a paragraph that reaches into its footnote's text counts it twice, and then
+    // the rest's counts reach back over the edit): its pending part moves the sum by the difference.
+    let horizontal = |a: &Analysis, from: usize| {
+        let at = a.facts.text.at.get(from..).unwrap_or_default();
+        at.iter().filter(|s| s.modes == crate::engine::mode::Modes::HORIZONTAL).count() as i64
+    };
+    let pending = |a: &Analysis| horizontal(a, a.facts.text.pars.last().map_or(0, |&c| c as usize));
+    let moved = pending(new) - pending(at);
+    if new.justified_text as i64 - at.justified_text as i64 + moved != horizontal(new, 0) - horizontal(at, 0) {
+        return Err("counted characters");
+    }
+    *justified_text = justified_text.saturating_add_signed(moved);
     // Counts: the rest's share added to this run's.
     for (end, new, at) in [(justified_text, new.justified_text, at.justified_text), (steps, new.steps, at.steps),
         (load_steps, new.load_steps, at.load_steps), (served_steps, new.served_steps, at.served_steps),
@@ -675,7 +699,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (keyed(&n.shapes, &a.shapes, shapes, unplaced(window)), "shapes"), (keyed(&n.types, &a.types, types, span), "types"),
         (keyed(&n.length_fonts, &a.length_fonts, length_fonts, span), "length fonts"),
         (keyed(&n.csnames, &a.csnames, csnames, span), "csnames"), (keyed(&n.slots, &a.slots, slots, span), "slots"),
-        (keyed(&n.spaces, &a.spaces, spaces, span), "spaces"), (keyed(&n.overfull, &a.overfull, overfull, |k| span(&k.0)), "overfull"),
+        (keyed(&n.spaces, &a.spaces, spaces, span), "spaces"), (keyed(&n.overfull, &a.overfull, overfull, |_| true), "overfull"),
         (keyed(&n.lines, &a.lines, line_reads, line), "lines read"),
     ];
     // Kept from the end: equal here, so the rest left them as the last run's end has them.

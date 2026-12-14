@@ -437,6 +437,9 @@ pub struct Overfull {
     pub target: crate::engine::value::Scaled,
     /// Some visit was not surely overfull.
     pub unsure: bool,
+    /// How many visits there were: a place the rest of a run left alone has the same count in both
+    /// runs' states, which is what lets a run that met the last one take this run's entry.
+    pub visits: u32,
 }
 
 /// Every character the run typeset outside package code, in order: the

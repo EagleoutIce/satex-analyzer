@@ -485,15 +485,24 @@ impl<'a> Machine<'a> {
     /// [`Machine::analyze_expecting`], or what the document cache
     /// ([`crate::caches::document`]) holds of it.
     pub fn analyze(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
+        let (analysis, later) = Machine::analyze_later(source, path, cfg);
+        later.into_iter().for_each(Deferred::store);
+        analysis
+    }
+
+    /// [`Machine::analyze`] without writing the checkpoints yet: the caller says its findings,
+    /// then stores them ([`Deferred::store`]). Written aside and renamed, so a process stopped
+    /// before it stores leaves the files whole.
+    pub fn analyze_later(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Analysis, Option<Deferred<'a>>) {
         use crate::caches::document::{Lookup, lookup};
         match lookup(source, path, cfg) {
-            Lookup::Served(analysis) => *analysis,
+            Lookup::Served(analysis) => (*analysis, None),
             Lookup::Record(recording, pending) => {
-                let mut analysis = Machine::analyze_expecting(source, path, cfg, pending, true);
+                let (mut analysis, later) = Machine::analyze_expecting(source, path, cfg, pending, true);
                 recording.store(&mut analysis);
-                analysis
+                (analysis, later)
             }
-            Lookup::Off => Machine::analyze_expecting(source, path, cfg, None, false),
+            Lookup::Off => (Machine::analyze_expecting(source, path, cfg, None, false).0, None),
         }
     }
 
@@ -508,7 +517,8 @@ impl<'a> Machine<'a> {
         cfg: &'a Config,
         pending: Option<Unfinished>,
         disk: bool,
-    ) -> Analysis {
+    ) -> (Analysis, Option<Deferred<'a>>) {
+        let mut later = None;
         let first = match path.filter(|_| cfg.limits.build_runs > 1) {
             Some(path) => {
                 let mut checkpoints = match disk {
@@ -518,7 +528,7 @@ impl<'a> Machine<'a> {
                 checkpoints.pending = pending;
                 let analysis = Machine::build(&mut checkpoints, source, path, cfg, false);
                 if disk && analysis.tex_steps() >= cfg.limits.checkpoint_disk_steps {
-                    checkpoints.to_disk(path);
+                    later = Some(Deferred { checkpoints, path: path.to_path_buf() });
                 }
                 analysis
             }
@@ -529,7 +539,7 @@ impl<'a> Machine<'a> {
             Some(crate::project::config::Profile::Package | crate::project::config::Profile::Class)
         );
         if !own || !cfg.load.expect.is_empty() || !cfg.load.expect_detect {
-            return first;
+            return (first, later);
         }
         let missing = |a: &Analysis| -> Vec<String> {
             let mut names: Vec<String> = a
@@ -545,7 +555,7 @@ impl<'a> Machine<'a> {
         };
         let names = missing(&first);
         if names.is_empty() {
-            return first;
+            return (first, later);
         }
         let cache = cfg.cache.enabled.then(|| cfg.cache.dir.clone().or_else(format::default_cache_dir)).flatten();
         let exports = crate::caches::exports::Exports::of(
@@ -577,9 +587,9 @@ impl<'a> Machine<'a> {
                 origin: None,
                 after: 0,
             });
-            return second;
+            return (second, later);
         }
-        first
+        (first, later)
     }
 
     /// The build as latexmk runs it (challenge 11): runs of the document
@@ -1591,5 +1601,18 @@ impl RunStat {
 
     fn since(&self, start: &RunStat) -> RunStat {
         RunStat { cpu: self.cpu - start.cpu, faults: self.faults.saturating_sub(start.faults), resident: self.resident }
+    }
+}
+
+/// The checkpoints a run leaves on disk, written when the caller has said what it found.
+pub struct Deferred<'a> {
+    checkpoints: checkpoint::Checkpoints<'a>,
+    path: PathBuf,
+}
+
+impl Deferred<'_> {
+    /// Writes them ([`checkpoint::Checkpoints::to_disk`]).
+    pub fn store(self) {
+        self.checkpoints.to_disk(&self.path);
     }
 }

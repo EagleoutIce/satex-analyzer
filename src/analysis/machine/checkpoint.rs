@@ -231,8 +231,9 @@ pub(super) struct Prior<'a> {
     /// The file edited since.
     pub(super) edit: Option<PathBuf>,
     /// Its edited lines, when they differ one for one: where the states meet after the file
-    /// was read to its end ([`edited_lines`] needs it open).
-    pub(super) window: Option<Window>,
+    /// was read to its end ([`edited_lines`] needs it open). By path: the run resumes
+    /// before the file opens, and gives it the number it meets it under.
+    pub(super) window: Option<(PathBuf, u32, u32)>,
 }
 
 /// A file, and the line where it changed.
@@ -255,6 +256,15 @@ impl Clone for Taker<'_> {
 }
 
 impl Prior<'_> {
+    /// The edited lines with their file under the number both runs give it: one the runs
+    /// number apart, or one neither has opened, is not told.
+    pub(super) fn window_in(&self, new: &[super::FileInfo], old: &[super::FileInfo]) -> Option<Window> {
+        let (path, lo, hi) = self.window.as_ref()?;
+        let id = |files: &[super::FileInfo]| files.iter().position(|f| Path::new(&f.path) == path);
+        let id = id(new).filter(|&i| Some(i) == id(old))?;
+        Some((id as crate::engine::tex::FileId, *lo, *hi))
+    }
+
     /// Whether every file the last run read after its first `reads` is still what it found:
     /// only then did its rest read what this run's would. An edit the rest has yet to read
     /// (a file read again, a meeting line before the edited file is opened) fails here.
@@ -434,6 +444,7 @@ impl Machine<'_> {
             _ => (None, None),
         };
         let spliced = self.spliced();
+        let parting = (self.source_progress, self.env.group_ids().0, self.env.assignments);
         let Some(taking) = self.checkpoints.on.as_mut() else { return };
         let clock = self.env.touched.now();
         let since = std::mem::replace(&mut taking.clock, clock);
@@ -460,6 +471,8 @@ impl Machine<'_> {
         match gap {
             Some(0) => {
                 taking.edit = None;
+                // The runs part here: loops begun before are named alike in both, not by how long ago.
+                taking.parted = parting;
                 // A run that only places checkpoints goes a bounded way past the edit.
                 let far = steps.saturating_add(self.cfg.limits.checkpoint_meet_steps);
                 taking.until = taking.until.map(|until| until.min(far));
@@ -658,12 +671,15 @@ impl Machine<'_> {
         let (Some(edit), true) = (prior.edit.clone(), prior.end.is_some()) else {
             return Err("no end of the last run");
         };
-        let window = prior.window;
+        let window = prior.window_in(&self.out.files, &old.out.files);
         if !prior.rest_holds(reads) {
             return Err("the rest reads a changed file");
         }
         laps.lap("files the rest reads");
         let window = edited_lines(&self.input, &old.input, &self.out.files, &edit, window).ok_or("edit elsewhere")?;
+        if self.before_window(window) {
+            return Err("before the edit");
+        }
         // Between paragraphs: one going on would be broken into lines with the edited text.
         if self.mode != crate::engine::mode::Modes::VERTICAL {
             return Err("inside a paragraph");
@@ -731,7 +747,7 @@ impl Machine<'_> {
         }
         // An open call's record compares without where its reads begin in the log: the logs may
         // differ in length by the edit's reads, so the rest must not have come that near the log's bound.
-        let longer = self.env.read_log_len().checked_sub(old.env.read_log_len()).ok_or("read log")?;
+        let longer = self.env.read_log_len() as isize - old.env.read_log_len() as isize;
         if self.env.logging() != old.env.logging()
             || !prior.end.as_ref().is_some_and(|e| e.env.read_log_alike(at, longer))
         {
@@ -1315,6 +1331,15 @@ impl Machine<'_> {
         })
     }
 
+    /// Whether the run has not read the edit's `window` yet: before the file opens, or at a line the
+    /// window still holds or before it. A state there equals the last run's whatever the edit
+    /// does, and what the edit does is still to come.
+    pub(super) fn before_window(&self, window: Window) -> bool {
+        self.checkpoints.on.as_ref().is_some_and(|t| t.edit.is_some())
+            || reading_file(&self.input)
+                .is_some_and(|(mouth, _)| mouth.file == window.0 && self.line_ahead(mouth) <= window.2)
+    }
+
     /// Lines from the current position to the last edit's line, 0 at or past it.
     /// `None` when there is no edit or it is in another file.
     fn edit_gap(&self, taking: &Taking, mouth: &Mouth) -> Option<u32> {
@@ -1851,10 +1876,7 @@ impl<'a> Checkpoints<'a> {
             until: None,
             prior: Prior {
                 // Lines that differ one for one, known with the old text.
-                window: change.as_ref().filter(|c| c.hi.0 == c.hi.1).and_then(|c| {
-                    let file = m.out.files.iter().position(|f| Path::new(&f.path) == at(c))?;
-                    Some((file as crate::engine::tex::FileId, c.lo, c.hi.0))
-                }),
+                window: change.as_ref().filter(|c| c.hi.0 == c.hi.1).map(|c| (at(c), c.lo, c.hi.0)),
                 stale: old,
                 end: self.end.take().filter(|_| self.meet),
                 log,

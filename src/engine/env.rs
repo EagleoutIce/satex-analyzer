@@ -2046,13 +2046,16 @@ impl Env {
         }
     }
 
-    /// Whether a run whose read log is `longer` at step `at` than this run's was is told the
+    /// Whether a run whose read log is `longer` (negative: shorter) at step `at` than this run's was is told the
     /// same by it from there on. It is until one of them runs over ([`READ_LOG`]), and
     /// after both have. The longer one runs over that much sooner: alike if this run's log
     /// never came that near the bound, or was last asked that long before it ran over.
-    pub fn read_log_alike(&self, at: u64, longer: usize) -> bool {
+    pub fn read_log_alike(&self, at: u64, longer: isize) -> bool {
         let spans = self.read_spans.borrow();
         let (len, asked) = spans.iter().find(|s| s.0 >= at).map_or((self.counted(NAMES), 0), |s| (s.1, s.2));
+        // A shorter run's log is under the bound wherever this one's is; only that is alike
+        // (one this run overran may be full where the shorter one is not).
+        let Ok(longer) = usize::try_from(longer) else { return len < READ_LOG };
         len + longer < READ_LOG || (len >= READ_LOG && asked + longer < READ_LOG)
     }
 

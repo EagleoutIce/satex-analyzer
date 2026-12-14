@@ -1077,3 +1077,44 @@ fn a_comment_that_changes_the_digits_of_a_files_size_makes_a_run() {
     step(&dir, &cache, "same digits again", &borrowed(&at(1005)), true);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A word edit's findings are on the screen before the checkpoints for the next run are written
+/// (`Machine::analyze_later`, stored by `satex lint` once its output is flushed). Both streams go
+/// to one pipe, so their order is the order they were said in.
+/// Bug pinned: the findings of a small edit came out only after the 0.2-0.6 s it takes to encode
+/// and write the checkpoints.
+#[test]
+fn the_findings_come_before_the_checkpoints_are_written() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("document-cache-findings-first");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cache = dir.join("cache");
+    let text = "\\documentclass{article}\n\\begin{document}\nA word to change in a paragraph.\n\n\\undefined\n\\end{document}\n";
+    let main = dir.join("main.tex");
+    let run = || {
+        let command = crate::support::satex();
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("exec \"$0\" \"$@\" 2>&1")
+            .arg(command.get_program())
+            .args(["-vv", "--set", "limits.checkpoint_disk_steps=0", "-f", "main.tex", "lint"])
+            .env("SATEX_CACHE", &cache)
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("satex runs");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    std::fs::write(&main, text).unwrap();
+    run();
+    std::fs::write(&main, text.replacen("word", "thing", 1)).unwrap();
+    let out = run();
+    let (findings, wrote) = (out.find("complete: the run reached the end"), out.find("checkpoints ("));
+    let wrote = out.match_indices("wrote ").map(|(i, _)| i).next().or(wrote);
+    assert!(findings.is_some() && wrote.is_some(), "the run says its end and its write: {out}");
+    assert!(findings < wrote, "the findings come before the write: {out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

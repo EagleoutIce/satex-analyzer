@@ -7807,6 +7807,7 @@ mod record;
 mod recorder;
 mod scan;
 mod start;
+pub use start::Deferred;
 mod stepping;
 mod values;
 
