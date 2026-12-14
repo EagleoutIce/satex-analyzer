@@ -75,9 +75,6 @@ pub(crate) struct Lists {
     /// How many operations are open, each in a scan of the one before.
     #[serde(skip)]
     nested: u32,
-    /// A scan's run began at a token given back: its frame is on top until the run ends.
-    #[serde(skip)]
-    returned: bool,
     /// How many lists at the bottom of `stack` are still the machine's own input frames.
     base: usize,
     /// The last bodies expanded with nothing read, with the assignment count then, and how often
@@ -458,10 +455,26 @@ impl Machine<'_> {
             && !matches!(self.input.last(), Some(Frame::Tokens { toks, pos, .. }) if *pos < toks.len())
     }
 
-    /// The lists a run reads: the token lists on top of the input, down to the first frame that is
-    /// not one, through which it reads as TeX would. The text of a pseudo file or of the running
-    /// output routine ends where it ends, for the full machine. `returned`: under a token given back.
-    fn fast_open(&mut self, returned: bool) -> (Lists, usize) {
+    /// The token a run would read next, through the lists read out on top, which go with that read
+    /// ([`Lists::pop_used_up`]). `None`: another kind of frame's, or a call record ends first.
+    fn fast_next(&self) -> Option<Token> {
+        let live = self.live_levels();
+        if live <= self.call_recs.last().map_or(0, |r| r.base) {
+            return None;
+        }
+        match &self.input[live - 1] {
+            Frame::Tokens { toks, pos, .. } => toks.get(*pos).copied(),
+            Frame::Returned(back) => back.last().copied(),
+            _ => None,
+        }
+    }
+
+    /// The lists a run reads: the token lists and tokens given back on top of the input, down to the
+    /// first frame that is neither, through which it reads as TeX would. The text of a pseudo file or
+    /// of the running output routine ends where it ends, for the full machine, a token given back
+    /// into a file is that file's again ([`Machine::note_given_back`]), and the markers of `\noexpand`
+    /// and of a cell's end go with the read that meets them ([`Machine::read`]).
+    fn fast_open(&mut self) -> (Lists, usize) {
         let mut lists = std::mem::take(&mut self.fast);
         lists.stack.clear();
         lists.align = 0;
@@ -469,23 +482,29 @@ impl Machine<'_> {
         let (pseudo, output, in_output) = (self.pseudo_file, self.output_sym, self.output_active());
         // A kept call's record ends with its text: what is read past it is read after it ended.
         let floor = self.call_recs.last().map_or(0, |r| r.base);
-        let mut real = 0;
-        if let Some(top) = if returned { n.checked_sub(2) } else { n.checked_sub(1) } {
-            for i in (floor..=top).rev().take(BASE_FRAMES) {
-                match self.input.get(i) {
-                    Some(Frame::Tokens { expanding, upper, .. })
-                        if *expanding != Some(pseudo) && !(*expanding == Some(output) && !*upper && in_output) =>
-                    {
-                        real += 1
-                    }
-                    _ => break,
-                }
+        let reads = |f: &Frame| match f {
+            Frame::Tokens { expanding, upper, .. } => {
+                *expanding != Some(pseudo) && !(*expanding == Some(output) && !*upper && in_output)
             }
-            for i in (top + 1 - real)..=top {
-                if let Some(Frame::Tokens { toks, pos, .. }) = self.input.get(i) {
-                    lists.stack.push(List { toks: Toks::Shared(toks.clone()), pos: *pos, ends: End::Frame });
+            Frame::Returned(back) => !back.iter().any(|t| {
+                t.tok == Tok::Cs(self.dont_expand)
+                    || t.tok == Tok::Cs(self.end_template)
+                    || self.recent_file_spans.contains(&t.span)
+            }),
+            _ => false,
+        };
+        let real = (floor..n).rev().take(BASE_FRAMES).take_while(|&i| reads(&self.input[i])).count();
+        for frame in self.input.iter().skip(n - real) {
+            let (toks, pos) = match frame {
+                Frame::Tokens { toks, pos, .. } => (Toks::Shared(toks.clone()), *pos),
+                Frame::Returned(back) => {
+                    let mut toks = lists.pool.pop().unwrap_or_default();
+                    toks.extend(back.iter().rev());
+                    (Toks::Own(toks), 0)
                 }
-            }
+                _ => break,
+            };
+            lists.stack.push(List { toks, pos, ends: End::Frame });
         }
         if real == 0 {
             lists.stack.push(List::of(Toks::Own(Vec::new())));
@@ -522,10 +541,16 @@ impl Machine<'_> {
             }
             false => (keep..real).for_each(|_| self.pop_frame()),
         }
-        if keep > 0
-            && let Some(Frame::Tokens { pos, .. }) = self.input.last_mut()
-        {
-            *pos = lists.stack[keep - 1].pos;
+        if keep > 0 {
+            let read = lists.stack[keep - 1].pos;
+            match self.input.last_mut() {
+                Some(Frame::Tokens { pos, .. }) => *pos = read,
+                Some(Frame::Returned(back)) => {
+                    back.truncate(back.len() - read);
+                    self.held_tokens = self.held_tokens.saturating_sub(read);
+                }
+                _ => {}
+            }
         }
         // A token taken as it stood leaves its list, read out or not, until the next read.
         if expanded {
@@ -566,14 +591,7 @@ impl Machine<'_> {
         if (head && !self.command_level && !self.building_kernel) || (!head && !self.fast_ready(head)) {
             return false;
         }
-        let (t, returned) = match self.input.last() {
-            Some(Frame::Tokens { toks, pos, .. }) => match toks.get(*pos) {
-                Some(t) => (*t, false),
-                None => return false,
-            },
-            Some(Frame::Returned(back)) if back.len() == 1 => (back[0], true),
-            _ => return false,
-        };
+        let Some(t) = self.fast_next() else { return false };
         // Each token's kind is looked up once: the run hands it on to what expands it.
         let mut kind = self.fast_kind(t);
         // A call at a command's head whose effect may be kept or replayed is the call memo's.
@@ -585,27 +603,17 @@ impl Machine<'_> {
             return false;
         }
         // Most commands at the head are none of the tier's: the state is looked at for the others.
-        if (head && !self.fast_ready(head))
-            || self.read_noexpanded(t)
-            || (returned && self.recent_file_spans.contains(&t.span))
-            || self.call_rec_ends()
-            || self.over_budget()
+        if (head && !self.fast_ready(head)) || self.read_noexpanded(t) || self.uncounted.len() > 1 || self.over_budget()
         {
             return false;
         }
-        let (mut lists, real) = self.fast_open(returned);
+        let (mut lists, real) = self.fast_open();
         let (mut ops, mut steps) = (0u64, 0u64);
-        let mut first = returned.then_some(t);
         loop {
             lists.pop_used_up();
             let top = lists.stack.len() - 1;
-            let (t, cur) = match first.take() {
-                Some(t) => (t, Cur { f: top, i: lists.stack[top].pos }),
-                None => match lists.stack[top].all().get(lists.stack[top].pos) {
-                    Some(t) => (*t, Cur { f: top, i: lists.stack[top].pos + 1 }),
-                    None => break,
-                },
-            };
+            let Some(&t) = lists.stack[top].all().get(lists.stack[top].pos) else { break };
+            let cur = Cur { f: top, i: lists.stack[top].pos + 1 };
             if ops > 0 {
                 if !(many || head) {
                     break;
@@ -632,27 +640,20 @@ impl Machine<'_> {
             }
         }
         if ops == 0 && !lists.gave_back {
-            debug_assert!(lists.events.is_empty(), "records owed by a run that did nothing");
+            // Only the ends of lists read out may be owed: the full machine ends them as it reads on.
+            debug_assert!(lists.events.iter().all(|e| matches!(e, Event::Ended(_))), "owed by a run that did nothing");
             self.fast = lists;
             return false;
         }
-        // The token given back was read once already ([`Machine::unread_uncounted`]); one only
+        // A token given back uncounted was read once already ([`Machine::reread_given`]); one only
         // given back again keeps that for the full machine's read of it.
-        if returned
-            && !(ops == 0 && lists.gave_back)
-            && self.uncounted.last().is_some_and(|u| u.tok == t.tok && u.span == t.span)
+        if ops > 0
+            && let Some(again) = self.uncounted.pop()
+            && again.tok == t.tok
+            && again.span == t.span
         {
-            self.uncounted.pop();
             self.reread = true;
             steps = steps.saturating_sub(1);
-        }
-        // What the reads leave: the token given back is taken.
-        if returned {
-            if let Some(Frame::Returned(back)) = self.input.last_mut() {
-                back.pop();
-            }
-            self.held_tokens = self.held_tokens.saturating_sub(1);
-            self.pop_frame();
         }
         self.fast_close(lists, real, steps, t.span, true);
         // An operation only given back is not expanded: the caller's step does it in full
@@ -700,35 +701,13 @@ impl Machine<'_> {
             }
     }
 
-    /// The lists a scan that reads the next token may read in the tier: a token list on top, not read
-    /// out, or a token given back, and nothing that ends with the read.
+    /// The lists a scan that reads the next token may read in the tier.
     fn fast_scan_open(&mut self) -> Option<(Lists, usize)> {
-        let top = |m: &Self| match m.input.last() {
-            Some(Frame::Tokens { toks, pos, .. }) => *pos < toks.len(),
-            Some(Frame::Returned(back)) => back.len() < 2,
-            _ => false,
-        };
-        if !top(self) || !self.uncounted.is_empty() || !self.fast_ready(false) || self.over_budget() {
+        let next = self.fast_next().filter(|_| self.uncounted.is_empty())?;
+        if self.read_noexpanded(next) || !self.fast_ready(false) || self.over_budget() {
             return None;
         }
-        // A put-back frame read out goes as the read drops it ([`Machine::list_token`]).
-        if matches!(self.input.last(), Some(Frame::Returned(back)) if back.is_empty()) {
-            self.pop_frame();
-        }
-        if !top(self) || self.call_rec_ends() {
-            return None;
-        }
-        let back = match self.input.last() {
-            Some(Frame::Returned(back)) => Some(*back.first()?),
-            _ => None,
-        };
-        if back.is_some_and(|t| self.read_noexpanded(t) || self.recent_file_spans.contains(&t.span)) {
-            return None;
-        }
-        let (mut lists, real) = self.fast_open(back.is_some());
-        lists.returned = back.is_some();
-        lists.stack.extend(back.map(|t| List::of(Toks::Own(vec![t]))));
-        Some((lists, real))
+        Some(self.fast_open())
     }
 
     /// Reads on in the expanding scan on top of `scans` ([`Machine::scan_token`], tex.web § 477):
@@ -764,7 +743,7 @@ impl Machine<'_> {
             if stored {
                 match t.tok {
                     Tok::Chr(_, Catcode::Begin | Catcode::End) if body => {
-                        let under = *under.get_or_insert_with(|| self.levels_under(real + usize::from(lists.returned)));
+                        let under = *under.get_or_insert_with(|| self.levels_under(real));
                         let mine = under + lists.stack.iter().filter(|l| l.pos < l.all().len()).count() <= base;
                         match brace(&t) {
                             1 => (depth, own) = (depth + 1, own + usize::from(mine)),
@@ -887,10 +866,6 @@ impl Machine<'_> {
         match at {
             None if !lists.gave_back && steps == 0 => self.fast = lists,
             _ => {
-                // The token given back is taken, its frame goes first.
-                if lists.returned {
-                    self.pop_frame();
-                }
                 let gave_back = lists.gave_back;
                 self.fast_close(lists, real, steps, at.unwrap_or(self.read_at), expanded || gave_back);
             }

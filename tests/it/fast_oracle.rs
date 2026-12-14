@@ -564,6 +564,36 @@ $a\\relax\\relax^\\relax b\\r$ \\halign{{#\\relax\\relax&\\relax#\\cr a\\r&b\\re
     agree("inplace", &doc("", &body));
 }
 
+/// Tokens put back are read again like any list, however many there are and whatever lies read out
+/// above or below them: a missed keyword (`plus`) puts back letters and the call behind them,
+/// `\futurelet` two tokens, `\afterassignment` one behind a used-up text, `\noexpand` its token
+/// behind a marker. Pinned: `\expandafter` in a run took that marker for the token it passes over and
+/// expanded the one `\noexpand` protects.
+/// One that counts such a read twice, or ends the wrong frame, gives other steps or another depth.
+#[test]
+fn tokens_put_back_are_read_in_runs_alike() {
+    agree(
+        "put-back",
+        &doc(
+            r"\newskip\sk\newcount\n
+\def\pl{pl\ifnum\n>2 a\else b\fi}\def\one{1pt}\def\empty{}
+\def\look{\futurelet\next\seen}\def\seen{\ifx\next*\expandafter\star\else\expandafter\plain\fi}
+\def\star#1{\advance\n by 1 \number\n}\def\plain{\ifx\next\relax r\else\ifx\next\empty e\else p\fi\fi}
+\def\after{\afterassignment\look\n=\number\n}",
+            r"\sk=\one\pl\sk=\one p\empty\pl\sk=\one plus \one\pl \the\sk
+\look*\look\relax\look\empty\look\pl\look\look*
+{\aftergroup\look\aftergroup*\aftergroup\pl}\after*\after\empty
+\edef\x{\romannumeral-`0\pl\number\n\empty\pl}\x
+\look*\look*\look*\pl
+\def\two#1#2{[#1|#2]}\expandafter\two\noexpand\pl\pl \edef\y{\expandafter\noexpand\noexpand\pl\pl}\y
+\def\none{}\def\all{\edef\y{\expandafter\two\noexpand\pl\pl}\y \edef\y{\expandafter\none\noexpand\pl\pl}\y
+\edef\y{\expandafter\ifx\noexpand\pl\relax a\else b\fi}\y \edef\y{\romannumeral\expandafter\none\noexpand\pl}\y
+\edef\y{\number\expandafter\none\noexpand 12 }\y \edef\y{\expandafter\expandafter\noexpand\pl\pl}\y}\all\all
+\expandafter\look\noexpand\pl\expandafter\ifx\noexpand\pl\relax a\else b\fi\expandafter\pl\noexpand\pl",
+        ),
+    );
+}
+
 /// Intuition: a package's load is kept with what it read, and served where those reads hold again.
 /// So a load read by the tier must leave the reads the full machine leaves: the same records when it
 /// is read, the same when served from a load the other kind of run kept, and it must not be served
