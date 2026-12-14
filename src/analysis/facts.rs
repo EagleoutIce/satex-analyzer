@@ -101,6 +101,13 @@ pub struct RaisedError {
     pub certain: bool,
 }
 
+impl RaisedError {
+    /// The same error of the same command in the same environments: said once.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        self.name == other.name && self.text == other.text && self.context == other.context
+    }
+}
+
 /// The kind of meaning an [`Expansion`] found at its control sequence:
 /// primitive, macro, register, character, undefined, or merely known to
 /// exist ([`crate::engine::tex::Meaning::Unknown`]).

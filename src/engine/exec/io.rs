@@ -463,16 +463,7 @@ impl Machine<'_> {
             names.insert(sym);
         }
         for name in names {
-            if self
-                .out
-                .facts
-                .raised
-                .iter()
-                .any(|r| r.name == name && r.text == text && r.context.as_ref() == context.as_ref())
-            {
-                continue;
-            }
-            self.out.facts.raised.push(crate::analysis::facts::RaisedError {
+            self.raise_once(crate::analysis::facts::RaisedError {
                 name,
                 text: text.to_string(),
                 span: at,

@@ -39,8 +39,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Carried, CarriedDelta, Frame, LimitHit, Machine, Metadata, RECENT_FILE_SPANS, Site};
 use crate::analysis::facts::{
-    ColorDef, ColorStack, ColorUse, CsnameRole, Definition, Diagnostic, Expansion, Load, LoadStatus, MeaningKind,
-    Occurrence, StackOp,
+    ColorDef, ColorStack, ColorUse, CsnameRole, Definition, Diagnostic, Expansion, ListItem, Literal, Load, LoadStatus,
+    MeaningKind, Occurrence, RaisedError, StackOp,
 };
 use crate::analysis::graph::{CallEvent, ControlDep, EdgeKind, Vertex, VertexTag};
 use crate::caches::format::{Digest, SEVERITIES, leak};
@@ -1094,6 +1094,7 @@ struct Before {
     /// Name of each pre-load definition vertex, made when a segment is encoded.
     def_owner: std::cell::OnceCell<Rc<HashMap<NodeId, Sym>>>,
     vertices: usize,
+    raised: usize,
     loads: usize,
     counters: Vec<(u8, Option<i64>)>,
     steps: u64,
@@ -1131,6 +1132,11 @@ struct FactMaps {
     overfull: HashMap<(Span, crate::analysis::facts::Wide), crate::analysis::facts::Overfull>,
 }
 
+/// How many ends of each kind the text has ([`FactsAdded::ends`]).
+fn ends(text: &crate::analysis::facts::Text) -> [usize; 4] {
+    [text.closed.len(), text.pars.len(), text.open.len(), text.kept.len()]
+}
+
 /// Facts a segment recorded, most of the user's own files (an own package):
 /// maps and sets as changed since the load's start, lists as added by the segment.
 #[derive(Serialize, Deserialize, Default)]
@@ -1158,6 +1164,19 @@ struct FactsAdded {
     overfull: Vec<((Span, crate::analysis::facts::Wide), Option<crate::analysis::facts::Overfull>)>,
     /// The conditionals it met, with what it met of them: merged into what the run knows.
     conditionals: Vec<crate::analysis::facts::Conditional>,
+    /// The overhang, the paragraph, one only some path made and one no break follows that ended
+    /// where the load stands ([`crate::analysis::facts::Text`]).
+    ends: [bool; 4],
+    /// What was drawn. A package sets no text, so each literal stands after the text set before
+    /// the load ([`crate::analysis::facts::Literal::chars`]).
+    literals: Vec<(Span, String)>,
+    /// A literal or special is the last thing drawn ([`crate::analysis::observe::Fill`]).
+    drawn: bool,
+    raised: Vec<crate::analysis::facts::RaisedError>,
+    items: Vec<crate::analysis::facts::ListItem>,
+    label_counters: Vec<(String, String)>,
+    /// Where code was not followed, counted from the segment's first occurrence.
+    skips: Vec<usize>,
 }
 
 impl Before {
@@ -1204,6 +1223,14 @@ struct Marks {
     letters: usize,
     groups: usize,
     diagnostics: usize,
+    literals: usize,
+    raised: usize,
+    items: usize,
+    label_counters: usize,
+    skips: usize,
+    quantities: usize,
+    text: usize,
+    ends: [usize; 4],
     metadata: usize,
     files: usize,
     children: usize,
@@ -1872,6 +1899,7 @@ impl Machine<'_> {
             limits: self.out.limits.clone(),
             builder: self.lists_state(),
             loads: self.out.facts.loads.len(),
+            raised: self.out.facts.raised.len(),
             counters,
             steps: self.out.steps,
             forks: self.out.forks,
@@ -1898,11 +1926,60 @@ impl Machine<'_> {
         }
     }
 
-    fn facts_added(&self, before: &FactMaps, m: &Marks, site: Span) -> FactsAdded {
+    /// What the segment added to [`crate::analysis::facts::Facts`], `None` where a replay could not
+    /// add it. Each field is listed, so a new one is decided here.
+    fn facts_added(&self, before: &FactMaps, m: &Marks, site: Span) -> Option<FactsAdded> {
         let f = &self.out.facts;
+        let crate::analysis::facts::Facts {
+            // Stored by [`Machine::encode_segment`] itself, or logged with the recording.
+            defs: _,
+            expansions: _,
+            loads: _,
+            occurrences,
+            diagnostics: _,
+            shapes: _,
+            csnames: _,
+            colors: _,
+            color_uses: _,
+            color_stack: _,
+            conditionals: _,
+            // Below.
+            written_files: _,
+            absent: _,
+            found: _,
+            raw_read: _,
+            types: _,
+            slots: _,
+            length_fonts: _,
+            vars: _,
+            letters: _,
+            groups: _,
+            spaces: _,
+            kept_spaces: _,
+            paragraph_enders: _,
+            overfull: _,
+            lines: _,
+            literals,
+            raised,
+            items,
+            label_counters,
+            skips,
+            // A package that adds to them is read in every run.
+            quantities,
+            text,
+        } = f;
+        let ended = ends(text);
+        let set = text.len() + text.marks() - ended.iter().sum::<usize>() != m.text - m.ends.iter().sum::<usize>();
+        let fill = &self.text_fill;
+        let ruled = matches!(fill, Some(crate::analysis::observe::Fill::Rule(..)));
+        // A document's own file (`cache.files`) sets text a replay does not set yet.
+        let own = self.package_capture.as_ref().is_some_and(|rec| rec.kind == LoadKind::Input);
+        if !own && (set || ruled || text.page_drawn || quantities.len() != m.quantities) {
+            return None;
+        }
         let out = |span: Span| span_out(span, site);
         let fonts = |rows: Vec<u16>| rows.iter().map(|&r| self.out.font_states[usize::from(r)].clone()).collect();
-        FactsAdded {
+        Some(FactsAdded {
             absent: f.absent.difference(&before.absent).cloned().collect(),
             found: f.found.difference(&before.found).cloned().collect(),
             raw_read: f.raw_read.difference(&before.raw_read).cloned().collect(),
@@ -1932,11 +2009,23 @@ impl Machine<'_> {
             paragraph_enders: f.paragraph_enders.delta(&before.paragraph_enders),
             overfull: f.overfull.delta(&before.overfull),
             conditionals: self.package_capture.as_ref().map_or(Vec::new(), |rec| rec.log.conditionals.0.clone()),
-        }
+            ends: std::array::from_fn(|i| ended[i] > m.ends[i]),
+            literals: literals.iter_from(m.literals).map(|l| (out(l.at), l.text.clone())).collect(),
+            drawn: fill.is_some() && occurrences.iter_from(m.occurrences).any(|o| o.kind == OccKind::Pdf),
+            raised: raised[m.raised..].iter().map(|r| RaisedError { span: out(r.span), ..r.clone() }).collect(),
+            items: items[m.items..].iter().map(|i| ListItem { span: out(i.span), ..i.clone() }).collect(),
+            label_counters: label_counters[m.label_counters..].to_vec(),
+            skips: skips[m.skips..].iter().map(|at| at - m.occurrences).collect(),
+        })
     }
 
-    fn replay_facts_added(&mut self, added: &FactsAdded, site: Span) {
+    /// `from`: the first occurrence of the replay.
+    fn replay_facts_added(&mut self, added: &FactsAdded, from: usize, site: Span) {
         let at = |span: Span| span_in(span, site);
+        let exact = self.exact();
+        if added.drawn {
+            self.text_fill = Some(crate::analysis::observe::Fill::Drawn);
+        }
         let fonts: Vec<_> = added
             .length_fonts
             .iter()
@@ -1959,6 +2048,26 @@ impl Machine<'_> {
         f.kept_spaces.apply(&added.kept_spaces);
         f.paragraph_enders.apply(&added.paragraph_enders);
         f.overfull.apply(&added.overfull);
+        let chars = f.text.len() as u32;
+        let once = |list: &mut Vec<u32>| (list.last() != Some(&chars)).then(|| list.push(chars)).is_some();
+        let [overhang, paragraph, open, kept] = added.ends;
+        if overhang {
+            once(&mut f.text.closed);
+        }
+        if paragraph && once(&mut f.text.pars) && (open || !exact) {
+            once(&mut f.text.open);
+        }
+        if kept && f.text.pars.last() == Some(&chars) {
+            once(&mut f.text.kept);
+        }
+        f.literals.extend(added.literals.iter().map(|(s, text)| Literal { at: at(*s), text: text.clone(), chars }));
+        let item = |i: &ListItem| ListItem { span: at(i.span), certain: i.certain && exact, ..i.clone() };
+        f.items.extend(added.items.iter().map(item));
+        f.label_counters.extend(added.label_counters.iter().cloned());
+        f.skips.extend(added.skips.iter().map(|n| from + n));
+        for r in &added.raised {
+            self.raise_once(RaisedError { span: at(r.span), certain: r.certain && exact, ..r.clone() });
+        }
         for met in &added.conditionals {
             self.on_conditional(met.name, met.at, |fact| fact.merge(met));
         }
@@ -3688,7 +3797,7 @@ impl Machine<'_> {
                 certain: u.certain && self.exact(),
             });
         }
-        self.replay_facts_added(&st.facts, site);
+        self.replay_facts_added(&st.facts, replayed_from, site);
         for (stack, op, span, certain) in &st.color_stack {
             self.out.facts.color_stack.push(ColorStack {
                 stack: *stack,
@@ -4006,6 +4115,14 @@ impl Machine<'_> {
             letters: self.out.facts.letters.len(),
             groups: self.out.facts.groups.len(),
             diagnostics: self.out.facts.diagnostics.len(),
+            literals: self.out.facts.literals.len(),
+            raised: self.out.facts.raised.len(),
+            items: self.out.facts.items.len(),
+            label_counters: self.out.facts.label_counters.len(),
+            skips: self.out.facts.skips.len(),
+            quantities: self.out.facts.quantities.len(),
+            text: self.out.facts.text.len() + self.out.facts.text.marks(),
+            ends: ends(&self.out.facts.text),
             metadata: self.out.metadata.len(),
             files: self.out.files.len(),
             children: rec.log.children.len(),
@@ -4370,6 +4487,17 @@ impl Machine<'_> {
             rec.log.csnames.push((span, role));
         }
         self.out.facts.csnames.entry(span).or_insert(role);
+    }
+
+    /// Keep `row` unless an equal one stands. One from before the recording is no read of it,
+    /// so the recording ends: another run may lack it.
+    pub(crate) fn raise_once(&mut self, row: RaisedError) {
+        let Some(at) = self.out.facts.raised.iter().position(|known| known.same(&row)) else {
+            return self.out.facts.raised.push(row);
+        };
+        if self.package_capture.as_ref().is_some_and(|rec| at < rec.before.raised) {
+            self.spoil_recording("it raises an error a second time");
+        }
     }
 
     /// The load being recorded did what no segment replays: it is stored up to its last
@@ -5075,7 +5203,7 @@ impl Machine<'_> {
             colors,
             color_uses,
             color_stack,
-            facts: self.facts_added(&before.facts, &m, site),
+            facts: self.facts_added(&before.facts, &m, site)?,
             diagnostics,
             metadata: self.out.metadata[m.metadata..]
                 .iter()

@@ -2222,6 +2222,48 @@ fn a_package_that_measures_a_file_is_served_until_the_size_gains_a_digit() {
     assert_eq!(with(""), Some(false), "empty");
 }
 
+/// Intuition: what a package draws as it loads is part of the document, read or served. Pins the
+/// facts a recording left out: the literals and colors a served package drew, and the errors it
+/// raised, were missing from the run.
+#[test]
+fn a_served_package_draws_and_raises_what_reading_it_does() {
+    if !installed() {
+        return;
+    }
+    let dir = project("draws");
+    let sty = "\\ProvidesPackage{draws}\n\\pdfliteral{/Artifact BMC}\n\\pdfliteral{EMC}\n\
+               \\chardef\\drawstack=\\pdfcolorstackinit page direct{0 g 0 G}\n\
+               \\pdfcolorstack\\drawstack push{1 0 0 rg}\n\\pdfcolorstack\\drawstack pop\\relax\n\
+               \\special{pdf:literal 1 1 m}\n\\errmessage{drawn}\n";
+    std::fs::write(dir.join("draws.sty"), sty).expect("draws.sty");
+    let document = DOCUMENT.replacen("{outer}", "{draws,outer}", 1);
+    run(&dir, &document);
+    let replayed = run(&dir, &document);
+    assert_eq!(served(&replayed, "draws"), Some(true), "{:?}", replayed.package_caches);
+    let read = run_cold(&dir, &document);
+    assert_eq!(read.facts.literals.len(), 4);
+    assert!(read.facts.raised.iter().any(|r| r.text.contains("drawn")));
+    assert_eq!(differing_facts(&read, &replayed), Vec::<String>::new());
+}
+
+/// Intuition: an error is kept once, so the second package to raise it says nothing new. Pins that
+/// package served to a document without the first: the error was then missing.
+#[test]
+fn a_package_that_repeats_an_error_raises_it_where_it_is_the_first() {
+    if !installed() {
+        return;
+    }
+    let dir = project("repeats-error");
+    for name in ["firsterr", "seconderr"] {
+        let sty = format!("\\ProvidesPackage{{{name}}}\n\\errmessage{{the same}}\n");
+        std::fs::write(dir.join(format!("{name}.sty")), sty).expect("the package");
+    }
+    run(&dir, &DOCUMENT.replacen("{outer}", "{firsterr,seconderr}", 1));
+    let document = DOCUMENT.replacen("{outer}", "{seconderr}", 1);
+    let second = run(&dir, &document);
+    assert!(second.facts.raised.iter().any(|r| r.text.contains("the same")), "{:?}", second.package_caches);
+}
+
 /// Intuition: an empty file is a file with a content like any other. Pins a package that inputs
 /// one read again in every run: its stamp was taken for the size of a measured file.
 #[test]
