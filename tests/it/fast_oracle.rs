@@ -981,3 +981,77 @@ fn cells_read_in_runs_end_where_they_end() {
     let align = r"\begin{align}\a x&=\two ab\\\frac{\q}{2}&=2\label{e}\end{align}\begin{align}\a x&=\two ab\\\frac{\q}{2}&=2\end{align}";
     agree("cellsalign", &doc(&format!("\\usepackage{{amsmath}}{pre}"), align));
 }
+
+/// What a run says and defines: its diagnostics, definitions and occurrences, in order. A replay
+/// leaves less of the dependency graph by design (the vertices of a call's inner steps), and
+/// numbers other names and meanings: these rows are what may not move.
+fn reports_of(a: &Analysis) -> Vec<String> {
+    let said =
+        |r: &String| r.starts_with(|c: char| c.is_ascii_uppercase()) || r.starts_with("def|") || r.starts_with("occ|");
+    crate::determinism::rows(a).into_iter().filter(said).collect()
+}
+
+/// What differs when `source` leaves another analysis with kept effects (calls of at least 5
+/// steps) than without: the final text of the macro `watch`, then the reports. Also says so when
+/// no call was replayed, since the test would pin nothing then.
+fn kept_effects_differ(name: &str, source: &str, watch: &str) -> Option<String> {
+    let of = |on: bool| run_set(name, source, true, move |cfg| cfg.limits.call_memo_steps = if on { 5 } else { 0 });
+    let (on, off) = (of(true), of(false));
+    if on.call_memo[1] == 0 {
+        return Some(format!("{name}: no call was replayed, the test pins nothing"));
+    }
+    let (seen, was) = (crate::support::last_body(&on, watch), crate::support::last_body(&off, watch));
+    if seen != was || (!watch.is_empty() && seen.is_empty()) {
+        return Some(format!("{name}: \\{watch} reads {seen:?} with replays, {was:?} without"));
+    }
+    let (a, b) = (reports_of(&on), reports_of(&off));
+    let cut = |s: Option<&String>| s.map(|s| s.chars().take(200).collect::<String>());
+    let first = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i))?;
+    Some(format!(
+        "{name}: reports differ at row {first}:\n with: {:?}\n  without: {:?}",
+        cut(a.get(first)),
+        cut(b.get(first))
+    ))
+}
+
+/// Intuition: a kept effect stands for the run it came from, so a replayed call leaves what its run
+/// leaves: every register it wrote (scratch ones too, whatever group it wrote them in), the
+/// definitions, the reports. A later read of a register must see the value the run gave it.
+/// Pins a replay that makes only a run's net writes: a rerun that replayed calls its last run ran
+/// would read other values than a fresh run.
+#[test]
+fn a_replayed_call_leaves_what_its_run_leaves() {
+    let note = r"\def\note{\xdef\seen{\seen\the\count1,\the\count2,\the\count3,\the\count4,\the\count5,\the\count31,\the\toks12,\the\toks13,\the\dimen151;}}";
+    // One kind of write each, then all.
+    let writes = [
+        r"\count31=#1 \count1=\count31 \advance\count1 by 1 ",
+        r"\toks12={a#1}\dimen151=#1pt ",
+        r"\begingroup\count4=#1 \toks13={b}\endgroup ",
+        r"\global\count5=#1 ",
+        r"\begingroup\global\count5=#1 \endgroup ",
+        r"\count3=7 \count3=0 ",
+    ];
+    let all: String = writes.concat();
+    let mut sources: Vec<(String, String)> =
+        writes.iter().enumerate().map(|(i, w)| (format!("write{i}"), w.to_string())).collect();
+    sources.push(("all".into(), all));
+    let mut differing = Vec::new();
+    for (name, w) in sources {
+        // Padding steps: kept effects start at 5.
+        let call = format!(r"\def\w#1{{{w}\count9=1 \count9=2 \count9=3 \count9=4 \count9=5 }}{note}");
+        let body = r"\w1\note\w2\note\w1\note\w2\note".repeat(4);
+        differing.extend(kept_effects_differ(&name, &doc(&format!(r"\def\seen{{}}{call}"), &body), "seen"));
+    }
+    assert!(differing.is_empty(), "{}", differing.join("\n"));
+}
+
+/// Intuition: the same for generated text, whose calls a rerun resumed inside replays by the dozen.
+/// Pins the reports of one `blindtext` document, whose graph had one vertex more in a rerun resumed late.
+#[test]
+fn replayed_generated_sections_report_what_their_runs_report() {
+    if !installed() {
+        return;
+    }
+    let differing = kept_effects_differ("blind", &doc(r"\usepackage{blindtext}", &"\\Blinddocument\n".repeat(3)), "");
+    assert_eq!(differing, None);
+}
