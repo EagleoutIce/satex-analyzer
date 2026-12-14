@@ -24,6 +24,11 @@ impl Drop for Gui {
 impl Gui {
     /// A server on a fresh project holding `files`, with a site of one page.
     fn start(name: &str, files: &[(&str, &str)]) -> Gui {
+        Gui::with(name, files, &[])
+    }
+
+    /// The same with `flags` before `gui`.
+    fn with(name: &str, files: &[(&str, &str)], flags: &[&str]) -> Gui {
         let root = crate::support::scratch_dir(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/scratch/gui-test")
@@ -40,8 +45,9 @@ impl Gui {
         let page = r#"<main><script id="satex-play" type="application/json">{"packages":[{"id":"x"}]}</script></main>"#;
         std::fs::write(site.join("play/index.html"), page).unwrap();
         let mut child = crate::support::satex()
-            // the server's builds, its log: never the user's
+            // the server's builds, its log and the folders it remembers: never the user's
             .env("XDG_CACHE_HOME", root.join("cache-home"))
+            .args(flags)
             .arg("gui")
             .arg(&dir)
             .arg("--site")
@@ -397,6 +403,26 @@ fn gui_builds_copy_ignored_inputs_but_no_build_files() {
     got.sort();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got, [".gitignore", ".latexmkrc", "fig/plot.pdf", "lib/gen.sty", "main.bbl", "main.tex"]);
+}
+
+/// Intuition: a build runs what a project's files say (a `latexmkrc` is a Perl program), so a
+/// folder opened for the first time builds only on the user's click, and is remembered after it.
+/// The hole: a page with automatic builds on built any project the moment it was opened.
+#[test]
+fn the_first_build_of_a_folder_needs_the_users_click() {
+    let sets = ["--set", "compile.max_request=1MiB"];
+    let gui = Gui::with("trust", &[("main.tex", "\\documentclass{article}\n")], &sets);
+    let build = |asked: bool| {
+        // no main file: past the question, the build ends before any TeX runs
+        let ask = serde_json::json!({ "files": {}, "asked": asked });
+        gui.page("POST", "/__satex/compile", &ask.to_string()).1
+    };
+    let page = || gui.page("GET", "/play/", "").1;
+    assert!(build(false).contains("Click Compile"), "{}", build(false));
+    assert!(page().contains("\"trusted\":false"), "{}", page());
+    assert!(build(true).contains("no main file"), "{}", build(true));
+    assert!(build(false).contains("no main file"), "{}", build(false));
+    assert!(page().contains("\"trusted\":true"), "{}", page());
 }
 
 /// Intuition: the two page servers run programs, so they answer their own page only. `accept` is

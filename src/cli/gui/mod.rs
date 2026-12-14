@@ -21,6 +21,9 @@
 //! Only this user's browser drives it: the server binds 127.0.0.1, accepts
 //! only its own `Host` and `Origin` ([`http::accept`]), and wants the random token it
 //! printed, as a `SameSite=Strict` cookie that the first page load sets.
+//!
+//! A build runs what the project says (a `latexmkrc` is a Perl program), so a folder's first
+//! build needs the user's click: [`Gui::trusted`].
 
 pub mod compile;
 pub mod http;
@@ -243,11 +246,14 @@ impl Gui {
             _ if path.starts_with("/__satex/compile") => {
                 let root = cache();
                 let rest = &path["/__satex/compile".len()..];
+                if method == "POST" && rest.is_empty() && !self.trusted(&req.body) {
+                    return json(&mut stream, json!({ "error": UNTRUSTED }));
+                }
                 compile::respond(&mut stream, method, rest, &req.body, &root, Some(&self.dir))
             }
             (_, "/play/" | "/play/index.html") => {
                 let page = http::page(&self.site, self.src.as_deref(), |m| {
-                    m["local"] = json!({ "dir": self.dir });
+                    m["local"] = json!({ "dir": self.dir, "trusted": self.known() });
                     // this machine's TeX has the packages: none is fetched
                     m["packages"] = json!([]);
                     m["preload"] = json!([]);
@@ -262,6 +268,31 @@ impl Gui {
                 None => http::file(&mut stream, &req, &self.site, |_, body| body),
             },
         }
+    }
+
+    /// Whether the user built this folder before.
+    fn known(&self) -> bool {
+        let known = std::fs::read_to_string(trust_file()).unwrap_or_default();
+        known.lines().any(|l| serde_json::from_str::<PathBuf>(l).is_ok_and(|d| d == self.dir))
+    }
+
+    /// Whether the build `body` asks for may run: the user clicked for it (`asked`), which is
+    /// remembered for the folder, or did so before. A kept build (`cached`) only runs nothing.
+    fn trusted(&self, body: &[u8]) -> bool {
+        let ask: Value = serde_json::from_slice(body).unwrap_or_default();
+        if ask["cached"] == true || self.known() {
+            return true;
+        }
+        if ask["asked"] != true {
+            return false;
+        }
+        let file = trust_file();
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(&self.dir));
+        // not written: this build runs, the next page asks again
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+            let _ = writeln!(f, "{}", json!(self.dir));
+        }
+        true
     }
 
     /// One message to the session's server, started on demand: its status
@@ -416,6 +447,14 @@ fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 fn cache() -> PathBuf {
     crate::project::paths::cache_dir().unwrap_or_else(std::env::temp_dir).join("satex-gui")
 }
+
+/// The folders whose builds the user allowed, a JSON string per line. Beside the builds, which are pruned.
+fn trust_file() -> PathBuf {
+    cache().with_extension("trusted")
+}
+
+/// The answer to a build nobody clicked for in a folder that never was built.
+const UNTRUSTED: &str = "not built yet: a build may run programs this folder's files name. Click Compile to build it";
 
 fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()

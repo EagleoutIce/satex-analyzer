@@ -16,6 +16,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Security
 
 - `fix` **Hovers show a document's text as text.** A link, an image or HTML in a comment, a bibliography field or a macro body is no longer live in the card, and a card's link in VS Code edits the file it is shown in only.
+- `fix` **`satex gui` asks for a click before it builds a folder for the first time.** A build runs what the project's files say. Automatic builds start once you clicked Compile there, and the folder is remembered.
 - `fix` **The local page servers answer their own page only.** `cargo playground` checks who asks as `satex gui` does, and both refuse a request over `compile.max_request` (256 MiB).
 - `fix` **The TeX runs behind previews start no other program and end.** They run without shell escape, for at most `compile.preview_timeout` (120 s).
 - `fix` **Control characters of a document no longer reach the terminal in early findings and status lines.** The findings themselves were clean already.

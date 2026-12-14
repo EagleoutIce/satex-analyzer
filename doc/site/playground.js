@@ -6686,6 +6686,9 @@
   const pdfSets = () => { const f = [...manifest.kernels[state.kernel].args, ...configFlags()]; return f.filter((_, i) => f[i - 1] === '--set'); };
   /** Builds the project, or with `slice` only what the cursor's line needs. `cached` only shows a kept build. `alone`: a standalone slice's text, built on its own. */
   async function compile(slice = false, cached = false, alone = null, auto = false) {
+    // a build runs what the folder's files say (a latexmkrc): the first one there is the viewer's own click
+    if (!cached && !auto) pdfTrusted = true;
+    if (!cached && !pdfTrusted) { pdfStatus.textContent = 'Not built yet: a build may run programs this folder\'s files name. Click Compile to build it.'; return; }
     // a click is answered at once, in the PDF pane: one build at a time, a newer request waits (the newest only) and says so.
     // A build nobody clicked for (auto, on save, after a switch) leaves the open tab alone.
     if (!cached && !auto && $('play-pdf').hidden) showPanel('play-pdf');
@@ -6806,7 +6809,7 @@
     // with pdf.js at hand the pane draws the pages itself: the server renders none
     const files = alone === null ? pdfFiles() : { [root]: alone };
     pdfSent = files[state.file]; pdfSentAll = files; pdfSentVersion = version;
-    pdfWorker.postMessage({ url: COMPILE, timeout: COMPILE_MS, request: { main: root, files, sets: pdfSets(), ...(TEX ? { pages: false } : {}), ...(slice ? { at } : {}), ...(cached ? { cached } : {}), ...(supersedes ? { supersedes } : {}) } });
+    pdfWorker.postMessage({ url: COMPILE, timeout: COMPILE_MS, request: { main: root, files, sets: pdfSets(), ...(TEX ? { pages: false } : {}), ...(slice ? { at } : {}), ...(cached ? { cached } : { asked: pdfTrusted }), ...(supersedes ? { supersedes } : {}) } });
   }
   /** How long a build waits for `satex/holds`. */
   const HOLDS_MS = 300;
@@ -6926,12 +6929,14 @@
     if (other) pdfBody.insertAdjacentHTML('afterbegin', `<p class="pdf-owner">Built for ${escape(pdf.root)}${pdf.dir !== state.dir ? ' of another project' : ''}. <button type="button" class="small">Compile ${escape(state.root ?? state.file)}</button></p>`);
     if (became && pdfAuto.on && (serverUp || TEX)) compile(false, false, null, true);
   }
+  /** Whether this page may build on its own: not before the first click in a folder `satex gui` never built. The server remembers it. */
+  var pdfTrusted = manifest.local?.trusted ?? true;
   /** A build asked for while one runs (the newest only), and what the last build said. */
   var pdfQueued = null, pdfSummary = '';
   // the first build asked for (Compile, Ctrl+S) turns on the automatic one after 1 s, unless a delay (off too) was chosen
   // in its menu or in Settings: that choice is kept
   const autoChosen = () => { try { return !!localStorage.getItem('satex-auto-chosen') || 'playground.compile_after' in configSet; } catch { return true; } };
-  const pdfAsked = (auto = false) => { if (!pdfAuto.on && !autoChosen()) { try { localStorage.setItem('satex-auto-chosen', 'first compile'); } catch {} playSet('compile_after', 1000); } compile(false, false, null, auto); };
+  const pdfAsked = (auto = false) => { if (!pdfAuto.on && !autoChosen()) { try { localStorage.setItem('satex-auto-chosen', 'first compile'); } catch {} playSet('compile_after', 1000); } pdfTrusted = true; compile(false, false, null, auto); };
   pdfButtons.forEach((b) => { b.onclick = (e) => { e.preventDefault(); pdfAsked(); }; });
   /** Auto-compile: a build once the edits rest for the chosen delay, remembered per viewer. var: an edit may come first. */
   var pdfAuto = { on: play.compile_after > 0, delay: play.compile_after || 1000, timer: 0, want: false, asked: 0 };
