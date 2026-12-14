@@ -99,3 +99,26 @@ fn modules_use_only_their_own_layer_or_below() {
         fixed.iter().map(|s| s.to_string()).collect::<Vec<_>>().join("\n")
     );
 }
+
+/// Intuition: a workflow's token may do what its job needs and no more, and no job runs code that
+/// may have changed since it was reviewed. The hole: the release's builds could write to the
+/// repository, the site's build ran a script from another project's branch, and released binaries
+/// were built without the lock file.
+#[test]
+fn workflows_have_least_rights_and_run_fixed_code() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    for file in std::fs::read_dir(dir).unwrap().flatten() {
+        let (name, text) = (file.file_name(), std::fs::read_to_string(file.path()).unwrap());
+        // the workflow's own block: a key at the margin and the lines indented under it
+        let rights = text.split("\npermissions:\n").nth(1).unwrap_or_else(|| panic!("{name:?}: no permissions"));
+        for right in rights.lines().take_while(|l| l.starts_with(' ')) {
+            assert!(right.ends_with(": read"), "{name:?} gives every job `{}`", right.trim());
+        }
+        for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            let piped = ["| sh", "| bash", "| tar"].iter().any(|p| line.contains(p));
+            assert!(!(line.contains("curl") && piped), "{name:?} runs a download unchecked: {}", line.trim());
+            let build = ["cargo build", "cross build", "cargo publish"].iter().any(|b| line.contains(b));
+            assert!(!build || line.contains("--locked"), "{name:?} builds without the lock file: {}", line.trim());
+        }
+    }
+}

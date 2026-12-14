@@ -22,9 +22,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-  actions: read
 
 concurrency:
   group: pages
@@ -61,6 +58,10 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     timeout-minutes: 170
+    # scripts/ci-await-artifact.py reads this run's artifacts
+    permissions:
+      contents: read
+      actions: read
     container: texlive/texlive:latest
     steps:
       # Lua and LPeg are compiled from C; pandoc renders the Markdown,
@@ -70,22 +71,19 @@ jobs:
           apt-get -o Acquire::Retries=5 update
           apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential git xz-utils ca-certificates python3 pandoc poppler-utils curl ffmpeg webp libavif-bin
 
-      # The semantics pages export the Lean declarations; lake fetches the pinned toolchain.
-      - name: Install Lean
-        # GitHub's downloads answer 504 now and then.
-        run: |
-          for wait in 15 60 120 0; do
-            curl -sSfL --retry 5 --retry-all-errors https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && break
-            [ "$wait" != 0 ] || exit 1
-            sleep "$wait"
-          done
-
       # With the tags: build.py stars the version when what the site ships differs from the release's tag.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       # The checkout belongs to another user than the container's root: git refuses it otherwise.
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The semantics pages export the Lean declarations; lake fetches the pinned toolchain.
+      - name: Install Lean
+        run: |
+          scripts/ci-fetch.sh https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz "$RUNNER_TEMP/elan.tar.gz"
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP" elan-init
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -161,6 +159,9 @@ jobs:
     needs: generate
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
