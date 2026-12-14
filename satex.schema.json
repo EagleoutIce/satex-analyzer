@@ -3359,6 +3359,16 @@
           ],
           "x-example": "a file that inputs itself stops after 64 levels"
         },
+        "format_line_steps": {
+          "default": 128000000,
+          "description": "how long one line of the LaTeX format may run. Past it the format cannot be read and the run ends. 0 = no limit",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "rarely needs a change. The heaviest line takes 32000000"
+        },
         "format_steps": {
           "default": 9000000000,
           "description": "the same for reading the LaTeX format, which is cached after the first time",

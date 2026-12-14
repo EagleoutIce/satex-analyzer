@@ -536,7 +536,7 @@ impl<'a> Machine<'a> {
         self.started = std::time::Instant::now();
         self.format_progress = None;
 
-        let truncated = self.halted;
+        let truncated = self.halted || self.out.exhausted;
         // Stopped by anything but its own step budget (a newer text, time, memory): no job without
         // a loaded format (tex.web § 1337 `final_end`), else the document finds kernel names undefined.
         let stopped = truncated && kernel_steps < self.cfg.limits.format_steps;
@@ -562,11 +562,12 @@ impl<'a> Machine<'a> {
                 files.get(usize::from(f)).map(|f| f.path.clone())
             })
         };
+        let heaviest = self.guard.peak;
         self.forget_facts();
         (self.halted, self.out.exhausted) = (stopped, stopped);
         if self.cfg.verbose >= 2 {
             crate::util::progress::note!(
-                "satex: kernel built in {kernel_steps} steps, {} by the fast tier",
+                "satex: kernel built in {kernel_steps} steps, {} by the fast tier, its heaviest line {heaviest}",
                 self.fast.read
             );
         }
@@ -630,7 +631,9 @@ will look undefined",
         // general"). So the cache, which carries no Lua state, loses nothing.
         crate::plugins::lua::fresh(self);
         // A kernel the stack cut is this build's, not the kernel's.
-        let cacheable = self.cfg.cache.enabled && !truncated && !preload_truncated && complete && !self.stack_cut;
+        let cacheable = self.cfg.cache.enabled
+            && !(truncated || preload_truncated || self.stack_cut || self.kernel_lacks)
+            && complete;
         // Every file the kernel was read from, in order, minus the document itself,
         // so installing this cache hands out the same file numbers the cached spans carry.
         let files: Vec<(String, LoadKind)> =

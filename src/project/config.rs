@@ -77,6 +77,11 @@ pub struct Limits {
     // The real expl3 reads the Unicode data files while the kernel
     // is built; that is done once and then cached.
     pub format_steps: u64 = 9_000_000_000,
+    // Measured on TeX Live 2026: the heaviest line takes 30M steps with pdfTeX, 32M with XeTeX
+    // and 3M with LuaTeX.
+        /// [`Limits::line_steps`] while the kernel is read. A line past it ends the kernel: its
+        /// rest would be read without what the line defines. 0 turns it off.
+    pub format_line_steps: u64 = 128_000_000,
         /// How deep `\input` may nest.
     pub file_depth: u16 = 64,
         /// How often a macro may re-enter itself, and how often one call site may
@@ -3666,6 +3671,7 @@ impl Limits {
         Limits {
             steps: self.steps,
             format_steps: self.format_steps,
+            format_line_steps: self.format_line_steps,
             nesting: self.nesting,
             seconds: self.seconds,
             lock_seconds: self.lock_seconds,

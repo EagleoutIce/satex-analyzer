@@ -1334,6 +1334,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   format_steps: 9000000000  # the same for reading the LaTeX format, which is cached after the first time
     #! affects: speed
     #! example: rarely needs a change
+  format_line_steps: 128000000  # how long one line of the LaTeX format may run. Past it the format cannot be read and the run ends. 0 = no limit
+    #! affects: speed
+    #! example: rarely needs a change. The heaviest line takes 32000000
   file_depth: 64  # how deeply \input and \usepackage may nest
     #! affects: precision
     #! example: a file that inputs itself stops after 64 levels

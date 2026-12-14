@@ -2454,6 +2454,96 @@ fn a_kernel_build_that_nesting_cuts_ends_at_the_cut() {
     assert!(!a.limits.iter().any(|l| l.key == "format_steps"), "the kernel was read on past the cut");
 }
 
+/// The kernel's cache files in `dir`.
+fn stored_kernels(dir: &std::path::Path) -> usize {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    files
+        .filter(|f| {
+            f.file_name().to_string_lossy().starts_with("format-") && f.path().extension() == Some("postcard".as_ref())
+        })
+        .count()
+}
+
+/// Intuition: a kernel is read exactly or not at all, and the line it is stuck on ends it.
+/// With Lua off, expl3 loads on unknown results and one constant of its float code forks on
+/// and on.
+/// Pins a guard that slept while a kernel was read: only `limits.format_steps`, a quarter of
+/// an hour of work, ended such a build.
+#[test]
+fn a_kernel_line_past_its_budget_ends_the_kernel() {
+    /// More than any line of the LuaTeX kernel takes (3M).
+    const LINE: u64 = 5_000_000;
+    /// Many lines of that: the bound that ended the build before, and never does now.
+    const STEPS: u64 = 20 * LINE;
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("kernel-line-cut"));
+    let mut cfg = crate::support::config();
+    cfg.engine = Some(satex::project::config::Engine::LuaTeX);
+    (cfg.cache.dir, cfg.lua.run) = (Some(dir.clone()), false);
+    (cfg.limits.format_line_steps, cfg.limits.format_steps) = (LINE, STEPS);
+    let a = Machine::analyze("\\documentclass{article}\\begin{document}x\\end{document}\n", None, &cfg);
+    let hit: Vec<&str> = a.limits.iter().map(|l| l.key).collect();
+    assert_eq!(hit, ["format_line_steps"]);
+    assert!(a.exhausted && a.facts.diagnostics.iter().any(|d| d.code == "format-truncated"), "a silent cut");
+    assert_eq!(stored_kernels(&dir), 0, "a kernel cut short was kept");
+}
+
+/// The categories initex lacks.
+const INITEX: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 ";
+
+/// Analyzes a line on a kernel of its own, whose one tree holds `latex.ltx` alone: `kernel`.
+fn on_kernel(tag: &str, kernel: &str) -> (satex::analysis::machine::Analysis, usize) {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(tag));
+    let base = dir.join("texmf/tex/latex/base");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("latex.ltx"), format!("{INITEX}\n{kernel}\\dump\n")).unwrap();
+    let mut cfg = crate::support::config();
+    (cfg.texmf.bundle, cfg.texmf.kpsewhich, cfg.texmf.fallback) = (Some(dir.join("texmf")), false, false);
+    cfg.cache.dir = Some(dir.join("cache"));
+    cfg.limits.format_steps = 1_000_000;
+    let a = Machine::analyze("\\def\\mine{}\n", None, &cfg);
+    (a, stored_kernels(&dir.join("cache")))
+}
+
+/// What `\@missingfileerror` does (latex.ltx): it says which file is missing and asks for a name.
+const ASK: &str = "\\def\\ask#1{\\immediate\\write16{! LaTeX Error: File `#1' not found.}\\read-1 to\\answer}";
+
+/// Intuition: a TeX installation without a file the kernel reads makes no format, so the run
+/// says which file and goes on with what there is, and no later run takes that kernel for a
+/// good one. Pins "complete: the run reached the end" on a kernel without `load-unicode-data.tex`,
+/// which was cached.
+#[test]
+fn a_file_the_kernel_lacks_is_said_and_its_kernel_not_kept() {
+    let (a, kept) = on_kernel("kernel-lacks", &format!("{ASK}\n\\ask{{data.tex}}\n\\def\\later{{}}"));
+    let said = a.facts.diagnostics.iter().find(|d| d.code == "kernel-file-missing").expect("the file is named");
+    assert!(said.message.contains("`data.tex`"), "{}", said.message);
+    assert!(crate::support::defined(&a, "later") && crate::support::defined(&a, "mine"), "the run ended");
+    assert_eq!(kept, 0, "a kernel without its file was kept");
+    // the same kernel with the file is kept
+    assert_eq!(on_kernel("kernel-whole", &format!("{ASK}\n\\def\\later{{}}")).1, 1);
+}
+
+/// Intuition: Return at the prompt for a missing file reads the empty `.tex`. An installation
+/// without that one asks again for ever: the kernel ends there, and a document goes on after
+/// the command that asked. Pins a loop of hundreds of millions of steps at one `\input`.
+#[test]
+fn a_missing_file_prompt_that_never_ends_is_left() {
+    const FOREVER: &str = "\\def\\again#1{\\ask{#1}\\again{.tex}}";
+    let prompts = |a: &satex::analysis::machine::Analysis| {
+        a.facts.diagnostics.iter().filter(|d| d.code == "missing-file-prompt").count()
+    };
+    let (a, kept) = on_kernel("kernel-asks", &format!("{ASK}{FOREVER}\n\\again{{data.tex}}\n\\def\\later{{}}"));
+    assert_eq!((prompts(&a), a.limits.len(), kept), (1, 0, 0));
+    assert!(a.exhausted, "a run without a kernel went on");
+    let mut cfg = crate::support::bare();
+    cfg.limits.steps = 1_000_000;
+    let a = Machine::analyze(&format!("{INITEX}{ASK}{FOREVER}\\again{{data.tex}}\\def\\after{{}}\n"), None, &cfg);
+    assert_eq!((prompts(&a), a.limits.len()), (1, 0));
+    assert!(crate::support::defined(&a, "after") && !a.exhausted, "the document ended at the prompt");
+}
+
 /// Intuition: a recursion an undecided test decides is widened after `limits.recursion_depth`
 /// levels, wherever the test reads its arms. Written as expl3 writes every `TF`, the test
 /// returns first and its arm is the caller's next argument: the caller's list has been read

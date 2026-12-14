@@ -1017,7 +1017,9 @@ took last, over all paths. A line past
 expansion above it cut and widened, and the line reads on after an unknown
 token. A later overrun skips the rest of the line (`stalled-line-skipped`).
 The run stops only when no input is left to skip to, or after
-`limits.line_overruns` overruns of one line. So a run takes a bounded number
+`limits.line_overruns` overruns of one line. While the kernel is built, the
+first line past `limits.format_line_steps` ends it, and the kernel is not
+kept. So a run takes a bounded number
 of steps per line read, whatever the input:
 unknown text of unknown length, fully unknown values, or a loop TeX itself
 would never leave.

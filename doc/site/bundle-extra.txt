@@ -7,3 +7,5 @@ TEXMFSYSVAR tex/generic/config/language.*
 # LuaTeX's `status.luatex_engine` reads the engine table here: without it
 # expl3.lua stops early and expl3's Lua commands stay undefined.
 TEXMFDIST web2c/fmtutil.cnf
+# The empty file Return at a missing-file prompt reads (latex.ltx): without it the prompt never ends.
+TEXMFDIST tex/latex/tools/.tex

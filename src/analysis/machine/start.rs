@@ -266,6 +266,7 @@ impl<'a> Machine<'a> {
             pinned: crate::fixed::HashSet::default(),
             halted: false,
             missing_prompt: false,
+            kernel_lacks: false,
             letters_depth: None,
             currenvir: Default::default(),
             budget: None,

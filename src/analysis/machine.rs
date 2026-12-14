@@ -2718,6 +2718,8 @@ pub struct Machine<'a> {
     pub(crate) halted: bool,
     /// A missing package or class was just reported: its prompt skips it.
     pub(crate) missing_prompt: bool,
+    /// The kernel being built asked for a file that was not found: it is not kept.
+    kernel_lacks: bool,
     /// The deepest group a punctuation character's letter status may have changed in
     /// since its end: only ends of groups that deep may restore one ([`Machine::letters`]).
     letters_depth: Option<usize>,

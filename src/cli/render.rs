@@ -967,6 +967,7 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
         (Some(hit), ..) => {
             (WARNING, format!("incomplete: limits.{} = {} stopped the run{}", hit.key, hit.value, place(hit)))
         }
+        (None, true, ..) if !cut.is_empty() => (WARNING, format!("incomplete: {} stopped the run", cut[cut.len() - 1])),
         (None, true, ..) => (WARNING, "incomplete: the run's budget ran out".to_string()),
         (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {} not read", plural(n, "file"))),
         (None, false, _, _) if !gaps.is_empty() => {

@@ -2841,7 +2841,7 @@ fn last_item_verdict(item: LastItem) -> Judgment {
             "assumed 0 (`analysis.assume_positions`, `position-assumed`), else Unknown: the page builder places marks",
         ),
         L::XetexVersion => at!(V::Exact, "a constant"),
-        L::LuatexVersion => at!(V::Exact, "probed from the real `luatex --version` for this run"),
+        L::LuatexVersion => at!(V::Exact, "probed from the real `luatex --version` for this run, 124 without one"),
         L::PdfPageCount => {
             at!(V::Approximated, "widens to Unknown. The file's page count needs parsing a PDF satex does not read")
         }

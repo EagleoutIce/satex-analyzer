@@ -2392,6 +2392,7 @@ impl Machine<'_> {
             // Scratch of one widened conditional.
             skip_log: _,
             missing_prompt: _,
+            kernel_lacks: _,
             letters_depth: _,
             currenvir: _,
         } = self;

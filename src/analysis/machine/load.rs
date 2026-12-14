@@ -366,6 +366,23 @@ impl<'a> Machine<'a> {
         let Some((file, _)) = rest.split_once("' not found") else { return };
         // Whatever the file, the prompt is answered with Return: the run goes on.
         self.missing_prompt = true;
+        if self.building_kernel {
+            self.kernel_lacks = true;
+            crate::util::progress::note!("satex: the kernel reads `{file}`, which this TeX installation lacks");
+            let message = format!("the kernel reads `{file}`, which was not found: what it defines is missing");
+            self.diagnose(Severity::Unsupported, "kernel-file-missing", at, message);
+        }
+        // Return names the empty file `.tex` (latex.ltx's tools bundle has it). Without it the
+        // kernel asks again for ever: what is left of the asking goes, as after the empty file.
+        if file == ".tex" {
+            self.missing_prompt = false;
+            let message = "a prompt for a missing file never ends: Return reads `.tex`, which was not found either. \
+                           The run goes on after the command that asked";
+            self.diagnose(Severity::Unsupported, "missing-file-prompt", at, message.into());
+            self.end_kernel();
+            self.give_up_lists(false, true, true);
+            return;
+        }
         if !file.ends_with(".cls") && !file.ends_with(".sty") {
             return;
         }

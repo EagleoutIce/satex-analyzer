@@ -475,6 +475,11 @@ impl<'a> Machine<'a> {
             self.out.exhausted = true;
             return true;
         }
+        // Ended on one path ([`Machine::end_kernel`]), the kernel has no other to go on with.
+        if self.building_kernel && self.out.exhausted {
+            self.halted = true;
+            return true;
+        }
         if self.guard_line() {
             return true;
         }
@@ -915,7 +920,7 @@ impl<'a> Machine<'a> {
         self.spoil_recording("an expansion nested too deeply");
         // A kernel without what the cut expansion defined is none, and reading on in it finds
         // unknown names at every turn: the format ends here, as at its step budget.
-        self.halted |= self.building_kernel;
+        self.end_kernel();
         let balanced = Self::closed_note(self.give_up_lists(false, true, false));
         if stack {
             self.stack_cut = true;
@@ -965,6 +970,13 @@ impl<'a> Machine<'a> {
         matches!(self.env.observed_meaning(name), Meaning::Macro(_))
     }
 
+    /// Ends the kernel being built, on every path: it is read exactly or not at all.
+    pub(super) fn end_kernel(&mut self) {
+        if self.building_kernel {
+            (self.halted, self.out.exhausted) = (true, true);
+        }
+    }
+
     /// The termination guard. It runs on every check, whatever path, scan or
     /// replay the step is in. The steps since the last check are charged to
     /// the source line being read (and the line `\read` took last), summed
@@ -972,7 +984,8 @@ impl<'a> Machine<'a> {
     /// is cut (skipped, and continued with an unknown token). Past it again,
     /// the rest of the line is skipped. A third time, or with no line left to
     /// skip, the run stops. A path parked on the line before a cut gets the
-    /// cut when it runs again. Returns whether the run stopped.
+    /// cut when it runs again. A kernel is read exactly or not at all: a line of it past
+    /// `limits.format_line_steps` ends it there. Returns whether the run stopped.
     pub(super) fn guard_line(&mut self) -> bool {
         self.walked += self.env.walked.take();
         let per = self.walk_per_step();
@@ -985,10 +998,11 @@ impl<'a> Machine<'a> {
             self.guard.body = Some(key);
         }
         let limit = match (self.limits.line_steps, self.limits.text_line_steps) {
+            _ if self.building_kernel => self.limits.format_line_steps,
             (line, text) if text > 0 && line > 0 && self.guard.body.is_some_and(|b| b != key) => line.min(text),
             (line, _) => line,
         };
-        if limit == 0 || self.budget.is_some() || self.halted {
+        if limit == 0 || self.budget.is_some() && !self.building_kernel || self.halted {
             return false;
         }
         if self.cfg.verbose >= 2 {
@@ -1010,6 +1024,11 @@ impl<'a> Machine<'a> {
         let behind = self.guard_seen.level < entry.1;
         if !behind && entry.0 <= limit {
             return false;
+        }
+        if self.building_kernel {
+            self.end_kernel();
+            self.limit_reached("format_line_steps", at);
+            return true;
         }
         if !behind {
             entry.0 = 0;
