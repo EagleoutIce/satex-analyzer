@@ -2261,6 +2261,41 @@ fn hovering_a_citation_shows_its_entry() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Intuition: a card quotes the document, it does not obey it. The hole: the comment above a
+/// definition, a bibliography field and a body with a backtick went into the hover as Markdown,
+/// so a document's text could hold a link that runs an editor command, or load an image.
+#[test]
+fn a_hover_quotes_the_document_s_text() {
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-quoted-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = "[docs](command:satex.applyEdit?%5B%5D)";
+    std::fs::write(
+        dir.join("refs.bib"),
+        format!("@misc{{k, title = {{T {link}}}, note = {{![i](http://e.example/i)}}}}\n"),
+    )
+    .unwrap();
+    let text = format!(
+        "\\documentclass{{article}}\n% Sets `#1` twice. {link} <img src=x>\n% #1: the text {link}\n\\newcommand\\twice[1]{{#1#1}}\n\
+         \\newcommand\\tick{{` [docs](command:x)}}\n\\begin{{document}}\n\\twice{{a}} \\tick \\cite{{k}}\n\\bibliography{{refs}}\n\\end{{document}}\n"
+    );
+    let (mut server, uri, _, dir) = open_loaded("quoted", &text);
+    let mut hover = |character: u32| {
+        let id = server.request(
+            "textDocument/hover",
+            json!({ "textDocument": { "uri": uri }, "position": { "line": 6, "character": character } }),
+        );
+        server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string()
+    };
+    let (twice, tick, cite) = (hover(2), hover(12), hover(22));
+    let quoted = "\\[docs\\](command:satex.applyEdit?%5B%5D)";
+    assert!(twice.contains(&format!("twice. {quoted} \\<img src=x>")), "{twice}");
+    assert!(twice.contains(&format!("the text {quoted}")), "{twice}");
+    assert!(tick.contains("`` ` [docs](command:x) ``"), "{tick}");
+    assert!(cite.contains(&format!("**T {quoted}**")) && cite.contains("!\\[i\\](http://e.example/i)"), "{cite}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// A runaway in package code over an argument the document leaves open is
 /// the document's error, at the call that opens it.
 #[test]

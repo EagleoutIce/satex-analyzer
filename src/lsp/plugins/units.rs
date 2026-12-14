@@ -47,10 +47,15 @@ impl TypePlugin for Units {
 
     fn hover(&self, cx: &Cx, hit: &super::Hit) -> Option<String> {
         if let Some(lit) = literal(cx) {
-            return Some(card(cx, &format!("`{}`", lit.written), Num::exact(lit.sp), Some(&lit)));
+            return Some(card(cx, &crate::util::markdown::code(&lit.written), Num::exact(lit.sp), Some(&lit)));
         }
         let (name, num) = register(cx.analysis, hit)?;
-        Some(card(cx, &format!("`\\{name}` at the end of the run"), num, None))
+        Some(card(
+            cx,
+            &format!("{} at the end of the run", crate::util::markdown::code(&format!("\\{name}"))),
+            num,
+            None,
+        ))
     }
 
     fn complete(&self, cx: &Cx, hit: &super::Hit) -> Option<Vec<CompletionItem>> {

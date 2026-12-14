@@ -33,5 +33,26 @@ export async function apply(uri: vscode.Uri, edits: Edits): Promise<boolean> {
     return vscode.workspace.applyEdit(edit);
 }
 
+/** The document the last hover card belongs to: the only file a card's link may edit. */
+let hovered: vscode.Uri | undefined;
+
+/** `hover` over `document`, its links free to run the two commands satex's cards need and no other. */
+export function trust(document: vscode.TextDocument, hover: vscode.Hover | null | undefined): void {
+    hovered = document.uri;
+    for (const c of hover?.contents ?? []) {
+        if (c instanceof vscode.MarkdownString) { c.isTrusted = { enabledCommands: ['satex.openDialog', 'satex.applyEdit'] }; }
+    }
+}
+
+/** `satex.applyEdit`, a card's link: writes `newText` over `range` of the hovered document, of no other file. */
+export async function applyLink(uri: string, range: vscode.Range, newText: string): Promise<boolean> {
+    const target = vscode.Uri.parse(uri);
+    if (!hovered || target.scheme !== hovered.scheme || target.fsPath !== hovered.fsPath) {
+        void vscode.window.showWarningMessage('SaTeX: not written, the link names another file than the one it was shown in.');
+        return false;
+    }
+    return apply(hovered, [{ range, newText }]);
+}
+
 /** JSON for an inline script: no `</script>` can end it. */
 export const inlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');

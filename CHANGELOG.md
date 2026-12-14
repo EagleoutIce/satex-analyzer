@@ -13,6 +13,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **An empty `satex.yaml` sets nothing.** It put every setting of your own config back to its default.
 - `fix` **A `build.lua` that never ends no longer hangs satex.** It is stopped after `l3build.seconds` (10 by default), satex says so and reads its plain assignments.
 
+### Security
+
+- `fix` **Hovers show a document's text as text.** A link, an image or HTML in a comment, a bibliography field or a macro body is no longer live in the card, and a card's link in VS Code edits the file it is shown in only.
+
 ### Tagged PDFs
 
 - `feat` **New rule `tagging-testphase`.** It reports `phase-I`, `phase-II`, `phase-III` and `latest` in `\DocumentMetadata{testphase=…}` where the LaTeX in use loads nothing for them any more, and writes `tagging=on` instead.

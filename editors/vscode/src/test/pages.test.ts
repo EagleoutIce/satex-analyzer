@@ -5,6 +5,7 @@ import { openDialog } from '../dialogs';
 import { library } from '../library';
 import { settings } from '../settings';
 import { openView } from '../views';
+import { applyLink, trust } from '../web';
 import { seen } from './vscode-stub';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -55,4 +56,23 @@ test('a dialog whose request fails says the server did not answer', async () => 
     const failing = { sendRequest: async () => { throw new Error('busy'); } } as any;
     await openDialog(context, failing, { uri: 'file:///p/main.tex', position: { line: 0, character: 0 } });
     assert.match(seen.messages.at(-1) ?? '', /did not answer/);
+});
+
+/**
+ * Intuition: a card's link writes into the document the card is shown over. Hole pinned: the
+ * command wrote into any file its argument named, so a link a document's text smuggled into a
+ * card could change a file elsewhere on the disk. A path through `..` is another file too.
+ */
+test('a hover link edits the hovered document and no other file', async () => {
+    const at = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } as any;
+    const card = new (vscode.MarkdownString as any)('[1 cm](command:satex.applyEdit)');
+    trust({ uri: vscode.Uri.file('/p/main.tex') } as any, { contents: [card] } as any);
+    assert.deepEqual(card.isTrusted, { enabledCommands: ['satex.openDialog', 'satex.applyEdit'] });
+    const before = seen.edits.length;
+    for (const other of ['file:///home/me/.bashrc', 'file:///p/../home/me/.bashrc', 'file:///p/other.tex']) {
+        assert.equal(await applyLink(other, at, 'x'), false);
+    }
+    assert.equal(seen.edits.length, before);
+    assert.equal(await applyLink('file:///p/main.tex', at, '1cm'), true);
+    assert.deepEqual(seen.edits.at(-1), ['/p/main.tex', '1cm']);
 });

@@ -8,6 +8,7 @@ use crate::analysis::roles::{FileKind, KeyKind, Ty};
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::RegKind;
 use crate::text::{Pos, Text};
+use crate::util::markdown::code;
 use std::path::Path;
 
 /// What the text under `pos` names, by its types, the most precise first.
@@ -45,7 +46,7 @@ fn file_hover(analysis: &Analysis, path: &str, pos: Pos, key: &str, kind: FileKi
     let named = beside.join(key);
     let found =
         [Some(named.clone()), kind.ext().map(|e| named.with_extension(e))].into_iter().flatten().find(|p| p.is_file());
-    Some(format!("{}`{}`\n", super::handlers::heading(kind.label(), key), found?.display()))
+    Some(format!("{}{}\n", super::handlers::heading(kind.label(), key), code(&found?.display().to_string())))
 }
 
 /// The `\begin`/`\end` pair of the environment `key` the cursor's line opens or closes, and its definition.
@@ -85,7 +86,7 @@ fn label_hover(analysis: &Analysis, key: &str) -> Option<String> {
     if defined.is_none() && refs.is_empty() {
         return None;
     }
-    let place = |o: &Occurrence| format!("`{}:{}`", analysis.short_name(o.span.file), o.span.line);
+    let place = |o: &Occurrence| code(&format!("{}:{}", analysis.short_name(o.span.file), o.span.line));
     let mut md = super::handlers::heading("label", key);
     match defined {
         Some(o) => md.push_str(&format!("Defined at {}\n\n", place(o))),

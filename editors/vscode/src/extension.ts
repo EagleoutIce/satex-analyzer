@@ -16,6 +16,7 @@ import { Steps, TraceEvent } from './steps';
 import { library } from './library';
 import { settings } from './settings';
 import { manage, openView, ViewActions } from './views';
+import { applyLink, trust } from './web';
 import { widgets } from './widgets';
 
 const RELEASES = 'https://github.com/EagleoutIce/satex-analyzer/releases';
@@ -329,9 +330,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 // a hover's "Edit table…" link runs `satex.openDialog`; the units hover's values write themselves (`satex.applyEdit`)
                 provideHover: async (document, position, token, next) => {
                     const hover = await next(document, position, token);
-                    for (const c of hover?.contents ?? []) {
-                        if (c instanceof vscode.MarkdownString) { c.isTrusted = { enabledCommands: ['satex.openDialog', 'satex.applyEdit'] }; }
-                    }
+                    trust(document, hover);
                     return hover;
                 },
             },
@@ -379,11 +378,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         command('satex.restart', restartServer),
         command('satex.showOutput', () => serverLog.show(true)),
         // type plugins' dialogs (color picker, length converter, drawing): the server's `satex/view` in a webview
-        command('satex.applyEdit', async (uri: string, range: vscode.Range, newText: string) => {
-            const edit = new vscode.WorkspaceEdit();
-            edit.replace(vscode.Uri.parse(uri), new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character), newText);
-            await vscode.workspace.applyEdit(edit);
-        }),
+        command('satex.applyEdit', applyLink),
         command('satex.openView', (uri?: vscode.Uri | string, at?: vscode.Position, plugin?: string) => openView(context, client, uri, at, plugin)),
         vscode.languages.registerCodeActionsProvider(['latex', 'tex'].map(language => ({ language })), new ViewActions(() => client)),
         command('satex.manage', (kind?: string) => manage(context, client, kind)),

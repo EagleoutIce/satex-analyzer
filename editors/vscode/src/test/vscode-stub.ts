@@ -3,6 +3,7 @@
 export class Uri {
     constructor(readonly fsPath: string) {}
     get path() { return this.fsPath; }
+    get scheme() { return 'file'; }
     static file(p: string) { return new Uri(p); }
     static parse(s: string) { return new Uri(s.replace(/^file:\/\//, '')); }
     static joinPath(u: Uri, ...parts: string[]) { return new Uri([u.fsPath, ...parts].join('/')); }
@@ -10,6 +11,7 @@ export class Uri {
 }
 export class Position { constructor(readonly line: number, readonly character: number) {} }
 export class Range { constructor(readonly startLine: number, readonly startCharacter: number, readonly endLine: number, readonly endCharacter: number) {} }
+export class MarkdownString { isTrusted: unknown; constructor(readonly value: string) {} }
 export enum ViewColumn { Beside = -2 }
 /** What the test sees: pages, posts, edits, files. */
 export const seen = { html: [] as string[], posts: [] as any[], edits: [] as [string, string][], files: new Map<string, string>(), handler: undefined as undefined | ((m: any) => Promise<void>), messages: [] as string[] };
@@ -27,6 +29,7 @@ export const window = {
     activeTextEditor: { document: doc, selection: new Range(0, 0, 0, 0) },
     visibleTextEditors: [] as unknown[],
     createWebviewPanel: () => ({ webview, dispose: () => undefined }),
+    showWarningMessage: async (m: string) => { seen.messages.push(m); return undefined; },
     showInformationMessage: async (m: string) => { seen.messages.push(m); return undefined; },
 };
 export const commands = { executeCommand: async (_c: string, md: string) => `<p>${md}</p>` };

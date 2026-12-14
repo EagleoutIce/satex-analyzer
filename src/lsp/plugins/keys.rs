@@ -9,6 +9,7 @@ use super::{Cx, Hit, TypePlugin};
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::lsp::handlers;
 use crate::project::config::TypePlugins;
+use crate::util::markdown::code;
 use lsp_types::{CompletionItem, CompletionTextEdit, InsertTextFormat, TextEdit};
 use serde_json::{Value as Json, json};
 
@@ -141,8 +142,8 @@ fn repeats(line: &str, at: usize) -> Option<String> {
         (0..items.len()).filter(|&k| k != mine && !name.is_empty() && key(items[k]) == name).collect();
     let (before, after) = (same.iter().any(|&k| k < mine), same.iter().any(|&k| k > mine));
     match (before, after) {
-        (_, true) => Some(format!("`{name}` is set again later in this list: the later value wins.")),
-        (true, false) => Some(format!("`{name}` was set earlier in this list: this value overrides it.")),
+        (_, true) => Some(format!("{} is set again later in this list: the later value wins.", code(&name))),
+        (true, false) => Some(format!("{} was set earlier in this list: this value overrides it.", code(&name))),
         _ => None,
     }
 }

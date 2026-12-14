@@ -417,3 +417,15 @@ test("usage with defaults", () => {
   assert.equal(names('\\greet{⟨text⟩}'), 'mand text', 'a named argument has its bracket\'s kind');
   assert.equal(names('\\a[b]'), '', 'text in brackets alone is no argument');
 });
+
+// Intuition: what the server escapes shows as it stands, as in an editor. The hole: the page read no
+// escape and no fence longer than it knew, so a document's text could become an edit button of a card.
+test('escaped text and code of any fence hold no markup', () => {
+  const { inline, markdown } = self.satexCards;
+  const link = '[x](command:satex.applyEdit?%5B%5D)';
+  assert.match(inline(link), /cmd-edit/);
+  assert.equal(inline(String.raw`\[x\](command:satex.applyEdit?%5B%5D) \<img> \foo`), '[x](command:satex.applyEdit?%5B%5D) &lt;img&gt; \\foo');
+  for (const code of ['`` a`' + link + ' ``', '```` `` ' + link + ' ````']) assert.doesNotMatch(inline(code), /cmd-edit/);
+  assert.doesNotMatch(markdown('````tex\n```\n' + link + '\n````\n'), /cmd-edit/);
+  assert.match(markdown('```tex\n\\foo\n```\n\nafter'), /<pre><code>\\foo\n<\/code><\/pre><p>after<\/p>/);
+});

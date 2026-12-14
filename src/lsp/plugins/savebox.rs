@@ -12,6 +12,7 @@ use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Sym, Tok};
 use crate::lsp::snapshot::{self, Kind::Env, Node, canonical};
 use crate::project::config::TypePlugins;
+use crate::util::markdown::code;
 use lsp_types::CodeAction;
 
 pub(super) struct Savebox;
@@ -44,7 +45,10 @@ impl TypePlugin for Savebox {
                 plan.copies.len(),
                 plan.name
             ),
-            None => format!("Storable in a box: \"Store in a box\" moves it to the preamble as `\\{}`.", plan.name),
+            None => format!(
+                "Storable in a box: \"Store in a box\" moves it to the preamble as {}.",
+                code(&format!("\\{}", plan.name))
+            ),
         })
     }
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {
@@ -117,14 +121,18 @@ fn plan(cx: &Cx) -> Option<Plan> {
     let inside = |s: crate::engine::tex::Span| s.file == file && lines.contains(&s.line);
     let refused = (a.facts.occurrences.iter())
         .find(|o| matches!(o.kind, OccKind::Label | OccKind::Ref | OccKind::Cite) && inside(o.span))
-        .map(|o| format!("its {} `{}` on line {} depends on where it stands", o.kind.as_str(), o.key, o.span.line))
+        .map(|o| format!("its {} {} on line {} depends on where it stands", o.kind.as_str(), code(&o.key), o.span.line))
         .or_else(|| {
             let mut seen = Vec::new();
             (a.facts.expansions.iter())
                 .filter(|e| inside(e.span) && e.span.line > p.begin.0)
                 .find(|e| positional(cx, e.name, &mut seen, 0))
                 .map(|e| {
-                    format!("`\\{}` on line {} reads a counter or a reference", a.interner.name(e.name), e.span.line)
+                    format!(
+                        "{} on line {} reads a counter or a reference",
+                        code(&format!("\\{}", a.interner.name(e.name))),
+                        e.span.line
+                    )
                 })
         });
     // the `\begin` made characters of what TeX's initial catcodes make commands (`&`, `%`, `\`):

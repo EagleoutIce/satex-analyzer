@@ -66,7 +66,10 @@ impl TypePlugin for Color {
             None => md.push_str("A value the run did not fix.\n"),
         }
         if let Some((model, spec)) = def.and_then(|d| d.declared.as_ref()) {
-            md.push_str(&format!("\nDefined as `{{{}}}{{{spec}}}`\n", model.as_str()));
+            md.push_str(&format!(
+                "\nDefined as {}\n",
+                crate::util::markdown::code(&format!("{{{}}}{{{spec}}}", model.as_str()))
+            ));
         }
         Some(md)
     }

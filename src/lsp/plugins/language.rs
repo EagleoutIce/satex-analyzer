@@ -40,7 +40,9 @@ impl TypePlugin for Language {
             false => langs.iter().find(|l| l.name.eq_ignore_ascii_case(&name) || l.aliases.contains(&name)),
         };
         match found {
-            Some(l) if !l.source.is_empty() => md.push_str(&format!("Defined in {}.\n", l.source)),
+            Some(l) if !l.source.is_empty() => {
+                md.push_str(&format!("Defined in {}.\n", crate::util::markdown::prose(&l.source)))
+            }
             Some(_) => md.push_str("A language the run defined.\n"),
             None => md.push_str("A language neither the run nor its language files define.\n"),
         }

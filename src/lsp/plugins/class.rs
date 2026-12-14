@@ -13,6 +13,7 @@ use crate::analysis::roles::Ty;
 use crate::engine::builtins::LoadKind;
 use crate::project::config::TypePlugins;
 use crate::text::Text;
+use crate::util::markdown::{code, prose};
 use lsp_types::CodeLens;
 use serde_json::{Value as Json, json};
 
@@ -70,12 +71,12 @@ impl TypePlugin for Class {
             load.and_then(|l| crate::queries::query::identification(a, l.file).or_else(|| l.provided.clone()));
         let from = load.and_then(|l| l.path.clone()).unwrap_or_default();
         let what = if kind == LoadKind::Class { "class" } else { "style" };
-        let mut about = format!("The {what} `{name}`");
+        let mut about = format!("The {what} {}", code(&name));
         if let Some(v) = &version {
-            about.push_str(&format!(", {v}"));
+            about.push_str(&format!(", {}", prose(v)));
         }
         if !from.is_empty() {
-            about.push_str(&format!(", read from `{from}`"));
+            about.push_str(&format!(", read from {}", code(&from)));
         }
         about.push_str(&format!(
             ". It declares {} options. The header line below is what the document writes: copy it for a submission system.",

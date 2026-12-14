@@ -257,11 +257,13 @@ interface Stream {
   const inline = (t: string) => {
     // code spans stand aside as placeholders, so bold or italic may hold one (`**Typesets `ab` here**`)
     const codes: string[] = [];
-    const text = esc(t).replace(/``.+?``|`[^`]+`/g, (p) => {
-      const code = p.startsWith('``') ? p.slice(2, -2).trim() : p.slice(1, -1), at = code.match(/^([\w./-]+\.\w+):(\d+)$/);
+    const aside = (html: string) => `\u0000${codes.push(html) - 1}\u0000`;
+    // a span ends at a run of as many backticks as opened it; `\[` is a character, no markup
+    const text = esc(t.replace(/\u0000/g, '')).replace(/\\(&(?:amp|lt|gt|quot);|[!-/:-@[-`{-~])|(`+)([^`]|[^`][\s\S]*?[^`])\2(?!`)/g, (_, char, ticks, span) => {
+      if (char) return aside(char);
+      const code = ticks.length > 1 ? span.trim() : span, at = code.match(/^([\w./-]+\.\w+):(\d+)$/);
       const bar = code.match(/^([\u2588-\u258F]+)(░*)$/);
-      codes.push(at ? placeLink(at[1]!, +at[2]!) : bar ? `<code class="bar"><b>${bar[1]}</b><i>${bar[2]}</i></code>` : `<code>${code}</code>`);
-      return `\u0000${codes.length - 1}\u0000`;
+      return aside(at ? placeLink(at[1]!, +at[2]!) : bar ? `<code class="bar"><b>${bar[1]}</b><i>${bar[2]}</i></code>` : `<code>${code}</code>`);
     });
     // a picture the server drew (a formula as the run set it), only as an inline SVG
     return text.replace(/!\[([^\]]*)\]\((data:image\/svg\+xml;[^)\s]+)\)/g, '<img class="md-img" alt="$1" src="$2">')
@@ -1295,7 +1297,7 @@ interface Stream {
     return `<table class="md-table"><thead><tr>${rows[0].map((c, i) => `<th${right[i]}>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.slice(2).map((r) => `<tr>${r.map((c, i) => `<td${right[i]}>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   };
   const isTable = (b: string) => /^\s*\|.*\|\s*\n\s*\|?\s*:?-{3,}/.test(b);
-  const markdown = (text: string): string => text.split(/^```\w*\n([\s\S]*?)^```\s*$/m).map((part, i) => i % 2 ? `<pre><code>${esc(part)}</code></pre>`
+  const markdown = (text: string): string => text.split(/^(`{3,})\w*\n([\s\S]*?)^\1\s*$/m).map((part, i) => i % 3 === 1 ? '' : i % 3 ? `<pre><code>${esc(part)}</code></pre>`
     : part.split(/\n{2,}/).filter((b) => b.trim()).map((b) => indented(b) ? `<pre><code>${esc(b.replace(/^ {4}/gm, ''))}</code></pre>`
       : isTable(b) ? table(b)
       : /^#+ /.test(b.trim()) ? `<h4>${inline(b.trim().replace(/^#+ /, ''))}</h4>`

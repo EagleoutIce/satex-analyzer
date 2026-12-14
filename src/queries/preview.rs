@@ -73,7 +73,7 @@ impl Preview {
     /// The item's documentation: the text, then the picture as an image.
     pub fn markdown(&self) -> String {
         let uri = percent_encoding::utf8_percent_encode(&self.svg, percent_encoding::NON_ALPHANUMERIC);
-        format!("{}\n\n![preview](data:image/svg+xml;utf8,{uri})", self.text)
+        format!("{}\n\n![preview](data:image/svg+xml;utf8,{uri})", crate::util::markdown::prose(&self.text))
     }
 }
 

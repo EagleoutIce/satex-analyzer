@@ -41,12 +41,13 @@ impl TypePlugin for Overlay {
         let from = crate::engine::source::byte_of_col(line, cx.at.item.col);
         let spec = line.get(from..).and_then(|r| r.split('>').next()).unwrap_or_default();
         let (start, end) = material(cx.doc, cx.doc.offset(Pos::new(cx.pos.line, cx.at.item.col))?)?;
+        let written = crate::util::markdown::code(&format!("<{spec}>"));
         let shown = shown(a, cx, &slides, start, end);
         let n = slides.len();
         Some(match shown.as_slice() {
-            [] => format!("Overlay `<{spec}>`: the run set none of the material visibly on the frame's {n} slides."),
+            [] => format!("Overlay {written}: the run set none of the material visibly on the frame's {n} slides."),
             s => format!(
-                "Overlay `<{spec}>`: shows on slide{} {} of {n}.",
+                "Overlay {written}: shows on slide{} {} of {n}.",
                 if s.len() == 1 { "" } else { "s" },
                 s.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", ")
             ),

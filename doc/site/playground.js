@@ -483,7 +483,7 @@
   /** A command in text, or alone in a code span, explains itself on hover (`tips.card`), as the editor's hover does. */
   const commandRefs = (html) => html.replace(/(<code>(\\[A-Za-z@_]+(?::[A-Za-z]*)?\*?)<\/code>)|(<code[^>]*>[\s\S]*?<\/code>|<a [^>]*>[\s\S]*?<\/a>|<[^>]+>)|(\\[A-Za-z@_]+(?::[A-Za-z]*)?\*?)/g,
     (m, span, c1, skip, c2) => skip ? m : `<code class="cs-ref" data-cs="${c1 ?? c2}" tabindex="0">${c1 ?? c2}</code>`);
-  const markdown = (text) => text.split(/^```\w*\n([\s\S]*?)^```\s*$/m).map((part, i) => i % 2 ? `<pre><code>${escape(part)}</code></pre>`
+  const markdown = (text) => text.split(/^(`{3,})\w*\n([\s\S]*?)^\1\s*$/m).map((part, i) => i % 3 === 1 ? '' : i % 3 ? `<pre><code>${escape(part)}</code></pre>`
     : part.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean).map((b) => /^#+ /.test(b) ? `<h4>${inline(b.replace(/^#+ /, ''))}</h4>`
       : /^[-*] /.test(b) ? `<ul>${b.split(/\n(?=[-*] )/).map((li) => `<li>${inline(li.slice(2))}</li>`).join('')}</ul>` : `<p>${inline(b)}</p>`).join('')).join('');
   /** A finding's rule as its card, the same one the rules page and every rule hover show. */
@@ -3220,6 +3220,8 @@
     if (!a) return;
     e.preventDefault();
     const [target, range, newText] = JSON.parse(decodeURIComponent(a.dataset.args));
+    // a card writes into the file it is shown in, whatever its text holds
+    if (target !== uri()) return;
     fix({ title: `Convert to ${newText}`, edit: { changes: { [target]: [{ range, newText }] } } });
     // the card shows the new length: every value again, the written unit left out
     editor?.rehover?.();

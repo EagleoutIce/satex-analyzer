@@ -25,6 +25,7 @@ use crate::queries::preview::Stroke;
 use crate::queries::query::{self, Filter, Query, Record};
 use crate::queries::said::Source;
 use crate::text::{Pos, Text};
+use crate::util::markdown::{block, code, prose};
 
 /// LSP position (0-based line, UTF-16 column) to satex's (1-based line,
 /// column as the engine counts one), against the line as it stands in `doc`.
@@ -189,7 +190,7 @@ pub(super) fn formula_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Po
     let file = query::At { file: Some(path.to_string()), line: 0, col: 0, end: None }.file(analysis)?;
     let (a, b) = (doc.pos(from), doc.pos(to));
     let p = crate::queries::preview::formula(analysis, file, (a.line, a.col), (b.line, b.col))?;
-    let text = format!("Formula as the run set it: `{}`", p.text);
+    let text = format!("Formula as the run set it: {}", code(&p.text));
     Some(crate::queries::preview::Preview { text, svg: p.svg }.markdown())
 }
 
@@ -298,7 +299,8 @@ pub(super) fn key_hover(analysis: &Analysis, line: &str, col: u32) -> Option<Str
 /// The docs of `key` of `target`'s list from its [`query::resolve_key`] record: hover and completion.
 pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record: Record) -> String {
     let text = |r: &Record, f: &str| r.get(f).and_then(Json::as_str).filter(|v| !v.is_empty()).map(str::to_string);
-    let mut markdown = format!("### Key `{key}` of `\\{}`\n\n", target.trim_start_matches('\\'));
+    let mut markdown =
+        format!("### Key {} of {}\n\n", code(key), code(&format!("\\{}", target.trim_start_matches('\\'))));
     // where the run defined the key (the package's file), not the call that loaded it
     let defined = record.get("defined");
     let site = |f: &str| defined.and_then(|d| d.get(f));
@@ -309,13 +311,14 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
         let color = analysis.facts.colors.iter().rev().find(|c| c.name == key);
         match color {
             Some(c) => markdown.push_str(&format!(
-                "The color `{key}`{}: no key of `{}` by this name, so its `.unknown` handler takes it as the color to draw and fill with.\n\n",
+                "The color {}{}: no key of {} by this name, so its `.unknown` handler takes it as the color to draw and fill with.\n\n",
+                code(key),
                 c.value.as_ref().and_then(rgba).map(|v| format!(" (rgb {:.2} {:.2} {:.2})", v.red, v.green, v.blue)).unwrap_or_default(),
-                family.as_deref().unwrap_or_default()
+                code(family.as_deref().unwrap_or_default())
             )),
             None => markdown.push_str(&format!(
-                "No key of `{}` by this name: its `.unknown` handler reads it (a color, an arrow tip, a shape).\n\n",
-                family.as_deref().unwrap_or_default()
+                "No key of {} by this name: its `.unknown` handler reads it (a color, an arrow tip, a shape).\n\n",
+                code(family.as_deref().unwrap_or_default())
             )),
         }
     }
@@ -327,13 +330,13 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
         full.and_then(|f| index.lookup(path, &f)).or_else(|| index.lookup(path, key))
     });
     if let Some((m, does)) = mined.as_ref().and_then(|m| Some((m, m.text.as_deref()?))) {
-        markdown.push_str(&format!("{does} {}\n\n", extracted_from_manual(m)));
+        markdown.push_str(&format!("{} {}\n\n", prose(does), extracted_from_manual(m)));
     }
     if let Some(usage) = mined.as_ref().and_then(|m| m.usage.as_deref()) {
-        markdown.push_str(&format!("`{usage}`\n\n"));
+        markdown.push_str(&format!("{}\n\n", code(usage)));
     }
     if let Some(comment) = text(&record, "comment") {
-        markdown.push_str(&format!("{comment} {}\n\n", extracted("from the source comment")));
+        markdown.push_str(&format!("{} {}\n\n", prose(&comment), extracted("from the source comment")));
     }
     if let Some(does) = key_does(&record) {
         markdown.push_str(&format!("{does}\n\n"));
@@ -341,17 +344,17 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
     let default = key_default(&record);
     let kind = text(&record, "kind").filter(|k| k != "code" && k != "initial");
     let initial = (text(&record, "kind").as_deref() == Some("initial"))
-        .then(|| text(&record, "value").map(|v| format!("initial `{v}`")))
+        .then(|| text(&record, "value").map(|v| format!("initial {}", code(&v))))
         .flatten();
     let from = text(&record, "package")
         .or_else(|| defined_path.as_ref().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()));
     let facts: Vec<String> = [
-        text(&record, "type").map(|t| format!("*{t}* `{}`", text(&record, "key").unwrap_or_default())),
+        text(&record, "type").map(|t| format!("*{t}* {}", code(&text(&record, "key").unwrap_or_default()))),
         kind,
         initial,
         default,
-        family.map(|f| format!("family `{f}`")),
-        from.map(|p| format!("defined in `{p}`")),
+        family.map(|f| format!("family {}", code(&f))),
+        from.map(|p| format!("defined in {}", code(&p))),
     ]
     .into_iter()
     .flatten()
@@ -365,15 +368,13 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
             .chain(query::key_values(analysis, target, key))
             .collect();
         if !choices.is_empty() {
-            markdown.push_str(&format!(
-                "Values: {}\n\n",
-                choices.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
-            ));
+            markdown
+                .push_str(&format!("Values: {}\n\n", choices.iter().map(|c| code(c)).collect::<Vec<_>>().join(", ")));
         }
     }
     let line = site("line").or_else(|| record.get("line")).and_then(Json::as_u64);
     if let (Some(path), Some(n)) = (defined_path, line) {
-        markdown.push_str(&format!("`{path}:{n}`\n\n"));
+        markdown.push_str(&format!("{}\n\n", code(&format!("{path}:{n}"))));
     }
     if let Some((doc, url)) = mined.and_then(|m| m.link) {
         markdown.push_str(&format!("[{doc}]({url})\n\n"));
@@ -387,7 +388,7 @@ fn key_default(r: &Record) -> Option<String> {
     match r.get("default").and_then(Json::as_str) {
         Some(d) if d.contains("pgfkeysvaluerequired") => Some("needs a value".into()),
         Some("") => Some("default empty".into()),
-        Some(d) => Some(format!("default `{d}`")),
+        Some(d) => Some(format!("default {}", code(d))),
         None => r.contains_key("store").then(|| "needs a value".into()),
     }
 }
@@ -397,15 +398,15 @@ fn key_does(r: &Record) -> Option<String> {
     if !matches!(r.get("kind").and_then(Json::as_str).unwrap_or("code"), "code" | "code args") {
         return None;
     }
-    let code = r.get("value")?.as_str()?.trim();
+    let body = r.get("value")?.as_str()?.trim();
     let set = regex::Regex::new(r"^\\[gex]?def\s*(\\[A-Za-z@]+)\s*\{#1\}$").expect("valid regex");
-    Some(match set.captures(code) {
-        _ if code.is_empty() => "Its code is empty: the value is read and dropped.".into(),
-        Some(c) => format!("Sets `{}` to the value.", &c[1]),
-        None if code.chars().count() > 160 => {
-            format!("Runs `{}…` on the value `#1`.", code.chars().take(160).collect::<String>())
+    Some(match set.captures(body) {
+        _ if body.is_empty() => "Its code is empty: the value is read and dropped.".into(),
+        Some(c) => format!("Sets {} to the value.", code(&c[1])),
+        None if body.chars().count() > 160 => {
+            format!("Runs {} on the value `#1`.", code(&format!("{}…", body.chars().take(160).collect::<String>())))
         }
-        None => format!("Runs `{code}` on the value `#1`."),
+        None => format!("Runs {} on the value `#1`.", code(body)),
     })
 }
 
@@ -435,14 +436,14 @@ fn magic_hover(analysis: &Analysis, doc: &Text, pos: Pos) -> Option<String> {
             if analysis.plugins.program.is_empty() {
                 String::new()
             } else {
-                format!(" (`{}`)", analysis.plugins.program)
+                format!(" ({})", code(&analysis.plugins.program))
             }
         ),
-        "tex root" => format!("satex reads this file through its root, `{}`.", magic.value),
+        "tex root" => format!("satex reads this file through its root, {}.", code(&magic.value)),
         "arara" => "satex's build reads this arara directive as one of the build's steps.".into(),
         _ => "satex reads it and does not act on it.".into(),
     };
-    Some(format!("**Magic comment** `{}` = `{}`\n\n{what}", magic.key, magic.value))
+    Some(format!("**Magic comment** {} = {}\n\n{what}", code(&magic.key), code(&magic.value)))
 }
 
 /// On a directive's name its card, then its outcomes on the paths.
@@ -459,7 +460,7 @@ fn directive_hover(analysis: &Analysis, path: &str, pos: Pos) -> Option<String> 
     let found: Vec<String> = crate::linter::assertions::verdicts(analysis)
         .into_iter()
         .filter(|(span, ..)| span.line == pos.line && span.col <= pos.col && analysis.file_name(span.file) == path)
-        .map(|(_, code, message)| format!("**{}** {message}", crate::linter::label(code)))
+        .map(|(_, code, message)| format!("**{}** {}", crate::linter::label(code), prose(&message)))
         .collect();
     (!found.is_empty()).then(|| found.join("\n\n"))
 }
@@ -468,7 +469,7 @@ fn directive_hover(analysis: &Analysis, path: &str, pos: Pos) -> Option<String> 
 pub(super) fn heading(kind: &str, key: &str) -> String {
     let mut chars = kind.chars();
     let kind: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-    format!("### {kind} `{key}`\n\n")
+    format!("### {kind} {}\n\n", code(key))
 }
 
 /// A count and its noun, plural unless one: `0 references`, `1 reference`.
@@ -481,20 +482,20 @@ pub(super) fn cite_hover(analysis: &Analysis, key: &str) -> Option<String> {
     let e = bib_entries(analysis).iter().find(|e| e.key == key.trim())?;
     let field = |names: &[&str]| e.fields.iter().find(|(n, _)| names.contains(&n.as_str())).map(|(_, v)| v.as_str());
     let venue = field(&["journal", "journaltitle", "booktitle", "publisher", "school", "institution", "howpublished"]);
-    let mut markdown = format!("{}{}\n\n", heading("citation", &e.key), e.kind);
+    let mut markdown = format!("{}{}\n\n", heading("citation", &e.key), prose(&e.kind));
     if !e.title.is_empty() {
-        markdown.push_str(&format!("**{}**\n\n", e.title));
+        markdown.push_str(&format!("**{}**\n\n", prose(&e.title)));
     }
     let line: Vec<&str> =
         [e.author.as_str(), e.year.as_str(), venue.unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect();
     if !line.is_empty() {
-        markdown.push_str(&format!("{}\n\n", line.join(" · ")));
+        markdown.push_str(&format!("{}\n\n", prose(&line.join(" · "))));
     }
     for (name, value) in &e.fields {
-        markdown.push_str(&format!("- `{name}` {value}\n"));
+        markdown.push_str(&format!("- {} {}\n", code(name), prose(value)));
     }
     let file = e.file.rsplit(['/', '\\']).next().unwrap_or_default();
-    markdown.push_str(&format!("\n`{file}:{}`\n\n", e.line));
+    markdown.push_str(&format!("\n{}\n\n", code(&format!("{file}:{}", e.line))));
     Some(markdown)
 }
 
@@ -549,17 +550,20 @@ fn chain_line(chain: &Json) -> String {
             role => {
                 let who =
                     if s.get("package").is_some_and(Json::is_string) { text(s, "package") } else { "document".into() };
-                format!("{who}, {}", if role == "in force" { "in force here" } else { "redefined" })
+                format!("{}, {}", prose(&who), if role == "in force" { "in force here" } else { "redefined" })
             }
         };
         let saves = match s.get("saved").and_then(Json::as_array) {
             Some(names) if !names.is_empty() => {
                 let names: Vec<&str> = names.iter().filter_map(Json::as_str).collect();
-                format!(", saves the old meaning as `{}`", names.join("`, `"))
+                format!(", saves the old meaning as {}", names.iter().map(|n| code(n)).collect::<Vec<_>>().join(", "))
             }
             _ => String::new(),
         };
-        format!("`{}:{}` ({what}{saves})", text(s, "file"), s.get("line").and_then(Json::as_u64).unwrap_or_default())
+        {
+            let line = s.get("line").and_then(Json::as_u64).unwrap_or_default();
+            format!("{} ({what}{saves})", code(&format!("{}:{line}", text(s, "file"))))
+        }
     };
     let keep = steps.len().saturating_sub(2);
     let mut parts: Vec<String> = Vec::new();
@@ -587,9 +591,9 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         if sites.is_empty() {
             return None;
         }
-        markdown.push_str(&format!("### `\\{name}`: not reached by the analysis\n\n"));
+        markdown.push_str(&format!("### {}: not reached by the analysis\n\n", code(&format!("\\{name}"))));
         for site in &sites {
-            markdown.push_str(&format!("`{}:{}` (source scan)\n\n", site.path, site.pos.line));
+            markdown.push_str(&format!("{} (source scan)\n\n", code(&format!("{}:{}", site.path, site.pos.line))));
         }
         markdown.push_str(&super::knowledge::about(&topics(analysis, name, &records)));
     }
@@ -602,20 +606,20 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let at = text("path").zip(record.get("line").and_then(Json::as_u64)).map(|(p, l)| (p, l as usize));
         let found = crate::queries::said::said(analysis, name, at, false);
         match text("when") {
-            Some(w) => markdown.push_str(&format!("### `\\{name}`: {w}\n\n")),
-            None => markdown.push_str(&format!("### `\\{name}`\n\n")),
+            Some(w) => markdown.push_str(&format!("### {}: {}\n\n", code(&format!("\\{name}")), prose(w))),
+            None => markdown.push_str(&format!("### {}\n\n", code(&format!("\\{name}")))),
         }
-        let via = found.via.as_ref().map(|v| format!(" (as `{v}`)")).unwrap_or_default();
+        let via = found.via.as_ref().map(|v| format!(" (as {})", code(v))).unwrap_or_default();
         match (text("does"), &found.text) {
-            (Some(does), _) => markdown.push_str(&format!("{does}\n\n")),
+            (Some(does), _) => markdown.push_str(&format!("{}\n\n", prose(does))),
             (None, Some((does, Source::Satex))) => markdown.push_str(&format!("{does}\n\n")),
             (None, Some((does, Source::Manual))) => {
                 let from = found.manual.as_ref().map(extracted_from_manual).unwrap_or_default();
-                markdown.push_str(&format!("{does}{via} {from}\n\n"));
+                markdown.push_str(&format!("{}{via} {from}\n\n", prose(does)));
             }
             // the comment above this definition follows with its arguments
             (None, Some((does, Source::Comment))) if !via.is_empty() => {
-                markdown.push_str(&format!("{does}{via} {}\n\n", extracted("from the source comment")));
+                markdown.push_str(&format!("{}{via} {}\n\n", prose(does), extracted("from the source comment")));
             }
             _ => {}
         }
@@ -624,22 +628,26 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         if let Some(owner) =
             found.owner.as_deref().filter(|o| package.is_some_and(|p| p != *o) && record.get("chain").is_none())
         {
-            markdown.push_str(&format!("Provided by `{owner}`. `{}` redefines it.\n\n", package.unwrap_or_default()));
+            markdown.push_str(&format!(
+                "Provided by {}. {} redefines it.\n\n",
+                code(owner),
+                code(package.unwrap_or_default())
+            ));
         }
         // The manual's usage line, else the run's, its arguments named by role.
         if let Some(usage) = found.usage.as_deref() {
-            markdown.push_str(&format!("`{usage}`\n\n"));
+            markdown.push_str(&format!("{}\n\n", code(usage)));
         } else if let Some(usage) = text("usage").filter(|u| u.contains('⟨')) {
-            markdown.push_str(&format!("`{usage}`\n\n"));
+            markdown.push_str(&format!("{}\n\n", code(usage)));
         } else if let Some(sig) = text("signature").filter(|s| !s.is_empty()) {
-            markdown.push_str(&format!("`\\{name}{}`\n\n", usage(sig)));
+            markdown.push_str(&format!("{}\n\n", code(&format!("\\{name}{}", usage(sig)))));
         }
         if let Some(one_of) = record.get("one_of").and_then(Json::as_array) {
             markdown.push_str("Here it holds one of, by path:\n");
             for alt in one_of {
                 let body = alt.get("body").and_then(Json::as_str).unwrap_or_default();
                 let line = alt.get("line").and_then(Json::as_u64).unwrap_or_default();
-                let shown = if body.is_empty() { "(empty)".to_string() } else { format!("`{body}`") };
+                let shown = if body.is_empty() { "(empty)".to_string() } else { code(body) };
                 markdown.push_str(&format!("- {shown} (line {line})\n"));
             }
             markdown.push('\n');
@@ -657,7 +665,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let types = arg_types(record);
         for (arg, ty) in &types {
             match said(arg) {
-                Some(text) => markdown.push_str(&format!("- `{arg}` {ty}: {text}\n")),
+                Some(text) => markdown.push_str(&format!("- `{arg}` {ty}: {}\n", prose(text))),
                 None => markdown.push_str(&format!("- `{arg}` {ty}\n")),
             }
         }
@@ -667,7 +675,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             .filter(|(n, _)| !types.iter().any(|(a, _)| *a == format!("⟨arg{n}⟩")))
             .collect();
         for (n, text) in &untyped {
-            markdown.push_str(&format!("- `⟨arg{n}⟩` {text}\n"));
+            markdown.push_str(&format!("- `⟨arg{n}⟩` {}\n", prose(text)));
         }
         if let Some(ty) = text("yields") {
             markdown.push_str(&format!("- yields {ty}\n"));
@@ -678,10 +686,10 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         if let Some(doc) = &doc {
             // the comment stands above the definition, whose place the card's foot gives
             if !doc.text.is_empty() {
-                markdown.push_str(&format!("{} {}\n\n", doc.text, extracted("from the source comment")));
+                markdown.push_str(&format!("{} {}\n\n", prose(&doc.text), extracted("from the source comment")));
             }
             if !doc.example.is_empty() {
-                markdown.push_str(&format!("```tex\n{}\n```\n\n", doc.example.join("\n")));
+                markdown.push_str(&format!("{}\n\n", block(&doc.example.join("\n"))));
             }
         } else if text("body").and_then(|b| b.split_whitespace().next()).is_some_and(|w| w.ends_with("-cmd")) {
             // ltoutenc.dtx `\DeclareTextCommand`: `\?-cmd \t \?\t` is the kernel's dispatch
@@ -694,8 +702,10 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             let lines: Vec<&str> = pretty.lines().collect();
             let cut =
                 if lines.len() > most { format!("\n… {} more lines", lines.len() - most) } else { String::new() };
-            markdown
-                .push_str(&format!("Expands to\n```tex\n{}{cut}\n```\n\n", lines[..lines.len().min(most)].join("\n")));
+            markdown.push_str(&format!(
+                "Expands to\n{}\n\n",
+                block(&format!("{}{cut}", lines[..lines.len().min(most)].join("\n")))
+            ));
         } else if let Some(body) = text("body").filter(|b| {
             text("tag") != Some("primitive")
                 && *b != format!("\\{name}")
@@ -706,7 +716,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             let pretty = &analysis.settings.type_plugins.pretty;
             let (shown, more) = first_lines(body, pretty.width, pretty.lines);
             let cut = if more > 0 { format!("\n… {more} more characters") } else { String::new() };
-            markdown.push_str(&format!("Expands to\n```tex\n{shown}{cut}\n```\n\n"));
+            markdown.push_str(&format!("Expands to\n{}\n\n", block(&format!("{shown}{cut}"))));
         } else if let Some(body) = text("body").filter(|b| {
             // a primitive, or a name standing for itself, expands to nothing worth a line
             text("signature").is_none_or(str::is_empty)
@@ -716,22 +726,22 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
                 && b.chars().count() <= analysis.settings.conventions.completion.body
         }) {
             // No comment and no arguments: what it stands for says most (`\draw` is `\path [draw]`).
-            markdown.push_str(&format!("Expands to `{body}`\n\n"));
+            markdown.push_str(&format!("Expands to {}\n\n", code(body)));
         }
         let spoke = text("does").is_some() || found.text.is_some() || doc.as_ref().is_some_and(|d| !d.text.is_empty());
         if let (false, Some(file), Some(line)) = (spoke, text("file"), record.get("line").and_then(Json::as_u64)) {
-            markdown.push_str(&format!("{} Defined at `{file}:{line}`.\n\n", found.none()));
+            markdown.push_str(&format!("{} Defined at {}.\n\n", found.none(), code(&format!("{file}:{line}"))));
         }
         let mut foot = Vec::new();
         if let (Some(file), Some(line)) = (text("file"), record.get("line").and_then(Json::as_u64)) {
-            foot.push(format!("`{file}:{line}`"));
+            foot.push(code(&format!("{file}:{line}")));
         }
         if let Some((doc, url)) = found.manual.as_ref().and_then(|m| m.link.as_ref()) {
             foot.push(format!("[{doc}]({url})"));
         } else if let (Some(doc), Some(url)) = (text("documentation"), text("reference")) {
             foot.push(format!("[{doc}]({url})"));
         } else if let Some(doc) = text("documentation") {
-            markdown.push_str(&format!("{doc}\n\n"));
+            markdown.push_str(&format!("{}\n\n", prose(doc)));
         }
         if !foot.is_empty() {
             markdown.push_str(&format!("{}\n\n", foot.join(" · ")));
@@ -863,12 +873,13 @@ fn extracted(origin: &str) -> String {
 /// section and the source line that document it.
 fn extracted_from_manual(m: &crate::plugins::docs::Entry) -> String {
     let manual = m.link.as_ref().and_then(|(l, _)| l.strip_prefix("texdoc ")).unwrap_or(&m.from);
-    let section = m.at.as_ref().and_then(|p| p.section.as_ref()).map(|s| format!(", § {s}")).unwrap_or_default();
+    let section =
+        m.at.as_ref().and_then(|p| p.section.as_ref()).map(|s| format!(", § {}", prose(s))).unwrap_or_default();
     let origin = match &m.link {
         Some((_, url)) => format!("from the [{manual} manual]({url}){section}"),
         None => format!("from the {manual} manual{section}"),
     };
-    let place = m.at.as_ref().map(|p| format!(" `{}:{}`", p.path, p.line)).unwrap_or_default();
+    let place = m.at.as_ref().map(|p| format!(" {}", code(&format!("{}:{}", p.path, p.line)))).unwrap_or_default();
     format!("{}{place}", extracted(&origin))
 }
 
@@ -1080,7 +1091,7 @@ fn bib_style_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Opt
     let shipped =
         load.and_then(|l| l.path.as_deref()).and_then(|p| Path::new(p).parent()).map(|d| d.join("bbx").join(&file));
     if let Some(found) = style_file(analysis, path, &file, shipped) {
-        md.push_str(&format!("`{}`\n\n", found.display()));
+        md.push_str(&format!("{}\n\n", code(&found.display().to_string())));
     }
     let databases: Vec<&str> = analysis
         .facts
@@ -1094,7 +1105,7 @@ fn bib_style_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Opt
     if !databases.is_empty() {
         md.push_str(&format!(
             "It formats the cited entries of {}.\n\n",
-            databases.iter().map(|d| format!("`{d}`")).collect::<Vec<_>>().join(", ")
+            databases.iter().map(|d| code(d)).collect::<Vec<_>>().join(", ")
         ));
     }
     md.push_str(&super::knowledge::about(&[format!("{topic} {word}")]));
@@ -1116,10 +1127,10 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
     let mut md = heading(load.kind.as_str(), &load.name);
     let path_of = load.path.as_deref().map(std::path::Path::new);
     if let Some(about) = path_of.and_then(|p| crate::plugins::docs::about(&analysis.settings.docs, p)) {
-        md.push_str(&format!("{about}\n\n"));
+        md.push_str(&format!("{}\n\n", prose(&about)));
     }
     if let Some(provided) = &load.provided {
-        md.push_str(&format!("{provided}\n\n"));
+        md.push_str(&format!("{}\n\n", prose(provided)));
     }
     let mut lines = Vec::new();
     // What it offers, the given ones first and marked; else what was given.
@@ -1129,13 +1140,13 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
             && r.get("name").and_then(Json::as_str) == Some(&load.name)
     });
     match offers.and_then(|r| r.get("value")?.as_str()) {
-        Some(value) => lines.push(format!("**options:** {value}")),
-        None if !load.options.is_empty() => lines.push(format!("**given:** {}", load.options.join(", "))),
+        Some(value) => lines.push(format!("**options:** {}", prose(value))),
+        None if !load.options.is_empty() => lines.push(format!("**given:** {}", prose(&load.options.join(", ")))),
         None => {}
     }
     let Some(file) = load.file else {
         md.push_str(&lines.join("\n\n"));
-        md.push_str(&format!("\n\n{}\n", load.path.as_deref().unwrap_or("not found")));
+        md.push_str(&format!("\n\n{}\n", prose(load.path.as_deref().unwrap_or("not found"))));
         return Some(md);
     };
     let mut defined: Vec<&str> = analysis
@@ -1149,7 +1160,7 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
     defined.sort();
     defined.dedup();
     if !defined.is_empty() {
-        let shown: Vec<String> = defined.iter().take(8).map(|n| format!("`\\{n}`")).collect();
+        let shown: Vec<String> = defined.iter().take(8).map(|n| code(&format!("\\{n}"))).collect();
         let more =
             if defined.len() > shown.len() { format!(", +{}", defined.len() - shown.len()) } else { String::new() };
         lines.push(format!("**defines {}:** {}{more}", defined.len(), shown.join(", ")));
@@ -1158,7 +1169,7 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
         analysis.facts.loads.iter().filter(|l| l.span.file == file).map(|l| l.name.as_str()).collect();
     loads.dedup();
     if !loads.is_empty() {
-        lines.push(format!("**loads:** {}", loads.join(", ")));
+        lines.push(format!("**loads:** {}", prose(&loads.join(", "))));
     }
     let found: Vec<String> = analysis
         .facts
@@ -1166,13 +1177,13 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
         .iter()
         .filter(|d| d.span.file == file)
         .take(3)
-        .map(|d| format!("- `{}` {}", d.code, d.message.lines().next().unwrap_or("")))
+        .map(|d| format!("- `{}` {}", d.code, prose(d.message.lines().next().unwrap_or(""))))
         .collect();
     md.push_str(&lines.join("\n\n"));
     if !found.is_empty() {
         md.push_str(&format!("\n\n{}", found.join("\n")));
     }
-    md.push_str(&format!("\n\n`{}:1`\n", analysis.short_name(file)));
+    md.push_str(&format!("\n\n{}\n", code(&format!("{}:1", analysis.short_name(file)))));
     Some(md)
 }
 
@@ -2159,7 +2170,7 @@ fn key_item(analysis: &Analysis, mut it: CompletionItem, owner: &str, key: &str,
             };
             it.documentation = Some(lsp_types::Documentation::MarkupContent(lsp_types::MarkupContent {
                 kind: lsp_types::MarkupKind::Markdown,
-                value: format!("{text}{below}"),
+                value: format!("{}{below}", prose(&text)),
             }));
         }
     }
@@ -2718,12 +2729,16 @@ fn files(analysis: &Analysis, kinds: impl Iterator<Item = Exts>, typed: &str) ->
                     it.label_details = about
                         .as_ref()
                         .map(|a| lsp_types::CompletionItemLabelDetails { detail: None, description: Some(a.clone()) });
-                    let version = version.as_ref().map(|v| format!("`{v}`"));
-                    let value = [about, version, Some(format!("[documentation](https://texdoc.org/pkg/{n})"))]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join("\n\n");
+                    let version = version.as_ref().map(|v| code(v));
+                    let value = [
+                        about.as_deref().map(prose),
+                        version,
+                        Some(format!("[documentation](https://texdoc.org/pkg/{n})")),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
                     it.documentation = Some(lsp_types::Documentation::MarkupContent(MarkupContent {
                         kind: MarkupKind::Markdown,
                         value,

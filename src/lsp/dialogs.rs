@@ -13,6 +13,7 @@ use super::{graphic, tabular, tblr};
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::text::{Pos, Text};
+use crate::util::markdown::{code, prose};
 
 /// The command a client opens a dialog with: `{uri, position}`.
 pub const OPEN: &str = "satex.openDialog";
@@ -245,9 +246,14 @@ fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String 
     let range = lsp_range(doc, from, t.end);
     let known = letters(analysis);
     let mut md = match (&spec, &default) {
-        (Some(s), _) => format!("### Placement `[{s}]`: LaTeX may put this {env}\n\n"),
-        (_, Some(d)) => format!("### Placement: this {env} takes the default `{d}` (`\\fps@{env}`)\n\n"),
-        _ => format!("### Placement: LaTeX may put this {env}\n\n"),
+        (Some(s), _) => format!("### Placement {}: LaTeX may put this {}\n\n", code(&format!("[{s}]")), prose(env)),
+        (_, Some(d)) => format!(
+            "### Placement: this {} takes the default {} ({})\n\n",
+            prose(env),
+            code(d),
+            code(&format!("\\fps@{env}"))
+        ),
+        _ => format!("### Placement: LaTeX may put this {}\n\n", prose(env)),
     };
     // one line per letter: its checkmark switches it (a link that rewrites the brackets), then what it means
     for (c, what) in &known {
@@ -262,7 +268,7 @@ fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String 
         ));
     }
     for c in shown.chars().filter(|c| !known.iter().any(|(k, _)| k == c)) {
-        md.push_str(&format!("- `{c}`: unknown: LaTeX reports an error and uses `p`\n"));
+        md.push_str(&format!("- {}: unknown: LaTeX reports an error and uses `p`\n", code(&c.to_string())));
     }
     md.push_str(&format!("\n{ORDER}\n"));
     if let Some(limits) = limits(analysis) {
@@ -301,7 +307,7 @@ fn limits(analysis: &Analysis) -> Option<String> {
     if cells.is_empty() {
         return None;
     }
-    let line: Vec<String> = cells.iter().map(|(n, v)| format!("{n} {}", v.trim())).collect();
+    let line: Vec<String> = cells.iter().map(|(n, v)| format!("{n} {}", prose(&v))).collect();
     Some(format!("Limits as the run ended: {}\n", line.join(" · ")))
 }
 
