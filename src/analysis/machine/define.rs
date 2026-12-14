@@ -362,7 +362,17 @@ impl<'a> Machine<'a> {
                 self.site_text(i, span, stands)
             }
         };
+        self.definition_again(i, certain, mac);
+    }
+
+    /// Fact `i` made again at its site, now.
+    pub(super) fn definition_again(&mut self, i: usize, certain: bool, mac: Option<Rc<MacroDef>>) {
         crate::analysis::facts::Definition::rerun(&mut self.out.facts.defs, i, certain, mac);
+        let made = &mut self.scratch.defs_made;
+        if made.len() <= i {
+            made.resize(i + 1, 0);
+        }
+        made[i] = self.env.touched.now();
     }
 
     /// Whether a definition of `mac` made now is certain: not one of many, as one with unknown

@@ -218,6 +218,53 @@ pub(super) fn expansion_rerun(
     })
 }
 
+type Definitions = crate::fixed::Chunked<crate::analysis::facts::Definition>;
+
+/// The definitions of a run that rejoins the last one: this run's (`mine`), then the rows the last
+/// run added after its state `at`. Each row it made again since (`made`, by its row) has the text it
+/// left, and is certain only if every one was ([`crate::analysis::facts::Definition::rerun`]).
+/// `sites` as for [`rows_by_site`]. Gives this run's row of each one made again too. `None` where
+/// such a row is none both runs held, or where only the last run's was uncertain before.
+pub(super) fn definitions_by_site(
+    mine: &Definitions,
+    at: &Definitions,
+    end: &Definitions,
+    sites: impl Iterator<Item = (usize, Option<usize>, Option<usize>)>,
+    made: impl Fn(usize) -> bool,
+) -> Option<(Definitions, Vec<(usize, usize)>)> {
+    let n = at.len();
+    // Changed another way than by being made again (a tag): not known how.
+    if end.len() < n || end.differing(at, |a, b| a == b).into_iter().any(|r| r < n && !made(r)) {
+        return None;
+    }
+    let mut again: crate::fixed::HashMap<usize, usize> = Default::default();
+    for (row, was, here) in sites {
+        if row >= n {
+            if here.is_some() {
+                return None;
+            }
+        } else if made(row) {
+            let here = here.filter(|_| was == Some(row))?;
+            if again.insert(row, here).is_some_and(|h| h != here) {
+                return None;
+            }
+        }
+    }
+    // One no site names any more.
+    if (0..n).any(|r| made(r) && !again.contains_key(&r)) {
+        return None;
+    }
+    let mut out = mine.clone();
+    for (&r, &h) in &again {
+        if !at[r].certain && mine[h].certain {
+            return None;
+        }
+        crate::analysis::facts::Definition::rerun(&mut out, h, end[r].certain, end[r].mac.clone());
+    }
+    out.extend(end.iter_from(n).cloned());
+    Some((out, again.into_iter().collect()))
+}
+
 /// A list [`rows`] reads by index: a `Vec`, or a [`crate::fixed::Chunked`] checkpoints share.
 trait Rows<T> {
     fn row(&self, i: usize) -> Option<&T>;

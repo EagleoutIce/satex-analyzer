@@ -457,6 +457,115 @@ fn a_rerun_rejoins_the_last_run_in_the_body_until_it_reads_a_changed_label() {
     assert_eq!((first_difference(&said_but_steps(&a), &said), sum), (None, sum_full));
 }
 
+/// A report of `\include`d files with sections, labels, references, lists and notes, whose second
+/// file writes another number for a label once the `.aux` is there. `read` starts the third file and `after`
+/// the fourth. The build, and the steps its last run skipped.
+fn settled_report(files: usize, read: &str, after: &str, rejoin: bool) -> (Analysis, u64) {
+    let name = format!(
+        "incremental-settled-{files}-{}-{}-{}-{}",
+        read.len(),
+        after.len(),
+        std::process::id(),
+        THREAD.with(|t| *t)
+    );
+    let dir = crate::support::tmp_root().join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in 1..=files {
+        let next = f % files + 1;
+        let part = |i: usize| {
+            format!(
+                "\\section{{Part {i} of {f}}}\\label{{s:{f}:{i}}}\nSee \\cref{{s:{next}:{i}}} and \\vref{{s:{next}:{i}}}.\\footnote{{Note {i}.}}\n\n\\begin{{itemize}}\\item One\\item \\emph{{Two}}\\end{{itemize}}\n\n"
+            )
+        };
+        let late = match f {
+            2 => {
+                "\\makeatletter\\expandafter\\ifx\\csname r@s:1:1\\endcsname\\relax\\def\\n{1}\\else\\def\\n{2}\\fi\\immediate\\write\\@auxout{\\string\\newlabel{late}{{\\n}{1}{}{}{}}}\\makeatother\n"
+            }
+            3 => read,
+            4 => after,
+            _ => "",
+        };
+        std::fs::write(dir.join(format!("p{f}.tex")), late.to_string() + &(1..=4).map(part).collect::<String>())
+            .unwrap();
+    }
+    let includes: String = (1..=files).map(|f| format!("\\include{{p{f}}}\n")).collect();
+    let text = format!(
+        "\\documentclass{{report}}\n\\usepackage{{hyperref,varioref,cleveref}}\n\\begin{{document}}\n\\tableofcontents\n{includes}\\end{{document}}\n"
+    );
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &text).unwrap();
+    let mut cfg = crate::support::config();
+    (cfg.cache.rejoin, cfg.limits.checkpoint_steps, cfg.limits.checkpoints) = (rejoin, 1, 64);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let a = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    (a, checkpoints.skipped)
+}
+
+/// Intuition: a macro's body defines a scratch name at one place for every call, and its row in the
+/// facts holds the latest text. The last run called it with the same text before and after the
+/// place where the runs meet, so its row does not change there. This run called it with the new number
+/// before, and the call after still leaves the old text: the rerun must not keep its own.
+/// Bug pinned: only rows that changed past the meeting were looked at, so the final text of such a
+/// definition was the one from before it.
+#[test]
+fn a_rejoined_run_has_the_latest_text_of_a_definition_made_again() {
+    if !installed() {
+        return;
+    }
+    let held = |rejoin| {
+        let read = "\\newcommand\\hold[1]{{\\def\\held{#1}}}\\expandafter\\ifx\\csname r@late\\endcsname\\relax\\else\\edef\\n{\\getrefnumber{late}}\\expandafter\\hold\\expandafter{\\n}\\let\\n\\relax\\fi\n\n";
+        let (a, _) = settled_report(4, read, "\\hold{1}\n\n", rejoin);
+        let name = a.interner.lookup("held").expect("defined");
+        let texts = a.facts.defs.iter().filter(|d| d.name == name).map(|d| {
+            let text = d.mac.as_ref().map(|m| satex::engine::tex::detokenize(&m.replacement_text, &a.interner));
+            (text, d.certain)
+        });
+        (texts.collect::<Vec<_>>(), said_but_steps(&a), graph_and_facts(&a))
+    };
+    let (full, joined) = (held(false), held(true));
+    assert_eq!(full.0.last().and_then(|d| d.0.as_deref()), Some("1"), "{:?}", full.0);
+    assert_eq!(joined, full);
+}
+
+/// Intuition: the same for an edit ([`a_rejoined_run_has_the_latest_text_of_a_definition_made_again`]):
+/// the edited line defines `\hold` and calls it with another text, the call after the place where the
+/// edited run meets the last one gives the scratch name the old text again. No state with a token
+/// of the edited line may be met: the end would keep this run's row.
+#[test]
+fn an_edit_leaves_the_latest_text_of_a_definition_made_again() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("incremental-held"));
+    let main = dir.join("main.tex");
+    let filler = "A paragraph of some words that only fills the page.\n\n".repeat(60);
+    let text = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\nFirst \\newcommand\\hold[1]{{{{\\def\\held{{#1}}}}}}\\hold{{1}}.\n\n{filler}Then \\hold{{1}}.\n\n{filler}\\end{{document}}\n"
+    );
+    let held = |a: &Analysis| {
+        let name = a.interner.lookup("held").expect("defined");
+        let texts = a.facts.defs.iter().filter(|d| d.name == name).map(|d| {
+            let text = d.mac.as_ref().map(|m| satex::engine::tex::detokenize(&m.replacement_text, &a.interner));
+            (text, d.certain)
+        });
+        texts.collect::<Vec<_>>()
+    };
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg).every(64);
+    std::fs::write(&main, &text).unwrap();
+    Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+    let edited = text.replacen("\\hold{1}", "\\hold{2}", 1);
+    std::fs::write(&main, &edited).unwrap();
+    let a = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+    let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+    satex::project::overlay::clear();
+    assert_eq!((held(&a), said(&a)), (held(&full), said(&full)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Intuition: a document may read its whole body inside a macro's argument (a thesis's
 /// `\hideindraft{...}` around chapters it `\input`s), so that expansion stays open where the
 /// runs meet. A rerun that assigned more under it (a label the `.aux` now defines) counts more

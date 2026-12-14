@@ -2389,6 +2389,9 @@ pub(crate) struct Scratch {
     /// Per definition fact run by a path besides the first, the text each
     /// path last gave it, by [`Machine::path_id`].
     pub(crate) site_texts: crate::fixed::LookupMap<usize, SiteRuns>,
+    /// Per definition fact made again at its site, when it last was ([`crate::engine::env::LastUse::now`]):
+    /// the fact itself does not show one made again with the text it had.
+    pub(crate) defs_made: crate::fixed::Chunked<u64>,
     /// The names built from unknown digits whose number's own name was
     /// defined ([`Machine::unknown_name_token`]), by family.
     pub(crate) numbered: Numbered,

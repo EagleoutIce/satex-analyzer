@@ -1038,6 +1038,11 @@ impl Machine<'_> {
         // What refuses on rows alone, before the end is built.
         // Seeded, the rows the rest ran again are found by their sites: rows this run added before
         // the meeting move none of the last run's ([`provisional::rows_by_site`]).
+        // The last run's definitions made again in the stretch, and when, as it counts.
+        let last = &target.machine;
+        let made_again = |r: usize| last.scratch.defs_made.get(r).is_some_and(|&m| m > old.clock);
+        let held = old.machine.out.facts.defs.len();
+        let mut again: Vec<(usize, usize)> = (0..held).filter(|&r| made_again(r)).map(|r| (r, r)).collect();
         let joined = match shared {
             true => {
                 let (mine, theirs, end) = (&self.out.facts, &c.out.facts, &target.machine.out.facts);
@@ -1054,12 +1059,16 @@ impl Machine<'_> {
                     provisional::expansion_rerun,
                 )
                 .ok_or("expansions")?;
-                let sites = t
-                    .definition_sites
-                    .iter()
-                    .map(|(k, &r)| (r, c.definition_sites.get(k).copied(), self.definition_sites.get(k).copied()));
-                let defs = provisional::rows_by_site(&mine.defs, &theirs.defs, &end.defs, sites, |_, _, _| None)
-                    .ok_or("defs")?;
+                let row = |m: &Machine, k| m.definition_sites.get(k).copied();
+                let sites = || t.definition_sites.iter().map(|(k, &r)| (r, row(c, k), row(self, k)));
+                let rows = provisional::definitions_by_site(&mine.defs, &theirs.defs, &end.defs, sites(), made_again);
+                let defs;
+                (defs, again) = rows.ok_or("defs")?;
+                // A row with a text per path is joined from them: one run's do not tell the other's.
+                let paths = |m: &Machine, r| m.scratch.site_texts.contains_key(&r);
+                if again.iter().any(|&(r, h)| paths(t, r) || paths(self, h)) {
+                    return Err("defs on paths");
+                }
                 Some((defs, expansions))
             }
             false => None,
@@ -1093,6 +1102,15 @@ impl Machine<'_> {
         if let Some((defs, expansions)) = joined {
             (end.out.facts.defs, end.out.facts.expansions) = (defs, expansions);
         }
+        // When each definition was made again, as this run counts ([`crate::engine::env::LastUse`]).
+        let (mine, then) = (self.out.facts.defs.len(), &last.scratch.defs_made);
+        let added = (held..then.len()).filter(|&r| made_again(r)).map(|r| (r, mine + r - held));
+        let mut made = self.scratch.defs_made.clone();
+        made.resize(end.out.facts.defs.len().max(made.len()), 0);
+        for (r, h) in again.into_iter().chain(added) {
+            made[h] = self.env.touched.now() + then[r] - old.clock;
+        }
+        end.scratch.defs_made = made;
         provisional::splice_records(self, c, &mut end, window)?;
         end.env.carry(&self.env, &delta);
         self.records_onto(c, &mut end, apart);

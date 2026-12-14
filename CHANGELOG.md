@@ -27,6 +27,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `feat` **New rule `tagging-testphase`.** It reports `phase-I`, `phase-II`, `phase-III` and `latest` in `\DocumentMetadata{testphase=…}` where the LaTeX in use loads nothing for them any more, and writes `tagging=on` instead.
 
+### Build runs
+
+- `fix` **A build run that goes on from the last one leaves the definitions a full run leaves.** A scratch macro that got its old text again in the part not run anew kept the text from before it.
+
 ### Dependency files
 
 - `fix` **`lint --fix` adds a missing package to the dependency file once.** With depp loaded it added the same lines again in every round of fixes.

@@ -3637,7 +3637,7 @@ impl Machine<'_> {
             let existing = self.definition_sites.get(&(key, d.name, d.package)).copied();
             let fresh = existing.is_some_and(|i| self.context_is_new(i, d.name, span, d.package, &d.context));
             if let Some(i) = existing.filter(|_| !fresh) {
-                crate::analysis::facts::Definition::rerun(&mut self.out.facts.defs, i, d.certain, mac);
+                self.definition_again(i, d.certain, mac);
                 let fact = self.out.facts.defs[i].clone();
                 if let Some(rec) = self.package_capture.as_mut() {
                     rec.log.define(fact, d.relative);
