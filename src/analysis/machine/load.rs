@@ -68,6 +68,20 @@ impl<'a> Machine<'a> {
         (self.out.files.len() - 1) as FileId
     }
 
+    /// Take back every file registered after the first `len`: a stored segment named them and
+    /// then did not fit. Left there, the read after it would record them as known before it.
+    pub(super) fn forget_files(&mut self, len: usize) {
+        for file in self.out.files.split_off(len) {
+            self.file_ids.remove(Path::new(&file.path));
+            let short = base_name(&file.path);
+            let mut alike = self.out.files.iter_mut().filter(|f| base_name(&f.path) == short);
+            if let (Some(only), None) = (alike.next(), alike.next()) {
+                only.short = short.to_string();
+            }
+        }
+        self.out.entry.truncate(len);
+    }
+
     /// `\input` has named a file: read it next. latex.ltx reads packages and
     /// classes this way too, in `\@onefilewithoptions`, with `\@currname` and
     /// `\@currext` naming the file and `\opt@⟨name⟩.⟨ext⟩` holding its options

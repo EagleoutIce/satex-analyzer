@@ -1122,6 +1122,9 @@ pub(super) struct Recorder {
     kind: LoadKind,
     /// The line the first segment resumes on after a nested load.
     resume: Option<u32>,
+    /// The line stored segments go on from, where only the request lines before it are stored
+    /// again: there the recording makes way for them.
+    until: Option<u32>,
     /// [`Machine::open_counts`] when the recording began.
     open_from: [u64; 3],
     /// [`Machine::site_progress`] when the recording began: a site at it counts repeats from before.
@@ -2561,6 +2564,7 @@ impl Machine<'_> {
                                 reason = Some("the run could not afford it within its budgets".into());
                                 break 'chain;
                             }
+                            let files = self.out.files.len();
                             let applied = self.unnoted(|m| m.apply_segment(node, span, &moved, from, o, c, a));
                             match applied {
                                 Ok(marks) => {
@@ -2574,6 +2578,7 @@ impl Machine<'_> {
                                     break;
                                 }
                                 Err((why, false)) => {
+                                    self.forget_files(files);
                                     reason.get_or_insert(why.into());
                                 }
                                 Err((why, true)) => {
@@ -2641,12 +2646,12 @@ impl Machine<'_> {
         }
         // Not served whole: a load still recorded around it stops here, as before a read.
         self.suspend_recording();
-        // Where the request line's segment does not fit (a bridge over a load the run reads
-        // again) or was never recorded, the line is read as the run that recorded the chain
-        // read it, and the chain resumes after it ([`Machine::maybe_resume`]): no segment
-        // over the line is recorded from a state other runs do not share. The lines are read
-        // as they were then, so the misfit is no staleness of the load.
-        if gap.is_some() {
+        // Where no segment over the request line was ever recorded, the line is read as the
+        // run that recorded the chain read it, and the chain resumes after it
+        // ([`Machine::maybe_resume`]). One that is there and does not fit was recorded in
+        // another state: the line is recorded again, for the next run in this one, and the
+        // chain goes on where it resumes ([`Recorder::until`]). Neither is staleness of the load.
+        if gap.is_some() && reason.is_none() {
             if self.cacheable_load == Some(id) {
                 self.end_cacheable_load();
             }
@@ -2666,7 +2671,7 @@ impl Machine<'_> {
             });
             return end;
         }
-        if let Some(why) = &reason {
+        if let Some(why) = reason.as_ref().filter(|_| gap.is_none()) {
             if self.cfg.verbose >= 1 {
                 let line = end.map_or(from as u32, |(mark, _)| mark.line).max(1);
                 crate::util::progress::note!(
@@ -2721,6 +2726,7 @@ impl Machine<'_> {
             served,
             kind,
             resume: resume.filter(|_| at == parent),
+            until: gap,
             open_from: self.open_counts(),
             // A chain resumed after a nested load starts past the state its root keys.
             progress: if resume.is_some() { u64::MAX } else { self.site_progress() },
@@ -3865,7 +3871,7 @@ impl Machine<'_> {
         let long_enough = self.out.steps - rec.marks.steps >= SEGMENT_TOKENS;
         let tail = mouth.left() <= self.cfg.cache.tail;
         // A segment over a nested load ends where a read resumes its load: the next line.
-        let bridged = rec.log.children.len() > rec.marks.children;
+        let bridged = rec.log.children.len() > rec.marks.children || rec.until.is_some_and(|line| mark.line >= line);
         if mark.line <= rec.last_line
             || !(long_enough || mark.ended || tail || bridged)
             || !self.at_rest(rec.frame + 1, &rec.rest)
@@ -4195,7 +4201,9 @@ impl Machine<'_> {
             Rc::make_mut(mouth).note_partial_line();
         }
         self.note_pending_lines();
-        let bridged = self.package_capture.as_ref().is_some_and(|rec| rec.log.children.len() > rec.marks.children);
+        let bridged = self.package_capture.as_ref().is_some_and(|rec| {
+            rec.log.children.len() > rec.marks.children || rec.until.is_some_and(|line| mark.line >= line)
+        });
         // Reading what the segment wrote to store it is no use of it ([`crate::engine::env::LastUse`]).
         let noting = self.env.touched.noting(false);
         let node = self.encode_segment(mark);
@@ -4240,6 +4248,8 @@ impl Machine<'_> {
         {
             crate::util::progress::note!("satex: {} is recorded only up to line {}: {why}", rec.name, rec.last_line);
         }
+        // Request lines stored again: the load's state is said where its chain ends.
+        let again = suspend && rec.until.is_some();
         // the steps run: the ones a cache served are not among them
         let total = self.out.steps - rec.before.steps;
         if rec.chain.is_empty() {
@@ -4250,7 +4260,7 @@ impl Machine<'_> {
                 .package_caches
                 .iter()
                 .any(|(n, c, s)| *n == rec.name && *c == cache && s.starts_with("stale: "));
-            if rec.served > 0 && !stale {
+            if rec.served > 0 && !stale && !again {
                 let state = format!("{} {PARTLY}", rec.served * 100 / (rec.served + total).max(1));
                 self.out.package_caches.push((rec.name.clone(), rec.cache.display().to_string(), state));
             }
@@ -4356,7 +4366,9 @@ impl Machine<'_> {
                 format!("{} % cached{why}, rest stored", served * 100 / (served + total).max(1))
             }
         };
-        self.out.package_caches.push((rec.name.clone(), cache_text, state));
+        if !again {
+            self.out.package_caches.push((rec.name.clone(), cache_text, state));
+        }
         Some(ended)
     }
 

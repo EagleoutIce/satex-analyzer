@@ -626,6 +626,41 @@ fn a_document_of_another_name_is_served_what_the_first_one_stored() {
     }
 }
 
+/// Intuition: a line that asks for a package does other work in another document, as other
+/// packages came before it. The first run there stores that work beside the first document's,
+/// and the next run is served it, with the facts and the files of a read.
+/// Bugs pinned: a request line whose stored work did not fit was read live on every run and never
+/// stored again. And a stored step given up as unfit left the files it named registered, so the
+/// step stored next took them as known and a served run listed fewer files.
+#[test]
+fn request_lines_are_stored_again_for_another_document() {
+    if !installed() {
+        return;
+    }
+    let dir = project("request-again");
+    let cfg = latex(&dir);
+    let run = |name: &str, packages: &str| {
+        let source = format!("\\documentclass{{article}}\n{packages}\n\\begin{{document}}x\\end{{document}}\n");
+        let path = dir.join(name);
+        std::fs::write(&path, &source).expect("a document");
+        Machine::analyze(&source, Some(&path), &cfg)
+    };
+    let files =
+        |a: &Analysis| a.files.iter().map(|f| f.path.clone()).filter(|f| !f.ends_with(".tex")).collect::<Vec<_>>();
+    run("first.tex", "\\usepackage{xcolor,amsmath}\n\\usepackage{hyperref}");
+    run("other.tex", "\\usepackage{hyperref}");
+    let warm = run("other.tex", "\\usepackage{hyperref}");
+    let again = run("other.tex", "\\usepackage{hyperref}");
+    std::fs::remove_dir_all(dir.join("cache")).expect("the cache");
+    crate::support::seed_kernel(&cfg);
+    let cold = run("other.tex", "\\usepackage{hyperref}");
+    assert_eq!(files(&warm), files(&cold));
+    assert_eq!(files(&again), files(&cold));
+    assert_eq!(definitions(&again), definitions(&cold));
+    assert_eq!(differing_facts(&cold, &again), Vec::<String>::new());
+    assert!(again.served_steps * 3 > again.steps * 2, "{} of {}", again.served_steps, again.steps);
+}
+
 #[test]
 fn tikz_rebuilds_nothing_warm() {
     rebuilds_nothing_warm(
