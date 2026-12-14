@@ -300,7 +300,7 @@ pub enum Command {
         #[arg(short, long)]
         watch: bool,
         /// The full-screen view of the build (alternate screen): passes, log, diagnostics, files.
-        /// The default on a capable terminal; with it a one-shot build stays up until q. ? lists the keys.
+        /// The default on a capable terminal. With it a one-shot build stays up until q. ? lists the keys.
         #[arg(long, conflicts_with = "no_tui")]
         tui: bool,
         /// Labelled lines instead of the full screen.
