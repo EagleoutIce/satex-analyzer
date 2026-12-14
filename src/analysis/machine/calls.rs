@@ -277,6 +277,43 @@ pub(crate) struct Memo {
     /// ([`Machine::remake_sites`]).
     #[serde(default)]
     sites: Rc<[SiteAgain]>,
+    #[serde(skip)]
+    met: Met,
+}
+
+/// The facts of a kept effect's expansion sites as last found, one per use: a fact names its
+/// site, so it is read again instead of looked up ([`Machine::met_fact`]). A copy starts anew.
+#[derive(Debug, Default)]
+struct Met(std::cell::OnceCell<Box<[std::cell::Cell<u32>]>>);
+
+impl Clone for Met {
+    fn clone(&self) -> Self {
+        Met::default()
+    }
+}
+
+/// Where a kept effect's run had its arguments' tokens, and where a call now has them.
+struct Moved {
+    was: Vec<Span>,
+    now: Vec<Span>,
+    /// A bit per line of `was`: most places asked about are no argument's.
+    lines: u64,
+}
+
+impl Moved {
+    fn of(was: &[Vec<Token>], now: &[Vec<Token>]) -> Moved {
+        let spans = |a: &[Vec<Token>]| a.iter().flatten().map(|t| t.span).collect::<Vec<_>>();
+        let (was, now) = (spans(was), spans(now));
+        let lines = if was == now { 0 } else { was.iter().fold(0, |l, s| l | 1 << (s.line % 64)) };
+        Moved { was, now, lines }
+    }
+
+    fn at(&self, at: Span) -> Span {
+        match self.lines >> (at.line % 64) & 1 {
+            0 => at,
+            _ => self.was.iter().position(|&w| w == at).map_or(at, |i| self.now[i]),
+        }
+    }
 }
 
 impl Memo {
@@ -2635,6 +2672,7 @@ impl Machine<'_> {
         });
         let boxes = boxes.collect();
         Some(Memo {
+            met: Met::default(),
             boxes,
             breaks: crate::analysis::observe::breaks_since(self, start.breaks),
             said,
@@ -2702,26 +2740,21 @@ impl Machine<'_> {
                 self.occurrence(*kind, key.clone(), detail.clone(), at.unwrap_or(here));
             }
         }
-        let tokens = |a: &[Vec<Token>]| a.iter().flatten().map(|t| t.span).collect::<Vec<_>>();
-        let (was, now) = (tokens(&memo.args), tokens(args));
-        let same = was == now;
-        let moved = |at: Span| match same {
-            true => at,
-            false => was.iter().position(|&w| w == at).map_or(at, |i| now[i]),
-        };
-        self.remake_sites(&memo.sites, &moved, call);
+        let moved = Moved::of(&memo.args, args);
+        self.remake_sites(&memo.sites, &|at| moved.at(at), call);
         // Its uses at its arguments' tokens are the replay's: so the records around it meet them.
-        let uses: Rc<[(Use, u32)]> = memo
-            .uses
-            .iter()
-            .map(|&(u, n)| match u {
-                Use::Expansion(at, name) => (Use::Expansion(moved(at), name), n),
-                Use::Type(at, ty) => (Use::Type(moved(at), ty), n),
-                Use::Slot(at, p) => (Use::Slot(moved(at), p), n),
-                u => (u, n),
-            })
-            .collect();
-        for &(key, n) in uses.iter() {
+        let uses: Rc<[(Use, u32)]> = match moved.lines {
+            0 => memo.uses.clone(),
+            _ => (memo.uses.iter())
+                .map(|&(u, n)| match u {
+                    Use::Expansion(at, name) => (Use::Expansion(moved.at(at), name), n),
+                    Use::Type(at, ty) => (Use::Type(moved.at(at), ty), n),
+                    Use::Slot(at, p) => (Use::Slot(moved.at(at), p), n),
+                    u => (u, n),
+                })
+                .collect(),
+        };
+        for (i, &(key, n)) in uses.iter().enumerate() {
             let (at, name) = match key {
                 Use::Expansion(at, name) => (at, name),
                 Use::Type(at, ty) => {
@@ -2739,7 +2772,7 @@ impl Machine<'_> {
                 }
                 Use::Definition(..) => continue,
             };
-            let Some(fact) = self.expansion_sites.get(&(at, name)).map(|site| site.fact()) else { continue };
+            let Some(fact) = self.met_fact(&memo, i, at, name) else { continue };
             let e = &mut self.out.facts.expansions[fact];
             (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(self.mode));
         }
@@ -2857,6 +2890,18 @@ impl Machine<'_> {
         uses
     }
 
+    /// The fact of the `i`th use of `m`, the expansion site `name` at `at`, where it has one.
+    fn met_fact(&self, m: &Memo, i: usize, at: Span, name: Sym) -> Option<usize> {
+        let met = &m.met.0.get_or_init(|| vec![std::cell::Cell::new(u32::MAX); m.uses.len()].into())[i];
+        let known = met.get() as usize;
+        if self.out.facts.expansions.get(known).is_some_and(|e| (e.span, e.name) == (at, name)) {
+            return Some(known);
+        }
+        let fact = self.expansion_sites.get(&(at, name))?.fact();
+        met.set(fact as u32);
+        Some(fact)
+    }
+
     /// Whether `m` stands for a call on `args` in `stand`.
     fn stands(&self, m: &Memo, args: &[Vec<Token>], stand: &std::cell::OnceCell<Stand>) -> bool {
         let env = &self.env;
@@ -2896,17 +2941,11 @@ impl Machine<'_> {
             &|| m.logged.is_some() || !env.logging(),
             &|| !closes || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none(),
             &|| {
-                let was: Vec<Span> = m.args.iter().flatten().map(|t| t.span).collect();
-                let now: Vec<Span> = args.iter().flatten().map(|t| t.span).collect();
-                let same = was == now;
-                let moved = |at: Span| match same {
-                    true => at,
-                    false => was.iter().position(|&w| w == at).map_or(at, |i| now[i]),
-                };
+                let moved = Moved::of(&m.args, args);
                 m.sites.iter().all(|s| self.site_ready(s))
-                    && m.uses.iter().all(|(u, _)| match *u {
+                    && m.uses.iter().enumerate().all(|(i, (u, _))| match *u {
                         Use::Expansion(at, name) => {
-                            self.expansion_sites.get(&(moved(at), name)).is_some()
+                            self.met_fact(m, i, moved.at(at), name).is_some()
                                 || m.sites.iter().any(|s| (s.at, s.name) == (at, name))
                         }
                         Use::Definition(at, name, package) => self.definition_sites.get(&(at, name, package)).is_some(),
