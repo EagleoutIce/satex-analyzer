@@ -1933,11 +1933,42 @@ impl Machine<'_> {
         }
     }
 
-    /// `\fontdimen k` of the current font: `em` is `quad` (6) and `ex`
-    /// `x_height` (5), tex.web § 455.
-    pub(crate) fn current_font_dimen(&mut self, k: usize) -> Option<Scaled> {
-        let font = self.current_font()?;
-        self.font_dimen(font, k)?.as_dimen()
+    /// The current font's `\fontdimen`s `ks`. A space reads four: what they share of the font is
+    /// read once. A parameter the font file does not answer alone is [`Machine::font_dimen`]'s.
+    pub(crate) fn current_font_dimens<const N: usize>(&mut self, ks: [usize; N]) -> [Option<Scaled>; N] {
+        let Some(font) = self.current_font() else { return [None; N] };
+        let file = self.font_file_params(font);
+        ks.map(|k| {
+            if let Some((metrics, size, params)) = &file
+                && (1..=*params).contains(&(k as i64))
+                && let Ok(p) = u32::try_from(k)
+            {
+                let own = self.font_key(font, Key::Param(p));
+                if self.env.get(own).is_none()
+                    && let Some(d) = metrics.param(k, *size)
+                {
+                    return Some(d);
+                }
+            }
+            self.font_dimen(font, k)?.as_dimen()
+        })
+    }
+
+    /// The metrics, size and number of parameters of `font` where its TFM file gives the parameters
+    /// no assignment set by number, as [`Machine::font_dimen`] finds out for each.
+    fn font_file_params(&mut self, font: u32) -> Option<(Rc<crate::engine::tfm::Metrics>, Scaled, i64)> {
+        if font == 0 || self.font_native(font) != Some(false) || self.native_shaping(font).is_some() {
+            return None;
+        }
+        let name = Family(font, Key::Param(0));
+        let family = Key::Static("p");
+        let unpinned = self.engine_key(KeyKind::FontUnpinned, family, font.into(), format_args!("{name}{ENGINE}any"));
+        if self.env.get(unpinned).is_some() {
+            return None;
+        }
+        let params = self.font_params(font)?;
+        let (metrics, size, _) = self.char_font(font);
+        Some((metrics?, size?, params))
     }
 
     /// `\fontdimen k` of the current font as the interval it may be: luaotfload's

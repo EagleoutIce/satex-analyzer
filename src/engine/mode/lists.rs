@@ -526,7 +526,7 @@ impl Machine<'_> {
     pub(crate) fn space_glue(&mut self, control: bool) -> (Option<Scaled>, Option<crate::engine::value::Glue>) {
         use crate::engine::value::{Glue, Stretch};
         let factor = self.natural.and_then(|n| n.space_factor);
-        let font = [2, 3, 4, 7].map(|k| self.current_font_dimen(k));
+        let font = self.current_font_dimens([2, 3, 4, 7]);
         let mut skip = |name: &str| {
             let sym = self.intern(name);
             match self.env.value(sym) {
