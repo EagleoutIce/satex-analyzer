@@ -1032,8 +1032,16 @@ impl Machine<'_> {
     /// two tokens or more are left in a list ([`Machine::checkpoint_due`]).
     fn nothing_due(&mut self, start: u64) -> bool {
         let steps = self.out.steps;
-        let listed = matches!(self.input.last(), Some(Frame::Tokens { toks, pos, .. }) if toks.len() - pos >= 2);
-        if !listed
+        let left = |f: &Frame| match f {
+            Frame::Tokens { toks, pos, .. } => Some(toks.len() - pos),
+            Frame::Returned(back) => Some(back.len().min(1)),
+            _ => None,
+        };
+        let listed = self.input.iter().rev().find_map(|f| match left(f) {
+            Some(0 | 1) => None,
+            left => Some(left.is_some()),
+        });
+        if listed != Some(true)
             || steps == start
             || steps >= self.progress_next
             || self.at_join.is_some()

@@ -15,6 +15,15 @@ pub fn arg_type(m: &mut Machine, span: Span, ty: Ty) {
         return;
     }
     m.memo_type(span, ty);
+    typed(m, span, ty);
+}
+
+/// [`arg_type`] without a note for the open records. Repeating it changes nothing, so a replay
+/// makes it once however often its run read the token.
+pub fn typed(m: &mut Machine, span: Span, ty: Ty) {
+    if !m.own_file(span.file) || m.out.facts.types.len() >= m.cfg.limits.facts {
+        return;
+    }
     // The token a `\csname` formed stands at the name's first character:
     // what reads that token as a name (`\def`) reads it, not this text.
     if ty == Ty::Cs && m.out.facts.slots.contains_key(&span) {

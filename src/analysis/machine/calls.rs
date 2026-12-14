@@ -2792,7 +2792,8 @@ impl Machine<'_> {
             let (at, name) = match key {
                 Use::Expansion(at, name) => (at, name),
                 Use::Type(at, ty) => {
-                    (0..n).for_each(|_| crate::analysis::observe::arg_type(self, at, ty));
+                    // [`Self::note_uses`] notes it below: noted here too, its count doubled with every replay in a replay.
+                    crate::analysis::observe::typed(self, at, ty);
                     continue;
                 }
                 // Lemma: the slot is the run's prefix at the token the run's was, moved with its
@@ -2843,7 +2844,11 @@ impl Machine<'_> {
         }
         self.approximated |= memo.approximated;
         self.mints += u64::from(memo.minted);
-        self.sync_end_line();
+        // Only a write moves it (a close above has done so itself): asked always, it was a read of the records around.
+        let end_line = self.intern_static("endlinechar");
+        if memo.writes.iter().any(|w| w.0 == end_line) {
+            self.sync_end_line();
+        }
         self.out.call_memo[1] += 1;
         self.out.call_memo[2] += memo.steps;
         true

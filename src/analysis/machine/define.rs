@@ -552,16 +552,14 @@ impl<'a> Machine<'a> {
         // scratch name the kernel reuses (`\reserved@a`, `\@gtempa`, ...)
         // would keep every callee any of its bodies ever had, inventing
         // cycles that `unguarded-recursion` and `recursion` report as real.
-        self.out.calls.node(name);
-        self.out.calls.clear(name);
+        let callees = body.iter().filter_map(|t| match t.tok {
+            Tok::Cs(callee) => Some(callee),
+            _ => None,
+        });
+        self.out.calls.define(name, callees);
         self.out.graph.callees_forgotten();
         // What an earlier definition was seen to reach is not this one's.
         self.out.observed.clear(name);
-        for token in body {
-            if let Tok::Cs(callee) = token.tok {
-                self.out.calls.add(name, callee);
-            }
-        }
     }
 
     /// A machine that starts where `analysis` ended, or at its

@@ -3196,6 +3196,41 @@ fn a_replayed_expl3_call_adds_the_variables_its_run_added() {
     assert_eq!(vars(&kept), vars(&ran));
 }
 
+/// Intuition: an argument read as a number is typed at its place, and typing it twice says no more
+/// than once. So calls within calls, each kept and replayed, leave the types of a run, and the work
+/// of a replay does not grow with how deep the kept calls nest.
+/// Bug pinned: a replay noted each typed argument twice for the records around it and typed it as
+/// often as counted, so the count doubled per level: the twenty levels here did not end.
+#[test]
+fn replays_within_replays_type_an_argument_once() {
+    if !installed() {
+        return;
+    }
+    let run = |last: char, steps: u32| {
+        let levels: String = ('a'..last)
+            .zip('b'..=last)
+            .map(|(inner, outer)| format!("\\def\\lv{outer}{{\\lv{inner}\\count4=1 \\lv{inner}}}\n"))
+            .collect();
+        let calls: String = ('a'..=last).map(|c| format!("\\lv{c}\\lv{c}\\lv{c}\n")).collect();
+        let source = format!(
+            "\\documentclass{{article}}\n\\def\\lva{{\\count2=17 \\advance\\count2 by 3 }}\n{levels}\\begin{{document}}\n{calls}\\end{{document}}\n"
+        );
+        let path = crate::support::tmp_root().join(format!("memo-types-{}.tex", std::process::id()));
+        std::fs::write(&path, &source).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_steps = steps;
+        let analysis = Machine::analyze(&source, Some(&path), &cfg);
+        let _ = std::fs::remove_file(&path);
+        let mut types: Vec<_> = analysis.facts.types.iter().map(|(at, ty)| format!("{at:?} {ty:?}")).collect();
+        types.sort();
+        (types, analysis.call_memo)
+    };
+    let ((kept, memo), (ran, _)) = (run('e', 5), run('e', 0));
+    assert!(memo[1] > 5 && !ran.is_empty(), "replayed: {memo:?}");
+    assert_eq!(kept, ran);
+    assert!(run('t', 5).1[1] > 20);
+}
+
 /// Intuition: `\selectfont` sets `\strutbox` to a box with no text, over a box that had none. That
 /// is an assignment like any other, so its effect is kept. Where the register holds text by the
 /// time of a replay, the replay empties it, as the run would: the text never reaches the page.

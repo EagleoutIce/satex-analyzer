@@ -1302,14 +1302,24 @@ impl CallGraph {
     /// Forget what `s` calls: a redefinition replaces it.
     pub fn clear(&mut self, s: Sym) {
         if let Some(i) = self.get(s) {
-            let targets = std::mem::take(&mut self.edges[i]);
             if let Some((seen, _)) = &mut self.log {
-                for t in targets {
+                for &t in &self.edges[i] {
                     seen.remove(&CallEvent::Edge(s, self.nodes[t]));
                 }
             }
+            // The list keeps its room: what `s` calls now follows.
+            self.edges[i].clear();
         }
         self.note(CallEvent::Clear(s));
+    }
+
+    /// `s` was defined anew: it calls `callees` and nothing else.
+    pub fn define(&mut self, s: Sym, callees: impl Iterator<Item = Sym>) {
+        let from = self.node(s);
+        self.clear(s);
+        for callee in callees {
+            self.add_to(from, s, callee);
+        }
     }
 
     /// Apply a recorded change.
@@ -1344,8 +1354,14 @@ impl CallGraph {
     }
 
     pub fn add(&mut self, from: Sym, to: Sym) {
+        let a = self.node(from);
+        self.add_to(a, from, to);
+    }
+
+    /// [`Self::add`] for `from`, whose node is `a`.
+    fn add_to(&mut self, a: usize, from: Sym, to: Sym) {
         self.note(CallEvent::Edge(from, to));
-        let (a, b) = (self.node(from), self.node(to));
+        let b = self.node(to);
         // Called once per expansion: a repeated edge would grow without bound.
         if !self.edges[a].contains(&b) {
             self.edges[a].push(b);

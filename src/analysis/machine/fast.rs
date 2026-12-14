@@ -645,6 +645,7 @@ impl Machine<'_> {
             let top = lists.stack.len() - 1;
             let Some(&t) = lists.stack[top].all().get(lists.stack[top].pos) else { break };
             let cur = Cur { f: top, i: lists.stack[top].pos + 1 };
+            let mut before = None;
             if ops > 0 {
                 if !(many || head) {
                     break;
@@ -663,7 +664,10 @@ impl Machine<'_> {
                     _ => break,
                 }
                 if head && self.may_give_back(&lists, &kind, cur) {
-                    break;
+                    if !lone {
+                        break;
+                    }
+                    before = Some((lists.stack.clone(), lists.base, lists.events.len(), lists.align, steps));
                 }
             }
             let call = match &kind {
@@ -671,6 +675,13 @@ impl Machine<'_> {
                 _ => None,
             };
             if !self.fast_op(&mut lists, std::mem::replace(&mut kind, Kind::No), t, cur, &mut steps, head) {
+                // The run ends in front of it, as the full machine meets it.
+                if let Some((stack, base, events, align, read)) = before {
+                    (lists.stack, lists.base, lists.align, steps) = (stack, base, align, read);
+                    lists.events.truncate(events);
+                    lists.noted.clear();
+                    lists.gave_back = false;
+                }
                 break;
             }
             if let Some(m) = call {
@@ -715,8 +726,9 @@ impl Machine<'_> {
 
     /// Whether the operation `kind`, whose text lies at `cur`, may read operands and give them back
     /// ([`Machine::fast_give_back`]): they go back in a list of their own. At a command's head it is the
-    /// first of its run, so the command begins where its token stood, as the full machine has it:
-    /// a loop is known by where its choices begin ([`Machine::loop_head`]).
+    /// first of its run, or a lone run goes back in front of it, so the command begins where its token
+    /// stood, as the full machine has it: a loop is known by where its choices begin
+    /// ([`Machine::loop_head`]).
     fn may_give_back(&self, lists: &Lists, kind: &Kind, cur: Cur) -> bool {
         match kind {
             Kind::Text(_) | Kind::Csname | Kind::The => true,
