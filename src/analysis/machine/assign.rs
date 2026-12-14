@@ -95,14 +95,14 @@ impl<'a> Machine<'a> {
         self.record_with(Step::Assign, name, span, || shown);
     }
 
-    /// The graph side of an assignment whose value is already in place: a
-    /// definition of `name` here that reads the ones it replaces, as
-    /// [`Machine::assign`] records one.
-    pub fn note_assignment(&mut self, name: Sym, global: bool, span: Span) {
+    /// Sets `name` to `value` by a definition here that reads the ones it replaces, as
+    /// [`Machine::assign`] records one. Reads them first: they are older than this write.
+    pub fn note_assignment(&mut self, name: Sym, value: crate::engine::value::Value, global: bool, span: Span) {
         let within = self.within.last().map(|(_, node)| *node);
         let node = self.out.graph.push(VertexTag::VariableDefinition, name, span, within, &self.cds);
         let defs = self.env.link_defs(name);
         self.link_reads(node, name, &defs);
+        self.env.set_value(name, value, global);
         if let Some(call) = self.out.graph.reader {
             self.out.graph.made_by(node, call);
         }

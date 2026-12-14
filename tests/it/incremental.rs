@@ -3515,3 +3515,34 @@ fn constant_calls_around_new_arguments_keep_their_edges() {
     let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
     assert_eq!((more, less), (vec![], vec![]), "edges only with kept effects, only without");
 }
+
+/// Intuition: a call that sets a parameter reads the definition it replaces, whichever that is when
+/// the call is made. Here a `\let` to itself gives the parameter another definition of the same
+/// meaning and value, so the kept effect still holds. Bug pinned: the parameter got its value before
+/// its old definition was read, so that read looked like one of the run's own and a replay kept to
+/// the definition the run had met.
+#[test]
+fn a_replayed_parameter_reads_the_definition_it_replaces() {
+    if !installed() {
+        return;
+    }
+    let anew = r"\let\vbadness\vbadness";
+    let defs = r"\def\h{\upto{20}\vbadness=1 \upto{25}}\def\g{\upto{20}\h\upto{30}}";
+    let bodies = [
+        format!("\\begingroup{anew}\\h\\endgroup\n\\h\n\\begingroup{anew}\\h\\endgroup\\h\n\\h"),
+        format!(
+            "\\begingroup{anew}\\g\\endgroup\n\\def\\both{{\\g{anew}\\g}}\n\\both\n\\g\n\\def\\more{{\\h\\g}}\\more"
+        ),
+    ];
+    for body in bodies {
+        let text =
+            format!("\\documentclass{{article}}\n{COUNTING}{defs}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let (mut on, mut off) = (crate::support::config(), crate::support::config());
+        (on.limits.call_memo_steps, off.limits.call_memo_steps) = (5, 0);
+        let (on, off) = (Machine::analyze(&text, None, &on), Machine::analyze(&text, None, &off));
+        assert!(on.call_memo[1] > 0, "a call replays: {:?}", on.call_memo);
+        let (on, off) = (crate::package_cache::edges(&on), crate::package_cache::edges(&off));
+        let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
+        assert_eq!((more, less), (vec![], vec![]), "only with kept effects, only without: {body}");
+    }
+}

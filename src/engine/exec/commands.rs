@@ -411,8 +411,7 @@ impl Machine<'_> {
                     None => Some(value.map_or(Value::Unknown, Value::Int)),
                 };
                 if let Some(stored) = stored {
-                    self.env.set_value(by, stored, global);
-                    self.note_assignment(by, global, span);
+                    self.note_assignment(by, stored, global, span);
                 }
                 // `\endlinechar` is what the mouth appends to every line
                 // (tex.web § 240). expl3 sets it to an ignorable space,
