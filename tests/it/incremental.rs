@@ -3279,6 +3279,28 @@ fn a_rerun_keeps_no_state_of_the_last_run_it_cannot_meet() {
     assert_eq!(kept.first(), Some(&0), "the unseeded rerun kept states it can only renumber");
     assert!(kept.get(1).is_some_and(|&k| k > 0), "the seeded rerun kept none to meet: {kept:?}");
 }
+/// Intuition: a call at a place of the document gets the edges of what its run expanded and
+/// read, charged to that call. A replay of a kept effect stands for the run, so the graph is
+/// the one of a run without kept effects, edges included. Bug pinned: a replay added no edges,
+/// so the second and later calls lacked theirs and slicing from them missed what they used.
+#[test]
+fn a_replayed_call_gets_the_edges_of_its_run() {
+    if !installed() {
+        return;
+    }
+    let spin = "\\def\\spin{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step}";
+    let text = format!(
+        "\\documentclass{{article}}\n{COUNTING}{spin}\\def\\x{{\\relax}}\\def\\a{{\\spin\\x}}\n\\begin{{document}}\n\\a\n\\a\n\\a\nx\n\\end{{document}}\n"
+    );
+    let mut off = crate::support::config();
+    off.limits.call_memo_steps = 0;
+    let on = Machine::analyze(&text, None, &crate::support::config());
+    let off = Machine::analyze(&text, None, &off);
+    assert!(on.call_memo[1] > 0, "a call replays: {:?}", on.call_memo);
+    let (on, off) = (crate::package_cache::edges(&on), crate::package_cache::edges(&off));
+    let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
+    assert_eq!((more, less), (vec![], vec![]), "edges only with kept effects, only without");
+}
 
 /// Intuition: an alignment's state is kept under a name per level and column, found by those
 /// numbers, and a replayed alignment must leave the state a run leaves. Pins an alignment in a cell

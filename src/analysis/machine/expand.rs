@@ -309,10 +309,7 @@ impl<'a> Machine<'a> {
             _ => (meaning, m.cds.to_vec()),
         };
         let reached = self.note_site(span, name, self.mode);
-        if self.env.memo_recording() {
-            let tag = node.and_then(|n| self.out.graph.vertex(n)).map(|v| v.tag);
-            self.note_use(calls::Use::Expansion(span, name, self.mode, tag), 1);
-        }
+        self.note_use(calls::Use::Expansion(span, name, self.mode), 1);
         // Unwatched, the loop checks' counters stand ([`Machine::watch_loops`]).
         let progress = if watch { self.site_progress() } else { 0 };
         // The macro whose text held the call, as its vertex was made: a list

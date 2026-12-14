@@ -19,6 +19,21 @@ use crate::engine::tex::{Meaning, Span, Sym, Tok, Token};
 /// the control sequences in its arguments (a call may write the names it is given).
 pub(crate) type CallKey = (NodeId, Span, u64);
 
+/// An entry of [`Memo::edges`]: from (`None`: the reader), to, kind.
+type MemoEdge = (Option<NodeId>, EdgeTo, crate::analysis::graph::EdgeKind);
+
+/// Where an edge of [`Memo::edges`] goes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+enum EdgeTo {
+    /// The call the run was charged to: the replay's own.
+    Reader,
+    /// A vertex of a site: the same wherever the call is.
+    Vertex(NodeId),
+    /// The definitions in force of a name the run read but had not written: a replay reads the
+    /// ones it finds (equal values are not one definition).
+    Defs(Sym),
+}
+
 /// A call being recorded. It ends when the main loop reads below input depth `base`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CallRec {
@@ -183,6 +198,9 @@ pub(crate) struct MemoStart {
     facts: [usize; 12],
     /// [`Machine::memo_said`]'s length at the start.
     said: usize,
+    /// The graph's log ([`crate::analysis::graph::DependencyGraph::log_id`]), its edges' and
+    /// [`Machine::memo_links`]'s lengths at the start ([`Memo::edges`]).
+    edges: (u64, usize, usize),
     /// [`Machine::memo_uses`]'s length at the start.
     uses: usize,
     /// [`Machine::memo_uses_count`] at the start.
@@ -206,8 +224,7 @@ pub(crate) struct MemoStart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Use {
     /// With the mode it was met in: a run may change it on the way (a box, a paragraph's end).
-    /// And the kind of vertex it was met as: a macro one time may be `\relax` the next.
-    Expansion(Span, Sym, crate::engine::mode::Modes, Option<crate::analysis::graph::VertexTag>),
+    Expansion(Span, Sym, crate::engine::mode::Modes),
     Definition(Span, Sym, Option<Sym>),
     /// What TeX read a token of the user's files as: an argument's token stands at the replay's.
     Type(Span, crate::analysis::roles::Ty),
@@ -460,6 +477,9 @@ pub(crate) struct Memo {
     /// The colors it used, tested or aliased at the document's call ([`crate::analysis::facts::ColorUse`]), in order: a
     /// replay uses them again at its own call ([`Machine::color_uses_moved`]).
     colors: Rc<[(String, crate::analysis::facts::CsnameRole)]>,
+    /// The graph's log of its run, in order, each once: edges, and makers of definitions (no
+    /// kind). `None` is the call the run was charged to: a replay puts its own there.
+    edges: Rc<[MemoEdge]>,
     /// The places of the user's tokens it wrote, and the reads (by index) that held them: a
     /// replay writes each where its own arguments and reads hold it ([`Memo::places`]).
     #[serde(default)]
@@ -473,10 +493,6 @@ pub(crate) struct Memo {
     /// ([`Machine::remake_sites`]).
     #[serde(default)]
     sites: Rc<[SiteAgain]>,
-    /// The names it expanded whose meaning it read: their makers are charged again
-    /// ([`crate::analysis::graph::DependencyGraph::met_again`]).
-    #[serde(default)]
-    makers: Rc<[Sym]>,
     #[serde(skip)]
     met: Met,
     /// When its reads were last found to hold: only names changed since are compared again.
@@ -653,7 +669,7 @@ impl Memo {
             + size_of_val(&self.ops[..])
             + size_of_val(&self.carried_spans[..])
             + size_of_val(&self.fixed[..])
-            + size_of_val(&self.makers[..])
+            + size_of_val(&*self.edges)
     }
 }
 
@@ -824,6 +840,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.said().len() == n.said().len()
         && e.said().iter().zip(n.said()).all(|(a, b)| a.same(b))
         && e.colors == n.colors
+        && e.edges == n.edges
         && (&e.pinned, &e.carried_spans, &e.fixed) == (&n.pinned, &n.carried_spans, &n.fixed)
         && e.sites == n.sites
         && e.opens == n.opens
@@ -1594,6 +1611,11 @@ impl Machine<'_> {
             if memo && self.env.memo_full() {
                 self.drop_memos();
             }
+            // The edge log is the records' while no package is captured, which logs its own.
+            if memo && self.package_capture.is_none() && self.out.graph.log().is_none() {
+                self.out.graph.record_call_log();
+                self.memo_links.clear();
+            }
             let rec = CallRec {
                 key,
                 base: self.input.len(),
@@ -1627,6 +1649,11 @@ impl Machine<'_> {
                         breaks: self.text_breaks,
                         facts: self.fact_lens(),
                         said: self.memo_said.len(),
+                        edges: (
+                            self.out.graph.log_id(),
+                            self.out.graph.log().map_or(0, |l| l.edges.len()),
+                            self.memo_links.len(),
+                        ),
                         uses: self.memo_uses_base + self.memo_uses.len(),
                         count: self.memo_uses_count.0,
                         mints: self.mints,
@@ -2345,6 +2372,10 @@ impl Machine<'_> {
         if floor.is_none() {
             self.memo_said.clear();
             self.memo_ops.clear();
+            if self.package_capture.is_none() && self.out.graph.log().is_some() {
+                self.out.graph.record_log(false);
+                self.memo_links.clear();
+            }
             // One more, so that a record of a path set aside knows that its part is gone.
             self.memo_uses_base += self.memo_uses.len() + 1;
             self.memo_uses.clear();
@@ -3577,6 +3608,7 @@ impl Machine<'_> {
             _ => None,
         });
         let texts = texts.collect();
+        let edges = self.memo_edges(start)?;
         let boxes = writes.iter().enumerate().filter_map(|(i, (sym, ..))| {
             let (kind, n) = super::package_cache::storage_register(self.name(*sym))?;
             (kind == crate::engine::tex::RegKind::Box).then_some((i as u32, n))
@@ -3590,14 +3622,8 @@ impl Machine<'_> {
         carried.sort_unstable_by_key(|s| span_key(*s));
         carried.dedup();
         let fixed = carried.iter().filter(|s| code.has(s)).copied().collect();
-        let mut makers: Vec<Sym> = reads.iter().map(|r| Sym(r.0)).collect();
-        makers.sort_unstable();
-        let met: std::collections::BTreeSet<Sym> = uses
-            .iter()
-            .filter_map(|(u, _)| if let Use::Expansion(_, name, ..) = u { Some(*name) } else { None })
-            .collect();
-        makers.retain(|name| met.contains(name));
         Some(Memo {
+            edges,
             met: Met::default(),
             opens: opened.into(),
             held: start.mark.began.into(),
@@ -3633,12 +3659,89 @@ impl Machine<'_> {
             pinned,
             fixed,
             sites,
-            makers: makers.into(),
         })
     }
 
     /// A call of `code` on `args` that a kept effect stands for: makes its
     /// assignments instead of running it. `true` when it did.
+    /// The graph's log since `start`: the edges a replay makes again ([`Memo::edges`]). A read
+    /// linked to a name the run had not written goes to the definitions in force at the replay.
+    /// `None` where another log took over meanwhile (a package captured).
+    fn memo_edges(&self, start: &MemoStart) -> Option<Rc<[MemoEdge]>> {
+        use crate::analysis::graph::EdgeKind;
+        let (id, at, link) = start.edges;
+        let log = self.out.graph.log().filter(|_| self.package_capture.is_none() && self.out.graph.log_id() == id)?;
+        let logged = log.edges.get(at..)?;
+        let mut links = log.links.get(link..)?.iter().zip(self.memo_links.get(link..)?).peekable();
+        let reader = self.out.graph.reader;
+        let mut seen = crate::fixed::HashSet::default();
+        let mut edges: Vec<MemoEdge> = Vec::new();
+        let mut push = |from: NodeId, to: EdgeTo, kind: EdgeKind| {
+            let e = (Some(from).filter(|&f| Some(f) != reader), to, kind);
+            if seen.insert((e.0, e.1, kind.0)) {
+                edges.push(e);
+            }
+        };
+        let linked = |(&(_, from, name, _, kind), (stamp, defs)): (
+            &(usize, NodeId, Sym, Option<NodeId>, EdgeKind),
+            &(u64, Rc<[NodeId]>),
+        ),
+                      push: &mut dyn FnMut(NodeId, EdgeTo, EdgeKind)| {
+            if *stamp > start.assignments {
+                defs.iter().for_each(|&d| push(from, EdgeTo::Vertex(d), kind));
+            } else {
+                push(from, EdgeTo::Defs(name), kind);
+            }
+        };
+        for (i, &(from, to, kind, _)) in logged.iter().enumerate() {
+            while let Some(l) = links.next_if(|((pos, ..), _)| *pos <= at + i) {
+                linked(l, &mut push);
+            }
+            // A read's charge to a definition's maker: the replay's read makes it again.
+            if kind == EdgeKind::SIDE_EFFECT_ON_CALL
+                && logged
+                    .get(i + 1)
+                    .is_some_and(|&(f, _, k, r)| k.intersects(EdgeKind::READS) && r.unwrap_or(f) == from)
+            {
+                continue;
+            }
+            push(from, if Some(to) == reader { EdgeTo::Reader } else { EdgeTo::Vertex(to) }, kind);
+        }
+        for l in links {
+            linked(l, &mut push);
+        }
+        Some(edges.into())
+    }
+
+    /// Makes the edges a kept effect's run made ([`Memo::edges`]) at this call.
+    fn replay_edges(&mut self, edges: &[MemoEdge]) {
+        use crate::analysis::graph::EdgeKind;
+        let reader = self.out.graph.reader;
+        for &(from, to, kind) in edges {
+            let Some(from) = from.or(reader) else { continue };
+            match to {
+                EdgeTo::Defs(name) => {
+                    let defs = self.env.link_defs(name);
+                    self.link_edges(from, name, &defs, kind);
+                }
+                EdgeTo::Reader | EdgeTo::Vertex(_) => {
+                    let to = match to {
+                        EdgeTo::Vertex(v) => v,
+                        _ => match reader {
+                            Some(r) => r,
+                            None => continue,
+                        },
+                    };
+                    match kind {
+                        k if k == EdgeKind::default() => self.out.graph.made_by(from, to),
+                        k if k.intersects(EdgeKind::READS) => self.out.graph.edge(from, to, k),
+                        k => self.out.graph.add_raw_edge(from, to, k),
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn replay_memo(
         &mut self,
         code: &Rc<crate::engine::tex::MacroDef>,
@@ -3689,17 +3792,16 @@ impl Machine<'_> {
             0 => memo.uses.clone(),
             _ => (memo.uses.iter())
                 .map(|&(u, n)| match u {
-                    Use::Expansion(at, name, mode, tag) => (Use::Expansion(moved.at(at), name, mode, tag), n),
+                    Use::Expansion(at, name, mode) => (Use::Expansion(moved.at(at), name, mode), n),
                     Use::Type(at, ty) => (Use::Type(moved.at(at), ty), n),
                     Use::Slot(at, p) => (Use::Slot(moved.at(at), p), n),
                     u => (u, n),
                 })
                 .collect(),
         };
-        let mut met = Vec::with_capacity(uses.len());
         for (i, &(key, n)) in uses.iter().enumerate() {
-            let (at, name, mode, tag) = match key {
-                Use::Expansion(at, name, mode, tag) => (at, name, mode, tag),
+            let (at, name, mode) = match key {
+                Use::Expansion(at, name, mode) => (at, name, mode),
                 Use::Type(at, ty) => {
                     // [`Self::note_uses`] notes it below: noted here too, its count doubled with every replay in a replay.
                     crate::analysis::observe::typed(self, at, ty);
@@ -3719,14 +3821,9 @@ impl Machine<'_> {
             let Some(fact) = self.met_fact(&memo, i, at, name) else { continue };
             let e = &mut self.out.facts.expansions[fact];
             (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(mode));
-            // The fact keeps the first vertex of the place.
-            let graph = &self.out.graph;
-            let first = e.node.filter(|&n| graph.vertex(n).map(|v| v.tag) == tag);
-            met.extend(tag.and_then(|tag| first.or_else(|| graph.find(at, name, tag))));
         }
-        let defs = memo.makers.iter().filter_map(|name| self.env.peek(name.0)).flat_map(|b| b.defs.iter().copied());
-        self.out.graph.met_again(met.into_iter(), defs);
         self.note_uses(&uses);
+        self.replay_edges(&memo.edges);
         for &name in memo.names.iter() {
             crate::analysis::observe::read_sym(self, name);
         }
@@ -4030,7 +4127,19 @@ impl Machine<'_> {
                 *def = self.vertex_here(carry, *def, &mut moved)?;
             }
         }
-        Some(Memo { writes, carried: false, ..m.clone() })
+        let mut edges = Vec::with_capacity(m.edges.len());
+        for &(from, to, kind) in m.edges.iter() {
+            let from = match from {
+                Some(v) => Some(self.vertex_here(carry, v, &mut moved)?),
+                None => None,
+            };
+            let to = match to {
+                EdgeTo::Vertex(v) => EdgeTo::Vertex(self.vertex_here(carry, v, &mut moved)?),
+                to => to,
+            };
+            edges.push((from, to, kind));
+        }
+        Some(Memo { writes, edges: edges.into(), carried: false, ..m.clone() })
     }
 
     /// Vertex `old` of the run before in this run's graph: found at its site (its file by
@@ -4316,11 +4425,11 @@ mod tests {
     fn uses_count_once_per_site_in_the_order_first_met() {
         let at = |line| Span { line, ..Span::default() };
         let mode = crate::engine::mode::Modes::HORIZONTAL;
-        let (a, b) = (Use::Expansion(at(1), Sym(7), mode, None), Use::Expansion(at(2), Sym(7), mode, None));
+        let (a, b) = (Use::Expansion(at(1), Sym(7), mode), Use::Expansion(at(2), Sym(7), mode));
         let log = [(a, 2), (b, 1), (a, 3), (b, u32::MAX)];
         let counted = counted(&[&log[..1], &log[1..]]);
         assert_eq!(&counted[..], [(a, 5), (b, u32::MAX)], "sums per site, saturating, first met first");
         assert!(a.slot() < 256 && b.slot() < 256);
-        assert_eq!(a.slot(), Use::Expansion(at(1), Sym(7), mode, None).slot());
+        assert_eq!(a.slot(), Use::Expansion(at(1), Sym(7), mode).slot());
     }
 }

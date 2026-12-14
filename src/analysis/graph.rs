@@ -149,6 +149,9 @@ pub struct DependencyGraph {
     /// with the call a read was charged to, and each `made_by` among them
     /// as an edge of no kind; every extent noted.
     log: Option<GraphLog>,
+    /// How many logs [`DependencyGraph::record_log`] started ([`DependencyGraph::log_id`]).
+    #[serde(skip)]
+    logs: u64,
     /// Vertices only, no edges, extents or makers: set while building a
     /// kernel whose graph is dropped once it is cached, which reads none of them.
     #[serde(skip)]
@@ -314,6 +317,8 @@ pub struct GraphLog {
     pub links: Vec<(usize, NodeId, Sym, Option<NodeId>, EdgeKind)>,
     /// Set while such a read's own edges are made, which are not logged.
     pub linking: bool,
+    /// The call records' log ([`DependencyGraph::record_call_log`]), not a package's.
+    pub calls: bool,
     pub extents: Vec<(Span, u32)>,
 }
 
@@ -453,7 +458,9 @@ impl DependencyGraph {
     /// stretch changed a vertex this graph holds otherwise, or ends a read before `c`'s last vertex.
     pub(crate) fn rejoined(&self, c: &Self, t: &Self, map: &[u32]) -> Option<Self> {
         let n = c.vertices.len();
-        let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
+        let quiet = |g: &Self| {
+            g.touched.is_none() && g.log.as_ref().is_none_or(|l| l.calls) && !g.vertices_only && g.cap == self.cap
+        };
         if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) {
             return None;
         }
@@ -468,6 +475,8 @@ impl DependencyGraph {
             Some(Vertex { cds, within, ..v.clone() })
         };
         let mut end = self.clone();
+        // The call records' log does not span the rejoin: those open keep nothing.
+        end.log = None;
         for v in t.vertices.iter_from(n) {
             end.push_vertex(vertex(v)?);
         }
@@ -522,12 +531,16 @@ impl DependencyGraph {
     /// order `t`'s run made them: first the ones `c` held already, then the stretch's. `None` where
     /// the stretch changed a vertex this graph holds otherwise, or ends a read before `c`'s last.
     pub(crate) fn rejoined_alike(&self, c: &Self, t: &Self) -> Option<Self> {
-        let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
+        let quiet = |g: &Self| {
+            g.touched.is_none() && g.log.as_ref().is_none_or(|l| l.calls) && !g.vertices_only && g.cap == self.cap
+        };
         if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) || !self.holds(t) {
             return None;
         }
         let made_at = |g: &Self, i: usize| g.is_made(NodeId::at(i));
         let mut end = self.clone();
+        // The call records' log does not span the rejoin: those open keep nothing.
+        end.log = None;
         // A site met again keeps only the branches every visit had ([`DependencyGraph::push_site`]).
         for b in t.vertices.differing(&c.vertices, |x, y| x == y) {
             if made_at(c, b) && made_at(t, b) && end.is_made(NodeId::at(b)) {
@@ -708,7 +721,21 @@ impl DependencyGraph {
 
     /// Start or stop the log of edges, `made_by` and extents.
     pub fn record_log(&mut self, on: bool) {
+        self.logs += u64::from(on);
         self.log = on.then(GraphLog::default);
+    }
+
+    /// Start the call records' log: a rejoin drops it, and the records open keep nothing.
+    pub fn record_call_log(&mut self) {
+        self.record_log(true);
+        if let Some(log) = &mut self.log {
+            log.calls = true;
+        }
+    }
+
+    /// The log started last: a record begun in another log does not know its edges.
+    pub fn log_id(&self) -> u64 {
+        self.logs
     }
 
     pub fn log(&self) -> Option<&GraphLog> {
@@ -1101,18 +1128,6 @@ impl DependencyGraph {
             && self.defs_of.get(self.vertices[def.index()].name).unwrap_or(0) < SCRATCH_DEFS
         {
             self.add_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
-        }
-    }
-
-    /// A kept effect stands for a run that met the calls `met` and read the definitions `defs`:
-    /// the call it is charged to gets the edges the run would give it.
-    pub(crate) fn met_again(&mut self, met: impl Iterator<Item = NodeId>, defs: impl Iterator<Item = NodeId>) {
-        let Some(reader) = self.reader else { return };
-        for id in met.filter(|&id| id != reader) {
-            self.add_edge(reader, id, EdgeKind::EXPANDS);
-        }
-        for def in defs {
-            self.charge_maker(reader, def);
         }
     }
 
