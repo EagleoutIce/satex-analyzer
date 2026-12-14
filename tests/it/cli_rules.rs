@@ -151,6 +151,20 @@ fn cache_never_reads_stdin() {
     }
 }
 
+/// Before the first run there is no cache directory: every command that looks says so and ends
+/// well. Bug pinned: `cache show` said "No such file or directory", with exit code 1.
+#[test]
+fn the_cache_commands_work_before_the_first_run() {
+    let dir = project("cache-none");
+    for args in [&["cache", "show"][..], &["cache", "prune"], &["cache", "clear"], &["cache", "show", "tikz"]] {
+        let run = crate::support::satex().args(args).env("SATEX_CACHE", dir.join("none")).current_dir(&dir).output();
+        let run = run.unwrap();
+        let said = String::from_utf8_lossy(&run.stdout).into_owned();
+        assert!(run.status.success(), "{args:?}: {}", String::from_utf8_lossy(&run.stderr));
+        assert!(args[1] != "show" || said.contains("no package cached"), "{args:?}: {said}");
+    }
+}
+
 /// The one-line package cache summary is on stderr for every command that
 /// analyzes a document, not only `lint`. Bug pinned: `query`, `explain` and
 /// the others built caches without saying so.

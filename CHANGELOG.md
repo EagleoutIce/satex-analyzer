@@ -16,6 +16,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `feat` **`satex lint --watch` lints again at every change of a file the run read.** It resumes from the last run as the editor does, shows what is new and gone on a terminal, and prints one document per round in any `--format`. `--output FORMAT=FILE` writes more formats to files on each round, atomically and only when they changed (also without `--watch`).
 - `feat` **A command on a terminal shows one bar for all of its work.** It only grows, and says about how long is left once the document was run before. Below it each pass stands with its time and the file that asked for it, what is read now and the worst findings so far. The bars of single files that jumped back and forth are gone.
+- `fix` **`satex cache show` works before the first run.** It ended with "No such file or directory" where nothing was cached yet.
 - `fix` **Progress is not drawn over a pager.** `satex lint | less` wrote its rows onto the pager's screen. Into a pipe nothing is drawn now.
 - `fix` **The log of the background cache builder no longer grows.** Every start appended to it, and it counts towards `limits.cache_size`, so a long log kept caches from being prepared.
 - `fix` **Two `\edef`s that hold the same value are no clones.** `clones` told one to become an alias of the other.

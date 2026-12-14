@@ -157,9 +157,13 @@ const SECTIONS: [&str; 5] = ["rest", "vertices", "edges", "definitions", "expans
 /// `satex cache show`: each package's cache files, largest first, with their variants.
 pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write) -> Result<(), String> {
     let Some(directory) = directory(cfg) else { return Err("no cache directory".into()) };
-    let mut files: Vec<(String, std::path::PathBuf, u64)> = std::fs::read_dir(&directory)
-        .map_err(|e| e.to_string())?
-        .flatten()
+    let entries = match std::fs::read_dir(&directory) {
+        Ok(entries) => Some(entries),
+        // nothing was cached yet
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", directory.display())),
+    };
+    let mut files: Vec<(String, std::path::PathBuf, u64)> = (entries.into_iter().flatten().flatten())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let package = crate::caches::format::cache_holds(&name)?;
@@ -168,6 +172,9 @@ pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write)
         })
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.2));
+    if files.is_empty() && !json {
+        let _ = writeln!(out, "no package cached in {}", directory.display());
+    }
     let mut rows = Vec::new();
     for (package, path, bytes) in &files {
         let trees = std::fs::read(path).ok().and_then(|b| crate::analysis::machine::tree_sizes(&b)).unwrap_or_default();
