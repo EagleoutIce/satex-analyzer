@@ -797,7 +797,8 @@ def bundle(satex, work):
         packaged = set().union(*(paths for (k, n), paths in reads.items() if k == kernel and n not in names))
         shown = set(reads[(kernel, SAMPLE)]).union(*(reads.get((kernel, d.name), set()) for d in docs)) - (packaged - set(reads[(kernel, SAMPLE)]))
         files = {bundled(p): p.read_bytes() for p in sorted(shown) if bundled(p) not in have}
-        have |= set(files)
+        # the page starts with the first kernel and fetches the chosen one: each other bundle adds to the first alone
+        have = have or set(files)
         tables.append({**files, f"/kernels/{kernel}/satex-cache.bin": archive.read_bytes()})
     kernels = [k for k, _, _ in KERNELS]
 

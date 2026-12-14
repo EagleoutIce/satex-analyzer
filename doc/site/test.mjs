@@ -91,11 +91,16 @@ for (const name of manifest.samples) {
   check('dropped caches are gone', !again.caches().length && !(await store.load(manifest.wasm)).length);
 }
 
-// The other kernels: each bundle loads, and the default sample lints with it.
+// The other kernels: each bundle loads, and the default sample lints with it, on an engine of its
+// own: a visitor may choose any kernel first, so a bundle never counts on another one's files.
 for (const entry of manifest.kernels.slice(1)) {
   t = performance.now();
-  await engine.bundle(base, entry, base.startsWith('file:') ? await bytes(entry.bundle) : undefined);
-  const run = await engine.run([...entry.args, 'lint', '-f', manifest.sample]);
+  const packed = base.startsWith('file:') ? await bytes(entry.bundle) : undefined;
+  await engine.bundle(base, entry, packed); // the packages below are loaded on it
+  const alone = SatexEngine(createSatex, () => {});
+  await alone.init(base, manifest, given);
+  await alone.bundle(base, entry, packed);
+  const run = await alone.run([...entry.args, '--set', 'limits.seconds=60', 'lint', '-f', manifest.sample]);
   const said = run.lines.map((l) => l[1]);
   const summary = said.find((l) => /^(no findings|\d+ (errors?|warnings?|infos?|hints?|suggestions?)\b)/.test(l));
   // what the engine's kernel asks of the installation has an answer here too: the run is whole
