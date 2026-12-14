@@ -6,7 +6,9 @@
 //! LSP see nothing.
 
 use anstyle::{AnsiColor, Style};
+use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread::ThreadId;
 
@@ -186,17 +188,31 @@ pub struct Sub {
 static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
-/// Package caches this process loaded instead of reading the package, and built.
-static CACHES: [std::sync::atomic::AtomicU32; 2] = [const { std::sync::atomic::AtomicU32::new(0) }; 2];
+/// The packages this process loaded, by cache file: whether it read the package and stored it
+/// (true), or only found it stored. A package asked for again, or read in parts, stays one.
+static PACKAGES: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
 
-/// One more package cache was loaded: the bar counts them.
-pub fn cache_loaded() {
-    CACHES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+/// The package of this cache file was served, with `read` also read and stored: the bar counts it.
+pub fn package(cache: &Path, read: bool) {
+    *PACKAGES.lock().unwrap_or_else(|e| e.into_inner()).entry(cache.into()).or_default() |= read;
 }
 
-/// One more package cache was built: the bar counts them too.
-pub fn cache_built() {
-    CACHES[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+/// The packages whose cache files are in `dir`: (only served, read and stored).
+pub fn packages(dir: &Path) -> (usize, usize) {
+    let packages = PACKAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let here = packages.iter().filter(|(cache, _)| cache.starts_with(dir));
+    here.fold((0, 0), |(served, read), (_, new)| if *new { (served, read + 1) } else { (served + 1, read) })
+}
+
+/// What the bar says of [`packages`].
+fn packages_said(counts: (usize, usize)) -> String {
+    let plural = |n: usize| if n == 1 { "package" } else { "packages" };
+    match counts {
+        (0, 0) => String::new(),
+        (served, 0) => format!(" {served} {} from caches", plural(served)),
+        (0, read) => format!(" {read} {} read and cached", plural(read)),
+        (served, read) => format!(" {served} {} from caches, {read} read and cached", plural(served)),
+    }
 }
 
 pub fn set_run(run: u32, runs: u32) {
@@ -238,12 +254,7 @@ pub fn bar(
         (all, 0) => format!(" {} lines", count(all)),
         (all, cached) => format!(" {} lines ({} cached)", count(all), count(cached)),
     };
-    let caches = match CACHES.each_ref().map(|n| n.load(std::sync::atomic::Ordering::Relaxed)) {
-        [0, 0] => String::new(),
-        [n, 0] => format!(" {n} packages from caches"),
-        [0, b] => format!(" {b} packages cached"),
-        [n, b] => format!(" {} packages: {n} from caches, {b} cached", n + b),
-    };
+    let caches = packages_said(packages(Path::new("")));
     let tokens = if steps.0 > 0 { format!("{caches} {} steps", count(steps.0)) } else { caches };
     let here = if steps.1 >= 100_000 { format!(" {} on this line", count(steps.1)) } else { String::new() };
     let clock =
@@ -688,6 +699,16 @@ mod tests {
         let line = "\x1b[1mabc\x1b[0m \x1b]8;;file:///x\x1b\\defgh\x1b]8;;\x1b\\";
         assert_eq!(super::fit(line, 20), line);
         assert_eq!(super::fit(line, 6), "\x1b[1mabc\x1b[0m \x1b]8;;file:///x\x1b\\de\x1b[0m\x1b]8;;\x1b\\");
+    }
+
+    /// What the bar says counts every package once: "144 from caches, 167 cached" counted a
+    /// package read, stored and served again in one run as both.
+    #[test]
+    fn a_package_is_said_once() {
+        assert_eq!(super::packages_said((0, 0)), "");
+        assert_eq!(super::packages_said((1, 0)), " 1 package from caches");
+        assert_eq!(super::packages_said((0, 2)), " 2 packages read and cached");
+        assert_eq!(super::packages_said((3, 2)), " 3 packages from caches, 2 read and cached");
     }
 
     /// A cache build's share counts every file met, a data file read by `\read` too: the

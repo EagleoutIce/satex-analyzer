@@ -1140,8 +1140,14 @@ impl Env {
     /// The bindings of the first `n` names, sharing their chunks, read as
     /// [`Env::get`] reads each.
     pub fn bindings(&self, n: usize) -> crate::fixed::Chunked<Option<Binding>> {
-        if self.tracking.get() || self.logging.get() {
+        if self.tracking.get() && !self.reads.borrow().paused {
             (0..n as u32).for_each(|i| _ = self.get(Sym(i)));
+        } else {
+            // Every name at once: no log lists them, the records around tell nothing apart.
+            self.memo_odd();
+            if self.logging.get() {
+                self.log_over();
+            }
         }
         self.slots.clone()
     }
@@ -1656,15 +1662,19 @@ impl Env {
         }
     }
 
+    /// The log ran over: what was read since it began is not told any more.
+    fn log_over(&self) {
+        self.read_span(self.read_count.replace(0));
+        self.read_log.borrow_mut().clear();
+        self.read_recent.take();
+        self.logging.set(false);
+        self.log_full.set(true);
+    }
+
     /// Logs a read of `sym` with the assignment its binding came from.
     fn log_name(&self, sym: Sym) {
         if self.read_count.get() >= READ_LOG {
-            self.read_span(self.read_count.replace(0));
-            self.read_log.borrow_mut().clear();
-            self.read_recent.take();
-            self.logging.set(false);
-            self.log_full.set(true);
-            return;
+            return self.log_over();
         }
         self.read_count.set(self.read_count.get() + 1);
         let read = (sym.0, self.stamp_of(sym));

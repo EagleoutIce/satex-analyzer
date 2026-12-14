@@ -765,10 +765,10 @@ will look undefined",
     /// The kernel cache this run may install and the key it has: one whose every file lookup
     /// finds here what it found where the kernel was read.
     pub(super) fn load_format(&mut self, dir: &Path, source: &Path, keys: [u64; 2]) -> Result<(Format, u64), String> {
-        let (roots, base, bound) = (self.cache_roots(), self.base.clone(), self.cfg.eviction_bound());
+        let (roots, base) = (self.cache_roots(), self.base.clone());
         let mut miss = None;
         for key in keys {
-            let loaded = Format::load(dir, source, self.out.plugins.engine.as_str(), key, bound, &roots);
+            let loaded = Format::load(dir, source, self.out.plugins.engine.as_str(), key, &roots);
             // The project's own is keyed by every setting.
             let asked = loaded.as_ref().ok().filter(|_| key == keys[0]).and_then(|f| self.unusual(f.asked()));
             if let Some(name) = asked {
@@ -1049,7 +1049,7 @@ will look undefined",
     /// Every site as a first expansion finds it.
     pub(in crate::analysis) fn forget_site_rounds(&mut self) {
         self.keep_site_rests();
-        self.expansion_sites.update(|site| *site = Site::fresh(site.fact()));
+        self.expansion_sites.renew(|s| *s = Site::fresh(s.fact()));
     }
 
     /// What the end of a cacheable load leaves alike after a read and after a replay: also

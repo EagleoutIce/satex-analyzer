@@ -80,6 +80,10 @@ impl<'a> Machine<'a> {
             }
         }
         self.out.entry.truncate(len);
+        // Their numbers go to other files next, which digests name by their own paths.
+        let (names, own) = self.hash_files.get_mut();
+        names.truncate(len);
+        own.truncate(len);
     }
 
     /// `\input` has named a file: read it next. latex.ltx reads packages and

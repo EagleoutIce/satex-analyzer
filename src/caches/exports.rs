@@ -46,7 +46,9 @@ pub fn written(
     interner: &crate::engine::tex::Interner,
     path: impl Fn(crate::engine::tex::FileId) -> Option<String>,
 ) -> Vec<String> {
-    let mut named: HashMap<crate::engine::tex::FileId, HashSet<(u32, String, String)>> = HashMap::default();
+    // Each file's commands with the name after them, by line: the kernel writes 20000 of them.
+    type Lines = HashMap<u32, HashSet<(String, String)>>;
+    let mut named: HashMap<crate::engine::tex::FileId, Lines> = HashMap::default();
     let mut seen: HashMap<String, (u32, u32)> = HashMap::default();
     let mut prefixes: HashMap<(String, String), u32> = HashMap::default();
     for def in defs {
@@ -54,7 +56,11 @@ pub fn written(
         let pairs = named.entry(file).or_insert_with(|| {
             let text = path(file).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
             let (tokens, names) = tokenize(&text);
-            pairs(&tokens, &names).map(|(line, cmd, name)| (line, names.name(cmd).into(), name)).collect()
+            let mut lines = Lines::default();
+            for (line, cmd, name) in pairs(&tokens, &names) {
+                lines.entry(line).or_default().insert((names.name(cmd).into(), name));
+            }
+            lines
         });
         if pairs.is_empty() {
             continue;
@@ -65,10 +71,11 @@ pub fn written(
         if name.contains(' ') {
             continue;
         }
-        let next = pairs.contains(&(def.span.line, by.clone(), name.to_string()));
+        let here = pairs.get(&def.span.line);
+        let next = here.is_some_and(|pairs| pairs.contains(&(by.clone(), name.to_string())));
         // a name the call made from its given one: the prefix it put before it
-        let given = pairs.iter().filter(|(line, cmd, _)| *line == def.span.line && *cmd == by);
-        for (_, _, word) in given.filter(|(_, _, w)| !next && name.len() > w.len() && name.ends_with(w.as_str())) {
+        let given = here.into_iter().flatten().filter(|(cmd, _)| *cmd == by);
+        for (_, word) in given.filter(|(_, w)| !next && name.len() > w.len() && name.ends_with(w.as_str())) {
             *prefixes.entry((by.clone(), name[..name.len() - word.len()].to_string())).or_default() += 1;
         }
         let count = seen.entry(by).or_default();

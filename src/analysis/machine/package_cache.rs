@@ -1051,8 +1051,7 @@ pub(super) struct Log {
     pub(super) touched: HashMap<(Span, Sym), (Expansion, u32)>,
     /// Call sites reached since last checkpoint, in order, with prior count.
     sites: Vec<((Span, Sym), u32)>,
-    sites_seen: HashSet<(Span, Sym)>,
-    /// Modes of the calls at each site.
+    /// Modes of the calls at each site in `sites`.
     site_modes: HashMap<(Span, Sym), crate::engine::mode::Modes>,
     /// Sites first reached (for identifying a site's first segment).
     first_seen: HashSet<(Span, Sym)>,
@@ -1393,8 +1392,6 @@ pub fn tree_sizes(bytes: &[u8]) -> Option<Vec<TreeSize>> {
     )
 }
 
-/// Delete the caches no build can use and bound the rest: see
-/// [`crate::caches::format::prune_caches`].
 /// Whether a run's state for a package cache says it was replayed: whole,
 /// or up to the last line its end left at rest, the rest read, or as far as
 /// any run stored it, the rest stored for the first time (nothing in it was stale).
@@ -1408,6 +1405,8 @@ const EXTENDED: &str = "% cached, rest stored";
 /// The state of a cache replayed up to a line its end cannot be resumed from.
 const PARTLY: &str = "% cached, rest read";
 
+/// Delete the caches no build can use and bound the rest: see
+/// [`crate::caches::format::prune_caches`].
 pub fn prune(dir: &Path, bound: u64) -> crate::caches::format::Pruned {
     crate::caches::format::prune_caches(dir, bound)
 }
@@ -1515,6 +1514,14 @@ const KINDS: [&str; 8] =
 /// The codec mode that writes names and paths out in full.
 /// `placeless`: spans in project files are written as marks, so text that moved digests the same.
 fn hash_mode(m: &Machine, placeless: bool) -> Mode {
+    let (names, own) = &*hash_names(m);
+    let n = m.out.files.len();
+    let own = if placeless { own[..n].to_vec() } else { Vec::new() };
+    Mode::Hash { names: m.out.interner.names(), files: names[..n].to_vec(), own, seen: Vec::new() }
+}
+
+/// Each file of the run as a digest names it, and whether it is the project's: made once a file.
+fn hash_names<'m>(m: &'m Machine) -> std::cell::Ref<'m, (Vec<Rc<str>>, Vec<bool>)> {
     let mut known = m.hash_files.borrow_mut();
     let (names, own) = &mut *known;
     if names.len() < m.out.files.len() {
@@ -1527,9 +1534,8 @@ fn hash_mode(m: &Machine, placeless: bool) -> Mode {
             own.push(m.out.project_file(i as FileId));
         }
     }
-    let n = m.out.files.len();
-    let own = if placeless { own[..n].to_vec() } else { Vec::new() };
-    Mode::Hash { names: m.out.interner.names(), files: names[..n].to_vec(), own, seen: Vec::new() }
+    drop(known);
+    m.hash_files.borrow()
 }
 
 /// `\count10` to `\count19`: the last register of each kind allocated,
@@ -1598,10 +1604,8 @@ pub(super) fn storage_register(name: &str) -> Option<(RegKind, i64)> {
 impl Machine<'_> {
     /// A text's digest by names and places, the same in every run.
     fn text_digest(&self, text: &[Token]) -> u64 {
-        let Mode::Hash { names, files, own, mut seen } = hash_mode(self, false) else {
-            unreachable!("the mode asked for")
-        };
-        codec::text_digest(text, &names, &files, &own, &mut seen)
+        let names = self.out.interner.names();
+        codec::text_digest(text, &names, &hash_names(self).0, &[], &mut Vec::new())
     }
 
     /// The roots cached paths are written against: this run's TeX trees
@@ -2784,7 +2788,7 @@ impl Machine<'_> {
             if !stale {
                 self.out.package_caches.push((name.to_string(), cache_text, "cached".into()));
             }
-            crate::util::progress::cache_loaded();
+            crate::util::progress::package(&cache, false);
             return end;
         }
         // Not served whole: a load still recorded around it stops here, as before a read.
@@ -3994,7 +3998,6 @@ impl Machine<'_> {
         rec.seg_call = seg_call;
         rec.seg_call_finished = false;
         rec.log.sites.clear();
-        rec.log.sites_seen.clear();
         rec.log.rows.clear();
         rec.log.rows_seen.clear();
         rec.log.site_modes.clear();
@@ -4253,16 +4256,20 @@ impl Machine<'_> {
     }
 
     /// Call site about to expand in `mode`: note it and call count on first segment reach.
-    pub(super) fn note_site(&mut self, span: Span, name: Sym, mode: crate::engine::mode::Modes) {
-        let Some(rec) = self.package_capture.as_mut() else { return };
-        let modes = rec.log.site_modes.entry((span, name)).or_default();
-        *modes = modes.union(mode);
-        if !rec.log.sites_seen.insert((span, name)) {
-            return;
+    /// Gives whether a recording reached it for the first time in the segment.
+    pub(super) fn note_site(&mut self, span: Span, name: Sym, mode: crate::engine::mode::Modes) -> bool {
+        let Some(rec) = self.package_capture.as_mut() else { return false };
+        match rec.log.site_modes.entry((span, name)) {
+            std::collections::hash_map::Entry::Occupied(mut modes) => {
+                *modes.get_mut() = modes.get().union(mode);
+                return false;
+            }
+            std::collections::hash_map::Entry::Vacant(modes) => _ = modes.insert(mode),
         }
         let count =
             self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
         rec.log.sites.push(((span, name), count));
+        true
     }
 
     /// File opened during recording: part of segment dependency.
@@ -4476,21 +4483,14 @@ impl Machine<'_> {
         }
         // This run's later build runs read it: in use from here on.
         crate::caches::format::touch(&rec.cache);
-        // A load that waits for a nested one is stored in parts: said once, when it ends.
-        if !suspend {
-            crate::util::progress::cache_built();
+        // Request lines alone are no read of the package.
+        if !again {
+            crate::util::progress::package(&rec.cache, true);
         }
         if !suspend && self.cfg.verbose >= 1 {
             crate::util::progress::done(&format!("cached {}", rec.label), rec.started.elapsed());
         }
-        crate::caches::format::save_hashes(dir, self.cfg.eviction_bound());
-        crate::caches::format::prune_family(
-            dir,
-            &family(&held(&rec.name, rec.kind)),
-            crate::caches::format::cache_key(),
-            self.cfg.eviction_bound(),
-        );
-        prune(dir, self.cfg.eviction_bound());
+        crate::caches::format::stored(dir);
         let cache_text = rec.cache.display().to_string();
         let state = match rec.served {
             0 => "stored".to_string(),
@@ -4589,6 +4589,16 @@ impl Machine<'_> {
         let logged = &glog.edges[m.edges..];
         let mut edges: Vec<CachedEdge> = Vec::with_capacity(logged.len());
         let mut links = glog.links[m.links..].iter().peekable();
+        // An edge mostly starts where the one before it did, read by the same call.
+        let (from_last, reader_last) = (std::cell::Cell::new(None), std::cell::Cell::new(None));
+        let again = |last: &std::cell::Cell<Option<(NodeId, VRef)>>, id: NodeId| match last.get() {
+            Some((known, at)) if known == id => at,
+            _ => {
+                let at = vref(id);
+                last.set(Some((id, at)));
+                at
+            }
+        };
         for (i, (from, to, kind, reader)) in logged.iter().enumerate() {
             while let Some((_, lfrom, name, lreader, lkind)) = links.next_if(|(at, ..)| *at <= m.edges + i) {
                 edges.push((vref(*lfrom), VRef::Before(*name), lkind.0, lreader.map(vref)));
@@ -4602,7 +4612,7 @@ impl Machine<'_> {
             {
                 continue;
             }
-            edges.push((vref(*from), to_ref, kind.0, reader.map(vref)));
+            edges.push((again(&from_last, *from), to_ref, kind.0, reader.map(|r| again(&reader_last, r))));
         }
         for (_, lfrom, name, lreader, lkind) in links {
             edges.push((vref(*lfrom), VRef::Before(*name), lkind.0, lreader.map(vref)));
@@ -5353,6 +5363,26 @@ mod tests {
     use crate::analysis::machine::{Analysis, Machine};
     use crate::project::config::Config;
 
+    /// A file taken back gives its number to the next one, and digests name that one by its own
+    /// path. Bug class pinned: a name kept per file number outlives the file, so two different
+    /// texts digest alike.
+    #[test]
+    fn a_file_taken_back_leaves_no_name_for_digests() {
+        let cfg = Config::default();
+        let mut m = Machine::new(&cfg, PathBuf::new());
+        let named = |m: &mut Machine, path: &str| {
+            let file = m.register_file(path.to_string(), LoadKind::Input) as usize;
+            (file, hash_names(m).0[file].clone())
+        };
+        m.register_file("/texts/main.tex".to_string(), LoadKind::Input);
+        let before = m.out.files.len();
+        let (first, a) = named(&mut m, "/texts/a.tex");
+        m.forget_files(before);
+        let (second, b) = named(&mut m, "/texts/b.tex");
+        assert_eq!(first, second, "the number is given again");
+        assert_ne!(a, b, "the name is the new file's");
+    }
+
     fn node(steps: u64) -> Node<'static> {
         Node {
             parent: None,
@@ -5570,12 +5600,12 @@ mod tests {
     }
 
     fn analyze(dir: &Path, source: &str) -> Analysis {
+        analyze_in(dir, &dir.join("cache"), source)
+    }
+
+    fn analyze_in(dir: &Path, cache: &Path, source: &str) -> Analysis {
         let cfg = Config {
-            cache: crate::project::config::Cache {
-                dir: Some(dir.join("cache")),
-                document: false,
-                ..Default::default()
-            },
+            cache: crate::project::config::Cache { dir: Some(cache.into()), document: false, ..Default::default() },
             limits: unclocked(),
             ..Config::default()
         };
@@ -5809,6 +5839,41 @@ mod tests {
         assert_eq!(state_of(&runs[1].0, "namey").as_deref(), Some("cached"), "{:?}", runs[1].0.package_caches);
         assert!(!runs[0].1.is_empty(), "the reading run records each load's end");
         assert_eq!(runs[1].1, runs[0].1, "the counters at each load's end, read vs served");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A package that loads another is stored in parts, and the other is stored and served
+    /// again while its request is recorded. Each counts as one package read all the same, and
+    /// as one served in a later run: the progress line added such a package to both numbers.
+    #[test]
+    fn a_nested_package_counts_once() {
+        if !installed() {
+            return;
+        }
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = project("counted");
+        let outer = "\\ProvidesPackage{outer}[2020/01/01 v1]\n\\def\\outera{}\n\\relax\n\\RequirePackage{guard}\n\\def\\outerb{}\n";
+        std::fs::write(dir.join("outer.sty"), outer).expect("outer.sty");
+        let doc = "\\documentclass{article}\n\\usepackage{outer}\n\\begin{document}\\relax\\end{document}\n";
+        let first = analyze(&dir, doc);
+        let caches = cache_of(&first, "guard").and_then(|c| Some(c.parent()?.to_path_buf())).expect("guard stored");
+        // every load has one cache file
+        let files = std::fs::read_dir(&caches).expect("caches").flatten();
+        let stored = files.filter(|f| {
+            let name = f.file_name().to_string_lossy().into_owned();
+            name.ends_with(".postcard") && name.starts_with("package-")
+        });
+        assert_eq!(crate::util::progress::packages(&caches), (0, stored.count()));
+        // A copy of the folder stands for a later process, which only finds them stored.
+        let later = dir.join("later");
+        std::fs::create_dir_all(&later).expect("later");
+        for file in std::fs::read_dir(&caches).expect("caches").flatten() {
+            std::fs::copy(file.path(), later.join(file.file_name())).expect("copied");
+        }
+        let run = analyze_in(&dir, &later, doc);
+        assert_eq!(state_of(&run, "outer").as_deref(), Some("cached"), "{:?}", run.package_caches);
+        let (served, read) = crate::util::progress::packages(&later);
+        assert!(served > 0 && read == 0, "{served} served, {read} read");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

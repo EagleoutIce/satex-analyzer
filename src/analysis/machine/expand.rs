@@ -303,7 +303,7 @@ impl<'a> Machine<'a> {
             }
             _ => (meaning, m.cds.to_vec()),
         };
-        self.note_site(span, name, self.mode);
+        let reached = self.note_site(span, name, self.mode);
         self.note_use(calls::Use::Expansion(span, name), 1);
         // Unwatched, the loop checks' counters stand ([`Machine::watch_loops`]).
         let progress = if watch { self.site_progress() } else { 0 };
@@ -319,17 +319,16 @@ impl<'a> Machine<'a> {
             let (package, within, mode, depth) = (m.package(), within(m), m.mode, m.env.group_level() as u16);
             Expansion { name, span, package, node, meaning, within, arguments, cds, count, mode, depth }
         };
-        let captured = self.package_capture.is_some().then(|| fact(self, 0, arguments.clone()));
         // A site this run already had before a package being cached reached
         // it: the package records the fact it would have made, for a run
         // that does not have the site.
-        if let (Some(capture), Some(fact)) = (&mut self.package_capture, captured)
-            && self.expansion_sites.get(&(span, name)).is_some_and(|site| site.fact() < capture.expansions_start)
-            && !capture.log.touched.contains_key(&(span, name))
-        {
-            let count =
-                self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
-            capture.log.touched.insert((span, name), (fact, count));
+        let earlier = self.package_capture.as_ref().filter(|_| reached).and_then(|capture| {
+            let site = self.expansion_sites.get(&(span, name)).filter(|site| site.fact() < capture.expansions_start)?;
+            let unmet = !capture.log.touched.contains_key(&(span, name));
+            unmet.then(|| (fact(self, 0, arguments.clone()), self.out.facts.expansions[site.fact()].count))
+        });
+        if let (Some(capture), Some(earlier)) = (&mut self.package_capture, earlier) {
+            capture.log.touched.insert((span, name), earlier);
         }
         if !watch && let Some(site) = self.expansion_sites.get(&(span, name)) {
             let previous = &mut self.out.facts.expansions[site.fact()];

@@ -1356,6 +1356,9 @@ impl<'a> Machine<'a> {
             let project = m.out.project.clone();
             m.out.plugins.read_tools(&loads, &project, m.cfg.bib.backend);
         }
+        if let Some(dir) = m.cache_dir() {
+            crate::caches::format::tidy(&dir, m.cfg.eviction_bound());
+        }
         crate::util::progress::clear();
         if let Some((key, at)) = m.degraded_at {
             let (percent, times) = (m.limits.degrade_at_percent, m.pressure);

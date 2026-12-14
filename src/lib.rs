@@ -93,6 +93,8 @@ pub mod fixed {
     pub struct HotMap<K, V> {
         layers: Vec<std::rc::Rc<LookupMap<K, V>>>,
         hot: LookupMap<K, V>,
+        /// The bottom layers whose entries [`HotMap::renew`] made and nothing wrote since.
+        renewed: usize,
     }
 
     /// Entries [`HotMap::hot`] holds before they are frozen into a layer.
@@ -129,12 +131,6 @@ pub mod fixed {
                     e.insert(self.layers.iter().rev().find_map(|l| l.get(key)).cloned().unwrap_or_else(make))
                 }
             }
-        }
-
-        /// `f` on every value where it stands; a layer a copy of the map still holds is copied.
-        pub fn update(&mut self, mut f: impl FnMut(&mut V)) {
-            self.layers.iter_mut().for_each(|l| std::rc::Rc::make_mut(l).values_mut().for_each(&mut f));
-            self.hot.values_mut().for_each(f);
         }
 
         pub fn insert_mut(&mut self, key: K, value: V) {
@@ -180,6 +176,7 @@ pub mod fixed {
             {
                 let newer = self.layers.pop().expect("two layers");
                 let older = self.layers.pop().expect("two layers");
+                self.renewed = self.renewed.min(self.layers.len());
                 let mut merged = std::rc::Rc::unwrap_or_clone(older);
                 merged.reserve(newer.len());
                 match std::rc::Rc::try_unwrap(newer) {
@@ -188,6 +185,27 @@ pub mod fixed {
                 }
                 self.layers.push(std::rc::Rc::new(merged));
             }
+        }
+
+        /// Every entry becomes `f` of it. Always called with the same `f`, which leaves what it made
+        /// as it is: only entries written since the last call are looked at.
+        pub fn renew(&mut self, f: impl Fn(&mut V)) {
+            let mut written: LookupMap<K, V> = Default::default();
+            for layer in self.layers.drain(self.renewed..) {
+                let layer = std::rc::Rc::unwrap_or_clone(layer);
+                match written.is_empty() {
+                    true => written = layer,
+                    false => written.extend(layer),
+                }
+            }
+            match written.is_empty() {
+                true => written = std::mem::take(&mut self.hot),
+                false => written.extend(self.hot.drain()),
+            }
+            written.values_mut().for_each(f);
+            self.hot = written;
+            self.settle();
+            self.renewed = self.layers.len();
         }
 
         pub fn size(&self) -> usize {
@@ -211,13 +229,13 @@ pub mod fixed {
             // An empty front table keeps the room [`HotMap::settle`] gave it: a copy (a
             // checkpoint, which settles first) need not.
             let hot = if self.hot.is_empty() { LookupMap::default() } else { self.hot.clone() };
-            HotMap { layers: self.layers.clone(), hot }
+            HotMap { layers: self.layers.clone(), hot, renewed: self.renewed }
         }
     }
 
     impl<K: Eq + std::hash::Hash, V> Default for HotMap<K, V> {
         fn default() -> Self {
-            HotMap { layers: Vec::new(), hot: Default::default() }
+            HotMap { layers: Vec::new(), hot: Default::default(), renewed: 0 }
         }
     }
 
@@ -227,6 +245,7 @@ pub mod fixed {
             HotMap {
                 layers: if layer.is_empty() { Vec::new() } else { vec![std::rc::Rc::new(layer)] },
                 hot: Default::default(),
+                renewed: 0,
             }
         }
     }
@@ -269,7 +288,7 @@ pub mod fixed {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
             if shared::states() {
                 let (shared::all::Read(layers), hot) = serde::Deserialize::deserialize(d)?;
-                return Ok(HotMap { layers, hot });
+                return Ok(HotMap { layers, hot, renewed: 0 });
             }
             let layer: LookupMap<K, V> = serde::Deserialize::deserialize(d)?;
             Ok(std::iter::empty().chain(layer).collect())
@@ -320,6 +339,41 @@ pub mod fixed {
                 assert_eq!(old.size(), want.len());
                 assert!(want.iter().all(|(k, v)| old.get(k) == Some(v)));
                 assert!(old.iter().all(|(k, v)| want.get(k) == Some(v)));
+            }
+        }
+
+        /// Renewing a map in place of making it anew: every entry is renewed, whichever layer held
+        /// it and through any merge, and a clone taken before keeps its own. Entries that stood
+        /// since the last call are not looked at: a package load's end looked at every call site
+        /// of the run, so a preamble cost the square of its loads.
+        #[test]
+        fn renewing_reaches_every_entry_and_looks_only_at_new_ones() {
+            let mut map: HotMap<u32, u32> = HotMap::default();
+            let looked = std::cell::Cell::new(0);
+            let renew = |map: &mut HotMap<u32, u32>| {
+                looked.set(0);
+                map.renew(|v| {
+                    looked.set(looked.get() + 1);
+                    *v -= *v % 10;
+                });
+                looked.get()
+            };
+            let (old, new) = (1_000u32, 10u32);
+            for round in 0..20u32 {
+                // some written again, some new, one removed, a layer frozen in between
+                (0..old).step_by(1 + round as usize).for_each(|k| map.insert_mut(k, k * 10 + 1));
+                map.settle();
+                *map.get_mut(&0).expect("inserted") += 2;
+                map.remove(&1);
+                let before = map.clone();
+                let (entries, seen) = (map.size(), renew(&mut map));
+                assert!(seen <= entries + 1, "round {round}: {seen} of {entries}");
+                assert!(before.get(&0).is_some_and(|v| v % 10 == 3));
+                assert!(map.iter().all(|(k, v)| *v == k * 10), "round {round}");
+                assert_eq!(map.size(), entries);
+                (old..old + new).for_each(|k| map.insert_mut(k + round * new, 1));
+                assert!(renew(&mut map) == new as usize, "only the new ones");
+                (old..old + new).for_each(|k| map.insert_mut(k + round * new, (k + round * new) * 10));
             }
         }
 
