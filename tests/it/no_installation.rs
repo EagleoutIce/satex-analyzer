@@ -178,3 +178,28 @@ fn version_reports_an_installation_when_kpsewhich_is_allowed() {
         "expected a real installation to be found:\n{stdout}"
     );
 }
+
+/// Intuition: LaTeX's Lua code asks `tex.luatexversion > 81` at the start of every LuaTeX job, so
+/// the version has a value on a machine (or in a browser) without a `luatex`, as pdfTeX's and
+/// XeTeX's have. Pins: it was unknown there, `ltluatex.lua` stopped, and the kernel ran on
+/// unknown Lua results into an expl3 message and "gave up or approximated" on every document.
+#[test]
+fn luatex_has_a_version_without_a_luatex() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("no-luatex"));
+    let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\directlua{if tex.luatexversion > 81 then tex.print('\string\\def\string\\made{}') end}
+\ifnum\luatexversion>81 \made\else\wrong\fi
+\end
+";
+    std::fs::write(dir.join("v.tex"), source).unwrap();
+    let out = crate::support::satex()
+        .args(["--set", "engine=luatex", "--set", "kernel=none", "lint", "-f", "v.tex"])
+        .args(NO_INSTALL)
+        .env("PATH", dir.join("empty"))
+        .env("SATEX_CACHE", dir.join("cache"))
+        .current_dir(&dir)
+        .output()
+        .expect("satex starts");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.starts_with("no findings"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+}

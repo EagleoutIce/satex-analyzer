@@ -187,9 +187,14 @@ pub fn current_table(m: &mut Machine) -> i64 {
     m.env.value(slot).as_int().unwrap_or(0)
 }
 
-/// `\luatexversion` of the installed engine, as `luatex --version` states
-/// it: version 1.24.0 is 124.
-pub fn engine_version(cfg: &crate::project::config::Config) -> Option<i64> {
+/// `\luatexversion` without a `luatex` on `PATH` (a browser, a machine without TeX), of the
+/// release whose `\pdftexversion` and `\XeTeXversion` stand in too: LuaTeX 1.24 (TeX Live 2026).
+const LUATEX_VERSION: i64 = 124;
+
+/// `\luatexversion` of the installed engine, as `luatex --version` states it, else
+/// [`LUATEX_VERSION`]: LaTeX's own Lua code compares it at every start of a job, so an unknown
+/// one would leave all it defines unknown.
+pub fn engine_version(cfg: &crate::project::config::Config) -> i64 {
     let cache = crate::caches::format::enabled_cache_dir(cfg);
     let answer = crate::caches::distribution::probed("luatex", "version", cache.as_deref(), || {
         let Ok(output) = std::process::Command::new("luatex").arg("--version").output() else {
@@ -197,21 +202,18 @@ pub fn engine_version(cfg: &crate::project::config::Config) -> Option<i64> {
         };
         String::from_utf8_lossy(&output.stdout).lines().next().map(str::to_string).into_iter().collect()
     });
-    let line = answer.into_iter().next()?;
-    let version = line.split("Version ").nth(1)?.split_whitespace().next()?;
-    let mut parts = version.split('.');
-    let major: i64 = parts.next()?.parse().ok()?;
-    let minor: i64 = parts.next()?.parse().ok()?;
-    Some(major * 100 + minor)
+    answer.first().and_then(|line| version_in(line)).unwrap_or(LUATEX_VERSION)
 }
 
 /// `\luatexversion` of the `luatex` on `PATH`, asked once per process.
 pub fn installed_version() -> Option<i64> {
-    let release = crate::caches::distribution::engine_banner("luatex")?;
-    let version = release.split("Version ").nth(1)?.split_whitespace().next()?;
-    let mut parts = version.split('.');
-    let major: i64 = parts.next()?.parse().ok()?;
-    let minor: i64 = parts.next()?.parse().ok()?;
+    version_in(&crate::caches::distribution::engine_banner("luatex")?)
+}
+
+/// The version a banner names: "Version 1.24.0" is 124.
+fn version_in(banner: &str) -> Option<i64> {
+    let mut parts = banner.split("Version ").nth(1)?.split_whitespace().next()?.split('.');
+    let (major, minor): (i64, i64) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
     Some(major * 100 + minor)
 }
 

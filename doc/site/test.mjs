@@ -96,8 +96,12 @@ for (const entry of manifest.kernels.slice(1)) {
   t = performance.now();
   await engine.bundle(base, entry, base.startsWith('file:') ? await bytes(entry.bundle) : undefined);
   const run = await engine.run([...entry.args, 'lint', '-f', manifest.sample]);
-  const summary = run.lines.map((l) => l[1]).find((l) => /^(no findings|\d+ (errors?|warnings?|infos?|hints?|suggestions?)\b)/.test(l));
-  check(`${entry.label} kernel`, typeof run.status === 'number' && run.status <= 1 && summary, `${Math.round(performance.now() - t)} ms with loading, ${summary ?? 'no summary'}`);
+  const said = run.lines.map((l) => l[1]);
+  const summary = said.find((l) => /^(no findings|\d+ (errors?|warnings?|infos?|hints?|suggestions?)\b)/.test(l));
+  // what the engine's kernel asks of the installation has an answer here too: the run is whole
+  const cut = said.find((l) => /^incomplete:/.test(l));
+  check(`${entry.label} kernel`, typeof run.status === 'number' && run.status <= 1 && summary && !cut,
+    `${Math.round(performance.now() - t)} ms with loading, ${summary ?? 'no summary'}${summary && !cut ? '' : `; status ${run.status}, the run said:\n  ${said.slice(-20).join('\n  ')}`}`);
 }
 
 // Packages on demand: missing until its bundle is loaded, then every offered one resolves

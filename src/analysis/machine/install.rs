@@ -63,9 +63,8 @@ impl<'a> Machine<'a> {
             let sym = self.intern(name);
             self.env.set_value(sym, crate::engine::value::Value::Int(value), true);
         }
-        if self.out.plugins.engine.has_luatex()
-            && let Some(version) = crate::plugins::lua::engine_version(&self.cfg)
-        {
+        if self.out.plugins.engine.has_luatex() {
+            let version = crate::plugins::lua::engine_version(&self.cfg);
             let sym = self.intern("luatexversion");
             self.env.set_value(sym, crate::engine::value::Value::Int(version), true);
         }

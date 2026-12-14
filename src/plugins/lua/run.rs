@@ -1427,7 +1427,7 @@ fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     let mut run = run.borrow_mut();
     match key.as_str() {
         "inputlineno" => ret(lua, known(lua, run.m.input_line())?),
-        "luatexversion" => ret(lua, known(lua, super::engine_version(&run.m.cfg))?),
+        "luatexversion" => ret(lua, super::engine_version(&run.m.cfg)),
         // An integer parameter by its name (`tex.outputmode`, which iftex's `\ifpdf` reads).
         _ => {
             let sym = run.m.intern(&key);
