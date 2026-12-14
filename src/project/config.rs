@@ -454,6 +454,7 @@ pub struct PluginSwitches {
     /// `tlmgr info` and `tlmgr search --global` read the repository's
     /// database, so a lint run would reach the network (TeX Live manual,
     /// `tlmgr`).  `satex install` asks regardless, being the request itself.
+    #[serde(serialize_with = "user_only")]
     pub packages: bool,
     /// Reading the packages' own manuals for what their commands do, in the
     /// background, for hovers.
@@ -759,6 +760,7 @@ pub struct CompileConfig {
     pub timeout: u32,
     /// A PDF viewer to open after a build: `none`, `auto` (the system's
     /// default opener), or a program. Only the user's own config sets it.
+    #[serde(serialize_with = "user_only")]
     pub viewer: String,
 }
 
@@ -813,8 +815,10 @@ impl Default for StreamConfig {
 pub struct LspConfig {
     /// TCP port to listen on instead of stdio; unset (the default) keeps
     /// stdio, which every editor client speaks without extra setup.
+    #[serde(serialize_with = "user_only")]
     pub port: Option<u16>,
     /// Interface `port` binds to.
+    #[serde(serialize_with = "user_only")]
     pub host: String,
     /// How long an edit waits with no further edits before it is
     /// re-analyzed, so fast typing coalesces into one run.
@@ -921,6 +925,10 @@ pub struct L3buildConfig {
     pub engines: Vec<String>,
     /// Analyze the regression tests as documents of the bundle too.
     pub checks: bool,
+    /// Seconds a build file may run in `texlua` before it is stopped and only its plain
+    /// assignments are read. 0: no limit.
+    #[serde(serialize_with = "user_only")]
+    pub seconds: u32,
 }
 
 impl Default for L3buildConfig {
@@ -933,6 +941,7 @@ impl Default for L3buildConfig {
             tests: vec!["*.lvt".into(), "*.pvt".into()],
             engines: Vec::new(),
             checks: false,
+            seconds: 10,
         }
     }
 }
@@ -1074,6 +1083,7 @@ impl Default for ColorPlugin {
 pub struct LanguagePlugin {
     pub enabled: bool,
     /// The program whose `-L lexers` lists minted's languages, read once; empty: the seed list.
+    #[serde(serialize_with = "user_only")]
     pub pygmentize: String,
 }
 
@@ -1129,6 +1139,7 @@ impl Default for SliceConfig {
 pub struct TemplatesConfig {
     /// Fetches a template's files from its provider and an archive from its URL (HTTPS). Off,
     /// only the cache and the TeX installation serve.
+    #[serde(serialize_with = "user_only")]
     pub fetch: bool,
     /// Days a fetched template is used before it is fetched again; offline the cache serves.
     pub refresh_days: u32,
@@ -1152,11 +1163,14 @@ impl Default for TemplatesConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct UpdatesConfig {
     /// Asks `index` and `archives` over HTTPS. Off, only the cache and `file://` sources serve.
+    #[serde(serialize_with = "user_only")]
     pub fetch: bool,
     /// The release record of package `{name}`: CTAN's JSON API, or a `file://` path.
+    #[serde(serialize_with = "user_only")]
     pub index: String,
     /// Where a release's files come from, tried in order: `{install}` and `{path}` are the
     /// record's `install` and `ctan.path`. A zip, or a `file://` folder.
+    #[serde(serialize_with = "user_only")]
     pub archives: Vec<String>,
     /// Runs the newest release of each outdated package and lists what it defines differently.
     pub changes: bool,
@@ -2274,6 +2288,7 @@ impl Default for Texmf {
 pub struct Cache {
     /// Keep the interpreted kernel and packages between runs.
     pub enabled: bool,
+    #[serde(serialize_with = "user_only")]
     pub dir: Option<PathBuf>,
     #[serde(default)]
     pub rebuild: bool,
@@ -2311,6 +2326,7 @@ pub struct Cache {
     /// low-priority background process (`satex cache build --background`).
     /// `ask` asks once, at the first interactive start or in the editor, and
     /// records the answer in the global config. `SATEX_NO_SETUP` never asks.
+    #[serde(serialize_with = "user_only")]
     pub background: Background,
 }
 
@@ -2441,6 +2457,7 @@ pub struct Gaps {
     /// Also print it.
     pub report: bool,
     /// Where the log goes; the cache directory's `gaps.ndjson` by default.
+    #[serde(serialize_with = "user_only")]
     pub file: Option<PathBuf>,
 }
 
@@ -3107,6 +3124,7 @@ impl Default for Early {
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LinkRules {
     /// Whether `dead-link` and `moved-link` ask the hosts. Only the user's own config sets it.
+    #[serde(serialize_with = "user_only")]
     pub network: bool,
     /// Seconds `satex lint` waits for the answers in all. An editor waits none and shows them
     /// at its next lint.
@@ -3122,12 +3140,14 @@ pub struct LinkRules {
     /// Redirects followed before a link counts as unreachable.
     pub redirects: u32,
     /// Where a DOI is resolved: the DOI is appended.
+    #[serde(serialize_with = "user_only")]
     pub doi_resolver: String,
     /// Commands, without the backslash, whose first braced argument is a URL.
     pub commands: Vec<String>,
     /// Commands, without the backslash, whose first braced argument is a DOI.
     pub doi_commands: Vec<String>,
     /// Per `eprinttype` (or `archiveprefix`), the URL of an `eprint`: `{id}` is the identifier.
+    #[serde(serialize_with = "user_only")]
     pub eprint: std::collections::BTreeMap<String, String>,
 }
 
@@ -3714,13 +3734,45 @@ fn migrate_set_path(path: &str) -> String {
     }
 }
 
-/// Reads `path` as YAML, resolves its `<<:` merge keys, and rewrites any
+/// One spelling for each key of `value`: no YAML tags, which serde passes over but a lookup does
+/// not, and at most one trailing `+`.
+fn plain(value: &mut serde_yaml_ng::Value) {
+    use serde_yaml_ng::Value;
+    while let Value::Tagged(tagged) = value {
+        *value = std::mem::take(&mut tagged.value);
+    }
+    match value {
+        Value::Sequence(items) => items.iter_mut().for_each(plain),
+        Value::Mapping(map) => {
+            for (mut key, mut value) in std::mem::take(map) {
+                plain(&mut key);
+                plain(&mut value);
+                if let Value::String(key) = &mut key
+                    && key.ends_with("++")
+                {
+                    key.truncate(key.trim_end_matches('+').len() + 1);
+                }
+                map.insert(key, value);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Reads `path` as YAML, gives its keys one spelling ([`plain`]), resolves its `<<:` merge keys, and rewrites any
 /// legacy keys ([`migrate_legacy`]) it uses — the common first step of
 /// [`Config::read`], [`Config::merge`] and [`merge_file`].
 fn read_config_value(path: &Path) -> Result<serde_yaml_ng::Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut value: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    plain(&mut value);
+    // an empty file sets nothing, and only a mapping names what it sets
+    match value {
+        serde_yaml_ng::Value::Null => value = serde_yaml_ng::Value::Mapping(Default::default()),
+        serde_yaml_ng::Value::Mapping(_) => {}
+        _ => return Err(format!("{}: no mapping of settings", path.display())),
+    }
     value.apply_merge().map_err(|e| format!("{}: {e}", path.display()))?;
     migrate_legacy(&mut value, &path.display().to_string());
     Ok(value)
@@ -4063,8 +4115,8 @@ fn anchor_frozen(value: &mut serde_yaml_ng::Value, path: &Path) {
     }
 }
 
-/// A notice about a config file, said once per process: each run reads the files again.
-fn warn(notice: String) {
+/// A notice about a config or build file, said once per process: each run reads the files again.
+pub(crate) fn warn(notice: String) {
     static SAID: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if said.get_or_insert_default().insert(notice.clone()) {
@@ -4072,25 +4124,85 @@ fn warn(notice: String) {
     }
 }
 
-/// What only the user's own configuration sets, never a project's: also
-/// whether satex starts a background process.
-/// A section is a dotted path.
-const USER_KEYS: [(&str, &str); 5] = [
-    ("cache", "dir"),
-    ("cache", "background"),
-    ("plugins", "packages"),
-    ("compile", "viewer"),
-    ("lints.links", "network"),
-];
+thread_local! {
+    static MARKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+const USER_ONLY: &str = "\0user only";
 
-/// Whether the dotted `path` is one only the user's own configuration sets ([`USER_KEYS`]):
+/// `#[serde(serialize_with = "user_only")]` on a setting: a project's `satex.yaml`, maybe someone
+/// else's, does not set it, only the user's own config, `--config` and `--set` do. Every setting
+/// that names a program, a file satex writes, a folder of its caches, a network address or a port
+/// has it, and every switch that reaches the network or starts a background process.
+pub(crate) fn user_only<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+    if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { value.serialize(serializer) }
+}
+
+/// The dotted path of every setting marked [`user_only`].
+pub fn user_keys() -> &'static [String] {
+    static KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| {
+        MARKING.set(true);
+        let keys = keys();
+        MARKING.set(false);
+        keys.into_iter().filter(|(_, v)| v == USER_ONLY).map(|(key, _)| key).collect()
+    })
+}
+
+/// Whether setting the dotted `path`, in any spelling, sets a [`user_only`] one:
 /// a document's `%\satex@configure` does not either.
 pub fn user_key(path: &str) -> bool {
-    let path = path.trim_end_matches('+');
-    USER_KEYS.iter().any(|(section, key)| {
-        let full = format!("{section}.{key}");
-        path == full || full.starts_with(&format!("{path}.")) || path.starts_with(&format!("{full}."))
-    })
+    let path = migrate_set_path(path.trim_end_matches('+'));
+    user_keys().iter().any(|key| within(&path, key) || within(key, &path))
+}
+
+/// Whether the dotted path `inner` is `outer` or below it.
+fn within(outer: &str, inner: &str) -> bool {
+    inner.strip_prefix(outer).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// Takes the [`user_only`] settings out of a project's `tree` ([`read_config_value`]), at the top
+/// and in each `profiles` block, and returns the paths refused. One with the value in effect in
+/// `base` changes nothing and is not named. A section that holds such a setting must be a mapping:
+/// serde also reads a struct from a list, by position.
+fn refuse_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value) -> Vec<String> {
+    use serde_yaml_ng::Value;
+    fn walk(tree: &mut Value, shown: &str, at: &str, base: Option<&Value>, refused: &mut Vec<String>, top: &Value) {
+        let Value::Mapping(map) = tree else { return };
+        map.retain(|key, value| {
+            let Some(name) = key.as_str().map(|k| k.trim_end_matches('+')) else { return true };
+            let join = |to: &str| if to.is_empty() { name.to_string() } else { format!("{to}.{name}") };
+            let (path, shown) = (join(at), join(shown));
+            let current = base.and_then(|b| b.get(name));
+            let profiles = path == "profiles";
+            if user_keys().contains(&path) {
+                if current != Some(&*value) {
+                    refused.push(shown);
+                }
+                return false;
+            }
+            let section = profiles || user_keys().iter().any(|key| within(&path, key));
+            if !section || value.is_null() {
+                return true;
+            }
+            let Value::Mapping(blocks) = value else {
+                refused.push(shown);
+                return false;
+            };
+            if profiles {
+                for (profile, block) in blocks.iter_mut() {
+                    let shown = format!("{shown}.{}", profile.as_str().unwrap_or_default().trim_end_matches('+'));
+                    migrate_legacy(block, &shown);
+                    walk(block, &shown, "", Some(top), refused, top);
+                }
+            } else {
+                walk(value, &shown, &path, current, refused, top);
+            }
+            true
+        });
+    }
+    let mut refused = Vec::new();
+    walk(tree, "", "", Some(base), &mut refused, base);
+    refused
 }
 
 /// Merges `path` onto `base` with `merge_value`, and records it in
@@ -4108,28 +4220,13 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
         Ok(incoming) => incoming,
         Err(e) => return warn(format!("satex: {}: ignored: {e}", shown.display())),
     };
-    // A project, maybe someone else's, does not say where satex writes its
-    // caches or whether a lint reaches the network: only the user's own
-    // config, `--config`, `--set` and `SATEX_CACHE` do.
-    // One that repeats the value in effect changes nothing and says nothing.
     if project {
-        for (section, key) in USER_KEYS {
-            let mut current = Some(&*base);
-            let mut at = Some(&mut incoming);
-            for part in section.split('.') {
-                current = current.and_then(|c| c.get(part));
-                at = at.and_then(|a| a.get_mut(part));
-            }
-            let current = current.and_then(|s| s.get(key)).cloned();
-            if let Some(serde_yaml_ng::Value::Mapping(map)) = at
-                && let Some(value) = map.remove(key)
-                && Some(&value) != current.as_ref()
-            {
-                warn(format!(
-                    "satex: {}: {section}.{key} ignored: only the user's own config sets it",
-                    shown.display()
-                ));
-            }
+        for key in refuse_user_keys(&mut incoming, base) {
+            let own = global_config_file().map(|f| format!(" ({})", f.display())).unwrap_or_default();
+            warn(format!(
+                "satex: {}: {key} ignored: only the user's own config{own}, --config or --set sets it",
+                shown.display()
+            ));
         }
     }
     anchor_frozen(&mut incoming, path);
@@ -4193,7 +4290,8 @@ fn remove_key(value: &mut serde_yaml_ng::Value, at: &[String], name: &str) {
 /// Merges `incoming` onto `base`: a mapping merges key by key, recursively;
 /// anything else (a scalar, a sequence) replaces `base` outright.  A
 /// mapping key spelled with a trailing `+` appends its (sequence) value to
-/// the same-named sequence already in `base`, instead of replacing it.
+/// the same-named sequence already in `base`, instead of replacing it;
+/// on anything but two sequences the `+` says nothing.
 fn merge_value(base: &mut serde_yaml_ng::Value, incoming: &serde_yaml_ng::Value) {
     use serde_yaml_ng::Value;
     let (Value::Mapping(base_map), Value::Mapping(incoming_map)) = (&mut *base, incoming) else {
@@ -4205,10 +4303,10 @@ fn merge_value(base: &mut serde_yaml_ng::Value, incoming: &serde_yaml_ng::Value)
             && let Some(stripped) = name.strip_suffix('+')
         {
             let target = Value::String(stripped.to_string());
-            if let (Some(Value::Sequence(existing)), Value::Sequence(added)) = (base_map.get_mut(&target), value) {
-                existing.extend(added.clone());
-            } else {
-                base_map.insert(target, value.clone());
+            match (base_map.get_mut(&target), value) {
+                (Some(Value::Sequence(existing)), Value::Sequence(added)) => existing.extend(added.clone()),
+                (Some(existing), _) => merge_value(existing, value),
+                (None, _) => drop(base_map.insert(target, value.clone())),
             }
             continue;
         }

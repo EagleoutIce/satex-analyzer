@@ -31,7 +31,8 @@ pub struct DeppConfig {
     /// Directory names that are not the package's name: `latex/base` is the
     /// `latex` package (depp.dtx, `\_@@_list_deps:`).
     pub renames: BTreeMap<String, String>,
-    /// The dependency file, when it is not the one depp's options name.
+    /// The dependency file, when it is not the one depp's options name. `satex lint --fix` edits it.
+    #[serde(serialize_with = "crate::project::config::user_only")]
     pub file: Option<PathBuf>,
 }
 

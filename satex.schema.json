@@ -202,7 +202,7 @@
       "properties": {
         "background": {
           "default": "ask",
-          "description": "prepare kernels and packages in a background process: ask, yes or no. Only the user's own config sets it. Unset: ask once",
+          "description": "prepare kernels and packages in a background process: ask, yes or no. Only your own config sets it. Unset: ask once",
           "enumDescriptions": [
             "ask once, on the first run in a terminal or in the editor",
             "prepare caches in a low-priority background process",
@@ -215,7 +215,7 @@
           "x-example": "`background: yes` starts `satex cache build --background` when caches are missing"
         },
         "dir": {
-          "description": "where caches are kept. Unset: $SATEX_CACHE, else the platform's cache folder",
+          "description": "where caches are kept. Unset: $SATEX_CACHE, else the platform's cache folder. Only your own config sets it",
           "x-affects": [
             "speed"
           ],
@@ -2695,7 +2695,7 @@
       "description": "how the files a run reads map to TeX Live packages, for the dependency file depp writes",
       "properties": {
         "file": {
-          "description": "the dependency file, when depp's options name none",
+          "description": "the dependency file, when depp's options name none. Only your own config sets it",
           "x-affects": [
             "output"
           ],
@@ -3021,7 +3021,7 @@
       "description": "what SaTeX could not follow, and how it reports that",
       "properties": {
         "file": {
-          "description": "where gaps.log writes. Unset: the cache folder",
+          "description": "where gaps.log writes. Unset: the cache folder. Only your own config sets it",
           "x-affects": [
             "output"
           ]
@@ -3147,6 +3147,17 @@
           "description": "the module's name, instead of the build file's module",
           "x-affects": [
             "output"
+          ],
+          "x-plugin": "l3build"
+        },
+        "seconds": {
+          "default": 10,
+          "description": "how long a build file may run before satex stops it and reads only its plain assignments. 0 for no limit. Only your own config sets it",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "precision",
+            "speed"
           ],
           "x-plugin": "l3build"
         },
@@ -4622,14 +4633,14 @@
             },
             "doi-resolver": {
               "default": "https://doi.org/",
-              "description": "where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link",
+              "description": "where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it",
               "type": "string",
               "x-affects": [
                 "output"
               ]
             },
             "eprint": {
-              "description": "per eprinttype, the URL of an eprint. {id} is the eprint field",
+              "description": "per eprinttype, the URL of an eprint. {id} is the eprint field. Only your own config sets it",
               "properties": {
                 "arxiv": {
                   "default": "https://arxiv.org/abs/{id}",
@@ -5285,7 +5296,7 @@
         },
         "host": {
           "default": "127.0.0.1",
-          "description": "the address --port listens on",
+          "description": "the address --port listens on. Only your own config sets it",
           "type": "string",
           "x-affects": [
             "output"
@@ -5302,7 +5313,7 @@
           "x-example": "`50`: requests during a run wait up to 50 ms"
         },
         "port": {
-          "description": "a TCP port to serve on instead of stdio",
+          "description": "a TCP port to serve on instead of stdio. Only your own config sets it",
           "x-affects": [
             "output"
           ]
@@ -5896,7 +5907,7 @@
         },
         "packages": {
           "default": false,
-          "description": "ask tlmgr which package ships a missing file. Needs the network",
+          "description": "ask tlmgr which package ships a missing file. Needs the network. Only your own config sets it",
           "type": "boolean",
           "x-affects": [
             "output",
@@ -6395,7 +6406,7 @@
       "properties": {
         "fetch": {
           "default": true,
-          "description": "fetch a template's files from its provider and an archive from its URL, over HTTPS. Off, only the cache and the TeX installation serve",
+          "description": "fetch a template's files from its provider and an archive from its URL, over HTTPS. Off, only the cache and the TeX installation serve. Only your own config sets it",
           "type": "boolean",
           "x-affects": [
             "output"
@@ -6970,17 +6981,27 @@
           "x-category": "widget"
         },
         "language": {
+          "description": "code languages: listings' language= and minted's lexers",
           "properties": {
             "enabled": {
               "default": true,
-              "type": "boolean"
+              "description": "complete and check the language of a listing",
+              "type": "boolean",
+              "x-affects": [
+                "output"
+              ]
             },
             "pygmentize": {
               "default": "pygmentize",
-              "type": "string"
+              "description": "the program whose -L lexers lists minted's languages, read once. Empty: a short built-in list. Only your own config sets it",
+              "type": "string",
+              "x-affects": [
+                "output"
+              ]
             }
           },
-          "type": "object"
+          "type": "object",
+          "x-category": "completion"
         },
         "listing": {
           "properties": {
@@ -7256,7 +7277,7 @@
             "https://mirrors.ctan.org/install{install}",
             "https://mirrors.ctan.org{path}.zip"
           ],
-          "description": "where a release's files come from, tried in order. {install} and {path} are the record's install and ctan.path. A zip, or a file:// folder",
+          "description": "where a release's files come from, tried in order. {install} and {path} are the record's install and ctan.path. A zip, or a file:// folder. Only your own config sets it",
           "items": {
             "type": "string"
           },
@@ -7277,7 +7298,7 @@
         },
         "fetch": {
           "default": false,
-          "description": "ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve, and a package without a record is unknown",
+          "description": "ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve, and a package without a record is unknown. Only your own config sets it",
           "type": "boolean",
           "x-affects": [
             "output"
@@ -7286,7 +7307,7 @@
         },
         "index": {
           "default": "https://ctan.org/json/2.0/pkg/{name}",
-          "description": "the release record of package {name}, with its version number and date. A file:// path serves a local copy",
+          "description": "the release record of package {name}, with its version number and date. A file:// path serves a local copy. Only your own config sets it",
           "type": "string",
           "x-affects": [
             "output"

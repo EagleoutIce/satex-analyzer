@@ -1,0 +1,239 @@
+//! What a project's `satex.yaml`, maybe someone else's, may set: nothing that names a program, a
+//! file satex writes, a cache folder, a network address or a port.
+
+use satex::project::config::{Config, Profile, keys, schema, user_key, user_keys};
+use std::path::Path;
+
+/// Each setting a project may set although its value is free text, a path or a list of them:
+/// none names a program, a file satex writes, a cache folder, an address or a port. An entry is a
+/// whole setting (a map counts with its keys), never a section: a new setting has to be added
+/// here, or marked `user_only` beside its definition.
+const FREE: &str = "
+    analysis.join_paths_at cache.index.class cache.index.common cache.index.engines
+    cache.index.packages clock compile.clock compile.snapshots compile.system
+    depp.renames depp.rules docs.declare_environments docs.describe docs.doc_root
+    docs.engine_manuals docs.extensions docs.l3doc_environments docs.labels
+    docs.ltxdoc_environments docs.named_environments docs.reads docs.source_root
+    docs.usage_blocks docs.usage_environments expand_in_reports l3build.config l3build.engines
+    l3build.files l3build.module l3build.tests latex_alternatives lint_off lints.clones.ignore
+    lints.clones.scope lints.comment-marker.markers lints.early.bibliographies
+    lints.early.citations lints.early.graphic-extensions lints.early.graphics
+    lints.early.inline-verbatim lints.early.inputs lints.early.labels lints.early.packages
+    lints.early.references lints.early.verbatim lints.ellipsis-dots.center lints.links.commands
+    lints.links.doi-commands lints.package-successor.successors lints.quiet-arguments.commands
+    lints.sentence-capital.exceptions lints.sentence-capital.languages
+    lints.spelled-out-macro.equivalence lints.style-prompt.categories lints.style-prompt.keep
+    lints.unused-definition.ignore lints.unused-definition.private lints.user-pattern.patterns
+    lints.user-pattern.regexes lints.wrong-dash.except load.alone load.build_extensions
+    load.expect load.skip magic.prefixes opaque_conditionals paths.bibinputs paths.bstinputs
+    paths.encfonts paths.output_directory paths.texinputs paths.tfmfonts playground.font
+    playground.math_inline playground.pdf_zoom playground.shortcuts playground.theme
+    playground.tint_argument playground.tint_macro playground.tint_moved playground.typeset_layers
+    plugins.augment preload pretex project.frozen project.root search_paths stubs texlive.root
+    texlive.year texmf.bundle texmf.roots trace_file trace_lines trace_steps trace_stop
+    type_plugins.color.name type_plugins.font.fonts type_plugins.font.sizes
+    type_plugins.units.units
+";
+
+/// Intuition: a setting that can hold a program, a path or an address is free text, unset or a
+/// port number, so each of that kind is either the user's own or was looked at and listed above.
+/// Pins: `type_plugins.language.pygmentize`, `gaps.file` and `lsp.port` were added without a
+/// thought for whose `satex.yaml` sets them.
+#[test]
+fn each_setting_of_free_text_is_the_users_own_or_listed() {
+    let schema = schema("");
+    let is_enum = |key: &str| {
+        let at = key.split('.').try_fold(&schema, |s, k| s["properties"].get(k));
+        at.is_some_and(|s| s.get("enum").is_some())
+    };
+    let free = |key: &str, value: &serde_json::Value| match value {
+        serde_json::Value::String(s) => s.parse::<bytesize::ByteSize>().is_err() && !is_enum(key),
+        serde_json::Value::Array(items) => !items.iter().any(|i| i.is_number()),
+        serde_json::Value::Null | serde_json::Value::Object(_) => !is_enum(key),
+        serde_json::Value::Number(_) => key.ends_with("port"),
+        serde_json::Value::Bool(_) => false,
+    };
+    let listed: Vec<&str> = FREE.split_whitespace().collect();
+    let allowed = |key: &str| {
+        let of_map = |l: &&str| key.strip_prefix(*l).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+        listed.iter().any(of_map) || key.starts_with("conventions.") || key.starts_with("profiles.")
+    };
+    let open: Vec<String> =
+        keys().into_iter().filter(|(k, v)| free(k, v) && !user_key(k) && !allowed(k)).map(|(k, _)| k).collect();
+    assert!(open.is_empty(), "mark `user_only` or list as harmless: {open:?}");
+    let both: Vec<&&str> = listed.iter().filter(|l| user_key(l)).collect();
+    assert!(both.is_empty(), "listed and the user's own: {both:?}");
+}
+
+/// The settings that only the user sets say so where they are documented.
+#[test]
+fn a_user_setting_is_documented_as_one() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let schema = schema(&std::fs::read_to_string(root.join("satex.yaml")).unwrap());
+    for key in user_keys() {
+        let at = key.split('.').fold(&schema, |s, k| &s["properties"][k]);
+        let said = at["description"].as_str().unwrap_or_default();
+        assert!(said.to_lowercase().contains("only your own config"), "{key}: {said}");
+    }
+}
+
+/// What `yaml` as a project's `satex.yaml` makes of the settings, `profile` applied.
+fn project(name: &str, yaml: &str, profile: Profile) -> Config {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-user-settings-{name}")));
+    std::fs::write(dir.join("satex.yaml"), format!("project: {{ignore_other_configs: true}}\n{yaml}")).unwrap();
+    let mut cfg = Config::discover(&dir);
+    cfg.apply_profile(profile).unwrap_or_default();
+    cfg
+}
+
+/// Every user setting of `cfg`.
+fn own(cfg: &Config) -> Vec<(String, serde_json::Value)> {
+    let tree = serde_json::to_value(cfg).unwrap();
+    user_keys().iter().map(|key| (key.clone(), key.split('.').fold(&tree, |t, k| &t[k]).clone())).collect()
+}
+
+/// How a key is written.
+type Spelling<'a> = &'a dyn Fn(&str) -> String;
+
+/// `key` set to `value`, each part of the path written by `part`.
+fn nested(key: &str, value: &str, part: Spelling) -> String {
+    key.rsplit('.').fold(value.to_string(), |inner, k| format!("{{{}: {inner}}}", part(k)))
+}
+
+/// Intuition: whatever YAML spells a setting, one filter sees the setting. Each of the user's own
+/// is tried plain, with one and two `+`, tagged, through a merge key, and all of it inside a
+/// profile and a profile in a profile. Pins: `cache+: {dir: ...}` and
+/// `profiles.document.cache.dir` moved the cache folder past the check for `cache.dir`.
+#[test]
+fn no_spelling_lets_a_project_set_a_user_setting() {
+    let default = own(&Config::default());
+    let spellings: [(&str, Spelling); 5] = [
+        ("plain", &|k| k.to_string()),
+        ("plus", &|k| format!("{k}+")),
+        ("plus2", &|k| format!("{k}++")),
+        ("tag", &|k| format!("!t {k}")),
+        ("quoted", &|k| format!("\"{k}\"")),
+    ];
+    for (key, was) in &default {
+        let value = match was {
+            serde_json::Value::Bool(b) => (!b).to_string(),
+            serde_json::Value::Number(_) => "4711".into(),
+            serde_json::Value::Array(_) => "[evil]".into(),
+            serde_json::Value::Object(_) => "{evil: evil}".into(),
+            _ if key == "lsp.port" => "4711".into(),
+            _ if key == "cache.background" => "no".into(),
+            _ => "evil".into(),
+        };
+        // the value is one the setting takes: the user's own way in sets it
+        let mut cfg = Config::default();
+        cfg.set(key, &value).unwrap();
+        assert_ne!(own(&cfg), default, "{key}={value} changes nothing: the test proves nothing");
+        for (name, part) in &spellings {
+            let tree = nested(key, &value, part);
+            for tree in [tree.clone(), format!("{{<<: {tree}}}"), format!("{{<<: [{tree}]}}")] {
+                let body = |text: &str| text[1..text.len() - 1].to_string();
+                for yaml in [
+                    body(&tree),
+                    format!("profiles: {{document: {tree}}}"),
+                    format!("profiles+: {{document+: {tree}, package+: {tree}}}"),
+                    format!("!t profiles: !t {{document: !t {tree}}}"),
+                    format!("profiles: {{document: {{profiles: {{document: {tree}}}}}}}"),
+                ] {
+                    for profile in [Profile::Document, Profile::Package] {
+                        assert_eq!(own(&project("spelling", &yaml, profile)), default, "{name}: {yaml}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Intuition: a section is not always a mapping under its name. Pins two ways round a check of
+/// names: a list, which serde reads as the section by position, and an old flat name.
+#[test]
+fn no_shape_of_a_section_lets_a_project_set_a_user_setting() {
+    let default = own(&Config::default());
+    for yaml in [
+        "cache: [true, /evil]",
+        "cache+: [true, /evil]",
+        "cache: !t [true, /evil]",
+        "gaps: [true, true, /evil]",
+        "lsp: [4711, 0.0.0.0]",
+        "cache_dir: /evil",
+        "gaps_log: /evil",
+        "profiles: {document: {cache_dir: /evil, gaps_log: /evil}}",
+        "profiles: {document: {cache: [true, /evil]}}",
+        "profiles: {package: {cache_dir++: /evil}}",
+        "profiles: [{cache: {dir: /evil}}]",
+    ] {
+        for profile in [Profile::Document, Profile::Package] {
+            assert_eq!(own(&project("shape", yaml, profile)), default, "{yaml}");
+        }
+    }
+    for key in
+        ["cache.dir", "cache.dir+", "cache_dir", "gaps_log", "lints", "lints.links", "lsp", "lints.links.eprint.x"]
+    {
+        assert!(user_key(key), "%\\satex@configure may set {key}");
+    }
+    assert!(!user_key("limits.steps") && !user_key("compile.system"));
+}
+
+/// A folder not below the tests' own, whose `ignore_other_configs` leaves the user's config out.
+fn outside(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("satex-user-settings-{name}-{}", std::process::id()));
+    crate::support::scratch_dir(dir)
+}
+
+/// Runs `satex` on a small document cut after two steps, which is a gap it logs, in `dir` under `own`, the user's config, and gives its stderr.
+fn warnings(dir: &Path, own: &str, project: &str) -> String {
+    std::fs::create_dir_all(dir.join("config/satex")).unwrap();
+    std::fs::write(dir.join("config/satex/satex.yaml"), own).unwrap();
+    std::fs::write(dir.join("satex.yaml"), project).unwrap();
+    std::fs::write(dir.join("main.tex"), "\\relax\\relax\\relax\\relax\n").unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "main.tex", "--set", "kernel=plain", "--set", "limits.steps=2"])
+        .envs([("XDG_CONFIG_HOME", dir.join("config")), ("HOME", dir.to_path_buf()), ("APPDATA", dir.join("config"))])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Intuition: the same line works in the user's own config and is refused, aloud, in a project's.
+/// Pins: a project's `gaps.file` had satex append to any file of the user's.
+#[test]
+fn a_projects_log_file_is_refused_and_the_users_own_is_written() {
+    let dir = outside("log");
+    let (mine, theirs) = (dir.join("mine.ndjson"), dir.join("theirs.ndjson"));
+    let file = |path: &Path| format!("gaps: {{file: '{}'}}\n", crate::support::tex_path(path));
+    let said = warnings(&dir, &file(&mine), &file(&theirs));
+    assert!(said.contains("gaps.file ignored: only the user's own config"), "{said}");
+    assert!(said.contains("--set") && said.contains("config"), "{said}");
+    assert!(!theirs.exists() && mine.exists(), "the user's own log is written, the project's is not");
+    // `section+: {}` replaced the whole section and an empty file or a list all settings, and with
+    // them what the user had set there
+    for project in ["gaps+: {}\n", "", "# nothing\n", "[]\n"] {
+        std::fs::remove_file(&mine).unwrap();
+        warnings(&dir, &file(&mine), project);
+        assert!(mine.exists(), "`{project}` dropped the user's log file");
+    }
+    let said = warnings(&dir, "", &format!("profiles: {{document: {{{}}}}}\n", file(&theirs).trim()));
+    assert!(said.contains("profiles.document.gaps.file ignored"), "{said}");
+    assert!(!theirs.exists());
+    let cfg = {
+        let mut cfg = Config::default();
+        cfg.merge(&dir.join("satex.yaml")).unwrap();
+        cfg.apply_profile(Profile::Document).unwrap();
+        cfg
+    };
+    assert_eq!(cfg.gaps.file.as_deref(), Some(theirs.as_path()), "`--config` sets it, also in a profile");
+}
+
+/// SaTeX's own `satex.yaml` writes out every default: as a project's file it warns of nothing.
+#[test]
+fn the_repository_settings_load_without_a_refusal() {
+    let dir = outside("repo");
+    let repo = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("satex.yaml")).unwrap();
+    let said = warnings(&dir, "", &repo);
+    assert!(!said.contains("ignored"), "{said}");
+}

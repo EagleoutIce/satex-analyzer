@@ -133,6 +133,7 @@ mod trace_range;
 mod typed_mistakes;
 mod units;
 mod updates;
+mod user_settings;
 mod warm;
 mod write_set;
 mod xref;

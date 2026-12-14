@@ -12,7 +12,7 @@ SaTeX merges `satex.yaml` layers, later ones winning:
 4. `--config FILE`,
 5. `--set PATH=VALUE` (repeatable, e.g. `--set limits.memory=8GiB`).
 
-Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). A layer that does not fit the schema is skipped. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
+Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). A layer that does not fit the schema is skipped. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address and no port: such a setting says "only your own config sets it" below, works in 2, 4 and 5, and is ignored with a warning in 3. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
 
 Rule settings (`lints`, `lint_off`) belong to the [lint rules](lints.md). The `lsp` and `completion` keys belong to the [language server](lsp.md). `limits` is explained [below](#configurable-limits-for-the-analysis).
 
@@ -407,13 +407,13 @@ lints:  # what a single rule reads, under its code
       #! affects: output, speed
     redirects: 5  # redirects followed before a link counts as giving no answer
       #! affects: output
-    doi-resolver: https://doi.org/  # where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link
+    doi-resolver: https://doi.org/  # where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it
       #! affects: output
     commands: [url, href]  # commands whose first braced argument is a URL
       #! affects: output
     doi-commands: [doi]  # commands whose first braced argument is a DOI
       #! affects: output
-    eprint: {arxiv: 'https://arxiv.org/abs/{id}'}  # per eprinttype, the URL of an eprint. {id} is the eprint field
+    eprint: {arxiv: 'https://arxiv.org/abs/{id}'}  # per eprinttype, the URL of an eprint. {id} is the eprint field. Only your own config sets it
       #! affects: output
   build-cost:  # when the build is slow enough to suggest a format or \includeonly
     tokens: 2000000  # a part smaller than this reads in well under a second and is never suggested
@@ -594,7 +594,7 @@ cache:  # the interpreted kernel and packages kept between runs
   enabled: true  # keep the interpreted kernel and packages between runs. Off, every run starts from scratch
     #! affects: speed
     #! example: off: each run reads `latex.ltx` again, seconds instead of milliseconds
-  # dir: ~/.cache/satex     # where caches are kept. Unset: $SATEX_CACHE, else the platform's cache folder
+  # dir: ~/.cache/satex     # where caches are kept. Unset: $SATEX_CACHE, else the platform's cache folder. Only your own config sets it
     #! affects: speed
     #! example: `dir: /fast-disk/satex`
   tail: 256  # characters before a package's end where a run may resume from a saved state
@@ -640,7 +640,7 @@ cache:  # the interpreted kernel and packages kept between runs
       #! affects: speed
       #! example: lower: the background builder stops sooner and stores less
   # background: ask         # prepare kernels and packages in a background process: ask, yes or no.
-                            # Only the user's own config sets it. Unset: ask once
+                            # Only your own config sets it. Unset: ask once
     #! affects: speed
     #! option: ask: ask once, on the first run in a terminal or in the editor
     #! option: yes: prepare caches in a low-priority background process
@@ -676,7 +676,7 @@ gaps:  # what SaTeX could not follow, and how it reports that
   report: true  # print what a run could not follow after its findings
     #! affects: output
     #! example: off: the "recognized gaps" lines are not printed
-  # file: ~/.cache/satex/gaps.ndjson  # where gaps.log writes. Unset: the cache folder
+  # file: ~/.cache/satex/gaps.ndjson  # where gaps.log writes. Unset: the cache folder. Only your own config sets it
     #! affects: output
 
 analysis:  # where paths join, and what the run assumes
@@ -754,7 +754,7 @@ plugins:
     #! affects: precision, speed
     #! example: off: an `\input` file is analyzed alone, without its root document
     #! plugin: discovery
-  packages: false  # ask tlmgr which package ships a missing file. Needs the network
+  packages: false  # ask tlmgr which package ships a missing file. Needs the network. Only your own config sets it
     #! affects: output, speed
     #! example: on: the missing-file finding says install the package mwe
     #! plugin: packages
@@ -787,7 +787,7 @@ depp:  # how the files a run reads map to TeX Live packages, for the dependency 
     #! affects: output
     #! example: `renames: {base: latex, graphics-def: graphics}`
     #! plugin: depp
-  # file: deps.txt  # the dependency file, when depp's options name none
+  # file: deps.txt  # the dependency file, when depp's options name none. Only your own config sets it
     #! affects: output
     #! example: `file: build/deps.txt`
     #! plugin: depp
@@ -871,7 +871,7 @@ compile:  # what satex compile runs and shows
     #! affects: output
 
 lsp:  # how satex lsp serves an editor
-  host: 127.0.0.1  # the address --port listens on
+  host: 127.0.0.1  # the address --port listens on. Only your own config sets it
     #! affects: output
   debounce_ms: 100  # how long to wait after an edit before analyzing again. Lower answers sooner but runs more often
     #! affects: speed
@@ -891,7 +891,7 @@ lsp:  # how satex lsp serves an editor
   client_check_ms: 2000  # how often the server checks that the editor that started it still runs: a server whose editor is gone exits instead of holding its memory. 0 never checks
     #! affects: memory
     #! example: `0`: the server only ends when its input closes
-  # port: 2087  # a TCP port to serve on instead of stdio
+  # port: 2087  # a TCP port to serve on instead of stdio. Only your own config sets it
     #! affects: output
 
 l3build:  # how an l3build bundle's configuration is read (satex query type-plugins: category build)
@@ -921,6 +921,9 @@ l3build:  # how an l3build bundle's configuration is read (satex query type-plug
     #! affects: output, speed
     #! example: `checks: true`: each .lvt is a root document
     #! plugin: l3build
+  seconds: 10  # how long a build file may run before satex stops it and reads only its plain assignments. 0 for no limit. Only your own config sets it
+    #! affects: precision, speed
+    #! plugin: l3build
 
 stream:  # a run's findings while it goes on: the editor and the playground show what the lines read so far gave, marked provisional, and the run's end replaces them
   enabled: true  # hand on what a run found so far
@@ -940,6 +943,12 @@ stream:  # a run's findings while it goes on: the editor and the playground show
     #! example: `true`: a long lint lists the findings of the lines read so far
 
 type_plugins:  # editor features by type, grouped by category: widget, hover, completion, lint, incremental (satex query type-plugins)
+  language:  # code languages: listings' language= and minted's lexers
+    #! category: completion
+    enabled: true  # complete and check the language of a listing
+      #! affects: output
+    pygmentize: pygmentize  # the program whose -L lexers lists minted's languages, read once. Empty: a short built-in list. Only your own config sets it
+      #! affects: output
   color:  # color names and xcolor expressions
     #! category: widget
     enabled: true  # swatches, picker dialog, model conversions and color completion
@@ -1178,7 +1187,7 @@ slice:  # what satex slice leaves out
     #! example: `standalone: false`: `satex slice --out` also copies the local files the slice names
 
 templates:  # where satex new and the New document dialog get the provider files the TeX installation lacks
-  fetch: true  # fetch a template's files from its provider and an archive from its URL, over HTTPS. Off, only the cache and the TeX installation serve
+  fetch: true  # fetch a template's files from its provider and an archive from its URL, over HTTPS. Off, only the cache and the TeX installation serve. Only your own config sets it
     #! affects: output
     #! example: `fetch: false`: satex new uses the cached NeurIPS style and never goes online
   refresh_days: 7  # days a fetched template is used before it is fetched again. Offline the cached copy serves
@@ -1195,13 +1204,13 @@ templates:  # where satex new and the New document dialog get the provider files
     #! example: `max_files: 10000` imports a large repository
 
 updates:  # how satex updates learns the newest release of each package the document loads, and what changed in it
-  fetch: false  # ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve, and a package without a record is unknown
+  fetch: false  # ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve, and a package without a record is unknown. Only your own config sets it
     #! affects: output
     #! example: `fetch: true`: satex updates asks CTAN for each package
-  index: https://ctan.org/json/2.0/pkg/{name}  # the release record of package {name}, with its version number and date. A file:// path serves a local copy
+  index: https://ctan.org/json/2.0/pkg/{name}  # the release record of package {name}, with its version number and date. A file:// path serves a local copy. Only your own config sets it
     #! affects: output
     #! example: `index: file:///srv/ctan/json/{name}.json` reads a local mirror
-  archives: ['https://mirrors.ctan.org/install{install}', 'https://mirrors.ctan.org{path}.zip']  # where a release's files come from, tried in order. {install} and {path} are the record's install and ctan.path. A zip, or a file:// folder
+  archives: ['https://mirrors.ctan.org/install{install}', 'https://mirrors.ctan.org{path}.zip']  # where a release's files come from, tried in order. {install} and {path} are the record's install and ctan.path. A zip, or a file:// folder. Only your own config sets it
     #! affects: output
     #! example: `archives: ['file:///srv/ctan{path}']` reads releases from a local mirror
   changes: false  # run the newest release of each outdated package and list what it defines differently: commands, environments, options
@@ -1644,7 +1653,7 @@ A plugin picks a default from the machine, the installation and the build files.
 
 - **Engines.** TeX, e-TeX and pdfTeX are modelled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modelled. ConTeXt is **experimental** too: its kernel is not interpreted, so `undefined-control-sequence` is off.
 - **Lua.** `\directlua`/`\latelua` are read as strings, not run. Literal `require`/`dofile` are dependencies, and unconditional `tex.print` of literals is read back in. Anything else is a `lua-output` gap. Catcode tables and `\luaescapestring` are interpreted, so `ltluatex`, `luacode` and expl3's Lua bridge run from source.
-- **l3build.** A `build.lua` runs in a sandboxed `texlua` (else its plain assignments are read). Its source dirs are searched, `.ins`/`.dtx` pairs read through docstrip, and `typesetexe`/`stdengine` pick the engine. `l3build:` in `satex.yaml` says which build files to look for (`files`), which `--config` files to read after it (`config`), and overrides the `module`, the test patterns (`tests`) and the check engines (`engines`). `checks: true` analyzes the regression tests as documents too. Empty values keep what the bundle says.
+- **l3build.** A `build.lua` runs in a sandboxed `texlua` (else its plain assignments are read). Its source dirs are searched, `.ins`/`.dtx` pairs read through docstrip, and `typesetexe`/`stdengine` pick the engine. `l3build:` in `satex.yaml` says which build files to look for (`files`), which `--config` files to read after it (`config`), and overrides the `module`, the test patterns (`tests`) and the check engines (`engines`). `checks: true` analyzes the regression tests as documents too. A build file that runs longer than `seconds` is stopped, and only its plain assignments are read. Empty values keep what the bundle says.
 - **depp.** Every file read maps to its TeX Live package by TDS path. With depp loaded or its file present, `missing-dependency` and `unused-dependency` compare against it. Rules: `depp.rules`, `depp.renames`, `depp.file`.
 - **Package augmentations.** What SaTeX knows about one package lives in one module, not in the lint rules. A rule asks the module, which can veto a finding or rewrite its message and fix. It reads the package's state from the run. siunitx is the first: an `S` column that rounds keeps `inconsistent-precision` quiet, and the fix names `\sisetup{round-mode = ...}`. `plugins.augment` lists the modules that are on.
 - **Typesetting.** `plugins.typeset` holds plugins that run TeX's own algorithms again on text the last run did not set, for the playground's echo of typed text. Each reads only the run's end state: fonts, parameters, codes and hyphenation tables. `hyphenate` answers `satex/hyphenate`: where each word may take a hyphen, from the patterns, exceptions, hyphen mins and `\lccode`s in force. `linebreak` answers `satex/break`: the lines a paragraph's words break into, by the run's own Knuth–Plass breaker ([tex.web §§ 813](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web#L17438)). It builds the list as TeX's main loop does: TFM widths, ligatures and kerns, interword glue by space factor. Fonts come from the run's paragraph at the line given, and the parameters from where the run broke that paragraph. `mathwidths` answers `satex/mathwidths`: each math symbol typed (`a`, `+`, `\alpha`) as the run's math fonts set it. Its math code or `\mathchardef` names a family and a slot, the family's `\textfont` the font, and its TFM gives width, height, depth and italic correction. `commands` answers `satex/commandText`: what a control word typesets alone (`\TeX`, `\LaTeX`, a user's logo). A sandbox of the run's end state sets `\hbox{\name}`, and each character comes with its place: the width before it on its list, the kerns, the boxes `\raise` and `\lower` shift and a `\vbox`'s rows. A command that reads an argument or raises an error gives `null`. `fonts` answers `satex/fontAt`: the font the run set the character before a place in, as its family, series and shape among the defaults. It gives the echo the font of letters typed into a command's argument, a user's command too. Anything not known gives `null`. All five are on by default.

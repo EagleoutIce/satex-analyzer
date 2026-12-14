@@ -7,6 +7,12 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+### Documents of others
+
+- `fix` **A project's `satex.yaml` no longer decides what runs or where satex writes.** Programs, files satex writes, the cache folder, network addresses, downloads and the language server's port come only from your own config, `--config` and `--set`, however the setting is spelled and also inside `profiles`. A project that sets one gets a warning that names the place for it.
+- `fix` **An empty `satex.yaml` sets nothing.** It put every setting of your own config back to its default.
+- `fix` **A `build.lua` that never ends no longer hangs satex.** It is stopped after `l3build.seconds` (10 by default), satex says so and reads its plain assignments.
+
 ### Tagged PDFs
 
 - `feat` **New rule `tagging-testphase`.** It reports `phase-I`, `phase-II`, `phase-III` and `latest` in `\DocumentMetadata{testphase=…}` where the LaTeX in use loads nothing for them any more, and writes `tagging=on` instead.
