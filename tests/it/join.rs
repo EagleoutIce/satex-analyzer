@@ -1618,7 +1618,7 @@ fn the_texts_of_a_joined_macro_keep_their_order_after_tokens_tex_ignores() {
 /// every run (the paths before it joined or ended) gives the one text all of them end with.
 /// Bug pinned: a path's text stayed an alternative after the paths had joined, so every site
 /// run again past the document's first undecided conditional held a one-of token of a stale
-/// text and its last one, named anew on each run of the site (Lars: 4.7 % of a build run).
+/// text and its last one, named anew on each run of the site (a thesis: 4.7 % of a build run).
 #[test]
 fn a_site_run_again_after_the_paths_joined_holds_its_last_text() {
     let texts = |body: &str| {

@@ -282,9 +282,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `build` **`scripts/bench.py --ab OLD NEW` compares two binaries and refuses unlike runs.** Other findings, pages, steps or build runs fail it. It reports CPU seconds and user instructions over paired runs, with an interval, and says "no significant change" when the interval spans 0.
 - `fix` **The release benchmark measures a whole build.** Its measured run started from the files the build before had left. Each entry shows its scenario.
 - `feat` **`--stats-json` reports `runs` and `pages`.**
-- `fix` **A thesis with a note column settles.** A page satex sets for a whole chapter stands for several TeX pages, so the note column's `\vsplit` takes all of it (`analysis.assume_forced_page_breaks`). Lars's lint now ends at a fixpoint in 4 runs.
+- `fix` **A thesis with a note column settles.** A page satex sets for a whole chapter stands for several TeX pages, so the note column's `\vsplit` takes all of it (`analysis.assume_forced_page_breaks`). Its lint now ends at a fixpoint in 4 runs.
 - `fix` **Two lines that set the same thing join into one.** `\gdef\foo{A}` and `\gdef\foo{B}` from two paths had become a choice, and the rerun kept only one of them.
-- `fix` **A rerun that writes its lines in a new order keeps its own lines.** The lines are joined once an order comes back. The Lars thesis lint now ends (5 runs), where it never did.
+- `fix` **A rerun that writes its lines in a new order keeps its own lines.** The lines are joined once an order comes back. The lint of a large thesis now ends (5 runs), where it never did.
 - `fix` **A lint stopped by `limits.seconds` inside a run goes on from there next time.** It started the build over.
 - `fix` **The reruns settle.** A file that keeps changing is joined into one text, not kept once more per run. A line only some runs wrote reads as that line or none.
 - `fix` **Page numbers read back from the build's files stay numbers**, so a counter per page stays one per page.

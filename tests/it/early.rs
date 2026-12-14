@@ -174,7 +174,7 @@ fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back
 /// Intuition: the rules of a lint on the command line run once, when the build's last run has
 /// ended: no run is linted on the way, unless `stream.command_line` asks for it, and the
 /// result is the same. Each such set is a copy of the run concluded and
-/// linted. Bug pinned: they cost Lars 37.5 s of a 709 s lint with stdout in a file.
+/// linted. Bug pinned: they cost a thesis 37.5 s of a 709 s lint with stdout in a file.
 #[test]
 fn a_lint_runs_its_rules_once_the_build_has_ended() {
     if !crate::support::installed() {

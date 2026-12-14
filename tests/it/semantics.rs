@@ -227,7 +227,7 @@ fn a_spelled_name_with_an_unknown_character_may_be_any_name_of_its_family() {
 
 /// A name over one unknown digit, defined and then looked up by the same text (a counter per
 /// page, `\csname c@\page\endcsname`). The lookup may find the definition. Bug pinned
-/// (2026-11-26, lars .lof): the definition went to the name spelled with the unknown digit
+/// (2026-11-26, a thesis's .lof): the definition went to the name spelled with the unknown digit
 /// alone, which no lookup reads; the lookup rebuilt that name as `\relax` from its ten
 /// undefined candidates, certainly, so `\ifx` decided "undefined" and a count read of it
 /// raised a false "Missing number". TeX finds `0` here on every value of the digit.
@@ -243,7 +243,7 @@ fn a_name_over_an_unknown_digit_defined_then_looked_up_may_be_defined() {
 
 /// A counter per page, `\ifcsname c@\page\else ... 0\fi` then `+1`, over two pages that are
 /// unknown numbers. They may be the same page, so the second count may be 2. Bug pinned
-/// (2026-11-26, lars .lof): the second name was defined on the arm that found it undefined,
+/// (2026-11-26, a thesis's .lof): the second name was defined on the arm that found it undefined,
 /// and the join with the other arm left it "defined as 0, or undefined". Read again, the own
 /// definition won, so the other page's count was lost and the count was 1 on every path.
 #[test]
@@ -263,7 +263,7 @@ fn a_count_under_one_unknown_number_may_be_the_count_under_another() {
 /// Digits an earlier run wrote of a number it did not know (a page in the `.aux`, one
 /// character U+100003 standing for digits) read back as a number of its own. A name built
 /// from it is that number's name: what is defined under it is what a lookup finds. Bug
-/// pinned (2026-11-26, lars .lof): the text read back as untyped digits, every such name was
+/// pinned (2026-11-26, a thesis's .lof): the text read back as untyped digits, every such name was
 /// one family, a lookup found `\relax` or any member, and the per-page float numbers became
 /// any text, which the next run typeset in the list of figures over 100+ paths.
 #[test]
@@ -278,7 +278,7 @@ fn written_unknown_digits_read_back_as_a_number_whose_name_keeps_its_definition(
 }
 
 /// A count per page where the page is one of two values (a join left `\pa` as `6` or `7`):
-/// the first count under it is 1 on every path, as in TeX. Red (precision, lars .lof): the
+/// the first count under it is 1 on every path, as in TeX. Red (precision, a thesis's .lof): the
 /// paths that split on `\pa` and each defined `c@6` or `c@7` join at the `\fi`, which keeps no
 /// pairing of `\pa`'s value with the name defined; the next `\csname c@\pa` reads `c@6` as
 /// "0 or undefined", so a possible "Missing number" and a count of any text follow.
@@ -298,7 +298,7 @@ fn a_count_under_a_page_of_two_values_is_one_at_first() {
 /// A line of a build file a join left as "this line or none" (`LINE_OR`): the path
 /// parts there, one reads the line, one reads nothing, and both go on at the next line.
 /// A label defined on the line may be defined, the line after it is read on every path.
-/// Bug pinned (2026-11-26, lars): such a line was one line of any text, so every list
+/// Bug pinned (2026-11-26, a thesis): such a line was one line of any text, so every list
 /// and note reader ran unknown code over hundreds of paths.
 #[test]
 fn a_line_that_may_be_missing_parts_the_path_and_the_paths_meet_again() {
@@ -328,7 +328,7 @@ fn an_unknown_digit_in_a_fraction_is_one_of_its_places() {
 /// `\parshape` between a paragraph and a test of `\lastskip` (every LaTeX list sets it before its
 /// first `\item` runs `\addpenalty` and `\addvspace`): an assignment puts nothing on the list, so the
 /// paragraph's last line is still its end and `\lastskip` is 0pt. Bug pinned: any primitive not
-/// named as quiet forgot the main vertical list's tail, so each list forked 14 times there (lars:
+/// named as quiet forgot the main vertical list's tail, so each list forked 14 times there (a thesis:
 /// 300 forks a run at latex.ltx `\addvspace`, `\@xaddvskip`, `\addpenalty`).
 #[test]
 fn an_assignment_between_a_paragraph_and_lastskip_keeps_the_list_s_end() {

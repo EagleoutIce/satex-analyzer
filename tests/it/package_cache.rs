@@ -1644,7 +1644,7 @@ fn the_cache_directory_stays_within_its_size_bound() {
 /// parent's recording stops at each request line and goes on a line later; the
 /// next run serves the nested load whole, asks for the request line, finds no
 /// segment for it and recorded one more. So caches grew one nesting level a run
-/// (Lars: 76, 22, 8, 3 caches stored in warm runs 1-4). Now a copy of the run from
+/// (a thesis: 76, 22, 8, 3 caches stored in warm runs 1-4). Now a copy of the run from
 /// the request records that segment once the nested loads are stored.
 #[test]
 fn a_second_run_of_nested_loads_stores_no_cache() {
@@ -2346,7 +2346,7 @@ fn request_lines_of_cached_children_replay_with_their_parent() {
 /// So the next build, which writes the same file, serves the package in every run. Bug pinned:
 /// the stamp was hashed from the disk, where the build's file is not, so no segment past the
 /// read could be written ("a segment could not be written"): every rerun read the package on
-/// from there, and Lars built 17 package caches again in every warm lint. A stale copy on disk
+/// from there, and a thesis built 17 package caches again in every warm lint. A stale copy on disk
 /// would have stamped text the run never read.
 #[test]
 fn a_package_that_reads_a_build_file_is_served_in_every_run() {
@@ -2431,7 +2431,7 @@ fn a_served_load_counts_as_a_read_of_what_it_stamped() {
 /// once. Pins a rerun that knew only its own caching (none: run 1 cached all) and so charged run
 /// 1's caching to the budget, and a resumed rerun whose cloned caching made `build run 2 took
 /// 0.0s` (bug 2026-11-25). And counts it once: a resumed rerun held the build's caching and was
-/// given it again, so each run doubled it and Lars' fourth run of 124 s showed as `took 0.0s`
+/// given it again, so each run doubled it and a thesis's fourth run of 124 s showed as `took 0.0s`
 /// (bug 2026-11-30).
 #[test]
 fn a_rerun_counts_the_caching_of_the_runs_before() {

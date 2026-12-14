@@ -4756,10 +4756,10 @@ fn loop_checks_on_demand_build_as_when_always_on() {
 }
 
 /// Intuition: varioref writes its `N@xvr`/`N@vr` labels only where a `\vpageref` runs, and a
-/// document may guard it by its label being known (Lars' margin references test `\r@⟨key⟩`) and
+/// document may guard it by its label being known (a thesis's margin references test `\r@⟨key⟩`) and
 /// hide it once a flag it wrote comes back. TeX then writes 0, 3, 0, 0 such labels in its runs and
 /// needs four. satex writes the same per run and ends with the same run. Pins that the count
-/// moving between runs is the document's, not an undefined-label path of satex's (Lars writes
+/// moving between runs is the document's, not an undefined-label path of satex's (that thesis writes
 /// 0 / 152 / 102 / 102 under pdfTeX and satex alike, 2026-11-30).
 #[test]
 fn varioref_labels_per_run_are_those_tex_writes() {
@@ -4787,7 +4787,7 @@ fn varioref_labels_per_run_are_those_tex_writes() {
 /// Runs that wrote a value 40 and then 41 (a page that moved) leave 40..41 in
 /// the widened `.aux`, not `4` and any digits: the next run's `\ifcase` over it
 /// reaches two arms, never its `\else` (`\alphalph`'s error arm, which forked
-/// every widened Lars run). That run writes 41, which the interval holds, so
+/// every widened run of a thesis). That run writes 41, which the interval holds, so
 /// the build ends there.
 #[test]
 fn a_number_two_runs_wrote_is_read_back_as_their_interval() {
@@ -5362,7 +5362,7 @@ fn a_here_float_then_clearpage_closes_each_output_once() {
 }
 
 /// A float list headed by typed text of no class that may be empty, the
-/// empty text (as a widened float queue of lars held it twice):
+/// empty text (as a widened float queue of a thesis held it twice):
 /// `\@xnext`'s `\@elt` reads past it and `\@tryfcolumn` pops each box.
 /// Before, the call did not match, the list ran as code (`\@elt` =
 /// `\@xtryfc` calling `\@next` again) and recursed to the depth cut.

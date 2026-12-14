@@ -195,12 +195,12 @@ pub struct BuildPending {
 }
 
 /// A build run kept while the next one runs, for the report should a budget stop that one.
-/// Held whole, the build held two runs at once (Lars: run 1's 5 GB under run 2): its tables
+/// Held whole, the build held two runs at once (a thesis: run 1's 5 GB under run 2): its tables
 /// share no chunks with the next run's.
 enum Report {
     /// The build files as they were before the run: what it read. A run is a function of its
     /// files, so the run is run again from them should the next stop. Most builds never show
-    /// it, and encoding it cost seconds per run (Lars: 2.4 to 4.6 s).
+    /// it, and encoding it cost seconds per run (a thesis: 2.4 to 4.6 s).
     Files(Vec<(PathBuf, Option<String>)>),
     /// Encoded as the document cache stores it, where running it again may not fit the time
     /// left or its files are not at hand (a run an earlier process left).
@@ -6341,7 +6341,7 @@ fn widen_text(old: &str, new: &str, seen: impl Fn(&str) -> bool, ordered: impl F
     let mut texts: Vec<String> = texts_of(old).into_iter().map(str::to_string).collect();
     // The texts this run's paths already put into each: a second goes in as two
     // paths' texts join, so the text holds both. Followed, it dropped the first,
-    // and the runs went round between the two (lars: 6 or 7 `\addvspace` lines).
+    // and the runs went round between the two (a thesis: 6 or 7 `\addvspace` lines).
     let mut taken = vec![false; texts.len()];
     for t in texts_of(new) {
         match (0..texts.len()).max_by_key(|&i| nearness(&texts[i], t)) {
@@ -6959,7 +6959,7 @@ mod written {
 
     /// A line one run wrote and the other did not is that line or none, not a
     /// line of any text: a reader parts on two known texts instead of running
-    /// unknown code (the lars `.slnc` notes, an `\addvspace` in one run's `.lof`).
+    /// unknown code (a thesis's `.slnc` notes, an `\addvspace` in one run's `.lof`).
     #[test]
     fn a_line_one_text_lacks_is_that_line_or_none() {
         let joined = join_written("\\a{1}\n\\b{2}\n\\c{3}\n", "\\a{1}\n\\c{3}\n", true);
@@ -7045,7 +7045,7 @@ mod written {
     /// A rerun whose paths wrote two texts (a chapter's 7 or 6 `\\addvspace`
     /// lines), one of them the file's: the widened file holds both, and the next
     /// such run leaves it as it is. It held only the second, so the runs went
-    /// round between the two texts until the run limit (lars `.tcc0`).
+    /// round between the two texts until the run limit (a thesis's `.tcc0`).
     #[test]
     fn a_rerun_of_two_texts_keeps_both() {
         use crate::engine::tex::{LINE_OR, TEXT_OR};
@@ -7059,7 +7059,7 @@ mod written {
     /// A rerun that wrote a line the joined file holds (the page in the interval,
     /// the anchor's digits in the unknown digits) leaves the file as it is: the
     /// build ends there. Before, the join took both apart again and lost the
-    /// interval, so the line changed on every run (lars: the glossary's `.toc` line).
+    /// interval, so the line changed on every run (a thesis: the glossary's `.toc` line).
     #[test]
     fn a_line_the_file_holds_leaves_it_as_it_is() {
         use crate::engine::tex::{TextClass, written_number, written_unknown};
@@ -7098,7 +7098,7 @@ mod written {
     /// only the numbers apart from the last run's joined: no line is one of two
     /// and none is optional, so a reader parts no path. A line only the last
     /// run held is gone. Before, each moved line was a choice at both places
-    /// (lars: 73 choices in the main `.aux`, each a fork of its reader).
+    /// (a thesis: 73 choices in the main `.aux`, each a fork of its reader).
     #[test]
     fn a_rerun_in_a_new_order_keeps_its_own_lines_and_joins_the_numbers() {
         let old = "\\newlabel{x}{{1}{5}}\n\\cite{0}{a}\n\\entry{id=1}\n\\cite{0}{b}\n\\gone{1}\n";

@@ -276,7 +276,7 @@ Text.
 /// past that read the rerun's state equals the last run's apart from those names and that
 /// stream, so it goes on from the last run's state where the document begins, with its own
 /// values of them. Where the rest of the preamble reads one (`\copied`), it must run that rest.
-/// Bug pinned: Lars ran 150M steps of preamble again in runs 2 and 3 (16 s each).
+/// Bug pinned: a thesis ran 150M steps of preamble again in runs 2 and 3 (16 s each).
 #[test]
 fn a_rerun_rejoins_the_last_run_where_the_preamble_left_the_build_file_alone() {
     if !installed() {
@@ -540,7 +540,7 @@ fn graph_and_facts(a: &Analysis) -> (usize, std::collections::BTreeSet<String>, 
 /// build, and the read log sends the rerun back before its read. Bug pinned: such a file
 /// counted as a text of the project, so a rerun after which only it had changed was taken for
 /// an edit of it: the run first ran the old text again to place checkpoints around the "edit"
-/// (Lars: 18.5 s of build run 3) and numbered its lists and names as an edit's run does.
+/// (a thesis: 18.5 s of build run 3) and numbered its lists and names as an edit's run does.
 #[test]
 fn a_file_the_build_wrote_is_no_edit_of_the_next_run() {
     if !installed() {
@@ -1232,7 +1232,7 @@ fn a_word_typed_in_a_chapter_of_a_long_report_runs_its_paragraph() {
 
 /// Intuition: a run that resumes inside an edited file reads the rest of the new text, so what it
 /// read of that file is the new text. Every checkpoint taken after the file is closed stands on
-/// that read. Bug pinned (Lars): the read log kept the entry of the text before the edit. So after
+/// that read. Bug pinned (a thesis): the read log kept the entry of the text before the edit. So after
 /// one typed word in a chapter no checkpoint of a later chapter held any more: a word typed two
 /// chapters on resumed inside the first edited chapter (446 M steps, 150 to 180 s), and opening a
 /// file in the editor, which changes no text, ran the rest of the document again (101 s).

@@ -488,7 +488,7 @@ fn a_tool_setting_is_no_part_of_a_cache_key() {
 /// still changes (`limits.build_widen_after`) are the build driver's: a package load in any run
 /// sees the files the run before left, which each segment checks by its lookups and stamps. So
 /// they key no package cache. Bug pinned: a lint under `--set limits.build_runs=1` built all 151
-/// of Lars's package caches again ("root differs: configuration").
+/// of a thesis's package caches again ("root differs: configuration").
 #[test]
 fn a_build_setting_is_no_part_of_a_package_cache_key() {
     let key = |edit: &dyn Fn(&mut Config)| {

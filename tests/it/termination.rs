@@ -1827,7 +1827,7 @@ fn a_kept_variant_in_use_outlives_older_ones() {
 /// so its variants read different names. Each call must still take the variant of its own state,
 /// also after older variants gave way (room for three of five states) and the tree dropped
 /// them. Bug pinned: a lookup that took the state's print once per variant cost more than
-/// the runs it saved (Lars: a thousand names peeked per lookup).
+/// the runs it saved (a thesis: a thousand names peeked per lookup).
 #[test]
 fn many_variants_of_a_call_each_replay_their_own_state() {
     let states = [0, 1, 2, 3, 4, 0, 1, 4, 3, 2, 1, 0];

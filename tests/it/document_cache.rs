@@ -252,7 +252,7 @@ fn a_changed_input_is_read_again() {
 /// know how long the size of a project file is. It knows the number of digits and no more: typing in
 /// the file leaves what looked for it standing, and an edit that changes the digits is read again.
 /// Bug pinned: the size was any number from 1 up, so each look for a project file (`\input`,
-/// `\includegraphics`, `\file_if_exist:nTF`) forked on the number of digits (Lars: 360 of 2k forks a run).
+/// `\includegraphics`, `\file_if_exist:nTF`) forked on the number of digits (a thesis: 360 of 2k forks a run).
 #[test]
 fn a_project_file_is_looked_for_on_one_path() {
     if !installed() {
@@ -282,7 +282,7 @@ fn a_project_file_is_looked_for_on_one_path() {
 /// Intuition: `limits.seconds` ends a build between two runs when one more as long as the last
 /// would not fit. How many runs a build takes then hangs on the machine's load, and each count
 /// is another state of the build. `--stats-json` names the limit that stopped it, so a
-/// benchmark does not take such a build for one that reached its end. Bug pinned: Lars built
+/// benchmark does not take such a build for one that reached its end. Bug pinned: a thesis built
 /// in 3 runs or in 4 by the load, and `scripts/bench.py` compared both as whole builds.
 #[test]
 fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
@@ -420,7 +420,7 @@ fn an_edited_document_builds_from_the_last_builds_files() {
 /// changed in two runs past the widening, so the last run reads "2 or 3"). The next build starts from these files. Its first run reads the join
 /// and writes a text the join holds, which is the same end. The bug it pins: the new build
 /// compared its exact text with the join, called the file changed and ran the whole body again
-/// (Lars: 150 s more for a typed word, and for opening a chapter in the editor). It also ended
+/// (a thesis: 150 s more for a typed word, and for opening a chapter in the editor). It also ended
 /// on other values than a build from nothing, so the result hung on what was built before.
 #[test]
 fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
