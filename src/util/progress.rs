@@ -268,9 +268,9 @@ impl Bars {
         let (dim, bold) = (Style::new().dimmed(), Style::new().bold());
         let [cyan, good] = [AnsiColor::Cyan, AnsiColor::Green].map(|c| Style::new().fg_color(Some(c.into())));
         let spin = glyphs().spin[(now / 150) as usize % glyphs().spin.len()];
-        // the bar starts and ends at the same columns in every frame
+        // the bar starts and ends at the same columns in every frame, and the widest time left beside it fits
         let title: String = self.title.chars().take(28).collect();
-        let room = width.saturating_sub(title.chars().count() + 24).clamp(8, 40);
+        let room = width.saturating_sub(title.chars().count() + 40).clamp(8, 40);
         let gap = if title.is_empty() { "" } else { "  " };
         let share = self.total.shown.max(0.001);
         let left = (now as f64 * (1.0 - share) / share) as u64;
@@ -1099,6 +1099,18 @@ mod tests {
             bars.rows(super::SIZE, 4000)[0].contains("about 12s left")
         };
         assert!(said("pass 1") && !said("kernel"));
+    }
+
+    /// The row of the bar fits the terminal with its longest time left. Bug pinned: at 80 columns
+    /// the bar took the room, and "about 12s left" was cut.
+    #[test]
+    fn the_time_left_is_not_cut() {
+        for width in [60, 80, 110] {
+            let mut bars = bars(&["a"]);
+            (bars.total.last, bars.total.shown) = (vec![("pass 1".to_string(), 9000, 100)], 0.06);
+            let row = &bars.rows((width, 24), 59_000)[0];
+            assert!(row.contains("about 15m 24s left"), "{width}: {row:?}");
+        }
     }
 
     /// Every stage has a row: the passes done with their time, the one going on with why it is
