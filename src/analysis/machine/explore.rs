@@ -4461,7 +4461,7 @@ impl Machine<'_> {
             Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos..).filter(|t| !t.is_empty()),
             _ => None,
         };
-        let head = top.map(|t| t[0]).or_else(|| self.tokens_ahead(1).first().copied());
+        let head = top.map(|t| t[0]).or_else(|| self.token_ahead());
         if let Some(s) = head.and_then(|t| t.cs())
             && !self.certain_meaning(s).is_some_and(may_be_certain)
         {
@@ -4496,7 +4496,9 @@ impl Machine<'_> {
                 return false;
             }
         }
-        self.certain_list(&self.tokens_ahead(AHEAD))
+        let mut ahead = smallvec::SmallVec::new();
+        self.tokens_ahead(&mut ahead);
+        self.certain_list(&ahead)
     }
 
     /// Whether the head of `ahead` reads operands after it: a command [`Machine::certain_list`] may
@@ -4603,29 +4605,38 @@ impl Machine<'_> {
         (!top && level == 0).then_some(i)
     }
 
-    /// The next tokens the main loop reads from token lists, through tokens given back and lists
-    /// used up, up to the first file, pseudo file or the output routine's text ([`Machine::read`]).
-    /// At most `n` of them.
-    fn tokens_ahead(&self, n: usize) -> smallvec::SmallVec<[Token; AHEAD]> {
-        let mut out = smallvec::SmallVec::new();
-        for frame in self.input.iter().rev() {
-            let room = n - out.len();
-            match frame {
-                Frame::Returned(back) => out.extend(back.iter().rev().take(room).copied()),
-                Frame::Tokens { toks, pos, expanding, upper, .. }
-                    if *expanding != Some(self.pseudo_file)
-                        && !(*expanding == Some(self.output_sym) && !*upper && self.output_active()) =>
-                {
-                    let rest = toks.get(*pos..).unwrap_or_default();
-                    out.extend_from_slice(&rest[..rest.len().min(room)])
-                }
-                _ => break,
+    /// The lists the main loop reads next, through tokens given back (`true`: last one first) and
+    /// lists used up, up to the first file, pseudo file or the output routine's text ([`Machine::read`]).
+    fn lists_ahead(&self) -> impl Iterator<Item = (&[Token], bool)> {
+        self.input.iter().rev().map_while(|frame| match frame {
+            Frame::Returned(back) => Some((&back[..], true)),
+            Frame::Tokens { toks, pos, expanding, upper, .. }
+                if *expanding != Some(self.pseudo_file)
+                    && !(*expanding == Some(self.output_sym) && !*upper && self.output_active()) =>
+            {
+                Some((toks.get(*pos..).unwrap_or_default(), false))
             }
-            if out.len() >= n {
+            _ => None,
+        })
+    }
+
+    /// The next token of [`Machine::lists_ahead`].
+    fn token_ahead(&self) -> Option<Token> {
+        self.lists_ahead().find_map(|(list, back)| if back { list.last() } else { list.first() }.copied())
+    }
+
+    /// Adds the next [`AHEAD`] tokens of [`Machine::lists_ahead`] to `out`, fewer where they end.
+    fn tokens_ahead(&self, out: &mut smallvec::SmallVec<[Token; AHEAD]>) {
+        for (list, back) in self.lists_ahead() {
+            let room = AHEAD - out.len();
+            match back {
+                true => out.extend(list.iter().rev().take(room).copied()),
+                false => out.extend_from_slice(&list[..list.len().min(room)]),
+            }
+            if out.len() >= AHEAD {
                 break;
             }
         }
-        out
     }
 
     /// The meaning of `sym` where it is one, read unlogged: the command's run logs its own reads.

@@ -509,24 +509,36 @@ fn shared_catcodes(now: &crate::engine::tex::CatcodeTable) -> Rc<crate::engine::
     })
 }
 
-/// `uses` once each with how often, in the order first met.
-fn counted<'a>(uses: impl IntoIterator<Item = &'a (Use, u32)>) -> Rc<[(Use, u32)]> {
-    type At = std::collections::HashMap<Use, usize, crate::engine::tex::NameHash>;
-    thread_local!(static AT: std::cell::RefCell<At> = Default::default());
-    let mut out: Vec<(Use, u32)> = Vec::new();
-    AT.with_borrow_mut(|at| {
-        at.clear();
-        for &(u, n) in uses {
-            match at.entry(u) {
-                std::collections::hash_map::Entry::Occupied(e) => out[*e.get()].1 = out[*e.get()].1.saturating_add(n),
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(out.len());
+/// `uses` once each with how often, in the order first met. Every kept effect asks: the table
+/// is marked by pass, never cleared, as [`crate::engine::env::Distinct`]'s.
+fn counted(uses: &[&[(Use, u32)]]) -> Rc<[(Use, u32)]> {
+    use std::hash::BuildHasher;
+    thread_local!(static MET: std::cell::RefCell<(u32, Vec<(u32, u32)>)> = Default::default());
+    let len: usize = uses.iter().map(|u| u.len()).sum();
+    let mut out: Vec<(Use, u32)> = Vec::with_capacity(len.min(64));
+    MET.with_borrow_mut(|(pass, met)| {
+        let size = (2 * len).next_power_of_two().max(1 << 8);
+        if met.len() < size || *pass == u32::MAX {
+            (*pass, *met) = (0, vec![(0, 0); size]);
+        }
+        *pass += 1;
+        let mask = met.len() - 1;
+        for &(u, n) in uses.iter().copied().flatten() {
+            let mut at = crate::engine::tex::NameHash.hash_one(u) as usize & mask;
+            // Half the table stays free: the probe ends.
+            while met[at].0 == *pass && out[met[at].1 as usize].0 != u {
+                at = (at + 1) & mask;
+            }
+            match met[at].0 == *pass {
+                true => out[met[at].1 as usize].1 = out[met[at].1 as usize].1.saturating_add(n),
+                false => {
+                    met[at] = (*pass, out.len() as u32);
                     out.push((u, n));
                 }
             }
         }
-        if at.capacity() > 1 << 12 {
-            *at = Default::default();
+        if met.len() > 1 << 16 {
+            (*pass, *met) = Default::default();
         }
     });
     out.into()
@@ -2204,8 +2216,13 @@ impl Machine<'_> {
     /// Whether a write or the rest holds a token of the user's files outside `spans` ([`Self::memo_effect`]).
     fn stale_spans(&mut self, writes: &[(Sym, Binding, bool)], rest: Option<&Rest>, spans: &[Span]) -> Vec<Span> {
         let mut out: Vec<Span> = Vec::new();
+        // Most tokens are a package's, many in a row of one file.
+        let mut last = (crate::engine::tex::FileId::MAX, false);
         let mut note = |s: Span| {
-            if !spans.contains(&s) {
+            if s.file != last.0 {
+                last = (s.file, self.own_file(s.file));
+            }
+            if last.1 && s.line > 0 && !spans.contains(&s) {
                 out.push(s);
             }
             false
@@ -2218,9 +2235,7 @@ impl Machine<'_> {
         });
         out.sort_unstable_by_key(|s| (s.file, s.line, s.col));
         out.dedup();
-        out.retain(|s| s.line > 0);
-        let own: Vec<bool> = out.iter().map(|s| self.own_file(s.file)).collect();
-        out.into_iter().zip(own).filter_map(|(s, own)| own.then_some(s)).collect()
+        out
     }
 
     /// The expansion sites a run since `start` made in the user's files, each at a token of its
@@ -2689,7 +2704,11 @@ impl Machine<'_> {
         }
         let tokens = |a: &[Vec<Token>]| a.iter().flatten().map(|t| t.span).collect::<Vec<_>>();
         let (was, now) = (tokens(&memo.args), tokens(args));
-        let moved = |at: Span| was.iter().position(|&w| w == at).map_or(at, |i| now[i]);
+        let same = was == now;
+        let moved = |at: Span| match same {
+            true => at,
+            false => was.iter().position(|&w| w == at).map_or(at, |i| now[i]),
+        };
         self.remake_sites(&memo.sites, &moved, call);
         // Its uses at its arguments' tokens are the replay's: so the records around it meet them.
         let uses: Rc<[(Use, u32)]> = memo
@@ -2830,7 +2849,7 @@ impl Machine<'_> {
             at = *stop;
         }
         pieces.push(&self.memo_uses[at - base..]);
-        let uses = counted(pieces.into_iter().flatten());
+        let uses = counted(&pieces);
         drop(self.memo_use_parts.split_off(&from));
         self.memo_use_parts.insert(from, (end, uses.clone()));
         // A part's entries take no more uses.
@@ -2879,7 +2898,11 @@ impl Machine<'_> {
             &|| {
                 let was: Vec<Span> = m.args.iter().flatten().map(|t| t.span).collect();
                 let now: Vec<Span> = args.iter().flatten().map(|t| t.span).collect();
-                let moved = |at: Span| was.iter().position(|&w| w == at).map_or(at, |i| now[i]);
+                let same = was == now;
+                let moved = |at: Span| match same {
+                    true => at,
+                    false => was.iter().position(|&w| w == at).map_or(at, |i| now[i]),
+                };
                 m.sites.iter().all(|s| self.site_ready(s))
                     && m.uses.iter().all(|(u, _)| match *u {
                         Use::Expansion(at, name) => {
@@ -3262,7 +3285,7 @@ mod tests {
         let at = |line| Span { line, ..Span::default() };
         let (a, b) = (Use::Expansion(at(1), Sym(7)), Use::Expansion(at(2), Sym(7)));
         let log = [(a, 2), (b, 1), (a, 3), (b, u32::MAX)];
-        let counted = counted(&log);
+        let counted = counted(&[&log[..1], &log[1..]]);
         assert_eq!(&counted[..], [(a, 5), (b, u32::MAX)], "sums per site, saturating, first met first");
         assert!(a.slot() < 256 && b.slot() < 256);
         assert_eq!(a.slot(), Use::Expansion(at(1), Sym(7)).slot());
