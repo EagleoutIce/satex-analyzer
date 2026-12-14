@@ -4032,7 +4032,7 @@ impl Config {
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap_or(serde_yaml_ng::Value::Null);
         let mut files = Vec::new();
         // Innermost first, up to the first file that ends the cascade
-        // (`project.ignore_other_configs: true`); the global file only when none does.
+        // (`project.ignore_other_configs: true`); all of the global file only when none does.
         let mut layers: Vec<PathBuf> = Vec::new();
         let mut rooted = false;
         // `.` has no ancestors: a bare file name's directory walks up from where it is.
@@ -4048,11 +4048,12 @@ impl Config {
                 break;
             }
         }
-        if !rooted && let Some(global) = global_config_file() {
-            merge_file(&mut value, &global, &mut files, false);
+        // Such a project still has no say in what only the user sets.
+        if let Some(global) = global_config_file() {
+            merge_file(&mut value, &global, &mut files, if rooted { Layer::UserOnly } else { Layer::User });
         }
         for candidate in layers.into_iter().rev() {
-            merge_file(&mut value, &candidate, &mut files, true);
+            merge_file(&mut value, &candidate, &mut files, Layer::Project);
         }
         let mut cfg: Config = serde_yaml_ng::from_value(value).unwrap_or_default();
         cfg.source = files.last().cloned();
@@ -4097,11 +4098,18 @@ impl Config {
     }
 }
 
+/// The user's own config file in this process, instead of the platform's: no test reads the
+/// developer's.
+pub static USER_CONFIG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 /// The user's own config, read after the built-in defaults and before any
 /// project `satex.yaml` (`dirs::config_dir`: `$XDG_CONFIG_HOME` or
 /// `~/.config` on Linux, `~/Library/Application Support` on macOS,
 /// `%APPDATA%` on Windows).
 pub(crate) fn global_config_file() -> Option<PathBuf> {
+    if cfg!(test) || USER_CONFIG.get().is_some() {
+        return USER_CONFIG.get().cloned();
+    }
     crate::project::paths::config_dir().map(|dir| dir.join("satex").join(FILE_NAME))
 }
 
@@ -4167,21 +4175,40 @@ fn within(outer: &str, inner: &str) -> bool {
     inner.strip_prefix(outer).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// Takes the [`user_only`] settings out of a project's `tree` ([`read_config_value`]), at the top
-/// and in each `profiles` block, and returns the paths refused. One with the value in effect in
+/// Whose settings a `satex.yaml` holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layer {
+    User,
+    /// The user's, of which only the [`user_only`] ones count: a project ended the cascade.
+    UserOnly,
+    Project,
+}
+
+/// Parts the [`user_only`] settings of `tree` ([`read_config_value`]) from the rest, at the top and
+/// in each `profiles` block. [`Layer::UserOnly`] keeps them alone. [`Layer::Project`] takes them
+/// out and returns the paths refused. One with the value in effect in
 /// `base` changes nothing and is not named. A section that holds such a setting must be a mapping:
 /// serde also reads a struct from a list, by position.
-fn refuse_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value) -> Vec<String> {
+fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, layer: Layer) -> Vec<String> {
     use serde_yaml_ng::Value;
-    fn walk(tree: &mut Value, shown: &str, at: &str, base: Option<&Value>, refused: &mut Vec<String>, top: &Value) {
+    fn walk(
+        tree: &mut Value,
+        (shown, at): (&str, &str),
+        base: Option<&Value>,
+        refused: &mut Vec<String>,
+        (top, keep): (&Value, bool),
+    ) {
         let Value::Mapping(map) = tree else { return };
         map.retain(|key, value| {
-            let Some(name) = key.as_str().map(|k| k.trim_end_matches('+')) else { return true };
+            let Some(name) = key.as_str().map(|k| k.trim_end_matches('+')) else { return !keep };
             let join = |to: &str| if to.is_empty() { name.to_string() } else { format!("{to}.{name}") };
             let (path, shown) = (join(at), join(shown));
             let current = base.and_then(|b| b.get(name));
             let profiles = path == "profiles";
             if user_keys().contains(&path) {
+                if keep {
+                    return true;
+                }
                 if current != Some(&*value) {
                     refused.push(shown);
                 }
@@ -4189,7 +4216,7 @@ fn refuse_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value
             }
             let section = profiles || user_keys().iter().any(|key| within(&path, key));
             if !section || value.is_null() {
-                return true;
+                return !keep;
             }
             let Value::Mapping(blocks) = value else {
                 refused.push(shown);
@@ -4199,16 +4226,16 @@ fn refuse_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value
                 for (profile, block) in blocks.iter_mut() {
                     let shown = format!("{shown}.{}", profile.as_str().unwrap_or_default().trim_end_matches('+'));
                     migrate_legacy(block, &shown);
-                    walk(block, &shown, "", Some(top), refused, top);
+                    walk(block, (&shown, ""), Some(top), refused, (top, keep));
                 }
             } else {
-                walk(value, &shown, &path, current, refused, top);
+                walk(value, (&shown, &path), current, refused, (top, keep));
             }
             true
         });
     }
     let mut refused = Vec::new();
-    walk(tree, "", "", Some(base), &mut refused, base);
+    walk(tree, ("", ""), Some(base), &mut refused, (base, layer == Layer::UserOnly));
     refused
 }
 
@@ -4216,7 +4243,7 @@ fn refuse_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value
 /// `files` — but only when the result still fits `Config`; a file that does
 /// not (an unknown key, a value of the wrong type, unreadable, absent) is
 /// left out and `base` is unchanged, so it never blanks out an outer layer.
-fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<PathBuf>, project: bool) {
+fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<PathBuf>, layer: Layer) {
     if !path.is_file() {
         return;
     }
@@ -4227,8 +4254,8 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
         Ok(incoming) => incoming,
         Err(e) => return warn(format!("satex: {}: ignored: {e}", shown.display())),
     };
-    if project {
-        for key in refuse_user_keys(&mut incoming, base) {
+    if layer != Layer::User {
+        for key in part_user_keys(&mut incoming, base, layer) {
             let own = global_config_file().map(|f| format!(" ({})", f.display())).unwrap_or_default();
             warn(format!(
                 "satex: {}: {key} ignored: only the user's own config{own}, --config or --set sets it",
@@ -4617,11 +4644,11 @@ mod tests {
         let file = dir.join(FILE_NAME);
         std::fs::write(&file, "cache:\n  background: yes\n").unwrap();
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap();
-        merge_file(&mut value, &file, &mut Vec::new(), true);
+        merge_file(&mut value, &file, &mut Vec::new(), Layer::Project);
         let project: Config = serde_yaml_ng::from_value(value).unwrap();
         assert_eq!(project.cache.background, Background::Ask);
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap();
-        merge_file(&mut value, &file, &mut Vec::new(), false);
+        merge_file(&mut value, &file, &mut Vec::new(), Layer::User);
         let user: Config = serde_yaml_ng::from_value(value).unwrap();
         assert_eq!(user.cache.background, Background::Yes);
         let _ = std::fs::remove_dir_all(&dir);

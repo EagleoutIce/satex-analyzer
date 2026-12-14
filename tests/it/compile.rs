@@ -1030,6 +1030,7 @@ fn the_full_screen_gives_the_terminal_back_at_q() {
         .args(["-qfec", &command, "/dev/null"])
         .env("SATEX_CACHE", crate::support::test_cache())
         .env("SATEX_NO_SETUP", "1")
+        .env("XDG_CONFIG_HOME", crate::support::user_config())
         .current_dir(&dir)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

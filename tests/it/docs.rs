@@ -13,6 +13,8 @@ fn generated_docs_are_up_to_date() {
         .arg("--check")
         // `satex-doc` runs real commands, against the binary of this profile.
         .env("SATEX_DOC_BIN", env!("CARGO_BIN_EXE_satex"))
+        .env("XDG_CONFIG_HOME", crate::support::user_config())
+        .env("APPDATA", crate::support::user_config())
         .current_dir(manifest_dir)
         .output()
         .expect("failed to run satex-doc");

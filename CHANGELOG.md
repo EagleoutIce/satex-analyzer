@@ -10,6 +10,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Documents of others
 
 - `fix` **A project's `satex.yaml` no longer decides what runs or where satex writes.** Programs, files satex writes, the cache folder, network addresses, downloads and the language server's port come only from your own config, `--config` and `--set`, however the setting is spelled and also inside `profiles`. A project that sets one gets a warning that names the place for it.
+- `fix` **A project's `ignore_other_configs` keeps what only you set.** Your cache folder, programs and downloads stay as in your own config.
 - `feat` **`missing-dependency` and `unused-dependency` say when the dependency file is not satex's to edit.** A file outside the document's folder was left alone without a word.
 - `fix` **An empty `satex.yaml` sets nothing.** It put every setting of your own config back to its default.
 - `fix` **A `build.lua` that never ends no longer hangs satex.** It is stopped after `l3build.seconds` (10 by default), satex says so and reads its plain assignments.

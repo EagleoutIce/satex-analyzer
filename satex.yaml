@@ -86,7 +86,7 @@ project:  # which files are the project's own, and which are someone else's
   freeze_other_repositories: true  # files from another git repository (a submodule, a nested clone) count as frozen too
     #! affects: output
     #! example: a template submodule's files get no findings
-  ignore_other_configs: false  # true: read only this satex.yaml, not the ones above it nor the global one
+  ignore_other_configs: false  # true: read only this satex.yaml, not the ones above it nor the global one. What only your own config sets still comes from there
     #! affects: output
     #! example: a parent folder's lint_off no longer applies here
 conventions:  # how TeX is usually written, where the text alone does not say

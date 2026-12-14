@@ -6276,7 +6276,7 @@
         },
         "ignore_other_configs": {
           "default": false,
-          "description": "true: read only this satex.yaml, not the ones above it nor the global one",
+          "description": "true: read only this satex.yaml, not the ones above it nor the global one. What only your own config sets still comes from there",
           "type": "boolean",
           "x-affects": [
             "output"

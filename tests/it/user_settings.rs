@@ -81,7 +81,7 @@ fn a_user_setting_is_documented_as_one() {
 fn project(name: &str, yaml: &str, profile: Profile) -> Config {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-user-settings-{name}")));
     std::fs::write(dir.join("satex.yaml"), format!("project: {{ignore_other_configs: true}}\n{yaml}")).unwrap();
-    let mut cfg = Config::discover(&dir);
+    let mut cfg = crate::support::settings(&dir);
     cfg.apply_profile(profile).unwrap_or_default();
     cfg
 }
@@ -120,6 +120,7 @@ fn no_spelling_lets_a_project_set_a_user_setting() {
             serde_json::Value::Number(_) => "4711".into(),
             serde_json::Value::Array(_) => "[evil]".into(),
             serde_json::Value::Object(_) => "{evil: evil}".into(),
+            serde_json::Value::String(s) if s.parse::<bytesize::ByteSize>().is_ok() => "4711".into(),
             _ if key == "lsp.port" => "4711".into(),
             _ if key == "cache.background" => "no".into(),
             _ => "evil".into(),
@@ -236,4 +237,48 @@ fn the_repository_settings_load_without_a_refusal() {
     let repo = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("satex.yaml")).unwrap();
     let said = warnings(&dir, "", &repo);
     assert!(!said.contains("ignored"), "{said}");
+}
+
+/// Intuition: `ignore_other_configs` is for a project that wants its own rules, not a way to take
+/// the user's cache folder, programs or log file from them. `gaps.log: false` of the user is gone
+/// (the log is written), the user's `gaps.file` is not (it is written there). Pins: the switch
+/// dropped all of the user's config.
+#[test]
+fn a_project_that_ignores_other_configs_keeps_what_only_the_user_sets() {
+    let dir = outside("ignore");
+    let mine = dir.join("mine.ndjson");
+    let path = crate::support::tex_path(&mine);
+    for own in [
+        format!("gaps: {{log: false, file: '{path}'}}\n"),
+        format!("gaps: {{log: false}}\nprofiles: {{plain: {{gaps: {{log: false, file: '{path}'}}}}}}\n"),
+    ] {
+        warnings(&dir, &own, "project: {ignore_other_configs: false}\n");
+        assert!(!mine.exists(), "the user switched the log off: {own}");
+        let said = warnings(&dir, &own, "project: {ignore_other_configs: true}\n");
+        assert!(!said.contains("ignored"), "{said}");
+        assert!(mine.exists(), "the project dropped the user's log file: {own}");
+        std::fs::remove_file(&mine).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// No test reads the developer's own config: each goes through the test support, which names an
+/// empty one. Pins: tests relied on `ignore_other_configs` for that, those without it did not.
+#[test]
+fn tests_read_settings_through_the_support_alone() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it");
+    let (read, run) = (concat!("Config::", "discover"), concat!("CARGO_BIN_EXE_", "satex\""));
+    for file in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        if file.ends_with("support.rs") {
+            continue;
+        }
+        assert!(!text.contains(read), "{}: use support::settings", file.display());
+        assert!(
+            !text.contains(run) || text.contains("support::user_config()"),
+            "{}: use support::satex",
+            file.display()
+        );
+    }
+    assert_eq!(own(&crate::support::settings(&crate::support::tmp_root())), own(&Config::default()));
 }

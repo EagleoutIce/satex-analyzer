@@ -12,7 +12,7 @@ SaTeX merges `satex.yaml` layers, later ones winning:
 4. `--config FILE`,
 5. `--set PATH=VALUE` (repeatable, e.g. `--set limits.memory=8GiB`).
 
-Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). A layer that does not fit the schema is skipped. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address and no port: such a setting says "only your own config sets it" below, works in 2, 4 and 5, and is ignored with a warning in 3. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
+Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). A layer that does not fit the schema is skipped. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address and no port: such a setting says "only your own config sets it" below, works in 2, 4 and 5, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
 
 Rule settings (`lints`, `lint_off`) belong to the [lint rules](lints.md). The `lsp` and `completion` keys belong to the [language server](lsp.md). `limits` is explained [below](#configurable-limits-for-the-analysis).
 
@@ -105,7 +105,7 @@ project:  # which files are the project's own, and which are someone else's
   freeze_other_repositories: true  # files from another git repository (a submodule, a nested clone) count as frozen too
     #! affects: output
     #! example: a template submodule's files get no findings
-  ignore_other_configs: false  # true: read only this satex.yaml, not the ones above it nor the global one
+  ignore_other_configs: false  # true: read only this satex.yaml, not the ones above it nor the global one. What only your own config sets still comes from there
     #! affects: output
     #! example: a parent folder's lint_off no longer applies here
 conventions:  # how TeX is usually written, where the text alone does not say

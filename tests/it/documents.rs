@@ -482,7 +482,7 @@ fn tcolorbox_of_unknown_height_keeps_its_anchors_local() {
 #[test]
 fn a_pgfkeys_key_of_unknown_text_keeps_its_name_whole() {
     // The fixture's stub is its source of unknown text: the suite clears stubs.
-    let stubs = satex::project::config::Config::discover(&dir("pgfkeys_key_of_unknown_text")).stubs;
+    let stubs = crate::support::settings(&dir("pgfkeys_key_of_unknown_text")).stubs;
     check_with("pgfkeys_key_of_unknown_text", "main.tex", &[], &[], STEP_BUDGET, |cfg| cfg.stubs = stubs.clone());
 }
 

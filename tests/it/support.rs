@@ -15,13 +15,29 @@ pub fn config() -> Config {
 
 /// `Config::discover(dir)`, bounded the same way.
 pub fn discover(dir: &Path) -> Config {
-    bounded(Config::discover(dir))
+    bounded(settings(dir))
+}
+
+/// `Config::discover(dir)` as it is, with no user's config: the one way a test reads settings.
+pub fn settings(dir: &Path) -> Config {
+    user_config();
+    Config::discover(dir)
+}
+
+/// The config folder of a user who set nothing: in this process from now on, and in a process
+/// that has it as `XDG_CONFIG_HOME` and `APPDATA`. The developer's own settings never reach a
+/// test (macOS has no variable for the folder but `HOME`).
+pub fn user_config() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/test-user");
+    satex::project::config::USER_CONFIG.get_or_init(|| dir.join("satex/satex.yaml"));
+    dir
 }
 
 /// No wall-clock limit, so a loaded machine cannot fail a test, and a step
 /// and memory budget no test document comes near, so a runaway run fails
 /// alone instead of taking the machine's memory.
 fn bounded(mut cfg: Config) -> Config {
+    user_config();
     cfg.limits.seconds = 0;
     // The checkout's own `satex.yaml` stubs macros while their internals do
     // not run; a test judges the interpreter, not that stand-in.
@@ -240,9 +256,9 @@ pub fn bare() -> Config {
 /// running left there, so runs never pile up (where `/proc` tells which
 /// are running). On Windows the directory's long name: a short one
 /// (`RUNNER~1`) has a `~`, active in LaTeX. Its `satex.yaml` ends the config
-/// cascade: a `TMPDIR` inside a project (`target/tmp`) or the user's global
-/// config never applies to a test.
+/// cascade: a `TMPDIR` inside a project (`target/tmp`) never applies to a test.
 pub fn tmp_root() -> PathBuf {
+    user_config();
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
         let mut temp = std::env::temp_dir();
@@ -285,6 +301,7 @@ pub fn satex() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_satex"));
     // Never the first-start question: a test's stdin may be a terminal.
     command.env("SATEX_CACHE", test_cache()).env("SATEX_NO_SETUP", "1");
+    command.env("XDG_CONFIG_HOME", user_config()).env("APPDATA", user_config());
     command
 }
 

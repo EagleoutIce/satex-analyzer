@@ -370,7 +370,7 @@ fn with_the_network_off_no_host_is_asked() {
     let dir = crate::support::tmp_root().join(format!("satex-links-project-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("satex.yaml"), "lints:\n  links:\n    network: true\n    wait: 3\n").unwrap();
-    let cfg = Config::discover(&dir);
+    let cfg = crate::support::settings(&dir);
     assert!(!cfg.lints.links.network);
     assert_eq!(cfg.lints.links.wait, 3);
     let _ = std::fs::remove_dir_all(&dir);
