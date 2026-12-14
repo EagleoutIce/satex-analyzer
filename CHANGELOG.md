@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+## v0.2.8 (2026-12-14)
+
 ### Documents of others
 
 - `fix` **A project's `satex.yaml` no longer decides what runs or where satex writes.** Programs, files satex writes, the cache folder, network addresses, downloads and the language server's port come only from your own config, `--config` and `--set`, however the setting is spelled and also inside `profiles`. A project that sets one gets a warning that names the place for it.
