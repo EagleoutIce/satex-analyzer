@@ -5879,6 +5879,7 @@ fn a_lualatex_register_allocation_stays_known() {
 /// Text the preamble sets is the document's error where it stands: `\everypar`'s `\@nodocument`
 /// raises `Missing \begin{document}` at the text, and a `#` in any mode is "You can't use `macro
 /// parameter character #'" (tex.web § 1045), as pdflatex reports both.
+/// Bug pinned: text before the first command had the error in latex.ltx, where nobody saw it.
 #[test]
 fn text_in_the_preamble_is_an_error_where_it_stands() {
     if !installed() {
@@ -5895,6 +5896,9 @@ fn text_in_the_preamble_is_an_error_where_it_stands() {
         analyze("\\documentclass{article}\n\\usepackage{amsmath}\nhello\n\\begin{document}\nx\n\\end{document}\n");
     let found = lines(&text);
     assert!(found.iter().any(|(l, m)| *l == 3 && m.contains("Missing \\begin{document}")), "{found:?}");
+    // before the first command: no call to raise it at, the letter is the place
+    let first = lines(&analyze("x\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n"));
+    assert!(first.iter().any(|(l, m)| *l == 1 && m.contains("Missing \\begin{document}")), "{first:?}");
     let param = analyze("\\documentclass{article}\n\\begin{document}\n#x\n\\end{document}\n");
     let found = lines(&param);
     assert!(

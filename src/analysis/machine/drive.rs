@@ -825,14 +825,19 @@ impl<'a> Machine<'a> {
     /// document's text that led to it, which may be inside the argument of
     /// the file call (a frame's body), else that call.
     pub(crate) fn raised_at(&self, span: Span) -> Span {
-        let Some((_, call)) = self.file_call else { return span };
+        self.raised().unwrap_or(span)
+    }
+
+    /// That place, if the document has one yet: text before its first command is its own.
+    pub(super) fn raised(&self) -> Option<Span> {
+        let Some((_, call)) = self.file_call else { return self.typed_at };
         // The latest of: the call, the document command it ran, and the document text it set.
         [self.project_site, self.typed_at]
             .into_iter()
             .flatten()
             .filter(|s| s.file == call.file && (s.line, s.col) > (call.line, call.col))
             .max_by_key(|s| (s.line, s.col))
-            .unwrap_or(call)
+            .or(Some(call))
     }
 
     /// Raises one of the engine's own errors, `text` as TeX prints it, at the

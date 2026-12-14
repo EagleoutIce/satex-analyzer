@@ -1662,7 +1662,7 @@ impl Machine<'_> {
                         made_at: self.file_call.map_or(Span::default(), |c| c.1),
                         occ: (
                             self.raise(),
-                            self.file_call.map(|_| self.raised_at(Span::default())),
+                            self.raised(),
                             self.text_site,
                             self.package(),
                         ),
@@ -3984,7 +3984,8 @@ impl Machine<'_> {
             &|| {
                 m.said().iter().all(|s| match s {
                     SaidAgain::Occurrence(k, key, _, Some(at)) => self.said_before(*k, key, *at).is_some(),
-                    SaidAgain::Occurrence(.., None) | SaidAgain::Did(_, None, _) => self.file_call.is_some(),
+                    SaidAgain::Occurrence(.., None) => self.raised().is_some(),
+                    SaidAgain::Did(_, None, _) => self.file_call.is_some(),
                     SaidAgain::Did(_, Some(k), _) => {
                         let mut moved = Moved::of(&m.args, args);
                         if m.carried_spans.binary_search_by_key(&span_key(k.0), |s| span_key(*s)).is_ok() {
