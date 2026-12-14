@@ -147,6 +147,29 @@ and silences the warning: check that it is the right one.",
         run: tagging_without_language,
     },
     Rule {
+        code: "tagging-testphase",
+        since: "0.2.8",
+        category: Category::Style,
+        severity: Severity::Warning,
+        summary: "deprecated testphase of tagging",
+        explanation: "\
+`\\DocumentMetadata{testphase=phase-III}` once loaded the tagging code in
+steps. Since the release of 2025-11-01 `\\DocumentMetadata` loads all of it,
+and LaTeX calls the key deprecated. `phase-I`, `phase-II`, `phase-III` and
+`latest` load nothing more. They only switch tagging on, as `tagging=on` does.
+
+satex asks the run which values loaded something, so an older LaTeX, where the
+phases still differ, gives no finding. A value that names an experimental
+module of its own (`testphase={phase-III,tikz}`) stays.
+
+The fix writes `tagging=on`, with the same effect. It is left out where the
+call sets `tagging` itself.",
+        references: &[Ref { source: Source::LatexLab, at: "documentmetadata-support" }],
+        fixes: &[Applicability::Safe],
+        engines: &[],
+        run: deprecated_testphase,
+    },
+    Rule {
         code: "tagging-unsupported-engine",
         since: "0.2.5",
         category: Category::Correctness,
@@ -436,6 +459,75 @@ fn metadata_call(report: &Report) -> Option<Span> {
     let a = report.analysis();
     let sym = a.interner.lookup("DocumentMetadata")?;
     a.facts.expansions.iter().find(|e| e.name == sym && report.wanted(e.span)).map(|e| e.span)
+}
+
+/// The entries of a key list, each with its byte range: split at the commas outside braces.
+fn entries(list: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let (mut depth, mut from, mut out) = (0, 0, Vec::new());
+    for (i, c) in list.char_indices().chain([(list.len(), ',')]) {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                let entry = &list[from..i];
+                let start = from + entry.len() - entry.trim_start().len();
+                out.push((start..start + entry.trim().len(), entry.trim()));
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.retain(|(_, e)| !e.is_empty());
+    out
+}
+
+fn deprecated_testphase(report: &mut Report) {
+    let a = report.analysis();
+    if tagging::of(a).is_none() {
+        return;
+    }
+    let Some(at) = metadata_call(report) else { return };
+    let Some((path, text, mut scan, _)) = report.edits().command(at) else { return };
+    let Some((list, base)) = scan
+        .group()
+        .and_then(|g| Some((text.slice(g.inner_start, g.inner_end)?.to_string(), text.offset(g.inner_start)?)))
+    else {
+        return;
+    };
+    // a comment may hide a comma or a key
+    if list.contains('%') {
+        return;
+    }
+    let name = |e: &str| e.split('=').next().unwrap_or_default().trim().to_string();
+    let all = entries(&list);
+    for (range, entry) in all.iter().filter(|(_, e)| name(e) == "testphase") {
+        let Some((_, value)) = entry.split_once('=') else { continue };
+        let value = value.trim();
+        let value = value.strip_prefix('{').and_then(|v| v.strip_suffix('}')).unwrap_or(value);
+        let names: Vec<&str> = entries(value).into_iter().map(|(_, n)| n).collect();
+        let idle = tagging::idle_phases(a, &names);
+        let (gone, kept): (Vec<_>, Vec<_>) = names.iter().zip(idle).partition(|(_, idle)| *idle);
+        if gone.is_empty() {
+            continue;
+        }
+        let said = gone.iter().map(|(n, _)| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+        let (load, switch) = if gone.len() == 1 { ("loads", "switches") } else { ("load", "switch") };
+        let message = format!("`testphase` is deprecated: {said} {load} nothing more and only {switch} tagging on");
+        let kept: Vec<&str> = kept.iter().map(|(n, _)| **n).collect();
+        let mut new = String::from("tagging=on");
+        if !kept.is_empty() {
+            new += &format!(", testphase={{{}}}", kept.join(","));
+        }
+        let alone = !all.iter().any(|(_, e)| name(e) == "tagging");
+        let edit = Edit {
+            path: path.clone(),
+            start: text.pos(base + range.start),
+            end: text.pos(base + range.end),
+            replacement: new.clone(),
+        };
+        let fix = Fix::new(format!("write `{new}`"), Applicability::Safe, alone.then(|| vec![edit]));
+        report.add_fix(at, "DocumentMetadata", message, fix);
+    }
 }
 
 fn tagging_without_language(report: &mut Report) {

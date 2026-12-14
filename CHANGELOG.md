@@ -7,6 +7,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+### Tagged PDFs
+
+- `feat` **New rule `tagging-testphase`.** It reports `phase-I`, `phase-II`, `phase-III` and `latest` in `\DocumentMetadata{testphase=…}` where the LaTeX in use loads nothing for them any more, and writes `tagging=on` instead.
+
 ### The build on a terminal
 
 - `feat` **`satex compile` opens a full-screen view on a terminal.** It shows the running pass, the findings and the files written. `d`, `l`, `p` and `f` open the diagnostics, log, passes and files, which scroll with keys and mouse, `Enter` opens `file:line` in `$EDITOR`, `?` lists the keys. Unicode, colour and links follow the terminal, and bars estimate from the last build with `pass k/n` and an eta. `--no-tui` keeps the lines.

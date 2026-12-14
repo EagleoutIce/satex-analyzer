@@ -107,6 +107,40 @@ fn metadata_without_tagging_is_inactive() {
     assert_eq!(found(&a, "tagging-incompatible-package"), Vec::<String>::new());
 }
 
+/// `phase-I` to `phase-III` load nothing in a LaTeX from 2025-11-01 on: they are reported, and the
+/// fix writes `tagging=on`. Which values load nothing is asked of the run. Bug pinned: satex said
+/// nothing of the deprecated key.
+#[test]
+fn an_old_testphase_is_reported_and_rewritten() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let say = |options: &str| {
+        let a = analyze(&metadata(options, "", "x"));
+        (found(&a, "tagging-testphase"), fixes(&a, "tagging-testphase"))
+    };
+    let (said, fixed) = say("lang=en,testphase=phase-III");
+    if said.is_empty() {
+        // an older LaTeX, where the phase still loads its modules
+        let a = analyze(&metadata("testphase=phase-III", "", "x"));
+        let asked = tagging::idle_phases(&a, &["phase-III"]);
+        assert_eq!(asked, [false]);
+        return;
+    }
+    assert!(said.len() == 1 && said[0].contains("`phase-III` loads nothing"), "{said:?}");
+    assert_eq!(fixed, ["tagging=on"]);
+    let (said, fixed) = say("testphase = {phase-II, tikz}, lang=en");
+    assert!(said.len() == 1 && said[0].contains("`phase-II` loads") && !said[0].contains("tikz"), "{said:?}");
+    assert_eq!(fixed, ["tagging=on, testphase={tikz}"]);
+    // `tagging` set beside it: said, not edited
+    let (said, fixed) = say("testphase={phase-I,phase-II},tagging=off,lang=en");
+    assert!(said.len() == 1 && said[0].contains("`phase-I`, `phase-II` load nothing"), "{said:?}");
+    assert!(fixed.is_empty(), "{fixed:?}");
+    // nothing to say where the key is not there, or names a module that loads
+    assert!(say("lang=en,tagging=on").0.is_empty());
+    assert!(say("lang=en,testphase=tikz").0.is_empty());
+}
+
 /// With tagging on, a package the status list marks *currently incompatible* (listings) is
 /// reported where the document loads it; one marked compatible (graphicx) is not.
 #[test]

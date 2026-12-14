@@ -195,6 +195,17 @@ fn read(analysis: &Analysis) -> Option<Tagging> {
     })
 }
 
+/// Which of the `testphase` values `names` the run's LaTeX takes without loading anything for them:
+/// a module it loads, or misses, is recorded as `document/testphase/⟨name⟩`.
+pub fn idle_phases(analysis: &Analysis, names: &[&str]) -> Vec<bool> {
+    let ask = |n: &&str| format!("\\GetDocumentProperties{{document/testphase/{n}}}");
+    let exprs: Vec<String> = names.iter().map(ask).collect();
+    let said = evaluate(analysis, State::Preamble, None, &exprs)
+        .or_else(|| evaluate(analysis, State::End, None, &exprs))
+        .unwrap_or_default();
+    (0..names.len()).map(|i| said.get(i) == Some(&Val::Empty)).collect()
+}
+
 /// Where [`read`]'s expressions hold `\tag_if_active:TF`: after the properties.
 const RUNNING: usize = PROPERTIES.len();
 
