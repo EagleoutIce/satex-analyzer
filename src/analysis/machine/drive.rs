@@ -500,7 +500,7 @@ impl<'a> Machine<'a> {
             use crate::util::progress::{Stage, bar, run};
             let (path, line) = data.unwrap_or((path, line));
             let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let at = Some((name.as_str(), path.as_str(), line)).filter(|_| !name.is_empty());
+            let at = (!name.is_empty()).then_some((name.as_str(), path.as_str(), line));
             let (stage, share) = match self.format_progress {
                 Some(_) => (Stage::Kernel, read as f64 / all.max(1) as f64),
                 None => {

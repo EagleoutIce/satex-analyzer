@@ -427,6 +427,12 @@ pub fn enabled_cache_dir(cfg: &crate::project::config::Config) -> Option<PathBuf
     cfg.cache.enabled.then(|| cfg.cache.dir.clone().or_else(default_cache_dir)).flatten()
 }
 
+/// The file in the cache directory that keeps what the stages of a run on `file` took.
+pub fn times_file(cfg: &crate::project::config::Config, file: &Path) -> Option<PathBuf> {
+    let at = std::path::absolute(file).unwrap_or_else(|_| file.into());
+    Some(enabled_cache_dir(cfg)?.join(format!("times-{:016x}.txt", digest(at.to_string_lossy().as_bytes()))))
+}
+
 pub(crate) fn digest(bytes: &[u8]) -> u64 {
     let mut hash = Digest::new();
     hash.write(bytes);

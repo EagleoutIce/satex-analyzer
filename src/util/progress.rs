@@ -491,18 +491,14 @@ pub fn phase(text: &str) {
     }
 }
 
-/// The command works on `file`: its name goes in front of the bar, and what its stages took last
-/// time is read for the estimate.
-pub fn title(file: &Path, cfg: &crate::project::config::Config) {
+/// The command works on the file `name`, said in front of the bar. `keep` is the file that holds
+/// what its stages took last time, read for the estimate and written at the end.
+pub fn title(name: &str, keep: Option<PathBuf>) {
     if !active() {
         return;
     }
     let mut bars = lock();
-    bars.title = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    bars.keep = crate::caches::format::enabled_cache_dir(cfg).map(|dir| {
-        let at = std::path::absolute(file).unwrap_or_else(|_| file.into());
-        dir.join(format!("times-{:016x}.txt", crate::caches::format::digest(at.to_string_lossy().as_bytes())))
-    });
+    (bars.title, bars.keep) = (name.to_string(), keep);
     let read = |at: PathBuf| std::fs::read_to_string(at).unwrap_or_default();
     let kept = bars.keep.iter().map(|at| read(at.with_file_name(KERNEL_TIME)) + &read(at.clone())).collect::<String>();
     bars.total.last = kept.lines().filter_map(kept_time).collect();

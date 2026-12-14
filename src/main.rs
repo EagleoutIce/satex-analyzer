@@ -642,7 +642,8 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     let started = std::time::Instant::now();
     if cli.command().needs_analysis() {
         if let Some(file) = cli.file.as_deref() {
-            satex::util::progress::title(file, &cfg);
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            satex::util::progress::title(&name, satex::caches::format::times_file(&cfg, file));
         }
         satex::util::progress::phase("reading the project");
     }
