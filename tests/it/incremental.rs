@@ -2822,6 +2822,122 @@ fn in_a_paragraph(body: &str, memo: bool) -> Analysis {
     Machine::analyze(&text, None, &cfg)
 }
 
+/// `text` analysed with kept effects from `steps` on (0: none) and the fast tier `fast`.
+fn with_memo(text: &str, steps: u32, fast: bool) -> Analysis {
+    let mut cfg = crate::support::config();
+    cfg.limits.call_memo_steps = steps;
+    cfg.fast = fast;
+    Machine::analyze(text, None, &cfg)
+}
+
+/// Everything a run says of the text it set: findings, marks, pages, lines and overfull ones, and
+/// the modes each macro expanded in.
+fn set_text(a: &Analysis) -> String {
+    let mut over: Vec<_> = a.facts.overfull.iter().map(|o| format!("{o:?}")).collect();
+    over.sort();
+    let text = serde_json::to_string_pretty(&a.facts.text).expect("serializable");
+    let modes: Vec<_> =
+        a.facts.expansions.iter().map(|e| format!("{} {:?} {:?}", at(a, e.span), e.count, e.mode)).collect();
+    format!("{:#?}\n{text}\n{over:#?}\n{modes:#?}", said_but_steps(a))
+}
+
+/// Intuition: LaTeX ends a paragraph with some 190 steps of hooks around one `\par`, and what the
+/// `\par` does hangs on the paragraph, not on the hooks. A replay skips the hooks and ends the
+/// paragraph it stands in, be it longer, shorter or on another page. Bug class pinned: an effect
+/// was kept only where a run left the list and the text's marks alone, so every paragraph's end
+/// ran in full; and one that replayed the run's marks instead would end the first paragraph again.
+/// Another: the graph lacked the edges from a replayed `\par` to the calls its run made, so it told
+/// whether a call had replayed.
+#[test]
+fn the_end_of_a_paragraph_replays_on_another_paragraph() {
+    if !installed() {
+        return;
+    }
+    let usual = crate::support::config().limits.call_memo_steps;
+    let plain = ["One ends so.", "Two is it.", "Three 3.", "Four, far.", "Five off.", "Six fi.", "Seven \\textbf{up}."];
+    let plain = format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\n\\end{{document}}\n", plain.join("\n\n"));
+    let on = with_memo(&plain, usual, true);
+    assert!(on.call_memo[2] > 3 * 300, "a plain paragraph's end replays: {:?}", on.call_memo);
+    let off = with_memo(&plain, 0, true);
+    assert_eq!(set_text(&on), set_text(&off));
+    assert_eq!(graph_and_facts(&on), graph_and_facts(&off), "the replayed `\\par` has the edges of the run");
+    let words = "some words that fill the line ".repeat(9);
+    let body = format!(
+        "One.\n\nTwo two.\n\n{words}.\n\nThree.\n\n\\begin{{minipage}}{{3cm}}In a box.\n\n{words}.\n\nEnd.\\end{{minipage}}\n\n\
+         \\hbox to 30cm{{wide}}x.\n\n\\noindent\\rule{{30cm}}{{1pt}}.\n\n{words}{words}.\n\nLast.\n\nEnd.\n\n"
+    );
+    let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
+    let off = with_memo(&text, 0, true);
+    let on = with_memo(&text, usual, true);
+    assert!(on.call_memo[2] > 6 * 150, "the later paragraphs' ends replay: {:?}", on.call_memo);
+    for steps in [100, 5, 1] {
+        for fast in [true, false] {
+            assert_eq!(set_text(&with_memo(&text, steps, fast)), set_text(&off), "from {steps} steps, tier {fast}");
+        }
+    }
+}
+
+/// Intuition: the commands a replay does again on the list come after the run's writes, so an effect
+/// may hold them only where neither side sees the other. Each body here breaks one part of that:
+/// a write the paragraph's end reads, one after it, a read of what it wrote or left on the list,
+/// breaks it gives back as tokens, a group around it, text set after it. Bug class pinned: an
+/// effect that answers for the paragraph of the call it was recorded at.
+#[test]
+fn what_hangs_on_the_end_of_a_paragraph_is_not_replayed_from_another() {
+    if !installed() {
+        return;
+    }
+    let words = "some words that fill the line ".repeat(7);
+    let spin = "\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<60 \\expandafter\\step\\fi}\\step";
+    for end in [
+        "\\par",
+        "\\unskip\\par",
+        "\\hangindent=2cm \\par",
+        "\\hsize=3cm \\par\\hsize=10cm ",
+        "\\par\\xdef\\got{\\the\\prevgraf}",
+        "\\par\\xdef\\got{\\the\\lastskip,\\the\\lastnodetype}",
+        "\\xdef\\got{\\the\\lastskip,\\the\\lastnodetype}\\unskip\\xdef\\gut{\\the\\lastnodetype}\\par",
+        "\\par\\xdef\\got{\\the\\prevdepth}",
+        "\\par\\xdef\\got{\\the\\pagetotal}",
+        "\\vadjust{\\penalty-10000 }\\par",
+        "\\par\\penalty-10000 ",
+        "\\par\\vskip 3pt\\par",
+        "\\begingroup\\leftskip=1cm \\par\\endgroup",
+        "\\begingroup\\par\\parindent=3cm \\endgroup\\indent",
+        "\\par\\noindent y",
+        "\\badness=3 \\par\\xdef\\got{\\the\\badness}",
+        "\\setbox0=\\vbox{z\\par}\\par",
+        "\\setbox0=\\hbox{\\relax\\gut}\\par\\got",
+        "\\ifhmode\\par\\else\\vskip 1pt \\fi",
+    ] {
+        let uses = [
+            "a.",
+            "b ",
+            "",
+            &words,
+            "c\\/",
+            "d\\kern1pt",
+            "e\\hskip 2pt",
+            "f.",
+            &words,
+            "\\vadjust{\\penalty-10000 }g",
+        ]
+        .map(|w| format!("{w}\\finish\n\\message{{\\got\\gut}}\\finish\n"))
+        .concat();
+        let text = format!(
+            "\\documentclass{{article}}\n{COUNTING}\\def\\got{{}}\\def\\gut{{}}\\def\\finish{{{spin}{end}}}\n\\begin{{document}}\n{uses}\\end{{document}}\n"
+        );
+        let off = with_memo(&text, 0, true);
+        for (steps, fast) in [(100, true), (5, true), (5, false), (1, true)] {
+            assert_eq!(
+                set_text(&with_memo(&text, steps, fast)),
+                set_text(&off),
+                "{end} from {steps} steps, tier {fast}"
+            );
+        }
+    }
+}
+
 /// Intuition: a call that only computes never looks at the list being built, so its kept
 /// effect stands whatever was set since. Words between two such calls are no reason to run
 /// the second.

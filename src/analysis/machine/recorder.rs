@@ -103,16 +103,19 @@ impl Machine<'_> {
         (node, false)
     }
 
+    /// Until the file is read again, everything is attributed to the last call read from the file:
+    /// what an expansion leaves for the main loop is still that call's doing.
+    pub(super) fn charge_to(&mut self, call: NodeId) {
+        if self.out.graph.reader.is_none() {
+            self.out.graph.set_reader(Some(call));
+        }
+    }
+
     /// A call's expansion begins: its text is what the input reads next, and calls in it are
     /// made within it until its list is used up ([`Machine::pop_frame`]).
     pub(super) fn open_call(&mut self, sym: Sym, node: NodeId) {
         self.bump_expanding(sym, 1);
-        // Until the file is read again, everything is attributed to the last
-        // call read from the file: what an expansion leaves for the main loop
-        // is still that call's doing.
-        if self.out.graph.reader.is_none() {
-            self.out.graph.set_reader(Some(node));
-        }
+        self.charge_to(node);
         crate::push_shared(&mut self.within, (sym, node));
     }
 

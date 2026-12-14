@@ -2112,6 +2112,7 @@ impl Machine<'_> {
             memo_carry: _,
             memo_stats: _,
             memo_said: _,
+            memo_ops: _,
             memo_uses: _,
             memo_uses_open: _,
             memo_uses_base: _,

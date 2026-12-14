@@ -1057,7 +1057,7 @@ impl DependencyGraph {
                 self.add_edge(reader, node, EdgeKind::EXPANDS);
             }
             for &def in defs {
-                self.maker_edge(node, def);
+                self.charge_maker(self.reader.unwrap_or(node), def);
             }
             return (node, forgot == self.rows.1);
         }
@@ -1085,23 +1085,34 @@ impl DependencyGraph {
         let logged = kind;
         let kind = EdgeKind(kind.0 & !EdgeKind::MENTION.0);
         if kind.intersects(EdgeKind::READS) && !mention {
-            self.maker_edge(from, to);
+            self.charge_maker(self.reader.unwrap_or(from), to);
         }
         // Logged as given: a replayed mention charges no maker either.
         self.log_edge(from, to, logged);
         self.edges.add(from, to, kind);
     }
 
-    /// The edge to the call whose expansion last made the definition `def`, read at `from`. A
-    /// vertex inside a macro body stands for every expansion of it, so the dependency on that
-    /// call belongs to the call from the file this read is part of.
-    fn maker_edge(&mut self, from: NodeId, def: NodeId) {
-        let reader = self.reader.unwrap_or(from);
+    /// `reader` read the definition `def`. A vertex inside a macro body stands for every expansion
+    /// of it, so the dependency on the call that made the definition belongs to the call from the
+    /// file this read is part of.
+    fn charge_maker(&mut self, reader: NodeId, def: NodeId) {
         if let Some(call) = self.maker(def)
             && call != reader
             && self.defs_of.get(self.vertices[def.index()].name).unwrap_or(0) < SCRATCH_DEFS
         {
             self.add_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
+        }
+    }
+
+    /// A kept effect stands for a run that met the calls `met` and read the definitions `defs`:
+    /// the call it is charged to gets the edges the run would give it.
+    pub(crate) fn met_again(&mut self, met: impl Iterator<Item = NodeId>, defs: impl Iterator<Item = NodeId>) {
+        let Some(reader) = self.reader else { return };
+        for id in met.filter(|&id| id != reader) {
+            self.add_edge(reader, id, EdgeKind::EXPANDS);
+        }
+        for def in defs {
+            self.charge_maker(reader, def);
         }
     }
 

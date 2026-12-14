@@ -90,15 +90,67 @@ impl Stand {
     /// group's `\aftergroup` tokens are not: reading the former is a side effect
     /// (`\currentiflevel`), the latter only the group's end reads, which a run that
     /// `closes` it is.
-    fn fits(&self, now: &Stand, closes: bool) -> bool {
+    /// With `end`, such a run looked at the list's end alone.
+    fn fits(&self, now: &Stand, closes: bool, end: bool) -> bool {
         // Wrapping: the base is `i64::MIN` while a `u` part is read (§ 791), and equal bases give equal counts.
         let braces = |s: &Stand| s.cell.map(|base| s.pending.2.wrapping_sub(base));
         (self.mode == now.mode && self.page == now.page && self.tail == now.tail)
-            && (self.word == now.word && (self.natural.is_none() || self.natural == now.natural))
+            && (self.word == now.word && (self.natural.is_none() || self.same_list(now, end)))
             && (self.catcodes == now.catcodes && self.certain == now.certain)
             && (self.pending.0 == now.pending.0 && self.pending.1 == now.pending.1 && braces(self) == braces(now))
             && (!closes || self.after == now.after)
     }
+
+    fn same_list(&self, now: &Stand, end: bool) -> bool {
+        match (self.natural.as_deref(), now.natural.as_deref()) {
+            (Some(Some(a)), Some(Some(b))) if end => a.ends_alike(b),
+            (a, b) => a == b,
+        }
+    }
+
+    /// What a command on the list moves but the list itself, whose looks tell.
+    fn on_list(&self, other: &Stand) -> bool {
+        (self.mode, self.page, self.tail, self.word) == (other.mode, other.page, other.tail, other.word)
+    }
+}
+
+/// A command that takes no operand and works on the list being built, as a replay does it again:
+/// the word ends (`None`), an item is taken off, the paragraph ends.
+type ListCommand = Option<(crate::engine::builtins::Primitive, Sym, Span)>;
+
+/// The state around a [`ListOp`]: its stand but the list, what counted, the looks at the list and at its
+/// end, and the logs ([`crate::engine::env::Env::memo_at`]).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Around {
+    stand: Stand,
+    counts: Counts,
+    looks: [u64; 2],
+    logs: [usize; 3],
+}
+
+/// A [`ListCommand`] a recorded run did. Between two of them the run left the list alone or it
+/// keeps none, so a replay does them one after another on the list it stands in, and what they
+/// add to the page, the breaker and the text's marks is that list's, not the run's.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ListOp {
+    command: ListCommand,
+    around: [Around; 2],
+    /// Where its findings stand, and its group level.
+    raise: Raise,
+    level: usize,
+    /// Whether it did nothing but that: no tokens given back, no paths, no finding.
+    plain: bool,
+}
+
+/// What [`Machine::list_ops`] found: the commands, whether the run looked at all of the list
+/// or at its end, and the names the commands alone read and wrote.
+#[derive(Default)]
+struct OnList {
+    ops: Vec<ListCommand>,
+    looked: bool,
+    end: bool,
+    reads: Vec<u32>,
+    writes: Vec<u32>,
 }
 
 /// What a run may have done besides assignments: reports, files, outputs,
@@ -123,6 +175,9 @@ pub(crate) struct MemoStart {
     stand: Stand,
     /// [`Machine::natural`]'s looks at the start.
     looks: std::cell::Cell<u64>,
+    /// The looks at the list's end alone, and [`Machine::memo_ops`]'s length, at the start.
+    ends: u64,
+    ops: usize,
     /// [`Machine::text_breaks`] at the start.
     breaks: [u64; 3],
     facts: [usize; 12],
@@ -150,7 +205,9 @@ pub(crate) struct MemoStart {
 /// definition's fact stands as the run left it only where the site has one already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Use {
-    Expansion(Span, Sym),
+    /// With the mode it was met in: a run may change it on the way (a box, a paragraph's end).
+    /// And the kind of vertex it was met as: a macro one time may be `\relax` the next.
+    Expansion(Span, Sym, crate::engine::mode::Modes, Option<crate::analysis::graph::VertexTag>),
     Definition(Span, Sym, Option<Sym>),
     /// What TeX read a token of the user's files as: an argument's token stands at the replay's.
     Type(Span, crate::analysis::roles::Ty),
@@ -163,7 +220,7 @@ impl Use {
     /// A cheap mix of its place and name: its high bits are a table's index.
     fn mix(&self) -> u64 {
         let (at, n) = match *self {
-            Use::Expansion(at, name) => (at, name.0),
+            Use::Expansion(at, name, ..) => (at, name.0),
             Use::Definition(at, name, _) => (at, !name.0),
             Use::Type(at, _) => (at, u32::MAX),
             Use::Slot(at, prefix) => (at, !prefix.0 ^ 1),
@@ -333,6 +390,12 @@ pub(crate) struct Memo {
     #[serde(with = "crate::fixed::shared")]
     args: Rc<[Vec<Token>]>,
     stand: Stand,
+    /// Whether the run looked at the list's end alone.
+    #[serde(default)]
+    end: bool,
+    /// What it did to the list, in order ([`ListOp`]).
+    #[serde(default)]
+    ops: Rc<[ListCommand]>,
     /// Each name read, whether more than its meaning, and what it held.
     reads: Vec<(u32, bool, Option<Part>)>,
     /// More values one read (by index) may hold: runs that differed only there made the same
@@ -410,6 +473,10 @@ pub(crate) struct Memo {
     /// ([`Machine::remake_sites`]).
     #[serde(default)]
     sites: Rc<[SiteAgain]>,
+    /// The names it expanded whose meaning it read: their makers are charged again
+    /// ([`crate::analysis::graph::DependencyGraph::met_again`]).
+    #[serde(default)]
+    makers: Rc<[Sym]>,
     #[serde(skip)]
     met: Met,
     /// When its reads were last found to hold: only names changed since are compared again.
@@ -583,8 +650,10 @@ impl Memo {
                     SaidAgain::Did(..) => size_of_val(s),
                 })
                 .sum::<usize>()
+            + size_of_val(&self.ops[..])
             + size_of_val(&self.carried_spans[..])
             + size_of_val(&self.fixed[..])
+            + size_of_val(&self.makers[..])
     }
 }
 
@@ -718,7 +787,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         m.rest.as_ref().map(|(c, r)| (c.is_some(), c.iter().chain(&r[..]).map(|t| (t.tok, t.span)).collect::<Vec<_>>()))
     };
     let size = |m: &Memo| (m.args.len(), m.reads.len(), m.writes.len(), m.uses.len(), m.names.len(), m.kinds.len());
-    if size(e) != size(n) || e.stand != n.stand {
+    if size(e) != size(n) || e.stand != n.stand || (e.end, &e.ops) != (n.end, &n.ops) {
         return None;
     }
     let same_writes = e.writes.iter().zip(&n.writes).all(|((s, b, g), (t, c, h))| {
@@ -1553,6 +1622,8 @@ impl Machine<'_> {
                         counts: self.memo_counts(),
                         stand: self.stand(),
                         looks: self.natural.looks().into(),
+                        ends: self.natural.ends(),
+                        ops: self.memo_ops.len(),
                         breaks: self.text_breaks,
                         facts: self.fact_lens(),
                         said: self.memo_said.len(),
@@ -2273,6 +2344,7 @@ impl Machine<'_> {
         }
         if floor.is_none() {
             self.memo_said.clear();
+            self.memo_ops.clear();
             // One more, so that a record of a path set aside knows that its part is gone.
             self.memo_uses_base += self.memo_uses.len() + 1;
             self.memo_uses.clear();
@@ -2662,11 +2734,16 @@ impl Machine<'_> {
     }
 
     fn stand(&self) -> Stand {
+        Stand { natural: Some(self.natural.shared()), ..self.stand_but_list() }
+    }
+
+    /// [`Machine::stand`] without the list, a large copy where it moved since the last.
+    fn stand_but_list(&self) -> Stand {
         let p = &self.prefixes;
         Stand {
             mode: (self.mode, self.list, self.material),
             page: (self.page_touched, self.page_grew),
-            natural: Some(self.natural.shared()),
+            natural: None,
             word: self.natural.peek().is_some_and(|n| n.pending.is_some()),
             tail: (self.main_tail, self.main_depth),
             after: self.env.after_len(),
@@ -3012,7 +3089,14 @@ impl Machine<'_> {
             let env = &self.env;
             let sieve = self.memos.sieves.entry(key).or_insert_with(|| Sieve::of(kept));
             let fits = sieve.candidates(|sym, value| read_print(value, env.peek(sym)));
-            rest.iter().rposition(|m| fits.contains(&Rc::as_ptr(m)) && self.stands(m, args, stand, places))?
+            // Many variants read alike and differ in the list alone: it is compared before the reads.
+            // No look: where it says no the call runs, and that run looks itself.
+            let alike = |m: &Rc<Memo>| {
+                let closes = m.rest.as_ref().is_some_and(|r| r.0.is_some());
+                m.stand.fits(stand.get_or_init(|| self.stand()), closes, m.end)
+            };
+            rest.iter()
+                .rposition(|m| fits.contains(&Rc::as_ptr(m)) && alike(m) && self.stands(m, args, stand, places))?
         };
         let mut memo = kept[at].clone();
         if memo.carried {
@@ -3191,6 +3275,115 @@ impl Machine<'_> {
         (self.file_call, self.project_site, self.typed_at)
     }
 
+    /// Does `command`, for the records around it as one step of its own ([`ListOp`]).
+    pub(crate) fn list_op(&mut self, command: ListCommand) {
+        let run = |m: &mut Self| match command {
+            Some((p, by, span)) => m.obey(p, by, span),
+            None => m.word_ended(),
+        };
+        if !self.env.memo_recording() {
+            return run(self);
+        }
+        let around = |m: &Self| Around {
+            stand: m.stand_but_list(),
+            counts: m.memo_counts(),
+            looks: [m.natural.looks(), m.natural.ends()],
+            logs: m.env.memo_at(),
+        };
+        let input = |m: &Self| (m.input.len(), m.input.last().map(frame_mark), m.env.group_level());
+        let (from, before, read, quiet) = (self.memo_ops.len(), around(self), input(self), self.adds_no_tokens());
+        run(self);
+        // The word it ended itself is part of it.
+        self.memo_ops.truncate(from);
+        let after = around(self);
+        let (mut was, now) = (before.counts.clone(), &after.counts);
+        (was.said[7], was.side) = (now.said[7], now.side);
+        let plain = quiet && was == *now && input(self) == read && self.exact();
+        self.memo_ops.push(ListOp { command, around: [before, after], raise: self.raise(), level: read.2, plain });
+    }
+
+    /// Whether the paragraph being set brings no `\vadjust` breaks, which its end gives back as tokens.
+    fn adds_no_tokens(&self) -> bool {
+        self.natural.peek().is_none_or(|n| n.forced[0].is_none())
+    }
+
+    /// How a run since `start` that now counts and stands so used the list: `want` is where a run
+    /// that left all as it was stands. `None` where it changed more than its [`ListOp`]s did.
+    /// Lemma: on a list alike where the run looked, the commands alone give what the run gave.
+    /// They are done after its writes, so none may read or write what the run wrote, nor may the run
+    /// read what they wrote; and a look at the list's end after one ended the paragraph is
+    /// a look at all of the list, which decides that end.
+    fn list_ops(&self, start: &MemoStart, mut counts: Counts, now: Stand, want: Stand) -> Option<OnList> {
+        let looks = [self.natural.looks(), self.natural.ends()];
+        let from = [start.looks.get(), start.ends];
+        if counts == start.counts && now == want {
+            return Some(OnList { looked: looks[0] != from[0], end: looks[1] != from[1], ..OnList::default() });
+        }
+        let ops = self.memo_ops.get(start.ops..).filter(|o| !o.is_empty())?;
+        let mut found = OnList::default();
+        let (mut at, mut seen, mut own) = (&start.stand, from, start.mark.at());
+        let (mut ended, mut run_reads, mut run_writes, mut shown) = (false, Vec::new(), Vec::new(), 0);
+        for op in ops {
+            let [before, after] = &op.around;
+            // A look between two of them may have changed the list: no command did that.
+            let alone = seen[0] == before.looks[0] && at.on_list(&before.stand);
+            if !op.plain || op.level != start.context.1 || op.raise != start.occ.0 || !alone {
+                return None;
+            }
+            found.looked |= ended && seen[1] != before.looks[1];
+            found.end |= seen[1] != before.looks[1];
+            // What the run saw of the list hangs on what the commands before that look read.
+            shown = if seen != before.looks { found.reads.len() } else { shown };
+            ended |= !matches!(op.command, None | Some((crate::engine::builtins::Primitive::Typeset(_), ..)));
+            let [reads, writes] = self.env.memo_between([own, before.logs])?;
+            run_reads.extend(reads);
+            run_writes.extend(writes);
+            let [reads, writes] = self.env.memo_between([before.logs, after.logs])?;
+            found.reads.extend(reads);
+            found.writes.extend(writes);
+            // Wrapping: a paragraph's end may take a mark away.
+            let less = |now: u64, after: u64, before: u64| now.wrapping_sub(after.wrapping_sub(before));
+            counts.said[7] =
+                less(counts.said[7] as u64, after.counts.said[7] as u64, before.counts.said[7] as u64) as usize;
+            counts.side = less(counts.side, after.counts.side, before.counts.side);
+            (at, seen, own) = (&after.stand, after.looks, after.logs);
+            found.ops.push(op.command);
+        }
+        if seen[0] != looks[0] {
+            return None;
+        }
+        found.looked |= (ended || ops.len() > crate::engine::mode::TAIL) && seen[1] != looks[1];
+        found.end |= seen[1] != looks[1];
+        shown = if seen != looks { found.reads.len() } else { shown };
+        let mut shown: Vec<u32> = found.reads[..shown].to_vec();
+        shown.sort_unstable();
+        let [reads, writes] = self.env.memo_between([own, self.env.memo_at()])?;
+        run_reads.extend(reads);
+        run_writes.extend(writes);
+        for v in [&mut run_reads, &mut run_writes, &mut found.reads, &mut found.writes] {
+            v.sort_unstable();
+            v.dedup();
+        }
+        let apart = |a: &[u32], b: &[u32]| a.iter().all(|s| b.binary_search(s).is_err());
+        let rest = Stand {
+            mode: now.mode,
+            page: now.page,
+            natural: now.natural.clone(),
+            word: now.word,
+            tail: now.tail,
+            ..want
+        };
+        let alone = counts == start.counts
+            && at.on_list(&now)
+            && now == rest
+            && apart(&found.reads, &run_writes)
+            && apart(&found.writes, &run_writes)
+            && apart(&found.writes, &run_reads);
+        // A name the run read too, or what it saw hangs on, stays one of its reads.
+        found.reads.retain(|s| run_reads.binary_search(s).is_err() && shown.binary_search(s).is_err());
+        alone.then_some(found)
+    }
+
     /// The effect a run of `rec` keeps: its assignments, what it read, and the state it stood in.
     /// A run that read what it could not know keeps nothing.
     fn memo_effect(&mut self, rec: &CallRec, start: &MemoStart, steps: u64, rest: Option<Rest>) -> Option<Memo> {
@@ -3202,9 +3395,8 @@ impl Machine<'_> {
         if now.said[1] != start.counts.said[1] && self.occurrences_move(start) {
             now.said[1] = start.counts.said[1];
         }
-        if now != start.counts {
-            return None;
-        }
+        let counts = now;
+        let said = self.said_again(start)?;
         // Where the caller's group is now: the run may have left groups open in it.
         let closed = matches!(rest, Some((Some(_), _)));
         let depth = if closed { self.env.depth() } else { rec.depth };
@@ -3215,12 +3407,14 @@ impl Machine<'_> {
             // A group's `\aftergroup` list only grows, and only its end reads it.
             _ => Stand { after: now.after.max(start.stand.after), ..start.stand.clone() },
         };
-        if now != want {
+        let after = if closed { Vec::new() } else { self.env.after_from(depth, start.stand.after).to_vec() };
+        let opens = self.env.opened_since(depth)?;
+        let list = self.list_ops(start, counts, now, want)?;
+        // A replay would do the commands inside the groups it opens, and its other deeds before them.
+        let deeds = said.iter().any(|s| matches!(s, SaidAgain::Did(..)));
+        if !list.ops.is_empty() && (deeds || !opens.groups.is_empty()) {
             return None;
         }
-        let opens = self.env.opened_since(depth)?;
-        let said = self.said_again(start)?;
-        let after = if closed { Vec::new() } else { self.env.after_from(depth, start.stand.after).to_vec() };
         // A replay gives them to the group it stands in, before it opens any.
         if !after.is_empty() && !opens.groups.is_empty() {
             return None;
@@ -3230,10 +3424,16 @@ impl Machine<'_> {
         if !self.env.logged_since(start.assignments) || self.facts_mine(start) {
             return None;
         }
-        let (reads, kinds, logged, pre, [globals, locals]) = self.env.memo_since(start.mark)?;
+        let (mut reads, mut kinds, logged, pre, [globals, locals]) = self.env.memo_since(start.mark)?;
+        // What its list commands wrote they write again, and what they read they read again.
+        reads.retain(|r| list.reads.binary_search(&r.0).is_err());
+        kinds.retain(|r| list.reads.binary_search(r).is_err());
         // What it assigned outside the groups it left open, then in each.
         let mut writes = vec![Vec::new(); opens.groups.len() + 1];
         for sym in self.env.recent_since(rec.assigned) {
+            if list.writes.binary_search(&sym.0).is_ok() {
+                continue;
+            }
             // Saved by a group it left open: each group's value stands in the save stack, with the
             // level and time it was set at (tex.web § 276), down to the first from before the run.
             if let Some(saved) = opens.saved.get(&sym.0) {
@@ -3333,6 +3533,10 @@ impl Machine<'_> {
         if opened.iter().any(|o| self.own_file(o.2.file) && !rec.code.replacement_text.iter().any(|t| t.span == o.2)) {
             return None;
         }
+        // The commands it did on the list stand there too.
+        carried.extend(list.ops.iter().flatten().map(|c| c.2).filter(|s| s.line > 0 && self.own_file(s.file)));
+        carried.sort_unstable_by_key(|s| span_key(*s));
+        carried.dedup();
         let none = carried.is_empty() && vars.is_empty();
         let spots =
             |t: &mut dyn Iterator<Item = &Token>| if none { Spots::default() } else { Spots::of(t.map(|t| t.span)) };
@@ -3380,12 +3584,19 @@ impl Machine<'_> {
         let boxes = boxes.collect();
         // What it met at a token a pinned read holds is met where that token stands.
         carried.extend(uses.iter().filter_map(|(u, _)| match *u {
-            Use::Type(at, _) | Use::Slot(at, _) | Use::Expansion(at, _) => held.has(&at).then_some(at),
+            Use::Type(at, _) | Use::Slot(at, _) | Use::Expansion(at, ..) => held.has(&at).then_some(at),
             Use::Definition(..) => None,
         }));
         carried.sort_unstable_by_key(|s| span_key(*s));
         carried.dedup();
         let fixed = carried.iter().filter(|s| code.has(s)).copied().collect();
+        let mut makers: Vec<Sym> = reads.iter().map(|r| Sym(r.0)).collect();
+        makers.sort_unstable();
+        let met: std::collections::BTreeSet<Sym> = uses
+            .iter()
+            .filter_map(|(u, _)| if let Use::Expansion(_, name, ..) = u { Some(*name) } else { None })
+            .collect();
+        makers.retain(|name| met.contains(name));
         Some(Memo {
             met: Met::default(),
             opens: opened.into(),
@@ -3399,9 +3610,11 @@ impl Machine<'_> {
             args: rec.args.clone(),
             // A run that never looked at the list holds on any.
             stand: Stand {
-                natural: start.stand.natural.clone().filter(|_| self.natural.looks() != start.looks.get()),
+                natural: start.stand.natural.clone().filter(|_| list.looked || list.end),
                 ..start.stand.clone()
             },
+            end: !list.looked,
+            ops: list.ops.into(),
             names: self.name_reads.list.iter_from(start.facts[11]).map(|r| r.name).collect(),
             reads,
             more: Vec::new(),
@@ -3420,6 +3633,7 @@ impl Machine<'_> {
             pinned,
             fixed,
             sites,
+            makers: makers.into(),
         })
     }
 
@@ -3454,6 +3668,7 @@ impl Machine<'_> {
         self.env.replay_reads(reads, &kinds, &memo.logged);
         let mut moved = Moved::of(&memo.args, args);
         moved.read(&places);
+        self.charge_to(call.1);
         for said in memo.said() {
             match said {
                 SaidAgain::Occurrence(kind, key, detail, at) => {
@@ -3474,16 +3689,17 @@ impl Machine<'_> {
             0 => memo.uses.clone(),
             _ => (memo.uses.iter())
                 .map(|&(u, n)| match u {
-                    Use::Expansion(at, name) => (Use::Expansion(moved.at(at), name), n),
+                    Use::Expansion(at, name, mode, tag) => (Use::Expansion(moved.at(at), name, mode, tag), n),
                     Use::Type(at, ty) => (Use::Type(moved.at(at), ty), n),
                     Use::Slot(at, p) => (Use::Slot(moved.at(at), p), n),
                     u => (u, n),
                 })
                 .collect(),
         };
+        let mut met = Vec::with_capacity(uses.len());
         for (i, &(key, n)) in uses.iter().enumerate() {
-            let (at, name) = match key {
-                Use::Expansion(at, name) => (at, name),
+            let (at, name, mode, tag) = match key {
+                Use::Expansion(at, name, mode, tag) => (at, name, mode, tag),
                 Use::Type(at, ty) => {
                     // [`Self::note_uses`] notes it below: noted here too, its count doubled with every replay in a replay.
                     crate::analysis::observe::typed(self, at, ty);
@@ -3502,8 +3718,14 @@ impl Machine<'_> {
             };
             let Some(fact) = self.met_fact(&memo, i, at, name) else { continue };
             let e = &mut self.out.facts.expansions[fact];
-            (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(self.mode));
+            (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(mode));
+            // The fact keeps the first vertex of the place.
+            let graph = &self.out.graph;
+            let first = e.node.filter(|&n| graph.vertex(n).map(|v| v.tag) == tag);
+            met.extend(tag.and_then(|tag| first.or_else(|| graph.find(at, name, tag))));
         }
+        let defs = memo.makers.iter().filter_map(|name| self.env.peek(name.0)).flat_map(|b| b.defs.iter().copied());
+        self.out.graph.met_again(met.into_iter(), defs);
         self.note_uses(&uses);
         for &name in memo.names.iter() {
             crate::analysis::observe::read_sym(self, name);
@@ -3532,6 +3754,12 @@ impl Machine<'_> {
                 let certain = self.def_certain(mac.as_deref());
                 let mac = mac.as_ref().map(|mac| moved_text(mac, &places));
                 self.site_rerun(at, self.out.facts.defs[at].span, certain, mac);
+            }
+        }
+        for &op in memo.ops.iter() {
+            match op {
+                Some((p, by, span)) => self.execute(p, by, places.get(&span).copied().unwrap_or(span)),
+                None => self.end_word(),
             }
         }
         let room = self.cfg.limits.facts.saturating_sub(self.out.facts.vars.len());
@@ -3690,10 +3918,12 @@ impl Machine<'_> {
             // of the cheap checks: reads that differ already say no without a look.
             &|| {
                 let stand = stand.get_or_init(|| self.stand());
-                if m.stand.natural.is_some() {
-                    self.natural.touch();
+                match m.stand.natural.is_some() {
+                    true if m.end => _ = self.natural.end(),
+                    true => self.natural.touch(),
+                    false => {}
                 }
-                m.stand.fits(stand, closes)
+                m.stand.fits(stand, closes, m.end) && (m.ops.is_empty() || self.exact() && self.adds_no_tokens())
             },
             &|| m.places(env, args).map(|p| places.replace(p)).is_some(),
             &|| !closes || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none(),
@@ -3701,7 +3931,7 @@ impl Machine<'_> {
                 let moved = Moved::of(&m.args, args);
                 m.sites.iter().all(|s| self.site_ready(s))
                     && m.uses.iter().enumerate().all(|(i, (u, _))| match *u {
-                        Use::Expansion(at, name) => {
+                        Use::Expansion(at, name, ..) => {
                             self.met_fact(m, i, moved.at(at), name).is_some()
                                 || m.sites.iter().any(|s| (s.at, s.name) == (at, name))
                         }
@@ -4085,11 +4315,12 @@ mod tests {
     #[test]
     fn uses_count_once_per_site_in_the_order_first_met() {
         let at = |line| Span { line, ..Span::default() };
-        let (a, b) = (Use::Expansion(at(1), Sym(7)), Use::Expansion(at(2), Sym(7)));
+        let mode = crate::engine::mode::Modes::HORIZONTAL;
+        let (a, b) = (Use::Expansion(at(1), Sym(7), mode, None), Use::Expansion(at(2), Sym(7), mode, None));
         let log = [(a, 2), (b, 1), (a, 3), (b, u32::MAX)];
         let counted = counted(&[&log[..1], &log[1..]]);
         assert_eq!(&counted[..], [(a, 5), (b, u32::MAX)], "sums per site, saturating, first met first");
         assert!(a.slot() < 256 && b.slot() < 256);
-        assert_eq!(a.slot(), Use::Expansion(at(1), Sym(7)).slot());
+        assert_eq!(a.slot(), Use::Expansion(at(1), Sym(7), mode, None).slot());
     }
 }

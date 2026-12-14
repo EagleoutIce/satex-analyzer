@@ -661,11 +661,16 @@ impl Machine<'_> {
             self.leak_call_summaries();
         }
         let int = |n: i64| Some(Value::Int(n));
-        // What the lists, the input, the clock or the conditionals say: no
-        // kept effect holds it.
+        // What the input, the clock or the conditionals say: no kept effect holds it. What the list
+        // ends in, one does: its last item, the mode and whether the page holds anything are
+        // compared where it replays (`Stand` in `machine::calls`).
         if !matches!(
             item,
-            L::EtexVersion
+            L::Skip
+                | L::Kern
+                | L::Penalty
+                | L::NodeType
+                | L::EtexVersion
                 | L::PdftexVersion
                 | L::XetexVersion
                 | L::LuatexVersion
@@ -693,7 +698,7 @@ impl Machine<'_> {
             // etex.ch: 0 a character, 7 a ligature, 11 glue, 12 a kern, 13 a
             // penalty, read off the tail of the list.
             L::NodeType => {
-                let n = (*self.natural)?;
+                let n = (*self.natural.end())?;
                 // A word being set ends in its character (tex.web § 1034).
                 let (tail, ligature) = match n.pending {
                     Some(_) => (crate::engine::mode::Last::Char(None), None),

@@ -4,6 +4,15 @@ use super::*;
 
 impl Machine<'_> {
     pub fn execute(&mut self, p: Primitive, by: Sym, span: Span) {
+        use crate::engine::builtins::{ModeCmd, Typeset};
+        // Commands without operands whose work is all on the list: a kept effect does them again.
+        match p {
+            Primitive::Mode(ModeCmd::Par) | Primitive::Typeset(Typeset::Plain) => self.list_op(Some((p, by, span))),
+            _ => self.obey(p, by, span),
+        }
+    }
+
+    pub(crate) fn obey(&mut self, p: Primitive, by: Sym, span: Span) {
         self.drop_prefixes(Some(p));
         self.forget_main_tail(p);
         self.align_peek(p, by);

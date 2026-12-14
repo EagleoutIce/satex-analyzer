@@ -300,6 +300,7 @@ impl<'a> Machine<'a> {
             memo_carry: None,
             memo_stats: Default::default(),
             memo_said: Vec::new(),
+            memo_ops: Vec::new(),
             memo_uses: Vec::new(),
             memo_uses_open: 0,
             memo_uses_base: 0,

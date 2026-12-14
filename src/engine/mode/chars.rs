@@ -124,6 +124,14 @@ impl Machine<'_> {
     /// `\noboundary` came.
     pub(crate) fn end_word(&mut self) {
         // No look: whether a word waits is what a kept effect always needs (its stand's `word`).
+        if self.natural.peek().as_ref().is_none_or(|n| n.pending.is_none()) {
+            return;
+        }
+        self.list_op(None);
+    }
+
+    /// [`Machine::end_word`] where a word waits.
+    pub(crate) fn word_ended(&mut self) {
         let Some((font, c)) = self.natural.peek().as_ref().and_then(|n| n.pending) else { return };
         // The font is read once for the settling and the boundary.
         let (metrics, size, hyph) = self.char_font(font);
@@ -421,6 +429,8 @@ impl Machine<'_> {
     /// `\lastskip`, `\lastkern` or `\lastpenalty` of a list whose last item
     /// is known: zero unless it is of that kind (tex.web § 424).
     pub(crate) fn last_value(&mut self, removed: Removed) -> Option<Value> {
+        // Asked on the main list too: what it ends in hangs on this list once a paragraph ended.
+        let list = *self.natural.end();
         // The main vertical list: its last item, whether the page builder
         // took it or not. A penalty may have been the page break, which
         // makes it 10000 (tex.web § 1013), so `\lastpenalty` stays unknown.
@@ -430,7 +440,7 @@ impl Machine<'_> {
                 (_, tail) => tail.reads().value(removed),
             };
         }
-        let n = (*self.natural)?;
+        let n = list?;
         // tex.web §§ 1034-1036: the word being set is on the list already
         // and goes on after the expansion that asks, kerning with its next
         // character.

@@ -506,19 +506,28 @@ impl Packing {
 pub struct Looked<T> {
     value: T,
     looks: std::cell::Cell<u64>,
+    /// The looks at the list's end alone ([`Looked::end`]).
+    #[serde(default)]
+    ends: std::cell::Cell<u64>,
     /// The value at a count of looks, behind one pointer ([`Looked::shared`]).
     shared: std::cell::RefCell<Option<(u64, std::rc::Rc<T>)>>,
 }
 
 impl<T: Clone> Clone for Looked<T> {
     fn clone(&self) -> Self {
-        Self { value: self.value.clone(), looks: self.looks.clone(), shared: self.shared.clone() }
+        Self {
+            value: self.value.clone(),
+            looks: self.looks.clone(),
+            ends: self.ends.clone(),
+            shared: self.shared.clone(),
+        }
     }
 
     /// In place: a list's sizes take kilobytes, and each command's start saves them.
     fn clone_from(&mut self, other: &Self) {
         self.value.clone_from(&other.value);
         self.looks.set(other.looks());
+        self.ends.set(other.ends());
         let (mine, theirs) = (self.shared.get_mut(), other.shared.borrow());
         let same = matches!((&*mine, &*theirs), (Some(a), Some(b)) if a.0 == b.0 && std::rc::Rc::ptr_eq(&a.1, &b.1));
         if !same {
@@ -529,7 +538,7 @@ impl<T: Clone> Clone for Looked<T> {
 
 impl<T> Looked<T> {
     pub fn new(value: T) -> Self {
-        Self { value, looks: Default::default(), shared: Default::default() }
+        Self { value, looks: Default::default(), ends: Default::default(), shared: Default::default() }
     }
 
     /// The value behind a pointer, without counting a look: the same pointer while
@@ -560,6 +569,16 @@ impl<T> Looked<T> {
         self.looks.get()
     }
 
+    /// The value for a reader of its end alone ([`Natural::ends_alike`]): counted apart.
+    pub fn end(&self) -> &T {
+        self.ends.set(self.ends.get() + 1);
+        &self.value
+    }
+
+    pub fn ends(&self) -> u64 {
+        self.ends.get()
+    }
+
     /// Counts a look, as a replay of a run that looked does.
     pub fn touch(&self) {
         self.looks.set(self.looks.get() + 1);
@@ -573,6 +592,7 @@ impl<T> Looked<T> {
     {
         self.value.clone_from(&other.value);
         self.looks.set(self.looks().max(other.looks()) + 1);
+        self.ends.set(self.ends().max(other.ends()) + 1);
     }
 }
 
@@ -944,6 +964,35 @@ impl Natural {
         self.tail[0] = item;
         self.ligature = None;
         self.held = self.held.saturating_add(1);
+    }
+
+    /// Whether `\lastskip` and relatives say the same of both lists, after the same items were
+    /// taken off too: all but the sums along the list and the paragraph, which neither reads.
+    pub(crate) fn ends_alike(&self, other: &Natural) -> bool {
+        let end = |n: &Natural| Natural {
+            along: Dim::ANY,
+            height: Dim::ANY,
+            depth: Dim::ANY,
+            wide: Dim::ANY,
+            first: None,
+            prior: false,
+            held: n.held.min(TAIL as u8 + 1),
+            undo: Default::default(),
+            solid: 0,
+            line: None,
+            forced: Default::default(),
+            space_factor: None,
+            prev_depth: None,
+            para: Para::default(),
+            // Which character only `\/` asks, with a look at all of the list.
+            tail: n.tail.map(|l| if matches!(l, Last::Char(_)) { Last::Char(None) } else { l }),
+            ligature: n.ligature.map(|l| u32::from(l != 0)),
+            ..*n
+        };
+        // Copies are large: most lists that differ do so here.
+        (self.pending, self.tail.map(|l| std::mem::discriminant(&l)))
+            == (other.pending, other.tail.map(|l| std::mem::discriminant(&l)))
+            && end(self) == end(other)
     }
 
     /// An item came off the list. What it uncovers past the window comes

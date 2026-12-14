@@ -758,6 +758,13 @@ pub struct MemoMark {
     locals: usize,
 }
 
+impl MemoMark {
+    /// The mark as [`Env::memo_at`] gives one.
+    pub fn at(&self) -> [usize; 3] {
+        [self.reads, self.globals, self.locals]
+    }
+}
+
 /// A binding's kind: whether it is an `\outer` macro, its primitive, and whether it is
 /// undefined (0), unknown (1) or anything else (2).
 pub type Kind = (bool, Option<crate::engine::builtins::Primitive>, u8);
@@ -1887,7 +1894,27 @@ impl Env {
         }
     }
 
-    /// The innermost open record begins at `floor` again; `None` stops the log.
+    /// Where the logs stand as a list operation begins or ends. The next read is logged even
+    /// where the last one was the same: each side has all its own.
+    pub fn memo_at(&self) -> [usize; 3] {
+        self.rows.begin(MEMO);
+        let memo = self.memo.borrow();
+        [memo.reads.len(), memo.globals.len(), memo.locals.len()]
+    }
+
+    /// The names read and those written between two [`Env::memo_at`], sorted.
+    pub fn memo_between(&self, [from, to]: [[usize; 3]; 2]) -> Option<[Vec<u32>; 2]> {
+        let memo = self.memo.borrow();
+        let mut reads: Vec<u32> = memo.reads.get(from[0]..to[0])?.iter().map(|&r| r as u32 & !PARTS).collect();
+        let mut writes = memo.globals.get(from[1]..to[1])?.to_vec();
+        writes.extend(memo.locals.get(from[2]..to[2])?);
+        for v in [&mut reads, &mut writes] {
+            v.sort_unstable();
+            v.dedup();
+        }
+        (!memo.full).then_some([reads, writes])
+    }
+
     /// Whether a call is being recorded for a kept effect.
     pub fn memo_recording(&self) -> bool {
         self.logs.get() & MEMO != 0
