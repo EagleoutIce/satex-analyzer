@@ -117,6 +117,11 @@ fn workflows_have_least_rights_and_run_fixed_code() {
         for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
             let piped = ["| sh", "| bash", "| tar"].iter().any(|p| line.contains(p));
             assert!(!(line.contains("curl") && piped), "{name:?} runs a download unchecked: {}", line.trim());
+            // an action by its commit: a tag can be moved to other code
+            let used =
+                line.split("uses: ").nth(1).and_then(|u| u.split('@').nth(1)).map(|r| r.split(' ').next().unwrap());
+            let fixed = |r: &str| r.len() == 40 && r.chars().all(|c| c.is_ascii_hexdigit());
+            assert!(used.is_none_or(fixed), "{name:?} uses an action by a name: {}", line.trim());
             let build = ["cargo build", "cross build", "cargo publish"].iter().any(|b| line.contains(b));
             assert!(!build || line.contains("--locked"), "{name:?} builds without the lock file: {}", line.trim());
         }
