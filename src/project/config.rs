@@ -758,6 +758,11 @@ pub struct CompileConfig {
     /// Seconds a build asked for by a page (`satex gui`, the playground's server) may run before
     /// the server stops it with every process it started. 0: no limit.
     pub timeout: u32,
+    /// Seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is
+    /// stopped. 0: no limit.
+    pub preview_timeout: u32,
+    /// The largest request the local page servers (`satex gui`, the playground's) take.
+    pub max_request: bytesize::ByteSize,
     /// A PDF viewer to open after a build: `none`, `auto` (the system's
     /// default opener), or a program. Only the user's own config sets it.
     #[serde(serialize_with = "user_only")]
@@ -776,6 +781,8 @@ impl Default for CompileConfig {
             snapshots: "day".into(),
             snapshot_hours: 8,
             timeout: 600,
+            preview_timeout: 120,
+            max_request: bytesize::ByteSize::mib(256),
             clock: "minute".into(),
             memoize: true,
             formats: 10,

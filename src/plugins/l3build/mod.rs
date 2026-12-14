@@ -410,7 +410,7 @@ fn evaluate(root: &Path, build: &str, defaults: Option<&Path>, seconds: u32) -> 
     let start = std::time::Instant::now();
     let late = || seconds > 0 && start.elapsed() >= std::time::Duration::from_secs(seconds.into());
     #[cfg(not(target_os = "emscripten"))]
-    let output = crate::cli::group::output_unless(&mut command, || late().then(String::new));
+    let output = crate::util::process::output_unless(&mut command, || late().then(String::new));
     #[cfg(target_os = "emscripten")]
     let output = command.output();
     let _ = std::fs::remove_file(&script);

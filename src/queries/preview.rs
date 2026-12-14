@@ -468,6 +468,8 @@ struct Plan {
     libs: Vec<String>,
     /// Each font sprite's preamble and picture, and whether XeTeX draws it (an OpenType font).
     fonts: BTreeMap<String, (String, &'static str, bool)>,
+    /// Seconds each TeX run may take (`compile.preview_timeout`).
+    timeout: u32,
 }
 
 /// The text a font's sample sets.
@@ -510,7 +512,7 @@ fn wanted(analysis: &Analysis) -> Plan {
         fonts.insert(format!("mathfont:{name}"), (preamble, MATH_SAMPLE, otf));
     }
     let names = arrows.chain(patterns).chain(shapes.map(|s| sprite(Stroke::Shape, &s))).chain(fonts.keys().cloned());
-    Plan { names: names.collect(), libs, fonts }
+    Plan { names: names.collect(), libs, fonts, timeout: analysis.settings.compile.preview_timeout }
 }
 
 /// The pgf and TikZ libraries the run loaded, by their files' names.
@@ -577,13 +579,13 @@ fn render(plan: &Plan, sheet: Option<&std::path::Path>) -> Option<BTreeMap<Strin
     );
     let mut svgs = BTreeMap::new();
     if !wanted.is_empty() {
-        svgs.extend(draw(&dir, &tikz, &wanted, &pictures, false)?);
+        svgs.extend(draw(&dir, &tikz, &wanted, &pictures, false, plan.timeout)?);
     }
     for (i, font) in fonts.iter().enumerate() {
         let (preamble, picture, xe) = &plan.fonts[font];
         let preamble = format!("\\documentclass{{article}}\\usepackage{{xcolor}}{preamble}");
         let (dir, one) = (dir.join(format!("font-{i}")), std::slice::from_ref(font));
-        svgs.extend(draw(&dir, &preamble, one, &[picture.to_string()], *xe).unwrap_or_default());
+        svgs.extend(draw(&dir, &preamble, one, &[picture.to_string()], *xe, plan.timeout).unwrap_or_default());
     }
     let _ = std::fs::remove_dir_all(&dir);
     Some(svgs)
@@ -598,13 +600,14 @@ fn workspace(cache: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// Each of `pictures` on a page of its own after `preamble`, in `dir`, as the sprites `wanted`;
-/// by XeTeX (`xe`: an OpenType font), else by `latex`.
+/// by XeTeX (`xe`: an OpenType font), else by `latex`, each run stopped after `timeout` seconds.
 fn draw(
     dir: &std::path::Path,
     preamble: &str,
     wanted: &[String],
     pictures: &[String],
     xe: bool,
+    timeout: u32,
 ) -> Option<BTreeMap<String, String>> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).ok()?;
@@ -620,10 +623,17 @@ fn draw(
             .join("\n")
     );
     std::fs::write(dir.join("previews.tex"), tex).ok()?;
-    let run = |program: &str, args: &[&str]| std::process::Command::new(program).args(args).current_dir(dir).output();
+    // names the project chose stand in the source: nothing it writes may start a program or run on
+    let run = |program: &str, args: &[&str]| {
+        let start = std::time::Instant::now();
+        let late = || (timeout > 0 && start.elapsed().as_secs() >= timeout.into()).then(|| "out of time".to_string());
+        let mut command = std::process::Command::new(program);
+        crate::util::process::output_unless(command.args(args).current_dir(dir), late)
+    };
+    let quiet = ["-no-shell-escape", "-interaction=batchmode", "previews.tex"];
     match xe {
-        true => run("xelatex", &["-no-pdf", "-interaction=batchmode", "previews.tex"]).ok()?,
-        false => run("latex", &["-interaction=batchmode", "previews.tex"]).ok()?,
+        true => run("xelatex", &[&["-no-pdf"][..], &quiet].concat()).ok()?,
+        false => run("latex", &quiet).ok()?,
     };
     let output = if xe { "previews.xdv" } else { "previews.dvi" };
     // a page drawn: dvisvgm 2.6 (TeX Live 2019) ends well on an option it lacks

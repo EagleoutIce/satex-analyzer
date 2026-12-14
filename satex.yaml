@@ -837,6 +837,10 @@ compile:  # what satex compile runs and shows
     #! affects: speed
   timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it with every process it started. 0: no limit
     #! affects: speed
+  preview_timeout: 120  # seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped: what it would have drawn has no picture. 0: no limit
+    #! affects: speed
+  max_request: 256MiB  # the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included
+    #! affects: output
   clock: minute  # the clock a document may read: a satex build whose read files, searched directories and clock are as the last rested build left them runs no pass. minute (TeX's \time, sound) or day (assumes only \today reads it). A fixed clock (SOURCE_DATE_EPOCH with FORCE_SOURCE_DATE=1) never parts builds
     #! affects: speed
   memoize: true  # the satex build extracts memoize's externs itself between passes (memoize's TeX method, no shell escape, no Perl or Python module) and tells memoize not to. false: memoize extracts as the document says

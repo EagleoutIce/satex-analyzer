@@ -873,6 +873,48 @@ fn an_old_style_tip_s_picture_holds_the_tip() {
     assert!(sheets.any(|n| n.starts_with("previews-v3-") && n.ends_with(".json")), "no sheet in {}", dir.display());
 }
 
+/// Intuition: the pictures of a project's tips are set by a real TeX run on names the project chose,
+/// so that run may start no program and may not go on for ever. The hole: it was started without
+/// `-no-shell-escape` and waited for without a limit.
+#[test]
+#[cfg(unix)]
+fn a_preview_run_starts_no_program_and_ends() {
+    use std::os::unix::fs::PermissionsExt;
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-preview-run-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    // a TeX that never ends on the project's tip, and draws nothing else
+    let log = dir.join("log");
+    let tex = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\ngrep -q satexprobe previews.tex && exec sleep 300\nexit 1\n",
+        log.display()
+    );
+    for name in ["latex", "xelatex", "dvisvgm"] {
+        std::fs::write(dir.join("bin").join(name), &tex).unwrap();
+        std::fs::set_permissions(dir.join("bin").join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\pgfarrowsdeclare{satexprobe}{satexprobe}{}{}\n\
+                \\begin{document}\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), text).unwrap();
+    let path = format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    let start = std::time::Instant::now();
+    let run = crate::support::satex()
+        .args(["--set", "compile.preview_timeout=1", "query", "previews", "-f", "doc.tex"])
+        .env("PATH", path)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let asked = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!asked.is_empty(), "{run:?}");
+    for line in asked.lines().filter(|l| l.contains("previews.tex")) {
+        assert!(line.contains("-no-shell-escape"), "{line}");
+    }
+    assert!(start.elapsed().as_secs() < 250, "{:?}", start.elapsed());
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// `\draw[-Ki`: a key TikZ reads as arrows offers the tips of a library not
 /// loaded yet, and picking one loads it.
 #[test]

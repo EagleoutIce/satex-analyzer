@@ -622,6 +622,14 @@
             "speed"
           ]
         },
+        "max_request": {
+          "default": "256.0 MiB",
+          "description": "the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included",
+          "type": "string",
+          "x-affects": [
+            "output"
+          ]
+        },
         "memoize": {
           "default": true,
           "description": "the satex build extracts memoize's externs itself between passes (memoize's TeX method, no shell escape, no Perl or Python module) and tells memoize not to. false: memoize extracts as the document says",
@@ -647,6 +655,15 @@
           "type": "integer",
           "x-affects": [
             "output"
+          ]
+        },
+        "preview_timeout": {
+          "default": 120,
+          "description": "seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped: what it would have drawn has no picture. 0: no limit",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
           ]
         },
         "skip": {

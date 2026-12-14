@@ -5,6 +5,7 @@ pub(crate) mod digest;
 pub mod equiv;
 pub mod keys;
 pub(crate) mod markdown;
+pub mod process;
 pub mod progress;
 pub mod timing;
 

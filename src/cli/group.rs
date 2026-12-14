@@ -6,24 +6,9 @@
 //! group whole ([`end`]). The kernel tells the leader when its starter ends, however it ends
 //! (`PR_SET_PDEATHSIG`, Linux), and a `satex compile` that leads a group ends the group with
 //! itself ([`die_together`]). Unix only: elsewhere a build ends as a single process.
-use std::process::{Child, Command};
+use std::process::Command;
 
-/// `command` as the leader of a new process group, told (SIGTERM) when this process ends.
-pub fn lead(command: &mut Command) {
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    #[cfg(target_os = "linux")]
-    // SAFETY: runs between fork and exec, where only async-signal-safe calls are allowed:
-    // `prctl` is one and touches no memory of the parent.
-    unsafe {
-        std::os::unix::process::CommandExt::pre_exec(command, || {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
-    }
-    #[cfg(not(unix))]
-    let _ = command;
-}
+pub use crate::util::process::{end, lead, output_unless};
 
 /// `command` without the descriptors this process was handed, but its standard three: a helper
 /// that outlives who started it (a format dump, an analysis aside, a warm engine and its reaper)
@@ -43,52 +28,6 @@ pub fn alone(command: &mut Command) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = command;
-}
-
-/// Ends the group `child` leads ([`lead`]) and waits for the child.
-pub fn end(child: &mut Child) {
-    #[cfg(unix)]
-    // SAFETY: `killpg` only sends a signal. The child is not waited for yet, so its number
-    // still names it and the group it leads, never a later process.
-    unsafe {
-        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-/// `command`'s output, unless `stop` gives a reason first: then it is killed with every process
-/// it started ([`end`]), and the reason is the error.
-pub(crate) fn output_unless(
-    command: &mut Command,
-    stop: impl Fn() -> Option<String>,
-) -> std::io::Result<std::process::Output> {
-    use std::process::Stdio;
-    lead(command);
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    // read both pipes meanwhile: a full pipe would stall the child
-    let pipe = |p: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            p.map(|mut p| p.read_to_end(&mut bytes));
-            bytes
-        })
-    };
-    let out = pipe(child.stdout.take().map(|p| Box::new(p) as _));
-    let err = pipe(child.stderr.take().map(|p| Box::new(p) as _));
-    let mut pause = std::time::Duration::from_millis(1);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if let Some(why) = stop() {
-            end(&mut child);
-            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, why));
-        }
-        std::thread::sleep(pause);
-        pause = (pause * 2).min(std::time::Duration::from_millis(20));
-    };
-    Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
 }
 
 /// For a build (`satex compile`): when this process leads its group (started by [`lead`], or a
