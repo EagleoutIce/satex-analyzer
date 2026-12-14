@@ -595,7 +595,9 @@ interface Stream {
   const KIND: Record<string, string> = { mand: 'mandatory', opt: 'optional', emb: 'an embellishment' };
   /** The ⟨…⟩ placeholders of a syntax or usage line as chips that explain themselves;
    * `kinds` colors ⟨argN⟩ as `usage` found it. */
-  const slots = (html: string, kinds: Record<string, string> = {}) => html.replace(/⟨([^⟩<]+)⟩/g, (m, n) => slot(n, kinds[n]));
+  const slots = (html: string, kinds: Record<string, string> = {}) => html.replace(/⟨([^⟩<]+)⟩/g, (m, n, at: number) =>
+    // a named one (`{⟨text⟩}`) has its kind from the bracket before it, as ⟨argN⟩ has
+    slot(n, kinds[n] ?? (/\{(?:<\/span>)?$/.test(html.slice(0, at)) ? 'mand' : /\[(?:<\/span>)?$/.test(html.slice(0, at)) ? 'opt' : undefined)));
   /** A usage line, as the hover writes it (`\cs*{⟨arg1⟩}[⟨arg2⟩]`) or as explain's
    * `effective` (`\cs{1}[2](3)?`), TeX-colored: each argument a ⟨argN⟩ chip in its
    * kind's color, read off its delimiters: […] or a trailing ? optional, c{…}? an
@@ -604,7 +606,18 @@ interface Stream {
     const kinds: Record<string, string> = {};
     types = { ...types };
     let n = 0;
-    const marked = String(text ?? '').replace(/([{[(<]?)(⟨arg(\d+)⟩|\d)(?:: ([^}\])>⟩]+))?([}\])>]?)(\??)/g, (m: string, open: string, arg: string, k: string, ty: string, close: string, opt: string, at: number, all: string) => {
+    // an argument with a default shows the default in its brackets (`\y[0]{2}`, `\x[foo]{2}`): the number after it
+    // says it is an argument, and not text the command requires
+    const numbered = String(text ?? '').replace(/([{[(<])(\d)(?=[}\])>])|\[([^\]⟨⟩]*)\]/g, (m: string, open: string, d: string, dflt: string, at: number, all: string) => {
+      if (d && +d === n + 1) { n = +d; return m; }
+      if (m[0] !== '[') return m;
+      const next = /[{[(<](\d)[}\])>]/.exec(all.slice(at + (d ? 3 : m.length)));
+      if (!next || +next[1]! !== n + 2) return m;
+      n++;
+      return d ? `[${n}` : `[${n}]`;
+    });
+    n = 0;
+    const marked = numbered.replace(/([{[(<]?)(⟨arg(\d+)⟩|\d)(?:: ([^}\])>⟩]+))?([}\])>]?)(\??)/g, (m: string, open: string, arg: string, k: string, ty: string, close: string, opt: string, at: number, all: string) => {
       if (!k && (!open || !close || +arg !== n + 1)) return m;
       n = k ? +k : n + 1;
       if (ty) types[`arg${n}`] = ty;

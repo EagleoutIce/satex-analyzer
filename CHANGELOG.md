@@ -35,6 +35,12 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **The playground ships the package caches its examples use.** The site build lost some of them, so TikZ, beamer and others were read again in the browser.
 - `fix` **The buttons over a forest node stay in place.** A feature model's toggles appear beside them and no longer push another button under the pointer.
 - `fix` **Bold text typed on the page has the page's size.** A letter missing from the page's bold font was drawn up to 5 % too large.
+- `fix` **Escape closes a gutter marker's menu.** With the cursor in the editor the key went there, and the menu stayed open over the page.
+- `fix` **A reference's list opens while a run is busy.** When no kept label fit the letter typed, the list stayed shut even after the new labels came.
+- `fix` **The command line lists commands after `explain \`.** The document's own come first again.
+- `fix` **A hover names every argument after one with a default.** `\newcommand` showed `[0][2]{3}`.
+- `fix` **The landing page's thesis example marks its own findings.** Those of its chapter were drawn on the wrong file's lines.
+- `fix` **The landing page no longer jumps while its pictures load.** Each keeps its room from the start.
 - `fix` **The Font and size view fits a phone screen.** A long package row wraps instead of running past the right edge.
 - `fix` **The playground's LuaTeX and ConTeXt kernels work when chosen first.** Four files were only in the XeTeX download, so without it the kernel was read anew in the browser and did not come to an end. Each download now holds all its kernel needs.
 - `fix` **Building a kernel always ends.** The budget per source line was off while LaTeX itself was read, so a build on unknown values (LuaTeX with `lua.run: false`) went on for many minutes. `limits.format_line_steps` now ends it at the stuck line, and the run says so.

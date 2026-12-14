@@ -1108,9 +1108,12 @@
   /** How long a completion waits for the server before the kept commands answer (the server's answer still replaces them). */
   const INSTANT_MS = 50;
   /** `patient`: the server's own answer, never the kept items standing in (the Type mode's list asked again). */
+  /** Whether the last answer of `completions` was kept items, the server's still to come. */
+  let answerKept = false;
   function completions(position, start = position.character, place = null, file = uri(), patient = false) {
+    answerKept = false;
     const k = `${file}|${version}|${position.line}:${position.character}`, word = `${file}|${position.line}:${start}`;
-    if (running && lastItems?.length && lastWord === word && !patient) { keptShown = true; return lastItems; }
+    if (running && lastItems?.length && lastWord === word && !patient) { keptShown = answerKept = true; return lastItems; }
     if (place === '\\' && !scopeItems.has(file) && !prefetching) primeScope(file);
     // `\end{`: from the text alone, no wait for a busy run (endItems)
     if (place === 'end' && file === uri()) return endItems(editor.text(), offsetIn(editor.text(), { line: position.line, character: start }), file);
@@ -1122,7 +1125,7 @@
     const named = kept?.map((i) => i.label);
     const now = seeds ? [...(kept ?? []), ...seeds.filter((l) => !named?.includes(l)).map((label) => ({ label, kind: 17 }))] : kept ?? [];
     // the server is asked once the run ends, and an open list then takes its items (`refreshKept`)
-    if (running && kept && !patient) { keptShown = true; return now; }
+    if (running && kept && !patient) { keptShown = answerKept = true; return now; }
     if (!asked.has(k)) {
       asked.clear();
       asked.set(k, lsp('textDocument/completion', { textDocument: { uri: file }, position }).then((r) => {
@@ -1137,9 +1140,10 @@
     let early = running > 0;
     // an empty early answer opened no list: the server's items open it while the cursor stays put
     asked.get(k).then((r) => { if (!early || !k.endsWith(`|${version}|${position.line}:${position.character}`)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion && r.length) editor.complete?.(); });
-    if (early) return now;
+    if (early) { answerKept = true; return now; }
     // an empty answer (the server's last run has not read this place yet) leaves the kept items standing
-    return Promise.race([asked.get(k).then((r) => r.length ? r : now), new Promise((done) => setTimeout(() => { early = true; done(now); }, INSTANT_MS))]);
+    let first = true; // of the two: the later one changes nothing
+    return Promise.race([asked.get(k).then((r) => { if (first) answerKept = first = false; return r.length ? r : now; }), new Promise((done) => setTimeout(() => { early = true; if (first) { answerKept = true; first = false; } done(now); }, INSTANT_MS))]);
   }
   /** The last hover of each command, by file: shown at once while a run goes on. */
   const keptHovers = new Map();
@@ -1276,7 +1280,11 @@
         info: before === '\\' ? () => itemInfo(i) : i.documentation ? () => Object.assign(document.createElement('div'), { className: 'hover cm-item-card', innerHTML: card(i.documentation.value ?? i.documentation) }) : i.data?.key ? () => itemInfo(i, true) : undefined,
         apply: before === '\\' ? commandApply(i) : itemApply(i),
       });
-      return { from, to: edit ? Math.max(at(ctx.state.doc, edit.range.end), ctx.pos) : ctx.pos, filter: false, options: options(typed), update };
+      const shown = options(typed);
+      // kept items of which none fits what is typed open no list: the server's items open it when they come, also where
+      // this question was itself such a second one
+      if (!shown.length && answerKept) retryCompletion = true;
+      return { from, to: edit ? Math.max(at(ctx.state.doc, edit.range.end), ctx.pos) : ctx.pos, filter: false, options: shown, update };
     }
     /** previews.json's pictures once read (`paPreviews`): the list shows them where the server sent none. */
     let sheet = null;
@@ -3683,6 +3691,17 @@
     else if (dialog) { e.preventDefault(); if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close(); }
   });
 
+  // an open menu takes Escape before the editor, which keeps the key for itself when it has the focus;
+  // with the focus in the menu, the menu's own keys close it (a submenu first)
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || document.activeElement?.closest('.ctx')) return;
+    const menus = document.querySelectorAll('.ctx:not([hidden])');
+    if (!menus.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    menus.forEach((m) => { m.hidden = true; });
+  }, true);
+
   // ---------------------------------------------------------------- the Explain panel
 
   /** The command at the caret or under the mouse, explained live: what `satex explain`
@@ -5572,8 +5591,10 @@
     else if (cur.startsWith('-')) items = node.args.filter((f) => f.long).map((f) => [`--${f.long}`, f.help]);
     else if (node.name === 'explain') {
       // the commands in scope at the end of the open file, from the language server
-      const doc = editor.text().split('\n');
-      const found = await completions({ line: doc.length - 1, character: doc.at(-1).length });
+      // (asked at its last `\\`: past it, in plain text, the server has no command to offer)
+      const text = editor.text(), last = askablePlaces(text).get('\\');
+      if (last === undefined) { choices = []; return draw(); }
+      const p = pdfPos(text, last), found = await completions(p, p.character, '\\');
       if (ticket !== asking) return;
       items = rank(found, cur.replace(/^\\/, '')).map((i) => [`\\${i.label}`, i.detail]);
     } else if (node.name === 'fix') items = [...new Set((diagnostics[uri()] ?? []).filter((d) => d.fixes.some((f) => f.safety === 'safe')).map((d) => d.code))].map((c) => [c, manifest.rules[c]?.message]);

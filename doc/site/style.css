@@ -2344,7 +2344,8 @@ body:not(.show-lenses) .cm-lens-line { display: none; }
 .shot-win picture, .shot-win img { display: block; width: 100%; height: auto; }
 /* no capture taller than 30% of the window: the frame shrinks to it, centred, so several show at once */
 .shots > .shot .shot-win { width: fit-content; max-width: 100%; margin-inline: auto; }
-.shots > .shot .shot-win img { width: auto; max-width: 100%; max-height: 30vh; }
+/* as wide as the height limit lets it be, from the size the build writes: a picture not loaded yet has its room */
+.shots > .shot .shot-win img { width: min(var(--w) * 1px, var(--most, 30vh) * var(--w) / var(--h)); max-width: 100%; height: auto; }
 .shots > .shot .shot-video { max-height: 30vh; }
 /* a dialog stands on its own: no window around it, its own corners and shadow */
 /* two pages of one dialog: the first behind, up and left, the second over it */
@@ -2568,7 +2569,7 @@ header .hd-feedback:hover:not(:disabled) { background: var(--sunk); color: var(-
 /* a big row's frame: as wide as its capture, not the whole column, and a third taller than a card's */
 .shot-big .shot-stage { width: fit-content; max-width: 100%; justify-self: end; }
 .shot-big:nth-child(even of .shot-big) .shot-stage { justify-self: start; }
-.shots > .shot-big .shot-win img, .shots > .shot-big .shot-video { max-height: 39vh; }
+.shots > .shot-big { --most: 39vh; } .shots > .shot-big .shot-video { max-height: 39vh; }
 /* a card's tables (a length in every unit): equal columns, every table of the card as wide */
 .tip .md-table { table-layout: fixed; width: 100%; }
 .tip .md-table th, .tip .md-table td { overflow-wrap: anywhere; }

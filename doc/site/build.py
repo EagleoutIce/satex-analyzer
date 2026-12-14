@@ -1261,7 +1261,7 @@ def findings(satex, project, env, name, source):
     """The example's findings: ranges as the language server reports them, with the text
     each fix replaces."""
     # the language server's ranges: keyed on the whole binary
-    return memo(work_of(env), "findings", [name, source, tree_digest(project)],
+    return memo(work_of(env), "findings", [name, source, tree_digest(project), inspect.getsource(findings_run)],
                 lambda: findings_run(satex, project, env, name, source), key=BINARY, later=[])
 
 
@@ -1273,11 +1273,12 @@ def findings_run(satex, project, env, name, source):
     lines = source.splitlines()
     text = lambda p: lines[p["line"] - 1] if p["line"] - 1 < len(lines) else ""
     out = []
-    for d in (d for f in lsp for d in f.get("diagnostics", [])):
+    # the shown file's alone: an \input chapter's findings have no line here
+    for d in (d for f in lsp if urllib.parse.unquote(f["uri"]).endswith(f"/{name}") for d in f.get("diagnostics", [])):
         start, end = d["range"]["start"], d["range"]["end"]
         # the language server's code is the rule's number, its name in `data.rule`
         code = (d.get("data") or {}).get("rule") or d["code"]
-        row = next((r for r in rows if r["code"] == code and r["message"] == d["message"]), {})
+        row = next((r for r in rows if r["code"] == code and r["message"] == d["message"] and Path(r.get("path", name)).name == name), {})
         edits = [{"from": text(e["start"])[e["start"]["col"] - 1:e["end"]["col"] - 1] if e["start"]["line"] == e["end"]["line"] else "",
                   "to": e["replacement"]} for e in row.get("edits", []) if e.get("path", name) == name]
         sev = ["", "error", "warning", "info", "info"][d.get("severity", 3)]
@@ -2272,7 +2273,7 @@ def showcase(out, live):
                 if made := derive(video, "mp4"):
                     shutil.copy2(made, out / "showcase" / f"{vstem}.mp4")
             pics.append(f'<picture class="shot-{scheme}">{sources}'
-                        f'<img src="showcase/{stem}-{scheme}.png" width="{width}" height="{height}" alt="{alt if scheme == "light" else ""}" loading="lazy" decoding="async"></picture>')
+                        f'<img src="showcase/{stem}-{scheme}.png" width="{width}" height="{height}" style="--w:{width};--h:{height}" alt="{alt if scheme == "light" else ""}" loading="lazy" decoding="async"></picture>')
             # the video plays over its poster, the still: site.js loads it near the viewport, never under reduced motion
             if (src / f"{stem}-{scheme}.webm").exists():
                 # a demo loops over its first frame, the still: no gap and no jump when it starts over
