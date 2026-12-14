@@ -2449,6 +2449,114 @@ fn a_call_that_ends_early_replays_its_steps() {
     }
 }
 
+/// `\spin` (work enough to keep) and `defs`, then `uses` as the body.
+fn spun(defs: &str, uses: &str) -> String {
+    let spin = "\\def\\spin{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step}";
+    format!("\\documentclass{{article}}\n{COUNTING}{spin}{defs}\n\\begin{{document}}\n{uses}\n\\end{{document}}\n")
+}
+
+/// Intuition: a call whose last word looks at what follows it (`\@ifnextchar`, the
+/// `\ignorespaces` of a color change) does the same work whatever follows: only the look and
+/// what hangs on it differ. The replay stands for the work and leaves the looking word to read.
+/// Here it meets other text at each call, a space included. Bug class pinned: such a run read
+/// past its text, so it was never kept and all of `\section`, `\item` or `\color` ran at every use.
+#[test]
+fn a_call_that_looks_past_its_end_replays_up_to_the_look() {
+    if !installed() {
+        return;
+    }
+    let seen = "\\def\\seen{\\xdef\\got{\\got[\\meaning\\nx]}}\\def\\got{}";
+    for defs in [
+        "\\def\\a{\\spin\\futurelet\\nx\\seen}",
+        "\\def\\b{\\futurelet\\nx}\\def\\a{\\spin\\b\\seen}",
+        "\\def\\b#1{\\futurelet\\nx#1}\\def\\a{\\spin\\b\\seen}",
+        "\\def\\a{\\spin\\xdef\\got{\\got.}\\ignorespaces}",
+        "\\def\\a{\\spin\\let\\nx\\relax\\seen\\ignorespaces}",
+    ] {
+        let (on, off) = memo_on_off(&spun(&format!("{seen}{defs}"), "\\a x\\a x\\a y\\a  z\\a{}\\a[\\a\\a"));
+        assert!(on.call_memo[1] > 3, "{defs}: the later calls replay: {:?}", on.call_memo);
+        assert_eq!(on.tex_steps(), off.tex_steps(), "{defs}: {:?}", on.call_memo);
+        same_as_off(&on, &off, &["got"]);
+    }
+}
+
+/// Intuition: a call that computes for long and ends in letters (`\MakeUppercase`) does the same
+/// work wherever it stands, but its letters are set in the font and list of their place. The
+/// replay stands for the work and leaves the letters to read. Here the same call stands in two
+/// fonts, in a paragraph and at its start, in a box whose width tells the font, and with letters
+/// from its argument. Bug class pinned: the letters counted as something no replay does, so the
+/// whole computation ran at every use. A replay that set the first call's letters again would
+/// give `\wide` the first font's width and the text the first call's places.
+#[test]
+fn a_call_that_ends_in_letters_replays_its_work_and_sets_them_anew() {
+    if !installed() {
+        return;
+    }
+    let uses = "\\a{vu}\\a{vu}\n\n\\a{vu}, \\textbf{\\a{vu}}\\setbox0\\hbox{\\a{vu}}\\xdef\\wide{\\the\\wd0}\\setbox0\\hbox{\\bfseries\\Huge\\a{vu}}\\xdef\\huge@{\\the\\wd0}\n\n  \\a{vu}";
+    for defs in [
+        "\\def\\a#1{\\spin\\edef\\r{#1 w}\\r}",
+        "\\def\\a#1{\\spin\\edef\\r{AV #1}\\expandafter\\b\\expandafter{\\r}}\\def\\b#1{#1}",
+        "\\def\\a#1{\\spin V\\relax A#1 w}",
+    ] {
+        let defs = format!("\\catcode`\\@=11 {defs}");
+        let (on, off) = memo_on_off(&spun(&defs, uses));
+        assert!(on.call_memo[1] > 2, "{defs}: the later calls replay: {:?}", on.call_memo);
+        assert_ne!(text_of(&off, "wide"), text_of(&off, "huge@"), "{defs}: the fonts differ");
+        assert_eq!(on.tex_steps(), off.tex_steps(), "{defs}: {:?}", on.call_memo);
+        let text = |a: &Analysis| postcard::to_allocvec(&a.facts.text).expect("serializable");
+        assert!(text(&on) == text(&off), "{defs}: the text set differs");
+        same_as_off(&on, &off, &["wide", "huge@"]);
+    }
+}
+
+/// Intuition: the first half of an environment opens a group and leaves it open for the second.
+/// Its effect is what it assigned outside, the group, and what it assigned within: each group's
+/// end must give back what stood before it, at whatever level the replay stands. Names are set
+/// outside and inside, in two groups, globally inside, globally and then locally. Bug class
+/// pinned: such a run was never kept, so `\begin` and box openers ran at every use. A replay that
+/// put all assignments in one group would give `\mid` or `\after` the text of the inner group.
+#[test]
+fn a_call_that_leaves_groups_open_replays_them() {
+    if !installed() {
+        return;
+    }
+    let end = "\\xdef\\got{\\got[\\v\\w\\z\\g]}\\endgroup\\xdef\\got{\\got[\\v\\w\\z\\g]}\\endgroup\\xdef\\got{\\got[\\v\\w\\z\\g]}";
+    let names = "\\def\\got{}\\def\\v{0}\\def\\w{0}\\def\\z{0}\\def\\g{0}";
+    let sets = format!("{names}\\def\\fresh{{\\def\\v{{0}}\\def\\w{{0}}\\def\\z{{0}}\\def\\g{{0}}}}\\def\\e{{{end}}}");
+    for open in [
+        "\\def\\a{\\begingroup\\begingroup\\spin\\def\\v{1}}",
+        "\\def\\a{\\spin\\def\\v{1}\\begingroup\\def\\v{2}\\def\\w{2}\\begingroup\\def\\v{3}\\def\\z{3}}",
+        "\\def\\a{\\spin\\begingroup\\def\\v{1}\\gdef\\v{2}\\begingroup\\gdef\\g{1}\\def\\g{2}}",
+        "\\def\\a{\\begingroup\\def\\v{1}\\gdef\\v{2}\\def\\v{3}\\spin\\begingroup\\def\\v{4}}",
+        "\\def\\a{\\spin\\def\\v{1}\\gdef\\w{1}\\begingroup\\def\\w{2}\\begingroup\\def\\v{3}\\gdef\\v{4}}",
+        "\\def\\a{\\spin\\gdef\\v{1}\\def\\v{2}\\begingroup\\def\\v{3}\\begingroup\\def\\v{4}}",
+        "\\def\\b#1{\\def\\z{#1}}\\def\\a{\\spin\\begingroup\\def\\v{1}\\begingroup\\def\\v{2}\\b}",
+        "\\def\\a{\\spin\\begingroup\\def\\v{1}\\begingroup\\def\\v{2}\\futurelet\\nx\\relax}",
+    ] {
+        let uses = "\\fresh\\a x\\e \\fresh\\a x\\e \\fresh\\a x\\e {\\fresh\\a x\\e \\fresh\\a x\\e}\\xdef\\got{\\got\\v\\w}{{\\fresh\\a x\\e}\\xdef\\got{\\got\\v\\w}}";
+        let (on, off) = memo_on_off(&spun(&format!("{sets}{open}"), uses));
+        let both = open.contains("\\gdef\\v{1}\\def\\v{2}\\begingroup");
+        assert!(both || on.call_memo[1] > 2, "{open}: the later calls replay: {:?}", on.call_memo);
+        assert_eq!(on.tex_steps(), off.tex_steps(), "{open}: {:?}", on.call_memo);
+        same_as_off(&on, &off, &["got"]);
+    }
+}
+
+/// Intuition: outside every group a local assignment is a global one, so `\gdef` and then `\def`
+/// of one name leave one value there. The same call within a group leaves two: the group's end
+/// gives back the `\gdef`'s. Bug class pinned: the effect kept outside held the last value
+/// alone, as a global one, and its replay in a group left that value after the group.
+#[test]
+fn a_name_set_globally_then_locally_replays_in_a_group() {
+    if !installed() {
+        return;
+    }
+    let defs = "\\def\\a{\\spin\\gdef\\v{1}\\def\\v{2}}";
+    let (on, off) = memo_on_off(&spun(defs, "\\a\\a\\a{\\a\\xdef\\in{\\v}}\\xdef\\out{\\v}"));
+    assert_eq!((text_of(&off, "in"), text_of(&off, "out")), ("2".into(), "1".into()));
+    same_as_off(&on, &off, &["in", "out"]);
+}
+
 /// Intuition: two kept variants of a call that differ in one value it read and leave the same
 /// writes are one kept effect for either value, and each value gave the call's definition
 /// site another text (here a local `\edef` in a group, so no write shows it). The replay of
@@ -2715,7 +2823,7 @@ fn a_rerun_rejoins_past_an_aux_with_more_lines_while_it_carries_kept_effects() {
 /// Intuition: a run that interprets the kernel itself goes on into the document from the state a
 /// run that loads the kernel's cache starts from. The kernel's graph is dropped there, so nothing
 /// the kernel's run noted may name its vertices: what a site wrote in its last round, the lines
-/// `\\write` handed a file. A build whose first run interpreted the kernel then rejoins its
+/// `\write` handed a file. A build whose first run interpreted the kernel then rejoins its
 /// reruns exactly as one whose kernel was cached.
 /// Bug pinned: the kernel's site writes and written lines stayed (3 and 7, naming vertices of an
 /// 82k-vertex kernel graph in a 5k-vertex document): renumbering the first run's states lost

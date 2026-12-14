@@ -625,6 +625,14 @@ impl Shadow {
     }
 }
 
+/// What [`Env::opened_since`] gives: each group's kind and place, outermost first, and of each
+/// name they saved what it held before, with that binding's level and stamp, in the order saved.
+#[derive(Debug, Default)]
+pub struct Opened {
+    pub groups: Vec<(GroupKind, Span)>,
+    pub saved: LookupMap<u32, Vec<(Option<Binding>, u32, u64)>>,
+}
+
 /// Where a record's part of the [`MemoLog`] begins.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct MemoMark {
@@ -1814,7 +1822,33 @@ impl Env {
 
     /// `\aftergroup` tokens the innermost group holds.
     pub fn after_len(&self) -> usize {
-        self.marks.last().map_or(0, |m| m.after.len())
+        self.after_len_at(self.marks.len())
+    }
+
+    /// `\aftergroup` tokens the group `depth` groups deep holds.
+    pub fn after_len_at(&self, depth: usize) -> usize {
+        depth.checked_sub(1).and_then(|i| self.marks.get(i)).map_or(0, |m| m.after.len())
+    }
+
+    /// The groups open past `depth` and what they saved, where opening each again and assigning in
+    /// it makes it again: `\begingroup`s with no `\aftergroup` token and no category changed.
+    pub fn opened_since(&self, depth: usize) -> Option<Opened> {
+        let Some(marks) = self.marks.get(depth..).filter(|m| !m.is_empty()) else {
+            return (self.marks.len() == depth).then(Opened::default);
+        };
+        let plain = |m: &Mark| m.kind == GroupKind::SemiSimple && !m.many && m.nest.is_none() && m.after.is_empty();
+        if !marks.iter().all(plain) {
+            return None;
+        }
+        let mut out = Opened { groups: marks.iter().map(|m| (m.kind, m.opened)).collect(), ..Default::default() };
+        let mut journal = self.journal.clone();
+        while journal.len() > marks[0].journal {
+            let Entry::Meaning { sym, old, level, stamp, .. } = journal.pop()? else { return None };
+            out.saved.entry(sym).or_default().push((old, level, stamp));
+        }
+        // Popped newest first; kept in the order saved.
+        out.saved.values_mut().for_each(|v| v.reverse());
+        Some(out)
     }
 
     /// A read of `sym`'s meaning only, for the logs.

@@ -850,3 +850,21 @@ fn alignments_in_alignments_keep_their_own_templates() {
 \begin{tabular}{l|r@{x}p{2cm}}a&b&\begin{tabular}{cc}c&d\\e&f\end{tabular}\\\multicolumn{2}{c}{g}&h\end{tabular}\box0";
     agree("nestedalign", &doc("", body));
 }
+
+/// Where a call's last word looks at what follows, or the call leaves a group open, its effect is
+/// kept up to the look, with the group: the tier, which may run the call's last expansions, must
+/// end it at the same token. Bug class pinned: what is kept hangs on which tier met the call's end.
+#[test]
+fn effects_kept_up_to_a_look_or_with_open_groups_agree() {
+    let source = doc(
+        r"\newcount\n \def\look{\futurelet\nx\seen}\def\seen{\ifx\nx x\advance\n by 1 \fi}",
+        r"\def\w{\def\z{1}\def\y{\z\z}\advance\n by 1 \iftrue\expandafter\look\else\fi}
+\def\v{\def\z{1}\let\y\z\begingroup\advance\n by 1 \def\z{2}\iftrue\expandafter\look\fi}
+\def\u{\def\z{1}\let\y\z\begingroup\def\z{2}\iftrue\expandafter\ignorespaces\fi}
+\def\t#1{\def\z{1}\let\y\z\edef\x{#1 w}\iftrue\expandafter\x\fi}\t{vu}\t{vu}{\t{vu}} \t{vu}
+\w x\w x\w y\w z\v x\endgroup\v y\endgroup\v x\endgroup \u x\endgroup\u  y\endgroup\u z\endgroup \the\n",
+    );
+    let low = |cfg: &mut Config| cfg.limits.call_memo_steps = 5;
+    let of = |fast| run_set("look", &source, fast, low);
+    agree_of("look", of(true), of(false));
+}

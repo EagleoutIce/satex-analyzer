@@ -237,11 +237,17 @@ pub(crate) struct Memo {
     /// Names the run read at a call in the user's files ([`crate::analysis::observe::read_name`]),
     /// matched to the labels once the run ended: a replay reads them at its own call.
     names: Rc<[Sym]>,
+    /// What it assigned, and whether globally: the writes outside every group it left open, then
+    /// each such group's ([`Memo::opens`]).
     writes: Vec<(Sym, Binding, bool)>,
-    /// The box registers among `writes`, and whether set globally. They held no text and got none
+    /// The groups it opened and left open, outermost first: the index in `writes` of the first
+    /// assignment made in each, its kind and where it was opened. A replay opens it there.
+    #[serde(default)]
+    opens: Rc<[(u32, crate::engine::env::GroupKind, Span)]>,
+    /// The box registers among `writes`, by index. They held no text and got none
     /// ([`Machine::set_box_chars`]); where one holds text, a replay empties it.
     #[serde(default)]
-    boxes: Rc<[(i64, bool)]>,
+    boxes: Rc<[(u32, i64)]>,
     /// How it broke the text ([`crate::analysis::observe::breaks_since`]).
     #[serde(default)]
     breaks: u8,
@@ -311,6 +317,12 @@ impl Spots {
     fn has(&self, at: &Span) -> bool {
         self.lines >> (at.line % 64) & 1 == 1 && self.at.contains(at)
     }
+}
+
+/// Whether the main loop sets `t` as a letter, another character or a space.
+pub(super) fn is_text(t: &Token) -> bool {
+    use crate::engine::tex::{Catcode, Tok};
+    matches!(t.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other | Catcode::Space))
 }
 
 /// An order on places.
@@ -414,6 +426,7 @@ impl Memo {
             + size_of_val(&self.uses[..])
             + size_of_val(&self.names[..])
             + size_of_val(&self.writes[..])
+            + size_of_val(&self.opens[..])
             + size_of_val(&self.texts[..])
             + size_of_val(&self.vars[..])
             + self.rest.as_ref().map_or(0, |r| tokens(&r.1))
@@ -591,6 +604,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.colors == n.colors
         && (&e.pinned, &e.carried_spans, &e.fixed) == (&n.pinned, &n.carried_spans, &n.fixed)
         && e.sites == n.sites
+        && e.opens == n.opens
         && e.texts.len() == n.texts.len()
         && e.texts.iter().zip(n.texts.iter()).all(|(a, b)| {
             a.0 == b.0
@@ -1610,7 +1624,7 @@ impl Machine<'_> {
                 let clean = main
                     && intact
                     && !peeks
-                    && balanced
+                    && (balanced || self.env.group_level() > rec.groups)
                     && self.env.logged_since(rec.assigned)
                     && self.learn_forks == rec.forks_at;
                 self.end_memo_run(&rec, start, clean);
@@ -2211,23 +2225,104 @@ impl Machine<'_> {
                 _ => false,
             }
         {
-            let active = self.name(sym).strip_prefix(crate::engine::tex::ACTIVE).and_then(|c| c.chars().next());
-            use crate::engine::tex::{Catcode, Tok};
-            let token = Token::new(active.map_or(Tok::Cs(sym), |c| Tok::Chr(c, Catcode::Active)), span);
+            let token = self.command_token(sym, span);
             self.end_used_up_lists();
             let (len, level) = (self.input.len(), self.env.group_level());
-            self.end_early(|r| r.base == len && r.groups == level, None, Some(token), true);
+            self.end_early(|r| r.base == len && r.groups <= level, None, Some(token), true);
         }
     }
 
-    /// The first recorded run `ends` picks ends early, kept when nothing below its text was read
-    /// and its text has only tokens left, `hop` first. Their later part is the caller's.
+    /// The main loop is about to run `sym`, read at `span`, whose one work is to look at what
+    /// follows (`\futurelet`, `\ignorespaces`): a run whose text ends before what it looks at
+    /// ends in front of it ([`Memo::rest`]), so only the look itself runs again. Ending a run
+    /// early is always sound, so how far it looks only decides what is kept. Not on split paths:
+    /// what hangs on the look may part them, and there records of whole runs cut and join them.
+    pub(crate) fn end_calls_at_look(&mut self, sym: Sym, span: Span) {
+        use crate::engine::builtins::Primitive as P;
+        if self.call_recs.is_empty() || !self.exact() {
+            return;
+        }
+        // The tokens it reads before the one it looks at (tex.web §§ 1045, 1221).
+        let own = match self.env.peek(sym.0).and_then(|b| b.meaning.prim()) {
+            Some(P::IgnoreSpaces) => 0,
+            Some(P::Let { future: true, .. }) => 2,
+            _ => return,
+        };
+        // The input frames it reads out before the look.
+        let (from, token) = (self.frames_of(own, |_| true), self.command_token(sym, span));
+        self.end_early(|r| r.base >= from, None, Some(token), true);
+    }
+
+    /// The main loop is about to set `token`, a character or space: a run whose text has only such
+    /// tokens left ends in front of it ([`Memo::rest`]). What it computed is kept, and a replay
+    /// sets the characters itself, in the font, list and mode it stands in. Asked per character:
+    /// so only where a run long enough to keep is open, and over no more tokens than such a run takes.
+    pub(crate) fn end_calls_at_text(&mut self, token: Token) {
+        let least = u64::from(self.limits.call_memo_steps);
+        let Some(first) = self.call_recs.iter().find_map(|r| r.memo.clone()) else { return };
+        if self.memo_steps(&first, true) < least || !self.exact() {
+            return;
+        }
+        let from = self.frames_of(least as usize, is_text);
+        if self.call_recs.last().is_some_and(|r| r.base >= from) {
+            self.end_early(|r| r.base >= from, None, Some(token), true);
+        }
+    }
+
+    /// The depth of the lowest input frame down to which at most `most` tokens are left to read,
+    /// all of them `plain`.
+    fn frames_of(&self, mut most: usize, plain: impl Fn(&Token) -> bool) -> usize {
+        let mut from = self.input.len();
+        for frame in self.input.iter().rev() {
+            let left = match frame {
+                super::Frame::Tokens { toks, pos, .. } => toks.get(*pos..).unwrap_or_default(),
+                super::Frame::Returned(tokens) => &tokens[..],
+                _ => break,
+            };
+            // Most texts end in a command: the last token says so.
+            if left.len() > most || left.last().is_some_and(|t| !plain(t)) || !left.iter().all(&plain) {
+                break;
+            }
+            (most, from) = (most - left.len(), from - 1);
+        }
+        from
+    }
+
+    /// The token the command `sym` was read as: an active character, or a control sequence.
+    fn command_token(&self, sym: Sym, span: Span) -> Token {
+        use crate::engine::tex::{ACTIVE, Catcode, Tok};
+        let active = self.name(sym).strip_prefix(ACTIVE).and_then(|c| c.chars().next());
+        Token::new(active.map_or(Tok::Cs(sym), |c| Tok::Chr(c, Catcode::Active)), span)
+    }
+
+    /// The recorded runs `ends` picks end early, kept when nothing below their text was read and
+    /// it has only tokens left, `hop` first. Their later part is the caller's. One is kept, the
+    /// outermost that can be: a replay of it stands for those within it.
     fn end_early(&mut self, ends: impl Fn(&CallRec) -> bool, closer: Option<Token>, hop: Option<Token>, plain: bool) {
-        let Some(at) = self.call_recs.iter().position(|r| ends(r) && r.memo.is_some()) else { return };
+        let picked: Vec<usize> = (0..self.call_recs.len())
+            .filter(|&i| self.call_recs[i].memo.is_some() && ends(&self.call_recs[i]))
+            .collect();
+        if picked.is_empty() {
+            return;
+        }
+        picked.into_iter().any(|at| self.end_early_at(at, closer, hop, plain));
+        for rec in Rc::make_mut(&mut self.call_recs) {
+            if ends(rec) && rec.memo.is_some() {
+                Rc::make_mut(rec).memo = None;
+            }
+        }
+        let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
+        self.set_memo_floor(floor);
+    }
+
+    /// Whether the run recorded at `at` is kept, ended here ([`Self::end_early`]).
+    fn end_early_at(&mut self, at: usize, closer: Option<Token>, hop: Option<Token>, plain: bool) -> bool {
         let rec = self.call_recs[at].clone();
         let start = rec.memo.clone().expect("memo");
         let below = rec.base.checked_sub(1).and_then(|i| self.input.get(i)).map(frame_mark);
+        let steps = self.memo_steps(&start, closer.is_none());
         let mut rest: Option<Vec<Token>> = (plain
+            && steps >= u64::from(self.limits.call_memo_steps)
             && self.step_depth == 1
             && below == rec.below
             && self.env.logged_since(rec.assigned)
@@ -2241,19 +2336,9 @@ impl Machine<'_> {
                 _ => rest = None,
             }
         }
-        let steps = self.memo_steps(&start, closer.is_none());
-        let kept = rest.is_some_and(|rest| {
-            steps >= u64::from(self.limits.call_memo_steps)
-                && self.keep_memo(&rec, &start, steps, Some((closer, rest.into())))
-        });
+        let kept = rest.is_some_and(|rest| self.keep_memo(&rec, &start, steps, Some((closer, rest.into()))));
         self.memo_verdict(&rec.code, kept, self.learn_forks != rec.forks_at);
-        for rec in Rc::make_mut(&mut self.call_recs) {
-            if ends(rec) && rec.memo.is_some() {
-                Rc::make_mut(rec).memo = None;
-            }
-        }
-        let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
-        self.set_memo_floor(floor);
+        kept
     }
 
     /// Whether a call of `code` is recorded for a kept effect: from the
@@ -2728,8 +2813,11 @@ impl Machine<'_> {
         if now != start.counts {
             return None;
         }
+        // Where the caller's group is now: the run may have left groups open in it.
+        let closed = matches!(rest, Some((Some(_), _)));
+        let depth = if closed { self.env.depth() } else { rec.depth };
         // Closing the caller's group put back its categories and `\\aftergroup` list, as a replay's close does.
-        let now = self.stand();
+        let now = Stand { after: self.env.after_len_at(depth), ..self.stand() };
         let want = match rest {
             Some((Some(_), _)) => Stand { catcodes: now.catcodes.clone(), after: now.after, ..start.stand.clone() },
             _ => start.stand.clone(),
@@ -2737,6 +2825,7 @@ impl Machine<'_> {
         if now != want {
             return None;
         }
+        let opens = self.env.opened_since(depth)?;
         let colors = self.color_uses_moved(start)?;
         let sites = self.sites_again(rec, start)?;
         if self.env.written_since(start.assignments).is_none() || self.facts_mine(start.facts) {
@@ -2745,8 +2834,30 @@ impl Machine<'_> {
         let Some((reads, kinds, pre, [globals, locals])) = self.env.memo_since(start.mark) else { return None };
         let fold = self.call_recs.iter().all(|r| r.reads <= rec.reads);
         let logged = self.env.reads_since(rec.reads, fold);
-        let mut writes = Vec::new();
+        // What it assigned outside the groups it left open, then in each.
+        let mut writes = vec![Vec::new(); opens.groups.len() + 1];
         for sym in self.env.recent_since(rec.assigned) {
+            // Saved by a group it left open: each group's value stands in the save stack, with the
+            // level and time it was set at (tex.web § 276), down to the first from before the run.
+            if let Some(saved) = opens.saved.get(&sym.0) {
+                let now = (self.env.peek(sym.0).cloned(), self.env.level_of(sym.0), self.env.stamp_of(sym));
+                let (global, local) = (globals.binary_search(&sym.0).is_ok(), locals.binary_search(&sym.0).is_ok());
+                for (b, level, stamp) in std::iter::once(now).chain(saved.iter().rev().cloned()) {
+                    if stamp <= start.assignments {
+                        break;
+                    }
+                    let within = (level as usize).saturating_sub(rec.depth);
+                    // Both ways outside the groups: which came last there is not looked up.
+                    if within == 0 && global && local && (level > 0 || rec.depth == 0) {
+                        return None;
+                    }
+                    writes[within].push((sym, b?, level == 0 && global));
+                    if within == 0 {
+                        break;
+                    }
+                }
+                continue;
+            }
             // Unbound again, or written both globally and locally: no one
             // assignment says that at another group level.
             let Some(now) = self.env.peek(sym.0).cloned() else { return None };
@@ -2755,14 +2866,27 @@ impl Machine<'_> {
             // § 283), whatever the local one saved. A local one after it saved the global
             // value: both replay, in that order.
             let last_global = self.env.level_of(sym.0) == 0;
+            // Outside every group both are made at that level: which came last, and what a replay
+            // in a group leaves after it, is not told.
+            if global && local && rec.depth == 0 {
+                return None;
+            }
             if global && local && !last_global {
-                let Some(saved) = self.env.saved_global(sym.0) else { return None };
-                writes.push((sym, saved, true));
+                let Some(saved) = self.env.saved_global(sym.0).filter(|_| opens.groups.is_empty()) else { return None };
+                writes[0].push((sym, saved, true));
             } else if !global && !local {
                 return None;
             }
-            writes.push((sym, now, global && (last_global || !local)));
+            writes[0].push((sym, now, global && (last_global || !local)));
         }
+        let mut from = writes[0].len();
+        let opened: Vec<_> = (opens.groups.iter().zip(&writes[1..]))
+            .map(|(&(kind, at), w)| {
+                from += w.len();
+                ((from - w.len()) as u32, kind, at)
+            })
+            .collect();
+        let writes = writes.concat();
         let held = |sym: u32| pre.get(&sym).map_or_else(|| self.env.peek(sym), Option::as_ref);
         // A value the run could not know stands for any of several: the run holds for each
         // of them (it met no choice: `Counts`), so its writes do. But an unknown it named
@@ -2798,6 +2922,10 @@ impl Machine<'_> {
         // a read. A run that wrote one from elsewhere is not kept.
         let vars: Rc<[_]> = self.out.facts.vars.get(start.facts[2]..).unwrap_or_default().into();
         let mut carried = self.own_spans(&writes, rest.as_ref());
+        // A group the user's text opened stands at no place a replay knows, but for its own text's.
+        if opened.iter().any(|o| self.own_file(o.2.file) && !rec.code.replacement_text.iter().any(|t| t.span == o.2)) {
+            return None;
+        }
         let none = carried.is_empty() && vars.is_empty();
         let spots =
             |t: &mut dyn Iterator<Item = &Token>| if none { Spots::default() } else { Spots::of(t.map(|t| t.span)) };
@@ -2845,9 +2973,9 @@ impl Machine<'_> {
             _ => None,
         });
         let texts = texts.collect();
-        let boxes = writes.iter().filter_map(|(sym, _, global)| {
+        let boxes = writes.iter().enumerate().filter_map(|(i, (sym, ..))| {
             let (kind, n) = super::package_cache::storage_register(self.name(*sym))?;
-            (kind == crate::engine::tex::RegKind::Box).then_some((n, *global))
+            (kind == crate::engine::tex::RegKind::Box).then_some((i as u32, n))
         });
         let boxes = boxes.collect();
         // What it met at a token a pinned read holds is met where that token stands.
@@ -2860,6 +2988,7 @@ impl Machine<'_> {
         let fixed = carried.iter().filter(|s| code.has(s)).copied().collect();
         Some(Memo {
             met: Met::default(),
+            opens: opened.into(),
             boxes,
             breaks: crate::analysis::observe::breaks_since(self, start.breaks),
             said,
@@ -2972,14 +3101,21 @@ impl Machine<'_> {
         for &name in memo.names.iter() {
             crate::analysis::observe::read_sym(self, name);
         }
-        for (sym, b, global) in &memo.writes {
+        // Each group it left open opens in front of the assignments made in it.
+        let mut opens = memo.opens.iter().peekable();
+        let mut boxes = memo.boxes.iter().peekable();
+        for i in 0..=memo.writes.len() {
+            while let Some(&(_, kind, at)) = opens.next_if(|o| o.0 as usize == i) {
+                self.open_group(kind, at);
+            }
+            let Some((sym, b, global)) = memo.writes.get(i) else { break };
             let b = moved_binding(b, &places).unwrap_or_else(|| b.clone());
             self.env.set(*sym, b, *global);
+            if let Some(&(_, n)) = boxes.next_if(|b| b.0 as usize == i) {
+                self.set_box_chars(Some(n), Vec::new(), *global);
+            }
         }
         crate::analysis::observe::break_again(self, memo.breaks);
-        for &(n, global) in memo.boxes.iter() {
-            self.set_box_chars(Some(n), Vec::new(), global);
-        }
         // After the writes: a color the run defined before it used it is defined here too.
         for (name, role) in memo.colors.iter() {
             crate::analysis::observe::color_use_named(self, name, *role, Span::default());

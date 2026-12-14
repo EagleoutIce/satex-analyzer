@@ -5,6 +5,9 @@ use super::*;
 impl<'a> Machine<'a> {
     pub(super) fn do_control_sequence(&mut self, sym: Sym, span: Span) {
         let head = std::mem::take(&mut self.head_call);
+        if head {
+            self.end_calls_at_look(sym, span);
+        }
         let noted = self.take_noted(sym, span);
         if !noted {
             self.note_cs(sym, span);

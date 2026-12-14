@@ -42,6 +42,9 @@ impl<'a> Machine<'a> {
         {
             return true;
         }
+        if command && !self.call_recs.is_empty() && calls::is_text(&token) {
+            self.end_calls_at_text(token);
+        }
         // A command the main loop takes from a file is read on no call's
         // behalf, also in a file an expansion still running opened (`\input`).
         // A package's lines, and the library files they read, stay their load's.
