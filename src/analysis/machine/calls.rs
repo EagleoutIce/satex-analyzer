@@ -1660,12 +1660,7 @@ impl Machine<'_> {
                         outer: self.within.iter().nth_back(1).map(|w| w.1),
                         place: Some(self.call_site(Span::default())).filter(|s| *s != Span::default()),
                         made_at: self.file_call.map_or(Span::default(), |c| c.1),
-                        occ: (
-                            self.raise(),
-                            self.raised(),
-                            self.text_site,
-                            self.package(),
-                        ),
+                        occ: (self.raise(), self.raised(), self.text_site, self.package()),
                     })
                 }),
             };
