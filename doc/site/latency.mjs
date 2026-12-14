@@ -2,10 +2,11 @@
 // diagnostics after opening an example, and of a hover, a completion, the explain panel's query, the typeset
 // pane's query and a code action, each for thesis.tex and hello.tex. Also how many `run` messages the worker got.
 // No build lock; give it at most 300 s: `timeout 300 node doc/site/latency.mjs http://localhost:8000/`.
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { scratchDir } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
 const TRIES = Number(process.env.TRIES ?? 5);
@@ -21,7 +22,7 @@ function chromium() {
 const chrome = chromium();
 if (!chrome) { console.log('skip: no Chromium (set CHROME)'); process.exit(0); }
 const port = 9300 + Math.floor(Math.random() * 600);
-const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'satex-latency-'))}`,
+const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${scratchDir()}`,
   '--window-size=1440,1000', 'about:blank'], { stdio: 'ignore' });
 try {
   let target;

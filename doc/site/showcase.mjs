@@ -2,11 +2,12 @@
 // document (a code lens or the context menu), its dialog, one edit applied, the source changed.
 //   python3 -m http.server -d site-out 8000 & node doc/site/showcase.mjs http://localhost:8000/
 // SHOTS=dir keeps a screenshot of each step; ONLY=name runs the widgets whose name holds it.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { QUIET } from './quiet.mjs';
+import { scratchDir } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
 let failed = false;
@@ -22,7 +23,7 @@ function chromium() {
 }
 const chrome = chromium();
 if (!chrome) { console.log('skip: no Chromium for the showcase (set CHROME)'); process.exit(0); }
-const profile = mkdtempSync(join(tmpdir(), 'satex-showcase-'));
+const profile = scratchDir();
 const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--window-size=1440,1000', 'about:blank'],
   { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
 let id = 0, session, rest = '';

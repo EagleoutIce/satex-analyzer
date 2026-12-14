@@ -6,12 +6,13 @@
 //   node doc/site/test.mjs file:///path/to/site-out/
 // QUICK=1 checks a sample of the packages offered on demand, for the edit loop.
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QUIET } from './quiet.mjs';
+import { scratchDir } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
 const bytes = async (url) => base.startsWith('file:') ? readFileSync(fileURLToPath(base + url)) : new Uint8Array(await (await fetch(base + url)).arrayBuffer());
@@ -263,10 +264,7 @@ async function browser() {
   const chrome = chromium();
   if (!chrome) return console.log('skip: no Chromium for the browser checks (set CHROME)');
   // the browser's profile (about 500 MB) and the files given to the page: below target/, gone when the run ends
-  const tmp = fileURLToPath(new URL('../../target/site-test', import.meta.url));
-  mkdirSync(tmp, { recursive: true });
-  const scratch = mkdtempSync(join(tmp, 'run-')), profile = join(scratch, 'profile');
-  process.on('exit', () => rmSync(scratch, { recursive: true, force: true, maxRetries: 5 }));
+  const scratch = scratchDir(), profile = join(scratch, 'profile');
   // the DevTools protocol over a pipe (fds 3 and 4, messages ending in NUL): no port to open or find
   const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
     '--allow-file-access-from-files', '--window-size=1440,1000', 'about:blank'], { stdio: ['ignore', 'ignore', process.env.CHROME_LOG ? 'inherit' : 'ignore', 'pipe', 'pipe'] });
@@ -310,6 +308,15 @@ async function browser() {
     const place = (needle, at = 1) => js(`for (const l of document.querySelectorAll('.cm-line')) { const i = l.textContent.indexOf(${JSON.stringify(needle)}); if (i < 0) continue;
       const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let n, off = i + ${at};
       while ((n = w.nextNode())) { if (off <= n.length) { const r = document.createRange(); r.setStart(n, off); r.setEnd(n, off); const b = r.getBoundingClientRect(); return [b.left + 1, b.top + b.height / 2]; } off -= n.length; } } return null;`);
+    /** A click into the editor at `needle`; where it does not take the focus, a failed check says what lay over the place. */
+    const into = async (needle, at) => {
+      const p = await spot(needle, at), name = (e) => `(${e} ? ((${e}).closest('[id]')?.id ?? '') + ' ' + (${e}).tagName + '.' + (${e}).className : 'nothing')`;
+      const over = await js(`return ${name(`document.elementFromPoint(${p[0]}, ${p[1]})`)}`);
+      await mouse(...p);
+      if (await until(`return !!document.activeElement?.closest('.cm-content')`, 2000)) return;
+      await shot('click-miss');
+      check(`a click at ${needle} reaches the editor`, false, `over it: ${over}; focus: ${await js(`return ${name('document.activeElement')}`)}`);
+    };
     /** A screenshot into $SHOTS, when set: what the checks saw. */
     const shot = async (name) => {
       if (!process.env.SHOTS) return;
@@ -1232,8 +1239,7 @@ async function browser() {
     check('rename applies', await until(`return /\\\\salute\\{/.test(document.querySelector('.cm-content').textContent) && !/\\\\greet/.test(document.querySelector('.cm-content').textContent)`, 10000));
 
     // a finding satex lowered below its rule's default shows its own severity alone (`{\\again}` alone is a quark, no finding)
-    p = await spot('\\begin{document}', 0);
-    await mouse(...p);
+    await into('\\begin{document}', 0);
     await send('Input.insertText', { text: '\\newcommand\\again{x\\again}\n' });
     const lowered = await until(`return [...document.querySelectorAll('#lsp-diagnostics li[data-i]')].some((li) => li.querySelector('.rn').textContent === 'unguarded-recursion')`, 60000) &&
       await js(`const li = [...document.querySelectorAll('#lsp-diagnostics li[data-i]')].find((li) => li.querySelector('.rn').textContent === 'unguarded-recursion');
@@ -1243,7 +1249,7 @@ async function browser() {
     check('lowered severity shown once', lowered && lowered[0] === 1 && lowered[1] !== manifest.rules['unguarded-recursion'].severity && !lowered[2], JSON.stringify(lowered));
 
     // the editor's completion: the usage line colored like the hover's (\greet is \salute since the rename)
-    await mouse(...await spot('\\end{document}', 14));
+    await into('\\end{document}', 14);
     await send('Input.insertText', { text: '\n\\salu' });
     const detail = await until(`return [...document.querySelectorAll('.cm-tooltip-autocomplete li')].some((li) => /salute/.test(li.textContent) && li.querySelector('.cm-completionDetail .arg-mand'))`, 20000);
     await shot('play-completion');

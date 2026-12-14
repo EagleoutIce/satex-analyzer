@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { driver, PROBE } from '../e2e/page.mjs';
 import { siteBody } from '../e2e/lib.mjs';
+import { scratchDir } from '../profile.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const base = process.argv[2] ?? 'http://127.0.0.1:8000/';
@@ -34,7 +35,7 @@ function chromium() {
 }
 const scratch = process.env.TMPDIR ?? join(here, '../../../target/scratch');
 mkdirSync(scratch, { recursive: true });
-const profile = mkdtempSync(join(scratch, 'showcase-chrome-'));
+const profile = scratchDir();
 const proc = spawn(chromium(), ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--remote-debugging-pipe', `--user-data-dir=${profile}`, 'about:blank'],
   { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
 let id = 0, session, rest = '';
@@ -242,6 +243,5 @@ try {
   proc.stdio[3].end();
   proc.kill();
   await sleep(500);
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failed ? 1 : 0);

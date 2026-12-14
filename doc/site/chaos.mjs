@@ -5,10 +5,11 @@
 // findings, PDF and text of the project open now.
 //   node doc/site/chaos.mjs http://127.0.0.1:8013/        (ONLY=switch,typing to pick)
 // Env: CHROME, SHOTS=dir for screenshots, SETTLE_MS (default 300000), TRACE=1 for the steps, TMPDIR for the browser profile.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { scratchDir } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8013/';
 const play = `${base}play/`;
@@ -28,7 +29,7 @@ function chromium() {
 }
 const chrome = chromium();
 if (!chrome) { console.log('skip: no Chromium (set CHROME)'); process.exit(0); }
-const profile = mkdtempSync(join(tmpdir(), 'satex-chaos-'));
+const profile = scratchDir();
 const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--window-size=1440,1000', 'about:blank'],
   { stdio: ['ignore', 'ignore', process.env.CHROME_LOG ? 'inherit' : 'ignore', 'pipe', 'pipe'] });
 let id = 0, rest = '';
@@ -381,5 +382,4 @@ console.log(`chaos: ${results.length - failed.length} of ${results.length} check
 proc.stdio[3].end();
 proc.kill();
 await sleep(500);
-rmSync(profile, { recursive: true, force: true });
 process.exit(failed.length ? 1 : 0);

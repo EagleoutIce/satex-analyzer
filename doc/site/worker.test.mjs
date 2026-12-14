@@ -1,6 +1,11 @@
 // The engine of worker.js over a stand-in for the Emscripten module: node doc/site/worker.test.mjs
 import { loadModule } from './load.mjs';
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { scratchDir } from './profile.mjs';
 
 const SatexEngine = loadModule('./worker.js');
 
@@ -156,4 +161,15 @@ console.log('worker.js: LocalEngine ok');
   for (const m of [{ method: 'textDocument/didOpen' }, { id: 1, method: 'initialize' }, { id: 1, method: 'textDocument/rename' }, { id: 1, method: 'satex/dialogApply' }, { id: 1, method: 'workspace/executeCommand', params: { command: 'satex/fix' } }])
     assert.ok(!readOnly(m), m.method);
   console.log('worker.js: readOnly ok');
+}
+
+// A browser run that was killed left its profile (500 MB) for good: the next start removes it, never a running one's.
+{
+  const root = mkdtempSync(join(tmpdir(), 'satex-profiles-')), live = spawn('sleep', ['9']), dead = spawnSync('true').pid;
+  for (const d of [`run-${dead}-a/profile`, 'run-nopid', `run-${live.pid}-b`, 'other']) mkdirSync(join(root, d), { recursive: true });
+  const own = basename(scratchDir(root));
+  assert.deepEqual(readdirSync(root).sort(), ['other', own, `run-${live.pid}-b`].sort());
+  live.kill();
+  process.on('exit', () => rmSync(root, { recursive: true, force: true }));
+  console.log('profile.mjs: ok');
 }

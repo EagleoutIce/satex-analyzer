@@ -1,10 +1,11 @@
 // Browser plumbing for the playground's e2e suite (doc/site/e2e/README.md): one headless Chromium over the DevTools
 // protocol, one page per scenario in a fresh browser context, an in-page frame sampler and draw recorders.
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { driver, PROBE } from './page.mjs';
+import { scratchDir } from '../profile.mjs';
 
 export const VIEW = { width: 1400, height: 900 };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -139,8 +140,7 @@ const MIXED = `(() => { const fill = CanvasRenderingContext2D.prototype.fillText
 })();`;
 
 export async function browser(outDir) {
-  const profile = join(outDir, 'profile');
-  rmSync(profile, { recursive: true, force: true });
+  const profile = join(scratchDir(), 'profile');
   mkdirSync(outDir, { recursive: true });
   const chrome = spawn(browserPath(), ['--headless=new', '--no-sandbox', '--hide-scrollbars', '--remote-debugging-port=0', '--disable-gpu',
     `--user-data-dir=${profile}`, `--window-size=${VIEW.width},${VIEW.height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
