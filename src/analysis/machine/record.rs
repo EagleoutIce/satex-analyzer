@@ -47,7 +47,7 @@ impl<'a> Machine<'a> {
                 false => self
                     .file_calls
                     .iter()
-                    .filter_map(|(_, call)| *call)
+                    .filter_map(|(_, call, _)| *call)
                     .chain(self.file_call)
                     .map(|(_, s)| s)
                     .find(main),
@@ -519,8 +519,12 @@ impl<'a> Machine<'a> {
     }
 
     /// The occurrence a call recording `kind` and `key` at `span` again makes no new one for.
+    /// Only one made since the innermost open file was opened: a recorded load would else lack what
+    /// the document said before it, and its cache serves documents that did not.
     pub(crate) fn said_before(&self, kind: OccKind, key: &str, span: Span) -> Option<NodeId> {
-        let mut recent = self.out.facts.occurrences.iter().rev().take(32).filter(|_| kind != OccKind::Pdf);
+        let occurrences = &self.out.facts.occurrences;
+        let since = self.file_calls.last().map_or(0, |&(.., from)| occurrences.len().saturating_sub(from));
+        let mut recent = occurrences.iter().rev().take(since.min(32)).filter(|_| kind != OccKind::Pdf);
         recent.find(|o| o.span == span && o.kind == kind && o.key == key && o.call == self.file_call).map(|o| o.node)
     }
 

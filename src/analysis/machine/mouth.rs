@@ -816,8 +816,8 @@ impl<'a> Machine<'a> {
                 }
                 let name = package.unwrap_or(Sym(0));
                 self.record(Step::CloseFile, name, Span::new(mouth.file, 0, 0));
-                if self.file_calls.last().is_some_and(|(file, _)| *file == mouth.file) {
-                    self.file_call = self.file_calls.pop().and_then(|(_, call)| call);
+                if self.file_calls.last().is_some_and(|(file, ..)| *file == mouth.file) {
+                    self.file_call = self.file_calls.pop().and_then(|(_, call, _)| call);
                 }
                 self.file_depth = self.file_depth.saturating_sub(1);
                 if self.package_capture.as_ref().is_some_and(|c| c.file == mouth.file) {
@@ -831,7 +831,7 @@ impl<'a> Machine<'a> {
                 if self.cacheable_load == Some(mouth.file) {
                     self.end_nested_load(mouth.file);
                 }
-                if self.building.as_ref().is_some_and(|(file, _)| *file == mouth.file) {
+                if self.building.as_ref().is_some_and(|(file, ..)| *file == mouth.file) {
                     self.building = None;
                 }
             }

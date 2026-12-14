@@ -2628,3 +2628,31 @@ fn bridges_over_input_lines_keep_the_edges_of_the_read() {
     let read = run(&dir, document);
     same_facts(&read, &converge(&dir, document));
 }
+
+/// Intuition: a load says what it says whatever the document said before it, for its cache serves
+/// documents that said nothing. Bug class pinned: a repeat of the last few rows makes no new row,
+/// and a row from before the recording counted too, so a package the first document had also read by
+/// `\input` was stored without its message, and the next document served
+/// from that cache lacked them.
+#[test]
+fn a_load_keeps_what_the_document_said_before_it() {
+    if !installed() {
+        return;
+    }
+    let dir = project("said-before");
+    std::fs::write(dir.join("says.sty"), "\\typeout{says so}\n").expect("says.sty");
+    let document = |before: &str| {
+        format!("\\documentclass{{article}}\n{before}\n\\usepackage{{says}}\n\\begin{{document}}x\\end{{document}}\n")
+    };
+    let first = run(&dir, &document("\\input{says.sty}"));
+    assert_eq!(served(&first, "says"), Some(false), "{:?}", first.package_caches);
+    let replayed = run(&dir, &document("\\relax"));
+    assert_eq!(served(&replayed, "says"), Some(true), "{:?}", replayed.package_caches);
+    let keys = |a: &Analysis| -> Vec<String> {
+        let own = a.facts.occurrences.iter().filter(|o| a.file_name(o.span.file).ends_with("says.sty"));
+        own.map(|o| o.key.clone()).collect()
+    };
+    assert_eq!(keys(&replayed), ["says so"]);
+    let read = run_cold(&dir, &document("\\relax"));
+    same_facts(&read, &replayed);
+}

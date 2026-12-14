@@ -3033,10 +3033,9 @@ pub struct Machine<'a> {
     /// The name `\csname` built last, at the text its name came from: no
     /// command the document wrote there.
     pub(crate) built_name: Option<(Sym, Span)>,
-    /// The file call each open file was pushed under: when the file ends,
-    /// the call that read it is the file call again.
-    #[allow(clippy::type_complexity)]
-    file_calls: Kept<Vec<(FileId, Option<(Sym, Span)>)>>,
+    /// The file call each open file was pushed under, and the occurrences made before: when
+    /// the file ends, the call that read it is the file call again.
+    file_calls: Kept<Vec<FileCall>>,
     /// The lines `\write`s handed files and the names body calls read,
     /// related once the run ends (`observe::relate`).
     pub written_lines: Vec<crate::analysis::observe::WrittenLine>,
@@ -3703,7 +3702,7 @@ struct PathState {
     last_named_cs: Option<Sym>,
     identifying: Option<usize>,
     recent_file_spans: Vec<Span>,
-    file_calls: Vec<(FileId, Option<(Sym, Span)>)>,
+    file_calls: Vec<FileCall>,
     reader: Option<NodeId>,
     scans: Vec<Accum>,
     at_join: Option<JoinAt>,
@@ -4115,6 +4114,9 @@ struct Region {
 /// meets it over and over is as stuck as one meeting a real error, so it is
 /// given up the same way.
 const CUT_IMPRECISE: [&str; 1] = ["argument-ends-in-unknown"];
+
+/// An open file, the file call it was pushed under, and the occurrences made before it.
+type FileCall = (FileId, Option<(Sym, Span)>, usize);
 
 /// Gaps meaning satex lost the thread of the text it was assembling, as
 /// against the engine's own error faithfully reproduced. A `\csname` hitting
