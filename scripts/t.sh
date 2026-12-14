@@ -21,9 +21,10 @@ export SATEX_REQUIRE_TEX=${SATEX_REQUIRE_TEX:-1}
 # with less stack give up deep nesting (xint) that the CLI follows.
 export RUST_MIN_STACK=${RUST_MIN_STACK:-$(sed -n 's/^RUST_MIN_STACK *= *"\([0-9]*\)"/\1/p' .cargo/config.toml)}
 export CARGO_BUILD_JOBS=${JOBS:-12} RUST_TEST_THREADS=${THREADS:-${RUST_TEST_THREADS:-12}}
-# Temporary files go beside the build: /tmp is memory on many systems, and killed runs leave
-# theirs. Those older than two hours go first.
-TMPDIR=$(realpath -m "${CARGO_TARGET_DIR:-target}/test-tmp"); export TMPDIR
+# Temporary files go to the disk: /tmp is memory on many systems, and killed runs leave theirs.
+# Outside the repository, whose git tree and settings a test's project would be in. Those older
+# than two hours go first.
+export TMPDIR=${SATEX_TEST_TMP:-${XDG_CACHE_HOME:-$HOME/.cache}/satex-test-tmp}
 mkdir -p "$TMPDIR"
 find "$TMPDIR" -mindepth 1 -maxdepth 1 -mmin +120 -exec rm -rf {} +
 cap=()
