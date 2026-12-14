@@ -1308,6 +1308,8 @@ pub(super) struct Recorder {
     label: String,
     started: std::time::Instant,
     chain: Vec<Node<'static>>,
+    /// The steps of the run where the cache ended and the read began.
+    read_from: u64,
     lists: Option<Lists>,
     /// The names asked for before the segment ([`crate::engine::loader::Resolver::asked`]).
     lookups: usize,
@@ -3013,6 +3015,7 @@ impl Machine<'_> {
             label: format!("{} {name}", if kind == LoadKind::Class { "class" } else { "package" }),
             started: began,
             chain: Vec::new(),
+            read_from: self.out.steps,
             lists: None,
             lookups,
             seg_gaps: self.gaps.clone(),
@@ -4585,7 +4588,7 @@ impl Machine<'_> {
         // Request lines stored again: the load's state is said where its chain ends.
         let again = suspend && rec.until.is_some();
         // the steps run: the ones a cache served are not among them
-        let total = self.out.steps - rec.before.steps;
+        let total = self.out.steps - rec.read_from;
         if rec.chain.is_empty() {
             // As a tail served after this run found the load stale: no reuse of it.
             let cache = rec.cache.display().to_string();

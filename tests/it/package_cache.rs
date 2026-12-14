@@ -2198,6 +2198,23 @@ fn the_backend_loaded_by_begin_document_is_served_from_a_cache() {
     );
 }
 
+/// Intuition: what a cache served is counted once against what was read. Pins xcolor, of which only
+/// the last line was read, reported as "49 % cached": the served steps stood on both sides.
+#[test]
+fn a_package_read_from_its_last_line_is_said_almost_whole() {
+    if !installed() {
+        return;
+    }
+    let dir = project("share");
+    let document = "\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\nx\n\\end{document}\n";
+    run(&dir, document);
+    let second = run(&dir, document);
+    let state = second.package_caches.iter().find(|(name, ..)| name == "xcolor").map(|(.., s)| s.as_str());
+    let state = state.expect("xcolor");
+    let share = state.split_once(" %").and_then(|(n, _)| n.parse::<u32>().ok());
+    assert!(state == "cached" || share.is_some_and(|n| n >= 90), "{state}");
+}
+
 /// Intuition: satex answers `\pdffilesize` of a project file by how many digits the size has, so
 /// only that is what a package asking it depends on. Pins a package read again after every edit
 /// of the file it measured, and one that must be read again once the digits change.

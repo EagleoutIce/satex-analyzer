@@ -1045,6 +1045,10 @@ impl Analysis {
         }
         let mut reused = 0;
         for (name, state) in last {
+            if name == "document" && package_cache::served(state) {
+                lines.push("cache document: reused".to_string());
+                continue;
+            }
             let kind = if self.class_caches.contains(name) { "class" } else { "package" };
             let verdict = match state {
                 "cached" => None,

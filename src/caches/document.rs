@@ -241,6 +241,10 @@ fn serve(
     analysis.served_steps = analysis.steps;
     analysis.cached_files = (0..analysis.files.len()).filter_map(|i| i.try_into().ok()).collect();
     analysis.settings.source = cfg.source.clone();
+    // the run that stored it may have built the kernel: this one built nothing
+    if let Some(format) = &mut analysis.format {
+        format.rebuilt = None;
+    }
     analysis.package_caches = vec![("document".into(), file.display().to_string(), "cached".into())];
     // As a package cache that read the clock does under `clock: now`.
     if cfg.clock == Clock::Now

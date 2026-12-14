@@ -217,6 +217,25 @@ fn a_rerun_rebuilds_and_runs_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: the report says what this run built. Pins a document served from its stored run
+/// after that run had built the kernel: it said `kernel: rebuilt` again in every run, though
+/// nothing was read, and counted the document as a package segment.
+#[test]
+fn a_served_document_names_no_kernel_as_built() {
+    let dir = project("kernel-said");
+    let kernel = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\def\\one#1{(#1)}\n";
+    std::fs::write(dir.join("plain.tex"), kernel).expect("plain.tex");
+    let mut cfg = Config { kernel: Some(satex::plugins::Kernel::Plain), ..crate::support::config() };
+    (cfg.cache.dir, cfg.cache.document) = (Some(dir.join("cache")), true);
+    let report = || analyze(&dir.join("doc.tex"), "\\one{x}\n\\end\n", &cfg).cache_report();
+    let first = report();
+    assert!(first.iter().any(|l| l.contains("kernel") && l.contains("rebuilt")), "{first:?}");
+    let second = report();
+    assert!(second.contains(&"cache document: reused".to_string()), "{second:?}");
+    assert!(!second.iter().any(|l| l.contains("rebuilt") || l.contains("package segments")), "{second:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An edit to a file the document reads, a file it looked for and did not
 /// find appearing, and an edit to the document itself each read again.
 #[test]
