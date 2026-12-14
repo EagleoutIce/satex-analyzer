@@ -853,7 +853,10 @@ impl DependencyGraph {
         for i in seed.lo as usize..n {
             let (was, v) = (site(&self.vertices[i]), &end.vertices[i]);
             if seed.stamps[i - seed.lo as usize] == UNMADE && was != site(v) && self.sites.get(&site(v)).is_none() {
-                self.sites.remove(&was);
+                // A made one may stand there by now: it keeps the site.
+                if self.sites.get(&was) == Some(&NodeId::at(i)) {
+                    self.sites.remove(&was);
+                }
                 self.sites.insert_mut(site(v), NodeId::at(i));
                 self.vertices[i] = v.clone();
             }
@@ -2110,5 +2113,23 @@ mod seeded {
         assert_eq!(call(&mut g, 7, 3, 5), x);
         assert_eq!(call(&mut g, 7, 4, 5), y, "numbered as the last run did");
         assert_eq!(g.made(), 2);
+    }
+
+    /// Intuition: a build file's lines moved, so the first vertex of a kind now stands where the
+    /// second did, and the second, not made yet, is made further down. A graph seeded from there
+    /// finds both at their sites.
+    /// Pins: moving the unmade one to its new site took the old site from the made one.
+    #[test]
+    fn an_unmade_vertex_that_moves_leaves_its_old_site_to_the_made_one() {
+        let mut before = DependencyGraph::default();
+        let (x, y) = (call(&mut before, 7, 3, 5), call(&mut before, 7, 4, 5));
+        let mut end = DependencyGraph::default();
+        assert!(end.seed(&before, |f| f == 7).is_ok());
+        assert_eq!(call(&mut end, 7, 4, 5), x, "the first of its kind, a line down");
+        let mut g = end.clone();
+        assert_eq!(call(&mut end, 7, 6, 5), y);
+        assert_eq!(g.seed(&end, |f| f == 7), Ok(()));
+        assert_eq!(g.find(at(7, 4), Sym(5), VertexTag::MacroCall), Some(x));
+        assert_eq!(call(&mut g, 7, 6, 5), y);
     }
 }
