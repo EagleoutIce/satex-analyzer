@@ -287,6 +287,7 @@ impl<'a> Checkpoints<'a> {
     pub fn from_disk(cfg: &'a Config, path: &Path) -> Self {
         let mut checkpoints = Checkpoints::new(cfg);
         let Some(file) = dir(cfg).map(|d| file_for(&d, path, cfg)) else { return checkpoints };
+        crate::util::progress::phase("restoring the last run");
         let clock = std::time::Instant::now();
         let Ok(bytes) = std::fs::read(&file) else { return checkpoints };
         let read = (|| -> Result<Stored<'a>, Failure> {
@@ -346,6 +347,7 @@ impl<'a> Checkpoints<'a> {
     /// package being recorded) and an end the run did not reach, which no run goes on from.
     pub fn to_disk(&self, path: &Path) {
         let Some(dir) = dir(self.cfg) else { return };
+        crate::util::progress::phase("storing checkpoints");
         const HELD: &str = "a Lua state or a load being recorded";
         let unwritable = |m: &Machine| m.lua.live() || m.package_capture.is_some() || !m.suspended.is_empty();
         let list: Vec<&Checkpoint> = self.list.iter().filter(|c| !unwritable(&c.machine)).collect();

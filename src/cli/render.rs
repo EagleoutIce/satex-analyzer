@@ -737,7 +737,8 @@ fn findings_section(
         return;
     }
     let code = |r: &&Record| r.get("code").map(plain).unwrap_or_default();
-    let _ = writeln!(out, "{}", heading(&format!("{title} ({})", records.len())));
+    let margin = if on_terminal() { "  " } else { "" };
+    let _ = writeln!(out, "{margin}{}", heading(&format!("{title} ({})", records.len())));
     for rule in records.chunk_by(|a, b| code(a) == code(b)) {
         let severity = rule[0].get("severity").map(plain).unwrap_or_default();
         let style = severity_style(&severity);
@@ -770,6 +771,13 @@ fn precision_line(records: &[&Record]) -> String {
     let mut codes: Vec<String> = records.iter().map(|r| r.get("code").map(plain).unwrap_or_default()).collect();
     codes.sort();
     let rules: Vec<String> = codes.chunk_by(|a, b| a == b).map(|c| format!("{} {}", c[0], c.len())).collect();
+    if on_terminal() {
+        return format!(
+            "  {} {}",
+            heading("precision"),
+            label(&format!("{} withheld, run approximated · `--filter category=precision`", records.len()))
+        );
+    }
     format!(
         "{} {}",
         heading("precision"),
@@ -791,14 +799,23 @@ fn tally(parts: &[(usize, &str, Style)]) -> String {
     parts.join(&label(", "))
 }
 
-/// `satex: 3 early findings so far (1 error, 2 warnings), press l to list them`: the line that
-/// stands for `records` while the run goes on.
+/// `  3 early findings: 1 error, 2 warnings · l lists them`: the row that stands for `records`
+/// while the run goes on, on a terminal.
 pub fn early_line(records: &[Record]) -> String {
     let count = |level: &str| records.iter().filter(|r| r.get("severity").map(plain).as_deref() == Some(level)).count();
     let counts = tally(&[(count("error"), "error", ERROR), (count("warning"), "warning", WARNING)]);
-    let counts = if counts.is_empty() { String::new() } else { format!(" ({counts})") };
+    let counts = if counts.is_empty() { String::new() } else { format!(": {counts}") };
     let found = plural(records.len(), "early finding");
-    format!("{} {found} so far{counts}, {}", label("satex:"), label("press l to list them"))
+    format!("  {found}{counts}{}", label(&format!(" · press {BOLD}l{BOLD:#}{DIM} to list")))
+}
+
+/// A status line of the run for stderr: on a terminal without the `satex:` prefix and a margin
+/// like the rows of the progress, elsewhere as it is.
+pub fn report(line: &str) -> String {
+    match (crate::util::progress::terminal(std::io::stderr()), line.strip_prefix("satex: ")) {
+        (true, Some(rest)) => format!("  {}", status(rest)),
+        _ => status(line),
+    }
 }
 
 /// `satex lint`'s text output: findings grouped by category, with build-cost
@@ -853,11 +870,13 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
         (warnings, "warning", WARNING),
         (suggestions, "suggestion", INFO),
         (performance.len(), "performance note", Style::new()),
-        (precision.len(), "precision note", IMPRECISION),
+        (if on_terminal() { 0 } else { precision.len() }, "precision note", IMPRECISION),
     ]);
+    let tty = on_terminal();
+    let margin = if tty { "  " } else { "" };
     let _ = match counts.is_empty() {
-        true => writeln!(out, "{GOOD}no findings{GOOD:#}"),
-        false => writeln!(out, "{counts}"),
+        true => write!(out, "{margin}{GOOD}no findings{GOOD:#}"),
+        false => write!(out, "{margin}{counts}"),
     };
     let fixable = |applicability: &str| {
         records.iter().filter(|r| r.get("applicability").and_then(Json::as_str) == Some(applicability)).count()
@@ -869,10 +888,28 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
         (n, 0) => format!("{n} with {}", command("satex lint --fix")),
         (n, m) => format!("{n} with {}, {m} more with {}", command("satex lint --fix"), command("--unsafe-fixes")),
     };
-    if !fixes.is_empty() {
-        let _ = writeln!(out, "{} {fixes}", label("fixable:"));
+    // on a terminal: `295 fixable (--fix, --unsafe-fixes)`
+    let keys = match (fixable("safe"), fixable("unsafe")) {
+        (_, 0) => "--fix",
+        (0, _) => "--unsafe-fixes",
+        _ => "--fix, --unsafe-fixes",
+    };
+    match (fixes.is_empty(), tty) {
+        (true, _) => {}
+        (false, true) => {
+            let _ = write!(out, "{}", label(&format!(" · {} fixable ({keys})", fixable("safe") + fixable("unsafe"))));
+        }
+        (false, false) => {
+            let _ = write!(out, "\n{} {fixes}", label("fixable:"));
+        }
     }
+    out.push('\n');
     out
+}
+
+/// Whether stdout is a terminal: the findings and their summary get the look of the rows.
+fn on_terminal() -> bool {
+    crate::util::progress::terminal(std::io::stdout())
 }
 
 /// Whether `lint`'s findings are all there is: `complete` when the run reached the end, else
@@ -911,6 +948,17 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
             format!("{}{more}", shown.join(", "))
         }
     };
+    if on_terminal() {
+        let (style, verdict) = match (stop, analysis.exhausted, unread, cut.is_empty()) {
+            (Some(hit), ..) => (WARNING, format!("incomplete: limits.{} = {}{}", hit.key, hit.value, place(hit))),
+            (None, true, ..) => (WARNING, "incomplete: budget ran out".to_string()),
+            (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {} not read", plural(n, "file"))),
+            (None, false, _, _) if !gaps.is_empty() => (WARNING, format!("incomplete: approximated, {gaps}")),
+            (None, false, _, false) => (IMPRECISION, format!("complete, approximated by {}", cut.join(", "))),
+            _ => (GOOD, "complete".to_string()),
+        };
+        return format!("{}{style}{verdict}{style:#}\n", label(" · "));
+    }
     let (style, verdict) = match (stop, analysis.exhausted, unread, cut.is_empty()) {
         (Some(hit), ..) => {
             (WARNING, format!("incomplete: limits.{} = {} stopped the run{}", hit.key, hit.value, place(hit)))

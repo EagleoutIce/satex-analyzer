@@ -135,7 +135,11 @@ pub fn offer(
     if choice == Background::Yes {
         match start(cfg, &dir, exe) {
             Ok(Some(_)) => {
-                let _ = writeln!(out, "satex: preparing caches in the background (`satex cache` shows how far)");
+                let line = "satex: preparing caches in the background (`satex cache` shows how far)";
+                let _ = match crate::util::progress::terminal(std::io::stderr()) {
+                    true => writeln!(out, "{}", crate::cli::render::report(line)),
+                    false => writeln!(out, "{line}"),
+                };
             }
             Ok(None) => {}
             Err(why) => {

@@ -128,6 +128,7 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
         return Lookup::Off;
     }
     let Some(dir) = cfg.cache.dir.clone().or_else(format::default_cache_dir) else { return Lookup::Off };
+    crate::util::progress::phase("looking up the stored run");
     let absolute = path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let settings = serde_json::to_string(cfg).unwrap_or_default();
     let mut key = Digest::new();
@@ -394,6 +395,7 @@ impl Recording {
             files: std::mem::take(&mut analysis.build_files),
         };
         let label = Label { version: VERSION, document: self.document.clone() };
+        crate::util::progress::phase("storing the run");
         let encoded = (|| -> Result<(Vec<u8>, Analysis), postcard::Error> {
             let mut bytes = postcard::to_allocvec(&label)?;
             bytes.extend_from_slice(&postcard::to_allocvec(&head)?);

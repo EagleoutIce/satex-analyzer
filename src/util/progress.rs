@@ -1,15 +1,18 @@
-//! Progress bars for long work: building a kernel, caching a package,
-//! analyzing a document. Each thread that works has its own line, redrawn
-//! in place on stderr (~10 Hz), under an optional headline. Messages print
-//! above them, which stay visible. One writer draws all of it, and only rows
-//! that changed. Silent unless stderr is a terminal, so tests, pipes and the
-//! LSP see nothing.
+//! Progress for long work: building a kernel, caching a package, analyzing
+//! a document. Each thread that works has its own bar, redrawn in place on
+//! stderr, under an optional headline. Where no bar is drawn, the phase the
+//! run is in shows as a row with a spinner and its time ([`phase`]); a ticker
+//! thread redraws ten times a second, so both move while the work is silent.
+//! Messages print above the rows, which stay visible. One writer draws all of
+//! it, and only rows that changed. Silent unless stderr is a terminal, so
+//! tests, pipes and the LSP see nothing.
 
 use anstyle::{AnsiColor, Style};
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::Ordering::Relaxed;
 use std::thread::ThreadId;
 
 /// The bars, the headline above them and the rows on the screen.
@@ -20,14 +23,30 @@ struct Bars {
     /// The rows as last drawn, cut to the width.
     shown: Vec<String>,
     last_draw_ms: u64,
+    /// What the run does now, and since when (ms): shown while no bar is.
+    phase: Option<(String, u64)>,
+    /// The step the bars show, and since when: said done when its bars go.
+    job: Option<(String, u64)>,
+    /// Whether the ticker may draw: from the first phase or bar to [`finish`].
+    live: bool,
 }
 
-static BARS: Mutex<Bars> = Mutex::new(Bars { lines: Vec::new(), head: None, shown: Vec::new(), last_draw_ms: 0 });
+static BARS: Mutex<Bars> = Mutex::new(Bars {
+    lines: Vec::new(),
+    head: None,
+    shown: Vec::new(),
+    last_draw_ms: 0,
+    phase: None,
+    job: None,
+    live: false,
+});
+const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// In a bar row: the spinner and the run's elapsed time, put in when the row is drawn.
+const SPINNER: char = '\u{1}';
+const ELAPSED: char = '\u{3}';
 const THROTTLE_MS: u64 = 100;
 /// Columns and rows of a terminal that does not say its size.
 const SIZE: (usize, usize) = (80, 24);
-/// Longest label shown, so a bar never wraps on an 80-column terminal.
-const LABEL: usize = 48;
 
 fn now_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -57,8 +76,37 @@ impl Bars {
     /// `height` of them. A frame taller than the screen pushes its first rows into the
     /// scrollback, where the next frame cannot overwrite them: each would stay there for good.
     fn rows(&self, (width, height): (usize, usize)) -> Vec<String> {
-        let bars = self.lines.iter().flat_map(|(_, lines)| lines);
-        self.head.iter().chain(bars).take(height.max(1)).map(|line| fit(line, width.saturating_sub(1))).collect()
+        let (now, dim, cyan) = (now_ms(), Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Cyan.into())));
+        let spin = SPIN[(now / 100) as usize % SPIN.len()];
+        let bars = self.lines.iter().flat_map(|(_, lines)| lines.iter().cloned());
+        let live = (self.lines.is_empty().then_some(&self.phase).into_iter().flatten())
+            .map(|(text, since)| paint(&format!("  {cyan}{spin}{cyan:#} {text} {dim}{}{dim:#}", span(now - since))));
+        let elapsed = span(now);
+        (self.head.iter().cloned().chain(live).chain(bars))
+            .take(height.max(1))
+            .map(|line| fit(&line.replace(SPINNER, spin).replace(ELAPSED, &elapsed), width.saturating_sub(1)))
+            .collect()
+    }
+
+    /// What the ticker does: the rows again, so spinner and clocks move, only while the rows are
+    /// live. After [`finish`] it writes nothing.
+    fn tick(&mut self, out: &mut impl Write) {
+        if self.live {
+            self.draw(out, "");
+        }
+    }
+
+    /// The line saying the step of the bars is done, if it took long enough to notice; the step ends.
+    fn end_job(&mut self, now: u64) -> String {
+        let Some((label, since)) = self.job.take() else { return String::new() };
+        let took = now.saturating_sub(since);
+        let what = label.strip_prefix("analyzing ").map(|r| r.split(" (").next().unwrap_or(r));
+        let (run, runs) = (RUN.load(Relaxed), RUNS.load(Relaxed));
+        let run = if runs > 1 { format!(" · run {run}/{runs}") } else { String::new() };
+        match what {
+            Some(what) if took >= 1000 => format!("{}\n", ok(&format!("analyzed {what}{run}"), took)),
+            _ => String::new(),
+        }
     }
 
     /// Prints `above` (lines that stay) and then the rows over the old ones,
@@ -70,8 +118,7 @@ impl Bars {
     /// cut to the terminal's width: one that wrapped would leave the next
     /// frame one row short.
     fn draw(&mut self, out: &mut impl Write, above: &str) {
-        let size = terminal_size::terminal_size_of(std::io::stderr()).map_or(SIZE, |(w, h)| (w.0.into(), h.0.into()));
-        let rows = self.rows(size);
+        let rows = self.rows(size());
         if above.is_empty() && rows == self.shown {
             return;
         }
@@ -79,6 +126,26 @@ impl Bars {
         let _ = out.flush();
         self.shown = rows;
     }
+}
+
+/// Columns and rows of the terminal.
+fn size() -> (usize, usize) {
+    terminal_size::terminal_size_of(std::io::stderr()).map_or(SIZE, |(w, h)| (w.0.into(), h.0.into()))
+}
+
+/// `1.2s`, `14s`, `1m 05s`: a time as a status line shows it.
+fn span(ms: u64) -> String {
+    match ms {
+        0..10_000 => format!("{:.1}s", ms as f64 / 1000.0),
+        10_000..60_000 => format!("{}s", ms / 1000),
+        _ => format!("{}m {:02}s", ms / 60_000, ms / 1000 % 60),
+    }
+}
+
+/// `  ✓ what  1.2s`: a finished step, the check green and the time dimmed.
+fn ok(what: &str, ms: u64) -> String {
+    let (dim, good) = (Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Green.into())));
+    paint(&format!("  {good}\u{2713}{good:#} {what} {dim}{}{dim:#}", span(ms)))
 }
 
 /// The bytes that turn `shown` rows into `rows`, with `above` printed first.
@@ -163,10 +230,51 @@ fn lock() -> std::sync::MutexGuard<'static, Bars> {
     BARS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `####----` of width 20 for `pct` percent.
-fn cells(pct: usize) -> (String, String) {
-    let filled = pct.min(100) / 5;
-    ("#".repeat(filled), "-".repeat(20 - filled))
+/// `━━━━────` of `n` cells for `pct` percent, the filled ones green and the rest dimmed.
+fn cells(pct: usize, n: usize) -> String {
+    let filled = pct.min(100) * n / 100;
+    let (dim, done) = (Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Green.into())));
+    format!("{done}{}{done:#}{dim}{}{dim:#}", "━".repeat(filled), "─".repeat(n - filled))
+}
+
+/// The facts of a bar joined by ` · `. When they do not fit `width`, the least important
+/// (lowest first number) go, so the row never ends in a cut word or loses the clock.
+fn join_facts(mut facts: Vec<(u8, String)>, width: usize) -> String {
+    // the clock marker counts as a few columns; margin and a space at the end
+    let wide = |f: &[(u8, String)]| f.iter().map(|(_, t)| t.chars().count().max(6) + 3).sum::<usize>() + 4;
+    while wide(&facts) > width && facts.len() > 1 {
+        let drop = facts.iter().enumerate().min_by_key(|(_, (p, _))| *p).map_or(0, |(i, _)| i);
+        facts.remove(drop);
+    }
+    facts.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join(" · ")
+}
+
+/// The run does `text` now: a row with a spinner and the time, while no bar shows. Say it before
+/// every stretch of work that draws no bar, so the screen never stands still.
+pub fn phase(text: &str) {
+    if !active() {
+        return;
+    }
+    let mut bars = lock();
+    bars.phase = Some((text.to_string(), now_ms()));
+    bars.start();
+    bars.draw(&mut std::io::stderr().lock(), "");
+}
+
+impl Bars {
+    /// The rows are live from here to [`finish`]; the ticker is there to redraw them.
+    fn start(&mut self) {
+        static TICKER: std::sync::Once = std::sync::Once::new();
+        self.live = true;
+        TICKER.call_once(|| {
+            let _ = std::thread::Builder::new().name("progress".into()).spawn(|| {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(THROTTLE_MS));
+                    lock().tick(&mut std::io::stderr().lock());
+                }
+            });
+        });
+    }
 }
 
 /// The file being read now, when it is not the job's own: its name, line
@@ -246,46 +354,50 @@ pub fn bar(
             text.to_string()
         }
     };
-    let run = RUN.load(std::sync::atomic::Ordering::Relaxed);
-    let label = clip(&if run > 1 { format!("run {run}: {label}") } else { label.to_string() }, LABEL);
+    let width = size().0;
+    let cells_n = if width >= 100 { 24 } else { 12 };
+    // margin, spinner, bar, percent and the gaps between
+    let room = width.saturating_sub(cells_n + 14).max(16);
+    let shown = clip(label, room);
     let count = |n: u64| if n < 10_000 { n.to_string() } else { compact(n) };
-    let lines = match lines {
-        (0, _) => String::new(),
-        (all, 0) => format!(" {} lines", count(all)),
-        (all, cached) => format!(" {} lines ({} cached)", count(all), count(cached)),
-    };
+    let (run, runs) = (RUN.load(Relaxed), RUNS.load(Relaxed));
+    // each fact with how long it stays when the row is too wide: the least important goes first
+    let mut facts: Vec<(u8, String)> = Vec::new();
+    match lines {
+        (0, _) => {}
+        (all, 0) => facts.push((3, format!("{} lines", count(all)))),
+        (all, cached) => facts.push((3, format!("{} lines ({} cached)", count(all), count(cached)))),
+    }
     let caches = packages_said(packages(Path::new("")));
-    let tokens = if steps.0 > 0 { format!("{caches} {} steps", count(steps.0)) } else { caches };
-    let here = if steps.1 >= 100_000 { format!(" {} on this line", count(steps.1)) } else { String::new() };
-    let clock =
-        format!("{lines}{tokens}{}", clock.map(|(spent, limit)| format!(" {spent}/{limit}s")).unwrap_or_default());
-    let (dim, done, bold) =
-        (Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Green.into())), Style::new().bold());
-    let paint = |text: String| {
-        let mut line = Vec::new();
-        let _ = write!(anstream::AutoStream::new(&mut line, anstream::stderr().current_choice()), "{text}");
-        String::from_utf8_lossy(&line).into_owned()
-    };
-    let (full, empty) = cells(pct);
-    let mut lines = vec![paint(format!(
-        "{dim}satex:{dim:#} {bold}{label}{bold:#} [{done}{full}{done:#}{dim}{empty}{dim:#}] {bold}{pct:>3}%{bold:#}{dim}{clock}{dim:#}"
-    ))];
+    facts.extend(Some(caches.trim().to_string()).filter(|c| !c.is_empty()).map(|c| (2, c)));
+    facts.extend(Some(steps.0).filter(|&n| n > 0).map(|n| (1, format!("{} steps", count(n)))));
+    facts.extend(Some(runs).filter(|&r| r > 1).map(|r| (4, format!("run {run}/{r}"))));
+    facts.push((5, ELAPSED.to_string()));
+    // the limit is no news until half of it is used
+    let limit = clock
+        .filter(|&(spent, limit)| spent * 2 > limit)
+        .map(|(spent, limit)| (5, format!("{spent}s of {limit}s limit")));
+    facts.extend(limit);
+    let here = if steps.1 >= 100_000 { format!("{} on this line", count(steps.1)) } else { String::new() };
+    let (dim, bold) = (Style::new().dimmed(), Style::new().bold());
+    let row = |what: String| paint(&what);
+    let mut lines =
+        vec![row(format!("  {SPINNER} {bold}{shown}{bold:#}  {} {bold}{pct:>3}%{bold:#}", cells(pct, cells_n)))];
+    let only = subs.iter().all(|s| s.total == 0);
+    if only && !here.is_empty() {
+        facts.push((2, here.clone()));
+    }
+    lines.push(row(format!("    {dim}{}{dim:#}", join_facts(facts, width))));
     for sub in subs.iter().filter(|s| s.total > 0) {
         let pct = (sub.reached * 100 / sub.total).min(100);
-        let (full, empty) = cells(pct);
-        let name = clip(&format!("{}:{}", sub.file, sub.line), LABEL - 8);
+        let name = clip(&format!("{}:{}", sub.file, sub.line), room.saturating_sub(4));
         let name = if sub.path.is_empty() {
             name
         } else {
             let path = std::path::absolute(&sub.path).unwrap_or_else(|_| sub.path.clone().into());
             format!("\x1b]8;;file://{}\x1b\\{name}\x1b]8;;\x1b\\", path.display())
         };
-        lines.push(paint(format!(
-            "  {dim}↳{dim:#} {name} [{done}{full}{done:#}{dim}{empty}{dim:#}] {pct:>3}%{dim}{here}{dim:#}"
-        )));
-    }
-    if subs.iter().all(|s| s.total == 0) && !here.is_empty() {
-        lines[0].push_str(&paint(format!("{dim}{here}{dim:#}")));
+        lines.push(row(format!("    {dim}↳{dim:#} {name}  {} {pct:>3}%{dim} {here}{dim:#}", cells(pct, cells_n / 2))));
     }
     let me = std::thread::current().id();
     let mut bars = lock();
@@ -294,6 +406,12 @@ pub fn bar(
         None => bars.lines.push((me, lines)),
     }
     let now = now_ms();
+    if bars.job.is_none() {
+        bars.job = Some((label.to_string(), now));
+    }
+    if !bars.live {
+        bars.start();
+    }
     if now.saturating_sub(bars.last_draw_ms) >= THROTTLE_MS {
         bars.last_draw_ms = now;
         bars.draw(&mut std::io::stderr().lock(), "");
@@ -539,7 +657,31 @@ pub fn message(args: std::fmt::Arguments) {
         return;
     }
     let mut bars = lock();
-    bars.draw(&mut std::io::stderr().lock(), &format!("{args}\n"));
+    bars.draw(&mut std::io::stderr().lock(), &format!("{}\n", quiet(&args.to_string())));
+}
+
+/// On a terminal a line that starts `satex: ` (a diagnostic, a warning) as the rows look: no
+/// prefix, the margin, dimmed. Other lines are styled already.
+fn quiet(text: &str) -> String {
+    let dim = Style::new().dimmed();
+    let width = size().0.saturating_sub(1).max(40);
+    let line = |l: &str| match l.strip_prefix("satex: ") {
+        Some(rest) => {
+            // wrapped at words, the rest of a line under a deeper margin
+            let (mut rows, mut row) = (Vec::<String>::new(), String::from("  "));
+            for word in rest.split(' ') {
+                if row.chars().count() + word.chars().count() >= width && !row.trim().is_empty() {
+                    rows.push(std::mem::replace(&mut row, String::from("    ")));
+                }
+                row.push_str(word);
+                row.push(' ');
+            }
+            rows.push(row);
+            rows.iter().map(|r| paint(&format!("{dim}{}{dim:#}", r.trim_end()))).collect::<Vec<_>>().join("\n")
+        }
+        None => l.to_string(),
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// `line` above the bars until [`finish`]; `None` takes it away.
@@ -549,6 +691,7 @@ pub fn headline(line: Option<String>) {
     }
     let mut bars = lock();
     bars.head = line;
+    bars.start();
     bars.draw(&mut std::io::stderr().lock(), "");
 }
 
@@ -583,36 +726,50 @@ pub fn finish() {
         return;
     }
     let mut bars = lock();
-    (bars.head, bars.lines) = (None, Vec::new());
-    bars.draw(&mut std::io::stderr().lock(), "");
+    let above = bars.end_job(now_ms());
+    (bars.head, bars.lines, bars.phase, bars.live) = (None, Vec::new(), None, false);
+    bars.draw(&mut std::io::stderr().lock(), &above);
 }
 
-/// A long step starting, above the bars: `satex:` dimmed, `what` bold
-/// yellow, `why` plain and `hint` dimmed, colored only where stderr takes it.
+/// A long step starting, above the bars: on a terminal `what` bold yellow with `why` and `hint`
+/// dimmed after it, and `what` the phase until it is [`done`]; elsewhere `satex:` dimmed, `what`
+/// bold yellow, `why` plain and `hint` dimmed, colored only where stderr takes it.
 pub fn step(what: &str, why: &str, hint: &str) {
     let (dim, bold) = (Style::new().dimmed(), Style::new().bold().fg_color(Some(AnsiColor::Yellow.into())));
     let mut line = Vec::new();
-    let _ = write!(
-        anstream::AutoStream::new(&mut line, anstream::stderr().current_choice()),
-        "{dim}satex:{dim:#} {bold}{what}{bold:#}: {why} {dim}({hint}){dim:#}"
-    );
-    message(format_args!("{}", String::from_utf8_lossy(&line)));
+    // on a terminal the reason is cut with an ellipsis before the line would be, and the hint goes first
+    let room = size().0.saturating_sub(what.chars().count() + 8);
+    let reason: String = match why.chars().count() > room {
+        true => why.chars().take(room.saturating_sub(1)).chain(std::iter::once('…')).collect(),
+        false => why.to_string(),
+    };
+    let hint = if active() && reason.chars().count() + hint.len() + 3 > room { "" } else { hint };
+    let why = if active() { reason.as_str() } else { why };
+    let _ = match active() {
+        true => write!(
+            anstream::AutoStream::new(&mut line, anstream::stderr().current_choice()),
+            "  {bold}{what}{bold:#} {dim}· {why}{}{dim:#}",
+            if hint.is_empty() { String::new() } else { format!(" · {hint}") }
+        ),
+        false => write!(
+            anstream::AutoStream::new(&mut line, anstream::stderr().current_choice()),
+            "{dim}satex:{dim:#} {bold}{what}{bold:#}: {why} {dim}({hint}){dim:#}"
+        ),
+    };
+    let line = String::from_utf8_lossy(&line);
+    let line = if active() { fit(&line, size().0.saturating_sub(1)) } else { line.into_owned() };
+    message(format_args!("{line}"));
+    phase(what);
 }
 
 /// A block of one-time work done, kept above the bars on a terminal:
-/// `satex: ✓ cached package tikz (14.2 s)`. Silent elsewhere, as the bars.
+/// `  ✓ cached package tikz 14.2s`. Silent elsewhere, as the bars.
 pub fn done(what: &str, took: std::time::Duration) {
     if !active() {
         return;
     }
-    let (dim, good) = (Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Green.into())));
-    let mut line = Vec::new();
-    let _ = write!(
-        anstream::AutoStream::new(&mut line, anstream::stderr().current_choice()),
-        "{dim}satex:{dim:#} {good}\u{2713}{good:#} {what} {dim}({:.1} s){dim:#}",
-        took.as_secs_f64()
-    );
-    message(format_args!("{}", String::from_utf8_lossy(&line)));
+    lock().phase = None;
+    message(format_args!("{}", ok(what, took.as_millis() as u64)));
 }
 
 /// `eprintln!` that keeps the progress bars below what it prints.
@@ -631,7 +788,9 @@ pub fn clear() {
     let me = std::thread::current().id();
     let mut bars = lock();
     bars.lines.retain(|(id, _)| *id != me);
-    bars.draw(&mut std::io::stderr().lock(), "");
+    let above = if bars.lines.is_empty() { bars.end_job(now_ms()) } else { String::new() };
+    bars.phase = None;
+    bars.draw(&mut std::io::stderr().lock(), &above);
 }
 
 /// `n` in thousands (`k`), millions (`M`) or billions (`B`), one decimal: `1.2B`.
@@ -649,7 +808,7 @@ pub fn compact(n: u64) -> String {
 mod tests {
     fn bars(rows: &[&str]) -> super::Bars {
         let lines = vec![(std::thread::current().id(), rows.iter().map(|r| r.to_string()).collect())];
-        super::Bars { lines, head: None, shown: Vec::new(), last_draw_ms: 0 }
+        super::Bars { lines, head: None, shown: Vec::new(), last_draw_ms: 0, phase: None, job: None, live: false }
     }
 
     /// A frame the screen already shows is not written again. Repainting unchanged rows
@@ -692,6 +851,100 @@ mod tests {
         let all = bars.lines[0].1.len() + 1;
         assert_eq!(bars.rows((super::SIZE.0, all)).len(), all);
         assert_eq!(bars.rows((super::SIZE.0, all - 1)), ["head", "satex: a", "  b"]);
+    }
+
+    /// A phase is the live row while no bar shows, and gives way to the bars: a run that is silent
+    /// for seconds (kernel, caches, storing) showed nothing at all before.
+    #[test]
+    fn a_phase_shows_while_no_bar_does() {
+        let mut quiet = bars(&[]);
+        quiet.lines.clear();
+        quiet.phase = Some(("loading the kernel".into(), 0));
+        let rows = quiet.rows(super::SIZE);
+        assert!(rows.len() == 1 && rows[0].contains("loading the kernel"), "{rows:?}");
+        let mut busy = bars(&["  bar"]);
+        busy.phase = quiet.phase.clone();
+        assert_eq!(busy.rows(super::SIZE), ["  bar"]);
+    }
+
+    /// The spinner and the elapsed time of a bar row are put in at draw time, so the ticker moves
+    /// them between two `bar` calls: a line that took seconds looked frozen.
+    #[test]
+    fn markers_in_a_row_become_spinner_and_time() {
+        let rows = bars(&["\u{1} work · \u{3}"]).rows(super::SIZE);
+        assert!(!rows[0].contains(['\u{1}', '\u{3}']), "{rows:?}");
+        assert!(rows[0].ends_with('s'), "{rows:?}");
+    }
+
+    /// Once the run is over (`finish`) the ticker draws nothing: a row it drew after the verdict
+    /// would stand between the output and the prompt.
+    #[test]
+    fn the_ticker_is_silent_unless_live() {
+        let mut quiet = bars(&["  bar"]);
+        let mut out = Vec::new();
+        quiet.tick(&mut out);
+        assert!(out.is_empty());
+        quiet.live = true;
+        quiet.tick(&mut out);
+        assert!(!out.is_empty());
+    }
+
+    /// A step is said done only when it took long enough to be noticed, with its build run.
+    #[test]
+    fn a_long_step_is_said_done_with_its_run() {
+        let mut quick = bars(&[]);
+        quick.job = Some(("analyzing a.tex (document · tikzpicture)".into(), 100));
+        assert_eq!(quick.end_job(600), "");
+        let mut long = bars(&[]);
+        long.job = Some(("analyzing a.tex (document · tikzpicture)".into(), 100));
+        let said = long.end_job(2600);
+        assert!(said.contains("analyzed a.tex") && said.contains("2.5s") && !said.contains("document"), "{said:?}");
+        assert!(long.job.is_none());
+    }
+
+    /// On a narrow terminal the facts row drops its least important facts whole (steps, then
+    /// packages), never cutting one in the middle or losing the run and the clock.
+    #[test]
+    fn facts_that_do_not_fit_are_dropped_least_important_first() {
+        let facts = || {
+            vec![
+                (3, "564.3k lines (492.8k cached)".to_string()),
+                (2, "81 packages: 34 from caches, 47 cached".to_string()),
+                (1, "15M steps".to_string()),
+                (4, "run 2/3".to_string()),
+                (5, "\u{3}".to_string()),
+            ]
+        };
+        assert_eq!(super::join_facts(facts(), 140).matches(" · ").count(), 4);
+        let narrow = super::join_facts(facts(), 60);
+        assert!(narrow.contains("run 2/3") && narrow.contains('\u{3}') && !narrow.contains("steps"), "{narrow}");
+    }
+
+    /// A diagnostic on a terminal loses its `satex: ` prefix and gets the margin, and a long one
+    /// wraps at words under a deeper margin: the old line broke at the screen's edge under
+    /// the margin of nothing. Other lines (already styled) pass unchanged.
+    #[test]
+    fn a_diagnostic_is_quiet_and_wraps_under_a_margin() {
+        let long = format!("satex: {}", "word ".repeat(40));
+        let said = super::quiet(&long);
+        assert!(
+            said.lines().count() > 1 && said.lines().all(|l| l.starts_with("  ") && l.chars().count() < 80),
+            "{said}"
+        );
+        assert!(said.lines().skip(1).all(|l| l.starts_with("    ")) && !said.contains("satex:"));
+        assert_eq!(super::quiet("  ✓ done"), "  ✓ done");
+    }
+
+    #[test]
+    fn times_read_like_a_status_line() {
+        assert_eq!([super::span(900), super::span(14_200), super::span(65_000)], ["0.9s", "14s", "1m 05s"]);
+    }
+
+    /// A bar is as wide as asked in cells, whatever the percentage, so rows do not jitter.
+    #[test]
+    fn a_bar_has_a_fixed_width() {
+        let width = |pct| super::cells(pct, 12).chars().filter(|c| matches!(c, '━' | '─')).count();
+        assert!([0, 1, 50, 99, 100, 250].iter().all(|&p| width(p) == 12));
     }
 
     #[test]

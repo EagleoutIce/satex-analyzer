@@ -670,6 +670,7 @@ impl<'a> Machine<'a> {
                     crate::project::overlay::remove(at);
                 }
             }
+            crate::util::progress::phase("bibliography and index");
             let gone = Machine::tool_files(&mut analysis, &base, path);
             laps.lap("bibliography, index");
             history.push(analysis.written.clone());

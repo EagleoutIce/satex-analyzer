@@ -213,7 +213,15 @@ fn main() {
         run.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     };
     if let Err(message) = run() {
-        eprintln!("satex: {message}");
+        // no message glued to a live row
+        satex::util::progress::finish();
+        match satex::util::progress::terminal(io::stderr()) {
+            true => {
+                let red = anstyle::Style::new().bold().fg_color(Some(anstyle::AnsiColor::Red.into()));
+                anstream::eprintln!("  {red}error{red:#} {message}");
+            }
+            false => eprintln!("satex: {message}"),
+        }
         std::process::exit(1);
     }
 }
@@ -495,7 +503,7 @@ fn run() -> Result<(), String> {
         // Several roots: each its own run, in turn; one that fails stops none of the others.
         let mut failed = Vec::new();
         for root in roots {
-            anstream::eprintln!("{}", render::status(&format!("satex: root {}", root.display())));
+            anstream::eprintln!("{}", render::report(&format!("satex: root {}", root.display())));
             if let Err(why) = run_on(&mut cli, Some(root.clone()), explaining, None) {
                 anstream::eprintln!("satex: {}: {why}", root.display());
                 failed.push(root.display().to_string());
@@ -632,9 +640,13 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
 
     satex::analysis::machine::HOT.store(cli.stats, std::sync::atomic::Ordering::Relaxed);
     let started = std::time::Instant::now();
+    if cli.command().needs_analysis() {
+        satex::util::progress::phase("reading the project");
+    }
     let early = match (cli.command().lints_early() && cli.format.is_text(), cli.file.as_deref()) {
         // what `lint` without `--all` shows: the document's own findings
         (true, Some(file)) => {
+            satex::util::progress::phase("checking the text");
             let (_, mut records) = satex::linter::early::lint(&source, file, &cfg);
             records.retain(|r| r["origin"] == "document");
             records
@@ -726,7 +738,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         if needed && !analyzed && build.aside() {
             let note = "satex: the analysis explains the messages aside, `satex compile` shows it when done \
                         (compile.wait: true waits for it)";
-            anstream::eprintln!("{}", render::status(note));
+            anstream::eprintln!("{}", render::report(note));
         }
         compiled = Some((build, analyzed));
         match analyzed {
@@ -749,14 +761,14 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     satex::util::progress::finish();
     if cli.stats || cfg.verbose >= 1 {
         for line in analysis.cache_report() {
-            anstream::eprintln!("{}", render::status(&format!("satex: {line}")));
+            anstream::eprintln!("{}", render::report(&format!("satex: {line}")));
         }
     }
     if cli.stats {
-        anstream::eprintln!("{}", render::status(&analysis.stats(started.elapsed())));
+        anstream::eprintln!("{}", render::report(&analysis.stats(started.elapsed())));
         // `-vvvv` shows every line, for grouping by file.
         for line in analysis.hotspots(if cli.verbose >= 4 { usize::MAX } else { 10 }) {
-            anstream::eprintln!("{}", render::status(&line));
+            anstream::eprintln!("{}", render::report(&line));
         }
     }
     log_gaps(&analysis, &cfg);
@@ -770,7 +782,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     if built + reused > 0 && cli.format.is_text() && analyzed {
         let fresh =
             if built > 0 { format!(", {built} built (one-time, the next run reuses them)") } else { String::new() };
-        anstream::eprintln!("{}", render::status(&format!("satex: package caches: {reused} reused{fresh}")));
+        anstream::eprintln!("{}", render::report(&format!("satex: package caches: {reused} reused{fresh}")));
     } else if analyzed
         && cli.format.is_text()
         && analysis
@@ -780,11 +792,11 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     {
         anstream::eprintln!(
             "{}",
-            render::status("satex: package caches: none needed, the document is unchanged since its stored run")
+            render::report("satex: package caches: none needed, the document is unchanged since its stored run")
         );
     }
     for note in analysis.limit_notes() {
-        anstream::eprintln!("{}", render::status(&format!("satex: {note}")));
+        anstream::eprintln!("{}", render::report(&format!("satex: {note}")));
     }
     // What the run could not follow reads as a note on the answer, so it goes
     // after it.
@@ -795,11 +807,15 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     let links = cli.link_policy(satex::util::progress::terminal(io::stdout()));
     let context = Context { analysis: &analysis, source: &source, format: cli.format, links };
     let mut out = anstream::stdout().lock();
+    if analyzed {
+        satex::util::progress::phase("checking the rules");
+    }
     let mut output = match compiled {
         Some((built, analyzed)) => satex::cli::compile::explained(built, &analysis, analyzed),
         None if matches!(cli.command, Some(Command::Updates)) => satex::cli::updates::run(&analysis, &cfg)?,
         None => cli.command().run(&context, &mut out)?,
     };
+    satex::util::progress::finish();
     if matches!(cli.command, Some(Command::Summary { .. })) && cli.format.is_text() {
         let project = satex::project::build_files::Project::discover(&base_dir(cli.file.as_deref()));
         let _ = write!(out, "{}", environment_text(&cfg, &project));
@@ -829,7 +845,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
                 back.len(),
                 places.join(", ")
             );
-            anstream::eprintln!("{}", render::status(&note));
+            anstream::eprintln!("{}", render::report(&note));
         }
     }
     // an early finding the run could not check stays in the full list
@@ -844,13 +860,18 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         Output::Lint(_) if text => render::lint_end(&analysis),
         _ => String::new(),
     };
+    // on a terminal the findings' summary and the verdict are one line
+    let tidy = |body: String| match end.is_empty() || !satex::util::progress::terminal(io::stdout()) {
+        true => body,
+        false => body.trim_end_matches('\n').to_string(),
+    };
     let (body, hint) = match output {
         Output::Done => (String::new(), None),
         Output::Records(records) => (rendered(&records, cli, links), None),
         Output::Partial(records, hint) => (rendered(&records, cli, links), Some(hint)),
         Output::Detail(records) if text => (render::fields(&records, links), None),
         Output::DetailPartial(records, hint) if text => (render::fields(&records, links), Some(hint)),
-        Output::Lint(records) if text => (render::lint(&records, links, !cli.no_group()), None),
+        Output::Lint(records) if text => (tidy(render::lint(&records, links, !cli.no_group())), None),
         Output::Detail(records) | Output::Lint(records) => (rendered(&records, cli, links), None),
         Output::DetailPartial(records, hint) => (rendered(&records, cli, links), Some(hint)),
     };
@@ -859,7 +880,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     let _ = write!(out, "{}{}", safe(&body), safe(&end));
     if let Some(verdict) = verdict {
         let _ = out.flush();
-        anstream::eprintln!("{}", render::status(&format!("satex: {verdict}")));
+        anstream::eprintln!("{}", render::report(&format!("satex: {verdict}")));
     }
     if let Some(hint) = hint.filter(|_| text) {
         let _ = writeln!(out, "{}", safe(&render::footer(&hint)));
@@ -1269,7 +1290,7 @@ fn input_for(dir: &Path, explaining: bool) -> Result<Vec<PathBuf>, String> {
     let unreachable = found.unreachable();
     if !unreachable.is_empty() {
         let names: Vec<String> = unreachable.iter().map(|p| p.display().to_string()).collect();
-        anstream::eprintln!("{}", render::status(&format!("satex: no root reads {}", names.join(", "))));
+        anstream::eprintln!("{}", render::report(&format!("satex: no root reads {}", names.join(", "))));
     }
     let roots = found.roots();
     let why = match roots.len() {

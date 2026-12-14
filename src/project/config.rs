@@ -3987,7 +3987,7 @@ fn warn(notice: String) {
     static SAID: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if said.get_or_insert_default().insert(notice.clone()) {
-        eprintln!("{notice}");
+        crate::util::progress::message(format_args!("{notice}"));
     }
 }
 

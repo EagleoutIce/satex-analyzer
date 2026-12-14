@@ -390,6 +390,7 @@ impl<'a> Machine<'a> {
         let keys = self.kernel_keys();
         let named = self.out.interner.len();
         if let (Some(directory), None) = (&cache_dir, &rebuilt) {
+            crate::util::progress::phase("loading the kernel");
             let mut cached = self.load_format(directory, &source, keys);
             if cached.is_err() {
                 let target = crate::caches::format::cache_file(
@@ -418,11 +419,7 @@ impl<'a> Machine<'a> {
                     // minutes, so a run that asks for one says why.
                     let name = source.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                     rebuilt = Some(reason.clone());
-                    crate::util::progress::step(
-                        &format!("building kernel cache from {name}"),
-                        &reason,
-                        "this may take a couple of minutes",
-                    );
+                    crate::util::progress::step(&format!("building kernel cache from {name}"), &reason, "10 to 20 s");
                 }
                 Ok((cached, key)) => {
                     let definitions = cached.definitions();
