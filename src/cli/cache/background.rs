@@ -17,7 +17,7 @@
 //!   hand clears it.
 //! - `background.answer`: the setup answer where the global config could
 //!   not take it.
-//! - `background.log`: what it did, appended.
+//! - `background.log`: what the last one did.
 //!
 //! A state for this satex build other than `stopped` keeps it from being
 //! started again; a new satex build starts it again.
@@ -238,8 +238,8 @@ pub fn start(cfg: &Config, dir: &Path, exe: &Path) -> Result<Option<u32>, String
     if running(dir) {
         return Ok(None);
     }
-    let mut log =
-        std::fs::File::options().create(true).append(true).open(file(dir, "log")).map_err(|e| e.to_string())?;
+    // The last builder's only: one appended to by every start grew to hundreds of megabytes.
+    let mut log = std::fs::File::create(file(dir, "log")).map_err(|e| e.to_string())?;
     let nice = nice_of(&NICE);
     let _ = writeln!(
         log,
@@ -635,6 +635,19 @@ mod tests {
         // a missing binary is an error, not a panic.
         std::fs::write(file(&dir, "state"), "done other\n").unwrap();
         assert!(start(&cfg, &dir, &dir.join("missing")).is_err());
+    }
+
+    /// The log is the last builder's. Every start appended to it, the log counts towards
+    /// `limits.cache_size`, and one of 887 MB left the directory full and no cache prepared.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_start_begins_the_log_anew() {
+        let dir = scratch("log").join("cache");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(file(&dir, "log"), "earlier\n".repeat(1000)).unwrap();
+        start(&Config::default(), &dir, &fake(&dir, "true")).expect("a builder");
+        let log = std::fs::read_to_string(file(&dir, "log")).unwrap();
+        assert!(log.starts_with("priority: ") && !log.contains("earlier"), "{} bytes", log.len());
     }
 
     /// The size bound ends the builder: a directory already at
