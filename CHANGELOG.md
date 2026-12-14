@@ -21,6 +21,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **`satex lint` runs its rules at the very start and the very end only.** No run of a build is linted on the way. `stream.command_line: true` brings that back.
 - `perf` **Recording and replaying a call costs less.** What a call reads is logged with one look per name, and a replay compares only the names changed since it last held: about 5 % fewer instructions on a 110-page thesis, with the same report.
 - `fix` **A package served from a cache keeps its errors and drawn literals.** What a package raised, drew or numbered while loading was lost from the second run on, so an error could go unreported. Every kind of recorded fact is now kept, or the package is read again.
+- `fix` **An engine error after an approximation is said.** Once a run had cut or approximated something, later errors in your own lines went under in "incomplete". They are now said as possible errors.
 - `fix` **A call served from its kept effect declares its keys and sets its colors.** The second call of a command that defines keys or changes a color left both out of the facts.
 - `fix` **The playground builds again.** The progress display asked a terminal library that the wasm build leaves out.
 - `perf` **A rerun after an edit inside a comment is served from the stored run.** On a thesis it takes about 2 % of the time it took, with the same report. Findings that read comments (suppressions, `TODO` markers) follow the new text. Edits that add or remove a line still run.

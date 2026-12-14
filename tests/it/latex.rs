@@ -877,6 +877,21 @@ fn an_engine_error_after_sibling_commands_of_an_undecided_case_is_raised() {
     assert!(missing_number_lines(&analyze(source)).contains(&9), "no Missing number on line 9");
 }
 
+/// Intuition: an approximation says nothing about an unrelated error later on its path, so that
+/// error may be real and is said. Bug class pinned: while several paths are open a path stays
+/// approximated to its end, and every engine error on it was taken for the approximation's own
+/// and not reported. Here the arm writes to an unknown stream, then pdflatex says "Missing number".
+#[test]
+fn an_engine_error_past_an_approximation_on_an_arm_is_said() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\
+        \\ifnum\\pdfuniformdeviate 2=0 \\immediate\\write\\pdfuniformdeviate 16{x}\n\\count2=a\n\\else b\\fi\n\
+        \\end{document}\n";
+    assert_eq!(missing_number_lines(&analyze(source)), [4]);
+}
+
 /// tex.web § 1080: `\lastbox` after `\unvbox` takes the box a vbox ended
 /// with, here a plain `\hbox`. Boxes on a list were the same item as marks
 /// and whatsits, read back as no box: `\lastbox` was void and the document's

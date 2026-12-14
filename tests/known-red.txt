@@ -55,6 +55,3 @@ documents::pgfmath_signed_random_count_plus_a_constant_stays_in_range
 # owner pgf: pgfmath's operation stack is joined at a loop head as a one-of, a pop takes `neg` or the empty operator (missing-number at pgfmathparser:803).
 # audit 2026-12-07: now ends on limits.seconds (600 s, 28.6M steps); missing-number still at pgfmathparser.code.tex:830/831/200, runaway-argument :299/:856.
 documents::tikz_bend_to_a_point_of_unknown_width_closes_the_picture
-# owner loop heads (mouth 2026-12-10, soundness): an undecided \ifcase run twice through sibling commands (\f{\relax\e}, \g{\f\f}) is taken for a loop re-entry (explore.rs loop_head: the caller's used-up list is popped, same shape as a tail recursion) and summarized; the path stays approximated while 3 paths are open and record.rs diagnose demotes the later real "Missing number". MWEs S/r1209/mouth/target/scratch/mwe/r6.tex (calls) and r9.tex (commands), notes S/r1209/mouth/NOTES.md.
-latex::an_engine_error_after_sibling_commands_of_an_undecided_case_is_raised
-latex::an_engine_error_after_sibling_calls_of_an_undecided_case_is_raised

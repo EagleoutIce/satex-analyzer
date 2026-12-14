@@ -253,6 +253,16 @@ impl<'a> Machine<'a> {
         if severity == Severity::Warning && self.after_cut() {
             severity = Severity::Imprecision;
         }
+        // An engine error in the document after an approximation elsewhere on
+        // the path: the approximation may have no part in it, so it is said as
+        // a possible one. What drops the path stays strict ([`Machine::certain_error`]).
+        if severity == Severity::Warning && self.approximated {
+            match TEX_ERRORS.iter().find(|(c, _)| *c == code) {
+                Some((_, text)) => self.possible_tex_error(text.unwrap_or(&message), span),
+                None if ENGINE_ERRORS.contains(&code) => self.possible_tex_error(&capitalized(&message), span),
+                None => {}
+            }
+        }
         // The engine's errors satex reports itself, met on a path that
         // approximated since the paths parted: the approximation may be
         // what led there, so they are not TeX's for certain.
@@ -287,11 +297,7 @@ impl<'a> Machine<'a> {
                 && self.scratch.approximations == self.scratch.approximations_at_command
                 && !self.approximated =>
             {
-                let mut text = message.clone();
-                if let Some(first) = text.get(..1) {
-                    text.replace_range(..1, &first.to_uppercase());
-                }
-                self.tex_error(&text, span);
+                self.tex_error(&capitalized(&message), span);
             }
             // An assumption that is no premise marks its path like a gap.
             None if crate::analysis::facts::approximates(severity, code) => {
@@ -812,4 +818,13 @@ impl<'a> Machine<'a> {
             self.refine_to(sym, &may);
         }
     }
+}
+
+/// `message` as TeX prints one: with a capital.
+fn capitalized(message: &str) -> String {
+    let mut text = message.to_string();
+    if let Some(first) = text.get(..1) {
+        text.replace_range(..1, &first.to_uppercase());
+    }
+    text
 }

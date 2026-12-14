@@ -742,7 +742,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Called before a cut pushes its `\unknown` over the token lists it kept.
-    /// Those lists stay tainted until the file below them is read again.
+    /// Those lists stay tainted until a command is read from the file below them.
     pub(crate) fn taint_after_cut(&mut self) {
         self.soften_call_recs();
         let file = self
@@ -850,15 +850,19 @@ impl<'a> Machine<'a> {
     }
 
     /// An engine error some concrete runs of this path raise and others do
-    /// not (an interval whose members err only in part): a possible error.
-    /// The path stays exact, its value covers both outcomes. Only for the
-    /// document's own code on a path that did not approximate: library code
-    /// over an approximated or decorrelated value would only say satex's gap.
+    /// not (an interval whose members err only in part), or one met after an
+    /// approximation elsewhere on the path: a possible error.
+    /// The path stays as it is, its value covers both outcomes. Only for the
+    /// document's own code where neither this command approximated nor text a
+    /// cut left is read: there it would only say satex's gap.
     /// `span` is the erring command's token, so whose code it is: the file
     /// being read is the document's while any library macro runs from it.
     pub(crate) fn possible_tex_error(&mut self, text: &str, span: Span) {
-        let tex_path = !self.approximated && self.scratch.approximations == self.scratch.approximations_at_command;
-        if self.probe.is_some() || self.halted || self.scan_stop.is_some() || !tex_path || !self.own_file(span.file) {
+        let here = self.scratch.approximations != self.scratch.approximations_at_command;
+        if self.probe.is_some() || self.halted || self.scan_stop.is_some() || here || !self.own_file(span.file) {
+            return;
+        }
+        if self.after_cut() {
             return;
         }
         let at = self.raised_at(span);

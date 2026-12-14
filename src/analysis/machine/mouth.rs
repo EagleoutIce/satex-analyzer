@@ -592,6 +592,10 @@ impl<'a> Machine<'a> {
                             self.out.graph.note_extent(at, t.span.line);
                         }
                         self.last_file = Some(t.span.file);
+                        // A command read from the file itself: the lists a cut left are read out.
+                        if self.reading_command && self.cut_taint.is_some_and(|floor| self.input.len() <= floor) {
+                            self.cut_taint = None;
+                        }
                         if let Some(c) = chars {
                             let texts = [Catcode::Letter, Catcode::Other]
                                 .map(|cat| Rc::from([Token::new(Tok::Chr(c, cat), t.span)]) as Rc<[Token]>);
