@@ -1483,7 +1483,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
     #! example: `\def\a{\a}\a` ends after 2 identical rounds
   loop_watch_after: 1000  # how many steps a lone path on known values may run while no source is read before the loop checks watch it, then in windows of a share of the stretch. TeX runs such a path as satex does, so the checks only end a loop TeX never leaves, later. 0 = always
     #! affects: speed
-    #! example: a `\loop` over known counters runs unwatched; `\def\a{\a}\a` is ended after 1000 steps
+    #! example: a `\loop` over known counters runs unwatched, and `\def\a{\a}\a` is ended after 1000 steps
   meaning_set: 8  # how many possible meanings a name keeps after branches merge before it becomes unknown
     #! affects: precision, speed
     #! example: `\x` defined in 3 branches keeps all 3 meanings

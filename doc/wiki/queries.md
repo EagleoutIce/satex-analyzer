@@ -99,7 +99,7 @@ variable-definition  \pkgcls@targetdate                                         
 use                  @                                                             paper.tex  @ paper.tex:1:1
 use                  11pt                                                          paper.tex  @ paper.tex:1:1
 macro-call           \value                                                        paper.tex  @ paper.tex:0:0
-… 523 more lines omitted
+… 520 more lines omitted
 ```
 
 ## diagnostics
@@ -158,7 +158,7 @@ id   kind     file
 2    input    texsys.cfg                                
 3    input    texsys.aux                                
 4    input    expl3.ltx                                 
-… 307 more lines omitted
+… 300 more lines omitted
 ```
 
 ## gaps
@@ -216,7 +216,7 @@ style      /demo/c…  \pgfkey…  red                                          
 is if      /demo/d…  \pgfkey…  true                                                   keys.tex  @ keys.tex:5:1
 initial    /demo/f…  /demo                                                            keys.tex  @ keys.tex:5:1
 code args  /demo/l…  \def \d…                                                         keys.tex  @ keys.tex:5:1
-… 1933 more lines omitted
+… 1929 more lines omitted
 ```
 
 ## plugins
@@ -340,7 +340,7 @@ variable-definition  \ifdraft                   while expanding at 3:1       pap
 variable-definition  \drafttrue                 while expanding at 3:1       paper.tex  @ paper.tex:3:7
 variable-definition  \draftfalse                while expanding at 3:1       paper.tex  @ paper.tex:3:7
 macro-call           \usepackage                while expanding at 1:1       paper.tex  @ paper.tex:4:1
-… 113 more lines omitted
+… 112 more lines omitted
 ```
 
 ## trace
