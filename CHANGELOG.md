@@ -115,6 +115,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **A replayed call logs its uses as one part.** The calls around a replay count its kept uses as one entry instead of one per use: about 1 % fewer instructions on a 110-page thesis, counts and findings unchanged.
 - `fix` **The share of a package served from its cache is right.** xcolor was reported as "49 % cached" where only its last line was read.
 - `fix` **A report served whole no longer says "kernel rebuilt".** The line came from the run that stored it.
+- `fix` **`satex explain` names arguments.** `\newcommand` shows `{⟨command⟩}[⟨arg1⟩ = 0]` instead of `[0][2]{3}`.
 - `fix` **`satex cache status` only reports.** It reads the cache files and no longer interprets the kernel to show it, so an empty cache is said, not built (minutes before, seconds now).
 - `fix` **A widened pointer stays one of its names.** When a cut or a summary widens a macro that holds one name (as microtype's current font), it stays one of the names it held, and `\string` of such a pointer spells one of them: the next font setup no longer walks an unknown file name through l3 file code (100k+ forks on a thesis).
 - `perf` **Hot tables fit the cache better.** An expansion site fills one cache line, kept effects share their category tables, a memo's variants lie in one array, and the call graph finds a node by its name number: about 2 % fewer cycles on a 110-page thesis, findings unchanged.

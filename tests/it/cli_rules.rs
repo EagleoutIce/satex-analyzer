@@ -45,6 +45,29 @@ fn empty_stdin_reads_the_root() {
     assert!(!stdout.contains("<input>"), "{stdout}");
 }
 
+/// Intuition: the terminal names what a call takes, as the hover does. Pins the arguments shown by
+/// number, where `[0][2]{3}` was read as three values of `\newcommand` (the first is a default).
+#[test]
+fn explain_names_the_arguments_in_the_terminal() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("explain-names");
+    let body =
+        "\\documentclass{article}\n\\newcommand\\pair[2][left]{#1#2}\n\\begin{document}\n\\pair{x}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), body).unwrap();
+    let out = crate::support::satex()
+        .args(["explain", "\\newcommand", "\\pair", "-f", "main.tex"])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let pair = text.lines().find(|l| l.contains("\\pair[")).unwrap_or_default();
+    assert!(pair.contains("\\pair[⟨") && pair.contains("⟩ = left]{⟨"), "{text}");
+    assert!(text.contains(" = 0]") && !text.contains("[0]") && !text.contains("effective"), "{text}");
+}
+
 /// `explain` with an empty stdin explains in the root document too, never in
 /// the smallest LaTeX document. Bug pinned: it said "nothing was piped in"
 /// and did not know the project's own macros.

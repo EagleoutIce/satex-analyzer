@@ -286,7 +286,7 @@ $ satex explain '\itshape'
 \itshape @ latex.ltx:12499:13
   tag            macro
   context        outside environments
-  effective      \itshape
+  usage          \itshape
   takes          0
   uses           0 times, in this run
   by             \def
@@ -472,7 +472,7 @@ $ satex explain '\itshape' --at preamble
   tag            macro
   when           preamble
   context        outside environments
-  effective      \itshape
+  usage          \itshape
   takes          0
   package        kernel
   does           Switches to italic.

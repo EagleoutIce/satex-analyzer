@@ -22,6 +22,10 @@ pub fn scope(context: &Context, at: Option<&str>, filter: Option<&str>, all: boo
 
 pub fn explain(context: &Context, names: &[String], all: bool, at: Option<&str>) -> Result<Output, String> {
     let at = at.map(query::parse_explain_at).transpose()?;
+    // the manuals are mined here once: the usage line takes its argument names from them
+    for name in names {
+        crate::queries::said::said(context.analysis, crate::engine::tex::bare_name(name), None, true);
+    }
     let (records, hints) = query::explain_at(context.analysis, names, all, at.as_ref())?;
     Ok(match hints.is_empty() {
         true => Output::Detail(records),

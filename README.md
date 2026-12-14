@@ -457,7 +457,7 @@ $ satex explain -f samples/paper.tex '\usepackage'
   tag            alias
   when           preamble
   context        outside environments
-  effective      \usepackage[1]{2}[3]
+  usage          \usepackage[⟨options⟩]{⟨package (.sty)⟩}[⟨date, at least⟩]
   signature      omo
   roles          #2 package
   types          #1 options, #2 package (.sty), #3 date, at least
@@ -475,7 +475,7 @@ $ satex explain -f samples/paper.tex '\usepackage'
   tag            alias
   when           document
   context        outside environments
-  effective      \usepackage
+  usage          \usepackage
   error          LaTeX Error: Can be used only in preamble.
   roles          #1 package
   types          #1 package (.sty)
@@ -499,7 +499,7 @@ $ satex explain -f samples/paper.tex '\norm'
 \norm @ paper.tex:12:13
   tag         macro
   context     outside environments
-  effective   \norm{1}
+  usage       \norm{⟨arg1⟩}
   signature   m
   takes       1
   uses        1 time, in this run
@@ -582,7 +582,7 @@ $ satex slice -f samples/paper.tex '\ifdraft'
 
 ```text
 $ satex scope -f samples/paper.tex --at 20:1
-tag          name                           effecti…  does      file                
+tag          name                           usage     does      file                
 macro        \Weird                         \Weird …            paper.tex           @ paper.tex:16:1
 macro        \WeirdMore                     \WeirdM…            paper.tex           @ paper.tex:14:1
 … 10603 more lines omitted

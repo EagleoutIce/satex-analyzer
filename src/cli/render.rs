@@ -139,9 +139,9 @@ fn location(record: &Record) -> String {
 }
 
 #[rustfmt::skip]
-const COLUMNS: [&str; 55] = [
+const COLUMNS: [&str; 56] = [
     "index", "warning", "covered", "rules", "id", "step", "severity", "category", "number", "code", "kind", "status",
-    "tag", "name", "callee", "key", "subject", "for", "means", "when", "context", "redefined", "effective", "error",
+    "tag", "name", "callee", "key", "subject", "for", "means", "when", "context", "redefined", "usage", "effective", "error",
     "signature", "roles", "types", "parameters", "arity", "takes", "uses", "count", "value", "default", "governs", "package",
     "class", "by", "detail", "fix", "message", "does", "about", "comment", "arguments", "documentation", "expands", "may_expand", "creates", "creates_internal", "body", "reference", "root",
     "file", "state",
@@ -180,11 +180,12 @@ pub fn terminal_width() -> usize {
         .unwrap_or(DEFAULT_WIDTH)
 }
 
-const SHRINK_FIRST: [&str; 13] = [
+const SHRINK_FIRST: [&str; 14] = [
     "body",
     "detail",
     "parameters",
     "signature",
+    "usage",
     "effective",
     "does",
     "documentation",
@@ -248,13 +249,15 @@ fn elide(text: &str, limit: usize) -> String {
     kept
 }
 
+/// Whether `record` has something to show in `column`. Its usage line names the arguments
+/// `effective` only numbers, so that one steps back.
+fn shows(record: &Record, column: &str) -> bool {
+    record.get(column).is_some_and(|v| !plain(v).is_empty()) && !(column == "effective" && record.contains_key("usage"))
+}
+
 /// The columns these records carry, in the order the table shows them.
 fn present_columns(records: &[Record]) -> Vec<&'static str> {
-    COLUMNS
-        .iter()
-        .copied()
-        .filter(|c| records.iter().any(|r| r.get(*c).is_some_and(|v| !plain(v).is_empty())))
-        .collect()
+    COLUMNS.iter().copied().filter(|c| records.iter().any(|r| shows(r, c))).collect()
 }
 
 /// The same, for a terminal that follows links: the reference then rides on
@@ -370,9 +373,7 @@ pub fn fields(records: &[Record], links: Links) -> String {
             // side by side.
             .filter(|c| *c != "arity")
             .filter(|c| !(links.0 && *c == "reference"))
-            .filter(|c| {
-                record.get(*c).is_some_and(|v| !plain(v).is_empty()) || (*c == "context" && !contexts.is_empty())
-            })
+            .filter(|c| shows(record, c) || (*c == "context" && !contexts.is_empty()))
             .collect();
         let label = present.iter().map(|c| width(c)).max().unwrap_or(0);
         let indent = 2 + label + 2;

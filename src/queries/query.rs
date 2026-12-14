@@ -6057,7 +6057,9 @@ fn insert_call_shape(
             Some((n.parse().ok()?, text.to_string()))
         })
         .collect();
-    record.insert("usage".into(), json!(usage_of(analysis, sym, mac, view, None, &said)));
+    // the argument names of its manual, where one is mined by now
+    let manual = super::said::said(analysis, name, None, false).usage;
+    record.insert("usage".into(), json!(usage_of(analysis, sym, mac, view, manual.as_deref(), &said)));
     // what the expansion gives where TeX reads a quantity (`\the\c@page`: a number)
     if let Some(ty) = mac.and_then(|m| crate::analysis::roles::yields(analysis, m)) {
         record.insert("yields".into(), json!(ty.to_string()));
