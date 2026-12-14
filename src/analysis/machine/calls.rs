@@ -2048,16 +2048,24 @@ impl Machine<'_> {
         self.end_early(|r| r.groups == level, Some(token), None, plain);
     }
 
-    /// The main loop (`head`) expands `m`, read at `span`, the last token of its text: a run that
-    /// text ends ends at this hop, as `m`'s parameters read past it ([`Memo::rest`]).
-    pub(crate) fn end_calls_at_hop(&mut self, m: &crate::engine::tex::MacroDef, span: Span, head: bool) {
+    /// The main loop (`head`) expands `sym`, which means `m`, read at `span`, the last token of its
+    /// text: a run that text ends ends at this hop, as `m`'s parameters read past it ([`Memo::rest`]).
+    /// The text is a list or tokens put back: which of them `\expandafter` leaves hangs on the fast tier.
+    pub(crate) fn end_calls_at_hop(&mut self, sym: Sym, m: &crate::engine::tex::MacroDef, span: Span, head: bool) {
         if head
             && !m.plain()
             && !self.call_recs.is_empty()
-            && let Some(super::Frame::Tokens { toks, pos, .. }) = self.input.last()
-            && *pos == toks.len()
-            && let Some(&token) = toks.last().filter(|t| t.span == span)
+            && match self.input.last() {
+                Some(super::Frame::Tokens { toks, pos, .. }) => {
+                    *pos == toks.len() && toks.last().is_some_and(|t| t.span == span)
+                }
+                Some(super::Frame::Returned(back)) => back.is_empty(),
+                _ => false,
+            }
         {
+            let active = self.name(sym).strip_prefix(crate::engine::tex::ACTIVE).and_then(|c| c.chars().next());
+            use crate::engine::tex::{Catcode, Tok};
+            let token = Token::new(active.map_or(Tok::Cs(sym), |c| Tok::Chr(c, Catcode::Active)), span);
             self.end_used_up_lists();
             let (len, level) = (self.input.len(), self.env.group_level());
             self.end_early(|r| r.base == len && r.groups == level, None, Some(token), true);

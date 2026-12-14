@@ -64,14 +64,20 @@ fn digest(a: &Analysis) -> Vec<String> {
 /// Runs `source` as `doc.tex` in a project of its own, with the tier `fast`. Both runs share
 /// the suite's seeded kernel and nothing else, so only the setting differs.
 fn run(name: &str, source: &str, fast: bool) -> Analysis {
+    run_set(name, source, fast, |_| {})
+}
+
+/// [`run`] with the settings `set` changes.
+fn run_set(name: &str, source: &str, fast: bool, set: impl Fn(&mut Config)) -> Analysis {
     let dir = crate::support::tmp_root().join(format!("satex-fast-oracle-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("cache")).expect("temporary directory");
-    let cfg = Config {
+    let mut cfg = Config {
         cache: Cache { dir: Some(dir.join("cache")), document: false, ..Default::default() },
         fast,
         ..crate::support::config()
     };
+    set(&mut cfg);
     crate::support::seed_kernel(&cfg);
     let path: PathBuf = dir.join("doc.tex");
     std::fs::write(&path, source).expect("doc.tex");
@@ -83,7 +89,11 @@ fn run(name: &str, source: &str, fast: bool) -> Analysis {
 /// Fails when `source` leaves another analysis with the tier on than off, naming the first
 /// differing row. The run must leave something to compare.
 fn agree(name: &str, source: &str) {
-    let (a, b) = (run(name, source, true), run(name, source, false));
+    agree_of(name, run(name, source, true), run(name, source, false));
+}
+
+/// [`agree`] of the analysis `a` with the tier on and `b` with it off.
+fn agree_of(name: &str, a: Analysis, b: Analysis) {
     let (on, off) = (digest(&a), digest(&b));
     assert!(on.len() > 5, "{name}: the run left almost nothing to compare");
     if let Some(i) = (0..on.len().max(off.len())).find(|&i| on.get(i) != off.get(i)) {
@@ -687,4 +697,102 @@ fn choices_over_unknown_values_in_a_loop_agree() {
         agree(&format!("choice-pre-{name}"), &doc(&format!("{pre}{uses}"), "x"));
         agree(&format!("choice-body-{name}"), &doc(pre, &format!("\\pick a\\pick a\\pick a {uses}\n{uses} x")));
     }
+}
+
+/// A scan the tier can read whole keeps no paths, so one it only begins parts later than the full
+/// machine's, behind what was read. Bodies, names and numbers here know their first part and then
+/// choose over an unknown value, alone, in a loop and in each other. Pinned: a choice known by where
+/// its scan began, so that its arms join elsewhere or a loop is met a round later.
+#[test]
+fn scans_begun_in_the_tier_and_parted_later_agree() {
+    agree(
+        "parted-scan",
+        &doc(
+            r"\newcount\n\newcount\k\def\w{ab\number\k c}",
+            r"\n=\pdfuniformdeviate 3 \def\c{\ifnum\n>1 x\else y\fi}
+\edef\a{\w\w\c\w\c}\a \edef\b{\w\romannumeral\ifnum\n=1 1\else 2\fi\w}\b
+\expandafter\def\csname n\number\k\c z\endcsname{1}\csname n0xz\endcsname
+\k=1\ifcase\n 2\or3\else4\fi\relax \number\k\c
+\k=0 \loop\edef\a{\w\ifnum\k<\n \c\else\w\fi}\a\advance\k by 1 \ifnum\k<6 \repeat
+\def\r#1{\edef\a{\w\ifnum#1>\n \w\else\c\fi}\a\ifnum#1>0 \expandafter\r\expandafter{\number\numexpr#1-1}\fi}\r5",
+        ),
+    );
+}
+
+/// A call whose text is read out ends with the next command's read. The tier ends it itself and runs
+/// on, where it left every such command to the full machine. Calls here end in front of calls, choices
+/// and names, nested, at a group's end, in front of a kept call and with an assignment as last word.
+/// Pinned: a call ended a step early or late, so that what is kept or learned of it differs.
+#[test]
+fn calls_that_end_in_front_of_a_command_agree() {
+    agree(
+        "ends-in-front",
+        &doc(
+            r"\newcount\n\newcount\m \def\a{\advance\n by 1 }\def\b{\a\a}\def\c#1{\b\def\z{#1}}
+\def\g{\begingroup\a\def\y{1}\endgroup}\def\e{\csname a\endcsname}\def\f{\ifnum\n>9 \n=0 \fi}
+\def\all{\a\b\c{x}\g\e\f\expandafter\a\csname b\endcsname\iftrue\a\fi\a}",
+            r"\all\all\all \loop\all\advance\m by 1 \ifnum\m<8 \repeat
+\n=\pdfuniformdeviate 20 \m=0 \loop\all\f\g\f\advance\m by 1 \ifnum\m<8 \repeat
+\def\r#1{\a\b\ifnum#1>0 \expandafter\r\expandafter{\number\numexpr#1-1}\fi}\r7\a\f x",
+        ),
+    );
+}
+
+/// A name formed at a command's head is a fact: what it is for, who wrote it, whether it was defined.
+/// The tier forms it itself, behind the records of the calls that spell it. Names here are spelled by
+/// calls and by arguments, undefined, registers, colours and labels, used at the head, behind
+/// `\expandafter`, inside `\edef` and in a loop. Pinned: records in another order, a name taken for
+/// a use where an `\expandafter` makes it a definition, a fact of a name left out.
+#[test]
+fn names_formed_at_a_commands_head_agree() {
+    agree(
+        "head-names",
+        &doc(
+            r"\usepackage{xcolor}\definecolor{mine}{rgb}{1,0,0}\newcount\n \def\p{fo}\def\q#1{#1\p}
+\def\foo{\n=3 }\def\use#1{\csname#1\endcsname}\def\fofo{\advance\n by 1 }",
+            r"\csname\p o\endcsname \use{foo}\use{\q{\p}}\use{unknown}\use{n}=4 \use{ref}{here}\label{here}
+\expandafter\def\csname\p x\endcsname{1}\expandafter\let\expandafter\z\csname\p x\endcsname
+\expandafter\ifx\csname\p y\endcsname\relax\use{foo}\fi \edef\y{\use{n}\use{fox}\csname fox\endcsname}
+\expandafter\csname\p o\endcsname \textcolor{mine}{x}\color{mine}\begin{center}x\end{center}
+\n=0 \loop\csname fofo\endcsname\use{x\number\n}\ifnum\n<6 \repeat \csname a\n\endcsname x",
+        ),
+    );
+}
+
+/// With one path left, the tier runs a command with no start to come back to, so an operation it gives
+/// up halfway must leave no trace: the full machine runs it whole. Scans here expand calls and
+/// conditionals first and then meet an unknown count, an open test or a command the tier does not
+/// know, at the head and behind `\expandafter`. Pinned: a conditional opened or closed by the
+/// dropped attempt and then once more by the full machine.
+#[test]
+fn operations_given_up_halfway_at_a_lone_head_agree() {
+    agree(
+        "given-up",
+        &doc(
+            r"\newcount\n\newcount\k\newdimen\d \def\t{\iftrue1\else2\fi}\def\u{\ifnum\k=0 3\else4\fi}",
+            r"\n=\pdfuniformdeviate 3 \d=7pt \def\go{\number\t\u\n\relax\romannumeral\t\number\d\relax
+\expandafter\def\expandafter\x\expandafter{\number\t\n}\x
+\ifnum\t\u\n>12 a\else b\fi \iftrue\ifnum\t\number\d<\t\n c\fi\else d\fi
+\csname relax\iffalse\else\fi\endcsname\ifcase\iftrue0\else1\fi\n e\or f\fi
+\number\iftrue\t\n\else5\fi\relax \string\iftrue\n\iffalse\fi}
+\go\k=1 \go \iftrue\number\t\fi\n\relax \loop\number\t\fi\iftrue\relax\advance\k by 1 \ifnum\k<4 \repeat x",
+        ),
+    );
+}
+
+/// Where a call's last word is a call that reads on, its effect is kept up to there. `\expandafter`
+/// leaves that word in a list from the tier and among tokens put back from the full machine. The
+/// threshold is low, so that the effects of such short calls are kept at all. Pinned: the full machine
+/// kept none of them, so what was kept and replayed hung on the tier.
+#[test]
+fn effects_kept_up_to_a_last_word_agree() {
+    let source = doc(
+        r"\newcount\n \def\two#1#2{\n=#1 \advance\n by #2 }\def\pick#1{\csname two\endcsname}",
+        r"\def\w{\def\z{1}\def\y{\z\z}\advance\n by 1 \iftrue\expandafter\two\else\fi}
+\def\v{\def\z{1}\let\y\z\advance\n by 1 \iftrue\expandafter\two\fi}
+\w12\w12\w12\w12\v34\v34\v34\v34 \def\u#1{\w#1\v#1}\u{{1}{2}}\u{{1}{2}}\u{{1}{2}}\the\n",
+    );
+    let low = |cfg: &mut Config| cfg.limits.call_memo_steps = 5;
+    let of = |fast| run_set("last-word", &source, fast, low);
+    agree_of("last-word", of(true), of(false));
 }

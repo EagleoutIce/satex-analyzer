@@ -996,9 +996,9 @@ impl Machine<'_> {
     fn explore(&mut self, paths: &mut Paths, head: bool) -> Next {
         let (outer, depth) = (self.undo_mark, self.input.depth());
         let alone = paths.top && paths.fork.is_none() && paths.parked.is_empty() && paths.arrived.is_empty();
-        let next = match head && alone && self.certain_head() {
-            true => self.run_certain(paths),
-            false => self.explore_command(paths, head),
+        let next = match (head && alone).then(|| self.run_lone(paths)).flatten() {
+            Some(next) => next,
+            None => self.explore_command(paths, head),
         };
         self.undo_mark = outer;
         // The command's trail is over, however it ended ([`Input::begin`]).
@@ -1013,10 +1013,55 @@ impl Machine<'_> {
         }
     }
 
-    /// A certain command makes no choice, so it runs once with no start to come back to, as
-    /// TeX's main loop runs it. Its choices are refused, should one come up after all. It is
-    /// the only path: [`Machine::explore_command`] with nothing to undo, join or try next.
-    fn run_certain(&mut self, paths: &mut Paths) -> Next {
+    /// Commands that make no choice run once with no start to come back to, as TeX's main loop
+    /// runs them: what the fast tier takes ([`Machine::fast_lone`]) and certain commands, one after
+    /// another while the main loop has nothing due. Their choices are refused, should one come up
+    /// after all. `paths` has only this path. `None`: the command at the head may make a choice.
+    fn run_lone(&mut self, paths: &mut Paths) -> Option<Next> {
+        loop {
+            let start = self.out.steps;
+            let next = self.run_certain(paths)?;
+            if !matches!(next, Next::One) || paths.failed || !self.nothing_due(start) {
+                return Some(next);
+            }
+        }
+    }
+
+    /// Whether the main loop would go straight on behind the command begun at step `start`, with
+    /// what it does there done. It looks at the input only where a file is read on, so not while
+    /// two tokens or more are left in a list ([`Machine::checkpoint_due`]).
+    fn nothing_due(&mut self, start: u64) -> bool {
+        let steps = self.out.steps;
+        let listed = matches!(self.input.last(), Some(Frame::Tokens { toks, pos, .. }) if toks.len() - pos >= 2);
+        if !listed
+            || steps == start
+            || steps >= self.progress_next
+            || self.at_join.is_some()
+            || self.halted
+            || self.out.exhausted
+            || self.rehearsal.is_some()
+            || self.checkpoints.watching()
+            || self.cfg.trace_state
+            || self.cfg.verbose >= 4
+        {
+            return false;
+        }
+        crate::util::progress::pause();
+        self.charge(&mut { start });
+        if self.halted {
+            return false;
+        }
+        self.env.touched.tick(self.out.steps);
+        self.env.kind_touched.tick(self.out.steps);
+        self.undo.clear();
+        self.undo_kept = 0;
+        (self.approximated, self.blind, self.arm) = (false, false, false);
+        true
+    }
+
+    /// One command of [`Machine::run_lone`]: [`Machine::explore_command`] with nothing to undo,
+    /// join or try next.
+    fn run_certain(&mut self, paths: &mut Paths) -> Option<Next> {
         // A site saves itself once per command ([`Site::save`]): one that runs inside another
         // begins here. With none around it nothing runs again.
         if self.undo_mark != NO_UNDO {
@@ -1033,7 +1078,15 @@ impl Machine<'_> {
         let from = self.raised_mark();
         self.raise_run(true);
         self.trim_raised(from);
-        let going = self.command();
+        let going = match self.fast_lone() {
+            true => true,
+            false if self.certain_head() => self.command(),
+            false => {
+                self.raise_run(false);
+                self.replayable = replayable;
+                return None;
+            }
+        };
         (self.replayable, self.runs) = (replayable, 1);
         self.raise_run(false);
         if self.infeasible && !self.ended_run {
@@ -1048,11 +1101,11 @@ impl Machine<'_> {
             }
         }
         self.choices.clear();
-        match (self.infeasible, going) {
+        Some(match (self.infeasible, going) {
             (true, _) => Next::None,
             (false, true) => Next::One,
             (false, false) => Next::Ended,
-        }
+        })
     }
 
     fn explore_command(&mut self, paths: &mut Paths, head: bool) -> Next {

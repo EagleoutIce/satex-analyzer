@@ -67,6 +67,12 @@ pub(crate) struct Lists {
     /// Set where a scan hands its next expandable token over: the tier may then run on
     /// past it, as long as it only expands.
     pub(crate) many: bool,
+    /// The run is asked for by [`Machine::fast_lone`].
+    #[serde(skip)]
+    lone: bool,
+    /// The tier was asked for the command at the head and refused it.
+    #[serde(skip)]
+    refused: bool,
     /// Operands of `\ifnum` or `\ifodd` being read: TeX has pushed their conditional already
     /// (tex.web § 498), so an `\else` or `\fi` met then is the full machine's to take.
     testing: u32,
@@ -457,17 +463,15 @@ impl Machine<'_> {
     }
 
     /// The token a run would read next, through the lists read out on top, which go with that read
-    /// ([`Lists::pop_used_up`]). `None`: another kind of frame's, or a call record ends first.
-    fn fast_next(&self) -> Option<Token> {
+    /// ([`Lists::pop_used_up`]), and whether a call record ends there first. `None`: another kind of frame's.
+    fn fast_next(&self) -> Option<(Token, bool)> {
         let live = self.live_levels();
-        if live <= self.call_recs.last().map_or(0, |r| r.base) {
-            return None;
-        }
-        match &self.input[live - 1] {
+        let t = match self.input.get(live.checked_sub(1)?)? {
             Frame::Tokens { toks, pos, .. } => toks.get(*pos).copied(),
             Frame::Returned(back) => back.last().copied(),
             _ => None,
-        }
+        };
+        Some((t?, self.call_recs.last().is_some_and(|r| live <= r.base)))
     }
 
     /// The lists a run reads: the token lists and tokens given back on top of the input, down to the
@@ -585,26 +589,48 @@ impl Machine<'_> {
         }
     }
 
+    /// [`Machine::fast_run`] for the only path at a command's head, where nothing is kept to run it
+    /// again: an operation it would give back changes nothing, and the full machine runs it whole.
+    /// What the tier refuses here it is not asked again for this command.
+    pub(super) fn fast_lone(&mut self) -> bool {
+        self.command_level = true;
+        self.scratch.approximations_at_command = self.scratch.approximations;
+        self.fast.lone = true;
+        let ran = self.fast_run();
+        (self.fast.lone, self.fast.refused) = (false, !ran);
+        ran
+    }
+
     /// Runs expansions of the tokens on top in a loop of its own. `false`: nothing was read.
     pub(super) fn fast_run(&mut self) -> bool {
+        let lone = self.fast.lone;
+        if !lone && std::mem::take(&mut self.fast.refused) && self.step_depth == 0 {
+            return false;
+        }
         let many = std::mem::take(&mut self.fast.many);
         let head = self.step_depth == 0;
         if (head && !self.command_level && !self.building_kernel) || (!head && !self.fast_ready(head)) {
             return false;
         }
-        let Some(t) = self.fast_next() else { return false };
+        let Some((t, ends)) = self.fast_next() else { return false };
         // Each token's kind is looked up once: the run hands it on to what expands it.
         let mut kind = self.fast_kind(t);
-        let mut worth = None;
-        // A call at a command's head whose effect may be kept or replayed is the call memo's.
-        if match &kind {
-            Kind::Plain | Kind::Stores(_) | Kind::No => true,
-            Kind::Macro(m) if head => {
-                worth = self.memo_skips(m);
-                worth.is_none()
+        if matches!(kind, Kind::Plain | Kind::Stores(_) | Kind::No) {
+            return false;
+        }
+        // The calls whose text is read out end before the command, as in the main loop's read.
+        if ends {
+            if !head || !self.fast_ready(head) || self.over_budget() {
+                return false;
             }
-            _ => false,
-        } {
+            self.end_read_out();
+        }
+        let mut worth = match &kind {
+            Kind::Macro(m) if head => self.memo_skips(m),
+            _ => None,
+        };
+        // A call at a command's head whose effect may be kept or replayed is the call memo's.
+        if head && matches!(kind, Kind::Macro(_)) && worth.is_none() {
             return false;
         }
         // Most commands at the head are none of the tier's: the state is looked at for the others.
@@ -655,9 +681,13 @@ impl Machine<'_> {
                 break;
             }
         }
-        if ops == 0 && !lists.gave_back {
+        if ops == 0 && (lone || !lists.gave_back) {
             // Only the ends of lists read out may be owed: the full machine ends them as it reads on.
-            debug_assert!(lists.events.iter().all(|e| matches!(e, Event::Ended(_))), "owed by a run that did nothing");
+            debug_assert!(
+                lone || lists.events.iter().all(|e| matches!(e, Event::Ended(_))),
+                "owed by a run that did nothing"
+            );
+            (lists.gave_back, lists.align) = (false, 0);
             self.fast = lists;
             return false;
         }
@@ -719,8 +749,8 @@ impl Machine<'_> {
 
     /// The lists a scan that reads the next token may read in the tier.
     fn fast_scan_open(&mut self) -> Option<(Lists, usize)> {
-        let next = self.fast_next().filter(|_| self.uncounted.is_empty())?;
-        if self.read_noexpanded(next) || !self.fast_ready(false) || self.over_budget() {
+        let (next, ends) = self.fast_next().filter(|_| self.uncounted.is_empty())?;
+        if ends || self.read_noexpanded(next) || !self.fast_ready(false) || self.over_budget() {
             return None;
         }
         Some(self.fast_open())
@@ -1096,6 +1126,8 @@ impl Machine<'_> {
             Kind::Text(k) => self.fast_text(lists, k, t, cur, pre, steps),
             Kind::Csname => self.fast_csname(lists, t, cur, pre, steps),
             Kind::The => self.fast_the(lists, t, cur, pre, steps),
+            // It changes the open conditionals at once, which a scan around it could not take back.
+            Kind::Cond(_) if lists.lone && lists.nested > level + 1 => false,
             Kind::Cond(p) => self.fast_conditional(lists, p, t, cur, pre, steps),
             Kind::Macro(m) => self.fast_macro(lists, &m, t, cur, pre, steps),
             Kind::Plain | Kind::Stores(_) | Kind::No => false,

@@ -268,6 +268,13 @@ impl Prior<'_> {
 }
 
 impl Taker<'_> {
+    /// Whether something may be due between two commands that stand in a list ([`Machine::nothing_due`]):
+    /// a step to halt at, a splice or a preview's end.
+    pub(super) fn watching(&self) -> bool {
+        self.stop.is_some()
+            || self.on.as_ref().is_some_and(|t| t.until.is_some() || t.spliced.is_some() || t.rejoined.is_some())
+    }
+
     /// The drive a resumed run continues with. Returned only once.
     pub(super) fn resume(&mut self) -> Option<Drive> {
         self.resume.take().map(|d| *d)

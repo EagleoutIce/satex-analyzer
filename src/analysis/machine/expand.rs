@@ -832,7 +832,7 @@ impl<'a> Machine<'a> {
             return;
         }
 
-        self.end_calls_at_hop(&m, span, head);
+        self.end_calls_at_hop(sym, &m, span, head);
         // Decide on widening before reading the arguments. Otherwise a cut
         // tail-recursive loop would have already consumed the next round's
         // tokens, and with them the rest of the file.

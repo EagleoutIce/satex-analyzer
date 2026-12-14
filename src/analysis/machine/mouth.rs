@@ -616,6 +616,25 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// What the main loop's next read does before it takes a token from a list ([`Machine::take_token`]):
+    /// the lists read out go and the calls they end are recorded, that read's step counted.
+    pub(super) fn end_read_out(&mut self) {
+        let outer = (std::mem::replace(&mut self.reading_command, true), std::mem::replace(&mut self.step_depth, 1));
+        (self.out.steps, self.read) = (self.out.steps + 1, self.read + 1);
+        loop {
+            if self.call_rec_ends() {
+                self.end_call_recs();
+            }
+            if !self.input.last().is_some_and(read_out) {
+                break;
+            }
+            self.uncounted.clear();
+            self.end_input_frame();
+        }
+        (self.out.steps, self.read) = (self.out.steps - 1, self.read - 1);
+        (self.reading_command, self.step_depth) = outer;
+    }
+
     /// Pops the frame whose input ran out, as a read past its end does.
     pub(super) fn end_input_frame(&mut self) {
         if self.package_capture.is_some() && self.reading_command {
