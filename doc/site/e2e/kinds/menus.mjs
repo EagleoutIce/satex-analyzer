@@ -76,7 +76,9 @@ async function tableFromGutter(p, fails, info) {
   const ok = await p.until(`!!document.querySelector('dialog[open]') || [...document.querySelectorAll('#play-ctx:not([hidden]) li')].some((l) => /Edit table/.test(l.textContent))`, 8000);
   if (process.env.MENU_SHOTS) await p.shot(`menu-gutter-${process.env.MENU_SHOTS}.png`);
   if (!ok) fails.push(`the table line's gutter mark (${g.kind}) offers no Edit table… (menu: ${await p.eval(`document.getElementById('play-ctx').hidden ? 'none' : document.getElementById('play-ctx').textContent.slice(0, 120)`)})`);
+  // Escape closes the menu, also where the editor has the focus back
   await p.key('Escape').catch(() => {});
+  if (!await p.until(`document.getElementById('play-ctx').hidden`, 2000)) fails.push('Escape leaves the gutter menu open');
 }
 /** Theorems: a gutter mark on each instance's \\begin opens the theorem manager on that instance; a reference's completion
  * ends with "Browse all labels…", which opens the labels list, and a label's Insert writes it into the reference. */
@@ -90,6 +92,11 @@ async function theorems(p, fails, info) {
     const at = (sel) => [...document.querySelectorAll(sel)].find((m) => Math.abs(m.getBoundingClientRect().top + m.getBoundingClientRect().height / 2 - top - 9) < 9);
     const lint = at('.cm-lint-marker'), m = lint ?? at('.cm-wmark');
     if (!m) return { none: true }; const r = m.getBoundingClientRect(); return { lint: !!lint, title: m.title, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  // the line's widgets come with the lenses, asked for once the findings are in: how long after is told.
+  // The lens must sit on the line: the replaced text had theorems of its own, whose lenses stay until the new ones come
+  const t0 = Date.now();
+  if (!await p.until(`[...document.querySelectorAll('.cm-lens-line')].some((l) => { while (l?.matches('.cm-lens-line')) l = l.nextElementSibling; return l?.textContent.startsWith('\\\\begin{theorem}'); })`, 20000)) { fails.push('no theorem lens'); return; }
+  info.theoremLensMs = Date.now() - t0;
   // the marks come with the run of the new text: wait for them
   let g = await look();
   for (let n = 0; n < 40 && (!g || g.none); n++) { await sleep(500); g = await look(); }

@@ -6,9 +6,9 @@
 //   node doc/site/test.mjs file:///path/to/site-out/
 // QUICK=1 checks a sample of the packages offered on demand, for the edit loop.
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QUIET } from './quiet.mjs';
@@ -52,6 +52,8 @@ const needed = (kernel, files, have) => {
   const picked = new Set();
   const pick = (id) => { const e = offered.find((p) => p.id === id); if (e && !picked.has(e)) { picked.add(e); e.needs.forEach((n) => pick(`${kernel.id}/${n}`)); } };
   for (const f of files) for (const m of (samples[f] ?? '').matchAll(NAMED)) for (const n of m[1].split(',').map((x) => x.trim())) { pick(`${kernel.id}/${n}`); pick(`${kernel.id}/${n}.cls`); }
+  // and what the build saw an example's run read on its way (`seeds`), as the page does
+  if (kernel.id === 'pdftex') files.forEach((f) => (manifest.seeds?.[f] ?? []).forEach(pick));
   return [...picked].filter((e) => !have.has(e.id));
 };
 const fetchedHere = new Set();
@@ -147,7 +149,7 @@ check(`${sampled.length} of ${offered.length} packages on demand resolve`, offer
     const entries = await fetchFor(second, kernel, [name, ...(manifest.projects?.[name] ?? [])]);
     const run = await second.run([...kernel.args, 'lint', '--format', 'lsp', '-f', name]);
     const found = JSON.parse(run.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n') || '[]')
-      .flatMap((f) => (f.diagnostics ?? []).map((d) => `${d.data?.rule ?? d.code}@${d.range.start.line + 1}`)).sort().join();
+      .flatMap((f) => (decodeURIComponent(f.uri).endsWith(`/${name}`) ? f.diagnostics ?? [] : []).map((d) => `${d.data?.rule ?? d.code}@${d.range.start.line + 1}`)).sort().join();
     check(`${name} opens with its ${entries.length} bundles only`, found === built[i], `${entries.reduce((n, e) => n + e.size, 0)} bytes, ${Math.round(performance.now() - t)} ms; ${found === built[i] ? found.split(',').filter(Boolean).length + ' findings' : `got [${found}] want [${built[i]}]`}`);
   }
 }
@@ -260,7 +262,11 @@ function chromium() {
 async function browser() {
   const chrome = chromium();
   if (!chrome) return console.log('skip: no Chromium for the browser checks (set CHROME)');
-  const profile = mkdtempSync(join(tmpdir(), 'satex-test-'));
+  // the browser's profile (about 500 MB) and the files given to the page: below target/, gone when the run ends
+  const tmp = fileURLToPath(new URL('../../target/site-test', import.meta.url));
+  mkdirSync(tmp, { recursive: true });
+  const scratch = mkdtempSync(join(tmp, 'run-')), profile = join(scratch, 'profile');
+  process.on('exit', () => rmSync(scratch, { recursive: true, force: true, maxRetries: 5 }));
   // the DevTools protocol over a pipe (fds 3 and 4, messages ending in NUL): no port to open or find
   const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
     '--allow-file-access-from-files', '--window-size=1440,1000', 'about:blank'], { stdio: ['ignore', 'ignore', process.env.CHROME_LOG ? 'inherit' : 'ignore', 'pipe', 'pipe'] });
@@ -285,12 +291,14 @@ async function browser() {
     for (let i = 0; i < 100 && !page; i++) { await sleep(100); page = (await raw('Target.getTargets', {}, null)).result?.targetInfos?.find((t) => t.type === 'page'); }
     session = (await raw('Target.attachToTarget', { targetId: page.targetId, flatten: true }, null)).result.sessionId;
     const send = (method, params = {}) => raw(method, params);
-    const js = async (expr) => {
+    const run = async (expr) => {
       const r = await send('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true });
       if (r.result?.exceptionDetails) throw new Error(`${expr.slice(0, 80)}: ${r.result.exceptionDetails.exception?.description}`);
       return r.result?.result?.value;
     };
-    const until = async (expr, ms = 120000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if (await js(expr).catch(() => false)) return true; return false; };
+    /** The page's answer; a script that throws is a failed check of its own and the checks after it still run. */
+    const js = (expr) => run(expr).catch((e) => { check('script', false, e.message.slice(0, 300)); return null; });
+    const until = async (expr, ms = 120000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if (await run(expr).catch(() => false)) return true; return false; };
     const key = async (key, modifiers = 0, code = key) => {
       for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, modifiers, windowsVirtualKeyCode: { Enter: 13, Escape: 27, F2: 113, Tab: 9, Backspace: 8, ArrowLeft: 37, z: 90 }[key] ?? 0, ...(key === 'Enter' ? { text: '\r' } : {}) });
     };
@@ -382,7 +390,7 @@ async function browser() {
     await shot('play-ready');
     // ---- the wishes of the playground round: each checked in the built page
     const wishes = async () => {
-      const root = mkdtempSync(join(tmpdir(), 'satex-fresh-'));
+      const root = mkdtempSync(join(scratch, 'fresh-'));
       const editorText = `document.querySelector('.cm-content').textContent`;
       const quiet = QUIET;
       /** A folder with one main.tex becomes the project; resolves once its first analysis is shown. */
@@ -1043,7 +1051,7 @@ async function browser() {
     check('Run sits in the console bar', await js(`return !!document.getElementById('play-run').closest('.ask')`));
     check('the engine selector shows its name only', await js(`const k = document.getElementById('play-kernel'); return k.selectedOptions[0].textContent === 'pdfTeX'`),
       await js(`return document.getElementById('play-kernel').selectedOptions[0].textContent`));
-    check('links are neither underlined nor bold', await js(`return [...document.querySelectorAll('a')].every((a) => getComputedStyle(a).textDecorationLine === 'none' && +getComputedStyle(a).fontWeight < 600)`));
+    check('links are neither underlined nor bold', await js(`return [...document.querySelectorAll('a')].every((a) => getComputedStyle(a).textDecorationLine === 'none' && (a.matches('.button') || +getComputedStyle(a).fontWeight < 600))`));
     check('GitHub is an icon in the header', await js(`return !!document.querySelector('.top nav a.icon svg')`));
     check('no output panel for plain lint', await js(`return document.getElementById('play-out').hidden`));
     // flowR's layout: the project's files in a tree left of the editor, the examples under them
@@ -1080,7 +1088,7 @@ async function browser() {
     const kernels = await js(`return [...document.querySelectorAll('#play-kernel option')].map((o) => [o.dataset.name + ' · ' + o.dataset.more, o.disabled, o.title])`);
     check('kernel labels carry their own size', kernels.some(([t]) => /^pdfTeX · [\d.]+ MiB$/.test(t)) && kernels.some(([t]) => /^plain TeX · \d+ KiB$/.test(t)) && !kernels.some(([t]) => /\+/.test(t)),
       kernels.map((k) => k[0]).join(' | '));
-    check('LuaTeX listed as not available', kernels.some(([t, off, why]) => /^LuaTeX/.test(t) && off && /format budget/.test(why)));
+    check('LuaTeX is offered as experimental', kernels.some(([t, off, why]) => /^LuaTeX/.test(t) && !off && /^Experimental/.test(why)), JSON.stringify(kernels.find(([t]) => /^LuaTeX/.test(t))));
     check('editor highlighted', await js(`return document.querySelectorAll('.cm-content .tok-cmd').length > 3`));
 
     // every finding, unfolded, shows one severity: its own
@@ -1091,7 +1099,9 @@ async function browser() {
     check('one severity per finding', sevs.length && sevs.every(([n, open]) => n === 1 && open), JSON.stringify(sevs));
     const differs = sevs.filter(([, , code, sev]) => manifest.rules[code] && manifest.rules[code].severity !== sev);
     console.log(`     ${differs.length} of them differ from their rule's default severity`);
-    // hovering a finding moves and resizes nothing
+    // hovering a finding moves and resizes nothing (the panel in front: hidden, its rows have no place)
+    await js(`document.querySelector('.side-tabs [data-panel=play-findings]').click()`);
+    await until(`return document.querySelector('#lsp-diagnostics li[data-i]').getBoundingClientRect().height > 0 && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.contains?.(document.getElementById('lsp-diagnostics')))`, 5000); // the panel slides in
     const boxes = `return [...document.querySelectorAll('#lsp-diagnostics li[data-i]')].slice(0, 3).map((li) => { const r = li.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }).join(' ') + ' ' + document.getElementById('lsp-diagnostics').scrollHeight`;
     const still = await js(boxes);
     const first = await js(`const r = document.querySelector('#lsp-diagnostics li[data-i]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`);
@@ -1101,7 +1111,7 @@ async function browser() {
     const shown = await js(`return getComputedStyle(document.querySelector('#lsp-diagnostics .acts')).opacity`);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
     await sleep(400);
-    check('no layout shift on hover', still === hovered && shown === '1', `${still} -> ${hovered}`);
+    check('no layout shift on hover', !/^0,0,0,0/.test(still) && still === hovered && shown === '1', `${still} -> ${hovered}`);
     check('actions only on hover', await js(`const a = document.querySelector('#lsp-diagnostics .acts'); return a && getComputedStyle(a).opacity === '0'`));
 
     // the command line: own commands first in `explain \…`, internals last
@@ -1156,12 +1166,14 @@ async function browser() {
     let p = await spot('\\newcommand', 3);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p[0], y: p[1] });
     const hoverText = await until(`return document.querySelector('.tip-card .hover')`, 20000) && await js(`return document.querySelector('.tip-card .hover').textContent`);
-    check('hover card', /⟨arg1⟩/.test(hoverText) && !/signature/.test(hoverText) && await js(`return !!document.querySelector('.tip-card .foot')`), hoverText.slice(0, 100));
+    check('hover card', /⟨arg1[:⟩]/.test(hoverText) && await js(`return !!document.querySelector('.tip-card a[href*="texdoc.org"]')`), hoverText.slice(0, 100));
     check('hover usage colored by argument kind', await js(`const u = [...document.querySelectorAll('.tip-card code.usage .arg')].map((a) => a.className.split('-').pop());
       return ['flag', 'mand', 'opt'].every((k) => u.includes(k)) && !document.querySelector('.tip-card .arg .arg')`), await js(`return document.querySelector('.tip-card code.usage')?.innerHTML.slice(0, 300) ?? 'no usage'`));
     await shot('play-hover-newcommand');
 
-    // the Explain panel follows the mouse, no click
+    // the Explain panel follows the mouse, no click; the pointer leaves the card first, which lies over the lines below
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 3 });
+    await until(`return !document.querySelector('.tip-card:not([hidden])')`, 5000);
     p = await spot('\\greet{', 2);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p[0], y: p[1] });
     check('explain panel follows the mouse', await until(`return /greet/.test(document.getElementById('explain-body').textContent)`, 20000),
@@ -1189,8 +1201,18 @@ async function browser() {
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p[0], y: p[1], button: 'right', clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p[0], y: p[1], button: 'right', clickCount: 1 });
     const menu = await until(`return !document.getElementById('play-ctx').hidden`, 5000) && await js(`return document.getElementById('play-ctx').textContent`);
-    check('context menu', ['Go to definition', 'Find references', 'Rename symbol', 'Explain', 'Show expansions', 'Copy link to this line'].every((x) => menu.includes(x)), menu);
-    await js(`[...document.querySelectorAll('#play-ctx li')].find((li) => li.textContent.startsWith('Find references')).click()`);
+    // a group's rows exist once its submenu is open: each group clicked open, its rows read
+    const groups = {};
+    for (const g of ['Navigate', 'Explain']) {
+      await js(`[...document.querySelectorAll('#play-ctx > li')].find((li) => li.firstChild.textContent === '${g}').click()`);
+      groups[g] = await js(`return [...document.querySelectorAll('#play-ctx .ctx > li')].map((li) => li.firstChild.textContent)`) ?? [];
+      await shot(`play-menu-${g}`);
+    }
+    check('context menu', menu && ['Rename symbol', 'Copy link to this line'].every((x) => menu.includes(x)) && ['Go to definition', 'Find references'].every((x) => groups.Navigate.includes(x)) && groups.Explain.includes('Show expansions'),
+      JSON.stringify([menu, groups]));
+    await js(`[...document.querySelectorAll('#play-ctx > li')].find((li) => li.firstChild.textContent === 'Navigate').click()`);
+    if (!await js(`return !!document.querySelector('#play-ctx .ctx > li')`)) await js(`[...document.querySelectorAll('#play-ctx > li')].find((li) => li.firstChild.textContent === 'Navigate').click()`);
+    await js(`[...document.querySelectorAll('#play-ctx .ctx > li')].find((li) => li.firstChild.textContent.startsWith('Find references')).click()`);
     check('find references lists and marks', await until(`return document.querySelectorAll('#play-refs li').length >= 2 && document.querySelectorAll('.cm-refmark').length >= 2`, 20000),
       await js(`return document.getElementById('play-refs').textContent + ' / marks ' + document.querySelectorAll('.cm-refmark').length`));
     await js(`document.querySelector('#play-refs .close').click()`);
@@ -1209,10 +1231,10 @@ async function browser() {
     check('hover after rename', renamed && fresh, await js(`return document.querySelector('.tip-card .hover')?.textContent?.slice(0, 80) ?? 'no card'`));
     check('rename applies', await until(`return /\\\\salute\\{/.test(document.querySelector('.cm-content').textContent) && !/\\\\greet/.test(document.querySelector('.cm-content').textContent)`, 10000));
 
-    // a finding satex lowered below its rule's default shows its own severity alone
+    // a finding satex lowered below its rule's default shows its own severity alone (`{\\again}` alone is a quark, no finding)
     p = await spot('\\begin{document}', 0);
     await mouse(...p);
-    await send('Input.insertText', { text: '\\newcommand\\again{\\again}\n' });
+    await send('Input.insertText', { text: '\\newcommand\\again{x\\again}\n' });
     const lowered = await until(`return [...document.querySelectorAll('#lsp-diagnostics li[data-i]')].some((li) => li.querySelector('.rn').textContent === 'unguarded-recursion')`, 60000) &&
       await js(`const li = [...document.querySelectorAll('#lsp-diagnostics li[data-i]')].find((li) => li.querySelector('.rn').textContent === 'unguarded-recursion');
         if (!li.querySelector('.explain')) li.querySelector('.why').click(); await new Promise((r) => setTimeout(r, 100));
@@ -1291,7 +1313,7 @@ async function browser() {
     await until(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent === '${manifest.sample}'`, 10000);
 
     // uploads: one file joins the project; a folder becomes the project
-    const dir = mkdtempSync(join(tmpdir(), 'satex-up-'));
+    const dir = mkdtempSync(join(scratch, 'up-'));
     writeFileSync(join(dir, 'extra.tex'), '\\newcommand\\extra{x}\n');
     await upload('play-files', [join(dir, 'extra.tex')]);
     check('single file upload', await until(`return [...document.querySelectorAll('#play-tabs [role=tab]')].some((t) => t.textContent === 'extra.tex')`, 30000),
@@ -1301,7 +1323,10 @@ async function browser() {
     writeFileSync(join(folder, 'main.tex'), '\\documentclass{article}\n\\begin{document}\n\\input{chapters/one}\n\\end{document}\n');
     writeFileSync(join(folder, 'chapters/one.tex'), 'One -- two.\n');
     await upload('play-folder', [folder]);
-    const tree = `[...document.querySelectorAll('#play-files-tree .file')].map((f) => f.dataset.name).join() + ' | ' + [...document.querySelectorAll('#play-tabs [role=tab]')].map((t) => t.textContent).join()`;
+    // a folder comes folded: open, it shows its file
+    await until(`return !!document.querySelector('#play-files-tree .folder[data-folder="chapters"]')`, 30000);
+    await js(`document.querySelector('#play-files-tree .folder.folded[data-folder="chapters"]')?.click()`);
+    const tree = `[...document.querySelectorAll('#play-files-tree .file')].map((f) => f.dataset.name).join() + ' | ' + [...document.querySelectorAll('#play-tabs [role=tab]')].map((t) => t.dataset.name).join()`;
     check('folder upload', await until(`return ${tree} === 'chapters/one.tex,main.tex | main.tex' && !!document.querySelector('#play-files-tree .root[data-name="main.tex"]')`, 30000), await js(`return ${tree}`));
 
     // a package beyond the first download: fetched when the findings say it is missing
@@ -1358,6 +1383,9 @@ async function browser() {
   } catch (e) {
     check('browser checks', false, e.message);
   } finally {
+    // its end is waited for: a browser still closing writes the profile anew
+    const ended = new Promise((done) => proc.once('exit', done));
     proc.kill();
+    await Promise.race([ended, sleep(5000)]);
   }
 }

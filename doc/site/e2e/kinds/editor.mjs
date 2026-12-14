@@ -381,3 +381,25 @@ export async function mathwrap(p, sc) {
   await p.shot(`${sc.name}-pdf.png`);
   return res;
 }
+
+/** `busylist`: a reference's list asked for while a run is busy, with kept labels none of which fits the letter typed, opens
+ * once the server answers. Pins: the question a retry asks was itself answered from the kept list, and the list stayed shut. */
+export async function busylist(p, sc) {
+  const fails = [], view = `document.querySelector('#play-editor .cm-editor').satexView`;
+  await p.until(`!!document.querySelector('[data-example="thesis.tex"]')`, 30000);
+  await p.eval(`document.querySelector('[data-example="thesis.tex"]').click()`);
+  await p.until(`satexHealth().example === 'thesis.tex'`, 30000);
+  await p.drv.until({ findingsCurrent: true }, 60000);
+  await sleep(1500);
+  for (let i = 0; i < 2; i++) {
+    await p.eval(`(() => { const v = ${view}, e = v.state.doc.toString().indexOf('\\\\end{document}'); v.focus(); v.dispatch({ changes: { from: e, insert: 'See \\\\ref{}.\\n' }, selection: { anchor: e + 9 } }); })()`);
+    if (!await p.until('!!satexHealth().running', 5000)) fails.push(`round ${i}: no run was busy`);
+    await p.s('Input.insertText', { text: '7' });
+    for (const type of ['rawKeyDown', 'keyUp']) await p.s('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, modifiers: 2 });
+    await p.drv.until({ findingsCurrent: true }, 30000);
+    if (!await p.until(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].some((l) => /Browse all labels/.test(l.textContent))`, 4000)) fails.push(`round ${i}: the list stays shut after the run`);
+    await p.key('Escape').catch(() => {});
+    await sleep(1000);
+  }
+  return { name: sc.name, fails, perf: [], info: {} };
+}

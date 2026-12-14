@@ -406,3 +406,14 @@ test('landing claims: each effect finds its word', () => {
   }
   assert.ok(checked >= 6, `only ${checked} effect patterns read`);
 });
+
+// A usage line names every argument, also after one whose default stands in its brackets. Pins: `\\y[0]{2}{3}` showed bare numbers
+test("usage with defaults", () => {
+  const names = (t) => [...self.satexCards.usage(t).html.matchAll(/arg-(\w+)"[^>]*>&#x27E8;(\w+)/g)].map((m) => `${m[1]} ${m[2]}`).join(', ');
+  assert.equal(names('\\y[0]{2}{3}'), 'opt arg1, mand arg2, mand arg3');
+  assert.equal(names('\\x[foo]{2}'), 'opt arg1, mand arg2');
+  assert.equal(names('\\newcommand*?⟨cs⟩[0][2]{3}'), 'slot cs, opt arg1, opt arg2, mand arg3');
+  assert.equal(names('\\newtheorem{1}[2]{3}'), 'mand arg1, opt arg2, mand arg3');
+  assert.equal(names('\\greet{⟨text⟩}'), 'mand text', 'a named argument has its bracket\'s kind');
+  assert.equal(names('\\a[b]'), '', 'text in brackets alone is no argument');
+});
