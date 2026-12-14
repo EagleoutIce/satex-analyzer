@@ -874,6 +874,10 @@ pub struct Facts {
     /// copy of the installation (the playground's) must hold them too.
     #[serde(default)]
     pub found: std::collections::BTreeSet<String>,
+    /// The files whose bytes the run took past the mouth (`\read`, `\pdfmdfivesum file`): their
+    /// comments reach the run, which no edit of a comment may leave standing.
+    #[serde(default)]
+    pub raw_read: std::collections::BTreeSet<String>,
     /// What each command was seen to read, as `{}` for a mandatory argument,
     /// `[]` for an optional one and `*` for a star: observed while it ran,
     /// not declared anywhere.

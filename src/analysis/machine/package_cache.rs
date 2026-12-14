@@ -1117,6 +1117,7 @@ struct Before {
 struct FactMaps {
     absent: std::collections::BTreeSet<String>,
     found: std::collections::BTreeSet<String>,
+    raw_read: std::collections::BTreeSet<String>,
     written_files: std::collections::BTreeSet<String>,
     types: crate::fixed::LookupMap<Span, crate::analysis::roles::Ty>,
     slots: HashMap<Span, String>,
@@ -1135,6 +1136,8 @@ struct FactsAdded {
     absent: Vec<String>,
     #[serde(default)]
     found: Vec<String>,
+    #[serde(default)]
+    raw_read: Vec<String>,
     written_files: Vec<String>,
     types: Vec<(Span, Option<crate::analysis::roles::Ty>)>,
     slots: Vec<(Span, Option<String>)>,
@@ -1862,6 +1865,7 @@ impl Machine<'_> {
             facts: FactMaps {
                 absent: self.out.facts.absent.clone(),
                 found: self.out.facts.found.clone(),
+                raw_read: self.out.facts.raw_read.clone(),
                 written_files: self.out.facts.written_files.clone(),
                 types: self.out.facts.types.clone(),
                 slots: self.out.facts.slots.clone(),
@@ -1882,6 +1886,7 @@ impl Machine<'_> {
         FactsAdded {
             absent: f.absent.difference(&before.absent).cloned().collect(),
             found: f.found.difference(&before.found).cloned().collect(),
+            raw_read: f.raw_read.difference(&before.raw_read).cloned().collect(),
             written_files: f.written_files.difference(&before.written_files).cloned().collect(),
             types: moved_keys(f.types.delta(&before.types), out),
             slots: moved_keys(f.slots.delta(&before.slots), out),
@@ -1920,6 +1925,7 @@ impl Machine<'_> {
         let f = &mut self.out.facts;
         f.absent.extend(added.absent.iter().cloned());
         f.found.extend(added.found.iter().cloned());
+        f.raw_read.extend(added.raw_read.iter().cloned());
         f.written_files.extend(added.written_files.iter().cloned());
         f.types.apply(&moved_keys(added.types.clone(), at));
         f.slots.apply(&moved_keys(added.slots.clone(), at));

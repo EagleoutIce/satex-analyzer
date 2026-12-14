@@ -14,9 +14,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Findings while a run goes on
 
+- `feat` **`satex lint --watch` lints again at every change of a file the run read.** It resumes from the last run as the editor does, shows what is new and gone on a terminal, and prints one document per round in any `--format`. `--output FORMAT=FILE` writes more formats to files on each round, atomically and only when they changed (also without `--watch`).
 - `fix` **Two `\edef`s that hold the same value are no clones.** `clones` told one to become an alias of the other.
 - `feat` **A long run shows its findings as it reads.** After a second the editor and the playground show what the lines read so far gave, dimmed until the run ends. `stream` in `satex.yaml` sets the pace or switches it off.
 - `perf` **`satex lint` runs its rules at the very start and the very end only.** No run of a build is linted on the way. `stream.command_line: true` brings that back.
+- `perf` **A rerun after an edit inside a comment is served from the stored run.** On a thesis it takes about 2 % of the time it took, with the same report. Findings that read comments (suppressions, `TODO` markers) follow the new text. Edits that add or remove a line still run.
 
 ### Typing in the PDF
 

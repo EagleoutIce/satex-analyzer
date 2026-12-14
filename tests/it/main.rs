@@ -91,6 +91,7 @@ mod libraries;
 mod limits;
 mod links;
 mod lint_contexts;
+mod lint_watch;
 mod lists;
 mod literate;
 mod lsp;

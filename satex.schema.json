@@ -7139,6 +7139,32 @@
       "default": 0,
       "minimum": 0,
       "type": "integer"
+    },
+    "watch": {
+      "description": "how satex lint --watch and satex compile --watch wait for an edit",
+      "properties": {
+        "poll_ms": {
+          "default": 100,
+          "description": "how often the files the last run read are looked at for a change. Lower answers sooner but reads the files more often",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`500`: a slow disk or a big project is looked at twice a second"
+        },
+        "settle_ms": {
+          "default": 120,
+          "description": "how long the files must hold still after a change before a run starts: a save in parts, or an editor that deletes a file and writes it again, is one change",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`0`: the first change starts a run, a save in parts may start two"
+        }
+      },
+      "type": "object"
     }
   },
   "title": "satex.yaml",

@@ -681,6 +681,23 @@ fn with_listed(text: &str, path: &[&str], key: &str, item: &str) -> Option<Strin
     Some(lines.join("\n") + "\n")
 }
 
+/// `watch:` in `satex.yaml`: how `satex lint --watch` and `satex compile --watch` wait for an edit.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WatchConfig {
+    /// How often the files the last run read are looked at for a change.
+    pub poll_ms: u64,
+    /// How long the files must hold still after a change before a run starts: a save in parts,
+    /// or an editor that deletes a file and writes it again, is one change.
+    pub settle_ms: u64,
+}
+
+impl Default for WatchConfig {
+    fn default() -> WatchConfig {
+        WatchConfig { poll_ms: 100, settle_ms: 120 }
+    }
+}
+
 /// `compile:` in `satex.yaml`: what `satex compile` runs and shows.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -2586,6 +2603,9 @@ pub struct Config {
     /// What `satex compile` runs and shows.
     #[serde(default)]
     pub compile: CompileConfig,
+    /// How `--watch` waits for an edit.
+    #[serde(default)]
+    pub watch: WatchConfig,
     /// Where package documentation is looked for and which conventions are read.
     #[serde(default)]
     pub docs: DocsConfig,
@@ -2663,6 +2683,7 @@ impl Default for Config {
             lsp: LspConfig::default(),
             stream: StreamConfig::default(),
             compile: CompileConfig::default(),
+            watch: WatchConfig::default(),
             docs: DocsConfig::default(),
             slice: SliceConfig::default(),
             templates: TemplatesConfig::default(),

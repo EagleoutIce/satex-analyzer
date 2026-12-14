@@ -22,7 +22,6 @@ pub(crate) const TYPED_DIGITS: &str = "\u{2}unknown digits:";
 
 /// A slice name `lo..hi@k:i:j:whole`: places `[i, j)` of the `k`-digit
 /// spelling of the typed number named `whole` (after [`TYPED_DIGITS`]).
-
 pub(crate) fn slice_of(name: &str) -> Option<(u32, u32, u32, &str)> {
     let (_, cut) = name.strip_prefix(TYPED_DIGITS)?.split_once('@')?;
     let mut it = cut.splitn(4, ':');

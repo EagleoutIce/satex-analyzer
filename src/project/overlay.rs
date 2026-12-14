@@ -166,6 +166,11 @@ pub fn fingerprint(path: &Path) -> u64 {
     print
 }
 
+/// The [`fingerprint`] of a file holding `bytes`.
+pub fn print_of(bytes: &[u8]) -> u64 {
+    hash(&Ok(bytes.to_vec()))
+}
+
 fn hash(bytes: &std::io::Result<Vec<u8>>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();

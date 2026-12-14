@@ -106,12 +106,9 @@ pub fn doubt(analysis: &Analysis, index: usize) -> Option<Unsure> {
     gap_between(analysis, 0, index)
 }
 
-/// Diagnostics of code the run did not follow: an undecided conditional
-/// whose arms were skipped, a call or loop summarized, an expansion cut.
-/// What that code wrote out is not known.
-
-/// Whether code the run did not follow ([`SKIPS`]) lies between the
-/// `from`th and the `to`th occurrence: what it wrote there is unknown.
+/// Whether code the run did not follow (an undecided conditional whose arms were skipped, a call
+/// or loop summarized, an expansion cut) lies between the `from`th and the `to`th occurrence:
+/// what it wrote there is unknown.
 pub fn skipped_between(analysis: &Analysis, from: usize, to: usize) -> bool {
     analysis.facts.skipped_between(from, to)
 }

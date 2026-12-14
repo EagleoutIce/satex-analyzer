@@ -1368,16 +1368,18 @@ pub mod fixed {
     pub mod flat {
         use super::{Chunked, shared};
 
-        pub fn serialize<S: serde::Serializer, T: 'static>(v: &Chunked<T>, s: S) -> Result<S::Ok, S::Error>
+        pub fn serialize<S, T>(v: &Chunked<T>, s: S) -> Result<S::Ok, S::Error>
         where
-            T: serde::Serialize + Clone,
+            S: serde::Serializer,
+            T: serde::Serialize + Clone + 'static,
         {
             if shared::states() { v.shared(s) } else { super::seq(v.iter(), s) }
         }
 
-        pub fn deserialize<'de, D: serde::Deserializer<'de>, T: 'static>(d: D) -> Result<Chunked<T>, D::Error>
+        pub fn deserialize<'de, D, T>(d: D) -> Result<Chunked<T>, D::Error>
         where
-            T: serde::Deserialize<'de> + Clone,
+            D: serde::Deserializer<'de>,
+            T: serde::Deserialize<'de> + Clone + 'static,
         {
             if shared::states() {
                 return Chunked::read_shared(d);

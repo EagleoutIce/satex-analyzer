@@ -183,6 +183,7 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(satex::cli::snap::wrap(&args));
     }
+    _ = satex::caches::document::JUDGE.set(satex::lsp::output_fresh);
     // a format dumped aside of a build (src/cli/compile.rs): not a command of the user's
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(7).collect();
     // a latexmk pass asking for the format (src/cli/compile.rs): the option on stdout, or nothing
@@ -573,6 +574,22 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     if !matches!(cli.command, Some(Command::Cache { .. })) {
         satex::cli::cache::background::at_start(&cfg, !cli.command().reads_terminal());
     }
+    if let Some(Command::Lint { watch: true, output, .. }) = &cli.command {
+        let Some(root) = cli.file.clone() else { return Err("`--watch` names a document: use -f FILE".into()) };
+        let links = cli.link_policy(satex::util::progress::terminal(io::stdout()));
+        let args = satex::cli::watch::Lint {
+            command: cli.command(),
+            format: cli.format,
+            links,
+            group: !cli.no_group(),
+            outputs: output,
+        };
+        let code = satex::cli::watch::lint(&root, &args, || configure(cli, Some(&source)));
+        return match code {
+            0 => Ok(()),
+            code => std::process::exit(code),
+        };
+    }
     if let Some(Command::Cache { action }) = &cli.command {
         let mut out = anstream::stdout().lock();
         let json = cli.format == Format::Json;
@@ -819,6 +836,9 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     if let Output::Lint(records) = &mut output {
         let open: Vec<_> = satex::linter::early::unchecked(&early, records, &analysis).into_iter().cloned().collect();
         records.extend(open);
+    }
+    if let (Output::Lint(records), Some(Command::Lint { output: files, .. })) = (&output, &cli.command) {
+        satex::cli::watch::write_outputs(files, records, &analysis, !cli.no_group());
     }
     let end = match &output {
         Output::Lint(_) if text => render::lint_end(&analysis),

@@ -984,12 +984,28 @@ fn holds(docs: &HashMap<Uri, Doc>, uri: &Uri, texts: &Holds) -> Option<&'static 
 /// holds for ([`Reuse::Fresh`] or [`Reuse::Shifted`]), so no read of it tokenized what it changes
 /// (tex.web § 347). `satex/holds` and `satex compile`'s skip ask it.
 pub fn output_holds(analysis: &Analysis, path: &Path, read: &str, texts: &[&str]) -> Option<&'static str> {
+    output_reuse(analysis, path, read, texts, false)
+}
+
+/// Whether `analysis` stands for `text` of `path` as for `read`, the rules reading `text` ([`Reuse::Fresh`]):
+/// no read of the run tokenized what differs. `satex lint`'s document cache asks it.
+pub fn output_fresh(analysis: &Analysis, path: &Path, read: &str, text: &str) -> bool {
+    output_reuse(analysis, path, read, &[text], true).is_some()
+}
+
+fn output_reuse(analysis: &Analysis, path: &Path, read: &str, texts: &[&str], fresh: bool) -> Option<&'static str> {
     use plugins::incremental::{Edit, Reuse, decide};
     // A file read past the mouth (`\openin`, `\pdfmdfivesum file`: `Facts::found`, every one noted while
     // under the limit) may show any byte of it in the PDF, comments too. LaTeX's `\IfFileExists` opens
     // each `\input` file so: coarse, only the main file's edits skip then.
-    let raw = &analysis.facts.found;
-    if raw.len() >= analysis.settings.limits.facts || raw.iter().any(|p| Path::new(p).file_name() == path.file_name()) {
+    // A report holds what the run read, not what it shows: a file only opened is no read of its text.
+    // Lua reads any file by its own means.
+    let raw = if fresh { &analysis.facts.raw_read } else { &analysis.facts.found };
+    if (fresh && analysis.plugins.engine.has_luatex())
+        || analysis.facts.found.len() >= analysis.settings.limits.facts
+        || raw.len() >= analysis.settings.limits.facts
+        || raw.iter().any(|p| Path::new(p).file_name() == path.file_name())
+    {
         return None;
     }
     let name = path.display().to_string();
@@ -1003,6 +1019,7 @@ pub fn output_holds(analysis: &Analysis, path: &Path, read: &str, texts: &[&str]
         }
         match decide(&Edit::new(analysis, &name, read, text)?)? {
             (_, Reuse::Provisional) => return None,
+            (_, Reuse::Shifted) if fresh => return None,
             (plugin, _) => by = plugin,
         }
     }

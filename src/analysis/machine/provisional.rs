@@ -569,7 +569,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         joined_slots, memory_reported, untyped, package_caches, written, written_runs, build_runs, class_caches,
         cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _,
         role_sources: _, tagging: _, probed_roles: _, bib: _, scope_rows: _, said: _, build_pending: _, build_files: _ } = end;
-    let crate::analysis::facts::Facts { defs, written_files, absent, found, shapes, types, length_fonts, vars,
+    let crate::analysis::facts::Facts { defs, written_files, absent, found, raw_read, shapes, types, length_fonts, vars,
         letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
         overfull, lines: line_reads, label_counters: _ } = facts;
@@ -669,6 +669,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (members(&n.written_files, &a.written_files, written_files, unplaced(window)), "written files"),
         (members(&new.cached_files, &at.cached_files, cached_files, unplaced(window)), "files served"),
         (members(&n.absent, &a.absent, absent, unplaced(window)), "absent"), (members(&n.found, &a.found, found, unplaced(window)), "found"),
+        (members(&n.raw_read, &a.raw_read, raw_read, unplaced(window)), "files read raw"),
         (members(&n.kept_spaces, &a.kept_spaces, kept_spaces, span), "kept spaces"),
         (members(&n.paragraph_enders, &a.paragraph_enders, paragraph_enders, unplaced(window)), "paragraph enders"),
         (keyed(&n.shapes, &a.shapes, shapes, unplaced(window)), "shapes"), (keyed(&n.types, &a.types, types, span), "types"),

@@ -16,7 +16,13 @@ use crate::project::overlay::Read;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from the interpreter's [`format::cache_key`].
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
+
+/// Most bytes of the project's texts a stored run keeps ([`Head::texts`]).
+const TEXTS_MAX: usize = 8 << 20;
+
+/// Bytes read first of a stored file: its label and head, which [`TEXTS_MAX`] bounds.
+const HEAD_READ: u64 = 12 << 20;
 
 /// What a listing shows of a file: it comes first, so a listing reads only the file's start.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -63,6 +69,11 @@ fn file_for(dir: &Path, absolute: Option<&Path>) -> PathBuf {
 struct Head {
     version: u32,
     key: u64,
+    /// The main text's hash, which `key` leaves out.
+    text: u64,
+    /// The project files the run read, as it read them: where an edit that only touches comments
+    /// is told from any other ([`comment_edits`]).
+    texts: Vec<(String, String)>,
     /// Each tree's stamp ([`crate::caches::distribution::stamps_for`]).
     trees: Vec<(String, u64, u64)>,
     /// What the run read or looked for outside its own output.
@@ -78,6 +89,7 @@ struct Head {
 pub(crate) struct Recording {
     file: PathBuf,
     key: u64,
+    text: u64,
     document: Option<PathBuf>,
 }
 
@@ -99,6 +111,10 @@ fn environment() -> Vec<(String, String)> {
     vars
 }
 
+/// Whether a run stands for the second text of a file as for the first, which it read: the language
+/// server's rule for an edit (`lsp::output_fresh`), a layer above. Not set, every edit makes a run.
+pub static JUDGE: std::sync::OnceLock<fn(&Analysis, &Path, &str, &str) -> bool> = std::sync::OnceLock::new();
+
 /// The served analysis, or the recording a run makes, for `source` at `path`.
 pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup {
     let hot = crate::analysis::machine::HOT.load(std::sync::atomic::Ordering::Relaxed);
@@ -114,14 +130,15 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     let settings = serde_json::to_string(cfg).unwrap_or_default();
     let mut key = Digest::new();
     key.put(&(VERSION, format::cache_key(), &absolute, std::env::current_dir().ok(), environment(), &settings));
-    key.put(source);
     // The project around it: build files, plugin discovery, magic comments.
     key.put(&crate::analysis::machine::setup_key(cfg, source, path.unwrap_or(Path::new(""))));
+    let mut text = Digest::new();
+    text.put(source);
     // One file per document: an edit or another setting replaces it.
     let file = file_for(&dir, absolute.as_deref());
     let mut pending = None;
     if !cfg.cache.rebuild && !cfg.cache.index.refresh {
-        match serve(&file, key.0, cfg, hot) {
+        match serve(&file, (key.0, text.0), cfg, hot, path.is_some()) {
             Ok((analysis, None)) => {
                 format::touch(&file);
                 return Lookup::Served(Box::new(analysis));
@@ -148,35 +165,77 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     if !crate::project::overlay::record() {
         return Lookup::Off;
     }
-    Lookup::Record(Recording { file, key: key.0, document: absolute }, pending)
+    Lookup::Record(Recording { file, key: key.0, text: text.0, document: absolute }, pending)
 }
 
 /// The stored analysis, or why it is not served (`measure`: `--stats`) and the build files it was stored with.
 fn serve(
     file: &Path,
-    key: u64,
+    (key, text): (u64, u64),
     cfg: &Config,
     measure: bool,
+    named: bool,
 ) -> Result<(Analysis, Option<BuildPending>), (String, BuildFiles)> {
+    use std::io::Read as _;
     let none = |why: String| (why, Vec::new());
-    let bytes = std::fs::read(file).map_err(|_| none("none stored".into()))?;
-    let (label, rest): (Label, &[u8]) = postcard::take_from_bytes(&bytes).map_err(|e| none(e.to_string()))?;
+    // The head first: a text that changed is refused without reading the analysis behind it.
+    let mut stored = std::fs::File::open(file).map_err(|_| none("none stored".into()))?;
+    let mut bytes = Vec::new();
+    stored.by_ref().take(HEAD_READ).read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
+    let parse = |bytes: &[u8]| -> Result<(Head, usize), postcard::Error> {
+        let (_, rest): (Label, _) = postcard::take_from_bytes(bytes)?;
+        let (head, rest): (Head, _) = postcard::take_from_bytes(rest)?;
+        Ok((head, bytes.len() - rest.len()))
+    };
+    let (head, at) = match parse(&bytes) {
+        Err(_) if bytes.len() as u64 == HEAD_READ => {
+            stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
+            parse(&bytes).map_err(|e| none(e.to_string()))?
+        }
+        read => read.map_err(|e| none(e.to_string()))?,
+    };
+    let (label, _): (Label, _) = postcard::take_from_bytes(&bytes).map_err(|e| none(e.to_string()))?;
     if label.version != VERSION {
         return Err(none("stored by another version".into()));
     }
-    let (head, rest): (Head, &[u8]) = postcard::take_from_bytes(rest).map_err(|e| none(e.to_string()))?;
     let roots: Vec<PathBuf> = head.trees.iter().map(|(root, ..)| PathBuf::from(root)).collect();
+    let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();
+    let changed = head.text != text || !stale.is_empty();
     let why = match () {
-        _ if head.version != VERSION || head.key != key => Some("the text or the settings changed".to_string()),
+        _ if head.version != VERSION || head.key != key => Some("the settings changed".to_string()),
         _ if crate::caches::distribution::stamps_for(&roots) != head.trees => Some("the installation changed".into()),
-        _ => head.reads.iter().find(|r| !r.holds()).map(|read| format!("{} changed", read.path.display())),
+        _ if changed => Some(match stale.first() {
+            Some(read) => format!("{} changed", read.path.display()),
+            None => "the text changed".to_string(),
+        }),
+        _ => None,
     }
     .or_else(|| measure.then(|| "`--stats` measures a run".to_string()));
-    if let Some(why) = why {
+    // An edit of comments alone leaves the run as it was ([`comment_edits`]).
+    let same =
+        head.version == VERSION && head.key == key && crate::caches::distribution::stamps_for(&roots) == head.trees;
+    let by_comments = same && changed && named && !measure && head.pending.is_none();
+    let edited = by_comments.then(|| comment_edits(&head, &stale)).flatten();
+    if let Some(why) = why.filter(|_| edited.is_none()) {
         return Err((why, head.pending.map_or(head.files, |p| p.files)));
     }
+    stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
+    let pending = head.pending.clone();
     let mut analysis: Analysis =
-        crate::fixed::shared::with(|| postcard::from_bytes(rest)).map_err(|e| none(e.to_string()))?;
+        crate::fixed::shared::with(|| postcard::from_bytes(&bytes[at..])).map_err(|e| none(e.to_string()))?;
+    if let Some(edits) = edited {
+        let fresh = |(path, old, new, _): &(String, String, String, u64)| {
+            JUDGE.get().is_some_and(|judge| judge(&analysis, Path::new(path), old, new))
+        };
+        if !edits.iter().all(fresh) {
+            return Err(("a change outside comments".into(), head.pending.map_or(head.files, |p| p.files)));
+        }
+        if cfg.verbose >= 1 {
+            let names: Vec<&str> = edits.iter().map(|(p, ..)| p.as_str()).collect();
+            crate::util::progress::note!("satex: only comments changed ({}): the stored run stands", names.join(", "));
+        }
+        renew(file, label, head, text, edits, &bytes[at..]);
+    }
     analysis.served_steps = analysis.steps;
     analysis.cached_files = (0..analysis.files.len()).filter_map(|i| i.try_into().ok()).collect();
     analysis.settings.source = cfg.source.clone();
@@ -187,7 +246,101 @@ fn serve(
     {
         d.message.push_str(". the document cache keeps the date of the run that cached it");
     }
-    Ok((analysis, head.pending))
+    Ok((analysis, pending))
+}
+
+/// The files whose text changed since the run stored it (path, then, now), when each change lies
+/// inside one comment and every read of the run that no longer holds is of such a file.
+fn comment_edits(head: &Head, stale: &[&Read]) -> Option<Vec<(String, String, String, u64)>> {
+    let mut edits = Vec::new();
+    for (path, old) in &head.texts {
+        // One read gives the text judged and its print: a save after it leaves the stored print stale.
+        let bytes = crate::project::overlay::peek_bytes(Path::new(path)).ok()?;
+        let print = crate::project::overlay::print_of(&bytes);
+        let new = String::from_utf8(bytes).ok()?;
+        if new != *old {
+            if !inside_comment(old, &new) {
+                return None;
+            }
+            edits.push((path.clone(), old.clone(), new, print));
+        }
+    }
+    let known = |r: &Read| !r.probe && !r.own && edits.iter().any(|(p, ..)| Path::new(p) == r.path);
+    (!edits.is_empty() && stale.iter().all(|r| known(r))).then_some(edits)
+}
+
+/// Whether `new` differs from `old` in one stretch of one line, behind a comment character of
+/// that line: all [`JUDGE`] is asked to judge.
+fn inside_comment(old: &str, new: &str) -> bool {
+    let (a, b) = (old.as_bytes(), new.as_bytes());
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let end = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let (Some(was), Some(now)) = (old.get(start..a.len() - end), new.get(start..b.len() - end)) else { return false };
+    let line = old[..start].rfind('\n').map_or(0, |i| i + 1);
+    !was.contains(['\n', '\r'])
+        && !now.contains(['\n', '\r'])
+        && crate::engine::tex::comment_start(&old[line..start]).is_some()
+}
+
+/// The stored file again, with the texts as they are now and the reads that held for them: the
+/// next edit is judged against this one, not the first.
+fn renew(file: &Path, label: Label, mut head: Head, text: u64, edits: Vec<(String, String, String, u64)>, rest: &[u8]) {
+    for (path, _, new, print) in edits {
+        // The main text's hash stays where the caller's text is not the one judged.
+        let mut hash = Digest::new();
+        hash.put(new.as_str());
+        if hash.0 == text {
+            head.text = text;
+        }
+        if let Some(slot) = head.texts.iter_mut().find(|(p, _)| *p == path) {
+            slot.1 = new;
+        }
+        // The print of the judged bytes: a file saved since no longer holds for them.
+        for read in head.reads.iter_mut().filter(|r| !r.probe && !r.own && r.path == Path::new(&path)) {
+            read.print = print;
+        }
+    }
+    let (Ok(mut bytes), Ok(head)) = (postcard::to_allocvec(&label), postcard::to_allocvec(&head)) else { return };
+    bytes.extend_from_slice(&head);
+    bytes.extend_from_slice(rest);
+    let temporary = format::temporary_for(file);
+    if std::fs::write(&temporary, &bytes).is_ok() && std::fs::rename(&temporary, file).is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+}
+
+/// The project's files the run read, with their texts: what a later edit is told from. A file
+/// is kept only as the run's reads saw it (one print, which these bytes have): else it was
+/// written during or after the run.
+fn texts_of(analysis: &Analysis, reads: &[Read]) -> Vec<(String, String)> {
+    let mut left = TEXTS_MAX;
+    let mut texts: Vec<(String, String)> = Vec::new();
+    for file in &analysis.files {
+        let path = Path::new(&file.path);
+        if texts.iter().any(|(p, _)| *p == file.path)
+            || !path.is_file()
+            || analysis.distribution.roots.iter().any(|r| path.starts_with(r))
+        {
+            continue;
+        }
+        let Some(text) = kept_text(path, reads) else { continue };
+        if text.len() <= left {
+            left -= text.len();
+            texts.push((file.path.clone(), text));
+        }
+    }
+    texts
+}
+
+/// The text of `path` when it is what every read of the run saw (one print), else `None`.
+fn kept_text(path: &Path, reads: &[Read]) -> Option<String> {
+    let print = reads
+        .iter()
+        .filter(|r| !r.probe && !r.own && r.path == path)
+        .map(|r| r.print)
+        .reduce(|a, b| if a == b { a } else { 0 })?;
+    let bytes = crate::project::overlay::peek_bytes(path).ok()?;
+    (crate::project::overlay::print_of(&bytes) == print).then(|| String::from_utf8(bytes).ok()).flatten()
 }
 
 /// What `analysis` stands on outside the overlay: the reads [`crate::project::overlay::record`]
@@ -227,9 +380,12 @@ impl Recording {
         {
             return;
         }
+        let texts = texts_of(analysis, &reads);
         let head = Head {
             version: VERSION,
             key: self.key,
+            text: self.text,
+            texts,
             trees: crate::caches::distribution::stamps_for(&analysis.distribution.roots),
             reads,
             pending: pending.clone(),
@@ -272,5 +428,80 @@ impl Recording {
             *analysis = copy;
         }
         analysis.build_pending = pending.map(Box::new);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("satex-docrace-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("dir");
+        d
+    }
+
+    fn read_of(path: &Path, text: &str) -> Read {
+        Read {
+            path: path.to_path_buf(),
+            probe: false,
+            own: false,
+            print: crate::project::overlay::print_of(text.as_bytes()),
+        }
+    }
+
+    /// Intuition: the stored print must belong to the text that was judged, not to the file as it is
+    /// when the store is written. Bug pinned: a save between the judgement and the rewrite gave the
+    /// newest text's print beside the older text, so the next lint served a run for a text nobody judged.
+    #[test]
+    fn a_save_between_judging_and_storing_leaves_the_file_stale() {
+        let d = dir("renew");
+        let part = d.join("part.tex");
+        let (old, judged, saved) = ("a % one\n", "a % two\n", "a % two, and b changed\n");
+        std::fs::write(&part, old).expect("part");
+        let head = Head {
+            version: VERSION,
+            key: 1,
+            text: 7,
+            texts: vec![(part.display().to_string(), old.to_string())],
+            trees: Vec::new(),
+            reads: vec![read_of(&part, old)],
+            pending: None,
+            files: Vec::new(),
+        };
+        std::fs::write(&part, judged).expect("part");
+        let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();
+        let edits = comment_edits(&head, &stale).expect("a comment edit");
+        // the save after the judgement
+        std::fs::write(&part, saved).expect("part");
+        let stored = d.join("stored.postcard");
+        renew(&stored, Label { version: VERSION, document: None }, head, 7, edits, b"rest");
+        let bytes = std::fs::read(&stored).expect("stored");
+        let (_, rest): (Label, _) = postcard::take_from_bytes(&bytes).expect("label");
+        let (head, rest): (Head, _) = postcard::take_from_bytes(rest).expect("head");
+        assert_eq!(rest, b"rest");
+        assert_eq!(head.texts[0].1, judged);
+        assert!(!head.reads[0].holds(), "the stored run holds for a text nobody judged");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Intuition: a text may be kept as the run saw it only where it still is that text. Bug pinned:
+    /// the texts were read after the run, so a file written meanwhile was kept as if the run had
+    /// read it, and an edit back to it looked like a comment edit.
+    #[test]
+    fn a_file_changed_since_the_run_read_it_keeps_no_text() {
+        let d = dir("kept");
+        let part = d.join("part.tex");
+        std::fs::write(&part, "as read\n").expect("part");
+        let read = read_of(&part, "as read\n");
+        assert_eq!(kept_text(&part, std::slice::from_ref(&read)).as_deref(), Some("as read\n"));
+        std::fs::write(&part, "as written later\n").expect("part");
+        assert_eq!(kept_text(&part, std::slice::from_ref(&read)), None);
+        // two prints for one file: it changed during the run
+        let other = Read { print: read.print ^ 1, ..read.clone() };
+        std::fs::write(&part, "as read\n").expect("part");
+        assert_eq!(kept_text(&part, &[read, other]), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

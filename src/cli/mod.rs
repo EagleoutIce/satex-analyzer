@@ -24,6 +24,7 @@ mod tokens;
 pub mod updates;
 #[cfg(target_os = "linux")]
 pub mod warm;
+pub mod watch;
 
 use std::io::Write;
 
@@ -131,6 +132,23 @@ pub enum Command {
         /// Print the fixes as a unified diff instead of writing them.
         #[arg(long, help_heading = "Fixes")]
         diff: bool,
+        /// Lint, then wait for a change of a file the run read (the document, its inputs,
+        /// bibliography, local packages, `satex.yaml`) and lint again, until Ctrl+C. A round after
+        /// an edit resumes from the last run, as the language server does. The exit code is the
+        /// last round's. `--format text` on a terminal replaces the last round's findings with
+        /// the new ones, and lists what is new and what is gone. Any other format puts one
+        /// complete document per round on standard output: JSON, SARIF and LSP as one line each,
+        /// the others ended by a line holding only a form feed (U+000C).
+        #[arg(short, long, help_heading = "Output",
+            conflicts_with_all = ["fix", "diff", "rules", "explain", "chktex", "style"])]
+        watch: bool,
+        /// Also write the findings in another format to a file, on each round with `--watch`:
+        /// `--output sarif=lint.sarif --output json=lint.json`. Repeatable. `--format` stays the
+        /// format on standard output. A file is replaced atomically, and only when its content
+        /// changed.
+        #[arg(long, value_name = "FORMAT=FILE", value_parser = output_spec, help_heading = "Output",
+            conflicts_with_all = ["fix", "diff", "rules", "explain", "chktex", "style"])]
+        output: Vec<(Format, std::path::PathBuf)>,
     },
     /// What the document and every file it loads contribute.
     Summary {
@@ -463,6 +481,34 @@ pub enum CacheAction {
     },
 }
 
+/// The formats `lint` and `compile` print their findings in.
+const FINDINGS: [Format; 9] = [
+    Format::Text,
+    Format::Compact,
+    Format::Json,
+    Format::Csv,
+    Format::Markdown,
+    Format::Github,
+    Format::Sarif,
+    Format::Lsp,
+    Format::Texlog,
+];
+const FINDINGS_HINT: &str = "text, compact, json, csv, markdown, github, sarif, lsp or texlog";
+
+/// `--output FORMAT=FILE`: a format `lint` prints, and where.
+fn output_spec(spec: &str) -> Result<(Format, std::path::PathBuf), String> {
+    use clap::ValueEnum;
+    let (name, file) = spec.split_once('=').ok_or("expected FORMAT=FILE, for example sarif=lint.sarif")?;
+    let format = Format::from_str(name, true).map_err(|_| format!("unknown format `{name}`"))?;
+    if !FINDINGS.contains(&format) {
+        return Err(format!("`{name}` does not apply to findings. Try {FINDINGS_HINT}"));
+    }
+    match file {
+        "" => Err("expected a file after `=`".into()),
+        file => Ok((format, file.into())),
+    }
+}
+
 impl Command {
     pub fn needs_source(&self) -> bool {
         !matches!(
@@ -555,10 +601,7 @@ impl Command {
             | Command::Lint { chktex: true, .. }
             | Command::Lint { style: true, .. } => (generic, "text, json, csv or markdown"),
             Command::Lint { explain: Some(_), .. } => (matches!(format, Format::Text | Format::Json), "text or json"),
-            Command::Lint { .. } | Command::Compile { .. } => (
-                generic || matches!(format, Format::Github | Format::Sarif | Format::Lsp | Format::Texlog),
-                "text, json, csv, markdown, github, sarif, lsp or texlog",
-            ),
+            Command::Lint { .. } | Command::Compile { .. } => (FINDINGS.contains(&format), FINDINGS_HINT),
             Command::Summary { .. } | Command::Cache { .. } | Command::Install { .. } => {
                 (matches!(format, Format::Text | Format::Json), "text or json")
             }
@@ -604,7 +647,7 @@ impl Command {
                 let file = trace_file(&[from.as_deref(), to.as_deref(), lines.as_deref()])?;
                 query::trace(context, filter.as_deref(), *interactive, *include_internal, file.as_deref(), out)
             }
-            Command::Lint { filter, all, rules, explain, chktex, style, fix, unsafe_fixes, diff, no_group: _ } => {
+            Command::Lint { filter, all, rules, explain, chktex, style, fix, unsafe_fixes, diff, .. } => {
                 let fixing = lint::Fixing { fix: *fix, unsafe_fixes: *unsafe_fixes, diff: *diff };
                 let selection = lint::Selection {
                     filter: filter.as_deref(),

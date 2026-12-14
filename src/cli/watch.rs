@@ -1,0 +1,356 @@
+//! What `satex compile --watch` and `satex lint --watch` share: waiting for a change of the files
+//! a run read ([`wait`]). `lint --watch` keeps the run in memory as the language server does
+//! ([`crate::analysis::machine::Checkpoints`]): a round after an edit resumes where it differs.
+
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::time::{Duration, Instant};
+
+use super::board::QUIT;
+use super::{Command, Context, Format, Output};
+use crate::analysis::machine::{Analysis, Checkpoints, Machine};
+use crate::cli::render::{self, Links};
+use crate::project::config::{Config, WatchConfig};
+use crate::queries::query::Record;
+
+/// Why [`wait`] returned.
+pub enum Wake {
+    Quit,
+    /// A rebuild asked for by a key, not by a change.
+    Forced,
+    /// The files whose contents differ from what was seen, which is updated.
+    Changed(Vec<PathBuf>),
+}
+
+/// Each file's contents' hash (`0`: gone), cheap next to a run.
+pub fn contents(files: &[PathBuf]) -> Vec<u64> {
+    files.iter().map(|f| std::fs::read(f).map_or(0, |b| super::compile::hash(&b))).collect()
+}
+
+/// Waits until a file's contents differ from `seen` and hold still for `settle_ms`: an editor's
+/// touch, a save of the same text, a file deleted and written again as it was change nothing, a
+/// save in parts or a delete and a write are one change. `interrupt` is asked at every poll.
+/// Without `watching`, only `interrupt` ends the wait.
+pub fn wait(
+    files: &[PathBuf],
+    seen: &mut Vec<u64>,
+    watching: bool,
+    times: &WatchConfig,
+    interrupt: &mut dyn FnMut() -> Option<Wake>,
+) -> Wake {
+    let (poll, settle) = (Duration::from_millis(times.poll_ms), Duration::from_millis(times.settle_ms));
+    loop {
+        std::thread::sleep(poll);
+        if let Some(wake) = interrupt() {
+            return wake;
+        }
+        if !watching {
+            continue;
+        }
+        let mut now = contents(files);
+        if now == *seen {
+            continue;
+        }
+        loop {
+            std::thread::sleep(settle);
+            let again = contents(files);
+            if again == now {
+                break;
+            }
+            now = again;
+        }
+        if now == *seen {
+            continue;
+        }
+        let changed = files.iter().zip(seen.iter().zip(&now)).filter(|(_, (a, b))| a != b).map(|(f, _)| f.clone());
+        let changed = changed.collect();
+        *seen = now;
+        return Wake::Changed(changed);
+    }
+}
+
+/// Set by Ctrl+C: the watch ends with the last round's exit code.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_interrupt(_: libc::c_int) {
+    INTERRUPTED.store(true, SeqCst);
+    QUIT.store(true, SeqCst);
+}
+
+fn catch_interrupt() {
+    // SAFETY: the handler only stores into atomics, which is async-signal-safe.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGINT, on_interrupt as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
+}
+
+/// What `satex lint --watch` and `--output` need besides the command.
+pub struct Lint<'a> {
+    pub command: &'a Command,
+    pub format: Format,
+    pub links: Links,
+    /// Findings of a rule that repeats are counted, not listed (`--no-group` lists).
+    pub group: bool,
+    pub outputs: &'a [(Format, PathBuf)],
+}
+
+/// The document `format` makes of the findings of a round, as it goes to a file or a pipe: JSON
+/// on one line, anything else as is. Colors only on a terminal.
+pub fn document(format: Format, records: &[Record], analysis: &Analysis, group: bool, links: Links) -> String {
+    match format {
+        Format::Text => {
+            let text = render::lint(records, links, group) + &render::lint_end(analysis);
+            anstream::adapter::strip_str(&text).to_string()
+        }
+        _ => format.render(records, links, env!("CARGO_PKG_VERSION")),
+    }
+}
+
+/// `text` as one line if it is JSON, else as it is.
+fn one_line(text: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(json) => serde_json::to_string(&json).unwrap_or_else(|_| text.to_string()) + "\n",
+        Err(_) => text.to_string(),
+    }
+}
+
+/// Writes `text` to `path` as a temporary file renamed over it, and only if the content differs.
+pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
+    if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+        return Ok(());
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let temporary = path.with_file_name(format!(".{name}.satex-{}.tmp", std::process::id()));
+    std::fs::write(&temporary, text)?;
+    std::fs::rename(&temporary, path).inspect_err(|_| drop(std::fs::remove_file(&temporary)))
+}
+
+/// Each `--output FORMAT=FILE` written with the findings.
+pub fn write_outputs(outputs: &[(Format, PathBuf)], records: &[Record], analysis: &Analysis, group: bool) {
+    for (format, path) in outputs {
+        let text = document(*format, records, analysis, group, Links(false));
+        if let Err(e) = write_if_changed(path, &text) {
+            anstream::eprintln!("satex: {}: {e}", path.display());
+        }
+    }
+}
+
+/// The identity of a finding for what is new and what is gone.
+fn key(r: &Record) -> String {
+    format!("{:?}{:?}{:?}{:?}{:?}", r.get("file"), r.get("line"), r.get("col"), r.get("code"), r.get("message"))
+}
+
+fn place(r: &Record) -> String {
+    crate::linter::early::line(r).replacen("early ", "", 1)
+}
+
+/// The files a watch waits on: what the run read inside no TeX tree, without the build's own files.
+fn read_by(analysis: &Analysis, looked: Vec<PathBuf>, dir: &Path) -> Vec<PathBuf> {
+    let roots = &analysis.distribution.roots;
+    analysis
+        .files
+        .iter()
+        .map(|f| PathBuf::from(&f.path))
+        .chain(looked)
+        .map(|f| if f.is_absolute() { f } else { dir.join(f) })
+        .filter_map(|f| f.canonicalize().ok())
+        .filter(|f| f.is_file() && !roots.iter().any(|r| f.starts_with(r)))
+        .filter(|f| {
+            !f.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                super::compile::rests(e)
+                    || ["log", "pdf", "fls", "synctex", "gz", "fmt", "bcf", "xdv", "idx", "ilg", "blg", "run.xml"]
+                        .contains(&e)
+            })
+        })
+        .collect()
+}
+
+/// What one round gave.
+enum Round {
+    Done(Box<Analysis>, Vec<Record>),
+    /// An edit came during the round: it ended early and gave nothing.
+    Cut,
+    Failed(String),
+}
+
+/// One lint of `root` as the language server makes one: from the last round's checkpoints.
+fn round<'a>(
+    cfg: &'a Config,
+    checkpoints: &mut Checkpoints<'a>,
+    root: &Path,
+    args: &Lint<'_>,
+    stale: Box<dyn Fn() -> bool>,
+) -> Round {
+    let source = match crate::project::overlay::read_to_string(root) {
+        Ok(text) => text,
+        Err(e) => return Round::Failed(format!("{}: {e}", root.display())),
+    };
+    let (analysis, cut) =
+        crate::analysis::probe::cancellable(stale, || match crate::plugins::discovery::is_document(&source) {
+            true => Machine::build(checkpoints, &source, root, cfg, true),
+            false => Machine::analyze(&source, Some(root), cfg),
+        });
+    if cut {
+        return Round::Cut;
+    }
+    crate::util::progress::finish();
+    let context = Context { analysis: &analysis, source: &source, format: args.format, links: args.links };
+    let mut sink = std::io::sink();
+    match args.command.run(&context, &mut sink) {
+        Ok(Output::Lint(records)) => Round::Done(Box::new(analysis), records),
+        Ok(_) => Round::Failed("this command gives no findings".into()),
+        Err(e) => Round::Failed(e),
+    }
+}
+
+/// `satex lint --watch`: lints `root`, writes the extra formats, waits for a change of a file the
+/// run read and lints again, until Ctrl+C. Returns the exit code of the last round: 1 where it could not read the document.
+/// `configure` reads the settings again when a `satex.yaml` changed.
+pub fn lint(
+    root: &Path,
+    args: &Lint<'_>,
+    mut configure: impl FnMut() -> Result<(Config, Vec<PathBuf>), String>,
+) -> i32 {
+    let mut out = anstream::stdout();
+    let tty = crate::util::progress::terminal(std::io::stdout());
+    catch_interrupt();
+    let dir = root.canonicalize().ok().and_then(|r| r.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let (mut files, mut seen): (Vec<PathBuf>, Vec<u64>) = (Vec::new(), Vec::new());
+    // every settings file seen, also one that is ignored now: its repair is a change
+    let mut settings = HashSet::<PathBuf>::new();
+    let (mut last, mut rounds, mut code) = (Vec::<Record>::new(), 0u32, 0);
+    'settings: loop {
+        let (cfg, layers) = match configure() {
+            Ok(c) => c,
+            Err(e) => {
+                anstream::eprintln!("satex: {e}");
+                code = 1;
+                // the settings are read again when a file of them changes: wait on what was watched
+                let mut times = WatchConfig::default();
+                times.settle_ms = times.poll_ms;
+                match wait(&files, &mut seen, true, &times, &mut || QUIT.load(SeqCst).then_some(Wake::Quit)) {
+                    Wake::Quit => return code,
+                    _ => continue 'settings,
+                }
+            }
+        };
+        let layers: Vec<PathBuf> = layers.into_iter().filter_map(|l| l.canonicalize().ok()).collect();
+        settings.extend(layers.iter().cloned());
+        let mut checkpoints = Checkpoints::new(&cfg);
+        loop {
+            // what is waited on until the round has said more: the document, the settings, the last round's files
+            let (mut now, mut hashes) = (Vec::<PathBuf>::new(), Vec::<u64>::new());
+            let mut keep = |f: PathBuf, h: Option<u64>| {
+                if !now.contains(&f) {
+                    hashes.push(h.unwrap_or_else(|| contents(std::slice::from_ref(&f))[0]));
+                    now.push(f);
+                }
+            };
+            let main = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            for f in std::iter::once(main).chain(settings.iter().cloned()) {
+                let old = files.iter().position(|o| *o == f).map(|i| seen[i]);
+                keep(f, old);
+            }
+            for (f, h) in files.iter().zip(&seen) {
+                keep(f.clone(), Some(*h));
+            }
+            (files, seen) = (now, hashes);
+            let started = Instant::now();
+            let (every, last_check, flagged) =
+                (cfg.watch.poll_ms.max(1), std::cell::Cell::new(Instant::now()), std::cell::Cell::new(false));
+            let (watched, known) = (files.clone(), seen.clone());
+            let stale = Box::new(move || {
+                if flagged.get() || QUIT.load(SeqCst) {
+                    return true;
+                }
+                if last_check.get().elapsed() < Duration::from_millis(every) {
+                    return false;
+                }
+                last_check.set(Instant::now());
+                flagged.set(contents(&watched) != known);
+                flagged.get()
+            });
+            let result = round(&cfg, &mut checkpoints, root, args, stale);
+            // what the run read joins the watch. A file that is not as the run found it when it
+            // opened it was edited during the round: it counts as changed, a round follows
+            if let Round::Done(analysis, _) = &result {
+                let moved: HashSet<PathBuf> = (checkpoints.reads().iter())
+                    .filter(|r| !r.probe && !r.own && !r.holds())
+                    .filter_map(|r| r.path.canonicalize().ok())
+                    .collect();
+                for f in read_by(analysis, checkpoints.looked(), &dir) {
+                    if !files.contains(&f) {
+                        seen.push(if moved.contains(&f) { u64::MAX } else { contents(std::slice::from_ref(&f))[0] });
+                        files.push(f);
+                    }
+                }
+            }
+            match result {
+                Round::Cut => {}
+                Round::Failed(e) => {
+                    (code, rounds) = (1, rounds + 1);
+                    if tty && args.format.is_text() {
+                        let _ = write!(out, "\x1b[2J\x1b[H");
+                    }
+                    anstream::eprintln!("satex: {e}");
+                }
+                Round::Done(analysis, records) => {
+                    (code, rounds) = (0, rounds + 1);
+                    let seconds = started.elapsed().as_secs_f64();
+                    write_outputs(args.outputs, &records, &analysis, args.group);
+                    let (new, gone) = (
+                        records.iter().filter(|r| !last.iter().any(|l| key(l) == key(r))).collect::<Vec<_>>(),
+                        last.iter().filter(|l| !records.iter().any(|r| key(r) == key(l))).collect::<Vec<_>>(),
+                    );
+                    let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
+                    let status = format!("watching {count}, round {rounds}: {seconds:.1} s");
+                    let body = document(args.format, &records, &analysis, args.group, args.links);
+                    match (args.format, tty) {
+                        (Format::Text, true) => {
+                            let mut screen = String::from("\x1b[2J\x1b[H") + &render::terminal_safe(&body);
+                            let delta = |label: &str, rs: &[&Record]| {
+                                rs.iter().map(|r| format!("{label} {}\n", place(r))).collect::<String>()
+                            };
+                            if rounds > 1 {
+                                screen += &(delta("new ", &new) + &delta("gone", &gone));
+                            }
+                            let _ = writeln!(out, "{screen}{}", render::label(&status));
+                        }
+                        (format, _) => {
+                            let text = match format {
+                                Format::Text => render::terminal_safe(&body),
+                                _ => one_line(&body),
+                            };
+                            let _ = write!(out, "{text}");
+                            // one document per round, ended by a line with a form feed (JSON: one line)
+                            if serde_json::from_str::<serde_json::Value>(&body).is_err() {
+                                let _ = writeln!(out, "\x0c");
+                            }
+                            let _ = out.flush();
+                            anstream::eprintln!("{}", render::status(&format!("satex: {status}")));
+                        }
+                    }
+                    let _ = out.flush();
+                    last = records;
+                }
+            }
+            if INTERRUPTED.load(SeqCst) {
+                return code;
+            }
+            let mut interrupt = || QUIT.load(SeqCst).then_some(Wake::Quit);
+            match wait(&files, &mut seen, true, &cfg.watch, &mut interrupt) {
+                Wake::Quit => return code,
+                Wake::Forced => {}
+                Wake::Changed(changed) => {
+                    let changed: HashSet<_> = changed.into_iter().collect();
+                    if settings.iter().any(|l| changed.contains(l)) {
+                        continue 'settings;
+                    }
+                }
+            }
+        }
+    }
+}

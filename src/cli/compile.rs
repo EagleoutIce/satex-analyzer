@@ -167,6 +167,7 @@ pub fn watch(
     auto: bool,
 ) -> Result<(), String> {
     use super::board::{QUIT, REBUILD, screen};
+    use super::watch::{self, Wake, wait};
     use std::sync::atomic::Ordering::SeqCst;
     let place = Place::of(context.analysis);
     let board = Board::new();
@@ -199,39 +200,24 @@ pub fn watch(
             files.extend(watched(&place, context.analysis));
             files.sort_unstable();
             files.dedup();
-            let mut seen = contents(&files);
+            let mut seen = watch::contents(&files);
             let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
             let what = if auto { format!("watching {count}, auto-rebuild") } else { "idle, r rebuilds".into() };
             super::board::set(|v| v.watch = what.clone());
             board.fresh("watch", &what);
-            let mut forced = false;
-            let changed = loop {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                if QUIT.load(SeqCst) {
-                    super::board::restore();
-                    show(&shown);
-                    return Ok(());
-                }
-                if REBUILD.swap(false, SeqCst) {
-                    forced = true;
-                    break vec![place.main.clone()];
-                }
-                let now = if auto { contents(&files) } else { seen.clone() };
-                if now != seen {
-                    // a save in parts: wait until the files hold still
-                    std::thread::sleep(std::time::Duration::from_millis(120));
-                    let settled = contents(&files);
-                    if settled == now {
-                        break files
-                            .iter()
-                            .zip(seen.iter().zip(&now))
-                            .filter(|(_, (a, b))| a != b)
-                            .map(|(f, _)| f.clone())
-                            .collect::<Vec<_>>();
-                    }
-                    seen = settled;
-                }
+            let mut interrupt = || {
+                if QUIT.load(SeqCst) { Some(Wake::Quit) } else { REBUILD.swap(false, SeqCst).then_some(Wake::Forced) }
             };
+            let (changed, forced) =
+                match wait(&files, &mut seen, auto, &context.analysis.settings.watch, &mut interrupt) {
+                    Wake::Quit => {
+                        super::board::restore();
+                        show(&shown);
+                        return Ok(());
+                    }
+                    Wake::Forced => (vec![place.main.clone()], true),
+                    Wake::Changed(changed) => (changed, false),
+                };
             let names: Vec<String> =
                 changed.iter().map(|f| f.strip_prefix(&place.dir).unwrap_or(f).display().to_string()).collect();
             if board.tty && !screen() {
@@ -428,11 +414,6 @@ fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<
     files.sort_unstable();
     files.dedup();
     files
-}
-
-/// Each file's contents' hash (`0`: gone), cheap next to a build.
-fn contents(files: &[PathBuf]) -> Vec<u64> {
-    files.iter().map(|f| std::fs::read(f).map_or(0, |b| hash(&b))).collect()
 }
 
 /// The key of a build's explanation: the logged messages, the source, satex and its settings.
@@ -1421,7 +1402,7 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<Vec<String>, S
     Ok(did)
 }
 
-fn hash(bytes: &[u8]) -> u64 {
+pub fn hash(bytes: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);

@@ -3179,6 +3179,7 @@ impl Machine<'_> {
                 if self.out.facts.found.len() < self.cfg.limits.facts {
                     self.out.facts.found.insert(path.display().to_string());
                 }
+                self.out.facts.raw_read.insert(path.display().to_string());
                 // read for its bytes (`\pdfmdfivesum file`, `\pdffilesize`): a package cache stamps it
                 self.note_opened(&path.display().to_string());
                 Some(crate::project::overlay::read_bytes(&path).ok())

@@ -826,6 +826,14 @@ lua:  # \directlua code, run by satex's own Lua 5.3 with no io, os or debug libr
     #! example: `outcomes: 1`: `\directlua{if os.clock() > 1 then tex.print("a") end}` prints something unknown
     #! plugin: lua_run
 
+watch:  # how satex lint --watch and satex compile --watch wait for an edit
+  poll_ms: 100  # how often the files the last run read are looked at for a change. Lower answers sooner but reads the files more often
+    #! affects: speed
+    #! example: `500`: a slow disk or a big project is looked at twice a second
+  settle_ms: 120  # how long the files must hold still after a change before a run starts: a save in parts, or an editor that deletes a file and writes it again, is one change
+    #! affects: speed
+    #! example: `0`: the first change starts a run, a save in parts may start two
+
 compile:  # what satex compile runs and shows
   system: auto  # the build system: auto (arara directives, then Tectonic.toml, then a latexmkrc's latexmk, then satex's own build for LaTeX, the engine for plain TeX), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)
     #! affects: output
@@ -1610,6 +1618,7 @@ A **document cache** keeps a run's whole analysis, one file per document (`cache
 
 - **Served** when the document's text, the settings, the installation's trees (their `ls-R` stamps) and every file the run read or looked for are unchanged. Files the run wrote itself (`.aux`, `.toc`) are its output, not its input. A served run executes nothing: `served_steps` equals `steps`, and `satex summary` shows `cached` for `document`.
 - **Exact**: the stored run is served as the bytes it was stored as, so a later run's facts are the first run's, byte for byte. A run a budget stopped is stored once it built no cache. The next run would stop at the same place, so it is served, and the limit's note says so (`--set cache.document=false` runs again).
+- **Comment edits stand**: a changed text is served too when every change lies inside one line behind a `%` that every read of the run took as a comment (tex.web § 354), in the main file or in a project file. Not when the edit touches a `%\satex@` directive or a magic comment, when a line is added or removed, when the file was read raw (`\read`, `\pdffilesize` digits), or when the engine is LuaTeX. The rules read the files as they are, so findings follow the new comment (a suppression, a `TODO`). `-v` says `only comments changed`.
 - **A build goes on**: when `limits.seconds` leaves no time for the build's next run, the build is kept with the files that run reads (`.aux`, `.toc`). The next `satex` process goes on with that run and has the whole time for it.
 - **Not used** with `--trace`, under `--stats`, or while another run's files stand in for the disk (`lint --fix`, the language server's unsaved buffers). `-v` says why a stored one was not served.
 - Under `clock: now` a served run keeps the date of the run that stored it, and `clock-assumed` says so.

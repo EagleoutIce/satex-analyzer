@@ -807,6 +807,14 @@ lua:  # \directlua code, run by satex's own Lua 5.3 with no io, os or debug libr
     #! example: `outcomes: 1`: `\directlua{if os.clock() > 1 then tex.print("a") end}` prints something unknown
     #! plugin: lua_run
 
+watch:  # how satex lint --watch and satex compile --watch wait for an edit
+  poll_ms: 100  # how often the files the last run read are looked at for a change. Lower answers sooner but reads the files more often
+    #! affects: speed
+    #! example: `500`: a slow disk or a big project is looked at twice a second
+  settle_ms: 120  # how long the files must hold still after a change before a run starts: a save in parts, or an editor that deletes a file and writes it again, is one change
+    #! affects: speed
+    #! example: `0`: the first change starts a run, a save in parts may start two
+
 compile:  # what satex compile runs and shows
   system: auto  # the build system: auto (arara directives, then Tectonic.toml, then a latexmkrc's latexmk, then satex's own build for LaTeX, the engine for plain TeX), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)
     #! affects: output

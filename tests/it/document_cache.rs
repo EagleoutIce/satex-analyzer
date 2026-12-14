@@ -14,6 +14,8 @@ fn project(name: &str) -> PathBuf {
 }
 
 fn config(dir: &Path) -> Config {
+    // as `main` does
+    _ = satex::caches::document::JUDGE.set(satex::lsp::output_fresh);
     let mut cfg =
         Config { cache: Cache { dir: Some(dir.join("cache")), ..Default::default() }, ..crate::support::config() };
     // Short documents here stand for long ones, whose checkpoints are kept on disk.
@@ -765,5 +767,222 @@ fn a_builds_report_is_a_fresh_run_of_its_last_files() {
             "{runs} runs: the report is no fresh run of the last files"
         );
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The stored run of `doc` after `edit` changed its text, whether it was served, and the run.
+fn after_edit(dir: &Path, cfg: &Config, edit: impl Fn(&str) -> String) -> (bool, Analysis) {
+    let doc = dir.join("doc.tex");
+    let source = std::fs::read_to_string(&doc).expect("the document");
+    let edited = analyze(&doc, &edit(&source), cfg);
+    (served(&edited), edited)
+}
+
+/// Intuition: TeX drops the rest of a line behind a comment character unread (tex.web § 354), so
+/// a run that read the line as a comment stands for any text there, in the main file and in an
+/// input alike. A rerun after such an edit costs the read of the stored run, not the run. What
+/// reads comments (magic comments, `\satex@` directives, verbatim text where `%` is a letter,
+/// a line moved by the edit, the first line the setup reads) must still make a run.
+/// Bug pinned: the stored run was keyed on every byte of the text, so changing a word in a
+/// comment of a thesis ran its whole build again (minutes) and the report was the same.
+#[test]
+fn an_edit_inside_a_comment_serves_the_stored_run() {
+    if !installed() {
+        return;
+    }
+    let dir = project("comment-edit");
+    let cfg = config(&dir);
+    let doc = dir.join("doc.tex");
+    std::fs::write(dir.join("part.tex"), "Input text. % note in the input\nMore.\n").expect("part.tex");
+    let source = "\\documentclass{article} % first note\n% class note\n% a line of its own\n\\begin{document}\n\
+        \\input{part}\nBody % trailing note\n\\begin{verbatim}\nraw % not a comment\n\\end{verbatim}\n\\end{document}\n";
+    let cold = analyze(&doc, source, &cfg);
+    // Each edit is judged against the last served text, not the first.
+    let mut text = source.to_string();
+    for (from, to) in [("class note", "class note, longer"), ("of its own", "of\tits own"), ("trailing note", "")] {
+        text = text.replace(from, to);
+        let (hit, run) = after_edit(&dir, &cfg, |_| text.clone());
+        assert!(hit, "{from}: not served");
+        assert_eq!(run.steps, run.served_steps, "{from}: ran steps");
+        assert_eq!(differs(&cold, &run), None, "{from}: facts differ from the first run's");
+    }
+    std::fs::write(dir.join("part.tex"), "Input text. % another note\nMore.\n").expect("part.tex");
+    let (hit, run) = after_edit(&dir, &cfg, |s| s.to_string());
+    assert!(hit && differs(&cold, &run).is_none(), "an input's comment");
+    // None of these may be served: a run is due.
+    std::fs::write(dir.join("part.tex"), "Input text. % another note\nMore text.\n").expect("part.tex");
+    let (hit, _) = after_edit(&dir, &cfg, |s| s.to_string());
+    assert!(!hit, "a word of the input");
+    let cases: [(&str, fn(&str) -> String); 6] = [
+        ("a word", |s| s.replace("Body", "Other body")),
+        ("a verbatim line", |s| s.replace("raw % not a comment", "raw % not a comment, changed")),
+        ("a line added", |s| s.replace("% a line of its own", "% a line of its own\n% another")),
+        ("a directive", |s| s.replace("% trailing note", "%\\satex@assert{true}")),
+        ("a magic comment", |s| s.replace("% a line of its own", "% !TeX program = xelatex")),
+        ("the first line", |s| s.replace("first note", "first note ")),
+    ];
+    for (what, edit) in cases {
+        let (hit, run) = after_edit(&dir, &cfg, edit);
+        assert!(!hit, "{what}: served");
+        let _ = run;
+        // back to the base for the next one
+        analyze(&doc, source, &cfg);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: the rules that read comments (`comment-marker`) read the files as they are when they
+/// run, not the stored run, so a stored run standing for an edited comment must still show what
+/// the new text says. The report after the edit is that of a run without the cache, byte for byte.
+/// Bug pinned: serving a stored run could keep the findings of the text it was made from.
+#[test]
+fn a_served_edit_of_a_comment_reports_what_a_fresh_run_does() {
+    if !installed() {
+        return;
+    }
+    let dir = project("comment-report");
+    let doc = dir.join("doc.tex");
+    let text =
+        |note: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\nBody. % {note}\n\\end{{document}}\n");
+    let lint = |extra: &[&str]| {
+        let out = crate::support::satex()
+            .env("SATEX_CACHE", dir.join("cache"))
+            .args(["-v", "-f", "doc.tex", "lint", "--format", "json"])
+            .args(extra)
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("satex runs");
+        (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    std::fs::write(&doc, text("nothing")).expect("the document");
+    let (quiet, _) = lint(&[]);
+    assert!(!quiet.contains("TODO"), "{quiet}");
+    std::fs::write(&doc, text("TODO write this")).expect("the document");
+    let (served, log) = lint(&[]);
+    assert!(log.contains("only comments changed"), "not served: {log}");
+    assert!(served.contains("TODO"), "the rules did not see the new comment: {served}");
+    let (fresh, _) = lint(&["--set", "cache.document=false"]);
+    assert_eq!(served, fresh);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `satex lint -f main.tex --format json` in `dir`: stdout and stderr, the stored runs in `cache`.
+fn lint_cached(dir: &Path, cache: &Path, extra: &[&str]) -> (String, String) {
+    let out = crate::support::satex()
+        .env("SATEX_CACHE", cache)
+        .args(["-v", "-f", "main.tex", "lint", "--format", "json"])
+        .args(extra)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("satex runs");
+    (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// One step of a sequence: the files as `files` give them, linted with the stored run and
+/// without it. The reports must be the same bytes, and the stored run is served exactly when `served`.
+fn step(dir: &Path, cache: &Path, what: &str, files: &[(&str, &str)], served: bool) {
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).expect("a project file");
+    }
+    let (cached, log) = lint_cached(dir, cache, &[]);
+    let (fresh, _) = lint_cached(dir, cache, &["--set", "cache.document=false"]);
+    assert_eq!(cached, fresh, "{what}: the report differs from a run without the stored one");
+    assert_eq!(log.contains("only comments changed"), served, "{what}: served or not: {log}");
+}
+
+/// The file `name` of `files` with `from` replaced by `to`.
+fn with(files: &[(&'static str, String)], name: &str, from: &str, to: &str) -> Vec<(&'static str, String)> {
+    files.iter().map(|(n, t)| (*n, if *n == name { t.replace(from, to) } else { t.clone() })).collect()
+}
+
+fn borrowed<'a>(files: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
+    files.iter().map(|(n, t)| (*n, t.as_str())).collect()
+}
+
+/// Intuition: a suppression is a comment the RULES read, from the files as they are when they run,
+/// so adding, changing and removing one inside an existing comment moves the findings while the run
+/// stands. Bug pinned: a stored run keeping the findings (or their suppression) of the old comment.
+/// Each step's report is a fresh run's, byte for byte.
+#[test]
+fn a_suppression_edited_inside_a_comment_moves_the_findings_of_a_served_run() {
+    if !installed() {
+        return;
+    }
+    let dir = project("suppress");
+    let cache = dir.join("cache");
+    let main = "\\documentclass{article}\n\\usepackage{xcolor} % note\n\\input{pre}\n\\begin{document}\nBody.\n\\end{document}\n";
+    let base = [("main.tex", main.to_string()), ("pre.tex", "\\usepackage{graphicx} % note\n".to_string())];
+    step(&dir, &cache, "cold", &borrowed(&base), false);
+    let off = "satex-disable-line unused-package";
+    for file in ["main.tex", "pre.tex"] {
+        let mut now = base.to_vec();
+        for (what, from, to) in [
+            ("added", "% note", format!("% {off}")),
+            ("changed", off, "satex-disable-line comment-marker".to_string()),
+            ("removed", "satex-disable-line comment-marker", "note".to_string()),
+        ] {
+            now = with(&now, file, from, &to);
+            step(&dir, &cache, &format!("{file}: {what}"), &borrowed(&now), true);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: only text the run read as a comment may change under a stored run. A `%` that
+/// the run read as a character (verbatim, `\url`, a listing read by `\lstinputlisting`, a file read
+/// a second time under another `\catcode`) is text: an edit behind it needs a run.
+/// Bug pinned: judging an edit by the `%` in the text instead of by how the run read the line.
+#[test]
+fn an_edit_behind_a_percent_the_run_read_as_text_makes_a_run() {
+    if !installed() {
+        return;
+    }
+    let dir = project("percent");
+    let cache = dir.join("cache");
+    let main = "\\documentclass{article}\n\\usepackage{url,listings}\n\\begin{document}\n\
+        \\begin{verbatim}\nraw % one\n\\end{verbatim}\n\\url{a%20b}\n\\lstinputlisting{code.c}\n\
+        \\input{twice}\n{\\catcode`\\%=12 \\input{twice}}\n\\end{document}\n";
+    let base = [
+        ("main.tex", main.to_string()),
+        ("code.c", "int a; /* x */ // one\n".to_string()),
+        ("twice.tex", "Twice % one\n".to_string()),
+    ];
+    step(&dir, &cache, "cold", &borrowed(&base), false);
+    for (what, file, from, to) in [
+        ("verbatim", "main.tex", "raw % one", "raw % two"),
+        ("url", "main.tex", "a%20b", "a%21b"),
+        ("listing", "code.c", "// one", "// two"),
+        ("twice", "twice.tex", "Twice % one", "Twice % two"),
+    ] {
+        let now = with(&base, file, from, to);
+        step(&dir, &cache, what, &borrowed(&now), false);
+        step(&dir, &cache, "back", &borrowed(&base), false);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a run knows how many digits a project file's size has (`\pdffilesize`, l3file takes
+/// the number apart), recorded as a read of the file that no longer holds when the digits change.
+/// So a comment that grows a file from 999 to 1001 bytes is no comment edit for the stored run,
+/// while one that keeps the digits is.
+/// Bug pinned: a stored run standing for a size it never saw.
+#[test]
+fn a_comment_that_changes_the_digits_of_a_files_size_makes_a_run() {
+    if !installed() {
+        return;
+    }
+    let dir = project("size");
+    let cache = dir.join("cache");
+    let main = "\\documentclass{article}\n\\begin{document}\n\\edef\\size{\\pdffilesize{part.tex}}\\input{part}\n\\end{document}\n";
+    let part = |pad: usize| format!("Part. % {}\n", "x".repeat(pad));
+    // 999 bytes: "Part. % " is 8, the line end 1.
+    let sized = |bytes: usize| part(bytes - 9);
+    let at = |bytes: usize| [("main.tex", main.to_string()), ("part.tex", sized(bytes))];
+    step(&dir, &cache, "cold", &borrowed(&at(990)), false);
+    step(&dir, &cache, "same digits", &borrowed(&at(999)), true);
+    step(&dir, &cache, "a digit more", &borrowed(&at(1001)), false);
+    step(&dir, &cache, "same digits again", &borrowed(&at(1005)), true);
     let _ = std::fs::remove_dir_all(&dir);
 }

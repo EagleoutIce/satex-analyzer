@@ -1659,6 +1659,11 @@ impl<'a> Checkpoints<'a> {
         }
     }
 
+    /// What the last run found of each file it read or looked for, as it found it.
+    pub fn reads(&self) -> &[crate::project::overlay::Read] {
+        &self.log
+    }
+
     /// The files the last run read or looked for.
     pub fn looked(&self) -> Vec<PathBuf> {
         self.log.iter().map(|r| r.path.clone()).collect()

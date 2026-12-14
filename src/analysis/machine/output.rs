@@ -384,6 +384,7 @@ impl<'a> Machine<'a> {
             _ => None,
         });
         let Some(path) = file else { return };
+        self.out.facts.raw_read.insert(path.display().to_string());
         // The first `\read` takes the text: the file is one the run read from here ([`Machine::open_in`]).
         self.register_file(path.display().to_string(), LoadKind::Input);
         let bytes = crate::project::overlay::read_bytes(&path).unwrap_or_default();
