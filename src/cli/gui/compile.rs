@@ -20,6 +20,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use serde_json::{Value, json};
 
 use super::http::{content_type, send};
+use crate::cli::group::output_unless;
 
 /// Builds kept for their pages and SyncTeX data: the newest few.
 const KEEP: usize = 4;
@@ -591,38 +592,6 @@ fn gone(stream: &std::net::TcpStream) -> bool {
     };
     let _ = stream.set_nonblocking(false);
     closed
-}
-
-/// `command`'s output, unless `stop` gives a reason first: then it is killed with every process
-/// it started (`crate::cli::group`), and the reason is the error.
-pub(super) fn output_unless(
-    command: &mut Command,
-    stop: impl Fn() -> Option<String>,
-) -> std::io::Result<std::process::Output> {
-    use std::process::Stdio;
-    crate::cli::group::lead(command);
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    // read both pipes meanwhile: a full pipe would stall the child
-    let pipe = |p: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            p.map(|mut p| p.read_to_end(&mut bytes));
-            bytes
-        })
-    };
-    let out = pipe(child.stdout.take().map(|p| Box::new(p) as _));
-    let err = pipe(child.stderr.take().map(|p| Box::new(p) as _));
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if let Some(why) = stop() {
-            crate::cli::group::end(&mut child);
-            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, why));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
 }
 
 /// What a run printed, stderr then stdout, for an error message.

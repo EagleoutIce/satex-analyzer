@@ -57,6 +57,40 @@ pub fn end(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// `command`'s output, unless `stop` gives a reason first: then it is killed with every process
+/// it started ([`end`]), and the reason is the error.
+pub(crate) fn output_unless(
+    command: &mut Command,
+    stop: impl Fn() -> Option<String>,
+) -> std::io::Result<std::process::Output> {
+    use std::process::Stdio;
+    lead(command);
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    // read both pipes meanwhile: a full pipe would stall the child
+    let pipe = |p: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            p.map(|mut p| p.read_to_end(&mut bytes));
+            bytes
+        })
+    };
+    let out = pipe(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = pipe(child.stderr.take().map(|p| Box::new(p) as _));
+    let mut pause = std::time::Duration::from_millis(1);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if let Some(why) = stop() {
+            end(&mut child);
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, why));
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(20));
+    };
+    Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
+}
+
 /// For a build (`satex compile`): when this process leads its group (started by [`lead`], or a
 /// shell's job), SIGTERM and SIGHUP end the whole group, so every tool the build started ends
 /// with it. In another's group the signals stay as they are: the group is not this build's.

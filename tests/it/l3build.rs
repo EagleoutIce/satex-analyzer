@@ -140,3 +140,30 @@ fn build_lua_cannot_write_a_file() {
     assert_eq!(analysis.project.l3build.as_ref().and_then(|c| c.string("module")), Some("demo"));
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "kept\n");
 }
+
+/// Intuition: a build file is a program, so it may never end. It gets `l3build.seconds`, is
+/// stopped, and its plain assignments are read, once per process however often it is asked.
+/// Pins: `while true do end` in a `build.lua` hung `satex lint` and the editor.
+#[test]
+fn a_build_lua_that_never_ends_is_stopped() {
+    let dir = bundle("endless");
+    std::fs::write(dir.join("build.lua"), "module = \"endless\"\npcall(function() while true do end end)\n").unwrap();
+    let settings = satex::project::config::L3buildConfig { seconds: 1, ..Default::default() };
+    let start = std::time::Instant::now();
+    for _ in 0..20 {
+        let config = satex::plugins::l3build::L3build::read(&dir, &settings).expect("build.lua is read");
+        assert_eq!((config.string("module"), config.how), (Some("endless"), "read"));
+    }
+    let limit = crate::support::under_load(std::time::Duration::from_secs(10));
+    assert!(start.elapsed() < limit, "each read waited: {:?}", start.elapsed());
+    let out = crate::support::satex()
+        .args(["lint", "-f", "demo-doc.tex", "--set", "l3build.seconds=1", "--set", "kernel=plain"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    if satex::project::paths::which("texlua").is_ok() {
+        assert!(said.contains("build.lua: not finished after 1 s"), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

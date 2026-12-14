@@ -2,8 +2,8 @@
 //! beside the sources (l3build manual, `texdoc l3build`, "The build.lua
 //! file").  The file is Lua, so satex runs it: `texlua` evaluates it with
 //! l3build's own `l3build-variables.lua` for the defaults, in a sandbox that
-//! cannot write, run programs or load code.  Without `texlua` the plain
-//! assignments are read instead.
+//! cannot write, run programs or load code, for at most `l3build.seconds`.
+//! Without `texlua`, or past that time, the plain assignments are read instead.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -153,7 +153,7 @@ impl L3build {
             ..L3build::default()
         };
         let written = assignments(&text, &BTreeMap::new());
-        match evaluate(root, name, defaults.as_deref()) {
+        match evaluate(root, name, defaults.as_deref(), settings.seconds) {
             Some((vars, error)) => {
                 config.how = if error.is_some() { "texlua, then read" } else { "texlua" };
                 config.vars = vars.iter().map(|(k, (v, _))| (k.clone(), v.clone())).collect();
@@ -381,7 +381,16 @@ fn owned_alike(dir: &Path, a: &Path) -> bool {
     }
 }
 
-fn evaluate(root: &Path, build: &str, defaults: Option<&Path>) -> Option<Evaluated> {
+/// What `build` sets, run in `texlua` for at most `seconds` (0: no limit). `None` when it did not
+/// run to its end: a file stopped once is not run again by this process until it changes.
+fn evaluate(root: &Path, build: &str, defaults: Option<&Path>, seconds: u32) -> Option<Evaluated> {
+    type Stopped = std::collections::HashSet<(PathBuf, Option<std::time::SystemTime>)>;
+    static STOPPED: std::sync::Mutex<Option<Stopped>> = std::sync::Mutex::new(None);
+    let path = root.join(build);
+    let state = (path.clone(), std::fs::metadata(&path).and_then(|m| m.modified()).ok());
+    if STOPPED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().contains(&state) {
+        return None;
+    }
     let texlua = crate::project::paths::which("texlua").ok()?;
     let script = std::env::temp_dir().join(format!(
         "satex-l3build-{}-{:?}.lua",
@@ -396,14 +405,22 @@ fn evaluate(root: &Path, build: &str, defaults: Option<&Path>) -> Option<Evaluat
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     std::io::Write::write_all(&mut options.open(&script).ok()?, EVALUATOR.as_bytes()).ok()?;
     let defaults = defaults.map(|p| p.display().to_string()).unwrap_or_default();
-    let output = std::process::Command::new(texlua)
-        .arg(&script)
-        .arg(build)
-        .arg(defaults)
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .output();
+    let mut command = std::process::Command::new(texlua);
+    command.arg(&script).arg(build).arg(defaults).current_dir(root);
+    let start = std::time::Instant::now();
+    let late = || seconds > 0 && start.elapsed() >= std::time::Duration::from_secs(seconds.into());
+    #[cfg(not(target_os = "emscripten"))]
+    let output = crate::cli::group::output_unless(&mut command, || late().then(String::new));
+    #[cfg(target_os = "emscripten")]
+    let output = command.output();
     let _ = std::fs::remove_file(&script);
+    if output.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::Interrupted) && late() {
+        STOPPED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(state);
+        crate::project::config::warn(format!(
+            "satex: {}: not finished after {seconds} s (`l3build.seconds`) and stopped: only its plain assignments are read",
+            path.display()
+        ));
+    }
     let output = output.ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let mut vars = BTreeMap::new();
