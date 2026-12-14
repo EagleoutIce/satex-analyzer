@@ -165,6 +165,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `perf` **A font size change met before is not run again.** `\selectfont` sets `\strutbox`, and no call that set a box kept its effect. A document that switches sizes often costs a third fewer instructions per rerun.
 - `perf` **Shorter calls keep their effects.** A call that ran 100 steps is replayed when it comes again, before it took 200 (`limits.call_memo_steps`). Text that switches fonts often costs about a fifth fewer instructions, plain text about 6 %.
+- `perf` **Package caches serve documents of any name.** A package that loads others was keyed by the name of the document, so each document but the first read `hyperref` or `amsmath` in part on every run. A small document with the usual packages takes about half the instructions, and a third on its first run.
 - `perf` **Nested replays cost no more than flat ones.** A replayed call typed its arguments as often as all calls inside it had, which doubled with each level and could stall a document.
 - `perf` **A space reads its font once.** Plain text takes about 8 % fewer instructions.
 - `perf` **Kept effects and tokens put back cost less.** A kept effect remembers the places it counted, and the fast path reads tokens that were put back: about 5 % fewer instructions on a thesis, about 10 % on a document full of `\pgfmath` scans.

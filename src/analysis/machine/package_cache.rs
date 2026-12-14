@@ -3078,7 +3078,11 @@ impl Machine<'_> {
                 .and_then(|b| b.meaning.as_macro())
                 .map(|m| m.replacement_text.clone())
                 .ok_or(("an edited text differs", false))?;
-            if base.len() < (head + tail) as usize || self.text_digest(&base) != digest {
+            let fits = match (head, tail, digest) == PUSHED {
+                true => !base.is_empty(),
+                false => base.len() >= (head + tail) as usize && self.text_digest(&base) == digest,
+            };
+            if !fits {
                 return Err(("an edited text differs", false));
             }
             bases.insert(*sym, base);
@@ -3221,11 +3225,9 @@ impl Machine<'_> {
             let mut meaning = match (b.splice, origs.get(sym), b.edit, bases.get(sym)) {
                 (Some(at), Some(orig), ..) => with_text(&b.meaning, |text| splice_in(text, at as usize, orig))
                     .ok_or(("a copied text differs", true))?,
-                (_, _, Some((head, tail, _)), Some(base)) => with_text(&b.meaning, |text| {
-                    let (head, tail) = (head as usize, base.len() - tail as usize);
-                    Some(base[..head].iter().chain(text).chain(&base[tail..]).copied().collect())
-                })
-                .ok_or(("an edited text differs", true))?,
+                (_, _, Some(edit), Some(base)) => {
+                    with_text(&b.meaning, |text| edit_in(edit, text, base)).ok_or(("an edited text differs", true))?
+                }
                 _ => b.meaning.clone(),
             };
             if b.splice.is_some() {
@@ -3303,12 +3305,10 @@ impl Machine<'_> {
                     Some(Rc::new(mac))
                 }
                 (None, Some(mac), _) if d.edit.is_some() => {
-                    let ((head, tail, _), base) =
-                        d.edit.zip(bases.get(&d.name)).ok_or(("an edited text differs", true))?;
+                    let differs = ("an edited text differs", true);
+                    let (edit, base) = d.edit.zip(bases.get(&d.name)).ok_or(differs)?;
                     let mut mac = (**mac).clone();
-                    let (head, tail) = (head as usize, base.len() - tail as usize);
-                    mac.replacement_text =
-                        base[..head].iter().chain(mac.replacement_text.iter()).chain(&base[tail..]).copied().collect();
+                    mac.replacement_text = edit_in(edit, &mac.replacement_text, base).ok_or(differs)?;
                     Some(Rc::new(mac))
                 }
                 _ => d.mac.clone(),
@@ -4383,6 +4383,19 @@ impl Machine<'_> {
         let seg_text = |sym: Sym| seg_binding(sym).and_then(|b| crate::engine::env::copied_text(&b.meaning)).cloned();
         let whole: std::cell::RefCell<Vec<Sym>> = Default::default();
         let m = rec.marks.clone();
+        // The files being read below this one are no matter of the segment where it only pushed on
+        // their stack and popped again: it holds under any document.
+        let text_of = |b: &Binding| b.meaning.as_macro().map(|m| m.replacement_text.clone());
+        let stack =
+            self.out.interner.lookup(FILE_STACK).and_then(|sym| Some((sym, seg_binding(sym).and_then(text_of)?)));
+        let stack = stack.filter(|(sym, base)| {
+            let logged = rec.log.definitions[m.definitions..].iter().filter(|(d, _)| d.name == *sym);
+            let grown = |t: &[Token]| pushed(t, base).is_some();
+            self.env.amb(*sym).is_none()
+                && self.env.slot(*sym).and_then(text_of).is_some_and(|t| grown(&t))
+                && logged.into_iter().all(|(d, _)| d.mac.as_ref().is_some_and(|mac| grown(&mac.replacement_text)))
+        });
+        let base_of = |sym: Sym| stack.as_ref().filter(|(s, _)| *s == sym).map(|(_, base)| base);
         let site = rec.site;
         let main = self.out.main_file;
         let before = &rec.before;
@@ -4477,16 +4490,20 @@ impl Machine<'_> {
                 let own = before.slots.get(sym.0 as usize).and_then(|b| b.as_ref()).map(|b| &b.defs);
                 // Held as a function of what the load found: stored whole, filled in when served.
                 let amb = self.env.amb(*sym);
-                let spliced = self.env.slot(*sym).filter(|_| amb.is_none()).and_then(|b| {
+                let below = base_of(*sym);
+                let spliced = self.env.slot(*sym).filter(|_| amb.is_none() && below.is_none()).and_then(|b| {
                     let (at, len) = self.env.splice(*sym)?;
                     let orig = seg_text(*sym)?;
                     Some((with_text(&b.meaning, |text| cut(text, at, len, &orig))?, at as u32))
                 });
-                if spliced.is_none() && self.env.carries(*sym) {
+                if spliced.is_none() && below.is_none() && self.env.carries(*sym) {
                     whole.borrow_mut().push(*sym);
                 }
                 // A text grown or edited where it stood: only the change is stored.
                 let edited = self.env.slot(*sym).filter(|_| spliced.is_none() && amb.is_none()).and_then(|b| {
+                    if let Some(base) = below {
+                        return Some((with_text(&b.meaning, |t| Some(pushed(t, base)?.into()))?, PUSHED));
+                    }
                     let base = seg_binding(*sym)?.meaning.as_macro()?.replacement_text.clone();
                     let (head, tail) = edit_of(&b.meaning.as_macro()?.replacement_text, &base)?;
                     let middle = with_text(&b.meaning, |t| Some(t[head..t.len() - tail].iter().copied().collect()))?;
@@ -4536,7 +4553,9 @@ impl Machine<'_> {
             .enumerate()
             .map(|(i, (d, relative))| {
                 let holes = rec.log.def_holes.get(&(m.definitions + i)).cloned().unwrap_or_default();
-                let splice = rec.log.def_splices.get(&(m.definitions + i)).filter(|_| holes.is_empty());
+                let below = base_of(d.name).filter(|_| holes.is_empty());
+                let splice =
+                    rec.log.def_splices.get(&(m.definitions + i)).filter(|_| holes.is_empty() && below.is_none());
                 let spliced = splice.and_then(|&(at, len)| {
                     let orig = seg_text(d.name)?;
                     let mac = d.mac.as_ref()?;
@@ -4549,6 +4568,11 @@ impl Machine<'_> {
                     whole.borrow_mut().push(d.name);
                 }
                 let edited = d.mac.as_ref().filter(|_| spliced.is_none() && holes.is_empty()).and_then(|mac| {
+                    if let Some(base) = below {
+                        let mut mac = (**mac).clone();
+                        mac.replacement_text = pushed(&mac.replacement_text, base)?.into();
+                        return Some((Rc::new(mac), PUSHED));
+                    }
                     let base = seg_binding(d.name)?.meaning.as_macro()?.replacement_text.clone();
                     let (head, tail) = edit_of(&mac.replacement_text, &base)?;
                     let mut mac = (**mac).clone();
@@ -4884,7 +4908,9 @@ impl Machine<'_> {
                 None => reads.push((sym, MEANING)),
             }
         }
-        let reads: Vec<(Sym, u8)> = reads.into_iter().filter(|(sym, _)| !moved_syms.contains(sym)).collect();
+        let key = |(sym, bits): (Sym, u8)| (sym, if base_of(sym).is_some() { bits & !MEANING } else { bits });
+        let reads: Vec<(Sym, u8)> =
+            reads.into_iter().filter(|(sym, _)| !moved_syms.contains(sym)).map(key).filter(|r| r.1 != 0).collect();
         let mut copies: Vec<(Sym, u32, i64)> =
             rec.seg_copies.iter().map(|(sym, (len, room))| (*sym, *len as u32, *room)).collect();
         copies.sort_by_key(|(sym, ..)| *sym);
@@ -5064,6 +5090,29 @@ fn merge_sites(definitions: Vec<CachedDefinition>) -> Vec<CachedDefinition> {
         }
     }
     out
+}
+
+/// expl3's stack of the files being read, the document's own name at its bottom. A load inside a
+/// file pushes that file and pops it again (`\\__file_input_push:n`, `\\__file_input_pop:`), and
+/// the name is private to expl3's file module: nothing else looks into it.
+const FILE_STACK: &str = "g__file_stack_seq";
+
+/// The edit of a [`FILE_STACK`]: what was pushed stands behind `\\s__seq`, and then all that the
+/// stack held, whatever that is where the edit is made again.
+const PUSHED: (u32, u32, u64) = (1, u32::MAX, 0);
+
+/// What `text` pushed on the stack `base`: nothing of `base` is gone.
+fn pushed<'a>(text: &'a [Token], base: &[Token]) -> Option<&'a [Token]> {
+    let held = base.get(1..)?;
+    let at = text.len().checked_sub(held.len()).filter(|&at| at >= 1 && text[0].tok == base[0].tok)?;
+    text[at..].iter().zip(held).all(|(x, y)| x.tok == y.tok && x.span == y.span).then(|| &text[1..at])
+}
+
+/// `text` as the middle of `base` that `edit` replaced.
+fn edit_in((head, tail, _): (u32, u32, u64), text: &[Token], base: &[Token]) -> Option<Rc<[Token]>> {
+    let head = head as usize;
+    let from = if tail == PUSHED.1 { head } else { base.len().checked_sub(tail as usize)? };
+    Some(base.get(..head)?.iter().chain(text).chain(base.get(from..)?).copied().collect())
 }
 
 /// How many tokens a new text keeps from the start and the end of the one

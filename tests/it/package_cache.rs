@@ -579,6 +579,53 @@ fn a_package_loaded_from_an_input_file_is_served_the_direct_load_cache() {
     assert_eq!(differing_facts(&cold, &warm), Vec::<String>::new());
 }
 
+/// Intuition: what a package does hangs on neither the name of the document that loads it nor on how
+/// deep in `\input` files the load stands. The kernel's stack of open files holds both, and a load
+/// inside the package pushes on it and pops again. So the cache one document fills serves any other
+/// whole, with every fact a read gives.
+/// Bug pinned: the stack's text was a key of each load that loads another, so every document but the
+/// first read those packages again, on every run.
+#[test]
+fn a_document_of_another_name_is_served_what_the_first_one_stored() {
+    if !installed() {
+        return;
+    }
+    let dir = project("other-name");
+    std::fs::write(
+        dir.join("middle.sty"),
+        "\\ProvidesPackage{middle}\n\\RequirePackage{outer}\n\\def\\middletwo{2}\n\\RequirePackage{second}\n\\def\\middlethree{3}\n",
+    )
+    .expect("middle.sty");
+    // It asks for a package its sibling has loaded, as amsbsy does within amsmath.
+    std::fs::write(dir.join("second.sty"), "\\ProvidesPackage{second}\n\\RequirePackage{inner}\n\\def\\secondone{2}\n")
+        .expect("second.sty");
+    std::fs::write(dir.join("pre.tex"), "\\usepackage{middle}\n").expect("pre.tex");
+    let body = "\\begin{document}\\middletwo\\outermacro\\end{document}\n";
+    let direct = format!("\\documentclass{{article}}\n\\usepackage{{middle}}\n{body}");
+    let via = format!("\\documentclass{{article}}\n\\input{{pre}}\n{body}");
+    let cfg = latex(&dir);
+    let run = |name: &str, source: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, source).expect("a document");
+        Machine::analyze(source, Some(&path), &cfg)
+    };
+    let stored = run("first.tex", &direct);
+    assert_eq!(served(&stored, "middle"), Some(false), "{:?}", stored.package_caches);
+    for (name, source) in [("another-one.tex", &direct), ("deeper.tex", &via)] {
+        let warm = run(name, source);
+        let again = warm.package_caches.iter().any(|(.., state)| !satex::analysis::machine::cache_served(state));
+        assert!(!again, "{name}: {:?}", warm.package_caches);
+        std::fs::rename(dir.join("cache"), dir.join("kept")).expect("the cache put aside");
+        crate::support::seed_kernel(&cfg);
+        let cold = run(name, source);
+        assert_eq!(served(&cold, "middle"), Some(false), "{name}: {:?}", cold.package_caches);
+        assert_eq!(definitions(&warm), definitions(&cold));
+        assert_eq!(differing_facts(&cold, &warm), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(dir.join("cache"));
+        std::fs::rename(dir.join("kept"), dir.join("cache")).expect("the cache back");
+    }
+}
+
 #[test]
 fn tikz_rebuilds_nothing_warm() {
     rebuilds_nothing_warm(
