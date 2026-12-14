@@ -799,6 +799,17 @@ impl CallRec {
     }
 }
 
+/// What a call of a definition is to the kept effects ([`Machine::memo_worth`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Worth {
+    /// Recorded and looked up.
+    Kept,
+    /// Its definition's probes ran out: counted until it is probed again.
+    Refused,
+    /// No effect is kept where the input stands.
+    Elsewhere,
+}
+
 /// Whether a definition's calls are still recorded for kept effects.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemoCode {
@@ -814,7 +825,6 @@ pub(crate) struct MemoCode {
     forked: bool,
 }
 
-/// Whether `b` holds a token at one of `spans`.
 /// The places of the tokens `b` holds ([`carries_where`]), in order.
 fn spans_of(b: &Binding) -> Vec<Span> {
     let mut out = Vec::new();
@@ -825,6 +835,7 @@ fn spans_of(b: &Binding) -> Vec<Span> {
     out
 }
 
+/// Whether `b` holds a token at one of `spans`.
 fn carries(b: &Binding, spans: &[Span]) -> bool {
     carries_where(b, &mut |s| spans.contains(&s))
 }
@@ -1111,7 +1122,11 @@ impl Machine<'_> {
             a.base == b.base && Rc::ptr_eq(&a.code, code) && Rc::ptr_eq(&b.code, code)
         };
         let learn = !round && self.step_depth == 1 && self.teaches(code);
-        let memo = head && !round && self.memo_records(code) && self.memo_seen(code, args);
+        let worth = if head && self.step_depth == 1 { self.memo_worth(code) } else { Worth::Elsewhere };
+        if worth == Worth::Refused {
+            self.memo_refused(code);
+        }
+        let memo = worth == Worth::Kept && !round && self.memo_seen(code, args);
         // No entry where none can be recorded: a missing one reads as empty. A site that has
         // its runs, or is leaky, is decided: a lookup, no write.
         let decided = |r: &CallRuns| {
@@ -2091,17 +2106,21 @@ impl Machine<'_> {
     /// preamble's facts go into package caches, which a replay must not tell
     /// apart from a read.
     fn memo_records(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> bool {
-        self.step_depth == 1 && self.memo_worth(code)
+        self.step_depth == 1 && self.memo_worth(code) == Worth::Kept
     }
 
     /// Whether the fast tier may take a command that calls `code`: it leaves no record of the call.
     /// Missed is one the call memo would keep an effect from, and one its definition would learn
     /// from, which cuts a run that meets undecided choices ([`Machine::learned_cut`]).
-    pub(super) fn memo_skips(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> bool {
-        self.building_kernel
-            || !self.teaches(code)
-                && !self.memo_codes.get(&code_id(code, &self.out.files)).is_some_and(|c| c.forked)
-                && !self.memo_worth(code)
+    /// Gives what the call counts as where the tier takes it.
+    pub(super) fn memo_skips(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> Option<Worth> {
+        if self.building_kernel {
+            return Some(Worth::Elsewhere);
+        }
+        if self.teaches(code) || self.memo_codes.get(&code_id(code, &self.out.files)).is_some_and(|c| c.forked) {
+            return None;
+        }
+        Some(self.memo_worth(code)).filter(|w| *w != Worth::Kept)
     }
 
     /// Whether a run of `code` may still teach its definition, or be cut by what it taught.
@@ -2120,24 +2139,31 @@ impl Machine<'_> {
     }
 
     /// [`Machine::memo_records`] wherever the call is read.
-    fn memo_worth(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> bool {
+    fn memo_worth(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> Worth {
         if !self.memo_place() {
-            return false;
+            return Worth::Elsewhere;
         }
         let probes = self.limits.call_memo_probes;
-        let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) else { return true };
+        let Some(c) = self.memo_codes.get(&code_id(code, &self.out.files)) else { return Worth::Kept };
         // Kept effects that are never replayed cost their record and every lookup.
         let dry = self.limits.call_memo_dry;
-        if probes == 0 || (c.kept > 0 || c.misses < probes) && (dry == 0 || c.dry < dry) {
-            return true;
+        match probes == 0 || (c.kept > 0 || c.misses < probes) && (dry == 0 || c.dry < dry) {
+            true => Worth::Kept,
+            false => Worth::Refused,
         }
-        // Misses in one place (hooks at `\\begin{document}`) say little of
-        // calls in another: probed again after geometrically more calls.
+    }
+
+    /// A call of `code` read as a command runs unrecorded, its probes used up ([`Worth::Refused`]).
+    /// Misses in one place (hooks at `\\begin{document}`) say little of calls in another: it is
+    /// probed again after geometrically more calls. Counted once per call, by the full machine or
+    /// the fast tier, whichever runs it: so what is kept does not hang on the tier.
+    pub(super) fn memo_refused(&mut self, code: &Rc<crate::engine::tex::MacroDef>) {
+        let probes = u64::from(self.limits.call_memo_probes);
+        let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) else { return };
         c.refused += 1;
-        if c.refused >= u64::from(probes) << c.rounds.min(40) {
+        if c.refused >= probes << c.rounds.min(40) {
             (c.refused, c.misses, c.dry, c.rounds) = (0, 0, 0, c.rounds.saturating_add(1));
         }
-        false
     }
 
     /// Whether a call of `code` on `args` was met before: only a repeated

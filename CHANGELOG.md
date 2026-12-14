@@ -164,6 +164,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Speed
 
 - `perf` **A font size change met before is not run again.** `\selectfont` sets `\strutbox`, and no call that set a box kept its effect. A document that switches sizes often costs a third fewer instructions per rerun.
+- `perf` **Shorter calls keep their effects.** A call that ran 100 steps is replayed when it comes again, before it took 200 (`limits.call_memo_steps`). Text that switches fonts often costs about a fifth fewer instructions, plain text about 6 %.
+- `perf` **Kept effects and tokens put back cost less.** A kept effect remembers the places it counted, and the fast path reads tokens that were put back: about 5 % fewer instructions on a thesis, about 10 % on a document full of `\pgfmath` scans.
 - `perf` **The fast path of the expansion loop runs while packages load.** A preamble of large packages costs 7 % fewer instructions to load.
 - `perf` **The fast path of the expansion loop runs inside commands too.** The text of an `\edef`, a `\csname` name and a number are read in one go, and a macro whose calls proved to be worth no kept effect no longer takes the slow path. A picture-heavy thesis costs 13 % fewer instructions per rerun, a document of long token scans a third fewer.
 - `perf` **Calls that pass expl3 variables in the document replay.** A kept call adds the variable rows its run added, so it no longer runs again for them: about 8 % fewer steps over a four-run thesis build and 20 % fewer in a TikZ sankey diagram. The debug setting `limits.call_memo_verify` and the unused `cache.reruns` are gone.

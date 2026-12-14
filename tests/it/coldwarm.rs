@@ -27,7 +27,7 @@ pub fn said(analysis: &Analysis) -> Vec<String> {
         .iter()
         .map(|e| format!("use|{}|{}|{}|{:?}|{:?}", name(e.name), at(analysis, e.span), e.count, e.meaning, e.mode));
     let occurrences = f.occurrences.iter().map(|o| format!("occ|{:?}|{}|{}", o.kind, o.key, at(analysis, o.span)));
-    let summary = [format!("steps|{}", analysis.steps), format!("typeset|{}", analysis.typeset)];
+    let summary = [format!("steps|{}", analysis.tex_steps()), format!("typeset|{}", analysis.typeset)];
     diagnostics.chain(defs).chain(uses).chain(occurrences).chain(summary).collect()
 }
 

@@ -430,7 +430,7 @@ This is the named assumption `call-learned-effect` (`analysis.assume_call_learne
 
 ### Kept effects: exact replay of a repeated call
 
-A drawing calls the same producers again and again: a key handler, a point computation, a loop over the same list. A run on known values is a function of what it read. So a main-loop call that ran `limits.call_memo_steps` steps (200 by default) keeps its effect, and a later call of the same code on the same arguments, while every name the run read holds what it held, makes the run's assignments instead of running. Nothing is approximated: a replay leaves the state the run would leave.
+A drawing calls the same producers again and again: a key handler, a point computation, a loop over the same list. A run on known values is a function of what it read. So a main-loop call that ran `limits.call_memo_steps` steps (100 by default) keeps its effect, and a later call of the same code on the same arguments, while every name the run read holds what it held, makes the run's assignments instead of running. Nothing is approximated: a replay leaves the state the run would leave.
 
 | Step | Rule |
 | --- | --- |

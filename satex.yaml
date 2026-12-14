@@ -1433,7 +1433,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   call_learn_forks: 2  # how many undecided choices a call with a learned effect may meet before it ends with that effect
     #! affects: precision, speed
     #! example: 1 ends `\pgfmathparse{\the\wd0}` at its first undecided digit
-  call_memo_steps: 200  # a call that ran this many steps cleanly keeps its effect. The same call reading the same values applies it. 0 = never
+  call_memo_steps: 100  # a call that ran this many steps cleanly keeps its effect. The same call reading the same values applies it. 0 = never
     #! affects: speed
     #! example: `\pgfmathparse{sin(30)*2}` met again costs one step
   call_memo_longest: 200000  # a run longer than this keeps no effect and stops being recorded, so its log costs nothing

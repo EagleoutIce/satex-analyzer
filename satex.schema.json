@@ -3108,7 +3108,7 @@
           "x-example": "0 records every call, which costs on every call"
         },
         "call_memo_steps": {
-          "default": 200,
+          "default": 100,
           "description": "a call that ran this many steps cleanly keeps its effect. The same call reading the same values applies it. 0 = never",
           "minimum": 0,
           "type": "integer",

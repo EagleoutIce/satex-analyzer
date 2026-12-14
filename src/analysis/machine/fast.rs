@@ -8,6 +8,7 @@
 //! token boundary and nothing is rolled back. Steps are counted read for read as the full machine
 //! counts them. `fast: false` turns it off.
 
+use super::calls::Worth;
 use super::gullet::matched;
 use super::{Frame, Machine, Runaway, SHARED_ARGUMENT};
 use crate::engine::builtins::{Cond, FontParam, Primitive as P, TextOf};
@@ -594,10 +595,14 @@ impl Machine<'_> {
         let Some(t) = self.fast_next() else { return false };
         // Each token's kind is looked up once: the run hands it on to what expands it.
         let mut kind = self.fast_kind(t);
+        let mut worth = None;
         // A call at a command's head whose effect may be kept or replayed is the call memo's.
         if match &kind {
             Kind::Plain | Kind::Stores(_) | Kind::No => true,
-            Kind::Macro(m) => head && !self.memo_skips(m),
+            Kind::Macro(m) if head => {
+                worth = self.memo_skips(m);
+                worth.is_none()
+            }
             _ => false,
         } {
             return false;
@@ -619,8 +624,12 @@ impl Machine<'_> {
                     break;
                 }
                 kind = self.fast_kind(t);
+                worth = match &kind {
+                    Kind::Macro(m) if head => self.memo_skips(m),
+                    _ => None,
+                };
                 match &kind {
-                    Kind::Macro(m) if head && !self.memo_skips(m) => break,
+                    Kind::Macro(_) if head && worth.is_none() => break,
                     Kind::Macro(m) if head || !m.protected => {}
                     // `\the` read straight from an `\edef` body leaves its text unexpanded (tex.web
                     // § 478): the body's scan takes it, so a run goes on only up to it.
@@ -631,8 +640,15 @@ impl Machine<'_> {
                     break;
                 }
             }
+            let call = match &kind {
+                Kind::Macro(m) if worth == Some(Worth::Refused) => Some(m.clone()),
+                _ => None,
+            };
             if !self.fast_op(&mut lists, std::mem::replace(&mut kind, Kind::No), t, cur, &mut steps, head) {
                 break;
+            }
+            if let Some(m) = call {
+                self.memo_refused(&m);
             }
             ops += 1;
             if self.fast_full(&lists, steps) {

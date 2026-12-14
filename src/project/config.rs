@@ -234,7 +234,7 @@ pub struct Limits {
         /// A main-loop call that ran this many steps cleanly keeps its effect:
         /// a later call of the same code on the same arguments, while every
         /// name the run read holds what it held, applies it. 0 never.
-    pub call_memo_steps: u32 = 200,
+    pub call_memo_steps: u32 = 100,
         /// A run longer than this keeps no effect, and stops being recorded.
     pub call_memo_longest: u64 = 200_000,
         /// Sites a recorded run may meet (a site met again right away once) before it keeps nothing and stops being recorded.
