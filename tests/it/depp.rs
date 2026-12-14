@@ -140,3 +140,31 @@ fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
     fixed("inside.txt");
     assert!(std::fs::read_to_string(dir.join("inside.txt")).unwrap().contains("graphics"), "its own is edited");
 }
+
+/// Intuition: depp rewrites its file in each TeX run, the user's file is the one `--fix` edits: a package
+/// is added once. Pins: the build's version hid the edit, so each round of fixes added every package again.
+#[test]
+fn a_missing_package_is_added_once() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-depp-once"));
+    std::fs::write(dir.join("DEPENDS.txt"), "hard latex\n").unwrap();
+    std::fs::write(
+        dir.join("doc.tex"),
+        "\\documentclass{article}\n\\usepackage{depp}\n\\usepackage{graphicx}\n\\begin{document}x\\end{document}\n",
+    )
+    .unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "doc.tex", "--fix", "--filter", "code=missing-dependency"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let text = std::fs::read_to_string(dir.join("DEPENDS.txt")).unwrap();
+    let mut lines: Vec<&str> = text.lines().collect();
+    assert!(lines.contains(&"hard graphics"), "{text}\n{}", String::from_utf8_lossy(&out.stderr));
+    let all = lines.len();
+    lines.sort_unstable();
+    lines.dedup();
+    assert_eq!(lines.len(), all, "{text}");
+}

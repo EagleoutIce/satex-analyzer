@@ -620,6 +620,8 @@ impl<'a> Machine<'a> {
         let runs = u32::from(cfg.limits.build_runs).max(1);
         let base = Machine::base_of(Some(path));
         let mut placed: Vec<PathBuf> = Vec::new();
+        // what stood for such a file before the build (an edit of `--fix`)
+        let mut given: Vec<(PathBuf, String)> = Vec::new();
         let mut widened: HashSet<PathBuf> = HashSet::default();
         // Each file's texts the runs wrote, to tell a cycle from growth.
         let mut written: HashMap<PathBuf, HashSet<String>> = HashMap::default();
@@ -915,7 +917,11 @@ impl<'a> Machine<'a> {
             let names = changed.iter().filter(|c| c.2).filter_map(|(at, ..)| at.file_name());
             crate::util::progress::again(&names.map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>());
             for (at, text, _) in changed {
-                undo.push((at.clone(), crate::project::overlay::text(&at)));
+                let was = crate::project::overlay::text(&at);
+                if !placed.contains(&at) {
+                    given.extend(was.clone().map(|t| (at.clone(), t)));
+                }
+                undo.push((at.clone(), was));
                 match text {
                     Some(text) => crate::project::overlay::set(&at, text),
                     None => crate::project::overlay::remove(&at),
@@ -961,6 +967,9 @@ impl<'a> Machine<'a> {
         }
         if !keep {
             placed.iter().for_each(|p| crate::project::overlay::remove(p));
+            given.into_iter().for_each(|(at, text)| crate::project::overlay::set(&at, text));
+            // the user's dependency file, not the one depp wrote during the build
+            analysis.plugins.depp = crate::plugins::depp::Depp::read(&analysis);
         }
         (analysis.package_caches, analysis.format) = caches.unwrap_or_default();
         analysis.written_runs = history;

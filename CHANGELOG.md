@@ -27,6 +27,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `feat` **New rule `tagging-testphase`.** It reports `phase-I`, `phase-II`, `phase-III` and `latest` in `\DocumentMetadata{testphase=…}` where the LaTeX in use loads nothing for them any more, and writes `tagging=on` instead.
 
+### Dependency files
+
+- `fix` **`lint --fix` adds a missing package to the dependency file once.** With depp loaded it added the same lines again in every round of fixes.
+
 ### Copies between packages
 
 - `feat` **`satex clones` finds code copied between TeX packages.** `satex clones --installed` compares a whole TeX tree: files that several packages hold, blocks copied with names, values or comments changed, and how much each two packages share. `satex clones DIR --installed` says what one package copies. `clones` in `satex.yaml` sets the sizes.
