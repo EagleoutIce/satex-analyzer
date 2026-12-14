@@ -802,7 +802,7 @@ impl<'a> Machine<'a> {
         let may: Vec<Meaning> = bodies
             .into_iter()
             .map(|text| {
-                Meaning::Macro(Rc::new(crate::engine::tex::MacroDef { replacement_text: text, ..(*m).clone() }))
+                Meaning::Macro(Rc::new(crate::engine::tex::MacroDef { replacement_text: text.into(), ..(*m).clone() }))
             })
             .collect();
         if may.len() > 1 {

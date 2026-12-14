@@ -2968,7 +2968,7 @@ impl Machine<'_> {
                 _ => None,
             };
             let texts = match set {
-                Some(may) => may.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.clone())).collect(),
+                Some(may) => may.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.rc())).collect(),
                 None => vec![text],
             };
             for text in texts {
@@ -3242,7 +3242,7 @@ impl Machine<'_> {
                 Meaning::Macro(Rc::new(MacroDef {
                     parameter_text: Default::default(),
                     arg_spec: None,
-                    replacement_text,
+                    replacement_text: replacement_text.into(),
                     long: false,
                     outer: false,
                     protected: false,
@@ -3290,7 +3290,7 @@ impl Machine<'_> {
                 && self.name(sym)[UNKNOWN_NAME.len()..].starts_with(ONE_OF)
         })?;
         let may = self.env.slot(sym)?.may.as_ref()?;
-        Some(may.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.clone())).collect())
+        Some(may.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.rc())).collect())
     }
 
     /// [`Machine::one_of_members`] for a walk that goes on into the texts.
@@ -4134,7 +4134,7 @@ pub(crate) fn text_meaning(text: Rc<[Token]>) -> Meaning {
     Meaning::Macro(Rc::new(MacroDef {
         parameter_text: Default::default(),
         arg_spec: None,
-        replacement_text: text,
+        replacement_text: text.into(),
         long: false,
         outer: false,
         protected: false,

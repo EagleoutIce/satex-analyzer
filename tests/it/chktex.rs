@@ -1556,6 +1556,37 @@ fn a_name_built_with_csname_is_not_an_unused_definition() {
     assert!(found.iter().any(|f| f.contains("literal")), "a written name is still reported: {found:?}");
 }
 
+/// Intuition: what a used macro's text names is used, on the branch the run took or not. The
+/// kernel's own texts cannot name a document's macro, so the rule does not walk them. Pins that a
+/// kernel name the document gave a new text is not taken for one of those: `\today`, redefined
+/// and used, names `\never` on a branch no run takes, while `\unused` is named nowhere.
+#[test]
+fn a_name_in_a_redefined_kernel_macro_is_not_an_unused_definition() {
+    let source = "\\documentclass{article}\n\\newcommand\\never{n}\n\\newcommand\\unused{u}\n\
+                  \\renewcommand\\today{d\\ifnum 1=2 \\never\\fi}\n\\begin{document}\n\\today\n\\end{document}\n";
+    let Some(doc) = with_files("kernel-redefined", source, &[]) else { return };
+    let found = findings(&doc.analysis, "unused-definition");
+    assert!(found.len() == 1 && found[0].contains("unused"), "{found:?}");
+}
+
+/// Intuition: `unused-package` asks only about packages the document loads itself, and looks no
+/// further where it loads none. Pins that the early end is no silence: an unused package the
+/// document loads is still found beside a used one, and so is the one its own style file loads.
+#[test]
+fn an_unused_package_among_others_is_still_found() {
+    let files = [
+        ("idle.sty", "\\ProvidesPackage{idle}\n\\RequirePackage{below}\n\\newcommand\\idlemacro{i}\n"),
+        ("below.sty", "\\ProvidesPackage{below}\n\\newcommand\\belowmacro{b}\n"),
+        ("busy.sty", "\\ProvidesPackage{busy}\n\\newcommand\\busymacro{b}\n"),
+    ];
+    let source = "\\documentclass{article}\n\\usepackage{busy}\n\\usepackage{idle}\n\
+                  \\begin{document}\n\\busymacro\n\\end{document}\n";
+    let Some(doc) = with_files("unused-among", source, &files) else { return };
+    let found = findings(&doc.analysis, "unused-package");
+    let of = |package: &str| found.iter().filter(|f| f.contains(package)).count();
+    assert_eq!((of("idle"), of("below"), of("busy")), (1, 1, 0), "{found:?}");
+}
+
 /// An ISBN or an ISO date keeps its hyphens: only a lone `digits-digits`
 /// word is a range that wants an en-dash.
 #[test]

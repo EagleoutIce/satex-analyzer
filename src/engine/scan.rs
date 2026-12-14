@@ -747,7 +747,7 @@ impl Machine<'_> {
             let may = token.cs().and_then(|sym| self.env.slot(sym)?.may.clone())?;
             (may.iter())
                 .map(|m| match m {
-                    Meaning::Macro(d) if d.parameter_text.items.is_empty() => Some(d.replacement_text.clone()),
+                    Meaning::Macro(d) if d.parameter_text.items.is_empty() => Some(d.replacement_text.rc()),
                     // Never defined, `\relax`: the scan reads no number there.
                     m if !self.expandable_meaning(m) => Some(std::rc::Rc::from([])),
                     _ => None,

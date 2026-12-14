@@ -472,7 +472,7 @@ impl<'a> Machine<'a> {
             return;
         }
         let Some(may) = self.env.slot(owner).and_then(|b| b.may.clone()) else { return };
-        let all: Vec<Rc<[Token]>> = may.iter().filter_map(|m| Some(m.as_macro()?.replacement_text.clone())).collect();
+        let all: Vec<Rc<[Token]>> = may.iter().filter_map(|m| Some(m.as_macro()?.replacement_text.rc())).collect();
         if !self.code_apart(&all) {
             return;
         }
@@ -522,7 +522,7 @@ impl<'a> Machine<'a> {
         let Some(texts) = self.one_of_members(t) else { return false };
         let groups: Vec<Vec<usize>> = (0..texts.len()).map(|i| vec![i]).collect();
         self.split_one_of_groups(t, t.span, &groups, |m, arm| {
-            let text = MacroDef { replacement_text: texts[arm].clone(), ..(*def).clone() };
+            let text = MacroDef { replacement_text: texts[arm].clone().into(), ..(*def).clone() };
             m.refine(owner, Meaning::Macro(Rc::new(text)));
             m.unread_all(&texts[arm]);
             true

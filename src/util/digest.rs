@@ -39,6 +39,13 @@ impl Digest {
     }
     /// A value as its length-prefixed postcard encoding.
     pub(crate) fn put<T: Serialize + ?Sized>(&mut self, value: &T) {
-        self.write(&postcard::to_allocvec(value).unwrap_or_default());
+        // Most are a few bytes and asked for by the ten thousand: written into one buffer, taken
+        // while in use, as what a value writes may itself take a digest.
+        thread_local!(static BUFFER: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) });
+        let mut buffer = BUFFER.take();
+        buffer.clear();
+        let written = postcard::to_extend(value, buffer).unwrap_or_default();
+        self.write(&written);
+        BUFFER.set(written);
     }
 }

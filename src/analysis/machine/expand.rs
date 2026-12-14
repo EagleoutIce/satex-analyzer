@@ -30,7 +30,7 @@ impl<'a> Machine<'a> {
                 let bodies: Vec<Rc<[Token]>> = may
                     .iter()
                     .filter_map(|m| match m {
-                        Meaning::Macro(m) => Some(m.replacement_text.clone()),
+                        Meaning::Macro(m) => Some(m.replacement_text.rc()),
                         _ => None,
                     })
                     .collect();

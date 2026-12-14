@@ -105,11 +105,9 @@ fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
             named(
                 x,
                 &[&x.calls, &x.observed].map(|g| {
-                    let mut edges: Vec<(&str, &str)> = (g.edges.iter().enumerate())
-                        .flat_map(|(i, to)| to.iter().map(move |&j| (i, j)))
-                        .map(|(i, j)| (x.interner.name(g.nodes[i]), x.interner.name(g.nodes[j])))
-                        .collect();
-                    let mut nodes: Vec<&str> = g.nodes.iter().map(|&n| x.interner.name(n)).collect();
+                    let mut edges: Vec<(&str, &str)> =
+                        g.edges().map(|(a, b)| (x.interner.name(a), x.interner.name(b))).collect();
+                    let mut nodes: Vec<&str> = g.names().map(|n| x.interner.name(n)).collect();
                     edges.sort_unstable();
                     nodes.sort_unstable();
                     (nodes, edges)

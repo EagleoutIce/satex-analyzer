@@ -242,6 +242,11 @@ pub mod codec {
         })
     }
 
+    /// The list [`pack`] wrote where `bytes` begin, in the numbers it was packed with.
+    pub(super) fn unpack_first<T: Packed>(bytes: &[u8]) -> Option<Vec<T>> {
+        Unpacker { bytes, tables: None, here: Span::default() }.list()
+    }
+
     /// The list [`pack`] wrote as exactly `bytes`.
     pub fn unpack<T: Packed>(bytes: &[u8]) -> Option<Vec<T>> {
         MODE.with_borrow(|m| {
@@ -368,6 +373,25 @@ pub mod codec {
             hash.word(if moves { MOVED } else { u64::from(t.span.line) << 32 | u64::from(t.span.col) });
         }
         hash.0
+    }
+
+    /// [`text_digest`] of a macro's text, where the mode asks for digests. Asked for again (the
+    /// next package reads it too), it is the same unless a token of it stands in the project.
+    /// Only a mode that tells the project's files names files as the run does: any other digests
+    /// the text itself.
+    pub(super) fn body_digest(body: &super::Body) -> Option<u64> {
+        MODE.with_borrow_mut(|m| {
+            let Some(Mode::Hash { names, files, own, seen }) = m else { return None };
+            let kept = !own.is_empty();
+            Some(body.digest().filter(|_| kept).unwrap_or_else(|| {
+                let before = seen.len();
+                let digest = text_digest(body, names, files, own, seen);
+                if kept && seen.len() == before {
+                    body.set_digest(digest);
+                }
+                digest
+            }))
+        })
     }
 
     #[derive(Serialize, Deserialize)]
@@ -848,6 +872,12 @@ pub struct Interner {
     /// ([`Interner::keyed`]): two indexes, no hash. Rows are shared apart, so a copy
     /// that adds a name copies one row.
     cells: Rc<Vec<Rc<Vec<Sym>>>>,
+    /// The names of typed unknown text as the format holds them ([`Machine::typed_syms`]), for
+    /// a sandbox over a copy of it: thousands to make anew. No part of what is written: one
+    /// read back has none, and who needs them makes them.
+    ///
+    /// [`Machine::typed_syms`]: crate::analysis::machine::Machine::typed_syms
+    pub(crate) typed: Option<Rc<[Sym]>>,
 }
 
 /// An empty cell of [`Interner::keyed`]'s grid.
@@ -908,26 +938,36 @@ pub enum KeyKind {
 /// What satex's own names (registers, unknown text) begin with.
 pub const OWN_NAME: char = '\u{2}';
 
-/// Names by number, found by their text: one layer of an [`Interner`]. They stand in one text,
-/// one after the other: a kernel has some two hundred thousand, and a string of its own for each
-/// would cost every run an allocation.
-#[derive(Default, Clone)]
-pub(crate) struct NameTable {
+/// Texts by number, standing in one, one after the other: each costs no allocation of its own.
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Texts {
     text: String,
-    /// Where each name ends.
+    /// Where each ends.
+    #[serde(with = "ends")]
     ends: Vec<u32>,
-    /// By hash, the next place tried the farther the more are taken: half a name's hash above
-    /// its number plus one, 0 where free.
-    index: Vec<u64>,
 }
 
-impl NameTable {
+/// Serde for [`Texts::ends`]: four bytes each, copied in one go. There are as many as names.
+mod ends {
+    use std::borrow::Cow;
+
+    pub fn serialize<S: serde::Serializer>(ends: &[u32], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(ends.iter().flat_map(|end| end.to_le_bytes()).collect::<Vec<_>>().as_slice())
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u32>, D::Error> {
+        let bytes: Cow<'de, [u8]> = serde_bytes::deserialize(d)?;
+        Ok(bytes.as_chunks().0.iter().map(|end| u32::from_le_bytes(*end)).collect())
+    }
+}
+
+impl Texts {
     pub(crate) fn len(&self) -> usize {
         self.ends.len()
     }
 
     #[inline]
-    fn get(&self, i: usize) -> Option<&str> {
+    pub(crate) fn get(&self, i: usize) -> Option<&str> {
         let end = *self.ends.get(i)?;
         let begin = if i == 0 { 0 } else { self.ends[i - 1] };
         self.text.get(begin as usize..end as usize)
@@ -935,6 +975,58 @@ impl NameTable {
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = &str> {
         (0..self.len()).filter_map(|i| self.get(i))
+    }
+
+    fn push(&mut self, text: &str) {
+        self.text.push_str(text);
+        self.ends.push(u32::try_from(self.text.len()).expect("names fit 4 GiB"));
+    }
+}
+
+impl<N: AsRef<str>> FromIterator<N> for Texts {
+    fn from_iter<I: IntoIterator<Item = N>>(texts: I) -> Self {
+        let mut all = Texts::default();
+        texts.into_iter().for_each(|text| all.push(text.as_ref()));
+        all
+    }
+}
+
+/// Names by number, found by their text: one layer of an [`Interner`]. They stand in one text,
+/// one after the other: a kernel has some two hundred thousand, and a string of its own for each
+/// would cost every run an allocation.
+#[derive(Default, Clone)]
+pub(crate) struct NameTable {
+    names: Texts,
+    /// By hash, the next place tried the farther the more are taken: half a name's hash above
+    /// its number plus one, 0 where free.
+    index: Vec<u64>,
+}
+
+impl NameTable {
+    pub(crate) fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> Option<&str> {
+        self.names.get(i)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &str> {
+        self.names.iter()
+    }
+
+    /// A bit per name: whether it begins with `head`.
+    fn headed(&self, head: char) -> Vec<u64> {
+        let (text, mut utf8) = (self.names.text.as_bytes(), [0; 4]);
+        let head = head.encode_utf8(&mut utf8).as_bytes();
+        let mut out = vec![0u64; self.len().div_ceil(64)];
+        let mut begin = 0;
+        for (i, &end) in self.names.ends.iter().enumerate() {
+            out[i / 64] |= u64::from(text[begin..end as usize].starts_with(head)) << (i % 64);
+            begin = end as usize;
+        }
+        out
     }
 
     /// The number of the name with this hash, or the free place it would take.
@@ -957,22 +1049,31 @@ impl NameTable {
     }
 
     fn lookup(&self, name: &str) -> Option<usize> {
-        if self.ends.is_empty() {
+        if self.len() == 0 {
             return None;
         }
         self.find(name, std::hash::BuildHasher::hash_one(&NameHash, name)).ok()
     }
 
-    /// Room in the index for `n` names: an eighth stays free.
+    /// Whether the index has room for `n` names: an eighth stays free.
+    fn holds(&self, n: usize) -> bool {
+        self.index.len() / 8 * 7 >= n
+    }
+
     fn fit(&mut self, n: usize) {
-        if self.index.len() / 8 * 7 < n {
+        if !self.holds(n) {
             self.index = vec![0; (n / 7 * 8 + 8).next_power_of_two()];
             for i in 0..self.len() {
                 let name = self.get(i).unwrap_or_default();
                 let hash = std::hash::BuildHasher::hash_one(&NameHash, name);
-                if let Err(at) = self.find(name, hash) {
-                    self.index[at] = hash >> 32 << 32 | (i as u64 + 1);
+                // No two are the same: the first free place, without a look at who has the others.
+                let mask = self.index.len() - 1;
+                let (mut at, mut step) = (hash as usize & mask, 0);
+                while self.index[at] != 0 {
+                    step += 1;
+                    at = (at + step) & mask;
                 }
+                self.index[at] = hash >> 32 << 32 | (i as u64 + 1);
             }
         }
     }
@@ -982,8 +1083,7 @@ impl NameTable {
         self.fit(self.len() + 1);
         let hash = std::hash::BuildHasher::hash_one(&NameHash, name);
         if let Err(at) = self.find(name, hash) {
-            self.text.push_str(name);
-            self.ends.push(u32::try_from(self.text.len()).expect("names fit 4 GiB"));
+            self.names.push(name);
             self.index[at] = hash >> 32 << 32 | self.len() as u64;
         }
     }
@@ -999,21 +1099,45 @@ impl<N: AsRef<str>> FromIterator<N> for NameTable {
 
 impl PartialEq for NameTable {
     fn eq(&self, other: &Self) -> bool {
-        (&self.text, &self.ends) == (&other.text, &other.ends)
+        self.names == other.names
+    }
+}
+
+/// Serde for a [`NameTable`] with its index, which a kernel's names would cost every run to make
+/// anew (hash and place each). Half the size of the names again, so only a format keeps it.
+pub(crate) mod indexed {
+    use super::{NameTable, Texts};
+    use serde::{Deserialize, Serialize};
+    use std::borrow::Cow;
+
+    pub fn serialize<S: serde::Serializer>(table: &NameTable, s: S) -> Result<S::Ok, S::Error> {
+        let index: Vec<u8> = table.index.iter().flat_map(|entry| entry.to_le_bytes()).collect();
+        (&table.names, serde_bytes::Bytes::new(&index)).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<NameTable, D::Error> {
+        #[derive(Deserialize)]
+        struct Read<'a>(Texts, #[serde(borrow, with = "serde_bytes")] Cow<'a, [u8]>);
+        let Read(names, index) = Read::deserialize(d)?;
+        let index: Vec<u64> = index.as_chunks().0.iter().map(|entry| u64::from_le_bytes(*entry)).collect();
+        let table = NameTable { names, index };
+        // Every name placed and places left free, or a search might never end.
+        let taken = table.index.iter().filter(|&&entry| entry != 0).count();
+        let whole = taken == table.len() && table.holds(taken) && table.index.len().is_power_of_two();
+        whole.then_some(table).ok_or_else(|| serde::de::Error::custom("the index does not fit the names"))
     }
 }
 
 /// Written as its text and its ends: the index is made anew.
 impl Serialize for NameTable {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        (&self.text, &self.ends).serialize(s)
+        self.names.serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for NameTable {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (text, ends) = Deserialize::deserialize(d)?;
-        let mut table = NameTable { text, ends, index: Vec::new() };
+        let mut table = NameTable { names: Deserialize::deserialize(d)?, index: Vec::new() };
         table.fit(table.len());
         Ok(table)
     }
@@ -1113,10 +1237,7 @@ impl Interner {
 
     /// [`Interner::from_names`] of names already in a table: it is the base.
     pub(crate) fn from_table(base: NameTable) -> Interner {
-        let mut own = vec![0u64; base.len().div_ceil(64)];
-        for (i, name) in base.iter().enumerate() {
-            own[i / 64] |= u64::from(name.starts_with(OWN_NAME)) << (i % 64);
-        }
+        let own = base.headed(OWN_NAME);
         Interner { base: Rc::new(base), own: Rc::new(own), ..Interner::default() }
     }
 
@@ -3204,6 +3325,140 @@ impl RegKind {
 /// rather than on the numbered register.
 pub const UNNUMBERED: u16 = u16::MAX;
 
+/// A macro's replacement text. One from a format is decoded where it is first read: a document
+/// reads few of the kernel's.
+#[derive(Clone)]
+pub struct Body {
+    made: std::cell::OnceCell<Rc<[Token]>>,
+    /// The format's texts, each packed for itself ([`codec::pack`]), where this one begins, and
+    /// the name it defined there.
+    stored: Option<(Rc<Stored>, u32, Sym)>,
+    /// [`codec::text_digest`] of it where no token stands in a file of the project: the same for
+    /// every reader then. 0 where no one asked yet.
+    digest: std::cell::Cell<u64>,
+}
+
+/// A format's texts: before each, in eight bytes, its digest (0 for none).
+pub(crate) struct Stored {
+    pub(crate) bytes: Vec<u8>,
+    /// Whether this run names the format's files as the digests do.
+    pub(crate) named: std::cell::Cell<bool>,
+}
+
+impl Body {
+    pub(crate) fn stored(of: &Rc<Stored>, at: u32, name: Sym) -> Body {
+        Body { made: Default::default(), stored: Some((of.clone(), at, name)), digest: Default::default() }
+    }
+
+    /// Whether no one has asked for the text since the format was loaded.
+    #[cfg(test)]
+    pub(crate) fn unread(&self) -> bool {
+        self.made.get().is_none()
+    }
+
+    /// Its digest where it is known.
+    pub(crate) fn digest(&self) -> Option<u64> {
+        let kept = || {
+            let (of, at, _) = self.stored.as_ref().filter(|s| s.0.named.get())?;
+            Some(u64::from_le_bytes(*of.bytes.get(*at as usize..)?.first_chunk()?))
+        };
+        Some(self.digest.get()).filter(|&d| d != 0).or_else(kept).filter(|&d| d != 0)
+    }
+
+    pub(crate) fn set_digest(&self, digest: u64) {
+        self.digest.set(digest);
+    }
+
+    /// The digests stored beside the format's texts hold in this run, which names its files alike.
+    pub(crate) fn trust_digests(&self) {
+        if let Some((of, ..)) = &self.stored {
+            of.named.set(true);
+        }
+    }
+
+    /// The name whose text a format stored this as.
+    pub(crate) fn named(&self) -> Option<Sym> {
+        self.stored.as_ref().map(|s| s.2)
+    }
+
+    #[cold]
+    fn read(&self) -> &Rc<[Token]> {
+        self.made.get_or_init(|| {
+            let text =
+                self.stored.as_ref().and_then(|(of, at, _)| codec::unpack_first(of.bytes.get(*at as usize + 8..)?));
+            Rc::from(text.expect("the format holds the text"))
+        })
+    }
+
+    /// The text, shared.
+    #[inline]
+    pub fn rc(&self) -> Rc<[Token]> {
+        Rc::clone(self)
+    }
+}
+
+impl std::ops::Deref for Body {
+    type Target = Rc<[Token]>;
+    #[inline]
+    fn deref(&self) -> &Rc<[Token]> {
+        match self.made.get() {
+            Some(text) => text,
+            None => self.read(),
+        }
+    }
+}
+
+impl From<Rc<[Token]>> for Body {
+    fn from(text: Rc<[Token]>) -> Body {
+        Body { made: text.into(), stored: None, digest: Default::default() }
+    }
+}
+
+impl From<Vec<Token>> for Body {
+    fn from(text: Vec<Token>) -> Body {
+        Rc::<[Token]>::from(text).into()
+    }
+}
+
+impl FromIterator<Token> for Body {
+    fn from_iter<I: IntoIterator<Item = Token>>(text: I) -> Body {
+        text.into_iter().collect::<Rc<[Token]>>().into()
+    }
+}
+
+impl Default for Body {
+    fn default() -> Body {
+        Rc::<[Token]>::default().into()
+    }
+}
+
+impl PartialEq for Body {
+    fn eq(&self, other: &Body) -> bool {
+        **self == **other
+    }
+}
+
+impl fmt::Debug for Body {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl Serialize for Body {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if let Some(digest) = codec::body_digest(self) {
+            return s.serialize_u64(digest);
+        }
+        crate::fixed::shared::serialize(&**self, s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Body {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Body, D::Error> {
+        crate::fixed::shared::deserialize::<D, Rc<[Token]>>(d).map(Body::from)
+    }
+}
+
 /// The compiled meaning of a macro: [`ParameterText`] to match, replacement
 /// [`Token`]s to substitute into, and the `\long`/`\outer`/`\protected`
 /// prefixes tex.web tracks per definition. [`Meaning::Macro`] wraps one.
@@ -3212,8 +3467,7 @@ pub struct MacroDef {
     pub parameter_text: ParameterText,
     /// Present when the macro came from the LaTeX/xparse layer.
     pub arg_spec: Option<ArgSpec>,
-    #[serde(with = "crate::fixed::shared")]
-    pub replacement_text: Rc<[Token]>,
+    pub replacement_text: Body,
     pub long: bool,
     pub outer: bool,
     pub protected: bool,
@@ -3324,6 +3578,29 @@ pub fn bare_name(name: &str) -> &str {
 #[cfg(test)]
 mod register_names {
     use super::*;
+
+    /// Intuition: a format keeps its names' index, so a run finds them without hashing each
+    /// anew. Pins that it is the index those names would get, so every name is found and a new
+    /// one gets the next number, and that one which is not is refused: a search in a full or a
+    /// foreign index would not end or find the wrong name.
+    #[test]
+    fn a_table_read_with_its_index_finds_every_name() {
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Kept(#[serde(with = "super::indexed")] NameTable);
+        let name = |i: usize| format!("name{i}");
+        let names = 1000;
+        let table: NameTable = (0..names).map(name).collect();
+        let Kept(back) = postcard::from_bytes(&postcard::to_allocvec(&Kept(table.clone())).unwrap()).unwrap();
+        assert!(back == table && back.index == table.index);
+        let mut interner = Interner::from_table(back);
+        assert!((0..=names).all(|i| interner.intern(&name(i)) == Sym(i as u32)));
+        let mut full = table.clone();
+        full.index.iter_mut().for_each(|entry| *entry |= 1);
+        let foreign = NameTable { names: table.names, index: NameTable::default().index };
+        for broken in [full, foreign] {
+            assert!(postcard::from_bytes::<Kept>(&postcard::to_allocvec(&Kept(broken)).unwrap()).is_err());
+        }
+    }
 
     /// A register's name is formatted and interned once, then found by its key: the kind tells
     /// `\count5` from `\dimen5`, negative and huge numbers are keys like any, and a copy made
@@ -3677,5 +3954,24 @@ mod token_texts {
         let moved = |line| digest(&["foo"], &["x"], true, &[(a, at(0, line, 1))]);
         assert_eq!(moved(1).0, moved(9).0);
         assert_eq!(moved(9).1, [at(0, 9, 1)]);
+    }
+
+    /// Intuition: a macro's digest is kept once asked for, under the names the run gives its
+    /// files. Pins that a digest under other names reads the text again: two equal texts, one
+    /// digested before and one not, would differ (a build cut in two and the same build in one).
+    #[test]
+    fn a_kept_digest_answers_only_where_files_are_named_as_by_the_run() {
+        let span = Span { file: 0, line: 1, col: 1 };
+        let body = || Body::from(vec![Token::new(Tok::Cs(Sym(0)), span)]);
+        let digest = |body: &Body, file: &str, own: Vec<bool>| {
+            let names = Interner::from_names(vec!["foo"]).names();
+            let mode = Mode::Hash { names, files: vec![file.into()], own, seen: Vec::new() };
+            with(mode, || postcard::to_allocvec(body).unwrap()).0
+        };
+        let asked = body();
+        let first = digest(&asked, "x", vec![false]);
+        assert!(asked.digest().is_some() && digest(&asked, "x", vec![false]) == first);
+        assert_eq!(digest(&asked, "y", Vec::new()), digest(&body(), "y", Vec::new()));
+        assert_ne!(digest(&asked, "y", Vec::new()), first);
     }
 }

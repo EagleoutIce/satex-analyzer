@@ -1126,6 +1126,17 @@ pub mod fixed {
             self.iter_mut_from(0)
         }
 
+        /// Hands `write` the `n` elements from `from` on, a slice per chunk.
+        pub fn over(&mut self, from: usize, n: usize, mut write: impl FnMut(&mut [T])) {
+            let (mut at, end) = (from, (from + n).min(self.1));
+            while at < end {
+                let upto = end.min((at / CHUNK + 1) * CHUNK);
+                let chunk = std::rc::Rc::make_mut(&mut self.0[at / CHUNK]);
+                write(&mut chunk[at % CHUNK..upto - at / CHUNK * CHUNK]);
+                at = upto;
+            }
+        }
+
         /// The elements from `from` on, writable: only their chunks are unshared.
         pub fn iter_mut_from(&mut self, from: usize) -> impl Iterator<Item = &mut T> {
             let chunks = self.0.get_mut(from / CHUNK..).unwrap_or_default();
@@ -1458,8 +1469,10 @@ pub mod fixed {
     }
 
     impl Stamps {
-        pub fn filled(n: usize) -> Self {
-            Chunked::filled(n, 0).into()
+        /// `n` slots stamped `stamp`.
+        pub fn filled(n: usize, stamp: u64) -> Self {
+            let all = Chunked::filled(n, stamp);
+            Stamps { newest: vec![stamp; all.0.len()], all }
         }
 
         pub fn len(&self) -> usize {
@@ -1520,7 +1533,7 @@ mod stamps_tests {
     /// cache round trip (which stores only the stamps).
     #[test]
     fn after_finds_what_a_full_scan_finds() {
-        let mut stamps = Stamps::filled(3000);
+        let mut stamps = Stamps::filled(3000, 0);
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
         let mut next = move || {
             state ^= state << 13;

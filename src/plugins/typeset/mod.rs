@@ -169,9 +169,9 @@ impl Tables for Facts<'_> {
             }
             .filter(|_| self.engine("hyph.lost").is_none());
             let text = |key: &str| match self.engine(key) {
-                Some(Value::Toks(t)) => Some(t),
+                Some(Value::Chars(t)) => Some(t),
                 Some(_) => None,
-                None => Some(Rc::from(Vec::new())),
+                None => Some("".into()),
             };
             let tables = language.and_then(|l| {
                 // One request hyphenates a paragraph once: no words to keep.

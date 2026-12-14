@@ -827,11 +827,9 @@ impl Analysis {
             .into_iter()
             .map(|(name, cycle)| Recursion { name, cycle, observed: true })
             .collect();
-        for (name, cycle) in self.calls.recursive() {
-            if cycle.iter().all(|s| !expanded.contains(s) && in_document.contains(s)) {
-                out.push(Recursion { name, cycle, observed: false });
-            }
-        }
+        let unread = in_document.into_iter().filter(|s| !expanded.contains(s));
+        let cycles = self.calls.recursive_among(unread).into_iter();
+        out.extend(cycles.map(|(name, cycle)| Recursion { name, cycle, observed: false }));
         out
     }
 
@@ -2463,7 +2461,7 @@ pub struct Machine<'a> {
     pub(crate) pressure: u8,
     /// The last language's patterns [`crate::engine::hyph`] parsed, by their text.
     #[serde(skip)]
-    pub(crate) hyph_cache: Option<(Rc<[Token]>, Rc<crate::engine::hyph::Patterns>)>,
+    pub(crate) hyph_cache: Option<(Rc<str>, Rc<crate::engine::hyph::Patterns>)>,
     /// The one-of tokens a walk into their texts is inside of ([`Machine::one_of_nested`]).
     pub(crate) one_of_open: explore::Open,
     /// The interned names sorted forwards and backwards ([`Machine::bound_shaped`]).
@@ -2766,8 +2764,8 @@ pub struct Machine<'a> {
     pub(crate) stream_lines: HashMap<String, u64>,
     /// While the format builds: its file's input frame.
     format_progress: Option<usize>,
-    /// While the kernel builds: its graph is dropped and its calls are replayed from the
-    /// installed format once it ends ([`Machine::replay_calls`]), so none is recorded on the way.
+    /// While the kernel builds: its graph is dropped and its calls are read off the
+    /// captured format once it ends ([`crate::analysis::graph::Calls`]), so none is recorded on the way.
     /// What only a document's run reads is not read meanwhile ([`Machine::kernel_keys`]).
     pub(crate) building_kernel: bool,
     /// What the run records of calls and reads is dropped: the kernel's build, and the sandbox a
@@ -4313,7 +4311,7 @@ const SHARED_ARGUMENT: usize = 4096;
 /// `limit` bounds what is held, not the copies a shared argument stands for.
 pub fn substitute_parts(m: &MacroDef, args: &[Vec<Token>], limit: usize) -> Option<Parts> {
     if args.is_empty() || !m.replacement_text.iter().any(|t| matches!(t.tok, Tok::Param(_))) {
-        return Some(smallvec::smallvec![(m.replacement_text.clone(), m.replacement_text.len())]);
+        return Some(smallvec::smallvec![(m.replacement_text.rc(), m.replacement_text.len())]);
     }
     fn text<'t>(t: &'t Token, args: &'t [Vec<Token>]) -> &'t [Token] {
         match t.tok {
@@ -5834,7 +5832,7 @@ impl Machine<'_> {
                 Some(text) => text,
                 None => match queue.pop() {
                     Some((sym, level)) => match self.env.meaning(sym) {
-                        Meaning::Macro(m) => (m.replacement_text.clone(), level),
+                        Meaning::Macro(m) => (m.replacement_text.rc(), level),
                         _ => continue,
                     },
                     None => break,

@@ -119,7 +119,7 @@ impl<'a> Machine<'a> {
     pub(in crate::analysis) fn install_ambient(&mut self) {
         for name in AMBIENT {
             let sym = self.intern(name);
-            let text = self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
+            let text = self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.rc());
             let text = text.unwrap_or_default();
             let mut shape = (text.len() <= AMBIENT_SPAN).then_some(text.len() as i64);
             for (i, t) in text.iter().enumerate() {
@@ -154,13 +154,13 @@ impl<'a> Machine<'a> {
             && self.env.symbolic()
             && self.env.peek(shape.0).is_some_and(|b| b.value.as_int().is_some())
         {
-            let text = self.env.peek(sym.0)?.meaning.as_macro()?.replacement_text.clone();
+            let text = self.env.peek(sym.0)?.meaning.as_macro()?.replacement_text.rc();
             let tag = |i: usize| Span::TAG | (source * AMBIENT_SPAN + i) as u32;
             return Some(
                 text.iter().enumerate().map(|(i, t)| Token::new(t.tok, Span { col: tag(i), ..span })).collect(),
             );
         }
-        let text = self.env.meaning(sym).as_macro()?.replacement_text.clone();
+        let text = self.env.meaning(sym).as_macro()?.replacement_text.rc();
         Some(text.iter().map(|t| Token::new(t.tok, span)).collect())
     }
 
@@ -441,9 +441,11 @@ impl<'a> Machine<'a> {
                     self.restore_format_diagnostics(&cached);
                     let definers = cached.definers().to_vec();
                     self.lua.dumped = Rc::new(cached.lua().to_vec());
+                    self.start_calls(cached.calls());
+                    cached.names_files(super::package_cache::kernel_paths(self, cached.files().len()));
                     let deltas = cached.install(&mut self.out.interner, &mut self.env);
+                    self.typed_syms = self.out.interner.typed.clone();
                     *self.catcodes = self.format_catcodes(&deltas);
-                    self.replay_calls();
                     self.out.format = Some(built.unwrap_or_else(|| {
                         FormatInfo {
                             source: source.display().to_string(),
@@ -639,6 +641,7 @@ will look undefined",
             self.read_stamps.get(&f.0).is_none_or(|&then| then == crate::caches::format::stamp(Path::new(&f.0)))
         };
         let cacheable = cacheable && files.iter().all(still);
+        let typed = self.typed_syms();
         let captured =
             Format::capture(&source, &self.out.interner, &self.env, files, sites, &self.wild, &roots).map(|format| {
                 format
@@ -646,6 +649,12 @@ will look undefined",
                     .with_definers(definers)
                     .with_lua(self.lua.dumped.to_vec())
                     .with_catcodes(kernel.clone())
+                    .with_typed(&typed)
+                    .with_digests(
+                        super::package_cache::kernel_paths(self, self.out.files.len() - 1),
+                        &self.out.interner.names(),
+                        &super::package_cache::hash_names(self).0,
+                    )
                     .with_asked(read.clone())
                     .with_lookups(self.resolver.lookups().filter(|(key, _)| !asked.contains(*key)), &roots)
             });
@@ -681,14 +690,14 @@ will look undefined",
                     Err(_) => {}
                 }
             }
+            self.start_calls(captured.calls());
             captured.install(&mut self.out.interner, &mut self.env);
+            self.typed_syms = self.out.interner.typed.clone();
             // the installed bindings name no vertex of the kernel's graph
             self.out.graph = self.out.graph.cleared();
+        } else {
+            self.start_calls(crate::analysis::graph::Calls::of(self.env.macros()).into());
         }
-        self.out.calls = CallGraph::default();
-        self.out.observed = CallGraph::default();
-        self.out.graph.callees_forgotten();
-        self.replay_calls();
         if self.cfg.verbose >= 1 && self.cfg.cache.enabled && !cacheable {
             crate::util::progress::note!(
                 "satex: the kernel is not cached: {}",
@@ -754,6 +763,12 @@ will look undefined",
             _ => here.get(name).is_some_and(|value| default.get(name) == Some(value)),
         };
         asked.iter().map(String::as_str).find(|name| !usual(name))
+    }
+
+    /// The call graphs as a format hands them to the document: nothing ran yet.
+    fn start_calls(&mut self, calls: Rc<crate::analysis::graph::Calls>) {
+        (self.out.calls, self.out.observed) = (CallGraph::over(calls), CallGraph::default());
+        self.out.graph.callees_forgotten();
     }
 
     /// Whether a kernel cache says all its build looked up: LuaTeX's own file searches are not among it.

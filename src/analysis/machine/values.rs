@@ -226,7 +226,7 @@ impl<'a> Machine<'a> {
                 Tok::Cs(sym) if *depth < MAX_VALUE_DEPTH => match self.env.meaning(sym) {
                     Meaning::Macro(m) if m.arity() == 0 && !m.replacement_text.is_empty() => {
                         let next = *depth + 1;
-                        stack.push((m.replacement_text.clone(), 0, next));
+                        stack.push((m.replacement_text.rc(), 0, next));
                     }
                     _ => out.push(token),
                 },
@@ -282,7 +282,7 @@ impl<'a> Machine<'a> {
                 if let Meaning::Macro(m) = self.env.meaning(sym)
                     && depth < MAX_VALUE_DEPTH
                 {
-                    stack.push((m.replacement_text.clone(), depth + 1));
+                    stack.push((m.replacement_text.rc(), depth + 1));
                 }
             }
         }

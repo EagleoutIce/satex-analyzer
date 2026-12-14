@@ -161,17 +161,6 @@ impl<'a> Machine<'a> {
         self.out.plugins.read_kernel(&self.cfg, source);
     }
 
-    /// A format installed from its bindings brings no definitions with it:
-    /// what each kernel macro's replacement text names is read off again.
-    pub(super) fn replay_calls(&mut self) {
-        for i in 0..self.out.interner.len() as u32 {
-            if let Some(m) = self.env.meaning(Sym(i)).as_macro() {
-                let body = m.replacement_text.clone();
-                self.record_calls(Sym(i), &body);
-            }
-        }
-    }
-
     pub fn run(&mut self) {
         // Resolved afresh: a sandbox runs once per written line.
         self.join_commands.clear();
@@ -639,7 +628,7 @@ impl<'a> Machine<'a> {
         // Peeked: what the progress bar shows is no read of the run. Logged, it entered kept
         // call effects and segments at whichever step the bar was drawn.
         let environment = self.out.interner.lookup("@currenvir").and_then(|sym| self.env.peek(sym.0));
-        let environment = environment.and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
+        let environment = environment.and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.rc());
         match environment.map(|text| self.text_of(&text)).filter(|e| e != "document" && !e.is_empty()) {
             Some(env) => format!("{part} · {env}"),
             None => part.to_string(),

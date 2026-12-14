@@ -721,7 +721,7 @@ impl<'a> Machine<'a> {
         let constants: Vec<Rc<[Token]>> = (names.iter().copied())
             .filter(|&s| interner.name(s).ends_with(&suffix))
             .filter_map(|s| match self.env.meaning(s) {
-                Meaning::Macro(d) if d.plain() => Some(d.replacement_text.clone()),
+                Meaning::Macro(d) if d.plain() => Some(d.replacement_text.rc()),
                 _ => None,
             })
             .collect();

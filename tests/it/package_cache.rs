@@ -2315,8 +2315,8 @@ fn a_truncated_kernel_starts_the_document_alike_with_or_without_a_cache() {
         assert!(x.steps <= 2 * kernel, "the document read on in the kernel: {} steps, the kernel {kernel}", x.steps);
     }
     let calls = |x: &Analysis| -> std::collections::BTreeSet<(String, String)> {
-        let name = |i: usize| x.interner.name(x.calls.nodes[i]).to_string();
-        (0..x.calls.nodes.len()).flat_map(|i| x.calls.edges[i].iter().map(move |&j| (name(i), name(j)))).collect()
+        let name = |s| x.interner.name(s).to_string();
+        x.calls.edges().map(|(from, to)| (name(from), name(to))).collect()
     };
     let (ca, cb) = (calls(&a), calls(&b));
     assert!(!ca.is_empty(), "the kernel's macros call others");

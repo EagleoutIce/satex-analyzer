@@ -450,7 +450,7 @@ pub fn body(analysis: &Analysis, name: &str) -> String {
 pub fn site_bodies(analysis: &Analysis, d: &satex::analysis::facts::Definition) -> Vec<String> {
     let Some(m) = d.mac.as_ref() else { return Vec::new() };
     let spell = |t: &[satex::engine::tex::Token]| satex::engine::tex::detokenize(t, &analysis.interner);
-    let members = match &*m.replacement_text {
+    let members = match &m.replacement_text[..] {
         [t] => t
             .cs()
             .filter(|&s| analysis.interner.name(s).contains("one of:"))

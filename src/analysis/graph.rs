@@ -1,6 +1,7 @@
 //! The dependency graph: vertices, edges, data and control dependencies.
 
 use crate::fixed::{HashMap, LookupMap};
+use std::rc::Rc;
 
 pub(crate) mod edges;
 
@@ -1242,30 +1243,119 @@ impl DependencyGraph {
     }
 }
 
+/// What each name calls, for names numbered as they are met: the part of a [`CallGraph`] a
+/// format brings, stored as it is read and shared by every copy.
+#[derive(Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "(Vec<Sym>, Vec<u32>, Vec<u32>)", into = "(Vec<Sym>, Vec<u32>, Vec<u32>)")]
+pub struct Calls {
+    nodes: Vec<Sym>,
+    /// Per node, where its calls end in `to`.
+    ends: Vec<u32>,
+    /// The nodes called, ascending per caller.
+    to: Vec<u32>,
+    /// Per name, by its number, its node ([`CallGraph::NONE`] for none).
+    index: Vec<u32>,
+}
+
+impl Clone for Calls {
+    fn clone(&self) -> Self {
+        (self.nodes.clone(), self.ends.clone(), self.to.clone()).into()
+    }
+}
+
+impl From<(Vec<Sym>, Vec<u32>, Vec<u32>)> for Calls {
+    fn from((nodes, ends, to): (Vec<Sym>, Vec<u32>, Vec<u32>)) -> Self {
+        let mut index = vec![CallGraph::NONE; nodes.iter().map(|s| s.0 as usize + 1).max().unwrap_or(0)];
+        nodes.iter().enumerate().for_each(|(i, s)| index[s.0 as usize] = i as u32);
+        Calls { nodes, ends, to, index }
+    }
+}
+
+impl From<Calls> for (Vec<Sym>, Vec<u32>, Vec<u32>) {
+    fn from(c: Calls) -> Self {
+        (c.nodes, c.ends, c.to)
+    }
+}
+
+impl Calls {
+    /// What the texts of `macros` name.
+    pub(crate) fn of<'t>(macros: impl Iterator<Item = (Sym, &'t [crate::engine::tex::Token])>) -> Calls {
+        let mut graph = CallGraph::default();
+        macros.for_each(|(name, text)| graph.define(name, text.iter().filter_map(|t| t.cs())));
+        graph.finish();
+        let (mut ends, mut to) = (Vec::new(), Vec::new());
+        for i in 0..graph.len() {
+            to.extend_from_slice(graph.calls(i));
+            ends.push(to.len() as u32);
+        }
+        (graph.nodes.iter().copied().collect(), ends, to).into()
+    }
+
+    /// With each name's number as `to` gives it.
+    pub(crate) fn renamed(&self, to: impl Fn(u32) -> u32) -> Calls {
+        (self.nodes.iter().map(|s| Sym(to(s.0))).collect(), self.ends.clone(), self.to.clone()).into()
+    }
+
+    pub(crate) fn names(&self) -> &[Sym] {
+        &self.nodes
+    }
+
+    fn get(&self, s: Sym) -> Option<usize> {
+        self.index.get(s.0 as usize).filter(|&&i| i != CallGraph::NONE).map(|&i| i as usize)
+    }
+
+    /// The nodes `name`'s text names.
+    pub(crate) fn called_by(&self, name: Sym) -> Option<&[u32]> {
+        self.get(name).map(|i| self.calls(i))
+    }
+
+    fn calls(&self, i: usize) -> &[u32] {
+        let from = if i == 0 { 0 } else { self.ends[i - 1] };
+        &self.to[from as usize..self.ends[i] as usize]
+    }
+}
+
 /// A call graph over control-sequence names, derived from the bodies of macro
 /// definitions rather than from the [`DependencyGraph`], so that macros that
 /// are never invoked are still covered. [`crate::analysis::machine::Analysis::calls`]
 /// holds the one for a run.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CallGraph {
+    /// The format's: its nodes come first.
+    #[serde(with = "crate::fixed::shared")]
+    base: Rc<Calls>,
+    /// The names past the base's.
     #[serde(with = "crate::fixed::flat")]
-    pub nodes: crate::fixed::Chunked<Sym>,
-    /// Per name, by its number, where its node stands ([`CallGraph::NONE`] for none):
-    /// an array read, not a hash probe, on every call.
+    nodes: crate::fixed::Chunked<Sym>,
+    /// Per name, by its number, where its node past the base's stands ([`CallGraph::NONE`] for
+    /// none): an array read, not a hash probe, on every call.
     #[serde(with = "crate::fixed::flat")]
     index: crate::fixed::Chunked<u32>,
+    /// The calls of the nodes past the base's, in their order.
     #[serde(with = "crate::fixed::flat")]
-    pub edges: crate::fixed::Chunked<Vec<usize>>,
+    edges: crate::fixed::Chunked<Vec<u32>>,
+    /// Per node of the base, where `anew` has its calls now ([`CallGraph::NONE`]: as the base).
+    /// Empty until one changes.
+    #[serde(with = "crate::fixed::flat")]
+    changed: crate::fixed::Chunked<u32>,
+    #[serde(with = "crate::fixed::flat")]
+    anew: crate::fixed::Chunked<Vec<u32>>,
     /// While a package cache is being captured: every distinct `node` and
     /// `add` since the last `clear` of its name, and every `clear`, in order.
     log: Option<(crate::fixed::LookupSet<CallEvent>, Vec<CallEvent>)>,
 }
 
-/// `index` says where each of `nodes` stands ([`CallGraph::node`], the only writer of both):
-/// equal nodes have equal indices, and the lists skip the chunks two copies share.
+/// Equal where the same names are numbered alike and call the same. The lists skip the chunks
+/// two copies share.
 impl PartialEq for CallGraph {
     fn eq(&self, other: &Self) -> bool {
-        self.nodes == other.nodes && self.edges == other.edges && self.log == other.log
+        if self.len() != other.len() || self.log != other.log {
+            return false;
+        }
+        let one = Rc::ptr_eq(&self.base, &other.base);
+        one && (&self.nodes, &self.edges, &self.changed, &self.anew)
+            == (&other.nodes, &other.edges, &other.changed, &other.anew)
+            || (0..self.len()).all(|i| self.name(i) == other.name(i) && self.calls(i) == other.calls(i))
     }
 }
 
@@ -1279,6 +1369,76 @@ pub enum CallEvent {
 
 impl CallGraph {
     const NONE: u32 = u32::MAX;
+
+    /// One that begins with a format's calls.
+    pub(crate) fn over(base: Rc<Calls>) -> CallGraph {
+        CallGraph { base, ..CallGraph::default() }
+    }
+
+    /// What the format it began with calls.
+    pub(crate) fn base(&self) -> &Calls {
+        &self.base
+    }
+
+    pub fn len(&self) -> usize {
+        self.base.nodes.len() + self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The name of node `i`.
+    #[inline]
+    pub fn name(&self, i: usize) -> Sym {
+        match self.base.nodes.get(i) {
+            Some(&s) => s,
+            None => self.nodes[i - self.base.nodes.len()],
+        }
+    }
+
+    /// Every node's name, in order.
+    pub fn names(&self) -> impl Iterator<Item = Sym> + '_ {
+        self.base.nodes.iter().chain(self.nodes.iter()).copied()
+    }
+
+    /// The nodes node `i` calls.
+    #[inline]
+    pub fn calls(&self, i: usize) -> &[u32] {
+        match i.checked_sub(self.base.nodes.len()) {
+            Some(own) => &self.edges[own],
+            None => match self.changed.get(i) {
+                Some(&at) if at != Self::NONE => &self.anew[at as usize],
+                _ => self.base.calls(i),
+            },
+        }
+    }
+
+    /// Every call: who makes it and what it calls.
+    pub fn edges(&self) -> impl Iterator<Item = (Sym, Sym)> + '_ {
+        (0..self.len()).flat_map(move |i| self.calls(i).iter().map(move |&j| (self.name(i), self.name(j as usize))))
+    }
+
+    /// Whether the run, not the format, gave node `i` its calls.
+    pub(crate) fn changed(&self, i: usize) -> bool {
+        i >= self.base.nodes.len() || self.changed.get(i).is_some_and(|&at| at != Self::NONE)
+    }
+
+    /// [`CallGraph::calls`] to change.
+    fn calls_mut(&mut self, i: usize) -> &mut Vec<u32> {
+        let n = self.base.nodes.len();
+        if i >= n {
+            return &mut self.edges[i - n];
+        }
+        if self.changed.is_empty() {
+            self.changed.resize(n, Self::NONE);
+        }
+        if self.changed[i] == Self::NONE {
+            self.changed[i] = self.anew.len() as u32;
+            self.anew.push(self.base.calls(i).to_vec());
+        }
+        &mut self.anew[self.changed[i] as usize]
+    }
 
     /// What has been recorded so far, in order.
     pub fn recorded(&self) -> &[CallEvent] {
@@ -1302,13 +1462,16 @@ impl CallGraph {
     /// Forget what `s` calls: a redefinition replaces it.
     pub fn clear(&mut self, s: Sym) {
         if let Some(i) = self.get(s) {
-            if let Some((seen, _)) = &mut self.log {
-                for &t in &self.edges[i] {
-                    seen.remove(&CallEvent::Edge(s, self.nodes[t]));
+            if let Some((mut seen, order)) = self.log.take() {
+                for &t in self.calls(i) {
+                    seen.remove(&CallEvent::Edge(s, self.name(t as usize)));
                 }
+                self.log = Some((seen, order));
             }
             // The list keeps its room: what `s` calls now follows.
-            self.edges[i].clear();
+            if !self.calls(i).is_empty() {
+                self.calls_mut(i).clear();
+            }
         }
         self.note(CallEvent::Clear(s));
     }
@@ -1345,12 +1508,12 @@ impl CallGraph {
         }
         self.index[s.0 as usize] = u32::try_from(i).expect("nodes fit u32");
         self.edges.push(Vec::new());
-        i
+        self.base.nodes.len() + i
     }
 
     /// Whether `from` calls `to` already and no log waits for the edge.
     pub fn has(&mut self, from: Sym, to: Sym) -> bool {
-        self.log.is_none() && self.get(from).zip(self.get(to)).is_some_and(|(a, b)| self.edges[a].contains(&b))
+        self.log.is_none() && self.get(from).zip(self.get(to)).is_some_and(|(a, b)| self.calls(a).contains(&(b as u32)))
     }
 
     pub fn add(&mut self, from: Sym, to: Sym) {
@@ -1361,58 +1524,61 @@ impl CallGraph {
     /// [`Self::add`] for `from`, whose node is `a`.
     fn add_to(&mut self, a: usize, from: Sym, to: Sym) {
         self.note(CallEvent::Edge(from, to));
-        let b = self.node(to);
+        let b = self.node(to) as u32;
         // Called once per expansion: a repeated edge would grow without bound.
-        if !self.edges[a].contains(&b) {
-            self.edges[a].push(b);
+        if !self.calls(a).contains(&b) {
+            self.calls_mut(a).push(b);
         }
     }
 
     /// This graph, which a run made from `at` on, as a run from `new` instead makes it: `new`'s
     /// calls, and what the run since `at` did to each name it touched. Names are only ever added
-    /// and a name's calls are only cleared or grown, so the first `at.nodes` are `at`'s.
+    /// and a name's calls are only cleared or grown, so the first `at.len()` are `at`'s.
     /// `None` where the run touched a name whose calls `new` and `at` hold otherwise.
     pub fn spliced(&self, new: &CallGraph, at: &CallGraph) -> Option<CallGraph> {
         if new == at {
             return Some(self.clone());
         }
-        let n = at.nodes.len();
-        if self.nodes.len() < n || !self.nodes.iter().take(n).eq(at.nodes.iter()) {
+        let n = at.len();
+        if self.len() < n || !self.names().take(n).eq(at.names()) {
             return None;
         }
-        let calls = |g: &CallGraph, i: usize| -> Vec<Sym> { g.edges[i].iter().map(|&j| g.nodes[j]).collect() };
+        let calls = |g: &CallGraph, i: usize| -> Vec<Sym> { g.calls(i).iter().map(|&j| g.name(j as usize)).collect() };
         let of = |g: &CallGraph, s: Sym| g.get(s).map_or_else(Vec::new, |i| calls(g, i));
         let mut out = new.clone();
         let log = out.log.take();
         // The names the run made, in the order it made them.
-        for &s in self.nodes.iter().skip(n) {
+        for s in self.names().skip(n) {
             out.node(s);
         }
-        for (i, &s) in self.nodes.iter().enumerate() {
-            if i < n && self.edges[i] == at.edges[i] {
+        for (i, s) in self.names().enumerate() {
+            if i < n && self.calls(i) == at.calls(i) {
                 continue;
             }
             if of(new, s) != of(at, s) {
                 return None;
             }
-            let to: Vec<usize> = calls(self, i).into_iter().map(|t| out.node(t)).collect();
+            let to: Vec<u32> = calls(self, i).into_iter().map(|t| out.node(t) as u32).collect();
             let a = out.node(s);
-            out.edges[a] = to;
+            *out.calls_mut(a) = to;
         }
         out.log = log;
         Some(out)
     }
 
-    /// Collapse parallel edges once, after the run.
+    /// Collapse parallel edges once, after the run. The base's are.
     pub fn finish(&mut self) {
-        for targets in self.edges.iter_mut() {
+        for targets in self.edges.iter_mut().chain(self.anew.iter_mut()) {
             targets.sort_unstable();
             targets.dedup();
         }
     }
 
     pub fn get(&self, s: Sym) -> Option<usize> {
-        self.index.get(s.0 as usize).filter(|&&i| i != Self::NONE).map(|&i| i as usize)
+        self.base.get(s).or_else(|| {
+            let own = *self.index.get(s.0 as usize).filter(|&&i| i != Self::NONE)?;
+            Some(self.base.nodes.len() + own as usize)
+        })
     }
 
     /// Names that are directly or mutually recursive: the strongly
@@ -1420,15 +1586,38 @@ impl CallGraph {
     /// being a cycle of macros calling one another.
     pub fn recursive(&self) -> Vec<(Sym, Vec<Sym>)> {
         let mut out = Vec::new();
-        strongly_connected(&self.edges, |component| match *component {
-            [only] if self.edges[only].contains(&only) => out.push((self.nodes[only], vec![self.nodes[only]])),
-            [_] => {}
-            _ => {
-                let cycle: Vec<Sym> = component.iter().map(|&node| self.nodes[node]).collect();
-                out.extend(component.iter().map(|&node| (self.nodes[node], cycle.clone())));
-            }
-        });
+        strongly_connected(
+            self,
+            0..self.len(),
+            |_| true,
+            |component| {
+                if self.cyclic(component) {
+                    let cycle: Vec<Sym> = component.iter().map(|&node| self.name(node)).collect();
+                    out.extend(component.iter().map(|&node| (self.name(node), cycle.clone())));
+                }
+            },
+        );
         out
+    }
+
+    /// [`CallGraph::recursive`], only the cycles whose names all are among `names`. The whole
+    /// graph, a format's included, is walked only where those call one another in a circle.
+    pub(crate) fn recursive_among(&self, names: impl Iterator<Item = Sym>) -> Vec<(Sym, Vec<Sym>)> {
+        let inner: crate::fixed::LookupSet<Sym> = names.collect();
+        let mut any = false;
+        let roots = inner.iter().filter_map(|&s| self.get(s));
+        strongly_connected(self, roots, |i| inner.contains(&self.name(i)), |component| any |= self.cyclic(component));
+        let mut out = if any { self.recursive() } else { Vec::new() };
+        out.retain(|(_, cycle)| cycle.iter().all(|s| inner.contains(s)));
+        out
+    }
+
+    /// Whether the nodes of a strongly connected component call in a circle.
+    fn cyclic(&self, component: &[usize]) -> bool {
+        match *component {
+            [only] => self.calls(only).contains(&(only as u32)),
+            _ => true,
+        }
     }
 }
 
@@ -1436,16 +1625,22 @@ fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// The strongly connected components of `edges` (Tarjan), each handed to `each` (in the order
+/// The strongly connected components (Tarjan) of `graph`'s nodes that are `inside`, reached from
+/// `roots`, each handed to `each` (in the order
 /// its nodes leave the stack) before the ones that reach it, iteratively so a long chain of
 /// calls cannot overflow the stack. One buffer for all of them: most components are one node,
 /// and a vector each cost the lint rule reading them most of its time in the browser.
-fn strongly_connected(edges: &crate::fixed::Chunked<Vec<usize>>, mut each: impl FnMut(&[usize])) {
+fn strongly_connected(
+    graph: &CallGraph,
+    roots: impl Iterator<Item = usize>,
+    inside: impl Fn(usize) -> bool,
+    mut each: impl FnMut(&[usize]),
+) {
     const NONE: usize = usize::MAX;
-    let n = edges.len();
+    let n = graph.len();
     let (mut index, mut low, mut on) = (vec![NONE; n], vec![0; n], vec![false; n]);
     let (mut next, mut stack, mut frames, mut component) = (0, Vec::new(), Vec::new(), Vec::new());
-    for root in 0..n {
+    for root in roots {
         if index[root] != NONE {
             continue;
         }
@@ -1455,8 +1650,11 @@ fn strongly_connected(edges: &crate::fixed::Chunked<Vec<usize>>, mut each: impl 
         stack.push(root);
         on[root] = true;
         while let Some(&mut (v, ref mut done)) = frames.last_mut() {
-            if let Some(&w) = edges[v].get(*done) {
+            if let Some(w) = graph.calls(v).get(*done).map(|&w| w as usize) {
                 *done += 1;
+                if !inside(w) {
+                    continue;
+                }
                 if index[w] == NONE {
                     (index[w], low[w], next) = (next, next, next + 1);
                     stack.push(w);
@@ -1491,9 +1689,13 @@ mod scc_tests {
     #[test]
     fn components_close_before_what_reaches_them() {
         // 0 -> 1 <-> 2, 3 -> 3, 4 alone.
-        let edges = vec![vec![1], vec![2], vec![1], vec![3], vec![]];
+        let mut graph = super::CallGraph::default();
+        (0..5).for_each(|s| _ = graph.node(crate::engine::tex::Sym(s)));
+        for (from, to) in [(0, 1), (1, 2), (2, 1), (3, 3)] {
+            graph.add(crate::engine::tex::Sym(from), crate::engine::tex::Sym(to));
+        }
         let mut found: Vec<Vec<usize>> = Vec::new();
-        super::strongly_connected(&edges.into(), |c| found.push(c.to_vec()));
+        super::strongly_connected(&graph, 0..5, |_| true, |c| found.push(c.to_vec()));
         found.iter_mut().for_each(|c| c.sort());
         assert_eq!(found, [vec![1, 2], vec![0], vec![3], vec![4]]);
     }
@@ -1530,7 +1732,7 @@ mod vertices_only_tests {
 
 #[cfg(test)]
 mod call_splice_tests {
-    use super::CallGraph;
+    use super::{CallGraph, Calls};
     use crate::engine::tex::Sym;
 
     /// A graph from `(from, to)` calls, in order.
@@ -1559,6 +1761,67 @@ mod call_splice_tests {
         // The rest adds to the name both starts recorded otherwise: what the run makes is unknown here.
         rest.add(Sym(3), Sym(1));
         assert!(rest.spliced(&new, &at).is_none());
+    }
+
+    /// Intuition: every run begins with the calls of the format's macros, which are the same each
+    /// time: they are kept beside the format and shared, and the run notes what it changes. Pins
+    /// that the shared start is not seen: whatever a run does, the graph is the one that had
+    /// made the format's calls itself, and the shared ones stay as they were.
+    #[test]
+    fn a_graph_over_a_formats_calls_is_one_that_made_them_itself() {
+        use crate::engine::tex::{Span, Tok, Token};
+        let text = |names: &[u32]| -> Vec<Token> {
+            names.iter().map(|&n| Token::new(Tok::Cs(Sym(n)), Span::default())).collect()
+        };
+        // 7 and 8 call each other, 9 itself, 3 only others.
+        let macros =
+            [(Sym(7), text(&[8, 2, 8])), (Sym(8), text(&[7])), (Sym(9), text(&[9, 1])), (Sym(3), text(&[2, 7]))];
+        let calls = || macros.iter().map(|(name, text)| (*name, &text[..]));
+        let base = std::rc::Rc::new(Calls::of(calls()));
+        let mut own = CallGraph::default();
+        calls().for_each(|(name, text)| own.define(name, text.iter().filter_map(|t| t.cs())));
+        own.finish();
+        let mut over = CallGraph::over(base.clone());
+        assert!(over == own, "the start");
+        type Change = fn(&mut CallGraph);
+        let changes: [(&str, Change); 6] = [
+            ("a call more", |g| g.add(Sym(3), Sym(9))),
+            ("a known call", |g| g.add(Sym(7), Sym(8))),
+            ("a new name", |g| g.add(Sym(20), Sym(3))),
+            ("a circle through a new name", |g| g.add(Sym(2), Sym(20))),
+            ("redefined", |g| g.define(Sym(8), [Sym(30), Sym(1)].into_iter())),
+            ("forgotten", |g| g.clear(Sym(9))),
+        ];
+        for (what, change) in changes {
+            let before = (over.clone(), own.clone());
+            [&mut over, &mut own].into_iter().for_each(change);
+            assert!(over == own, "{what}");
+            assert_eq!(over.recursive(), own.recursive(), "{what}");
+            let spliced = over.spliced(&before.0, &before.0).expect("the same start");
+            assert!(spliced == own, "{what}, spliced");
+            for s in 0..40 {
+                assert_eq!(over.get(Sym(s)), own.get(Sym(s)), "{what}: {s}");
+            }
+        }
+        [&mut over, &mut own].into_iter().for_each(CallGraph::finish);
+        assert!(over == own, "finished");
+        let kept: CallGraph = postcard::from_bytes(&postcard::to_allocvec(&over).unwrap()).unwrap();
+        assert!(kept == own && kept.get(Sym(20)) == own.get(Sym(20)), "stored");
+        assert!(CallGraph::over(base) == CallGraph::over(Calls::of(calls()).into()), "the shared calls are untouched");
+    }
+
+    /// Intuition: a run asks for circles among the few macros its document defined. Those are
+    /// looked for alone, and the whole graph only where there is one. Pins that the answer is the
+    /// whole one's, filtered: a circle that leaves the names asked for is none of theirs.
+    #[test]
+    fn circles_among_some_names_are_the_whole_graphs_that_stay_within_them() {
+        let g = graph(&[(1, 2), (2, 1), (2, 3), (3, 4), (4, 3), (5, 5), (6, 1), (4, 5)]);
+        for asked in 0u32..1 << 7 {
+            let within = |s: &Sym| asked >> s.0 & 1 == 1;
+            let mut whole = g.recursive();
+            whole.retain(|(_, cycle)| cycle.iter().all(within));
+            assert_eq!(g.recursive_among((0..7).map(Sym).filter(within)), whole, "{asked:b}");
+        }
     }
 
     /// Intuition: a node is found by its name's number, whatever names lie between or beyond.

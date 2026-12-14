@@ -415,7 +415,7 @@ impl<'a> Machine<'a> {
                 && d.parameter_text.items.is_empty()
                 && !d.parameter_text.brace_end
                 && d.replacement_text.iter().all(|t| inert(m, t)))
-            .then(|| d.replacement_text.clone())
+            .then(|| d.replacement_text.rc())
         };
         let cols: Vec<(usize, Vec<Rc<[Token]>>)> = links
             .iter()

@@ -331,8 +331,13 @@ fn primitive_tex_command(report: &mut Report) {
     type Answer = ((CsnameRole, bool), (&'static str, Option<Sym>));
     let mut roles: Vec<Answer> = Vec::new();
     let mut interfaces: BTreeMap<Sym, String> = BTreeMap::new();
+    // One finding a place is kept, however often a run passed it.
+    let mut raised: crate::fixed::HashSet<Span> = crate::fixed::HashSet::default();
     for expansion in &analysis.facts.expansions {
         let Some(&(alternative, overridden)) = table.get(&expansion.name) else { continue };
+        if raised.contains(&expansion.span) {
+            continue;
+        }
         let primitive = analysis.env.meaning(expansion.name).prim();
         // a package or class of the project is code, where the primitives are its tools (`xlistings.sty`'s
         // `\\csname`); the advice is for the document's text
@@ -397,6 +402,7 @@ fn primitive_tex_command(report: &mut Report) {
         if fix.is_none() && !overridden {
             continue;
         }
+        raised.insert(expansion.span);
         match fix {
             Some(fix) => report.add_fix(expansion.span, &name, message, fix),
             None => report.add(expansion.span, &name, message, None),
@@ -482,11 +488,8 @@ impl NamedByText {
             sites.entry(def.name).or_default().push(def.span);
         }
         let plumbing = |i: usize, j: usize| {
-            let (holder, name) = (graph.nodes[i], graph.nodes[j]);
-            if !reportable.contains(&name) {
-                return false;
-            }
-            let text = analysis.env.meaning(holder).as_macro().map(|m| m.replacement_text.clone());
+            let (holder, name) = (graph.name(i), graph.name(j));
+            let text = analysis.env.meaning(holder).as_macro().map(|m| m.replacement_text.rc());
             let defined = |span: &Span| sites.get(&name).is_some_and(|at| at.contains(span));
             let mut written = text.iter().flat_map(|t| t.iter()).filter(|t| t.cs() == Some(name)).peekable();
             written.peek().is_some() && written.all(|t| defined(&t.span))
@@ -494,7 +497,13 @@ impl NamedByText {
         // A name a text builds is used as one outside is.
         let outside = |name: &Sym| !reportable.contains(name) || built.is_match(analysis.interner.name(*name));
         let mut reached = crate::fixed::LookupSet::default();
-        let mut work: Vec<usize> = (0..graph.nodes.len()).filter(|&i| outside(&graph.nodes[i])).collect();
+        // Every name outside names what its text does, so only a name that may be reported is worth
+        // a step. A format's own texts name one only where the format knows the name.
+        let mut wanted = vec![false; graph.len()];
+        reportable.iter().filter_map(|&name| graph.get(name)).for_each(|i| wanted[i] = true);
+        let known = wanted[..graph.base().names().len()].contains(&true);
+        let holders = (0..graph.len()).filter(|&i| known || graph.changed(i));
+        let mut work: Vec<usize> = holders.filter(|&i| !wanted[i] || outside(&graph.name(i))).collect();
         // What a name outside copies is used as that name is (`\cs_new_eq:NN \mod_public:n
         // \__mod_private:n`): the copy reads the meaning, and nothing reads the copy in this run.
         use crate::analysis::graph::{EdgeKind, VertexTag};
@@ -508,8 +517,8 @@ impl NamedByText {
             }
         }
         while let Some(i) = work.pop() {
-            let named = graph.edges[i].iter().copied().filter(|&j| !plumbing(i, j));
-            work.extend(named.filter(|&j| reached.insert(graph.nodes[j])));
+            let named = graph.calls(i).iter().map(|&j| j as usize).filter(|&j| wanted[j] && !plumbing(i, j));
+            work.extend(named.filter(|&j| reached.insert(graph.name(j))));
         }
         NamedByText { reached, built }
     }
@@ -642,6 +651,9 @@ fn unused_definition(report: &mut Report) {
     }
     // Every other name is there to be used, by the document, the kernel's hooks or a library's
     // users: what its text names is used too, whether or not this run expanded it.
+    if candidates.is_empty() {
+        return;
+    }
     let reportable: crate::fixed::LookupSet<Sym> = candidates.iter().map(|(def, _)| def.name).collect();
     let own = || analysis.facts.defs.iter().filter(|def| index.own_definition(def));
     let named = NamedByText::of(analysis, &reportable, own());

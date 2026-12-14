@@ -1180,7 +1180,7 @@ fn moved_tokens(text: &[Token], places: &Places) -> Rc<[Token]> {
 fn moved_text(d: &Rc<crate::engine::tex::MacroDef>, places: &Places) -> Rc<crate::engine::tex::MacroDef> {
     match d.replacement_text.iter().any(|t| places.contains_key(&t.span)) {
         true => Rc::new(crate::engine::tex::MacroDef {
-            replacement_text: moved_tokens(&d.replacement_text, places),
+            replacement_text: moved_tokens(&d.replacement_text, places).into(),
             ..(**d).clone()
         }),
         false => d.clone(),
@@ -1424,7 +1424,7 @@ impl Machine<'_> {
                     crate::engine::tex::Tok::Cs(sym) if self.is_unknown_marker(sym) => {}
                     _ => g.write_u64(t.key_word()),
                 });
-                e.insert((text.clone(), usize::MAX, g.finish(), None)).2
+                e.insert((text.rc(), usize::MAX, g.finish(), None)).2
             }
         };
         h.write_u64(body);
@@ -2164,7 +2164,7 @@ impl Machine<'_> {
                 Some(Written::Number) => {
                     let text = self.printed_dimen(None, span);
                     let Meaning::Macro(d) = &first.meaning else { continue };
-                    let d = crate::engine::tex::MacroDef { replacement_text: Rc::from(text), ..(**d).clone() };
+                    let d = crate::engine::tex::MacroDef { replacement_text: text.into(), ..(**d).clone() };
                     Binding { meaning: Meaning::Macro(Rc::new(d)), ..first.clone() }
                 }
                 Some(Written::Flag) => {
@@ -3897,7 +3897,7 @@ impl Machine<'_> {
             return false;
         }
         let text = self.unknown_text(super::Unk::Class(crate::engine::tex::TextClass::WIDE, false, None, &[]), span);
-        let d = crate::engine::tex::MacroDef { replacement_text: Rc::from([text]), ..(**d).clone() };
+        let d = crate::engine::tex::MacroDef { replacement_text: vec![text].into(), ..(**d).clone() };
         let b = Binding { meaning: Meaning::Macro(Rc::new(d)), may: None, ..b };
         self.env.set(tl, b, false);
         self.approximated = true;
@@ -3965,7 +3965,7 @@ impl Machine<'_> {
 /// The text a macro or token list holds.
 fn text(b: &Option<Binding>) -> Option<std::rc::Rc<[Token]>> {
     match b.as_ref().map(|b| (&b.meaning, &b.value)) {
-        Some((Meaning::Macro(d), _)) => Some(d.replacement_text.clone()),
+        Some((Meaning::Macro(d), _)) => Some(d.replacement_text.rc()),
         Some((_, crate::engine::value::Value::Toks(t))) => Some(t.clone()),
         _ => None,
     }
@@ -4038,7 +4038,7 @@ impl Machine<'_> {
         };
         let meaning = |m: &Meaning| match m {
             Meaning::Macro(d) => Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
-                replacement_text: swap(&d.replacement_text),
+                replacement_text: swap(&d.replacement_text).into(),
                 ..(**d).clone()
             })),
             m => m.clone(),

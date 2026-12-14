@@ -163,6 +163,9 @@ pub enum Value {
     /// write per box. Fields join and widen one by one ([`Value::join`],
     /// [`Value::widen_fields`]).
     Facts(Rc<[Value]>),
+    /// Characters alone, which no TeX code reads: a language's patterns (tex.web § 934). A
+    /// kernel holds some million, so they are no tokens.
+    Chars(Rc<str>),
 }
 
 /// How many values a join lists before it widens to an interval, unless
@@ -760,6 +763,7 @@ impl PartialEq for Value {
             (Value::Color(a), Value::Color(b)) => a == b,
             (Value::OneOf(a), Value::OneOf(b)) => a == b,
             (Value::Facts(a), Value::Facts(b)) => a == b,
+            (Value::Chars(a), Value::Chars(b)) => a == b,
             (Value::List(a, x), Value::List(b, y)) => {
                 a == b
                     && x.len() == y.len()
@@ -838,9 +842,9 @@ impl Value {
             Value::Dimen(d) => Value::Num { quantity: Quantity::Dimen, num: Num::exact(*d) },
             Value::Glue(g) => Value::GlueNum { quantity: Quantity::Glue, hull: Box::new(GlueHull::exact(g)) },
             Value::MuGlue(g) => Value::GlueNum { quantity: Quantity::MuGlue, hull: Box::new(GlueHull::exact(g)) },
-            // A token list has no interval domain: nothing narrower than
-            // unknown once it is not one of a few exact lists.
-            Value::Toks(_) => Value::Unknown,
+            // A text has no interval domain: nothing narrower than
+            // unknown once it is not one of a few exact ones.
+            Value::Toks(_) | Value::Chars(_) => Value::Unknown,
             // A set of numbers joins with an interval as its own interval.
             Value::OneOf(_) => match self.num() {
                 Some((quantity, num)) => Value::Num { quantity, num },
@@ -988,6 +992,7 @@ impl Value {
             Value::Glue(g) => render_glue(g, "pt"),
             Value::MuGlue(g) => render_glue(g, "mu"),
             Value::Toks(t) => format!("<{} tokens>", t.len()),
+            Value::Chars(t) => format!("<{} characters>", t.chars().count()),
             Value::Color(c) => format!("{} {}", c.model().as_str(), c.hull.spell()),
             Value::Unknown
             | Value::Num { .. }

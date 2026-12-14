@@ -48,7 +48,7 @@ use crate::engine::builtins::{DefMode, LoadKind, OccKind};
 use crate::engine::env::{Amb, Binding, Expr, Guard, Hole, NodeId, ReadKind, Src};
 use crate::engine::tex::codec::{self, Mode, Packed, Packer, Unpacker};
 use crate::engine::tex::{
-    CatcodeTable, EndLineChar, FileId, LineMark, MacroDef, Meaning, Mouth, RegKind, Span, Sym, Token,
+    CatcodeTable, EndLineChar, FileId, LineMark, MacroDef, Meaning, Mouth, RegKind, Span, Sym, Texts, Token,
 };
 use crate::engine::value::Value;
 
@@ -1012,7 +1012,7 @@ struct Node<'a> {
     /// it, with its [`crate::caches::format::content_hash`].
     stamps: Vec<(String, u64)>,
     lookups: Vec<(String, LoadKind, Option<PathBuf>)>,
-    names: Vec<String>,
+    names: Texts,
     paths: Vec<String>,
     /// The `\scantokens` levels open around the load: they count to TeX's input limit.
     pseudo: u16,
@@ -1533,7 +1533,7 @@ fn hash_mode(m: &Machine, placeless: bool) -> Mode {
 }
 
 /// Each file of the run as a digest names it, and whether it is the project's: made once a file.
-fn hash_names<'m>(m: &'m Machine) -> std::cell::Ref<'m, (Vec<Rc<str>>, Vec<bool>)> {
+pub(super) fn hash_names<'m>(m: &'m Machine) -> std::cell::Ref<'m, (Vec<Rc<str>>, Vec<bool>)> {
     let mut known = m.hash_files.borrow_mut();
     let (names, own) = &mut *known;
     if names.len() < m.out.files.len() {
@@ -1548,6 +1548,16 @@ fn hash_names<'m>(m: &'m Machine) -> std::cell::Ref<'m, (Vec<Rc<str>>, Vec<bool>
     }
     drop(known);
     m.hash_files.borrow()
+}
+
+/// How a digest names the kernel's `n` files, which come after the document: what the digests
+/// kept with a format hold under ([`crate::caches::format::Format::with_digests`]). `None` where
+/// the project holds one of them, as its texts may move.
+pub(super) fn kernel_paths(m: &Machine, n: usize) -> Option<u64> {
+    let (names, own) = &*hash_names(m);
+    let mut hash = Digest::new();
+    names.get(1..=n)?.iter().for_each(|name| hash.put(&**name));
+    (!own[1..=n].contains(&true)).then_some(hash.0)
 }
 
 /// `\count10` to `\count19`: the last register of each kind allocated,
@@ -2966,9 +2976,8 @@ impl Machine<'_> {
             for (sym, kinds, digest) in &reads.bindings {
                 let sym = here(*sym);
                 let binding = sym.and_then(|sym| self.env.get(sym));
-                let alias =
-                    sym.and_then(|sym| self.env.aliases.get(&sym)).map(|a| self.out.interner.name(*a).to_string());
-                if binding_digest(binding, alias.as_deref(), *kinds) != *digest {
+                let alias = sym.and_then(|sym| self.env.aliases.get(&sym)).map(|a| self.out.interner.name(*a));
+                if binding_digest(binding, alias, *kinds) != *digest {
                     let name = sym.map_or_else(|| "a name".to_string(), |sym| self.out.interner.cs(sym));
                     let read: Vec<&str> =
                         KINDS.iter().enumerate().filter(|(bit, _)| kinds >> bit & 1 != 0).map(|(_, k)| *k).collect();
@@ -3164,12 +3173,13 @@ impl Machine<'_> {
                 None => index,
             }
         };
-        let names: Vec<String> = node
+        let names: Vec<Cow<str>> = node
             .names
             .iter()
             .map(|n| match storage_register(n) {
-                Some((kind, index)) => format!("{}{}{}", super::REGISTER, kind.as_str(), relocate(kind, index)),
-                None => relocate_text(n, &relocate),
+                Some((kind, index)) => format!("{}{}{}", super::REGISTER, kind.as_str(), relocate(kind, index)).into(),
+                None if !n.contains('\\') => n.into(),
+                None => relocate_text(n, &relocate).into(),
             })
             .collect();
         let mut syms: Vec<Option<Sym>> = vec![None; names.len()];
@@ -3254,7 +3264,7 @@ impl Machine<'_> {
                 .env
                 .slot(*sym)
                 .and_then(|b| b.meaning.as_macro())
-                .map(|m| m.replacement_text.clone())
+                .map(|m| m.replacement_text.rc())
                 .ok_or(("an edited text differs", false))?;
             let fits = match (head, tail, digest) == PUSHED {
                 true => !base.is_empty(),
@@ -3268,7 +3278,7 @@ impl Machine<'_> {
         // What the segment passes on, from the state here (before anything changes).
         let leaf = |sym: Sym| self.env.slot(sym).and_then(|b| b.value.as_int());
         let source =
-            |sym: Sym| self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
+            |sym: Sym| self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.rc());
         let unknown = ("a value it passes on is not known here", false);
         let mut values: HashMap<Sym, i64> = HashMap::default();
         let mut texts: HashMap<Sym, (Rc<[Token]>, Vec<Hole>)> = HashMap::default();
@@ -3473,20 +3483,20 @@ impl Machine<'_> {
             let mac = match (d.splice, &d.mac, origs.get(&d.name)) {
                 _ if text.is_some() => d.mac.as_ref().map(|mac| {
                     let mut mac = (**mac).clone();
-                    mac.replacement_text = text.clone().unwrap_or_default();
+                    mac.replacement_text = text.clone().unwrap_or_default().into();
                     Rc::new(mac)
                 }),
                 (Some(at), Some(mac), Some(orig)) => {
                     let mut mac = (**mac).clone();
-                    mac.replacement_text =
-                        splice_in(&mac.replacement_text, at as usize, orig).ok_or(("a copied text differs", true))?;
+                    let text = splice_in(&mac.replacement_text, at as usize, orig);
+                    mac.replacement_text = text.ok_or(("a copied text differs", true))?.into();
                     Some(Rc::new(mac))
                 }
                 (None, Some(mac), _) if d.edit.is_some() => {
                     let differs = ("an edited text differs", true);
                     let (edit, base) = d.edit.zip(bases.get(&d.name)).ok_or(differs)?;
                     let mut mac = (**mac).clone();
-                    mac.replacement_text = edit_in(edit, &mac.replacement_text, base).ok_or(differs)?;
+                    mac.replacement_text = edit_in(edit, &mac.replacement_text, base).ok_or(differs)?.into();
                     Some(Rc::new(mac))
                 }
                 _ => d.mac.clone(),
@@ -4082,7 +4092,7 @@ impl Machine<'_> {
             }
             return None;
         };
-        let text = meaning.as_macro().map(|m| m.replacement_text.clone());
+        let text = meaning.as_macro().map(|m| m.replacement_text.rc());
         let old = self.env.slot(name).and_then(|b| crate::engine::env::copied_text(&b.meaning)).cloned();
         let kept = match (&text, &old) {
             (Some(text), Some(old)) => {
@@ -4117,7 +4127,7 @@ impl Machine<'_> {
                 Some(Amb::Text(holes)) => holes.iter().map(|h| (h.at, h.at + h.len)).collect(),
                 _ => Vec::new(),
             };
-            let text = b.meaning.as_macro().map(|m| m.replacement_text.clone());
+            let text = b.meaning.as_macro().map(|m| m.replacement_text.rc());
             let toks = match &b.value {
                 Value::Toks(t) => Some(t.clone()),
                 _ => None,
@@ -4154,12 +4164,12 @@ impl Machine<'_> {
             return;
         }
         let amb = Amb::Text(holes.to_vec());
-        let text = self.env.peek(name.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
+        let text = self.env.peek(name.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.rc());
         let leaf = |sym: Sym| self.env.peek(sym.0).and_then(|b| b.value.as_int());
         let stands = |hole: &crate::engine::env::Hole| -> Option<bool> {
             let found = text.as_ref()?.get(hole.at as usize..(hole.at + hole.len) as usize)?;
             let source =
-                |sym: Sym| self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.clone());
+                |sym: Sym| self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.rc());
             Some(
                 print(&hole.src, &leaf, &source, found.first()?.span)?
                     .iter()
@@ -4572,7 +4582,7 @@ impl Machine<'_> {
         let m = rec.marks.clone();
         // The files being read below this one are no matter of the segment where it only pushed on
         // their stack and popped again: it holds under any document.
-        let text_of = |b: &Binding| b.meaning.as_macro().map(|m| m.replacement_text.clone());
+        let text_of = |b: &Binding| b.meaning.as_macro().map(|m| m.replacement_text.rc());
         let stack =
             self.out.interner.lookup(FILE_STACK).and_then(|sym| Some((sym, seg_binding(sym).and_then(text_of)?)));
         let stack = stack.filter(|(sym, base)| {
@@ -4701,7 +4711,7 @@ impl Machine<'_> {
                     if let Some(base) = below {
                         return Some((with_text(&b.meaning, |t| Some(pushed(t, base)?.into()))?, PUSHED));
                     }
-                    let base = seg_binding(*sym)?.meaning.as_macro()?.replacement_text.clone();
+                    let base = seg_binding(*sym)?.meaning.as_macro()?.replacement_text.rc();
                     let (head, tail) = edit_of(&b.meaning.as_macro()?.replacement_text, &base)?;
                     let middle = with_text(&b.meaning, |t| Some(t[head..t.len() - tail].iter().copied().collect()))?;
                     Some((middle, (head as u32, tail as u32, self.text_digest(&base))))
@@ -4758,7 +4768,7 @@ impl Machine<'_> {
                     let mac = d.mac.as_ref()?;
                     let text = cut(&mac.replacement_text, at, len, &orig)?;
                     let mut mac = (**mac).clone();
-                    mac.replacement_text = text;
+                    mac.replacement_text = text.into();
                     Some((Rc::new(mac), at as u32))
                 });
                 if spliced.is_none() && splice.is_some() {
@@ -4767,10 +4777,10 @@ impl Machine<'_> {
                 let edited = d.mac.as_ref().filter(|_| spliced.is_none() && holes.is_empty()).and_then(|mac| {
                     if let Some(base) = below {
                         let mut mac = (**mac).clone();
-                        mac.replacement_text = pushed(&mac.replacement_text, base)?.into();
+                        mac.replacement_text = pushed(&mac.replacement_text, base)?.iter().copied().collect();
                         return Some((Rc::new(mac), PUSHED));
                     }
-                    let base = seg_binding(d.name)?.meaning.as_macro()?.replacement_text.clone();
+                    let base = seg_binding(d.name)?.meaning.as_macro()?.replacement_text.rc();
                     let (head, tail) = edit_of(&mac.replacement_text, &base)?;
                     let mut mac = (**mac).clone();
                     let text = &mac.replacement_text;
@@ -5196,7 +5206,7 @@ impl Machine<'_> {
         };
         let ((reads, effect), mode) = codec::with(encode(), || (postcard::to_allocvec(&reads), encode_effect(&effect)));
         let Mode::Encode { sym_order, file_order, .. } = mode else { return None };
-        let names = sym_order.iter().map(|i| self.out.interner.name(Sym(*i)).to_string()).collect();
+        let names = sym_order.iter().map(|i| self.out.interner.name(Sym(*i))).collect();
         let paths = file_order
             .iter()
             .map(|f| match *f {
@@ -5385,7 +5395,7 @@ fn print(
 fn with_text(meaning: &Meaning, f: impl FnOnce(&[Token]) -> Option<Rc<[Token]>>) -> Option<Meaning> {
     let m = meaning.as_macro()?;
     let mut m = (**m).clone();
-    m.replacement_text = f(&m.replacement_text)?;
+    m.replacement_text = f(&m.replacement_text)?.into();
     Some(Meaning::Macro(Rc::new(m)))
 }
 
@@ -5426,7 +5436,7 @@ mod tests {
             steps,
             stamps: Vec::new(),
             lookups: Vec::new(),
-            names: Vec::new(),
+            names: Texts::default(),
             paths: Vec::new(),
             pseudo: 0,
             reads: Cow::Owned(Vec::new()),

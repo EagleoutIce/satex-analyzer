@@ -107,7 +107,7 @@ fn history(a: &Analysis, sym: Sym) -> Json {
     // a site run again with the same text is one event: its last run
     let mut seen: Vec<&Definition> = Vec::new();
     for d in defs.into_iter().rev() {
-        let text = |d: &Definition| d.mac.as_ref().map(|m| m.replacement_text.clone());
+        let text = |d: &Definition| d.mac.as_ref().map(|m| m.replacement_text.rc());
         if !seen
             .iter()
             .any(|s| s.span == d.span && text(s).as_deref() == text(d).as_deref() && same_path(&s.cds, &d.cds))
@@ -121,13 +121,13 @@ fn history(a: &Analysis, sym: Sym) -> Json {
         let may = slot.and_then(|s| s.may.clone());
         std::iter::once(a.env.meaning(sym))
             .chain(may.iter().flat_map(|m| m.iter().cloned()))
-            .filter_map(|m| m.as_macro().map(|m| m.replacement_text.clone()))
+            .filter_map(|m| m.as_macro().map(|m| m.replacement_text.rc()))
             .collect()
     };
     let is_final = |d: &Definition| {
         d.mac
             .as_ref()
-            .is_some_and(|m| finals.iter().any(|f| Rc::ptr_eq(f, &m.replacement_text) || **f == *m.replacement_text))
+            .is_some_and(|m| finals.iter().any(|f| Rc::ptr_eq(f, &m.replacement_text) || *f == *m.replacement_text))
     };
     let head = seen.iter().copied().find(|d| is_final(d)).or_else(|| seen.first().copied());
     let (chain, other): (Vec<&Definition>, Vec<&Definition>) =

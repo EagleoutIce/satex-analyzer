@@ -275,9 +275,8 @@ fn kernel_call_graph_is_there_from_a_cached_format() {
     for _ in 0..2 {
         let analysis = analyze_kernel(r"\relax");
         let from = analysis.interner.lookup("newcommand").unwrap();
-        let callees: Vec<&str> = analysis.calls.get(from).map_or_else(Vec::new, |i| {
-            analysis.calls.edges[i].iter().map(|t| analysis.interner.name(analysis.calls.nodes[*t])).collect()
-        });
+        let callees: Vec<&str> =
+            analysis.calls.edges().filter(|e| e.0 == from).map(|e| analysis.interner.name(e.1)).collect();
         assert!(callees.contains(&"new@command"), "\\newcommand calls: {callees:?}");
     }
 }

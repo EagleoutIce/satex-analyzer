@@ -1191,18 +1191,31 @@ impl Env {
             slots: crate::fixed::Chunked::filled(n, None),
             level: crate::fixed::Chunked::filled(n, 0),
             trailed: crate::fixed::Chunked::filled(n, NONE),
-            stamp: crate::fixed::Stamps::filled(n),
+            stamp: crate::fixed::Stamps::filled(n, 0),
             ..Default::default()
         }
     }
 
-    /// `n` slots with these bindings, as [`Env::set`] globally one by one leaves them, without
-    /// the log of writes: no mark is older than a kernel.
-    pub fn holding(n: usize, bindings: impl IntoIterator<Item = (u32, Binding)>) -> Self {
-        let mut env = Env::with_capacity(n);
+    /// `n` slots, `numbers` the values of names one after the other and `bindings` the rest, as
+    /// [`Env::set`] globally one by one leaves them, without the log of writes and with one stamp
+    /// for all: no mark is older than a kernel.
+    pub fn holding<V: Iterator<Item = Value>>(
+        n: usize,
+        numbers: impl Iterator<Item = (u32, usize, V)>,
+        bindings: impl Iterator<Item = (u32, Binding)>,
+    ) -> Self {
+        let stamp = crate::fixed::Stamps::filled(n, 1);
+        let mut env = Env { stamp, ..Env::with_capacity(n) };
+        for (first, len, mut values) in numbers {
+            env.assignments += len as u64;
+            env.slots.over(first as usize, len, |slots| {
+                for (slot, value) in slots.iter_mut().zip(&mut values) {
+                    *slot = Some(Binding { value, ..Binding::builtin(Meaning::Unknown) });
+                }
+            });
+        }
         for (i, binding) in bindings {
             env.assignments += 1;
-            env.stamp.set(i as usize, env.assignments);
             env.slots[i as usize] = Some(Binding { global: true, ..binding });
         }
         (env.effective, env.slot_changes) = (env.assignments, env.assignments);
@@ -1289,6 +1302,12 @@ impl Env {
     /// The slot `sym` holds, not logged as a read.
     pub fn peek(&self, sym: u32) -> Option<&Binding> {
         self.slots.get(sym as usize).and_then(|s| s.as_ref())
+    }
+
+    /// Every macro and its text, not logged as read.
+    pub(crate) fn macros(&self) -> impl Iterator<Item = (Sym, &[crate::engine::tex::Token])> {
+        let bound = self.slots.iter().enumerate();
+        bound.filter_map(|(i, b)| Some((Sym(i as u32), &b.as_ref()?.meaning.as_macro()?.replacement_text[..])))
     }
 
     /// Every name that currently has a binding. Used to sweep a family of
@@ -2716,7 +2735,7 @@ impl Env {
         Env {
             slots: self.slots.clone(),
             level: crate::fixed::Chunked::filled(self.level.len(), 0),
-            stamp: crate::fixed::Stamps::filled(self.level.len()),
+            stamp: crate::fixed::Stamps::filled(self.level.len(), 0),
             trailed: crate::fixed::Chunked::filled(self.level.len(), NONE),
             aliases: self.aliases.clone(),
             ..Default::default()
@@ -3716,7 +3735,7 @@ impl Env {
                 .get(&sym.0)
                 .map_or_else(|| self.slots.get(sym.0 as usize).cloned().flatten(), |(b, _)| b.clone());
             match held?.may.as_deref() {
-                Some([Meaning::Macro(d)]) => Some(d.replacement_text.clone()),
+                Some([Meaning::Macro(d)]) => Some(d.replacement_text.rc()),
                 _ => None,
             }
         };
@@ -4476,7 +4495,10 @@ fn macro_hull(b: &Binding, hull: &TextHull<'_>) -> Option<Meaning> {
     });
     let texts: Vec<&[Token]> = texts.collect();
     let text: std::rc::Rc<[Token]> = hull(&texts)?.into();
-    Some(Meaning::Macro(std::rc::Rc::new(crate::engine::tex::MacroDef { replacement_text: text, ..def.clone() })))
+    Some(Meaning::Macro(std::rc::Rc::new(crate::engine::tex::MacroDef {
+        replacement_text: text.into(),
+        ..def.clone()
+    })))
 }
 
 /// Typed text for any text of the classes `texts` have: at a loop head
@@ -4697,7 +4719,7 @@ fn numbers(b: &Binding, sets: SetLimits, typed: &Typed, joins: bool) -> Option<V
         let text = unknown_runs(&whole, typed);
         for (set, text) in [(&mut wholes, whole.into()), (&mut texts, text)] {
             let m = Meaning::Macro(std::rc::Rc::new(crate::engine::tex::MacroDef {
-                replacement_text: text,
+                replacement_text: text.into(),
                 ..(*def).clone()
             }));
             if !set.contains(&m) {
@@ -5456,7 +5478,7 @@ fn typed_toks_join(values: &[&Value], typed: &Typed, widen: bool) -> Option<std:
             let def = crate::engine::tex::MacroDef {
                 parameter_text: Default::default(),
                 arg_spec: None,
-                replacement_text: t,
+                replacement_text: t.into(),
                 long: false,
                 outer: false,
                 protected: false,
@@ -5465,7 +5487,7 @@ fn typed_toks_join(values: &[&Value], typed: &Typed, widen: bool) -> Option<std:
         }
     }
     match typed_join(&set, typed, widen)? {
-        Meaning::Macro(d) => Some(d.replacement_text.clone()),
+        Meaning::Macro(d) => Some(d.replacement_text.rc()),
         _ => None,
     }
 }
@@ -5663,7 +5685,7 @@ mod tests {
             Binding::builtin(Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
                 parameter_text: Default::default(),
                 arg_spec: None,
-                replacement_text: Rc::from([t]),
+                replacement_text: vec![t].into(),
                 long: false,
                 outer: false,
                 protected: false,
@@ -5851,7 +5873,7 @@ mod tests {
             Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
                 parameter_text: Default::default(),
                 arg_spec: None,
-                replacement_text: Rc::from(vec![Token::new(Tok::Cs(Sym(7)), Span::default())]),
+                replacement_text: vec![Token::new(Tok::Cs(Sym(7)), Span::default())].into(),
                 long,
                 outer: false,
                 protected: false,
@@ -5975,7 +5997,7 @@ mod tests {
             Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
                 parameter_text: Default::default(),
                 arg_spec: None,
-                replacement_text,
+                replacement_text: replacement_text.into(),
                 long,
                 outer: false,
                 protected: false,

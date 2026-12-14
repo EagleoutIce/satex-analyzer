@@ -1394,7 +1394,7 @@ impl<'a> Machine<'a> {
         // Hover and `explain` read a joined fact's texts from its token's binding.
         let joined: Vec<(Sym, Rc<[Rc<MacroDef>]>)> = m.site_one_ofs.iter().map(|(s, d)| (*s, d.clone())).collect();
         for (sym, defs) in joined {
-            let may = defs.iter().map(|d| explore::text_meaning(d.replacement_text.clone())).collect::<Vec<_>>();
+            let may = defs.iter().map(|d| explore::text_meaning(d.replacement_text.rc())).collect::<Vec<_>>();
             m.env.constant(sym, Binding { may: Some(may.into()), ..Binding::builtin(Meaning::Unknown) });
         }
         m.env.run_over();

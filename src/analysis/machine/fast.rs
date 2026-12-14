@@ -1537,7 +1537,7 @@ impl Machine<'_> {
         if params == 0 && pre.is_empty() {
             drop(arguments);
             lists.cut(end);
-            let body = Toks::Shared(m.replacement_text.clone());
+            let body = Toks::Shared(m.replacement_text.rc());
             lists.open(sym, body);
             lists.push_own(before);
             return true;

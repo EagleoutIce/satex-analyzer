@@ -475,7 +475,7 @@ impl Machine<'_> {
         let sym = self.marks_sym(class);
         let mut texts: Vec<Rc<[Token]>> = vec![Rc::from(Vec::new()), Rc::from(text)];
         if let Some(Meaning::Macro(m)) = self.env.slot(sym).map(|b| b.meaning.clone()) {
-            texts.push(m.replacement_text.clone());
+            texts.push(m.replacement_text.rc());
         }
         let token = self.one_of(texts, span);
         let meaning = self.make_macro(Default::default(), vec![token]);

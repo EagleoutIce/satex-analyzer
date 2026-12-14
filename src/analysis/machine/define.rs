@@ -55,7 +55,7 @@ impl<'a> Machine<'a> {
         if let Some(m) = &mac {
             let body = self.out.graph.push(VertexTag::MacroDefinition, name, span, within, &self.cds);
             self.out.graph.edge(node, body, EdgeKind::DEFINED_BY);
-            let replacement = m.replacement_text.clone();
+            let replacement = m.replacement_text.rc();
             self.record_calls(name, &replacement);
             // What the body names, it depends on, whether or not it is ever
             // expanded.
@@ -415,7 +415,7 @@ impl<'a> Machine<'a> {
     /// ([`Self::join_site_texts`]), else its own. A site whose record a load's end
     /// dropped starts from them.
     pub(super) fn site_members(&self, mac: Option<Rc<MacroDef>>) -> Vec<Option<Rc<MacroDef>>> {
-        let one_of = |d: &MacroDef| match &*d.replacement_text {
+        let one_of = |d: &MacroDef| match &d.replacement_text[..] {
             [t] => self.site_one_ofs.get(&t.cs()?).cloned(),
             _ => None,
         };
@@ -453,7 +453,7 @@ impl<'a> Machine<'a> {
             }
             false => self.unknown,
         };
-        let mac = MacroDef { replacement_text: Rc::from([Token::new(Tok::Cs(sym), span)]), ..(*last).clone() };
+        let mac = MacroDef { replacement_text: vec![Token::new(Tok::Cs(sym), span)].into(), ..(*last).clone() };
         Some(Rc::new(mac))
     }
 
@@ -519,9 +519,18 @@ impl<'a> Machine<'a> {
     pub(super) fn link_csname_calls(&mut self) {
         let prim = |m: &Self, t: &Token| t.cs().and_then(|cs| m.env.meaning(cs).prim());
         let mut edges = Vec::new();
-        for &name in &self.out.calls.nodes {
+        let calls = &self.out.calls;
+        // A format's text is read only where the calls kept beside it name a `\csname`.
+        let base = calls.base();
+        let named: Vec<bool> =
+            base.names().iter().map(|&s| self.env.meaning(s).prim() == Some(Primitive::Csname)).collect();
+        for name in calls.names() {
             let Some(m) = self.env.meaning(name).as_macro().cloned() else { continue };
             let body = &m.replacement_text;
+            let kept = body.named().and_then(|name| base.called_by(name));
+            if kept.is_some_and(|callees| !callees.iter().any(|&c| named[c as usize])) {
+                continue;
+            }
             for (i, token) in body.iter().enumerate() {
                 if prim(self, token) != Some(Primitive::Csname) {
                     continue;
@@ -596,7 +605,7 @@ impl<'a> Machine<'a> {
         m.unknown = m.out.interner.intern(crate::engine::tex::UNKNOWN_CS);
         m.unknown_digits = m.out.interner.intern("\u{2}unknown digits:");
         m.unknown_more = m.out.interner.intern("\u{2}unknown more digits:");
-        m.typed_syms = None;
+        m.typed_syms = analysis.interner.typed.clone();
         m.typed_syms();
         m.kind_constants = Default::default();
         m.pseudo_file = m.out.interner.intern("\u{2}pseudo file:");

@@ -581,8 +581,8 @@ pub(crate) fn closure_bounded(analysis: &Analysis, start: Sym, depth: usize, cap
         let mut next = Vec::new();
         for sym in frontier {
             let Some(i) = analysis.calls.get(sym) else { continue };
-            for &t in &analysis.calls.edges[i] {
-                let callee = analysis.calls.nodes[t];
+            for &t in analysis.calls.calls(i) {
+                let callee = analysis.calls.name(t as usize);
                 if seen.insert(callee) {
                     next.push(callee);
                     if seen.len() >= cap {

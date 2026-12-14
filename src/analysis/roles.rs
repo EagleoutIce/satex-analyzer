@@ -989,7 +989,7 @@ fn project_body(analysis: &Analysis, cmd: &str) -> Option<std::rc::Rc<[Token]>> 
         .iter()
         .rev()
         .filter(|d| analysis.interner.name(d.name) == cmd && analysis.project_file(d.span.file))
-        .find_map(|d| d.mac.as_ref().map(|m| m.replacement_text.clone()))
+        .find_map(|d| d.mac.as_ref().map(|m| m.replacement_text.rc()))
 }
 
 /// The roles a body gives its parameters: `#i` in a braced argument of a

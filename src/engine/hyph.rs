@@ -56,12 +56,12 @@ impl Machine<'_> {
             return;
         };
         let key = format!("{}.{lang}", if patterns { "patterns" } else { "hyphenation" });
-        let mut out: Vec<Token> = match self.engine_value(&key) {
-            Value::Toks(t) => t.to_vec(),
+        let mut out = match self.engine_value(&key) {
+            Value::Chars(t) => t.to_string(),
             Value::Unknown if self.engine_value_set(&key) => return,
-            _ => Vec::new(),
+            _ => String::new(),
         };
-        out.push(Token::new(Tok::Chr(' ', Catcode::Other), text.first().map(|t| t.span).unwrap_or_default()));
+        out.push(' ');
         for t in text {
             let c = match t.tok {
                 Tok::Chr(_, Catcode::Space) => ' ',
@@ -80,9 +80,9 @@ impl Machine<'_> {
                 self.set_engine(&key, Value::Unknown, true);
                 return;
             }
-            out.push(Token::new(Tok::Chr(c, Catcode::Other), t.span));
+            out.push(c);
         }
-        self.set_engine(&key, Value::Toks(Rc::from(out)), true);
+        self.set_engine(&key, Value::Chars(out.into()), true);
     }
 
     /// `\language` as § 934 reads it: 0 outside 1..255, `None` if unknown.
@@ -182,11 +182,11 @@ impl Machine<'_> {
     }
 
     /// A stored text, empty if never set, `None` if unknown.
-    fn hyph_text(&mut self, key: &str) -> Option<Rc<[Token]>> {
+    fn hyph_text(&mut self, key: &str) -> Option<Rc<str>> {
         match self.engine_value(key) {
-            Value::Toks(t) => Some(t),
+            Value::Chars(t) => Some(t),
             Value::Unknown if self.engine_value_set(key) => None,
-            _ => Some(Rc::from(Vec::new())),
+            _ => Some("".into()),
         }
     }
 }
@@ -215,18 +215,16 @@ pub(crate) fn points(
 
 /// `\patterns` text as stored: letters (`.` the word's edge, 0) and the gap values between.
 /// `words`: how many words' gaps [`Patterns`] keeps.
-pub(crate) fn parse_patterns(text: &[Token], words: usize) -> Patterns {
+pub(crate) fn parse_patterns(text: &str, words: usize) -> Patterns {
     let mut patterns = HashMap::new();
-    for word in text.split(|t| matches!(t.tok, Tok::Chr(' ', _))) {
+    for word in text.split(' ') {
         let (mut letters, mut values) = (Vec::new(), vec![0u8]);
-        for t in word {
-            if let Tok::Chr(c, _) = t.tok {
-                match c.to_digit(10) {
-                    Some(d) => *values.last_mut().unwrap() = d as u8,
-                    None => {
-                        letters.push(if c == '.' { 0 } else { c as u32 });
-                        values.push(0);
-                    }
+        for c in word.chars() {
+            match c.to_digit(10) {
+                Some(d) => *values.last_mut().unwrap() = d as u8,
+                None => {
+                    letters.push(if c == '.' { 0 } else { c as u32 });
+                    values.push(0);
                 }
             }
         }
@@ -244,18 +242,16 @@ pub(crate) fn parse_patterns(text: &[Token], words: usize) -> Patterns {
 }
 
 /// `\hyphenation` text as stored: each word's letters, 1 at a gap marked `-`.
-pub(crate) fn parse_exceptions(text: &[Token]) -> Exceptions {
+pub(crate) fn parse_exceptions(text: &str) -> Exceptions {
     let mut out = HashMap::new();
-    for word in text.split(|t| matches!(t.tok, Tok::Chr(' ', _))) {
+    for word in text.split(' ') {
         let (mut letters, mut gaps) = (Vec::new(), vec![0u8]);
-        for t in word {
-            if let Tok::Chr(c, _) = t.tok {
-                if c == '-' {
-                    *gaps.last_mut().unwrap() = 1;
-                } else {
-                    letters.push(c as u32);
-                    gaps.push(0);
-                }
+        for c in word.chars() {
+            if c == '-' {
+                *gaps.last_mut().unwrap() = 1;
+            } else {
+                letters.push(c as u32);
+                gaps.push(0);
             }
         }
         if !letters.is_empty() {
@@ -288,18 +284,13 @@ fn apply(patterns: &Patterns, word: &[u32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::tex::Span;
-
-    fn text(s: &str) -> Vec<Token> {
-        s.chars().map(|c| Token::new(Tok::Chr(c, Catcode::Other), Span::default())).collect()
-    }
 
     /// Intuition: a scan from a word position stops once no pattern goes on, and still finds
     /// every pattern that matches: the prefixes stored with no values guide it as TeX's trie
     /// does. Pins [`apply`] against trying every substring, which it did per word before.
     #[test]
     fn stopping_where_no_pattern_goes_on_finds_every_match() {
-        let patterns = parse_patterns(&text(".ab1c a1b b2c3d 4cd 1d. ab2cde x1y"), 0);
+        let patterns = parse_patterns(".ab1c a1b b2c3d 4cd 1d. ab2cde x1y", 0);
         let every = |word: &[u32]| {
             let w: Vec<u32> = [0].iter().chain(word).chain(&[0]).copied().collect();
             let mut hyf = vec![0u8; word.len() + 1];
@@ -326,7 +317,7 @@ mod tests {
     /// [`Patterns::gaps`], which a paragraph's marks and its line breaks both ask.
     #[test]
     fn a_word_asked_for_again_gets_what_the_patterns_give() {
-        let kept = parse_patterns(&text(".ab1c a1b b2c3d 4cd 1d."), 2);
+        let kept = parse_patterns(".ab1c a1b b2c3d 4cd 1d.", 2);
         for word in ["abcd", "dcba", "abcd", "cdcd", "dcba", "cdcd", "bcd"] {
             let w: Vec<u32> = word.chars().map(|c| c as u32).collect();
             assert_eq!(kept.gaps(&w), apply(&kept, &w), "{word}");

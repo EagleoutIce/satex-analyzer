@@ -259,7 +259,7 @@ fn token_ends(t: Token, a: &Analysis, want: &[char], at: usize, depth: u8) -> BT
     if unknown.starts_with(crate::analysis::machine::explore::ONE_OF) {
         let members = a.env.slot(sym).and_then(|b| b.may.as_ref());
         let Some(members) = members.filter(|_| depth < 8) else { return any() };
-        let texts = members.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.clone()));
+        let texts = members.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.rc()));
         let mut out = BTreeSet::new();
         for text in texts {
             out.extend(ends(&text, a, want, BTreeSet::from([at]), depth + 1));

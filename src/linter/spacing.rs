@@ -408,6 +408,10 @@ fn sites(
 fn missing_nonbreaking_space(report: &mut Report) {
     let analysis = report.analysis;
     let ties = &analysis.settings.conventions.ties;
+    let sites = sites(analysis, report.text(), &[OccKind::Ref, OccKind::Cite], &[&ties.before], false);
+    if sites.is_empty() {
+        return;
+    }
     let naming: HashSet<Span> = analysis
         .facts
         .expansions
@@ -415,7 +419,7 @@ fn missing_nonbreaking_space(report: &mut Report) {
         .filter(|e| ties.naming.contains(&analysis.interner.cs(e.name)))
         .map(|e| e.span)
         .collect();
-    for (span, what) in sites(analysis, report.text(), &[OccKind::Ref, OccKind::Cite], &[&ties.before], false) {
+    for (span, what) in sites {
         if naming.contains(&span) {
             continue;
         }

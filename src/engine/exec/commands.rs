@@ -603,7 +603,7 @@ impl Machine<'_> {
         Meaning::Macro(Rc::new(MacroDef {
             parameter_text,
             arg_spec: None,
-            replacement_text: Rc::from(replacement),
+            replacement_text: replacement.into(),
             long: self.prefixes.long,
             outer: self.prefixes.outer,
             protected: self.prefixes.protected,

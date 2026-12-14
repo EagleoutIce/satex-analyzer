@@ -2,15 +2,18 @@
 
 pub(crate) use crate::util::digest::{Digest, bytes_hash};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::facts::{Diagnostic, Severity};
+use crate::analysis::graph::Calls;
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::LoadKind;
 use crate::engine::env::{Binding, Env};
+use crate::engine::tex::Stored as StoredTexts;
 use crate::engine::tex::codec::{self, Packed, Packer, Unpacker};
-use crate::engine::tex::{Interner, Meaning, NameTable, Span, Sym};
+use crate::engine::tex::{ArgSpec, Body, Interner, MacroDef, Meaning, NameTable, ParameterText, Span, Sym};
 use crate::engine::value::Value;
 
 /// The key every cache file name carries: the digest build.rs takes of the
@@ -56,6 +59,90 @@ impl Packed for Numbers {
     }
 }
 
+/// The macros of a format, ascending by name. Stored apart from their texts, which a run decodes
+/// where it reads them ([`Body`]); names often share their parameters, which are stored once.
+mod macros {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+
+    type Parameters = (ParameterText, Option<ArgSpec>);
+
+    /// How far the name is from the last, its parameters and prefixes, and how long its text is.
+    struct Row([u64; 3]);
+
+    impl Packed for Row {
+        fn pack(&self, to: &mut Packer) {
+            self.0.iter().for_each(|&n| to.num(n));
+        }
+        #[inline]
+        fn unpack(from: &mut Unpacker) -> Option<Row> {
+            Some(Row([from.num()?, from.num()?, from.num()?]))
+        }
+    }
+
+    /// The texts' digest goes with them: a broken file is told when it is loaded, not when a text is read.
+    #[derive(Serialize, Deserialize)]
+    struct Stored<'a> {
+        parameters: Vec<Parameters>,
+        #[serde(borrow)]
+        rows: &'a [u8],
+        #[serde(borrow)]
+        texts: &'a [u8],
+        digest: u64,
+    }
+
+    pub fn serialize<S: Serializer>(macros: &[(u32, Rc<MacroDef>)], s: S) -> Result<S::Ok, S::Error> {
+        let (mut parameters, mut known) = (Vec::new(), crate::fixed::HashMap::default());
+        let (mut texts, mut rows, mut last) = (Vec::new(), Vec::new(), 0);
+        for (name, mac) in macros {
+            let own: Parameters = (mac.parameter_text.clone(), mac.arg_spec.clone());
+            let key = postcard::to_allocvec(&own).map_err(serde::ser::Error::custom)?;
+            let at = *known.entry(key).or_insert_with(|| {
+                parameters.push(own);
+                parameters.len() as u64 - 1
+            });
+            let prefixes = u64::from(mac.long) | u64::from(mac.outer) << 1 | u64::from(mac.protected) << 2;
+            let text = codec::pack(&mac.replacement_text[..]);
+            texts.extend(mac.replacement_text.digest().unwrap_or(0).to_le_bytes());
+            rows.push(Row([
+                u64::from(name - std::mem::replace(&mut last, *name)),
+                at << 3 | prefixes,
+                text.len() as u64,
+            ]));
+            texts.extend(text);
+        }
+        let digest = bytes_hash(&texts);
+        Stored { parameters, rows: &codec::pack(&rows), texts: &texts, digest }.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(u32, Rc<MacroDef>)>, D::Error> {
+        let broken = || serde::de::Error::custom("the macros' texts are broken");
+        let stored = Stored::deserialize(d)?;
+        let rows = codec::unpack::<Row>(stored.rows).ok_or_else(broken)?;
+        if bytes_hash(stored.texts) != stored.digest {
+            return Err(broken());
+        }
+        let texts = Rc::new(StoredTexts { bytes: stored.texts.to_vec(), named: Default::default() });
+        let (mut name, mut at) = (0, 0);
+        let mut macros = Vec::with_capacity(rows.len());
+        for Row([step, kind, len]) in rows {
+            name += step as u32;
+            let (parameter_text, arg_spec) = stored.parameters.get(kind as usize >> 3).ok_or_else(broken)?;
+            let mac = MacroDef {
+                parameter_text: parameter_text.clone(),
+                arg_spec: arg_spec.clone(),
+                replacement_text: Body::stored(&texts, at, Sym(name)),
+                long: kind & 1 != 0,
+                outer: kind & 2 != 0,
+                protected: kind & 4 != 0,
+            };
+            macros.push((name, Rc::new(mac)));
+            at += len as u32 + 8;
+        }
+        Ok(macros)
+    }
+}
+
 /// A cached LaTeX2e kernel: the [`Meaning`]s and catcodes `latex.ltx` leaves
 /// behind, captured once so later runs skip interpreting it again. The
 /// interpreter reads and writes it while it starts a run.
@@ -63,11 +150,22 @@ impl Packed for Numbers {
 pub struct Format {
     /// The kernel file, as [`Roots::encode`] writes it.
     source: String,
+    #[serde(with = "crate::engine::tex::indexed")]
     names: NameTable,
     /// Those of names that only hold a number, most of them: expl3 keeps its integer arrays in
     /// fonts' parameters.
     #[serde(with = "codec::packed")]
     numbers: Vec<Numbers>,
+    /// Those that are a macro and nothing else.
+    #[serde(with = "macros")]
+    macros: Vec<(u32, Rc<MacroDef>)>,
+    /// The names of typed unknown text, which every run needs ([`Machine::typed_syms`]).
+    typed: Vec<u32>,
+    /// How the digests kept with the macros' texts name the files ([`Format::with_digests`]).
+    paths: Option<u64>,
+    /// What the macros call, for the run's call graph.
+    #[serde(with = "crate::fixed::shared")]
+    calls: Rc<Calls>,
     /// All others.
     bindings: Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)>,
     catcodes: Vec<(char, u8)>,
@@ -777,7 +875,7 @@ impl Format {
         let lines = files.iter().filter_map(|(path, _)| std::fs::read(path).ok());
         let lines = lines.map(|text| text.iter().filter(|&&c| c == b'\n').count() as u64).sum();
         let files = files.into_iter().map(|(path, kind)| (roots.encode(&path), kind)).collect();
-        let (mut numbers, mut bindings): (Vec<Numbers>, Vec<_>) = Default::default();
+        let (mut numbers, mut macros, mut bindings): (Vec<Numbers>, Vec<_>, Vec<_>) = Default::default();
         for i in 0..interner.len() as u32 {
             let Some(binding) = env.get(Sym(i)) else { continue };
             let may = binding.may.as_ref().map(|may| may.to_vec());
@@ -792,6 +890,9 @@ impl Format {
                     Some(l) if l.dimen == dimen && l.first as usize + l.values.len() == i as usize => l.values.push(n),
                     _ => numbers.push(Numbers { first: i, dimen, values: vec![n] }),
                 },
+                (Meaning::Macro(mac), _) if may.is_none() && matches!(binding.value, Value::Unknown) => {
+                    macros.push((i, mac.clone()));
+                }
                 _ => bindings.push((i, binding.meaning.clone(), binding.value.clone(), may)),
             }
         }
@@ -799,6 +900,10 @@ impl Format {
             source: roots.encode(&source.display().to_string()),
             names: interner.names().iter().collect(),
             numbers,
+            macros,
+            typed: Vec::new(),
+            paths: None,
+            calls: Calls::of(env.macros()).into(),
             bindings,
             catcodes: Vec::new(),
             files,
@@ -897,17 +1002,15 @@ impl Format {
     /// Reinstate cached meanings (cache has own interner; catalog applied on top).
     pub fn install(self, interner: &mut Interner, env: &mut Env) -> Vec<(char, u8)> {
         *interner = Interner::from_table(self.names);
-        let numbers = self.numbers.iter().flat_map(|run| {
-            let at = |(i, &n): (usize, &i64)| {
-                (run.first + i as u32, Binding { value: run.value(n), ..Binding::builtin(Meaning::Unknown) })
-            };
-            run.values.iter().enumerate().map(at)
-        });
+        interner.typed = Some(self.typed.iter().map(|&i| Sym(i)).collect());
+        let numbers =
+            self.numbers.iter().map(|run| (run.first, run.values.len(), run.values.iter().map(|&n| run.value(n))));
+        let macros = self.macros.into_iter().map(|(i, mac)| (i, Binding::builtin(Meaning::Macro(mac))));
         let bindings = self.bindings.into_iter().map(|(i, meaning, value, may)| {
             let (certain, may) = (may.is_none(), may.map(Into::into));
             (i, Binding { value, certain, may, ..Binding::builtin(meaning) })
         });
-        *env = Env::holding(interner.len(), numbers.chain(bindings));
+        *env = Env::holding(interner.len(), numbers, macros.chain(bindings));
         env.aliases = self.aliases.iter().map(|&(a, b)| (Sym(a), Sym(b))).collect();
         self.catcodes
     }
@@ -919,29 +1022,49 @@ impl Format {
     pub(crate) fn compacted(&self, kept: usize) -> Option<Format> {
         use crate::engine::tex::codec::{Mode, with};
         let files: crate::fixed::HashMap<_, _> = (0..=self.files.len()).map(|f| (f as _, f as u32)).collect();
+        let macros: Vec<(u32, &MacroDef)> = self.macros.iter().map(|(i, mac)| (*i, &**mac)).collect();
         let write = |syms| {
             let mode = Mode::Encode { syms, sym_order: Vec::new(), files: files.clone(), file_order: Vec::new() };
-            with(mode, || postcard::to_allocvec(&self.bindings))
+            with(mode, || postcard::to_allocvec(&(&macros, &self.bindings)))
         };
         let (_, Mode::Encode { sym_order, .. }) = write(Default::default()) else { return None };
         let mut used = vec![false; self.names.len()];
         used.iter_mut().take(kept).for_each(|u| *u = true);
         let sites = self.sites.iter().map(|s| s.0);
-        let own = self.bindings.iter().map(|b| b.0).chain(sites).chain(self.gaps.iter().map(|g| g.1));
+        let own = macros
+            .iter()
+            .map(|m| m.0)
+            .chain(self.bindings.iter().map(|b| b.0))
+            .chain(sites)
+            .chain(self.gaps.iter().map(|g| g.1));
         let aliases = self.aliases.iter().flat_map(|&(a, b)| [a, b]);
         let numbers = self.numbers.iter().flat_map(|run| run.first..run.first + run.values.len() as u32);
-        own.chain(aliases).chain(sym_order).chain(numbers).for_each(|i| used[i as usize] = true);
+        own.chain(aliases)
+            .chain(sym_order)
+            .chain(numbers)
+            .chain(self.typed.iter().copied())
+            .for_each(|i| used[i as usize] = true);
         let mut next = 0;
         let map: Vec<u32> = used.iter().map(|&u| (next, next += u32::from(u)).0).collect();
         let to = |i: u32| map[i as usize];
         let all = used.iter().enumerate().filter(|u| *u.1).map(|(i, _)| (i as u32, map[i])).collect();
-        let mut bindings: Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)> =
+        type Bindings = Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)>;
+        let (macros, mut bindings): (Vec<(u32, MacroDef)>, Bindings) =
             postcard::from_bytes(&write(all).0.ok()?).ok()?;
         bindings.iter_mut().for_each(|b| b.0 = to(b.0));
         Some(Format {
             names: self.names.iter().zip(&used).filter(|n| *n.1).map(|n| n.0).collect(),
             // All of them are used, so those of a run stay one after the other.
             numbers: self.numbers.iter().map(|run| Numbers { first: to(run.first), ..run.clone() }).collect(),
+            macros: (macros.into_iter().zip(&self.macros))
+                .map(|((i, mac), (_, was))| {
+                    mac.replacement_text.set_digest(was.replacement_text.digest().unwrap_or(0));
+                    (to(i), Rc::new(mac))
+                })
+                .collect(),
+            paths: self.paths,
+            typed: self.typed.iter().map(|&i| to(i)).collect(),
+            calls: self.calls.renamed(to).into(),
             bindings,
             sites: self.sites.iter().map(|&(sym, file, line, col)| (to(sym), file, line, col)).collect(),
             gaps: self.gaps.iter().map(|(code, sym)| (code.clone(), to(*sym))).collect(),
@@ -961,7 +1084,43 @@ impl Format {
     }
 
     pub fn definitions(&self) -> usize {
-        self.bindings.len() + self.numbers.iter().map(|run| run.values.len()).sum::<usize>()
+        self.macros.len() + self.bindings.len() + self.numbers.iter().map(|run| run.values.len()).sum::<usize>()
+    }
+
+    pub(crate) fn with_typed(mut self, typed: &[Sym]) -> Format {
+        self.typed = typed.iter().map(|s| s.0).collect();
+        self
+    }
+
+    /// Keeps each text's digest with it: every package compares some of the kernel's macros with
+    /// the ones it was read under. `files` are the names digests give the run's files, the
+    /// document's first; `paths` is [`Format::names_files`]'s.
+    pub(crate) fn with_digests(
+        mut self,
+        paths: Option<u64>,
+        names: &crate::engine::tex::Names,
+        files: &[Rc<str>],
+    ) -> Format {
+        self.paths = paths;
+        for (_, mac) in self.macros.iter().filter(|_| paths.is_some()) {
+            let mut moved = Vec::new();
+            let digest = codec::text_digest(&mac.replacement_text, names, files, &[true], &mut moved);
+            mac.replacement_text.set_digest(if moved.is_empty() { digest } else { 0 });
+        }
+        self
+    }
+
+    /// The run names the kernel's files so (a digest): those the texts were digested under, or
+    /// the kept digests are not its.
+    pub(crate) fn names_files(&self, paths: Option<u64>) {
+        if let Some((_, mac)) = self.macros.first().filter(|_| paths.is_some() && paths == self.paths) {
+            mac.replacement_text.trust_digests();
+        }
+    }
+
+    /// What its macros call.
+    pub(crate) fn calls(&self) -> Rc<Calls> {
+        self.calls.clone()
     }
 
     pub(crate) fn lines(&self) -> u64 {
@@ -1079,10 +1238,8 @@ impl Machine<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
     use super::*;
-    use crate::engine::tex::{ArgSpec, Catcode, MacroDef, ParameterText, Span, Tok, Token};
+    use crate::engine::tex::{Catcode, Tok, Token};
     use crate::engine::value::Value;
 
     /// A build lock another holder keeps is waited on only for the bound, then the run builds
@@ -1143,7 +1300,7 @@ mod tests {
                 ],
                 raw: "O{d}m".into(),
             }),
-            replacement_text: Rc::from(body),
+            replacement_text: body.into(),
             long: true,
             outer: false,
             protected: true,
@@ -1153,6 +1310,10 @@ mod tests {
         env.set_value(name, Value::Dimen(65536), true);
         Format {
             numbers: Vec::new(),
+            macros: Vec::new(),
+            typed: vec![0],
+            paths: None,
+            calls: Default::default(),
             source: "latex.ltx".into(),
             names: interner.names().iter().collect(),
             bindings: (0..interner.len() as u32)
@@ -1207,10 +1368,12 @@ mod tests {
         let Meaning::Macro(mac) = &body.1 else { panic!("a macro") };
         let call = |sym| Token::new(Tok::Cs(Sym(sym)), Span::new(1, 2, 3));
         let text =
-            |sym| Meaning::Macro(Rc::new(MacroDef { replacement_text: Rc::from([call(sym)]), ..(**mac).clone() }));
+            |sym| Meaning::Macro(Rc::new(MacroDef { replacement_text: vec![call(sym)].into(), ..(**mac).clone() }));
         format.bindings = vec![(2, text(4), body.2.clone(), Some(vec![text(4), text(0)]))];
         (format.sites, format.aliases, format.gaps) = (vec![(2, 1, 7, 1)], vec![(4, 2)], vec![("gap".into(), 2)]);
+        format.typed = vec![4, 0];
         let small = format.compacted(1).expect("renumbered");
+        assert_eq!(small.typed, [2, 0]);
         assert!(small.names.iter().eq(["had", "mymacro", "other"]));
         assert_eq!(
             (small.sites, small.aliases, small.gaps),
@@ -1258,6 +1421,107 @@ mod tests {
             // By its text: an unknown value equals none.
             assert_eq!(format!("{is:?}"), format!("{was:?}"));
         }
+    }
+
+    /// Intuition: a run calls a few hundred of the kernel's thousands of macros, so a text is
+    /// decoded where it is first read. Pins that nobody can tell: each macro has the parameters,
+    /// prefixes and text it was captured with, in whatever order they are read and after
+    /// renumbering, and the calls kept beside them are the ones the texts make. A text no one has
+    /// read yet cannot say that the file is broken, so loading it must: it fails as a whole, and
+    /// the kernel is built again.
+    #[test]
+    fn texts_read_late_are_the_texts_captured() {
+        let (mut interner, mut env) = (Interner::default(), Env::default());
+        let mut wrote = Vec::new();
+        for i in 0..40u32 {
+            interner.intern(&format!("only looked up {i}"));
+            let name = interner.intern(&format!("macro{i}"));
+            let callee = interner.intern(&format!("macro{}", (i * 7) % 40));
+            let text = (0..i % 5).map(|k| Token::new(Tok::Cs(callee), Span::new(1, i + 1, k + 1)));
+            let text = text.chain([Token::new(Tok::Chr('\u{e9}', Catcode::Other), Span::new(1, i + 1, 9))]);
+            let mac = MacroDef {
+                parameter_text: ParameterText { arity: (i % 3) as u8, ..Default::default() },
+                arg_spec: None,
+                replacement_text: text.collect(),
+                long: i % 2 == 0,
+                outer: i % 11 == 0,
+                protected: i % 3 == 0,
+            };
+            env.set(name, Binding::builtin(Meaning::Macro(Rc::new(mac))), true);
+            wrote.push((name, i));
+        }
+        let source = std::env::current_exe().expect("a file");
+        let roots = Roots::new(&[], None, None);
+        let format = Format::capture(&source, &interner, &env, Vec::new(), Vec::new(), &Default::default(), &roots);
+        let files: [Rc<str>; 2] = ["the document".into(), "the kernel".into()];
+        let format = format.expect("captured").with_digests(Some(7), &interner.names(), &files);
+        let format = format.compacted(0).expect("renumbered");
+        let mut bytes = postcard::to_allocvec(&format).expect("encodes");
+        let back: Format = postcard::from_bytes(&bytes).expect("decodes");
+        assert_eq!(back.definitions(), wrote.len());
+        let calls = back.calls();
+        let digests = || -> Vec<(u32, Option<u64>)> {
+            back.macros.iter().map(|(name, mac)| (*name, mac.replacement_text.digest())).collect()
+        };
+        back.names_files(Some(8));
+        assert!(digests().iter().all(|d| d.1.is_none()), "a run that names the files otherwise digests them itself");
+        back.names_files(Some(7));
+        let kept = digests();
+        let (mut names, mut installed) = (Interner::default(), Env::default());
+        back.install(&mut names, &mut installed);
+        // As text: the names are numbered anew.
+        let said = |names: &Interner, m: &MacroDef| {
+            let text: Vec<_> =
+                m.replacement_text.iter().map(|t| (t.cs().map(|s| names.name(s).to_string()), t.span)).collect();
+            format!("{:?} {:?} {:?} {text:?}", m.parameter_text, m.arg_spec, (m.long, m.outer, m.protected))
+        };
+        for &(name, i) in wrote.iter().rev() {
+            let now = names.lookup(interner.name(name)).expect("kept");
+            assert!(installed.meaning(now).as_macro().expect("a macro").replacement_text.unread(), "macro {i}");
+            let (was, is) = (env.meaning(name).clone(), installed.meaning(now).clone());
+            let (was, is) = (was.as_macro().expect("a macro"), is.as_macro().expect("a macro"));
+            assert_eq!(said(&names, is), said(&interner, was), "macro {i}");
+            let digest = codec::text_digest(&is.replacement_text, &names.names(), &files, &[true], &mut Vec::new());
+            assert!(kept.contains(&(now.0, Some(digest))), "macro {i}");
+            let mut called: Vec<Sym> = is.replacement_text.iter().filter_map(|t| t.cs()).collect();
+            called.dedup();
+            let kept = calls.called_by(now).expect("noted").iter().map(|&c| calls.names()[c as usize]);
+            assert_eq!(kept.collect::<Vec<_>>(), called, "macro {i}");
+        }
+        // No count or length is wrong, only what a text says.
+        let text = codec::pack(&format.macros[7].1.replacement_text[..]);
+        let at = bytes.windows(text.len()).position(|w| w == text).expect("the text, packed");
+        bytes[at + text.len() - 1] ^= 1;
+        assert!(postcard::from_bytes::<Format>(&bytes).is_err(), "a broken text is told at once");
+    }
+
+    /// Intuition: a language's patterns are a long text of plain characters, kept as one and not
+    /// as tokens. Pins that the kernel's cache brings back what was stored, characters past ASCII
+    /// and the gaps' digits included: the words break where they broke in the run that read them.
+    #[test]
+    fn a_languages_patterns_survive_the_cache() {
+        use crate::engine::hyph::{hyf, parse_exceptions, parse_patterns};
+        let text: Rc<str> = " .ab1c a1b b2c3d 4cd \u{e9}1d 1d.".into();
+        let (mut interner, mut env) = (Interner::default(), Env::default());
+        interner.intern("only looked up");
+        let name = interner.intern("patterns");
+        env.set(name, Binding { value: Value::Chars(text.clone()), ..Binding::builtin(Meaning::Unknown) }, true);
+        let source = std::env::current_exe().expect("a file");
+        let roots = Roots::new(&[], None, None);
+        let format = Format::capture(&source, &interner, &env, Vec::new(), Vec::new(), &Default::default(), &roots);
+        let format = format.expect("captured").compacted(0).expect("renumbered");
+        let back: Format = postcard::from_bytes(&postcard::to_allocvec(&format).expect("encodes")).expect("decodes");
+        let (mut names, mut installed) = (Interner::default(), Env::default());
+        back.install(&mut names, &mut installed);
+        let Value::Chars(kept) = installed.value(names.lookup("patterns").expect("kept")) else { panic!("a text") };
+        let breaks = |text: &str, word: &str| {
+            let word: Vec<u32> = word.chars().map(|c| c as u32).collect();
+            hyf(&(Rc::new(parse_patterns(text, 0)), parse_exceptions("")), &word)
+        };
+        for word in ["abcd", "ab\u{e9}d", "dcba"] {
+            assert_eq!(breaks(&kept, word), breaks(&text, word), "{word}");
+        }
+        assert!(breaks(&kept, "ab\u{e9}d").contains(&1), "a pattern past ASCII still matches");
     }
 
     /// A name a join left maybe undefined stays so: without its set it

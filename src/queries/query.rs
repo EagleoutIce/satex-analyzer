@@ -2451,13 +2451,11 @@ fn recursion(analysis: &Analysis) -> Vec<Record> {
 
 fn calls(analysis: &Analysis) -> Vec<Record> {
     let mut out = Vec::new();
-    for (i, caller) in analysis.calls.nodes.iter().enumerate() {
-        for &target in &analysis.calls.edges[i] {
-            let mut record = Map::new();
-            record.insert("name".into(), json!(analysis.interner.cs(*caller)));
-            record.insert("callee".into(), json!(analysis.interner.cs(analysis.calls.nodes[target])));
-            out.push(record);
-        }
+    for (caller, callee) in analysis.calls.edges() {
+        let mut record = Map::new();
+        record.insert("name".into(), json!(analysis.interner.cs(caller)));
+        record.insert("callee".into(), json!(analysis.interner.cs(callee)));
+        out.push(record);
     }
     out
 }
@@ -3939,7 +3937,7 @@ fn switch_truth(analysis: &Analysis, name: Sym) -> Option<&'static str> {
 /// A macro that only expands to `\iftrue` or `\iffalse`: a toggle (etoolbox's `\newtoggle`).
 fn macro_switch(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> Option<&'static str> {
     let mac = def.mac.as_ref().filter(|mac| mac.arity() == 0)?;
-    match &*mac.replacement_text {
+    match &mac.replacement_text[..] {
         [one] => switch_truth(analysis, one.cs()?),
         _ => None,
     }
@@ -5872,7 +5870,7 @@ fn redefinition_chain(analysis: &Analysis, def: &crate::analysis::facts::Definit
     }
     // The kernel's own meaning, which a `\let` before any redefinition copies.
     let kernel_body =
-        analysis.kernel.as_ref().and_then(|k| k.meaning(def.name).as_macro().map(|m| m.replacement_text.clone()));
+        analysis.kernel.as_ref().and_then(|k| k.meaning(def.name).as_macro().map(|m| m.replacement_text.rc()));
     let copies: Vec<&Definition> = analysis
         .facts
         .defs
@@ -5887,7 +5885,7 @@ fn redefinition_chain(analysis: &Analysis, def: &crate::analysis::facts::Definit
             .filter(|c| {
                 let b = &c.mac.as_ref().expect("filtered").replacement_text;
                 let original = match from {
-                    Some(f) => f.mac.as_ref().map(|m| &m.replacement_text),
+                    Some(f) => f.mac.as_ref().map(|m| &*m.replacement_text),
                     None => kernel_body.as_ref(),
                 };
                 // `\let` copies the body: the same tokens from the same places. A body replayed
@@ -6350,7 +6348,7 @@ fn def_body(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> St
 /// The texts several paths gave one definition site, when its body is the
 /// one-of token standing for them.
 fn site_alternatives(analysis: &Analysis, mac: Option<&crate::engine::tex::MacroDef>) -> Option<Vec<String>> {
-    let [t] = &*mac?.replacement_text else { return None };
+    let [t] = &mac?.replacement_text[..] else { return None };
     let sym = t.cs()?;
     let name = analysis.interner.name(sym).strip_prefix(crate::analysis::machine::UNKNOWN_NAME)?;
     name.strip_prefix(crate::analysis::machine::explore::ONE_OF)?;
@@ -7335,8 +7333,8 @@ fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>
             }
         }
         let Some(index) = analysis.calls.get(current).filter(|_| depth < MAX_DEPTH) else { continue };
-        for target in &analysis.calls.edges[index] {
-            let callee = analysis.calls.nodes[*target];
+        for &target in analysis.calls.calls(index) {
+            let callee = analysis.calls.name(target as usize);
             if seen.len() >= MAX_VISITED {
                 break;
             }

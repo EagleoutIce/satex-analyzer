@@ -77,7 +77,7 @@ impl Machine<'_> {
             return false;
         }
         let body: Rc<[Token]> = match params {
-            0 => m.replacement_text.clone(),
+            0 => m.replacement_text.rc(),
             _ => {
                 let mut body = Vec::with_capacity(len);
                 for t in m.replacement_text.iter() {

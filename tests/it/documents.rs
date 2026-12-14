@@ -892,7 +892,7 @@ fn cut_widened_fp_read_back_reaches_the_end() {
     assert!(defined(&a, "SatexReachedEnd"), "{}", crate::support::presence(&a, "SatexReachedEnd"));
     assert_eq!(count(&a, "missing-end"), 0, "{:#?}", codes(&a));
     let meaning = a.interner.lookup("l_tmpa_fp").map(|sym| a.env.meaning(sym));
-    let text = meaning.as_ref().and_then(|m| m.as_macro()).map(|m| m.replacement_text.clone()).unwrap_or_default();
+    let text = meaning.as_ref().and_then(|m| m.as_macro()).map(|m| m.replacement_text.rc()).unwrap_or_default();
     let fp = satex::engine::tex::detokenize(&text, &a.interner);
     assert!(fp.starts_with("\\s__fp \\__fp_chk:w "), "the fp lost its shape: {fp}");
 }

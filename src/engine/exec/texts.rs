@@ -74,7 +74,7 @@ impl Machine<'_> {
         let may = self.env.slot(sym)?.may.as_ref()?;
         may.iter()
             .map(|m| m.as_macro().filter(|m| m.parameter_text.items.is_empty() && !m.parameter_text.brace_end))
-            .map(|m| m.map(|m| m.replacement_text.clone()))
+            .map(|m| m.map(|m| m.replacement_text.rc()))
             .collect()
     }
 

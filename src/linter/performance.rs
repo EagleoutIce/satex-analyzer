@@ -184,17 +184,25 @@ fn duplicate_package(report: &mut Report) {
 /// TeX reads as it typesets.
 fn unused_package(report: &mut Report) {
     let analysis = report.analysis();
-    let files = package_files(analysis);
-    // No package loaded, none unused.
-    if files.is_empty() {
+    // The document's own package loads: none of them, none unused.
+    let own = |load: &&crate::analysis::facts::Load| {
+        load.kind.is_package()
+            && load.status == LoadStatus::Read
+            && crate::queries::query::origin(analysis, load.span.file) == "document"
+    };
+    let asked: Vec<(&crate::analysis::facts::Load, Sym)> = (analysis.facts.loads.iter().filter(own))
+        .filter_map(|l| Some((l, analysis.interner.lookup(&l.name)?)))
+        .collect();
+    if asked.is_empty() {
         return;
     }
+    let files = package_files(analysis);
     let consumed = consumed_names(analysis, &files);
     let mut bound: BTreeMap<Sym, BTreeSet<Sym>> = BTreeMap::new();
     let mut acts: BTreeSet<Sym> = BTreeSet::new();
     // which packages' loads read each file, looked up once per binding
     let mut readers: crate::fixed::HashMap<crate::engine::tex::FileId, Vec<Sym>> = crate::fixed::HashMap::default();
-    for (package, read) in &files {
+    for (package, read) in files.iter().filter(|(package, _)| asked.iter().any(|(_, name)| name == *package)) {
         read.iter().for_each(|f| readers.entry(*f).or_default().push(*package));
     }
     // the font values the text was set in (`T1`, `lmr`, `m`, `n`): a package that set a default to one
@@ -218,8 +226,9 @@ fn unused_package(report: &mut Report) {
         }
         _ => false,
     };
-    for sym in analysis.env.bound() {
-        let Some(binding) = analysis.env.slot(sym) else { continue };
+    for (i, binding) in analysis.env.slots.iter().enumerate() {
+        let Some(binding) = binding else { continue };
+        let sym = Sym(i as u32);
         let Some(file) = binding.defs.last().and_then(|&n| analysis.graph.vertex(n)).map(|v| v.span.file) else {
             continue;
         };
@@ -237,14 +246,7 @@ fn unused_package(report: &mut Report) {
             }
         }
     }
-    for load in &analysis.facts.loads {
-        if !load.kind.is_package()
-            || load.status != LoadStatus::Read
-            || crate::queries::query::origin(analysis, load.span.file) != "document"
-        {
-            continue;
-        }
-        let Some(package) = analysis.interner.lookup(&load.name) else { continue };
+    for (load, package) in asked {
         let Some(names) = bound.get(&package) else { continue };
         if acts.contains(&package) || names.iter().any(|n| consumed.contains(n)) {
             continue;
@@ -317,14 +319,14 @@ fn consumed_names(
     let body: crate::fixed::HashSet<Sym> =
         analysis.facts.expansions.iter().filter(own).filter(in_body).map(|e| e.name).collect();
     let graph = &analysis.calls;
-    let mut reached = vec![false; graph.nodes.len()];
-    let mut queue: Vec<usize> = (0..graph.nodes.len()).filter(|&i| body.contains(&graph.nodes[i])).collect();
+    let mut reached = vec![false; graph.len()];
+    let mut queue: Vec<usize> = body.iter().filter_map(|&name| graph.get(name)).collect();
     while let Some(i) = queue.pop() {
         if !std::mem::replace(&mut reached[i], true) {
-            queue.extend(graph.edges[i].iter().copied().filter(|&j| !reached[j]));
+            queue.extend(graph.calls(i).iter().map(|&j| j as usize).filter(|&j| !reached[j]));
         }
     }
-    let called = (0..graph.nodes.len()).filter(|&i| reached[i]).map(|i| graph.nodes[i]);
+    let called = reached.iter().enumerate().filter(|r| *r.1).map(|(i, _)| graph.name(i));
     let read_by_packages: crate::fixed::HashSet<crate::engine::tex::FileId> =
         packages.values().flatten().copied().collect();
     let outside = |from: crate::engine::env::NodeId| {

@@ -55,8 +55,10 @@ impl<'a> Machine<'a> {
         // every diagnostic that names one, so both are named by their
         // directory as well.
         let mut short = base_name(&path).to_string();
-        if self.out.files.iter().any(|f| base_name(&f.path) == short) {
-            for other in self.out.files.iter_mut().filter(|f| base_name(&f.path) == short) {
+        // The ending first: every file asks this of every other.
+        let named = |f: &FileInfo| f.path.ends_with(&short) && base_name(&f.path) == short;
+        if self.out.files.iter().any(named) {
+            for other in self.out.files.iter_mut().filter(|f| named(f)) {
                 other.short = qualified_name(&other.path);
             }
             short = qualified_name(&path);

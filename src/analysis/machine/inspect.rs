@@ -24,7 +24,7 @@ fn value(v: &Value) -> Json {
         Value::Glue(_) | Value::Num { quantity: Quantity::Glue, .. } => Ty::Glue,
         Value::MuGlue(_) | Value::Num { quantity: Quantity::MuGlue, .. } => Ty::MuGlue,
         Value::GlueNum { .. } => Ty::Quantity,
-        Value::Toks(_) => Ty::Text,
+        Value::Toks(_) | Value::Chars(_) => Ty::Text,
         _ => Ty::Top,
     };
     let known = match v {

@@ -482,7 +482,7 @@ fn unguarded_recursion(report: &mut Report) {
         let mut reached: Vec<Sym> = called(analysis, text, cycle);
         let mut at = 0;
         while let Some(&next) = reached.get(at).filter(|&&next| next != def.name) {
-            let text = analysis.env.meaning(next).as_macro().map(|m| m.replacement_text.clone());
+            let text = analysis.env.meaning(next).as_macro().map(|m| m.replacement_text.rc());
             for further in text.iter().flat_map(|t| called(analysis, t, cycle)) {
                 if !reached.contains(&further) {
                     reached.push(further);
@@ -590,7 +590,7 @@ fn reaches_test(
     while let Some(next) = work.pop().filter(|_| !answer) {
         let meaning = analysis.env.meaning(next);
         answer = meaning.prim().is_some_and(is_test);
-        let text = meaning.as_macro().map(|m| m.replacement_text.clone());
+        let text = meaning.as_macro().map(|m| m.replacement_text.rc());
         work.extend(text.iter().flat_map(|t| t.iter()).filter_map(|t| t.cs()).filter(|&cs| seen.insert(cs)));
     }
     known.insert(name, answer);

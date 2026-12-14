@@ -384,8 +384,8 @@ fn an_fp_eval_of_an_unknown_integer_covers_its_digits() {
     let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
     let y = a.interner.lookup("y").and_then(|sym| a.env.slot(sym)).expect("\\y is defined");
     let texts: Vec<_> = match &y.may {
-        Some(may) => may.iter().filter_map(|m| m.as_macro()).map(|m| m.replacement_text.clone()).collect(),
-        None => y.meaning.as_macro().map(|m| m.replacement_text.clone()).into_iter().collect(),
+        Some(may) => may.iter().filter_map(|m| m.as_macro()).map(|m| m.replacement_text.rc()).collect(),
+        None => y.meaning.as_macro().map(|m| m.replacement_text.rc()).into_iter().collect(),
     };
     let spelled: Vec<String> = texts.iter().map(|t| satex::engine::tex::detokenize(t, &a.interner)).collect();
     assert!(!spelled.iter().any(|t| t.contains("ExplSyntaxOff")), "an arm read past the body: {spelled:?}");
