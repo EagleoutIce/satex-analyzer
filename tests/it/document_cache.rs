@@ -1118,3 +1118,83 @@ fn the_findings_come_before_the_checkpoints_are_written() {
     assert!(findings < wrote, "the findings come before the write: {out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A TeX tree of its own with a document next to it, linted by one process after another over
+/// one cache.
+struct Tree(PathBuf);
+
+impl Tree {
+    fn new(name: &str) -> Tree {
+        let dir = project(name);
+        std::fs::create_dir_all(dir.join("texmf/tex/latex/base")).unwrap();
+        for at in ["generic/aa", "latex/pack/deep/er"] {
+            std::fs::create_dir_all(dir.join("texmf/tex").join(at)).unwrap();
+        }
+        std::fs::write(dir.join("doc.tex"), "\\catcode`\\{=1 \\catcode`\\}=2 \\input mark \\mark\n").unwrap();
+        Tree(dir)
+    }
+
+    /// Writes `mark.tex` below `tex/`: it defines `\mark` as a call of `\⟨says⟩`, undefined.
+    fn put(&self, at: &str, says: &str) {
+        std::fs::write(self.0.join("texmf/tex").join(at).join("mark.tex"), format!("\\def\\mark{{\\{says}}}\n"))
+            .unwrap();
+    }
+
+    fn remove(&self, at: &str) {
+        std::fs::remove_file(self.0.join("texmf/tex").join(at).join("mark.tex")).unwrap();
+    }
+
+    /// Which `mark.tex` a new process reads: what its `\mark` calls, `none` without the file.
+    fn read(&self) -> &'static str {
+        let out = crate::support::satex()
+            .args(["--set", "kernel=none", "--set", "engine=pdftex", "--set", "texmf.bundle=texmf"])
+            .args(["--set", "texmf.kpsewhich=false", "--set", "texmf.fallback=false", "lint", "-f", "doc.tex"])
+            .env("SATEX_CACHE", self.0.join("cache"))
+            .current_dir(&self.0)
+            .output()
+            .expect("satex starts");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        match () {
+            _ if text.contains("fromlatex") => "latex",
+            _ if text.contains("fromgeneric") => "generic",
+            _ if text.contains("mark") => "none",
+            _ => panic!("{text}{}", String::from_utf8_lossy(&out.stderr)),
+        }
+    }
+}
+
+/// Intuition: a tree without an `ls-R` is what its directories hold now, so a file that comes or
+/// goes deep in it counts at the next run. `tex/latex` goes before `tex/generic`.
+/// Pins an index and a stored run trusted while `tex/` itself had its old time: a package put
+/// into an existing folder of `~/texmf` stayed missing, and one removed hid its namesake.
+#[test]
+fn a_tree_without_ls_r_is_read_as_it_is_now() {
+    let tree = Tree::new("tree-walked");
+    assert_eq!(tree.read(), "none");
+    tree.put("generic/aa", "fromgeneric");
+    assert_eq!(tree.read(), "generic", "a file that came is missing");
+    tree.put("latex/pack/deep/er", "fromlatex");
+    assert_eq!(tree.read(), "latex", "a file that came deeper is missing");
+    assert_eq!(tree.read(), "latex");
+    tree.remove("latex/pack/deep/er");
+    assert_eq!(tree.read(), "generic", "a file that went hides its namesake");
+    tree.remove("generic/aa");
+    assert_eq!(tree.read(), "none", "a file that went is still read");
+}
+
+/// Intuition: kpathsea trusts an `ls-R`: what it does not name is not there, whatever the
+/// directories hold, until `mktexlsr` writes it again. An `ls-R` that comes takes over.
+#[test]
+fn a_tree_with_ls_r_is_what_it_lists() {
+    let tree = Tree::new("tree-listed");
+    let ls_r = tree.0.join("texmf/ls-R");
+    std::fs::write(&ls_r, "./tex/generic/aa:\n").unwrap();
+    assert_eq!(tree.read(), "none");
+    tree.put("generic/aa", "fromgeneric");
+    assert_eq!(tree.read(), "none", "a file the ls-R does not name was found");
+    std::fs::write(&ls_r, "./tex/generic/aa:\nmark.tex\n").unwrap();
+    assert_eq!(tree.read(), "generic", "the new ls-R was not read");
+    std::fs::remove_file(&ls_r).unwrap();
+    tree.put("latex/pack/deep/er", "fromlatex");
+    assert_eq!(tree.read(), "latex", "the tree lost its ls-R and was not walked");
+}

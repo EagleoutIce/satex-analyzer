@@ -16,7 +16,7 @@ use crate::project::overlay::Read;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from the interpreter's [`format::cache_key`].
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// Most bytes of the project's texts a stored run keeps ([`Head::texts`]).
 const TEXTS_MAX: usize = 8 << 20;
@@ -74,8 +74,8 @@ struct Head {
     /// The project files the run read, as it read them: where an edit that only touches comments
     /// is told from any other ([`comment_edits`]).
     texts: Vec<(String, String)>,
-    /// Each tree's stamp ([`crate::caches::distribution::stamps_for`]).
-    trees: Vec<(String, u64, u64)>,
+    /// What each tree was indexed from ([`crate::caches::distribution::stamps_for`]).
+    trees: Vec<crate::caches::distribution::TreeStamp>,
     /// What the run read or looked for outside its own output.
     reads: Vec<Read>,
     /// Set for a build to go on with, not to serve.
@@ -201,12 +201,12 @@ fn serve(
     if label.version != VERSION {
         return Err(none("stored by another version".into()));
     }
-    let roots: Vec<PathBuf> = head.trees.iter().map(|(root, ..)| PathBuf::from(root)).collect();
+    let trees = head.trees.iter().all(crate::caches::distribution::TreeStamp::stands);
     let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();
     let changed = head.text != text || !stale.is_empty();
     let why = match () {
         _ if head.version != VERSION || head.key != key => Some("the settings changed".to_string()),
-        _ if crate::caches::distribution::stamps_for(&roots) != head.trees => Some("the installation changed".into()),
+        _ if !trees => Some("the installation changed".into()),
         _ if changed => Some(match stale.first() {
             Some(read) => format!("{} changed", read.path.display()),
             None => "the text changed".to_string(),
@@ -215,8 +215,7 @@ fn serve(
     }
     .or_else(|| measure.then(|| "`--stats` measures a run".to_string()));
     // An edit of comments alone leaves the run as it was ([`comment_edits`]).
-    let same =
-        head.version == VERSION && head.key == key && crate::caches::distribution::stamps_for(&roots) == head.trees;
+    let same = head.version == VERSION && head.key == key && trees;
     let by_comments = same && changed && named && !measure && head.pending.is_none();
     let edited = by_comments.then(|| comment_edits(&head, &stale)).flatten();
     if let Some(why) = why.filter(|_| edited.is_none()) {
@@ -389,7 +388,7 @@ impl Recording {
             key: self.key,
             text: self.text,
             texts,
-            trees: crate::caches::distribution::stamps_for(&analysis.distribution.roots),
+            trees: crate::caches::distribution::stamps_for(&analysis.distribution.roots, None),
             reads,
             pending: pending.clone(),
             files: std::mem::take(&mut analysis.build_files),

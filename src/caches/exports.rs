@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::fixed::{HashMap, HashSet};
 
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Exports {
     version: u32,
-    stamps: Vec<(String, u64, u64)>,
+    stamps: Vec<crate::caches::distribution::TreeStamp>,
     definers: Vec<String>,
     pub files: Vec<String>,
     /// Name (no backslash) to defining files.
@@ -179,7 +179,7 @@ pub fn definers(analysis: &crate::analysis::machine::Analysis, extra: &[String])
 impl Exports {
     /// The index for `roots`, cached while the trees are unchanged.
     pub fn of(roots: &[PathBuf], cache: Option<&Path>, definers: &[String]) -> Exports {
-        let stamps = crate::caches::distribution::stamps_for(roots);
+        let stamps = crate::caches::distribution::stamps_for(roots, cache);
         let file = cache.map(|dir| {
             let joined: String = roots.iter().map(|r| r.display().to_string()).collect();
             dir.join(format!("exports-v{VERSION}-{:08x}.postcard", crate::caches::format::digest(joined.as_bytes())))

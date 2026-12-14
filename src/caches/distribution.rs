@@ -132,7 +132,7 @@ pub fn names_with(roots: &[PathBuf], dir: &str, ext: &str) -> Vec<String> {
         "tex" => index_for(roots, None).0.tex.iter().map(|(name, _)| name.to_string()).collect(),
         _ => {
             let mut tree = HashMap::default();
-            roots.iter().for_each(|root| walk(&root.join(dir), &mut tree));
+            roots.iter().for_each(|root| walk(&root.join(dir), &mut tree, None));
             tree.into_keys().collect()
         }
     };
@@ -150,7 +150,7 @@ pub fn tex_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
 pub fn file_under(roots: &[PathBuf], dir: &str, name: &str) -> Option<PathBuf> {
     roots.iter().find_map(|root| {
         let mut tree = HashMap::default();
-        walk(&root.join(dir), &mut tree);
+        walk(&root.join(dir), &mut tree, None);
         tree.remove(name).map(|(_, path)| path)
     })
 }
@@ -200,6 +200,10 @@ pub fn locate(request: &Request) -> (Vec<PathBuf>, Discovery) {
 pub fn discover(request: &Request) -> Trees {
     let cache = request.cache.then(|| request.cache_dir.clone().or_else(default_cache_dir)).flatten();
     let (roots, discovery) = roots_for(request, cache.as_deref());
+    // A process outlives its trees' files: what it kept is checked once per run, here.
+    if let Ok(mut entries) = cache_entries().lock() {
+        entries.retain(|(known, index)| known != &roots || index.stamps.iter().all(TreeStamp::stands));
+    }
     let (index, index_cached) = index_for(&roots, cache.as_deref());
     let index_cache = cache.as_deref().map(|dir| index_cache_file(dir, &roots));
     let distribution = Distribution {
@@ -392,26 +396,45 @@ struct Files {
     /// The fonts of the trees with an `ls-R`. One without is walked when a font is asked for:
     /// its stamp does not show that one came.
     fonts: Table,
+    /// What each tree was indexed from.
+    stamps: Vec<TreeStamp>,
 }
 
 type Index = Arc<Files>;
 
-/// The stamp of what a tree was indexed from, so that a cached index is
-/// discarded once the installation changes.
-fn tree_stamp(root: &Path) -> (u64, u64) {
-    stamp(&root.join("ls-R")).or_else(|| stamp(&root.join("tex"))).unwrap_or((0, 0))
+/// What a tree was indexed from, so that an index is discarded once the installation changes:
+/// its `ls-R`, which kpathsea trusts, or without one every directory that was listed. A file
+/// that comes or goes changes its own directory's time alone, so each has its stamp; checking
+/// them lists none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TreeStamp {
+    root: String,
+    ls_r: (u64, u64),
+    directories: Vec<(String, (u64, u64))>,
+}
+
+/// [`stamp`], and zeros for what is not there.
+fn stamp_or_none(path: &Path) -> (u64, u64) {
+    stamp(path).unwrap_or_default()
+}
+
+impl TreeStamp {
+    /// Whether the tree is as it was indexed.
+    pub(crate) fn stands(&self) -> bool {
+        stamp_or_none(&Path::new(&self.root).join("ls-R")) == self.ls_r
+            && self.directories.iter().all(|(directory, then)| stamp_or_none(Path::new(directory)) == *then)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct CachedIndex {
     version: u32,
-    stamps: Vec<(String, u64, u64)>,
     files: Files,
 }
 
 /// Part of the cache file name, so an index written by an older encoding is
 /// simply a different file.
-const INDEX_VERSION: u32 = 3;
+const INDEX_VERSION: u32 = 4;
 
 fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
     let joined: Vec<u8> = roots.iter().flat_map(|r| r.as_os_str().as_encoded_bytes().to_vec()).collect();
@@ -419,24 +442,21 @@ fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
     dir.join(format!("index-{tree}-v{INDEX_VERSION}-{:08x}.postcard", digest(&joined)))
 }
 
-pub(crate) fn stamps_for(roots: &[PathBuf]) -> Vec<(String, u64, u64)> {
-    roots
-        .iter()
-        .map(|root| {
-            let (size, modified) = tree_stamp(root);
-            (root.display().to_string(), size, modified)
-        })
-        .collect()
+/// What the index of `roots` was made from.
+pub(crate) fn stamps_for(roots: &[PathBuf], cache: Option<&Path>) -> Vec<TreeStamp> {
+    index_for(roots, cache).0.stamps.clone()
 }
 
 fn read_cached_index(dir: &Path, roots: &[PathBuf]) -> Option<Files> {
     let bytes = std::fs::read(index_cache_file(dir, roots)).ok()?;
     let cached: CachedIndex = postcard::from_bytes(&bytes).ok()?;
-    (cached.version == INDEX_VERSION && cached.stamps == stamps_for(roots)).then_some(cached.files)
+    let stamps = &cached.files.stamps;
+    let same = stamps.iter().map(|s| Path::new(&s.root)).eq(roots.iter().map(PathBuf::as_path));
+    (cached.version == INDEX_VERSION && same && stamps.iter().all(TreeStamp::stands)).then_some(cached.files)
 }
 
 fn write_cached_index(dir: &Path, roots: &[PathBuf], files: Files) -> Files {
-    let cached = CachedIndex { version: INDEX_VERSION, stamps: stamps_for(roots), files };
+    let cached = CachedIndex { version: INDEX_VERSION, files };
     if let Ok(bytes) = postcard::to_allocvec(&cached)
         && std::fs::create_dir_all(dir).is_ok()
     {
@@ -468,21 +488,29 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
     let (mut tex, mut fonts) = <(HashMap<_, Vec<PathBuf>>, HashMap<_, Vec<PathBuf>>)>::default();
     // Later roots must not shadow earlier ones, so they are read in order and
     // each adds its path after the earlier ones'.
+    let mut stamps = Vec::new();
     for root in roots {
         let mut tree: HashMap<String, (u8, PathBuf)> = HashMap::default();
+        // Stamped before it is read: what changes meanwhile shows at the next check.
+        let mut stamp = TreeStamp {
+            root: root.display().to_string(),
+            ls_r: stamp_or_none(&root.join("ls-R")),
+            directories: Vec::new(),
+        };
         match std::fs::read_to_string(root.join("ls-R")) {
             Ok(text) => {
                 let mut listed: HashMap<String, PathBuf> = HashMap::default();
                 read_ls_r(root, &text, &mut tree, &mut listed);
                 listed.into_iter().for_each(|(name, path)| fonts.entry(name).or_default().push(path));
             }
-            Err(_) => walk(&root.join("tex"), &mut tree),
+            Err(_) => walk(&root.join("tex"), &mut tree, Some(&mut stamp.directories)),
         }
+        stamps.push(stamp);
         for (name, (_, path)) in tree {
             tex.entry(name).or_default().push(path);
         }
     }
-    let files = Files { tex: Table::new(tex), fonts: Table::new(fonts) };
+    let files = Files { tex: Table::new(tex), fonts: Table::new(fonts), stamps };
     let files = match cache {
         Some(dir) => write_cached_index(dir, roots, files),
         None => files,
@@ -569,8 +597,21 @@ fn read_ls_r(
 /// Deep enough for `tex/latex/<bundle>/<package>/<file>` and then some.
 const MAX_WALK_DEPTH: usize = 8;
 
-/// Index a tree that ships no `ls-R`.
-fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>) {
+/// Index a tree that ships no `ls-R`. `stamps` gets each directory listed, and `directory`
+/// itself where there is none.
+fn walk(
+    directory: &Path,
+    index: &mut HashMap<String, (u8, PathBuf)>,
+    mut stamps: Option<&mut Vec<(String, (u64, u64))>>,
+) {
+    let mut listed = |path: &Path| {
+        if let Some(stamps) = &mut stamps {
+            stamps.push((path.display().to_string(), stamp_or_none(path)));
+        }
+    };
+    if !directory.is_dir() {
+        listed(directory);
+    }
     // `offer` keeps the first path of a rank, so an unsorted walk would let
     // the directory order decide which `foo.sty` of two the run reads.
     for entry in walkdir::WalkDir::new(directory)
@@ -578,8 +619,13 @@ fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>) {
         .sort_by_file_name()
         .into_iter()
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_file())
     {
+        if entry.file_type().is_dir() {
+            listed(entry.path());
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
         let Some(name) = entry.file_name().to_str() else { continue };
         // The directory directly under `tex` names the format whose files it
         // holds, and so gives the whole subtree its rank.
@@ -792,6 +838,27 @@ mod tests {
         assert_eq!(trees.get_under("pack/thumbnails/x.jpeg"), Some(at.join("x.jpeg")));
         assert_eq!(trees.get_under("nails/x.jpeg"), None);
         assert_eq!(trees.get_under("../thumbnails/x.jpeg"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: a process that stays (the language server, `--watch`) sees a file that came to
+    /// or went from a tree without an `ls-R` at its next run. Pins the index it kept in memory
+    /// and never checked again; a tree that did not change keeps it.
+    #[test]
+    fn a_kept_index_is_checked_at_the_next_run() {
+        let dir = std::env::temp_dir().join(format!("satex-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (deep, other) = (dir.join("tex/latex/a/b/x.sty"), dir.join("tex/generic/c/x.sty"));
+        [&deep, &other].iter().for_each(|f| std::fs::create_dir_all(f.parent().unwrap()).unwrap());
+        let look = || discover(&Request { roots: vec![dir.clone()], ..Request::default() });
+        let first = look();
+        assert!(first.get("x.sty").is_none() && Arc::ptr_eq(&first.index, &look().index));
+        std::fs::write(&other, "").unwrap();
+        assert_eq!(look().get("x.sty").as_ref(), Some(&other));
+        std::fs::write(&deep, "").unwrap();
+        assert_eq!(look().get("x.sty").as_ref(), Some(&deep));
+        std::fs::remove_file(&deep).unwrap();
+        assert_eq!(look().get("x.sty").as_ref(), Some(&other));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
