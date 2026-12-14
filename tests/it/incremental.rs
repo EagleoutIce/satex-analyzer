@@ -2852,6 +2852,7 @@ fn a_build_whose_first_run_interprets_the_kernel_rejoins_as_one_that_loads_it() 
 /// (`rejoin` off, on) what the build said, its graph and facts, its final vertex count and the
 /// steps the last rejoin skipped, with the build's runs and those seeded, and per rerun the
 /// last run's states it kept to meet. `apart` bounds the graph a rejoin renumbers.
+#[allow(clippy::type_complexity)]
 fn thesis(
     rejoin: bool,
     apart: u32,

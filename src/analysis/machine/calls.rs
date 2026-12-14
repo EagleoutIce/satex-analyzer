@@ -141,6 +141,7 @@ pub(crate) struct MemoStart {
     place: Option<Span>,
     /// Where an occurrence made now stands ([`Machine::occurrences_move`]): the raise, the place
     /// it raises at, the file call's command and the package.
+    #[allow(clippy::type_complexity)]
     occ: (Raise, Option<Span>, Option<(Sym, Span)>, Option<Sym>),
 }
 
@@ -327,7 +328,7 @@ pub(super) fn is_text(t: &Token) -> bool {
 
 /// An order on places.
 fn span_key(s: Span) -> (crate::engine::tex::FileId, u32, u32) {
-    (s.file, s.line as u32, s.col as u32)
+    (s.file, s.line, s.col)
 }
 
 /// Where a kept effect's run had its arguments' tokens, and where a call now has them.
@@ -1154,6 +1155,7 @@ pub(crate) struct CallRuns {
     /// A clean run on known arguments read only precise values: its arguments' key and what it
     /// read, with their stamps. While none of those is written, a call on the same arguments
     /// runs the same way and keeps no run either, so it opens no record.
+    #[allow(clippy::type_complexity)]
     precise: Option<(u64, Box<[(Sym, u64)]>)>,
 }
 
@@ -2749,12 +2751,9 @@ impl Machine<'_> {
                 Some(sieve.candidates(|sym, value| read_print(value, env.peek(sym))))
             }
         };
-        let Some(at) = kept
+        let at = kept
             .iter()
-            .rposition(|m| fits.as_ref().is_none_or(|f| f.contains(&Rc::as_ptr(m))) && self.stands(m, args, stand))
-        else {
-            return None;
-        };
+            .rposition(|m| fits.as_ref().is_none_or(|f| f.contains(&Rc::as_ptr(m))) && self.stands(m, args, stand))?;
         let mut memo = kept[at].clone();
         if memo.carried {
             let carry = self.memo_carry.clone()?;
@@ -2831,7 +2830,7 @@ impl Machine<'_> {
         if self.env.written_since(start.assignments).is_none() || self.facts_mine(start.facts) {
             return None;
         }
-        let Some((reads, kinds, pre, [globals, locals])) = self.env.memo_since(start.mark) else { return None };
+        let (reads, kinds, pre, [globals, locals]) = self.env.memo_since(start.mark)?;
         let fold = self.call_recs.iter().all(|r| r.reads <= rec.reads);
         let logged = self.env.reads_since(rec.reads, fold);
         // What it assigned outside the groups it left open, then in each.
@@ -2860,7 +2859,7 @@ impl Machine<'_> {
             }
             // Unbound again, or written both globally and locally: no one
             // assignment says that at another group level.
-            let Some(now) = self.env.peek(sym.0).cloned() else { return None };
+            let now = self.env.peek(sym.0).cloned()?;
             let (global, local) = (globals.binary_search(&sym.0).is_ok(), locals.binary_search(&sym.0).is_ok());
             // Written both ways, the global write last: it holds at every level (tex.web
             // § 283), whatever the local one saved. A local one after it saved the global
@@ -2872,7 +2871,7 @@ impl Machine<'_> {
                 return None;
             }
             if global && local && !last_global {
-                let Some(saved) = self.env.saved_global(sym.0).filter(|_| opens.groups.is_empty()) else { return None };
+                let saved = self.env.saved_global(sym.0).filter(|_| opens.groups.is_empty())?;
                 writes[0].push((sym, saved, true));
             } else if !global && !local {
                 return None;
@@ -2906,9 +2905,7 @@ impl Machine<'_> {
         };
         // A name read for its kind and written since: what it held before had that kind.
         let kind = crate::engine::env::kind_of;
-        let Some(kinds) = kinds.into_iter().map(|sym| Some((sym, kind(held(sym))?))).collect::<Option<Vec<_>>>() else {
-            return None;
-        };
+        let kinds = kinds.into_iter().map(|sym| Some((sym, kind(held(sym))?))).collect::<Option<Vec<_>>>()?;
         // One copy per name and assignment, shared by every kept effect that read it so.
         let reads: Vec<_> = reads
             .into_iter()

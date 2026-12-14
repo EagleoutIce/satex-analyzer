@@ -157,6 +157,7 @@ pub mod codec {
     /// A packed list being read, in the numbers of the run that reads it.
     pub struct Unpacker<'a> {
         bytes: &'a [u8],
+        #[allow(clippy::type_complexity)]
         tables: Option<(&'a [Sym], &'a [FileId], &'a HashMap<Span, Span>)>,
         here: Span,
     }

@@ -3937,7 +3937,8 @@ impl Corr {
             // Per merged row: the old row it began as, and the row. A name whose join
             // left a binding outside its class is compared by binding from then on.
             // While no name is, a row's classes are its key.
-            let (mut rows, mut dirty): (Vec<(usize, Vec<Option<Binding>>)>, _) = (Vec::new(), vec![false; cls.len()]);
+            let mut rows: Vec<(usize, Vec<Option<Binding>>)> = Vec::new();
+            let mut dirty = vec![false; cls.len()];
             let mut keyed: crate::fixed::LookupMap<Vec<u32>, usize> = Default::default();
             for (i, mut row) in std::mem::take(&mut self.arms).into_iter().enumerate() {
                 row.remove(drop);

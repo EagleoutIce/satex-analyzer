@@ -281,6 +281,7 @@ impl<'a> Machine<'a> {
     }
 
     /// [`Machine::count_expansion`], giving what `f` reads of the site as counted: no second lookup.
+    #[allow(clippy::too_many_arguments)]
     fn count_site<R>(
         &mut self,
         name: Sym,

@@ -110,7 +110,8 @@ fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
                         .map(|(i, j)| (x.interner.name(g.nodes[i]), x.interner.name(g.nodes[j])))
                         .collect();
                     let mut nodes: Vec<&str> = g.nodes.iter().map(|&n| x.interner.name(n)).collect();
-                    (edges.sort_unstable(), nodes.sort_unstable());
+                    edges.sort_unstable();
+                    nodes.sort_unstable();
                     (nodes, edges)
                 }),
             ),
@@ -813,6 +814,7 @@ fn an_edit_inside_a_comment_serves_the_stored_run() {
     std::fs::write(dir.join("part.tex"), "Input text. % another note\nMore text.\n").expect("part.tex");
     let (hit, _) = after_edit(&dir, &cfg, |s| s.to_string());
     assert!(!hit, "a word of the input");
+    #[allow(clippy::type_complexity)]
     let cases: [(&str, fn(&str) -> String); 6] = [
         ("a word", |s| s.replace("Body", "Other body")),
         ("a verbatim line", |s| s.replace("raw % not a comment", "raw % not a comment, changed")),

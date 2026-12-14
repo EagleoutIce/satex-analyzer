@@ -111,9 +111,11 @@ fn environment() -> Vec<(String, String)> {
     vars
 }
 
+pub type Judge = fn(&Analysis, &Path, &str, &str) -> bool;
+
 /// Whether a run stands for the second text of a file as for the first, which it read: the language
 /// server's rule for an edit (`lsp::output_fresh`), a layer above. Not set, every edit makes a run.
-pub static JUDGE: std::sync::OnceLock<fn(&Analysis, &Path, &str, &str) -> bool> = std::sync::OnceLock::new();
+pub static JUDGE: std::sync::OnceLock<Judge> = std::sync::OnceLock::new();
 
 /// The served analysis, or the recording a run makes, for `source` at `path`.
 pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup {

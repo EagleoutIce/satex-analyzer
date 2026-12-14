@@ -175,7 +175,7 @@ impl Machine<'_> {
                 // The pieces in place of the one box (tex.web § 1196: a math node on either side).
                 if let (Some(pieces), Some(n)) = (&pieces, &mut *self.natural) {
                     n.para.items = items;
-                    let mut items = n.para.items;
+                    let mut items = items;
                     for &k in pieces {
                         self.kp_push(&mut items, k);
                     }

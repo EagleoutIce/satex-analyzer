@@ -3170,6 +3170,7 @@ impl Machine<'_> {
         Ok((provisional, shift, known, syms))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_segment(
         &mut self,
         node: &Node,

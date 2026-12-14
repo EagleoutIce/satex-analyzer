@@ -1406,6 +1406,7 @@ impl Machine<'_> {
             || self.expansion_sites.get(&(span, sym)).is_some_and(|site| site.progress == progress)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fast_call(
         &mut self,
         lists: &mut Lists,

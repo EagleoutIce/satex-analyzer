@@ -204,7 +204,7 @@ enum Report {
     Files(Vec<(PathBuf, Option<String>)>),
     /// Encoded as the document cache stores it, where running it again may not fit the time
     /// left or its files are not at hand (a run an earlier process left).
-    Encoded(Encoded),
+    Encoded(Box<Encoded>),
 }
 
 /// [`Report::Encoded`].
@@ -233,7 +233,8 @@ impl Report {
             crate::util::progress::note!("satex: build run kept as its report, {mib} MiB in {took:.2}s");
         }
         let (timings, hot) = (std::mem::take(&mut a.timings), a.hot.take());
-        Some(Report::Encoded(Encoded { bytes, timings, started: a.started, caching: a.caching, hot, run: a.run }))
+        let encoded = Encoded { bytes, timings, started: a.started, caching: a.caching, hot, run: a.run };
+        Some(Report::Encoded(Box::new(encoded)))
     }
 }
 
@@ -1441,9 +1442,9 @@ impl Input {
     #[inline(never)]
     fn log_from(&mut self, i: usize) {
         let Trail { entries, low, spare, .. } = &mut self.2;
-        for j in i..*low {
+        for (j, frame) in self.0.iter().enumerate().take(*low).skip(i) {
             // A put-back list is copied into a spare one: they change on nearly every read.
-            let frame = match &self.0[j] {
+            let frame = match frame {
                 Frame::Returned(toks) => {
                     let mut copy = spare.pop().unwrap_or_default();
                     copy.extend_from_slice(toks);
@@ -2720,6 +2721,7 @@ pub struct Machine<'a> {
     /// since its end: only ends of groups that deep may restore one ([`Machine::letters`]).
     letters_depth: Option<usize>,
     /// `\@currenvir`'s name and its last text as a string: read at every group end.
+    #[allow(clippy::type_complexity)]
     pub(crate) currenvir: (Option<Sym>, Option<(Rc<MacroDef>, Rc<str>)>),
     /// Replaces `Config::max_steps` while the format is being read.
     budget: Option<u64>,
@@ -2846,6 +2848,7 @@ pub struct Machine<'a> {
     memo_uses_base: usize,
     /// Parts of `memo_uses` a kept run took once each, by start: their end and those uses,
     /// so a recording around it counts the part, not its entries ([`Machine::uses_since`]).
+    #[allow(clippy::type_complexity)]
     memo_use_parts: std::collections::BTreeMap<usize, (usize, Rc<[(calls::Use, u32)]>)>,
     /// Per hash of a use, where it was last logged: a use met again past the latest
     /// recording's start adds to that entry ([`Machine::note_use`]).
@@ -3031,6 +3034,7 @@ pub struct Machine<'a> {
     pub(crate) built_name: Option<(Sym, Span)>,
     /// The file call each open file was pushed under: when the file ends,
     /// the call that read it is the file call again.
+    #[allow(clippy::type_complexity)]
     file_calls: Kept<Vec<(FileId, Option<(Sym, Span)>)>>,
     /// The lines `\write`s handed files and the names body calls read,
     /// related once the run ends (`observe::relate`).
@@ -3411,7 +3415,8 @@ mod scans_save {
         live.last_mut().expect("three").tail.push(acc("g").tail[0]);
         live.save_into(&mut mine, (1, 2));
         assert_eq!(texts(&mine), ["ab", "cd", "efg"]);
-        (live.pop(), live.pop(), live.push(acc("xy")));
+        live.truncate(live.len() - 2);
+        live.push(acc("xy"));
         live.save_into(&mut mine, (2, 3));
         assert_eq!(texts(&mine), ["ab", "xy"]);
         live.iter_mut().for_each(|a| a.tail.push(acc("z").tail[0]));
@@ -3560,7 +3565,9 @@ fn own_scans(mine: &mut Vec<Accum>, live: &[Accum], from: usize) {
     SPARE_SCANS.with_borrow_mut(|spare| {
         while mine.len() > live.len() {
             let mut a = mine.pop().expect("longer");
-            (a.chunks.clear(), a.tail.clear(), a.paired.clear());
+            a.chunks.clear();
+            a.tail.clear();
+            a.paired.clear();
             spare.push(a);
         }
         let n = mine.len();
