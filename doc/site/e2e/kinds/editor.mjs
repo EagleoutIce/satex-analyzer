@@ -336,7 +336,7 @@ export async function hoversteady(p, sc) {
   if (same || hidden) fail(`the resting card flickered: ${same} rewrites of the same text, ${hidden} hides (of ${writes} writes)`);
   const buttons = await p.eval(`[...(${card})?.querySelectorAll('button[data-fix]') ?? []].map((b) => b.textContent)`);
   res.info.buttons = buttons;
-  if (!buttons.some((b) => /^Ignore \S+ here$/.test(b)) || !buttons.some((b) => /^Ignore rule /.test(b))) fail(`the card offers ${J(buttons)}, want Ignore here and Ignore rule`);
+  if (!buttons.some((b) => /^Ignore here$/.test(b)) || !buttons.some((b) => /^Ignore rule$/.test(b))) fail(`the card offers ${J(buttons)}, want Ignore here and Ignore rule`);
   await p.shot(`${sc.name}-card.png`);
   return res;
 }

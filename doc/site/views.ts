@@ -3654,7 +3654,7 @@ button.tv-spec-value { cursor: pointer; } button.tv-spec-value:hover, button.tv-
 .tv-headline { margin: 0; padding: .45rem .6rem; border-radius: 6px; background: var(--tv-sunk); border: 1px solid var(--tv-border); white-space: pre-wrap; word-break: break-all; font-size: .85rem; user-select: all; }
 .tv-samples .tv-button { display: inline-flex; flex-direction: column; align-items: flex-start; gap: .2rem; } .tv-samples .tv-button span { font-size: .78rem; } .tv-sample { height: 1.2rem; width: auto; display: block; }
 .tv-choices { display: grid; gap: .5rem; } .tv-list { display: grid; gap: .2rem; max-height: 50vh; overflow: auto; }
-.tv-choice { font: inherit; display: flex; justify-content: space-between; gap: 1rem; padding: .35rem .6rem; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--tv-fg); cursor: pointer; text-align: left; }
+.tv-choice { font: inherit; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .1rem 1rem; max-width: 100%; min-width: 0; overflow-wrap: anywhere; padding: .35rem .6rem; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--tv-fg); cursor: pointer; text-align: left; }
 .tv-choice:hover, .tv-choice:focus { border-color: var(--tv-accent); background: var(--tv-sunk); } .tv-choice span { color: var(--tv-muted); font-family: ui-monospace, monospace; font-size: .8rem; }
 .tv-color { display: grid; grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr); gap: .9rem; align-items: start; }
 .tv-side > * { min-width: 0; max-width: 100%; } .tv-side .tv-tabs { overflow-x: auto; scrollbar-width: thin; } .tv-expr input { min-width: 0; }

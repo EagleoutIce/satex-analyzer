@@ -61,11 +61,15 @@ async function barAndColors(p, rowSel, subSel) {
 const TABLE = '\\documentclass{article}\n\\begin{document}\n\\begin{tabular}{l>{\\centering\\arraybackslash}p{.45\\linewidth}}\nA & B \\\\\n\\end{tabular}\n\\end{document}\n';
 async function tableFromGutter(p, fails, info) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(TABLE)} } }); })()`);
+  await p.drv.until({ health: { text: TABLE } }, 5000);
   await p.drv.until({ findingsCurrent: true }, 60000);
   await sleep(500);
-  const g = await p.eval(`(() => { const v = ${view}, top = v.coordsAtPos(v.state.doc.line(3).from)?.top; if (top == null) return null;
+  const look = () => p.eval(`(() => { const v = ${view}, top = v.coordsAtPos(v.state.doc.line(3).from)?.top; if (top == null) return null;
     const at = (sel) => [...document.querySelectorAll(sel)].find((m) => Math.abs(m.getBoundingClientRect().top + m.getBoundingClientRect().height / 2 - top - 9) < 9);
     const m = at('.cm-lint-marker') ?? at('.cm-wmark'); if (!m) return { none: true }; const r = m.getBoundingClientRect(); return { kind: m.className, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  // the marks come with the run of the new text: wait for them
+  let g = await look();
+  for (let n = 0; n < 40 && (!g || g.none); n++) { await sleep(500); g = await look(); }
   info.gutter = g;
   if (!g || g.none) { fails.push('no gutter mark on the table line'); return; }
   await p.mouse(g.x, g.y);
@@ -79,11 +83,15 @@ async function tableFromGutter(p, fails, info) {
 const THEOREMS = '\\documentclass{article}\n\\usepackage{amsthm}\n\\newtheorem{theorem}{Theorem}[section]\n\\begin{document}\n\\section{A}\n\\begin{theorem}\\label{thm:a}\nX.\n\\end{theorem}\nSee \\ref{}.\n\\end{document}\n';
 async function theorems(p, fails, info) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(THEOREMS)} } }); })()`);
+  await p.drv.until({ health: { text: THEOREMS } }, 5000);
   await p.drv.until({ findingsCurrent: true }, 60000);
   await sleep(500);
-  const g = await p.eval(`(() => { const v = ${view}, top = v.coordsAtPos(v.state.doc.line(6).from)?.top; if (top == null) return null;
+  const look = () => p.eval(`(() => { const v = ${view}, top = v.coordsAtPos(v.state.doc.line(6).from)?.top; if (top == null) return null;
     const m = [...document.querySelectorAll('.cm-wmark')].find((m) => Math.abs(m.getBoundingClientRect().top + m.getBoundingClientRect().height / 2 - top - 9) < 9);
     if (!m) return { none: true }; const r = m.getBoundingClientRect(); return { title: m.title, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  // the marks come with the run of the new text: wait for them
+  let g = await look();
+  for (let n = 0; n < 40 && (!g || g.none); n++) { await sleep(500); g = await look(); }
   info.theoremGutter = g;
   if (!g || g.none) { fails.push('no gutter mark on the \\begin{theorem} line'); return; }
   await p.mouse(g.x, g.y);

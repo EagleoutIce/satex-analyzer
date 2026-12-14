@@ -1280,7 +1280,7 @@
     /** What taking `i` writes: its snippet (fields as CodeMirror's `#{n:text}`) or text. */
     const itemApply = (i) => again(i, closing1(i, i.additionalTextEdits?.length ? withLoads(i) : i.insertTextFormat === 2 ? ac.snippet((i.insertText ?? i.textEdit?.newText ?? i.label).replace(/\$\{(\d+)(:[^}]*)?\}|\$(\d+)/g, (_, n, text, bare) => `#{${n ?? bare}${text ?? ''}}`)) : i.textEdit?.newText ?? i.insertText ?? i.label));
     /** A math command taken in text (`data.wrap`): the server's snippet, set in math, written over the `\\` too. */
-    const wrapApply = (i) => { const snip = ac.snippet(i.textEdit.newText.replace(/\$\{(\d+)(:[^}]*)?\}|\$(\d+)/g, (_, n, text, bare) => `#{${n ?? bare}${text ?? ''}}`)); return (v, c, from, to) => snip(v, c, from - (v.state.sliceDoc(from - 1, from) === '\\' ? 1 : 0), to); };
+    const wrapApply = (i) => { const snip = ac.snippet((i.textEdit?.newText ?? `${i.data.wrap[0]}\\${i.insertText ?? i.label}$0${i.data.wrap[1]}`).replace(/\$\{(\d+)(:[^}]*)?\}|\$(\d+)/g, (_, n, text, bare) => `#{${n ?? bare}${text ?? ''}}`)); return (v, c, from, to) => snip(v, c, from - (v.state.sliceDoc(from - 1, from) === '\\' ? 1 : 0), to); };
     /** An item that writes its name's closing brace (`tabular}` after `\\end{tab`) takes the `}` already after the caret along, so
      * the name never ends in two (`\\end{tabular}}`, a list kept from another place has no range that would cover it). */
     function closing1(i, apply) {
