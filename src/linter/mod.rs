@@ -844,10 +844,10 @@ fn lint_kept(
     let mut out = Vec::new();
     let mut laps = crate::util::progress::Laps::new(analysis.settings.verbose >= 2, "lint");
     let sources = fix::Sources::default();
-    crate::util::progress::bar("lint: the text as set", 0, 2, (0, 0), (0, 0), None, &[]);
+    crate::util::progress::bar(crate::util::progress::Stage::Rules, 0.0, "the text as set", 0, None, None);
     let text = text::View::of(analysis, &sources);
     laps.lap("text view");
-    crate::util::progress::bar("lint: what the run defined and used", 1, 2, (0, 0), (0, 0), None, &[]);
+    crate::util::progress::phase("what the run defined and used");
     let index = Index::of(analysis);
     laps.lap("index");
     let mut raised: crate::fixed::HashSet<usize> = crate::fixed::HashSet::default();
@@ -867,7 +867,8 @@ fn lint_kept(
             continue;
         }
         let label = format!("lint {}", rule.code);
-        crate::util::progress::bar(&label, i, rules.len(), (0, 0), (0, 0), None, &[]);
+        let share = i as f64 / rules.len() as f64;
+        crate::util::progress::bar(crate::util::progress::Stage::Rules, share, rule.code, 0, None, None);
         crate::util::progress::tell(crate::util::progress::Status {
             text: label,
             phase: "lint".into(),

@@ -641,6 +641,9 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     satex::analysis::machine::HOT.store(cli.stats, std::sync::atomic::Ordering::Relaxed);
     let started = std::time::Instant::now();
     if cli.command().needs_analysis() {
+        if let Some(file) = cli.file.as_deref() {
+            satex::util::progress::title(file, &cfg);
+        }
         satex::util::progress::phase("reading the project");
     }
     let early = match (cli.command().lints_early() && cli.format.is_text(), cli.file.as_deref()) {

@@ -912,6 +912,8 @@ impl<'a> Machine<'a> {
             // It starts while time is left. A cut ends it soundly: the report is this run's,
             // and a later process goes on from the files.
             let rejoins = cfg.cache.rejoin && changed.iter().filter(|c| c.2).all(|(at, ..)| !missing(at));
+            let names = changed.iter().filter(|c| c.2).filter_map(|(at, ..)| at.file_name());
+            crate::util::progress::again(&names.map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>());
             for (at, text, _) in changed {
                 undo.push((at.clone(), crate::project::overlay::text(&at)));
                 match text {

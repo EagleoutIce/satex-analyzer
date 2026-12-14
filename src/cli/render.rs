@@ -799,15 +799,35 @@ fn tally(parts: &[(usize, &str, Style)]) -> String {
     parts.join(&label(", "))
 }
 
-/// `  3 early findings: 1 error, 2 warnings · l lists them`: the row that stands for `records`
-/// while the run goes on, on a terminal.
+/// `  3 early findings: 1 error, 2 warnings · press l to list` and the [`EARLY_SHOWN`] worst, one
+/// line each: the rows that stand for `records` while the run goes on, on a terminal.
 pub fn early_line(records: &[Record]) -> String {
     let count = |level: &str| records.iter().filter(|r| r.get("severity").map(plain).as_deref() == Some(level)).count();
     let counts = tally(&[(count("error"), "error", ERROR), (count("warning"), "warning", WARNING)]);
     let counts = if counts.is_empty() { String::new() } else { format!(": {counts}") };
     let found = plural(records.len(), "early finding");
-    format!("  {found}{counts}{}", label(&format!(" · press {BOLD}l{BOLD:#}{DIM} to list")))
+    let mut out = format!("  {found}{counts}{}", label(&format!(" · press {BOLD}l{BOLD:#}{DIM} to list")));
+    let text = |r: &Record, key: &str| r.get(key).map(plain).unwrap_or_default();
+    let rank = |r: &&Record| ["error", "warning"].iter().position(|s| *s == text(r, "severity")).unwrap_or(2);
+    let mut worst: Vec<&Record> = records.iter().collect();
+    worst.sort_by_key(rank);
+    for r in worst.into_iter().take(EARLY_SHOWN) {
+        let style = [ERROR, WARNING, BOLD][rank(&r)];
+        let message = text(r, "message");
+        let message = message.lines().next().unwrap_or_default();
+        let _ = write!(
+            out,
+            "\n    {style}{}{style:#} {} {}",
+            text(r, "code"),
+            label(&place_text(r)),
+            terminal_safe(message)
+        );
+    }
+    out
 }
+
+/// Findings the rows of a run going on name.
+const EARLY_SHOWN: usize = 3;
 
 /// A status line of the run for stderr: on a terminal without the `satex:` prefix and a margin
 /// like the rows of the progress, elsewhere as it is.

@@ -434,7 +434,7 @@ impl<'a> Machine<'a> {
                     {
                         open.push((path.clone(), at, lines));
                     }
-                    crate::util::progress::share(&open)
+                    ((crate::util::progress::share(&open) * 1000.0) as usize, 1000)
                 }
                 None => self.frame_read(frame).unwrap_or((1, 1)),
             };
@@ -465,7 +465,6 @@ impl<'a> Machine<'a> {
             let lines = (lines, self.cached_lines);
             // The innermost file, when it is another than the job's own.
             let inner = self.input.iter().rposition(|f| matches!(f, Frame::File { .. }));
-            let elsewhere = !(file == own || file.is_empty()) && inner.is_some_and(|i| i != frame);
             let path = match inner.and_then(|i| self.input.get(i)) {
                 Some(Frame::File { mouth, .. }) => {
                     self.out.files.get(mouth.here().file as usize).map(|f| f.path.clone())
@@ -473,25 +472,12 @@ impl<'a> Machine<'a> {
                 _ => None,
             }
             .unwrap_or_default();
-            let mut subs = Vec::new();
-            if let Some((reached, total)) = inner.filter(|_| elsewhere).and_then(|i| self.frame_read(i)) {
-                subs.push(crate::util::progress::Sub { file: file.clone(), path: path.clone(), line, reached, total });
-            }
             // A data file read line by line with `\read`, while it is being read.
-            if let Some((stream, at, total, step)) = self.carried.stream_read
-                && self.out.steps.saturating_sub(step) < 1_000_000
-                && let Some(full) = self.carried.stream_paths.get(&stream)
-            {
-                let name =
-                    std::path::Path::new(full).file_name().map_or(full.clone(), |n| n.to_string_lossy().into_owned());
-                subs.push(crate::util::progress::Sub {
-                    file: name,
-                    path: full.clone(),
-                    line: at as u32,
-                    reached: at,
-                    total,
-                });
-            }
+            let data = self
+                .carried
+                .stream_read
+                .filter(|(.., step)| self.out.steps.saturating_sub(*step) < 1_000_000)
+                .and_then(|(stream, at, ..)| Some((self.carried.stream_paths.get(&stream)?.clone(), at as u32)));
             crate::util::progress::tell(crate::util::progress::Status {
                 text: label.clone(),
                 phase: phase.into(),
@@ -508,10 +494,27 @@ impl<'a> Machine<'a> {
                 why: if probing.is_some() { crate::util::progress::why() } else { String::new() },
                 ..Default::default()
             });
-            let label = if subs.is_empty() && !file.is_empty() { format!("{label}:{line}") } else { label };
-            let at = self.guard_key(self.position_span());
-            let here = self.guard.lines.get(&at).map_or(0, |e| e.0);
-            crate::util::progress::bar(&label, read, all, lines, (self.out.steps, here), clock, &subs);
+            if probing.is_some() {
+                return;
+            }
+            use crate::util::progress::{Stage, bar, run};
+            let (path, line) = data.unwrap_or((path, line));
+            let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let at = Some((name.as_str(), path.as_str(), line)).filter(|_| !name.is_empty());
+            let (stage, share) = match self.format_progress {
+                Some(_) => (Stage::Kernel, read as f64 / all.max(1) as f64),
+                None => {
+                    let main = self.input.iter().position(|f| matches!(f, Frame::File { .. }));
+                    let (read, all) = main.and_then(|f| self.frame_read(f)).unwrap_or((1, 1));
+                    (Stage::Pass(run()), read as f64 / all.max(1) as f64)
+                }
+            };
+            let what = match stage {
+                Stage::Kernel => "built once, then cached",
+                _ if caching => label.as_str(),
+                _ => "",
+            };
+            bar(stage, share, what, self.out.steps, at, clock);
         }
         let every = match self.cfg.verbose {
             0 | 1 => return,

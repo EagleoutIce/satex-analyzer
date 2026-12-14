@@ -530,8 +530,6 @@ impl<'a> Machine<'a> {
         self.job_ended = false;
         let kernel_steps = self.out.steps;
         self.budget = None;
-        let engine = self.out.plugins.engine.as_str();
-        crate::util::progress::done(&format!("built {engine} kernel cache"), self.started.elapsed());
         // The kernel build has a clock of its own; the document's starts after it.
         self.started = std::time::Instant::now();
         self.format_progress = None;
