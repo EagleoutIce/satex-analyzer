@@ -668,7 +668,31 @@ impl Rule {
     }
 }
 
+/// Characters set one after the other in one font state, so in one font and color.
+pub struct Run<'a> {
+    /// Their indexes in [`Text::at`].
+    pub at: std::ops::Range<usize>,
+    pub chars: &'a str,
+    /// [`Spot::font_state`] of each.
+    pub font_state: u16,
+}
+
 impl Text {
+    /// The text in runs of one font state, in order. A page of prose is a few runs, so what only
+    /// depends on the font or the color is asked once per run.
+    pub fn runs(&self) -> impl Iterator<Item = Run<'_>> {
+        let (mut start, mut rest) = (0, self.chars.as_str());
+        self.at.chunk_by(|a, b| a.font_state == b.font_state).map(move |run| {
+            let mut after = rest.chars();
+            after.nth(run.len() - 1);
+            let (chars, left) = rest.split_at(rest.len() - after.as_str().len());
+            rest = left;
+            let at = start..start + run.len();
+            start = at.end;
+            Run { at, chars, font_state: run[0].font_state }
+        })
+    }
+
     /// How many rows it holds besides its characters: a run that leaves the count alone set no mark.
     pub(crate) fn marks(&self) -> usize {
         self.backgrounds.len()

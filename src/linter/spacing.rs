@@ -623,11 +623,11 @@ fn space_before_command(report: &mut Report) {
 fn space_before_punctuation(report: &mut Report) {
     let view = report.text();
     let mut findings = Vec::new();
-    for i in 1..view.len() {
-        let Some(mark) = view.char_at(i + 1) else { continue };
+    for (at, mark) in view.find(|c| PUNCTUATION.contains(c)) {
+        let Some(i) = at.checked_sub(1).filter(|i| *i > 0) else { continue };
         // The mark must have been set straight after the space: a command
         // between the two left the page unlike what the text reads.
-        if !PUNCTUATION.contains(mark) || view.char_at(i - 1) == Some(' ') || !view.joined(i + 1) {
+        if view.char_at(i - 1) == Some(' ') || !view.joined(i + 1) {
             continue;
         }
         // `x :: T` and `x := 1` are operators, not a colon.
@@ -688,8 +688,8 @@ fn double_space(report: &mut Report) {
     // Two glues in a row with nothing between them in the source: chktex's
     // warning 30, which is off by default there.
     let mut pairs = Vec::new();
-    for i in 1..view.len() {
-        if !plain_space(report, i) || !plain_space(report, i - 1) {
+    for (i, _) in view.find(|c| c == ' ') {
+        if i == 0 || view.char_at(i - 1) != Some(' ') || !plain_space(report, i) || !plain_space(report, i - 1) {
             continue;
         }
         let (Some(first), Some(second)) = (view.span(i - 1), view.span(i)) else { continue };
@@ -713,10 +713,9 @@ fn parenthesis_spacing(report: &mut Report) {
     let view = report.text();
     let mut code = HashSet::default();
     let mut findings = Vec::new();
-    for i in view.word_prose() {
-        let Some(paren) = view.char_at(i).filter(|c| matches!(c, '(' | ')')) else { continue };
-        // Code shown as text: a call ([`View::word_prose`] skips the typewriter family).
-        if code.contains(&i) {
+    for (i, paren) in view.find(|c| matches!(c, '(' | ')')) {
+        // Code shown as text: a call ([`View::is_word_prose`] leaves the typewriter family out).
+        if !view.is_word_prose(i) || code.contains(&i) {
             continue;
         }
         if let Some(close) = call(view, i) {

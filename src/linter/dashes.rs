@@ -90,20 +90,18 @@ fn wrong_dash(report: &mut Report) {
     // be named for what it is.
     let quantities: HashSet<Span> = analysis.facts.quantities.iter().map(|q| q.span).collect();
     let mut findings = Vec::new();
-    let mut i = 0;
-    while i < view.len() {
+    let mut done = 0;
+    for (i, c) in view.find(|c| matches!(c, '-' | '\u{2013}' | '\u{2014}')) {
         // A hyphen in code, a key or a URL is no dash.
-        if !view.is_prose_or_formula(i) {
-            i += 1;
+        if i < done || !view.is_prose_or_formula(i) {
             continue;
         }
-        match view.char_at(i) {
-            Some('-') => {
-                let end = view.run_of(i, '-');
-                findings.extend(run(analysis, view, &quantities, i, end));
-                i = end;
+        match c {
+            '-' => {
+                done = view.run_of(i, '-');
+                findings.extend(run(analysis, view, &quantities, i, done));
             }
-            Some(c @ ('\u{2013}' | '\u{2014}')) if !unicode => {
+            _ if !unicode => {
                 let spelling = match c {
                     '\u{2013}' => "--",
                     _ => "---",
@@ -113,9 +111,8 @@ fn wrong_dash(report: &mut Report) {
                     dash(spelling.len())
                 );
                 findings.push(Rewrite::new(i..i + 1, "unicode", message, spelling));
-                i += 1;
             }
-            _ => i += 1,
+            _ => {}
         }
     }
     for finding in findings {

@@ -478,13 +478,16 @@ impl<'a> Machine<'a> {
     pub(crate) fn call_site(&mut self, span: Span) -> Span {
         /// Frames looked through.
         const DEPTH: usize = 256;
-        let mut places: Vec<Span> = Vec::new();
-        for frame in self.input.iter().rev().take(DEPTH) {
-            if let Frame::File { mouth, .. } = frame {
-                places.push(mouth.here());
+        // Typed text meets its own file on top: no list of places is built per character.
+        for i in (self.input.len().saturating_sub(DEPTH)..self.input.len()).rev() {
+            if let Frame::File { mouth, .. } = &self.input[i] {
+                let place = mouth.here();
+                if self.own_file(place.file) {
+                    return place;
+                }
             }
         }
-        places.into_iter().find(|p| self.own_file(p.file)).unwrap_or(span)
+        span
     }
 
     /// Named things get a vertex too, so that a label, a citation or a

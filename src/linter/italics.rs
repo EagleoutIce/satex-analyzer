@@ -330,7 +330,8 @@ fn missing_italic_correction(report: &mut Report) {
     let mut findings = Vec::new();
     // Neighbors as TeX set them, not as the source lists them: a title set
     // once upright and once in italics is two runs of characters.
-    for a in view.prose() {
+    // The shape changes only where one run of a font state ends and the next begins.
+    for a in view.runs().map(|run| run.at.end - 1).filter(|a| view.is_prose(*a)) {
         let b = a + 1;
         let (Some(from), Some(to)) = (view.span(a), view.span(b)) else { continue };
         // The `\/` goes into the source right after the letter, so only a

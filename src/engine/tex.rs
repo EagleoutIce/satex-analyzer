@@ -2390,13 +2390,11 @@ impl Mouth {
     /// Whether [`Mouth::next_with`] takes one character next, inside a line, and gives it as a
     /// letter, other character or space: no escape, no stand-in for text not known, no line's start.
     pub fn types_next(&self, cats: &CatcodeTable) -> bool {
-        /// The stand-ins for unknown text are private use characters.
-        const PRIVATE: char = '\u{E000}';
         self.col != 1
             && self.force_eof.is_none()
             && self.reduced.is_none()
             && self.peek_at(0).is_some_and(|c| {
-                c < PRIVATE
+                c < Self::PRIVATE
                     && !cats.is_unknown(c)
                     && match cats.get(c) {
                         Catcode::Letter | Catcode::Other => true,
@@ -2404,6 +2402,36 @@ impl Mouth {
                         _ => false,
                     }
             })
+    }
+
+    /// The stand-ins for unknown text are private use characters.
+    const PRIVATE: char = '\u{E000}';
+
+    /// Reads on inside a line over the letters and other characters [`Mouth::next`] would give one
+    /// by one, up to the first in `stop`, with the single spaces between them, into `out`. Says how
+    /// many characters besides spaces it read.
+    pub fn typed_run(&mut self, cats: &CatcodeTable, stop: &str, out: &mut String) -> u32 {
+        let known = cats.all_known();
+        let typed = |c: &char| {
+            (' '..Self::PRIVATE).contains(c)
+                && matches!(cats.get(*c), Catcode::Letter | Catcode::Other)
+                && (known || !cats.is_unknown(*c))
+                && !stop.contains(*c)
+        };
+        if self.col == 1 || self.state != LineState::Middle || self.force_eof.is_some() || self.reduced.is_some() {
+            return 0;
+        }
+        let spaced = cats.get(' ') == Catcode::Space && !cats.is_unknown(' ');
+        let (from, mut read) = (self.pos, 0);
+        loop {
+            let space = usize::from(spaced && self.peek_at(0) == Some(' '));
+            let Some(c) = self.peek_at(space).filter(typed) else { break };
+            out.extend((space == 1).then_some(' ').into_iter().chain([c]));
+            self.pos += space + 1;
+            read += 1;
+        }
+        self.col += (self.pos - from) as u32;
+        read
     }
 
     /// Reads the line at the mouth's place as `text`. The text is copied for
@@ -3788,7 +3816,40 @@ mod keyed_tests {
 
 #[cfg(test)]
 mod text_since_tests {
-    use super::Mouth;
+    use super::{Catcode, CatcodeTable, Interner, LineState, Mouth, Tok};
+
+    /// Intuition: reading a run of words at once is only a faster way to read its characters. Pins that
+    /// [`Mouth::typed_run`], asked at every place it may be, gives the characters and the place that
+    /// [`Mouth::next`] gives one by one: at `^^41`, comments, double and trailing spaces, tabs, marks to stop at,
+    /// characters of any size and one whose category is not known.
+    #[test]
+    fn a_typed_run_reads_what_the_mouth_reads() {
+        let text = "ab  cd e \n x=y, z^^41b% no\n\n  \\foo bär \u{4e2d}{g}\th?i\r\nlast  one";
+        let mut cats = CatcodeTable::latex();
+        cats.set_unknown('?');
+        let mut names = Interner::default();
+        let (mut single, mut runs) = (Mouth::new(text, 0), Mouth::new(text, 0));
+        let mut read_at_once = 0;
+        while let Some(token) = runs.next(&cats, &mut names) {
+            assert_eq!(single.next(&cats, &mut names), Some(token));
+            if !matches!(token.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other)) {
+                continue;
+            }
+            let mut run = String::new();
+            let read = runs.typed_run(&cats, "=,", &mut run);
+            let one_by_one = run.chars().map(|_| match single.next(&cats, &mut names).map(|t| t.tok) {
+                Some(Tok::Chr(c, _)) => c,
+                other => panic!("{other:?} in {run:?}"),
+            });
+            assert_eq!(one_by_one.collect::<String>(), run);
+            assert_eq!(run.chars().filter(|c| *c != ' ').count() as u32, read);
+            assert_eq!((runs.here(), runs.pos), (single.here(), single.pos), "{run:?}");
+            assert!(read == 0 || runs.state == LineState::Middle);
+            read_at_once += read;
+        }
+        assert_eq!(single.next(&cats, &mut names), None);
+        assert!(read_at_once > 0);
+    }
 
     /// The text from a line and column to where the mouth stands, looked up by
     /// line start, agrees with a scan from the file's start for every place,

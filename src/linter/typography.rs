@@ -103,26 +103,24 @@ struct Set {
 /// The characters the document itself certainly set in `encoding`, with
 /// `family` when one is asked for (fntguide § 2).
 fn set_in(report: &Report, view: &View, encoding: &str, family: Option<&str>) -> Set {
-    let index = report.index();
     let roman = &report.analysis().settings.conventions.fonts.roman;
     let mut out = Set::default();
-    for i in 0..view.len() {
-        let Some(font) = view.font(i) else { continue };
+    let mut line = None;
+    for run in view.runs() {
+        let Some(font) = view.font(run.at.start) else { continue };
         if &*font.encoding != encoding || family.is_some_and(|want| &*font.family != want) {
             continue;
         }
         // An undecided path never proves what the reader gets.
-        if !view.certain(i) {
-            continue;
+        for span in run.at.filter(|i| view.certain(*i) && view.is_ours(*i)).filter_map(|i| view.span(i)) {
+            out.count += 1;
+            out.first.get_or_insert(span);
+            let here = (span.file, span.line);
+            if line.replace(here) != Some(here) {
+                out.lines.insert(here);
+            }
+            out.kernel_roman |= &*font.family == roman.as_str();
         }
-        let Some(span) = view.span(i) else { continue };
-        if index.origin(span.file) != "document" {
-            continue;
-        }
-        out.count += 1;
-        out.first.get_or_insert(span);
-        out.lines.insert((span.file, span.line));
-        out.kernel_roman |= &*font.family == roman.as_str();
     }
     out
 }

@@ -270,14 +270,15 @@ impl<'a> View<'a> {
         (0..self.len()).filter(|i| self.is_ours(*i))
     }
 
-    /// Every character [`View::is_prose`] holds for, in order.
-    pub fn prose(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-        (0..self.len()).filter(|i| self.is_prose(*i))
+    /// Every character `wanted` holds for, in order, with its index.  A rule about a few
+    /// characters looks for them first and asks the view about those alone.
+    pub fn find(&self, wanted: impl Fn(char) -> bool) -> impl Iterator<Item = (usize, char)> {
+        self.chars().chars().enumerate().filter(move |(_, c)| wanted(*c))
     }
 
-    /// Every character [`View::is_word_prose`] holds for, in order.
-    pub fn word_prose(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-        (0..self.len()).filter(|i| self.is_word_prose(*i))
+    /// [`crate::analysis::facts::Text::runs`]: a rule about fonts judges a run, not a character.
+    pub fn runs(&self) -> impl Iterator<Item = crate::analysis::facts::Run<'a>> {
+        self.text.runs()
     }
 
     /// Whether TeX set this character straight after the one before, so a

@@ -245,12 +245,10 @@ fn marks(report: &Report) -> Vec<Mark> {
     let view = report.text();
     let mut out = Vec::new();
     let mut open: Vec<usize> = Vec::new();
-    let mut i = 0;
-    while i < view.len() {
-        let Some(c) = view.char_at(i) else { break };
+    let mut done = 0;
+    for (i, c) in view.find(|c| matches!(c, '`' | '\'' | '"' | '\u{b4}')) {
         // A quotation character in code or typewriter text is no quotation.
-        if !view.text_mode(i) || !view.is_text(i) {
-            i += 1;
+        if i < done || !view.text_mode(i) || !view.is_text(i) {
             continue;
         }
         let kind = match c {
@@ -273,18 +271,13 @@ fn marks(report: &Report) -> Vec<Mark> {
                 let mut mark = Mark { start: i, end, kind, side: side(report, i, end), closes: None };
                 pair(&mut open, &mut mark);
                 out.push(mark);
-                i = end;
+                done = end;
                 continue;
             }
             '"' => Kind::Straight,
-            '\u{b4}' => Kind::Acute,
-            _ => {
-                i += 1;
-                continue;
-            }
+            _ => Kind::Acute,
         };
         out.push(Mark { start: i, end: i + 1, kind, side: side(report, i, i + 1), closes: None });
-        i += 1;
     }
     out
 }

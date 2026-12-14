@@ -154,6 +154,10 @@ fn unknown_finding(path: &str, line: u32, col: u32, code: &str) -> Record {
 fn scan(path: &str, text: &str) -> (FileSuppressions, Vec<Record>) {
     let mut sup = FileSuppressions { empty: true, ..FileSuppressions::default() };
     let mut warnings = Vec::new();
+    // every keyword starts so: the common file has none, and its comments are not looked for
+    if !text.contains("satex-") {
+        return (sup, warnings);
+    }
     for (i, line) in text.lines().enumerate() {
         let ln = i as u32 + 1;
         let Some(comment) = comment_of(line) else { continue };

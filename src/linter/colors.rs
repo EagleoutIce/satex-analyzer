@@ -469,9 +469,11 @@ fn low_contrast_color(report: &mut Report) {
     // background of unknown color.
     let paged = text.page_drawn
         || (analysis.facts.color_uses.iter()).any(|u| u.via.is_some_and(|v| analysis.interner.name(v) == "pagecolor"));
-    let mut under: Vec<Option<Option<u16>>> = vec![None; text.at.len()];
+    // Empty where nothing in the document has a background of its own.
+    let filled = if text.backgrounds.is_empty() { 0 } else { text.at.len() };
+    let mut under: Vec<Option<Option<u16>>> = vec![None; filled];
     for &(start, end, fill) in &text.backgrounds {
-        for slot in under.get_mut(start as usize..(end as usize).min(text.at.len())).into_iter().flatten() {
+        for slot in under.get_mut(start as usize..(end as usize).min(filled)).into_iter().flatten() {
             slot.get_or_insert(fill);
         }
     }
@@ -485,57 +487,68 @@ fn low_contrast_color(report: &mut Report) {
         let end = boxed.len();
         boxed[(from as usize).min(end)..(to as usize).min(end)].fill(true);
     }
-    let mut last = None;
-    for (i, (ch, spot)) in text.chars.chars().zip(&text.at).enumerate() {
-        if ch.is_whitespace() {
-            continue;
-        }
-        if lost[i] || boxed[i] && !on_page[i] {
-            last = None;
-            continue;
-        }
-        let Some(state) = states.get(usize::from(spot.font_state)) else { continue };
-        let background = match under[i] {
+    // The text color and the background of a character set in the font state `row` over `fill`,
+    // and whether it is large: `None` where one of the colors is not known.
+    let colors = |row: u16, fill: Option<Option<u16>>| {
+        let state = states.get(usize::from(row))?;
+        let background = match fill {
             Some(Some(fill)) => color_of(analysis, fill),
             Some(None) => None,
             None if state.page.is_empty() => (!paged).then_some(WHITE),
             None => driver_rgb(&state.page),
         };
-        let (Some(fg), Some(bg)) = (color_of(analysis, spot.font_state), background) else {
-            last = None;
-            continue;
-        };
         let size = state.size.parse::<f64>().unwrap_or_default();
         let large = size >= limits.large || (state.series.starts_with('b') && size >= limits.large_bold);
-        let key = (bytes(fg), bytes(bg), large);
-        if last.replace(key) == Some(key) || !report.wanted(spot.span) {
-            continue;
-        }
-        let need = if large { limits.large_ratio } else { limits.ratio };
-        let ratio = contrast(fg, bg);
-        if ratio >= need {
-            continue;
-        }
-        // a name the author knows: one they chose, else the value (never pgf's `pgffillcolor`)
-        let known = |c: Rgb| {
-            (chosen.iter().find(|(_, n)| (0..3).all(|i| (n[i] - c[i]).abs() <= SAME)))
-                .map_or_else(|| hex(c), |(name, _)| format!("`{name}`"))
-        };
-        let name = known(fg);
-        let on = if under[i].is_none() && bg == WHITE { "the page".to_string() } else { known(bg) };
-        let message = format!("text in {name} on {on} has a contrast of {ratio:.1}:1, below {need}:1");
-        let severity = if spot.certain { Severity::Warning } else { Severity::Info };
-        let shown = name.trim_matches('`').to_string();
-        match reaching(fg, bg, need) {
-            Some(better) => {
-                let description = format!("change {name} to {} ({:.1}:1)", hex(better), contrast(better, bg));
-                let fix = match definition(analysis, fg) {
-                    Some(def) => respec(report, def, better, description),
-                    None => Fix::new(description, Applicability::Unsafe, None),
-                };
-                report.add_fix_as(severity, spot.span, &shown, message, fix);
+        Some((color_of(analysis, row)?, background?, large))
+    };
+    let need = |large: bool| if large { limits.large_ratio } else { limits.ratio };
+    let readable = |(fg, bg, large): (Rgb, Rgb, bool)| contrast(fg, bg) >= need(large);
+    let mut last = None;
+    for run in text.runs() {
+        let plain = under.get(run.at.clone()).is_none_or(|fills| fills.iter().all(Option::is_none));
+        if plain && colors(run.font_state, None).is_none_or(readable) {
+            if run.chars.chars().any(|c| !c.is_whitespace()) {
+                last = None;
             }
-            None => report.add_as(severity, spot.span, &shown, message, None),
+            continue;
+        }
+        for (i, ch) in run.at.clone().zip(run.chars.chars()) {
+            if ch.is_whitespace() {
+                continue;
+            }
+            let spot = &text.at[i];
+            let fill = under.get(i).copied().flatten();
+            let shown = colors(run.font_state, fill).filter(|_| !lost[i] && (on_page[i] || !boxed[i]));
+            let Some((fg, bg, large)) = shown else {
+                last = None;
+                continue;
+            };
+            let key = (bytes(fg), bytes(bg), large);
+            if last.replace(key) == Some(key) || !report.wanted(spot.span) || readable((fg, bg, large)) {
+                continue;
+            }
+            let (need, ratio) = (need(large), contrast(fg, bg));
+            // a name the author knows: one they chose, else the value (never pgf's `pgffillcolor`)
+            let known = |c: Rgb| {
+                (chosen.iter().find(|(_, n)| (0..3).all(|i| (n[i] - c[i]).abs() <= SAME)))
+                    .map_or_else(|| hex(c), |(name, _)| format!("`{name}`"))
+            };
+            let name = known(fg);
+            let on = if fill.is_none() && bg == WHITE { "the page".to_string() } else { known(bg) };
+            let message = format!("text in {name} on {on} has a contrast of {ratio:.1}:1, below {need}:1");
+            let severity = if spot.certain { Severity::Warning } else { Severity::Info };
+            let shown = name.trim_matches('`').to_string();
+            match reaching(fg, bg, need) {
+                Some(better) => {
+                    let description = format!("change {name} to {} ({:.1}:1)", hex(better), contrast(better, bg));
+                    let fix = match definition(analysis, fg) {
+                        Some(def) => respec(report, def, better, description),
+                        None => Fix::new(description, Applicability::Unsafe, None),
+                    };
+                    report.add_fix_as(severity, spot.span, &shown, message, fix);
+                }
+                None => report.add_as(severity, spot.span, &shown, message, None),
+            }
         }
     }
 }
@@ -552,6 +565,11 @@ fn alike(a: Rgb, b: Rgb, apart: f64, below: f64) -> Vec<&'static str> {
 fn indistinct_colors(report: &mut Report) {
     let analysis = report.analysis();
     let limits = &analysis.settings.lints.indistinct_colors;
+    // a color the author chose (a theme's `alerted text.fg` beside its `example text.fg` is the theme's)
+    let chosen = author_colors(report);
+    if chosen.is_empty() {
+        return;
+    }
     let at = |s: Span| (s.file, s.line, s.col);
     // Side by side: in one outermost environment below the document, or one paragraph's text.
     let regions = crate::linter::shared::environments(analysis, |key| key != "document");
@@ -573,15 +591,22 @@ fn indistinct_colors(report: &mut Report) {
         }
     }
     let mut colored: crate::fixed::HashSet<(usize, [u8; 3])> = crate::fixed::HashSet::default();
-    for (i, spot) in text_spots(analysis) {
-        let Some(c) = color_of(analysis, spot.font_state) else { continue };
-        let par = analysis.facts.text.pars.partition_point(|&p| p as usize <= i);
-        if colored.insert((par, bytes(c))) {
-            uses.push(((false, par), c, spot.span));
+    // The first character with ink, set on every run, of each color in each paragraph.
+    let text = &analysis.facts.text;
+    for run in text.runs() {
+        let Some(c) = color_of(analysis, run.font_state) else { continue };
+        let mut next = 0;
+        for (i, ch) in run.at.zip(run.chars.chars()) {
+            if i < next || ch.is_whitespace() || !text.at[i].certain {
+                continue;
+            }
+            let par = text.pars.partition_point(|&p| p as usize <= i);
+            next = text.pars.get(par).map_or(usize::MAX, |&p| p as usize);
+            if colored.insert((par, bytes(c))) {
+                uses.push(((false, par), c, text.at[i].span));
+            }
         }
     }
-    // a color the author chose (a theme's `alerted text.fg` beside its `example text.fg` is the theme's)
-    let chosen = author_colors(report);
     let mine = |c: Rgb| chosen.iter().any(|(_, n)| (0..3).all(|i| (n[i] - c[i]).abs() <= SAME));
     let mut reported: crate::fixed::HashSet<([u8; 3], [u8; 3])> = crate::fixed::HashSet::default();
     let mut scopes: HashMap<(bool, usize), Vec<(Rgb, Span)>> = HashMap::default();
@@ -633,15 +658,4 @@ fn indistinct_colors(report: &mut Report) {
 fn color_of(analysis: &Analysis, row: u16) -> Option<Rgb> {
     let state = analysis.font_states.get(usize::from(row)).filter(|_| row != 0)?;
     if state.color.is_empty() { Some(BLACK) } else { driver_rgb(&state.color) }
-}
-
-/// The characters with ink the document set on every run, with their index in the text.
-fn text_spots(analysis: &Analysis) -> impl Iterator<Item = (usize, &crate::analysis::facts::Spot)> {
-    let text = &analysis.facts.text;
-    text.chars
-        .chars()
-        .zip(&text.at)
-        .enumerate()
-        .filter(|(_, (c, s))| !c.is_whitespace() && s.certain)
-        .map(|(i, (_, s))| (i, s))
 }

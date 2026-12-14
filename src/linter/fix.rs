@@ -185,6 +185,13 @@ impl Scan {
         self.ahead.pop_front().or_else(|| self.lex())
     }
 
+    /// [`Mouth::typed_run`], with where it ends.
+    pub fn typed_run(&mut self, stop: &str, out: &mut String) -> (u32, Pos) {
+        let read = if self.ahead.is_empty() { self.mouth.typed_run(&self.cats, stop, out) } else { 0 };
+        let here = self.mouth.here();
+        (read, self.translate(here.line, here.col))
+    }
+
     pub fn peek(&mut self) -> Option<&Lexeme> {
         if self.ahead.is_empty() {
             let lexeme = self.lex()?;

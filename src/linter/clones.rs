@@ -130,6 +130,8 @@ impl<'a> Lexer<'a> {
     /// One file, from its first line, with `body` telling where the document body is.
     fn file(&mut self, file: FileId, text: &Text, cats: CatcodeTable, bodies: &Bodies, body: impl Fn(Pos) -> bool) {
         let Some(mut scan) = Scan::at(text, Pos::new(1, 1), cats) else { return };
+        /// A key list's characters, each a unit of its own.
+        const MARKS: &str = "[]=,";
         let mut space = false;
         while let Some(lexeme) = scan.advance() {
             let (start, end) = (lexeme.start, lexeme.end);
@@ -143,7 +145,7 @@ impl<'a> Lexer<'a> {
                 |kind, toks| Unit { kind, norm: VALUE, exact: VALUE, toks, file, start, end, body: at, delta: 0 };
             match lexeme.tok {
                 Tok::Chr(_, Catcode::Space) => space = self.value.is_some(),
-                Tok::Chr(c, Catcode::Letter | Catcode::Other) if !"[]=,".contains(c) => {
+                Tok::Chr(c, Catcode::Letter | Catcode::Other) if !MARKS.contains(c) => {
                     let (value, text) = self.value.get_or_insert_with(|| (unit(Kind::Value, 0), String::new()));
                     if std::mem::take(&mut space) {
                         text.push(' ');
@@ -151,6 +153,12 @@ impl<'a> Lexer<'a> {
                     text.push(c);
                     value.toks += 1;
                     value.end = end;
+                    // the rest of the words on this line, where no verbatim text may begin among them
+                    if bodies.is_empty() {
+                        let (read, end) = scan.typed_run(MARKS, text);
+                        value.toks += read;
+                        value.end = end;
+                    }
                 }
                 tok => {
                     self.flush();
@@ -495,6 +503,36 @@ impl Search<'_> {
         None
     }
 
+    /// Whether some part of the pair may be [`Search::worth`] a finding: shares enough tokens, and enough of its
+    /// own. Paragraphs alike only in their `\par`s match all over a text, and are not trimmed to find out.
+    fn may_be_worth(&self, pair: &Pair) -> bool {
+        let (min, share) = (self.cfg.min_tokens as u32, 1.0 - self.cfg.max_value_share);
+        let (first, end) = pair.a();
+        // Per place the tokens shared before it, and by how much they are more than `share` of all.
+        let mut before: Vec<(u32, f64)> = vec![(0, 0.0)];
+        let (mut shared, mut start, mut least) = (0, 0, f64::INFINITY);
+        let mut segs = pair.segs.iter().peekable();
+        for x in first..end {
+            while segs.next_if(|s| s.0 + s.2 <= x).is_some() {}
+            let same = segs
+                .peek()
+                .is_some_and(|s| s.0 <= x && self.u[x as usize].exact == self.u[(s.1 + x - s.0) as usize].exact);
+            shared += if same { self.u[x as usize].toks } else { 0 };
+            let more = f64::from(shared) - share * f64::from(self.tokens(first, x + 1));
+            // The places a part ending here may start at: those that leave it `min` shared tokens.
+            while let Some((_, at)) = before.get(start).filter(|(s, _)| shared - s >= min) {
+                least = least.min(*at);
+                start += 1;
+            }
+            // half a token for the rounding
+            if more - least >= -0.5 {
+                return true;
+            }
+            before.push((shared, more));
+        }
+        false
+    }
+
     /// Whether a trimmed pair is a clone worth a finding.
     fn worth(&self, pair: &Pair) -> bool {
         let ((a0, a1), (b0, b1)) = (pair.a(), pair.b());
@@ -518,8 +556,11 @@ impl Search<'_> {
 
     /// The clone groups: places joined by their pairs, each with its pair to the first place.
     fn groups(&self) -> Vec<Group> {
-        let pairs: Vec<Pair> =
-            self.chains(&self.matches()).iter().filter_map(|p| self.trim(p)).filter(|p| self.worth(p)).collect();
+        let pairs: Vec<Pair> = (self.chains(&self.matches()).iter())
+            .filter(|p| self.may_be_worth(p))
+            .filter_map(|p| self.trim(p))
+            .filter(|p| self.worth(p))
+            .collect();
         let mut index: HashMap<(u32, u32), usize> = HashMap::default();
         let mut parent: Vec<usize> = Vec::new();
         fn root(parent: &mut [usize], mut i: usize) -> usize {

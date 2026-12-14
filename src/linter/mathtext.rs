@@ -254,10 +254,10 @@ fn regions(view: &View) -> Vec<Region> {
     let mut out: Vec<Region> = Vec::new();
     for i in 0..view.len() {
         let mode = view.modes(i);
-        let Some(span) = view.span(i) else { continue };
         if !mode.is_known() || !mode.meets(Modes::ANY_MATH) || !view.is_formula(i) {
             continue;
         }
+        let Some(span) = view.span(i) else { continue };
         let joins = out.last().is_some_and(|last| {
             last.end == i
                 && last.mode == mode
@@ -807,11 +807,10 @@ fn ellipsis_dots(report: &mut Report) {
     };
     let centered = analysis.defined("cdots").then_some("\\cdots");
     let mut findings = Vec::new();
-    let mut i = 0;
-    while i + 2 < view.len() {
-        let dots = (i..i + 3).all(|j| view.char_at(j) == Some('.') && (j == i || view.joined(j)));
-        if !dots || !view.is_prose_or_formula(i) {
-            i += 1;
+    let mut done = 0;
+    for (i, _) in view.find(|c| c == '.') {
+        let dots = || (i + 1..i + 3).all(|j| view.char_at(j) == Some('.') && view.joined(j));
+        if i < done || !dots() || !view.is_prose_or_formula(i) {
             continue;
         }
         let want = match view.math(i) {
@@ -819,7 +818,7 @@ fn ellipsis_dots(report: &mut Report) {
             true => centered.filter(|_| beside_operator(view, i, &analysis.settings.lints.ellipsis_dots.center)),
         };
         findings.push((i..i + 3, want));
-        i += 3;
+        done = i + 3;
     }
     for (range, want) in findings {
         let finding = match want {
@@ -853,8 +852,8 @@ fn extra_mark(a: char, b: char) -> Option<usize> {
 fn doubled_punctuation(report: &mut Report) {
     let view = report.text();
     let mut findings = Vec::new();
-    for i in 0..view.len().saturating_sub(1) {
-        let (Some(a), Some(b)) = (view.char_at(i), view.char_at(i + 1)) else { continue };
+    for (i, a) in view.find(|c| crate::linter::text::PUNCTUATION.contains(c)) {
+        let Some(b) = view.char_at(i + 1) else { continue };
         let Some(extra) = extra_mark(a, b) else { continue };
         // Three periods or more are an ellipsis, the business of `ellipsis-dots`.
         let dots = |k: Option<usize>| k.and_then(|k| view.char_at(k)) == Some('.');
@@ -893,8 +892,8 @@ fn beside_operator(view: &View, at: usize, center: &str) -> bool {
 fn dimension_times(report: &mut Report) {
     let view = report.text();
     let mut findings = Vec::new();
-    for i in 1..view.len().saturating_sub(1) {
-        if view.char_at(i) != Some('x') || !view.is_prose_or_formula(i) {
+    for (i, _) in view.find(|c| c == 'x') {
+        if i == 0 || i + 1 >= view.len() || !view.is_prose_or_formula(i) {
             continue;
         }
         let Some(dimension) = between_numbers(view, i) else { continue };

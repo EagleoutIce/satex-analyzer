@@ -169,6 +169,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
+- `perf` **Linting running text costs about an eighth.** Rules about fonts and colors judge a run of equal text once, rules about marks look for those marks, and the source is read as TeX only where a rule may report it. A document of plain text takes about a fifth fewer instructions in all.
 - `perf` **A font size change met before is not run again.** `\selectfont` sets `\strutbox`, and no call that set a box kept its effect. A document that switches sizes often costs a third fewer instructions per rerun.
 - `perf` **Shorter calls keep their effects.** A call that ran 100 steps is replayed when it comes again, before it took 200 (`limits.call_memo_steps`). Text that switches fonts often costs about a fifth fewer instructions, plain text about 6 %.
 - `perf` **Package caches serve documents of any name.** A package that loads others was keyed by the name of the document, so each document but the first read `hyperref` or `amsmath` in part on every run. A small document with the usual packages takes about half the instructions, and a third on its first run.

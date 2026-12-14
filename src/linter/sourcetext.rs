@@ -200,9 +200,9 @@ fn unbalanced_brackets(report: &mut Report) {
     let mut unplaced: HashSet<FileId> = HashSet::default();
     // Prose, not prose text: a bracket that may have been set in math or
     // in text is unplaced, not math.
-    for i in view.prose() {
-        let Some(c) = view.char_at(i) else { continue };
-        let Some(pair) = PAIRS.iter().position(|(open, close)| *open == c || *close == c) else { continue };
+    let pair_of = |c| PAIRS.iter().position(|(open, close)| *open == c || *close == c);
+    for (i, c) in view.find(|c| pair_of(c).is_some()) {
+        let Some(pair) = pair_of(c).filter(|_| view.is_prose(i)) else { continue };
         let Some(span) = view.span(i) else { continue };
         if !view.modes(i).is_known() {
             unplaced.insert(span.file);
@@ -350,14 +350,14 @@ fn user_pattern(report: &mut Report) {
 
 fn unintended_escape(report: &mut Report) {
     let view = report.text();
-    let files = files(report.analysis, report.edits().sources);
-    let bodies = Bodies::of(&verbatims(report.analysis, &files));
-    let mut set: HashMap<(FileId, u32, u32), char> = HashMap::default();
-    for i in 0..view.len() {
-        if let (Some(span), Some(c)) = (view.span(i), view.char_at(i)) {
-            set.insert((span.file, span.line, span.col), c);
-        }
+    let mut files = files(report.analysis, report.edits().sources);
+    files.retain(|file| escapes_a_mark(file.text.body()));
+    if files.is_empty() {
+        return;
     }
+    let bodies = Bodies::of(&verbatims(report.analysis, &files));
+    // What the run set last from a place in the source.
+    let set = |at: Span| (0..view.len()).rev().find(|i| view.span(*i) == Some(at)).and_then(|i| view.char_at(i));
     // A mark a package gives its own meaning, even while the document
     // runs (algorithm2e's `\;` ends a line), is that package's command.
     let loaded: HashSet<FileId> = report.analysis.facts.loads.iter().filter_map(|l| l.file).collect();
@@ -398,13 +398,16 @@ fn unintended_escape(report: &mut Report) {
                     if math || line != at.line || bodies.holds(file.id, at.line, at.col) {
                         continue;
                     }
-                    if set.get(&(file.id, at.line, at.col)) == Some(&punct) || redefined.contains(n) {
+                    if redefined.contains(n) {
                         continue;
                     }
                     if !ends_a_word(file.text.line(at.line), at.col) || !opens_a_word(file.text.line(at.line), at.col) {
                         continue;
                     }
-                    findings.push((Span { file: file.id, line: at.line, col: at.col }, before, punct));
+                    let span = Span { file: file.id, line: at.line, col: at.col };
+                    if set(span) != Some(punct) {
+                        findings.push((span, before, punct));
+                    }
                 }
                 (Tok::Cs(_), Some(n), None) if !n.is_empty() && n.chars().all(char::is_alphabetic) => {
                     word = Some((lexeme.start.line, n.to_string()));
@@ -425,6 +428,23 @@ fn unintended_escape(report: &mut Report) {
             Fix::new(format!("write `{punct}`"), Applicability::Unsafe, edits),
         );
     }
+}
+
+/// Whether an escaped mark may stand after a control word somewhere in `source`, seen without
+/// its category codes: a file where none does is not read as TeX for it.
+fn escapes_a_mark(source: &str) -> bool {
+    let after_word = |before: &str| {
+        let before = before.trim_end_matches([' ', '\t']);
+        let word = before.trim_end_matches(char::is_alphabetic);
+        word.len() < before.len() && word.ends_with('\\')
+    };
+    let marks = source.match_indices('\\').filter(|(at, _)| source[at + 1..].starts_with(is_mark));
+    // `^^5c` is a backslash too
+    source.contains("^^") || marks.into_iter().any(|(at, _)| after_word(&source[..at]))
+}
+
+fn is_mark(c: char) -> bool {
+    crate::linter::text::PUNCTUATION.contains(c)
 }
 
 /// Whether the character before the 1-based `col` ends a control word, so
@@ -525,6 +545,9 @@ fn ignored_verbatim_tail(report: &mut Report) {
     let view = report.text();
     let files = files(report.analysis, report.edits().sources);
     let verbatims = verbatims(report.analysis, &files);
+    if verbatims.bodies.is_empty() {
+        return;
+    }
     let lines = by_line(view);
     let mut findings = Vec::new();
     for v in &verbatims.bodies {
@@ -592,6 +615,18 @@ mod tests {
         assert_eq!(whole_word(" TODO: fix", "TODO"), Some(1));
         assert_eq!(whole_word(" TODOS are fine", "TODO"), None);
         assert_eq!(whole_word(" see FIXME", "FIXME"), Some(5));
+    }
+
+    /// Intuition: a file is read as TeX for this rule only where a plain look finds a candidate. Pins that the
+    /// look misses none the rule could report, and leaves out the thin spaces of formulas.
+    #[test]
+    fn the_look_for_escaped_marks_misses_none() {
+        for source in [r"A \TeX\. Right?", r"a \, b \LaTeX\;", r"\TeX ^^5c. x", "\\TeX \t\\!"] {
+            assert!(escapes_a_mark(source), "{source}");
+        }
+        for source in [r"A \TeX. Right?", r"$x\,dx$", r"\TeX{}\, y", r"word\. Right?", r"a \\, b"] {
+            assert!(!escapes_a_mark(source), "{source}");
+        }
     }
 
     #[test]

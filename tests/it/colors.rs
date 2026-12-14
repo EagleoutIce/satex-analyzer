@@ -440,3 +440,37 @@ fn colors_defined_after_the_first_character_are_still_read() {
     let found = records("late-names", "low-contrast-color", &preamble, "\\pagecolor{black}Unseen text");
     assert_eq!(found.len(), 1, "{found:?}");
 }
+
+/// Intuition: the rules about fonts and marks ask once per run of equal text, so a page of black prose costs
+/// nothing. Pins that the one odd word of each paragraph is still met, behind characters of more than one byte:
+/// a pale word, a slanted letter without its correction and a straight quote.
+#[test]
+fn one_odd_word_in_a_page_of_prose_is_found() {
+    if !installed() {
+        return;
+    }
+    let plain = "Plain wörds of prose, set in one font (and one color) for a while. ".repeat(12);
+    let odd = "A \\textcolor{pale}{faint} word, {\\itshape f} unkerned, 5\" wide. ";
+    let pages = 3;
+    let body = format!("{plain}{odd}{plain}\n\n").repeat(pages);
+    let preamble = format!("{XCOLOR}\n\\definecolor{{pale}}{{gray}}{{0.8}}");
+    for code in ["low-contrast-color", "missing-italic-correction", "wrong-quote-character"] {
+        let found = records("odd", code, &preamble, &body);
+        assert_eq!(found.len(), pages, "{code}: {found:?}");
+    }
+}
+
+/// Intuition: a pale phrase is one finding, as long as nothing but space parts it. Pins what ends it: a word the
+/// reader can read does, a space set in black does not.
+#[test]
+fn a_pale_phrase_is_told_once() {
+    if !installed() {
+        return;
+    }
+    let preamble = format!("{XCOLOR}\n\\definecolor{{pale}}{{gray}}{{0.8}}");
+    for (between, count) in [(" ", 1), (" and ", 2)] {
+        let body = format!("\\textcolor{{pale}}{{One}}{between}\\textcolor{{pale}}{{two}}");
+        let found = records("phrase", "low-contrast-color", &preamble, &body);
+        assert_eq!(found.len(), count, "{between:?}: {found:?}");
+    }
+}

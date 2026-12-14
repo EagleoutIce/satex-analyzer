@@ -624,8 +624,8 @@ fn et_al(report: &mut Report) {
     });
     let mut seen = HashSet::default();
     let mut findings = Vec::new();
-    for i in 0..view.len() {
-        if !matches!(view.char_at(i), Some('e' | 'E')) || view.char_at(i + 1) != Some('t') || !view.is_word_prose(i) {
+    for (i, _) in view.find(|c| matches!(c, 'e' | 'E')) {
+        if view.char_at(i + 1) != Some('t') || !view.is_word_prose(i) {
             continue;
         }
         let Some(at) = view.span(i).filter(|s| seen.insert(*s)) else { continue };

@@ -83,6 +83,9 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
             _ => {}
         }
     }
+    if escaped.is_empty() {
+        return Verbatims::default();
+    }
     // Lines where the run expanded a control sequence typed there.
     let read: HashSet<(FileId, u32)> = analysis
         .facts
