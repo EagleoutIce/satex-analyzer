@@ -59,6 +59,7 @@ use crate::util::timing::{Phase, Timings};
 use explore::Choice;
 
 pub(crate) mod classes;
+pub(crate) use calls::{Deed, WriteText};
 pub(crate) use classes::decide;
 mod calls;
 mod checkpoint;
@@ -2319,6 +2320,12 @@ pub(crate) struct Scratch {
     /// The last letterspaced metrics made: (file's, amount, spaced).
     pub(crate) tfm_spaced:
         Option<(Rc<crate::engine::tfm::Metrics>, crate::engine::value::Scaled, Rc<crate::engine::tfm::Metrics>)>,
+    /// Whether the last `\the` was one of `\inputlineno` itself.
+    pub(crate) line_print: bool,
+    /// The scan depth of a `\write`'s text being expanded, and where in that text such a `\the`
+    /// printed the line, and how long ([`calls::WriteText::lines`]).
+    #[serde(skip)]
+    pub(crate) line_prints: Option<(usize, Vec<(u32, u32)>)>,
     /// A widened conditional's code may leave text past the value being scanned.
     pub(crate) scan_left: bool,
     /// The call whose arguments are being read, and the typed rests each
@@ -2836,7 +2843,7 @@ pub struct Machine<'a> {
     /// Lookups, hits, merges and the like of kept effects ([`calls::MemoStat`]).
     pub(crate) memo_stats: [u64; calls::MEMO_STATS.len()],
     /// Occurrences recorded calls made or said again, with their details ([`calls`]).
-    memo_said: Vec<(OccKind, String, Option<String>, Span)>,
+    memo_said: Vec<calls::Again>,
     /// Sites recorded calls met, a site met again right away counted in its run: a replay
     /// needs and counts them again ([`calls::Use`]).
     memo_uses: Vec<(calls::Use, u32)>,
@@ -6290,6 +6297,10 @@ pub(crate) fn texts_of(file: &str) -> Vec<&str> {
 
 /// `f` applied to each text `file` may hold.
 fn each_text(file: &mut String, mut f: impl FnMut(&mut String)) {
+    // One text, as nearly always: a line written to it costs no copy of the file.
+    if !file.contains(crate::engine::tex::TEXT_OR) {
+        return f(file);
+    }
     let mut texts: Vec<String> = texts_of(file).into_iter().map(str::to_string).collect();
     texts.iter_mut().for_each(&mut f);
     *file = texts.join(&format!("{}\n", crate::engine::tex::TEXT_OR));

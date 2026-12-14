@@ -1397,6 +1397,7 @@ impl<'a> Machine<'a> {
             let may = defs.iter().map(|d| explore::text_meaning(d.replacement_text.clone())).collect::<Vec<_>>();
             m.env.constant(sym, Binding { may: Some(may.into()), ..Binding::builtin(Meaning::Unknown) });
         }
+        m.env.run_over();
         m.out.env = std::mem::take(&mut m.env);
         m.out.catcodes = (*m.catcodes).clone();
         let live = std::mem::take(&mut m.diag_live);

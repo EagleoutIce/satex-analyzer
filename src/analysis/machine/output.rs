@@ -142,6 +142,7 @@ impl<'a> Machine<'a> {
     /// A deferred `\openout`, `\write` or `\closeout`: a whatsit on every
     /// alternative (tex.web § 1341).
     pub(crate) fn defer(&mut self, what: Whatsit) {
+        self.side_effects += 1;
         let pending = Rc::make_mut(&mut self.pending);
         if pending.is_empty() {
             pending.push(rpds::Vector::new());
@@ -168,7 +169,7 @@ impl<'a> Machine<'a> {
                 // one text in a row are not a loop that met its state again.
                 self.env.effective += 1;
                 let text = crate::analysis::observe::shipped(self, text);
-                self.write_text(*stream, text, false, *span);
+                self.write_text(*stream, text, None, *span);
             }
             Whatsit::Open(stream, name) => self.open_or_close(stream.filter(|_| !maybe), Some(name)),
             Whatsit::Close(stream) => self.open_or_close(stream.filter(|_| !maybe), None),

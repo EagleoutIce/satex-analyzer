@@ -332,21 +332,25 @@ pub struct Env {
     /// set, which is what the package's effect may depend on.
     tracking: std::cell::Cell<bool>,
     reads: std::cell::RefCell<Reads>,
+    /// Which logs run: the bits of a [`Row::seen`] that count. One word tells a read all of it.
+    #[serde(default, serialize_with = "names_half")]
+    logs: std::cell::Cell<u64>,
+    /// How many reads the logs took since they were cleared, a half each: their length but for
+    /// what [`Env::reads_since`] folded. The bound counts these, so folding never moves it.
+    #[serde(default, serialize_with = "names_half")]
+    counts: std::cell::Cell<u64>,
     /// While calls are recorded: every name read, in order, with the stamp
     /// of the binding it read.
-    logging: std::cell::Cell<bool>,
     #[serde(with = "crate::fixed::flat::cell")]
     read_log: std::cell::RefCell<crate::fixed::Chunked<(u32, u64)>>,
     /// Whether the log passed [`READ_LOG`] and stopped, so it is incomplete.
     log_full: std::cell::Cell<bool>,
-    /// How many reads the log took since it was cleared: its length but for what
-    /// [`Env::reads_since`] folded. The bound counts these, so folding never moves it.
+    /// How often it was cleared ([`ReadMark`]).
     #[serde(default)]
-    read_count: std::cell::Cell<usize>,
-    /// Per hash of a name, the read last logged since the latest record began (name plus one,
-    /// stamp): every open record has it, so it is counted again, not logged again.
+    cleared: std::cell::Cell<u64>,
+    /// What the logs of both kinds hold already.
     #[serde(skip)]
-    read_recent: std::cell::Cell<[(u32, u64); RECENT_READS]>,
+    rows: Rows,
     /// When the log was cleared, how long it was then, and how long when last asked
     /// ([`Env::read_log_peak`]).
     #[serde(skip)]
@@ -358,8 +362,6 @@ pub struct Env {
     /// interleaved keeps no effect.
     #[serde(skip)]
     pub switches: u64,
-    #[serde(skip)]
-    memo_on: std::cell::Cell<bool>,
     #[serde(skip)]
     memo: std::cell::RefCell<MemoLog>,
     /// Map entries walked, for `Machine::charge`.
@@ -376,13 +378,135 @@ pub struct Env {
     distinct: Distinct,
 }
 
-/// Takes each name of a read log once, in one pass over it: per name, the pass that last met
-/// it and where. Sorting the log instead cost a record's end `n log n` for `n` reads, most of
-/// them repeats. A copy starts empty: it is scratch.
+/// What the logs know of a name, so that a read or a write of it asks one row and no table.
+#[derive(Default, Clone)]
+struct Row {
+    /// The reads of it every open record's logs hold already: such a read is counted, not logged
+    /// again. A half for the [`MemoLog`] ([`MEMO`]) and one for the read log ([`NAMES`]), each the
+    /// number of the record begun last and the parts read since. A write clears both, as what
+    /// the name reads then is another thing.
+    seen: std::cell::Cell<u64>,
+    /// [`Rows::clock`] when its slot last changed, by an assignment or any other way.
+    wrote: u64,
+    /// Its last entry in [`MemoLog::pre`], plus one, counted over the whole run.
+    pre: u32,
+    /// That entry if the value it holds is an assignment's made since, else 0: a read is marked
+    /// with it, and a record begun before that assignment sees what it wrote itself, so the read
+    /// guards nothing there ([`Env::memo_since`]). Any other write (a group's restore, a
+    /// refinement) clears it.
+    mark: u32,
+}
+
+/// A [`Row`] per name. A copy starts empty: it logs each name once more, nothing hidden.
+struct Rows {
+    /// The generation of each half, with all of [`SEEN`] set.
+    now: std::cell::Cell<u64>,
+    rows: std::cell::RefCell<Vec<Row>>,
+    /// Counts the changes of slots.
+    clock: u64,
+    /// Tells this table's clock from every other's.
+    id: u64,
+}
+
+impl Default for Rows {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Rows { now: SEEN.into(), rows: Default::default(), clock: 0, id }
+    }
+}
+
+/// A time in one [`Env`]'s history of slot changes ([`Env::moment`]): of which, and its clock.
+/// The default is a time of none, and so is one read back from a file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Moment(#[serde(skip)] u64, u64);
+
+impl Clone for Rows {
+    fn clone(&self) -> Self {
+        Rows::default()
+    }
+}
+
+const MEMO: u64 = u32::MAX as u64;
+const NAMES: u64 = !MEMO;
+/// What the half of the [`MemoLog`] says was read: the name at all, its meaning, all of it.
+const KIND: u64 = 1;
+const MEANING: u64 = 2 | KIND;
+const WHOLE: u64 = 4 | MEANING;
+/// A read as the read log takes it: the memo log notes which reads were such ([`LOGGED`]).
+const NAMED: u64 = 1 << 32 | 8;
+const SEEN: u64 = 1 << 32 | 15;
+/// One read in each half of [`Env::counts`], a bit every read sets.
+const ONES: u64 = 1 << 32 | 1;
+/// Lifts a count past [`READ_LOG`] to its half's top bit.
+const FULL: u64 = ((1 << 31) - 1 - READ_LOG as u64) * ONES;
+
+/// A saved run goes on with its read log, with no record whose effect may be kept.
+fn names_half<S: serde::Serializer>(of: &std::cell::Cell<u64>, to: S) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&(of.get() & NAMES), to)
+}
+
+impl Rows {
+    /// The bits of [`SEEN`] not set for `sym`, beside those of generations other than now's.
+    #[inline]
+    fn unseen(&self, sym: u32) -> u64 {
+        self.rows.borrow().get(sym as usize).map_or(0, |r| r.seen.get()) ^ self.now.get()
+    }
+
+    #[cold]
+    fn hold(&self, sym: u32) {
+        self.rows.borrow_mut().resize((sym as usize + 1).next_power_of_two(), Row::default());
+    }
+
+    /// `want` is logged of `sym` now. Gives its mark.
+    fn note(&self, sym: u32, want: u64) -> u32 {
+        if sym as usize >= self.rows.borrow().len() {
+            self.hold(sym);
+        }
+        let (rows, now) = (self.rows.borrow(), self.now.get());
+        let row = &rows[sym as usize];
+        let keep = |half: u64| if (row.seen.get() ^ now) & !SEEN & half == 0 { row.seen.get() & half } else { 0 };
+        row.seen.set(now & !SEEN | keep(MEMO) | keep(NAMES) | want);
+        row.mark
+    }
+
+    /// A record begins, or the log `half` was cleared: nothing it took so far counts.
+    fn begin(&self, half: u64) {
+        let step = (2 << 32 | 16) & half;
+        let next = (self.now.get() & half).wrapping_add(step) & half;
+        if next & !SEEN == 0 {
+            self.rows.borrow().iter().for_each(|r| r.seen.set(r.seen.get() & !half));
+        }
+        self.now.set(self.now.get() & !half | next);
+    }
+
+    /// The row of a name whose slot changes now.
+    #[inline]
+    fn write(&mut self, i: usize) -> &mut Row {
+        if i >= self.rows.get_mut().len() {
+            self.hold(i as u32);
+        }
+        self.clock += 1;
+        let row = &mut self.rows.get_mut()[i];
+        row.seen.set(0);
+        (row.wrote, row.mark) = (self.clock, 0);
+        row
+    }
+}
+
+/// Takes each name of a log once, sorted: a bit per name met and, per name, the row that holds
+/// it. Sorting the log instead cost a record's end `n log n` for `n` reads. A copy starts empty:
+/// it is scratch, all bits clear between two uses.
 #[derive(Default)]
-struct Distinct {
-    pass: std::cell::Cell<u32>,
-    met: std::cell::RefCell<Vec<(u32, u32)>>,
+struct Distinct(std::cell::RefCell<Met>);
+
+#[derive(Default)]
+struct Met {
+    bits: Vec<u64>,
+    /// A bit per word of `bits` with one set.
+    words: Vec<u64>,
+    /// Per name met, its last row in the list being made.
+    at: Vec<u32>,
 }
 
 impl Clone for Distinct {
@@ -392,59 +516,91 @@ impl Clone for Distinct {
 }
 
 impl Distinct {
-    /// The names of `reads` (`sym | MORE | value << 31`, a [`Shadow`] mark above), each once
+    /// `rows` by `name`, each joined into one met before of its name where `join` takes them
+    /// together (`true`).
+    fn of<'r, T: Copy + 'r>(
+        &self,
+        rows: impl Iterator<Item = &'r T>,
+        name: impl Fn(T) -> u32,
+        mut join: impl FnMut(&mut T, T) -> bool,
+    ) -> Vec<T> {
+        const NONE: u32 = u32::MAX;
+        let met = &mut *self.0.borrow_mut();
+        // Each row with the one before it of its name.
+        let mut out: Vec<(T, u32)> = Vec::new();
+        'rows: for &row in rows {
+            let i = name(row) as usize;
+            let (w, bit) = (i / 64, 1u64 << (i % 64));
+            if w >= met.bits.len() {
+                let words = (w + 1).next_power_of_two().max(64);
+                met.bits.resize(words, 0);
+                met.words.resize(words / 64, 0);
+                met.at.resize(words * 64, 0);
+            }
+            let mut before = NONE;
+            if met.bits[w] & bit != 0 {
+                before = met.at[i];
+                let mut k = before;
+                while let Some(r) = out.get_mut(k as usize) {
+                    if join(&mut r.0, row) {
+                        continue 'rows;
+                    }
+                    k = r.1;
+                }
+            } else {
+                met.bits[w] |= bit;
+                met.words[w / 64] |= 1 << (w % 64);
+            }
+            met.at[i] = out.len() as u32;
+            out.push((row, before));
+        }
+        let mut sorted = Vec::with_capacity(out.len());
+        for (u, words) in met.words.iter_mut().enumerate() {
+            while *words != 0 {
+                let w = u * 64 + words.trailing_zeros() as usize;
+                *words &= *words - 1;
+                let mut bits = std::mem::take(&mut met.bits[w]);
+                while bits != 0 {
+                    let mut k = met.at[w * 64 + bits.trailing_zeros() as usize];
+                    bits &= bits - 1;
+                    while let Some(r) = out.get(k as usize) {
+                        sorted.push(r.0);
+                        k = r.1;
+                    }
+                }
+            }
+        }
+        sorted
+    }
+
+    /// The names of `reads` (`sym | PARTS`, a [`Row::mark`] above), each once
     /// per mark, sorted by name, with each bit set where any of its reads under that mark had
     /// it. A name read under its own write and also before keeps both: they part differently
     /// for records begun before and after that write.
-    fn of(&self, reads: impl Iterator<Item = u64>) -> Vec<u64> {
-        let (pass, mut met) = self.start();
-        let mut out: Vec<u64> = Vec::new();
-        for r in reads {
-            let sym = (r as u32 & !PARTS) as usize;
-            if sym >= met.len() {
-                met.resize(sym + 1, (0, 0));
-            }
-            match met[sym] {
-                (p, at) if p == pass && out[at as usize] >> 32 == r >> 32 => out[at as usize] |= r & u64::from(PARTS),
-                _ => {
-                    met[sym] = (pass, out.len() as u32);
-                    out.push(r);
-                }
-            }
-        }
-        out.sort_unstable_by_key(|r| *r as u32 & !PARTS);
-        out
-    }
-
-    /// A new pass over the marks: none of the last pass's count.
-    fn start(&self) -> (u32, std::cell::RefMut<'_, Vec<(u32, u32)>>) {
-        let pass = self.pass.get().wrapping_add(1).max(1);
-        let mut met = self.met.borrow_mut();
-        if pass == 1 {
-            met.clear();
-        }
-        self.pass.set(pass);
-        (pass, met)
+    fn reads<'r>(&self, reads: impl Iterator<Item = &'r u64>) -> Vec<u64> {
+        let join = |had: &mut u64, r: u64| {
+            let same = *had >> 32 == r >> 32;
+            *had |= if same { r & u64::from(PARTS) } else { 0 };
+            same
+        };
+        self.of(reads, |r| r as u32 & !PARTS, join)
     }
 
     /// The names of `reads` (name, stamp), each once with its least stamp, sorted by name.
-    fn least(&self, reads: impl Iterator<Item = (u32, u64)>) -> Vec<(u32, u64)> {
-        let (pass, mut met) = self.start();
-        let mut out: Vec<(u32, u64)> = Vec::new();
-        for (sym, stamp) in reads {
-            if sym as usize >= met.len() {
-                met.resize(sym as usize + 1, (0, 0));
-            }
-            match met[sym as usize] {
-                (p, at) if p == pass => out[at as usize].1 = out[at as usize].1.min(stamp),
-                _ => {
-                    met[sym as usize] = (pass, out.len() as u32);
-                    out.push((sym, stamp));
-                }
-            }
-        }
-        out.sort_unstable_by_key(|r| r.0);
-        out
+    fn least<'r>(&self, reads: impl Iterator<Item = &'r (u32, u64)>) -> Vec<(u32, u64)> {
+        self.of(
+            reads,
+            |r| r.0,
+            |had, r| {
+                had.1 = had.1.min(r.1);
+                true
+            },
+        )
+    }
+
+    /// `names`, each once, sorted.
+    fn names(&self, names: &[u32]) -> Vec<u32> {
+        self.of(names.iter(), |n| n, |_, _| true)
     }
 }
 
@@ -553,75 +709,25 @@ impl LastUse {
 /// in a way no assignment replays (`odd`).
 #[derive(Clone, Default)]
 struct MemoLog {
-    /// Each read, its [`Shadow`] mark in the high half.
+    /// Each read, its mark ([`Row::mark`]) in the high half.
     reads: Vec<u64>,
     /// Parts of `reads` an ended record took each name of once, by start:
     /// their end and those names, so a record around it reads no part twice.
     parts: std::collections::BTreeMap<usize, (usize, Rc<[u64]>)>,
     pre: Vec<(u32, Option<Binding>)>,
-    at: LookupMap<u32, usize>,
-    floor: usize,
+    /// How many entries `pre` had when it was cleared: entries are counted over the run.
+    base: u32,
+    floor: u32,
     globals: Vec<u32>,
     locals: Vec<u32>,
     odd: u64,
     full: bool,
-    shadow: Shadow,
-    /// Reads taken since the log was cleared: [`READ_LOG`] bounds these, not `reads`.
-    count: usize,
-    /// `reads`' length when the latest record opened: an entry past it is in every open record.
-    opened: usize,
-    /// Per hash of a read, the read last logged and where plus one (0: none): one past `opened`
-    /// is not logged again.
-    recent: [(u64, u32); 32],
 }
 
-/// Per slot, the `pre` index (plus one) of the assignment its value has come from since, in
-/// epoch `epoch`: a read is marked with it, and a record begun before that assignment sees
-/// what it wrote itself, so the read guards nothing there ([`Env::memo_since`]). Any other
-/// write (a group's restore, a refinement) clears it. A clone starts empty: nothing hidden.
-#[derive(Default)]
-struct Shadow {
-    epoch: u32,
-    at: Vec<(u32, u32)>,
-    /// Per `sym % 2048`, whether one such slot has a mark this epoch: most reads skip `at`.
-    some: Box<[u64; 32]>,
-}
-
-impl Clone for Shadow {
-    fn clone(&self) -> Self {
-        Shadow::default()
-    }
-}
-
-impl Shadow {
-    fn set(&mut self, sym: u32, at: u32) {
-        let i = sym as usize;
-        if i >= self.at.len() {
-            if at == 0 {
-                return;
-            }
-            self.at.resize(i + 1, (0, 0));
-        }
-        self.at[i] = (self.epoch, at);
-        self.some[i / 64 % 32] |= 1 << (i % 64);
-    }
-
-    /// The mark of a read of `sym` now: 0 where no assignment of this epoch made its value.
-    #[inline]
-    fn mark(&self, sym: u32) -> u64 {
-        let i = sym as usize;
-        if self.some[i / 64 % 32] & 1 << (i % 64) == 0 {
-            return 0;
-        }
-        self.at.get(i).filter(|a| a.0 == self.epoch).map_or(0, |a| u64::from(a.1))
-    }
-
-    fn next(&mut self) {
-        *self.some = [0; 32];
-        self.epoch = self.epoch.wrapping_add(1);
-        if self.epoch == 0 {
-            self.at.clear();
-        }
+impl MemoLog {
+    /// How many entries `pre` took over the run.
+    fn end(&self) -> u32 {
+        self.base + self.pre.len() as u32
     }
 }
 
@@ -633,11 +739,21 @@ pub struct Opened {
     pub saved: LookupMap<u32, Vec<(Option<Binding>, u32, u64)>>,
 }
 
+/// Where a record's part of the read log begins: the log, as counted by its clearings, and how long
+/// it was. A later one is greater.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
+pub struct ReadMark {
+    log: u64,
+    at: usize,
+}
+
 /// Where a record's part of the [`MemoLog`] begins.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct MemoMark {
+    /// When it began: what it read and did not write has held since.
+    pub began: Moment,
     reads: usize,
-    pre: usize,
+    pre: u32,
     globals: usize,
     locals: usize,
 }
@@ -663,15 +779,13 @@ pub fn kind_of(b: Option<&Binding>) -> Option<Kind> {
     }
 }
 
-/// A read-log entry's bits beside the name: `MORE` when the read saw more than the name's
-/// kind ([`Env::kind`]), bit 31 when more than its meaning.
-const MORE: u32 = 1 << 30;
-const PARTS: u32 = MORE | 1 << 31;
+/// A memo-log entry's bits beside the name: the low half's of [`Row::seen`], above the name.
+const PARTS: u32 = 15 << PART;
+const PART: u32 = 28;
+const LOGGED: u32 = 8 << PART;
 
 /// How many reads the log holds. A call that reads more cannot be summarized.
 pub const READ_LOG: usize = 1 << 22;
-/// Reads [`Env::log_name`] remembers, to log none twice.
-const RECENT_READS: usize = 32;
 
 /// Which part of a binding a read looked at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1153,7 +1267,7 @@ impl Env {
         } else {
             // Every name at once: no log lists them, the records around tell nothing apart.
             self.memo_odd();
-            if self.logging.get() {
+            if self.logging() {
                 self.log_over();
             }
         }
@@ -1163,16 +1277,7 @@ impl Env {
     /// [`Env::slot`] right after [`Env::log_read`] of `sym`: the second read is only counted.
     #[inline]
     fn slot_again(&self, sym: Sym) -> Option<&Binding> {
-        if self.memo_on.get() {
-            let mut memo = self.memo.borrow_mut();
-            match memo.count < READ_LOG && !memo.full {
-                true => memo.count += 1,
-                false => {
-                    drop(memo);
-                    self.memo_log(sym.0, true);
-                }
-            }
-        }
+        self.counts.set(self.counts.get() + (self.logs.get() & MEMO & ONES));
         self.peek(sym.0)
     }
 
@@ -1551,38 +1656,108 @@ impl Env {
         *self.reads.borrow_mut() = Reads::default();
     }
 
-    /// Start or stop recording which slots are read.
-    /// Returns whether it was recording before.
+    /// Logs a read of all of `sym`, for both logs.
     #[inline]
     fn log_read(&self, sym: Sym) {
-        self.memo_read(sym.0, true);
-        if self.logging.get() {
-            self.log_name(sym);
+        self.touch(sym.0);
+        self.log_parts(sym.0, WHOLE | NAMED);
+    }
+
+    /// Logs a read of `want` ([`SEEN`], [`NAMED`]) of `sym` in the logs that run. The main path:
+    /// each read counts for the logs' bounds, one they hold already does no more.
+    #[inline]
+    fn log_parts(&self, sym: u32, want: u64) {
+        let on = self.logs.get();
+        if on == 0 {
+            return;
+        }
+        let generations = |half: u64| if want & half != 0 { half & !SEEN } else { 0 };
+        let want = want & on;
+        let count = self.counts.get() + (want & ONES);
+        self.counts.set(count);
+        let missing = self.rows.unseen(sym) & ((generations(MEMO) | generations(NAMES)) & on | want);
+        if missing | (count + FULL) & (ONES << 31) != 0 {
+            self.log_new(sym, want, missing);
         }
     }
 
-    /// Log every name read from now on (`on`), or stop and forget the log.
+    /// [`Env::log_parts`] of a read some log has to take.
+    #[cold]
+    #[inline(never)]
+    fn log_new(&self, sym: u32, want: u64, missing: u64) {
+        let mark = self.rows.note(sym, want);
+        if self.counted(MEMO) > READ_LOG {
+            let mut memo = self.memo.borrow_mut();
+            memo.full = true;
+            self.recount(MEMO);
+            memo.reads.clear();
+            memo.parts.clear();
+            self.rows.begin(MEMO);
+        } else if missing & MEMO != 0 {
+            let mut memo = self.memo.borrow_mut();
+            if !memo.full {
+                memo.reads.push(u64::from(mark) << 32 | (want & SEEN & MEMO) << PART | u64::from(sym));
+            }
+        }
+        if self.counted(NAMES) > READ_LOG {
+            self.log_over();
+        } else if missing & NAMES != 0 {
+            self.read_log.borrow_mut().push((sym, self.stamp_of(Sym(sym))));
+        }
+    }
+
+    /// The log ran over: what was read since it began is not told any more.
+    fn log_over(&self) {
+        self.read_span(self.recount(NAMES).min(READ_LOG));
+        self.read_log.borrow_mut().clear();
+        self.rows.begin(NAMES);
+        self.switch(NAMES, false);
+        self.log_full.set(true);
+    }
+
+    /// The reads the log `half` took since it was cleared.
+    fn counted(&self, half: u64) -> usize {
+        ((self.counts.get() & half) / (half & ONES)) as usize
+    }
+
+    /// The log `half` is cleared. Gives how many reads it took.
+    fn recount(&self, half: u64) -> usize {
+        let count = self.counted(half);
+        self.counts.set(self.counts.get() & !half);
+        count
+    }
+
+    /// Turns a part of [`Env::logs`] on or off.
+    fn switch(&self, part: u64, on: bool) {
+        self.logs.set(self.logs.get() & !part | if on { part } else { 0 });
+    }
+
+    /// Log every name read from now on (`on`), or stop and forget the log. While a fork is open a
+    /// path set aside may hold records that began in it: it runs on for them.
     pub fn log_reads(&self, on: bool) {
-        self.logging.set(on);
+        if !self.floors.is_empty() && !self.log_full.get() {
+            return self.switch(NAMES, on || self.logging());
+        }
+        self.switch(NAMES, on);
         self.log_full.set(false);
         if !on {
-            self.read_span(self.read_count.replace(0));
+            self.read_span(self.recount(NAMES));
             self.read_log.borrow_mut().clear();
-            self.read_recent.take();
+            self.rows.begin(NAMES);
         }
     }
 
-    /// Logs a read of `sym`'s meaning, or of all of it (`value`).
+    /// Logs a read of `sym`'s meaning, or of all of it (`value`), for the call memo alone.
     #[inline]
     fn memo_read(&self, sym: u32, value: bool) {
         self.touch(sym);
         self.memo_log(sym, value);
     }
 
-    /// [`Env::memo_read`] for the call memo alone: a read of the name's kind, noted apart.
+    /// [`Env::memo_read`] that is no use of the slot.
     #[inline]
     fn memo_log(&self, sym: u32, value: bool) {
-        self.memo_log_part(sym, MORE | u32::from(value) << 31);
+        self.log_parts(sym, if value { WHOLE } else { MEANING });
     }
 
     /// What a reader of `sym` sees that looks only for `\outer` (tex.web § 336), for the
@@ -1602,39 +1777,10 @@ impl Env {
     #[inline]
     pub fn memo_log_kind(&self, sym: u32) -> Option<&Binding> {
         let b = self.peek(sym);
-        if self.memo_on.get() {
-            self.memo_log_part(sym, if kind_of(b).is_some() { 0 } else { PARTS });
+        if self.memo_recording() {
+            self.log_parts(sym, if kind_of(b).is_some() { KIND } else { WHOLE });
         }
         b
-    }
-
-    #[inline]
-    fn memo_log_part(&self, sym: u32, part: u32) {
-        if self.memo_on.get() {
-            self.memo_push(sym, part);
-        }
-    }
-
-    /// [`Env::memo_log_part`] while a record runs.
-    fn memo_push(&self, sym: u32, part: u32) {
-        let mut memo = self.memo.borrow_mut();
-        if memo.count >= READ_LOG {
-            memo.full = true;
-            memo.count = 0;
-            memo.reads.clear();
-            memo.parts.clear();
-            memo.recent = Default::default();
-        } else if !memo.full {
-            memo.count += 1;
-            let read = memo.shadow.mark(sym) << 32 | u64::from(sym | part);
-            // The same read again past the latest record's start: every open record has it.
-            let slot = ((sym | part).wrapping_mul(0x9E37_79B9) >> 27) as usize;
-            if memo.recent[slot].0 == read && memo.recent[slot].1 as usize > memo.opened {
-                return;
-            }
-            memo.recent[slot] = (read, memo.reads.len() as u32 + 1);
-            memo.reads.push(read);
-        }
     }
 
     /// Notes `sym` as read or written now. Every read goes through [`Env::memo_read`] and
@@ -1646,55 +1792,52 @@ impl Env {
 
     /// Whether reads go to the read log of running records.
     pub fn logging(&self) -> bool {
-        self.logging.get()
+        self.logs.get() & NAMES != 0
     }
 
-    /// A kept call effect is applied: the logs take the reads its run made,
-    /// each log what that run gave it, so records around it see the same.
-    pub fn replay_reads(&self, memo: &[(u32, bool)], kinds: &[u32], logged: &[Sym]) {
+    /// Now, for [`Env::changed_since`].
+    pub fn moment(&self) -> Moment {
+        Moment(self.rows.id, self.rows.clock)
+    }
+
+    /// When `sym`'s slot last changed.
+    pub fn last_change(&self, sym: u32) -> Moment {
+        Moment(self.rows.id, self.rows.rows.borrow().get(sym as usize).map_or(0, |r| r.wrote))
+    }
+
+    /// Whether the slot of a name may hold another binding than at `then`: no for one no
+    /// write, group's end, refinement or path switch changed since.
+    pub fn changed_since(&self, then: Moment) -> impl Fn(u32) -> bool {
+        let rows = self.rows.rows.borrow();
+        let known = then.0 == self.rows.id;
+        move |sym| !known || rows.get(sym as usize).is_some_and(|r| r.wrote > then.1)
+    }
+
+    /// A kept call effect is applied: the logs take the reads its run made, each log what that
+    /// run gave it, so records around it see the same.
+    pub fn replay_reads(&self, memo: impl Iterator<Item = (u32, bool)> + Clone, kinds: &[u32], logged: &[Sym]) {
         for &sym in kinds {
             self.kind_touched.note(sym as usize);
             self.memo_log_kind(sym);
         }
-        for &(sym, value) in memo {
-            self.memo_read(sym, value);
-            if self.tracking.get() {
+        if self.tracking.get() {
+            for (sym, value) in memo.clone() {
                 self.note_read(Sym(sym), ReadKind::Meaning);
                 if value {
                     self.note_read(Sym(sym), ReadKind::Value);
                 }
             }
         }
-        if self.logging.get() {
-            logged.iter().for_each(|&sym| self.log_name(sym));
+        if self.touched.on.get() {
+            memo.clone().for_each(|(sym, _)| self.touch(sym));
         }
-    }
-
-    /// The log ran over: what was read since it began is not told any more.
-    fn log_over(&self) {
-        self.read_span(self.read_count.replace(0));
-        self.read_log.borrow_mut().clear();
-        self.read_recent.take();
-        self.logging.set(false);
-        self.log_full.set(true);
-    }
-
-    /// Logs a read of `sym` with the assignment its binding came from.
-    fn log_name(&self, sym: Sym) {
-        if self.read_count.get() >= READ_LOG {
-            return self.log_over();
-        }
-        self.read_count.set(self.read_count.get() + 1);
-        let read = (sym.0, self.stamp_of(sym));
-        let recent = &self.read_recent.as_array_of_cells()[sym.0 as usize % RECENT_READS];
-        if recent.replace((read.0 + 1, read.1)) != (read.0 + 1, read.1) {
-            self.read_log.borrow_mut().push(read);
-        }
+        memo.for_each(|(sym, value)| self.log_parts(sym, if value { WHOLE } else { MEANING }));
+        logged.iter().for_each(|sym| self.log_parts(sym.0, NAMED));
     }
 
     /// A change no assignment replays: a running record keeps no effect.
     pub fn memo_odd(&self) {
-        if self.memo_on.get() {
+        if self.memo_recording() {
             self.memo.borrow_mut().odd += 1;
         }
     }
@@ -1711,13 +1854,15 @@ impl Env {
     /// A record whose effect may be kept begins: the log runs, and what
     /// slots hold before their next write is logged again.
     pub fn memo_open(&mut self) -> MemoMark {
-        self.memo_on.set(true);
+        self.switch(MEMO, true);
         let memo = self.memo.get_mut();
-        memo.floor = memo.pre.len();
-        memo.opened = memo.reads.len();
+        memo.floor = memo.end();
+        self.rows.begin(MEMO);
+        let began = Moment(self.rows.id, self.rows.clock);
         MemoMark {
+            began,
             reads: memo.reads.len(),
-            pre: memo.pre.len(),
+            pre: memo.end(),
             globals: memo.globals.len(),
             locals: memo.locals.len(),
         }
@@ -1726,33 +1871,37 @@ impl Env {
     /// The innermost open record begins at `floor` again; `None` stops the log.
     /// Whether a call is being recorded for a kept effect.
     pub fn memo_recording(&self) -> bool {
-        self.memo_on.get()
+        self.logs.get() & MEMO != 0
     }
 
     pub fn memo_floor(&mut self, floor: Option<MemoMark>) {
         match floor {
             Some(m) => self.memo.get_mut().floor = m.pre,
             None => {
-                self.memo_on.set(false);
-                // The read log keeps its buffer: it grows to millions of entries per record.
+                self.switch(MEMO, false);
+                // The logs keep their buffers: a new record fills them again.
                 let memo = self.memo.get_mut();
-                let (odd, mut reads, mut shadow) =
-                    (memo.odd, std::mem::take(&mut memo.reads), std::mem::take(&mut memo.shadow));
-                reads.clear();
-                shadow.next();
-                *memo = MemoLog { odd, reads, shadow, ..MemoLog::default() };
+                memo.reads.clear();
+                memo.parts.clear();
+                memo.base = memo.end();
+                memo.pre.clear();
+                memo.globals.clear();
+                memo.locals.clear();
+                (memo.floor, memo.full) = (memo.base, false);
+                self.recount(MEMO);
+                self.rows.begin(MEMO);
             }
         }
     }
 
     /// Since `from`: the names read, each once (`None` when the log ran
-    /// over), those read for their kind alone, what each written slot held
-    /// before, and the names written globally and locally.
+    /// over), those read for their kind alone, those the read log takes, what each of them written since held
+    /// before, by name, and the names written globally and locally.
     #[allow(clippy::type_complexity)]
     pub fn memo_since(
         &self,
         from: MemoMark,
-    ) -> Option<(Vec<(u32, bool)>, Vec<u32>, LookupMap<u32, Option<Binding>>, [Vec<u32>; 2])> {
+    ) -> Option<(Vec<(u32, bool)>, Vec<u32>, Vec<Sym>, Vec<(u32, Option<Binding>)>, [Vec<u32>; 2])> {
         let mut memo = self.memo.borrow_mut();
         if memo.full {
             return None;
@@ -1772,33 +1921,40 @@ impl Env {
             at = *stop;
         }
         pieces.push(&memo.reads[at..end]);
-        let logged = self.distinct.of(pieces.into_iter().flatten().copied());
+        let log = self.distinct.reads(pieces.into_iter().flatten());
         // A read of a value this record assigned before it read it sees the run's own write.
         let mut met: Vec<u32> = Vec::new();
-        for r in logged.iter().filter(|&&r| (r >> 32) as usize <= from.pre).map(|&r| r as u32) {
+        for r in log.iter().filter(|&&r| (r >> 32) as u32 <= from.pre).map(|&r| r as u32) {
             match met.last_mut() {
                 Some(last) if *last & !PARTS == r & !PARTS => *last |= r & PARTS,
                 _ => met.push(r),
             }
         }
-        let reads: Vec<(u32, bool)> =
-            met.iter().filter(|&r| r & MORE != 0).map(|r| (r & !PARTS, r >> 31 == 1)).collect();
-        let kinds: Vec<u32> = met.into_iter().filter(|&r| r & PARTS == 0).collect();
+        let part = |r: &u32| u64::from(*r >> PART);
+        let reads: Vec<(u32, bool)> = (met.iter().filter(|&r| part(r) & MEANING == MEANING))
+            .map(|r| (r & !PARTS, part(r) & WHOLE == WHOLE))
+            .collect();
+        let kinds: Vec<u32> = met.iter().filter(|&r| part(r) & MEANING == KIND).map(|r| r & !PARTS).collect();
+        let mut logged: Vec<Sym> =
+            log.iter().map(|&r| r as u32).filter(|r| r & LOGGED != 0).map(|r| Sym(r & !PARTS)).collect();
+        logged.dedup();
         // The parts inside this one are in it.
         drop(memo.parts.split_off(&from.reads));
-        memo.parts.insert(from.reads, (end, logged.into()));
-        let mut pre = LookupMap::default();
-        for (sym, b) in memo.pre.get(from.pre..).unwrap_or_default() {
-            pre.entry(*sym).or_insert_with(|| b.clone());
-        }
-        let names = |v: &[u32]| {
-            let mut v = v.to_vec();
-            v.sort_unstable();
-            v.dedup();
-            v
-        };
-        let globals = names(memo.globals.get(from.globals..).unwrap_or_default());
-        Some((reads, kinds, pre, [globals, names(memo.locals.get(from.locals..).unwrap_or_default())]))
+        memo.parts.insert(from.reads, (end, log.into()));
+        // What a read name held before: its first entry. Of the others no one asks.
+        let pre = memo.pre.get((from.pre - memo.base) as usize..).unwrap_or_default();
+        let held: Vec<(u32, u32)> = pre.iter().zip(0..).map(|(p, i)| (p.0, i)).collect();
+        let held = self.distinct.of(held.iter(), |p| p.0, |_, _| true);
+        let mut read = met.iter().map(|r| r & !PARTS).peekable();
+        let before = (held.into_iter())
+            .filter(|p| {
+                while read.next_if(|r| *r < p.0).is_some() {}
+                read.peek() == Some(&p.0)
+            })
+            .map(|(sym, i)| (sym, pre[i as usize].1.clone()))
+            .collect();
+        let names = |v: &[u32], from: usize| self.distinct.names(v.get(from..).unwrap_or_default());
+        Some((reads, kinds, logged, before, [names(&memo.globals, from.globals), names(&memo.locals, from.locals)]))
     }
 
     /// The group level a slot's binding was made at (0: global).
@@ -1851,17 +2007,21 @@ impl Env {
         Some(out)
     }
 
+    /// Those the group `depth` groups deep holds from the `from`th on.
+    pub fn after_from(&self, depth: usize, from: usize) -> &[Token] {
+        depth.checked_sub(1).and_then(|i| self.marks.get(i)).and_then(|m| m.after.get(from..)).unwrap_or_default()
+    }
+
     /// A read of `sym`'s meaning only, for the logs.
     #[inline]
     fn log_meaning_read(&self, sym: Sym) {
-        self.memo_read(sym.0, false);
-        if self.logging.get() {
-            self.log_name(sym);
-        }
+        self.touch(sym.0);
+        self.log_parts(sym.0, MEANING | NAMED);
     }
 
-    /// Notes that the read log, `len` long, is cleared now.
+    /// Notes that the read log, `len` long, is cleared now: marks set in it tell nothing more.
     fn read_span(&self, len: usize) {
+        self.cleared.set(self.cleared.get() + 1);
         if len > 0 {
             self.read_spans.borrow_mut().push((self.touched.now.get(), len, self.read_asked.replace(0)));
         }
@@ -1873,33 +2033,49 @@ impl Env {
     /// never came that near the bound, or was last asked that long before it ran over.
     pub fn read_log_alike(&self, at: u64, longer: usize) -> bool {
         let spans = self.read_spans.borrow();
-        let (len, asked) = spans.iter().find(|s| s.0 >= at).map_or((self.read_count.get(), 0), |s| (s.1, s.2));
+        let (len, asked) = spans.iter().find(|s| s.0 >= at).map_or((self.counted(NAMES), 0), |s| (s.1, s.2));
         len + longer < READ_LOG || (len >= READ_LOG && asked + longer < READ_LOG)
     }
 
     /// How many reads the log took since it was cleared ([`READ_LOG`] bounds it).
     pub fn read_log_len(&self) -> usize {
-        self.read_count.get()
+        self.counted(NAMES)
+    }
+
+    /// The run is over and no mark is left: its log is no part of the result, nor how often it was
+    /// cleared. It may still run where the last record ended while a fork was open.
+    pub fn run_over(&mut self) {
+        self.read_log.get_mut().clear();
+        self.recount(NAMES);
+        self.switch(NAMES, false);
+        self.log_full.set(false);
+        self.cleared.set(0);
     }
 
     /// Where a record's part of the log begins.
-    pub fn read_mark(&self) -> usize {
-        self.read_recent.take();
-        self.read_log.borrow().len()
+    pub fn read_mark(&self) -> ReadMark {
+        self.rows.begin(NAMES);
+        ReadMark { log: self.cleared.get(), at: self.read_log.borrow().len() }
+    }
+
+    /// Where `from`'s part of the log begins, if it is all there.
+    fn read_from(&self, from: ReadMark) -> Option<usize> {
+        let at = from.at;
+        (!self.log_full.get() && from.log == self.cleared.get() && at <= self.read_log.borrow().len()).then_some(at)
     }
 
     /// The names read since the log was at `from`, each once, sorted; `None` when the log
     /// does not reach back that far. With `fold`, no record began past `from`: the part
     /// becomes one entry per name with its earliest stamp, which tells every record begun
     /// before it what the part did ([`Env::read_before`] asks for a stamp at or below one).
-    /// A record ending inside a long-open one then leaves it its names, not its reads.
-    pub fn reads_since(&self, from: usize, fold: bool) -> Option<Vec<Sym>> {
-        if self.log_full.get() {
-            return None;
-        }
-        self.read_asked.set(self.read_count.get());
+    /// A record ending inside a long-open one then leaves it its names, not its reads. Not while a
+    /// fork is open: a path set aside may hold one begun past it.
+    pub fn reads_since(&self, from: ReadMark, fold: bool) -> Option<Vec<Sym>> {
+        let from = self.read_from(from)?;
+        let fold = fold && self.floors.is_empty();
+        self.read_asked.set(self.counted(NAMES));
         let mut log = self.read_log.borrow_mut();
-        let part = self.distinct.least((from <= log.len()).then(|| log.iter_from(from))?.copied());
+        let part = self.distinct.least(log.iter_from(from));
         if fold && part.len() < log.len() - from {
             log.truncate(from);
             log.extend(part.iter().copied());
@@ -1910,13 +2086,14 @@ impl Env {
     /// Of `syms` (sorted), those read since the log was `from` long while
     /// they held a binding from assignment `at` or before: the run read them
     /// as it met them. `None` when the log does not reach back that far.
-    pub fn read_before(&self, from: usize, at: u64, syms: &[Sym]) -> Option<Vec<Sym>> {
-        if syms.is_empty() || self.log_full.get() {
-            return syms.is_empty().then(Vec::new);
+    pub fn read_before(&self, from: ReadMark, at: u64, syms: &[Sym]) -> Option<Vec<Sym>> {
+        if syms.is_empty() {
+            return Some(Vec::new());
         }
+        let from = self.read_from(from)?;
         let log = self.read_log.borrow();
-        self.read_asked.set(self.read_count.get());
-        let mut met: Vec<Sym> = ((from <= log.len()).then(|| log.iter_from(from))?)
+        self.read_asked.set(self.counted(NAMES));
+        let mut met: Vec<Sym> = (log.iter_from(from))
             .filter(|&&(sym, stamp)| stamp <= at && syms.binary_search(&Sym(sym)).is_ok())
             .map(|&(sym, _)| Sym(sym))
             .collect();
@@ -2092,6 +2269,7 @@ impl Env {
             let i = sym as usize;
             self.grow(Sym(sym));
             self.assignments += 1;
+            self.rows.write(i);
             self.stamp.set(i, self.assignments);
             self.level[i] = from.level_of(sym);
             self.slots[i] = from.peek(sym).cloned();
@@ -2269,11 +2447,10 @@ impl Env {
     fn set_tracked(&mut self, sym: Sym, mut binding: Binding, global: bool, writes: u8) {
         let i = sym.0 as usize;
         self.log(i);
-        if self.memo_on.get() {
-            let memo = self.memo.get_mut();
-            if let Some(&at) = memo.at.get(&sym.0).filter(|_| !memo.full) {
-                memo.shadow.set(sym.0, at as u32 + 1);
-            }
+        if self.memo_recording() {
+            // An entry of a log cleared since marks nothing: every open record began past it.
+            let row = &mut self.rows.rows.get_mut()[i];
+            row.mark = row.pre;
         }
         self.assignments += 1;
         if !self.slots.get(i).and_then(Option::as_ref).is_some_and(|b| {
@@ -2288,7 +2465,7 @@ impl Env {
             self.drop_moot(sym.0);
         }
         if global {
-            if self.memo_on.get() {
+            if self.memo_recording() {
                 self.memo.get_mut().globals.push(sym.0);
             }
             self.note_write(sym.0, writes);
@@ -2298,7 +2475,7 @@ impl Env {
             self.changed(i);
             return;
         }
-        if self.memo_on.get() {
+        if self.memo_recording() {
             self.memo.get_mut().locals.push(sym.0);
         }
         let current = self.marks.len() as u32;
@@ -2713,18 +2890,10 @@ impl Env {
 
     fn recent_names(&self, log: &[Write], depth: u32) -> Vec<Sym> {
         // Loops write the same few names over and over: keep each name's
-        // first write in one pass, then sort only the distinct names.
-        let mut first: std::collections::HashMap<u32, u64, crate::engine::tex::NameHash> = Default::default();
-        for w in log.iter().filter(|w| w.depth <= depth) {
-            first.entry(w.sym).or_insert(w.at);
-        }
-        let mut syms: Vec<Sym> = first
-            .into_iter()
-            .filter(|&(sym, at)| self.stamp.get(sym as usize).is_none_or(|&s| s >= at))
-            .map(|(sym, _)| Sym(sym))
-            .collect();
-        syms.sort_unstable();
-        syms
+        // first write in one pass.
+        let first = self.distinct.of(log.iter().filter(|w| w.depth <= depth), |w| w.sym, |_, _| true);
+        let kept = first.into_iter().filter(|w| self.stamp.get(w.sym as usize).is_none_or(|&s| s >= w.at));
+        kept.map(|w| Sym(w.sym)).collect()
     }
 
     /// The assignment that last wrote `sym` on this path (0: none).
@@ -2834,15 +3003,16 @@ impl Env {
     fn log(&mut self, i: usize) {
         self.unpair(i);
         self.touch(i as u32);
-        if self.memo_on.get() {
+        let recording = self.memo_recording();
+        let row = self.rows.write(i);
+        if recording {
             let memo = self.memo.get_mut();
             if memo.pre.len() >= READ_LOG {
                 memo.full = true;
-            } else if memo.at.get(&(i as u32)).is_none_or(|&k| k < memo.floor) {
-                memo.at.insert(i as u32, memo.pre.len());
+            } else if row.pre <= memo.floor {
                 memo.pre.push((i as u32, self.slots.get(i).cloned().flatten()));
+                row.pre = memo.end();
             }
-            memo.shadow.set(i as u32, 0);
         }
         if self.tracking.get() {
             let mut reads = self.reads.borrow_mut();
@@ -3144,6 +3314,7 @@ impl Env {
         let mut popped = Vec::new();
         while self.trail.len() > fork.trail {
             let (sym, slot, saved, prev, stamp) = self.trail.pop().expect("trail length checked");
+            self.rows.write(sym as usize);
             self.stamp.set(sym as usize, stamp);
             self.slots[sym as usize] = slot;
             self.level[sym as usize] = saved;
@@ -3233,6 +3404,7 @@ impl Env {
                 // Back to what the fork saw, as a rewind puts it: the trail keeps the entry.
                 let (_, slot, saved, prev, stamp) = self.trail[e].clone();
                 (self.slots[i], self.level[i]) = (slot, saved);
+                self.rows.write(i);
                 self.stamp.set(i, stamp);
                 let entry = (self.slots[i].clone(), saved);
                 for (floor, map) in self.floors.iter().zip(&mut self.changed) {
@@ -3252,6 +3424,7 @@ impl Env {
                 *stamp != self.stamp[i] || level != saved || !same_slot(old, slot)
             };
             if self.seen(fork, i).is_some_and(|e| wrote(&self.trail[e])) {
+                self.rows.write(i);
                 self.stamp.set(i, self.assignments);
             }
         }
@@ -3430,6 +3603,7 @@ impl Env {
         self.grow(sym);
         let i = sym.0 as usize;
         self.unpair(i);
+        self.rows.write(i);
         self.slots[i] = Some(Binding { global: true, ..binding });
         self.level[i] = 0;
         // Not journaled, so no rewind undoes it: it holds on every path.
@@ -5382,13 +5556,44 @@ mod tests {
         assert!(reduced > 20, "most tables forget names: {reduced}");
     }
 
+    /// Intuition: forked paths take turns on one read log. A record of a path set aside began in
+    /// it, and the other path's records end meanwhile, folding or clearing what they leave. Pins that
+    /// the first record is told its reads when its path goes on, and that a log cleared
+    /// with no path open tells an older mark "not known", never "read nothing".
+    #[test]
+    fn a_path_set_aside_keeps_its_part_of_the_read_log() {
+        let mut env = Env::with_capacity(8);
+        env.log_reads(true);
+        let first = env.fork();
+        let mark = env.read_mark();
+        env.get(Sym(1));
+        env.get(Sym(1));
+        let aside = env.path(&first);
+        env.rewind(&first);
+        let other = env.read_mark();
+        env.get(Sym(2));
+        env.reads_since(other, true);
+        env.log_reads(false);
+        env.log_reads(true);
+        env.resume(&first, &aside);
+        env.get(Sym(3));
+        let read = env.reads_since(mark, true).expect("the log is whole");
+        assert!([1, 3].iter().all(|&s| read.contains(&Sym(s))), "{read:?}");
+        env.unfork(first);
+        env.log_reads(false);
+        env.log_reads(true);
+        assert_eq!(env.reads_since(mark, false), None, "that log is gone");
+        assert_eq!(env.read_before(mark, 9, &[Sym(1)]), None, "that log is gone");
+    }
+
     /// Intuition: a record that ends folds its part of the read log to one entry per name with
     /// its least stamp, so a long-open record around it rescans names, not reads. Every record
     /// begun before the part must be told the same names (`reads_since`) and the same names
     /// read at or below any stamp (`read_before`), and the bound counts reads, not entries.
     #[test]
     fn a_folded_read_log_tells_outer_records_the_same() {
-        use super::{Env, Sym};
+        use super::{Env, ReadMark, Sym};
+        let mark = |at: usize| ReadMark { log: 0, at };
         for seed in 0..30u64 {
             let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let mut next = |m: u64| {
@@ -5402,16 +5607,16 @@ mod tests {
                 env.read_log.borrow_mut().push(read);
                 plain.read_log.borrow_mut().push(read);
             }
-            env.read_count.set(len);
+            env.counts.set((len as u64) << 32);
             let inner = outer + next((len - outer) as u64) as usize;
-            assert_eq!(env.reads_since(inner, true), plain.reads_since(inner, false), "seed {seed}");
+            assert_eq!(env.reads_since(mark(inner), true), plain.reads_since(mark(inner), false), "seed {seed}");
             assert_eq!(env.read_log_len(), len, "the bound counts reads: seed {seed}");
             let names: Vec<Sym> = (0..6).map(Sym).collect();
-            assert_eq!(env.reads_since(outer, false), plain.reads_since(outer, false), "seed {seed}");
+            assert_eq!(env.reads_since(mark(outer), false), plain.reads_since(mark(outer), false), "seed {seed}");
             for at in 0..10 {
                 assert_eq!(
-                    env.read_before(outer, at, &names),
-                    plain.read_before(outer, at, &names),
+                    env.read_before(mark(outer), at, &names),
+                    plain.read_before(mark(outer), at, &names),
                     "seed {seed} at {at}"
                 );
             }
@@ -5485,7 +5690,7 @@ mod tests {
 
     /// A scan reads a name for its kind twice (the `\\outer` test, then the conditional test):
     /// the log takes it once, yet a record opened between the two sights still gets it, and
-    /// the bound counts both. Pins the consecutive-read fold of [`Env::memo_log_part`].
+    /// the bound counts both. Pins the repeated-read test of [`Env::log_parts`].
     #[test]
     fn a_name_read_twice_in_a_row_is_logged_once_for_every_record() {
         let mut env = Env::with_capacity(8);
@@ -5493,7 +5698,7 @@ mod tests {
         env.is_outer(Sym(1));
         env.skip_prim(Sym(1));
         assert_eq!(env.memo.borrow().reads.len(), 1, "the second sight folds");
-        assert_eq!(env.memo.borrow().count, 2, "the bound counts both");
+        assert_eq!(env.counted(MEMO), 2, "the bound counts both");
         let inner = env.memo_open();
         env.skip_prim(Sym(1));
         assert_eq!(env.memo_since(inner).expect("not full").1, [1], "the inner record met it");
@@ -5503,23 +5708,21 @@ mod tests {
     /// Reads that part in time (`A B A`) are logged once past the latest record's start, but a
     /// record opened between them has the second `A` of its own: the fold only drops what every
     /// open record holds already. Bug class pinned: a fold by name alone lost the reads of a
-    /// record that began after the first sight. A name sharing the fold's slot is logged again,
-    /// never lost.
+    /// record that began after the first sight.
     #[test]
     fn a_name_read_again_later_is_folded_only_where_every_open_record_has_it() {
-        let slot = |sym: u32| (sym.wrapping_mul(0x9E37_79B9) >> 27) as usize;
         let mut env = Env::with_capacity(8);
         let outer = env.memo_open();
         env.skip_prim(Sym(1));
         env.skip_prim(Sym(2));
         env.skip_prim(Sym(1));
-        let (len, count) = (env.memo.borrow().reads.len(), env.memo.borrow().count);
+        let (len, count) = (env.memo.borrow().reads.len(), env.counted(MEMO));
         assert_eq!((len, count), (2, 3), "the second sight of 1 folds, the bound counts all three");
         let inner = env.memo_open();
         env.skip_prim(Sym(1));
         assert_eq!(env.memo.borrow().reads.len(), 3, "a record begun after the first sight logs its own");
         assert_eq!(env.memo_since(inner).expect("not full").1, [1]);
-        let other = (3..4096u32).find(|&s| slot(s) == slot(1)).expect("some name shares a slot");
+        let other = 4095;
         env.memo_floor(Some(outer));
         env.skip_prim(Sym(1));
         env.skip_prim(Sym(other));
@@ -5544,20 +5747,28 @@ mod tests {
         assert_eq!(reads, [(4, true)], "the first read stands, once");
     }
 
-    /// The mark filter of [`Shadow`] answers as the table does: a mark is found for a name set
-    /// this epoch, not for one that shares its bit (`sym` and `sym + 2048`), and none after
-    /// [`Shadow::next`]. Pins the bit set standing in for the table without changing a mark.
+    /// Intuition: the row of a name holds entries of logs long cleared: a read under such a mark is
+    /// a read of what the next record met, so it guards there. Pins that a cleared log needs no
+    /// sweep over the rows, and that a read is hidden only from records begun before the write.
     #[test]
-    fn a_shadow_marks_only_what_this_epoch_set() {
-        let mut s = Shadow::default();
-        s.set(5, 7);
-        assert_eq!((s.mark(5), s.mark(5 + 2048), s.mark(6)), (7, 0, 0));
-        s.set(5 + 2048, 9);
-        assert_eq!((s.mark(5), s.mark(5 + 2048)), (7, 9));
-        s.next();
-        assert_eq!((s.mark(5), s.mark(5 + 2048)), (0, 0), "a new epoch forgets every mark");
-        s.set(5, 0);
-        assert_eq!(s.mark(5), 0);
+    fn a_write_of_an_ended_record_hides_no_later_read() {
+        let mut env = Env::with_capacity(8);
+        let write = |env: &mut Env| env.set(Sym(4), Binding::builtin(Meaning::Undefined), false);
+        env.memo_open();
+        write(&mut env);
+        env.memo_floor(None);
+        let next = env.memo_open();
+        env.memo_read(4, true);
+        assert_eq!(env.memo_since(next).expect("log").0, [(4, true)]);
+        write(&mut env);
+        env.memo_read(4, true);
+        let (reads, _, _, pre, _) = env.memo_since(next).expect("log");
+        assert_eq!((reads.len(), pre.len()), (1, 1), "what it met, and that it held something before the write");
+        env.memo_floor(None);
+        let last = env.memo_open();
+        write(&mut env);
+        env.memo_read(4, true);
+        assert_eq!(env.memo_since(last).expect("log").0, [], "its own write hides the read");
     }
 
     /// An entry is noted when its number is past the table, and the table grows to it: a use
@@ -5590,7 +5801,7 @@ mod tests {
         env.get(Sym(2));
         env.kept(Sym(7));
         env.kept(Sym(2));
-        let reads = |r: Option<(Vec<(u32, bool)>, _, _, _)>| r.expect("not full").0;
+        let reads = |r: Option<(Vec<(u32, bool)>, _, _, _, _)>| r.expect("not full").0;
         assert_eq!(reads(env.memo_since(inner)), [(2, true), (3, false), (7, false)]);
         env.memo_floor(Some(outer));
         env.kept(Sym(2));
@@ -6215,6 +6426,64 @@ mod tests {
             assert!(!forks.is_empty() || env.undo.marks.is_empty() && env.undo.journal.is_empty());
         }
         assert!(rewinds > STEPS / 20, "{rewinds} rewinds");
+    }
+
+    /// Intuition: a kept effect compares again only the names said to have changed since its reads
+    /// last held, so a slot changed in silence would replay an effect that no longer stands.
+    /// Pins, over a random walk of every way a slot changes (local and global writes, group ends,
+    /// refinements, in-place values, constants, rewinds, paths resumed), that a name said
+    /// unchanged holds what it held, and that a copy takes no time of its original's as its own.
+    #[test]
+    fn a_name_said_unchanged_holds_what_it_held() {
+        const STEPS: u64 = 20_000;
+        const NAMES: u32 = 6;
+        let mut cats = CatcodeTable::default();
+        let mut env = Env::with_capacity(8);
+        let state = |env: &Env| (0..NAMES).map(|s| env.peek(s).cloned()).collect::<Vec<_>>();
+        let (mut forks, mut paths) = (Vec::<(Fork, usize)>::new(), Vec::<PathEnv>::new());
+        let (mut seen, mut seed, mut kept) = (Vec::<(Moment, Vec<Option<Binding>>)>::new(), 11u64, 0);
+        for n in 0..STEPS {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let (pick, sym) = ((seed >> 33) % 16, Sym((seed >> 40) as u32 % NAMES));
+            let value = |n: u64| int((n % 3) as i64).value;
+            match pick {
+                0 | 1 if env.marks.len() < 6 => env.push_group(GroupKind::Simple, Span::default()),
+                2 | 3 if !env.marks.is_empty() => _ = env.pop_group(&mut cats),
+                4 if forks.len() < 3 => forks.push((env.fork(), paths.len())),
+                5 | 6 if !forks.is_empty() => {
+                    let fork = &forks.last().expect("checked").0;
+                    paths.push(env.path(fork));
+                    env.rewind(fork);
+                }
+                7 | 8 if forks.last().is_some_and(|f| f.1 < paths.len()) => {
+                    env.resume(&forks.last().expect("checked").0, paths.last().expect("checked"));
+                }
+                9 if !forks.is_empty() => {
+                    let (fork, from) = forks.pop().expect("checked");
+                    paths.truncate(from);
+                    env.unfork(fork);
+                }
+                10 => env.refine_value(sym, value(n), &[]),
+                11 => env.set_value_in_place(sym, value(n)),
+                12 if forks.is_empty() => env.constant(sym, int(n as i64 % 3)),
+                13 => env.assume(sym.0, Some(int(n as i64 % 3))),
+                _ => env.set(sym, int(n as i64 % 3), pick % 2 == 0),
+            }
+            for (then, held) in &seen {
+                let (changed, now) = (env.changed_since(*then), state(&env));
+                for s in (0..NAMES).filter(|&s| !changed(s)) {
+                    assert!(same_slot(&now[s as usize], &held[s as usize]), "name {s} after {n} steps, pick {pick}");
+                    kept += 1;
+                }
+            }
+            if n % 7 == 0 {
+                seen.insert(0, (env.moment(), state(&env)));
+                seen.truncate(4);
+            }
+        }
+        assert!(kept > STEPS, "{kept} names said unchanged");
+        let copy = env.clone();
+        assert!((0..NAMES).all(|s| copy.changed_since(env.moment())(s)), "the copy has its own history");
     }
 
     /// Intuition: a group's saved nest is shared by every copy of the group stack, and a

@@ -3211,8 +3211,7 @@ impl Machine<'_> {
         if self.out.facts.found.len() < self.cfg.limits.facts {
             self.out.facts.found.insert(path.display().to_string());
         }
-        // whether it is empty is in its content
-        self.note_opened(&path.display().to_string());
+        self.note_sized(&path.display().to_string());
         Some(crate::project::overlay::sized(&path)).filter(|&class| class > 0).map(|class| (class, path))
     }
 

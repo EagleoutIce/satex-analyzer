@@ -13,7 +13,7 @@ use std::rc::Rc;
 use super::Machine;
 use crate::analysis::facts::Severity;
 use crate::engine::env::{Binding, NodeId};
-use crate::engine::tex::{Meaning, Span, Sym, Token};
+use crate::engine::tex::{Meaning, Span, Sym, Tok, Token};
 
 /// Identifies a call: the macro's definition, the call site, and a hash of
 /// the control sequences in its arguments (a call may write the names it is given).
@@ -24,7 +24,8 @@ pub(crate) type CallKey = (NodeId, Span, u64);
 pub(crate) struct CallRec {
     key: CallKey,
     pub(super) base: usize,
-    reads: usize,
+    /// Where its part of the read log begins, where it needs one.
+    reads: Option<crate::engine::env::ReadMark>,
     /// [`crate::engine::env::Env::assignments`] at the start.
     assigned: u64,
     groups: usize,
@@ -104,7 +105,7 @@ impl Stand {
 /// choices, slot changes no assignment replays, reads of the clock or the
 /// input line. Equal before and after means it did none.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Counts {
+pub(crate) struct Counts {
     said: [usize; 9],
     side: u64,
     odd: u64,
@@ -159,8 +160,8 @@ pub(crate) enum Use {
 }
 
 impl Use {
-    /// Its slot in [`Machine::memo_use_recent`]: a cheap mix of its place and name.
-    fn slot(&self) -> usize {
+    /// A cheap mix of its place and name: its high bits are a table's index.
+    fn mix(&self) -> u64 {
         let (at, n) = match *self {
             Use::Expansion(at, name) => (at, name.0),
             Use::Definition(at, name, _) => (at, !name.0),
@@ -168,7 +169,12 @@ impl Use {
             Use::Slot(at, prefix) => (at, !prefix.0 ^ 1),
         };
         let h = (u64::from(at.line) << 32 | u64::from(at.col)) ^ u64::from(at.file) << 48 ^ u64::from(n);
-        (h.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize
+        h.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+
+    /// Its slot in [`Machine::memo_use_recent`].
+    fn slot(&self) -> usize {
+        (self.mix() >> 56) as usize
     }
 }
 
@@ -199,9 +205,125 @@ type Rest = (Option<Token>, Rc<[Token]>);
 /// What decides where a run's occurrences stand ([`Machine::raised_at`]).
 type Raise = (Option<(Sym, Span)>, Option<Span>, Option<Span>);
 
-/// Occurrences a run made or said again, each with its kind, text, detail and place: `None` for
-/// the place its call raised at, which a replay takes from its own call.
-type Said = Rc<[(crate::engine::builtins::OccKind, String, Option<String>, Option<Span>)]>;
+/// What a run said, as a replay says it again ([`Memo::said`]).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+enum SaidAgain {
+    /// An occurrence with its kind, text, detail and place: `None` for the place its call
+    /// raised at, which a replay takes from its own call.
+    Occurrence(crate::engine::builtins::OccKind, String, Option<String>, Option<Span>),
+    /// What was done there, the vertex it was made within, and the user's command it stood for
+    /// ([`Machine::raised_at`]), each `None` where it is the call's own.
+    Did(Deed, Option<VertexKey>, Option<Span>),
+}
+
+impl SaidAgain {
+    fn same(&self, other: &SaidAgain) -> bool {
+        match (self, other) {
+            (Self::Occurrence(a, b, c, d), Self::Occurrence(e, f, g, h)) => (a, b, c, d) == (e, f, g, h),
+            (Self::Did(Deed::Name(a), v, p), Self::Did(Deed::Name(b), w, q)) => (a, v, p) == (b, w, q),
+            (Self::Did(Deed::Color(a, s), v, p), Self::Did(Deed::Color(b, t), w, q)) => (a, s, v, p) == (b, t, w, q),
+            (Self::Did(Deed::Stack(a, b, s), v, p), Self::Did(Deed::Stack(c, d, t), w, q)) => {
+                (a, b, s, v, p) == (c, d, t, w, q)
+            }
+            (Self::Did(Deed::Write(a), v, p), Self::Did(Deed::Write(b), w, q)) => {
+                let same = |a: &[Token], b: &[Token]| {
+                    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
+                };
+                (v, p, a.stream, &a.line, &a.lines, a.span) == (w, q, b.stream, &b.line, &b.lines, b.span)
+                    && same(&a.text, &b.text)
+                    && same(a.later.as_deref().unwrap_or_default(), b.later.as_deref().unwrap_or_default())
+            }
+            _ => false,
+        }
+    }
+}
+
+/// What a run does that is more than an assignment, and that a replay does again at its own call.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Deed {
+    Write(WriteText),
+    /// A definition of a name `\csname` built: a key, where the user's call gave part of it
+    /// ([`crate::analysis::observe::key_name`]).
+    Name(Sym),
+    /// The literal of a color change, and what one does to its stack, each at its command.
+    Color(Rc<str>, Span),
+    Stack(Option<i64>, crate::analysis::facts::StackOp, Span),
+}
+
+/// A `\write` with its text expanded, all it does a function of this and of the call it stands in.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WriteText {
+    pub stream: Option<i64>,
+    /// Its text: what is recorded of it.
+    pub text: Rc<[Token]>,
+    /// What an `\immediate` one prints.
+    pub line: Option<Rc<str>>,
+    /// The text one not `\immediate` leaves to the next shipout.
+    pub later: Option<Rc<[Token]>>,
+    /// Where `\the\inputlineno` in its own text printed the line (a warning's `on input line 7`): its
+    /// first token and their number in `text`, and its first byte in `line`. Nothing else read those
+    /// digits, so a replay prints its own line there.
+    pub lines: Rc<[(u32, u32, u32)]>,
+    pub span: Span,
+}
+
+impl WriteText {
+    /// This write on input line `line`.
+    fn on_line(self, line: u32) -> WriteText {
+        let digits = line.to_string();
+        let (Some(printed), false) = (&self.line, self.lines.is_empty()) else { return self };
+        let (mut text, mut print, mut lines) = (Vec::new(), String::new(), Vec::new());
+        let (mut at, mut byte) = (0, 0);
+        for &(from, len, start) in self.lines.iter() {
+            let (from, start) = (from as usize, start as usize);
+            text.extend_from_slice(&self.text[at..from]);
+            print.push_str(&printed[byte..start]);
+            lines.push((text.len() as u32, digits.len() as u32, print.len() as u32));
+            let like = self.text[from];
+            let digit = |c| Token { tok: crate::engine::tex::Tok::Chr(c, crate::engine::tex::Catcode::Other), ..like };
+            text.extend(digits.chars().map(digit));
+            print.push_str(&digits);
+            (at, byte) = (from + len as usize, start + len as usize);
+        }
+        text.extend_from_slice(&self.text[at..]);
+        print.push_str(&printed[byte..]);
+        WriteText { text: text.into(), line: Some(print.into()), lines: lines.into(), ..self }
+    }
+}
+
+/// What open recordings hold of what was said ([`Machine::memo_said`]).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Again {
+    Said(crate::engine::builtins::OccKind, String, Option<String>, Span),
+    Did(Box<Did>),
+}
+
+/// What a recorded run did: where it stood, and what it counted.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Did {
+    deed: Deed,
+    raise: Raise,
+    site: Option<(Sym, Span)>,
+    package: Option<Sym>,
+    certain: bool,
+    conds: usize,
+    within: Option<NodeId>,
+    /// The occurrences it made.
+    rows: std::ops::Range<usize>,
+    /// How much it added to each of [`WROTE`] and to [`Machine::side_effects`].
+    counted: ([usize; 3], u64),
+}
+
+/// What a write adds to in [`Counts::said`]: occurrences, files written, lines written.
+const WROTE: [usize; 3] = [1, 3, 5];
+
+/// What a run did besides its assignments: what it said, and the `\aftergroup` tokens it gave the
+/// caller's group. Most runs did neither, and hold nothing for it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Told {
+    said: Vec<SaidAgain>,
+    after: Vec<Token>,
+}
 
 /// A call's kept effect: called again on the same arguments while every
 /// name its run read holds what it held then, the call makes the run's
@@ -226,11 +348,10 @@ pub(crate) struct Memo {
     kinds: Vec<(u32, crate::engine::env::Kind)>,
     /// The names the run gave the read log of enclosing records
     /// ([`crate::engine::env::Env::reads_since`]), a subset of `reads`: a replay logs these, no more.
-    /// `None` when that log ran over: it replays only while the log is off.
-    logged: Option<Vec<Sym>>,
-    /// Occurrences the run made or said again, in order: a replay makes or says them again. One
-    /// with a place of its own was said before it, and must still be where it replays.
-    said: Option<Said>,
+    logged: Vec<Sym>,
+    /// Occurrences the run made or said again and its writes, in order: a replay makes or says
+    /// them again. One with a place of its own was said before it, and must still be where it replays.
+    told: Option<Rc<Told>>,
     /// The sites the run met, each with how often: a replay needs them and counts them too,
     /// so uses do not depend on which calls were replayed. A loop meets few sites many times.
     #[serde(with = "crate::fixed::shared")]
@@ -262,6 +383,8 @@ pub(crate) struct Memo {
     /// had left to read. One ended by a call that reads past its text has that call's token
     /// left ([`Machine::end_calls_at_hop`]). A replay closes the group, if any, and reads them.
     rest: Option<Rest>,
+    /// The `\aftergroup` tokens it gave its caller's group: a replay gives them to its own.
+    #[serde(default)]
     steps: u64,
     approximated: bool,
     /// Whether the run named an unknown value ([`Machine::mints`]): a replay counts as one
@@ -289,6 +412,9 @@ pub(crate) struct Memo {
     sites: Rc<[SiteAgain]>,
     #[serde(skip)]
     met: Met,
+    /// When its reads were last found to hold: only names changed since are compared again.
+    #[serde(skip)]
+    held: std::cell::Cell<crate::engine::env::Moment>,
 }
 
 /// The facts of a kept effect's expansion sites as last found, one per use: a fact names its
@@ -302,21 +428,23 @@ impl Clone for Met {
     }
 }
 
-/// A set of places: a bit per line turns most questions away unhashed.
+/// A set of places, sorted: a bit per line turns most questions away unsearched.
 #[derive(Default)]
 struct Spots {
     lines: u64,
-    at: crate::fixed::HashSet<Span>,
+    at: Vec<Span>,
 }
 
 impl Spots {
     fn of(spans: impl IntoIterator<Item = Span>) -> Spots {
-        let at: crate::fixed::HashSet<Span> = spans.into_iter().collect();
+        let mut at: Vec<Span> = spans.into_iter().collect();
+        at.sort_unstable_by_key(|s| span_key(*s));
+        at.dedup();
         Spots { lines: at.iter().fold(0, |l, s| l | 1 << (s.line % 64)), at }
     }
 
     fn has(&self, at: &Span) -> bool {
-        self.lines >> (at.line % 64) & 1 == 1 && self.at.contains(at)
+        self.lines >> (at.line % 64) & 1 == 1 && self.at.binary_search_by_key(&span_key(*at), |s| span_key(*s)).is_ok()
     }
 }
 
@@ -341,16 +469,19 @@ struct Moved {
 
 impl Moved {
     fn of(was: &[Vec<Token>], now: &[Vec<Token>]) -> Moved {
-        let spans = |a: &[Vec<Token>]| a.iter().flatten().map(|t| t.span).collect::<Vec<_>>();
+        let spans = |a: &'_ [Vec<Token>]| a.iter().flatten().map(|t| t.span).collect::<Vec<_>>();
+        if stay(was, now) {
+            return Moved { was: Vec::new(), now: Vec::new(), lines: 0 };
+        }
         let (was, now) = (spans(was), spans(now));
-        let lines = if was == now { 0 } else { was.iter().fold(0, |l, s| l | 1 << (s.line % 64)) };
+        let lines = was.iter().fold(0, |l, s| l | 1 << (s.line % 64));
         Moved { was, now, lines }
     }
 
     /// The places a read has moved count too.
     fn read(&mut self, places: &Places) {
         for (&was, &now) in places {
-            if !self.was.contains(&was) {
+            if was != now && !self.was.contains(&was) {
                 self.was.push(was);
                 self.now.push(now);
                 self.lines |= 1 << (was.line % 64);
@@ -366,19 +497,30 @@ impl Moved {
     }
 }
 
+/// Whether equal arguments stand at one place: the same text, not only an equal one.
+fn stay(was: &[Vec<Token>], now: &[Vec<Token>]) -> bool {
+    was.iter().flatten().zip(now.iter().flatten()).all(|(a, b)| a.span == b.span)
+}
+
 /// Where a replay has each token of the user's that its run wrote; empty where all stand as the run had them.
 type Places = crate::fixed::HashMap<Span, Span>;
 
 impl Memo {
+    fn said(&self) -> &[SaidAgain] {
+        self.told.as_ref().map_or(&[], |t| &t.said)
+    }
+
+    fn after(&self) -> &[Token] {
+        self.told.as_ref().map_or(&[], |t| &t.after)
+    }
+
     /// Where a call on `args` in `env` has the user's tokens the run wrote ([`Memo::carried_spans`]): an
     /// argument or a read holds the same text as the run's, so a token stands where that text has it.
     /// `None` where two of them have it at two places: none says which one a run here would write.
     fn places(&self, env: &crate::engine::env::Env, args: &[Vec<Token>]) -> Option<Places> {
         let mut places = Places::default();
-        // The same text, not only an equal one, stands where it stood.
-        let stays = |(a, b): (&Token, &Token)| a.span == b.span;
         if self.carried_spans.is_empty()
-            || self.args.iter().flatten().zip(args.iter().flatten()).all(stays)
+            || stay(&self.args, args)
                 && self.pinned.iter().all(|&i| {
                     let (sym, _, b) = &self.reads[i as usize];
                     b.as_deref().zip(env.peek(*sym)).is_some_and(|(b, now)| one_text(b, now))
@@ -408,7 +550,8 @@ impl Memo {
             places.clear();
         }
         // A thing said at a place of its own was said there by the run's call, not by one elsewhere.
-        (places.is_empty() || self.said.iter().flat_map(|s| s.iter()).all(|s| s.3.is_none())).then_some(places)
+        let stays = |s: &SaidAgain| matches!(s, SaidAgain::Occurrence(.., Some(_)));
+        (places.is_empty() || !self.said().iter().any(stays)).then_some(places)
     }
 
     /// About what it holds of its own: its rows and tokens, not the texts it shares with the run.
@@ -423,7 +566,7 @@ impl Memo {
             + self.args.iter().map(|a| tokens(a)).sum::<usize>()
             + (self.reads.len() + self.more.len()) * size_of::<(u32, bool, Option<Binding>)>()
             + size_of_val(&self.kinds[..])
-            + self.logged.as_ref().map_or(0, |l| size_of_val(&l[..]))
+            + size_of_val(&self.logged[..])
             + size_of_val(&self.uses[..])
             + size_of_val(&self.names[..])
             + size_of_val(&self.writes[..])
@@ -431,7 +574,15 @@ impl Memo {
             + size_of_val(&self.texts[..])
             + size_of_val(&self.vars[..])
             + self.rest.as_ref().map_or(0, |r| tokens(&r.1))
+            + tokens(self.after())
             + self.colors.iter().map(|c| size_of_val(c) + c.0.len()).sum::<usize>()
+            + (self.said().iter())
+                .map(|s| match s {
+                    SaidAgain::Occurrence(_, key, ..) => size_of_val(s) + key.len(),
+                    SaidAgain::Did(Deed::Write(w), ..) => size_of_val(s) + size_of_val(&w.text[..]),
+                    SaidAgain::Did(..) => size_of_val(s),
+                })
+                .sum::<usize>()
             + size_of_val(&self.carried_spans[..])
             + size_of_val(&self.fixed[..])
     }
@@ -601,7 +752,8 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.args.iter().zip(n.args.iter()).all(|(a, b)| tokens(a, b))
         && e.uses == n.uses
         && e.vars == n.vars
-        && e.said == n.said
+        && e.said().len() == n.said().len()
+        && e.said().iter().zip(n.said()).all(|(a, b)| a.same(b))
         && e.colors == n.colors
         && (&e.pinned, &e.carried_spans, &e.fixed) == (&n.pinned, &n.carried_spans, &n.fixed)
         && e.sites == n.sites
@@ -614,6 +766,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
                     (x, y) => x.is_none() && y.is_none(),
                 }
         })
+        && tokens(e.after(), n.after())
         && rest(e) == rest(n);
     if !same_effect {
         return None;
@@ -649,7 +802,6 @@ impl crate::fixed::shared::Listed for (Use, u32) {}
 /// `uses` once each with how often, in the order first met. Every kept effect asks: the table
 /// is marked by pass, never cleared, as [`crate::engine::env::Distinct`]'s.
 fn counted(uses: &[&[(Use, u32)]]) -> Rc<[(Use, u32)]> {
-    use std::hash::BuildHasher;
     thread_local!(static MET: std::cell::RefCell<(u32, Vec<(u32, u32)>)> = Default::default());
     let len: usize = uses.iter().map(|u| u.len()).sum();
     let mut out: Vec<(Use, u32)> = Vec::with_capacity(len.min(64));
@@ -659,9 +811,9 @@ fn counted(uses: &[&[(Use, u32)]]) -> Rc<[(Use, u32)]> {
             (*pass, *met) = (0, vec![(0, 0); size]);
         }
         *pass += 1;
-        let mask = met.len() - 1;
+        let (mask, shift) = (met.len() - 1, 64 - met.len().trailing_zeros());
         for &(u, n) in uses.iter().copied().flatten() {
-            let mut at = crate::engine::tex::NameHash.hash_one(u) as usize & mask;
+            let mut at = (u.mix() >> shift) as usize;
             // Half the table stays free: the probe ends.
             while met[at].0 == *pass && out[met[at].1 as usize].0 != u {
                 at = (at + 1) & mask;
@@ -683,12 +835,35 @@ fn counted(uses: &[&[(Use, u32)]]) -> Rc<[(Use, u32)]> {
 
 /// What a kept effect holds of a name it read ([`crate::engine::env::same_part`]), shared.
 #[derive(Debug, Clone)]
-pub(crate) struct Part(Rc<Binding>);
+pub(crate) struct Part(Rc<Printed>);
+
+/// A binding and its [`read_print`]s, for its meaning alone and with its value, once asked (0: not yet).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Printed {
+    b: Binding,
+    #[serde(skip)]
+    prints: [std::cell::Cell<u64>; 2],
+}
+
+impl Part {
+    fn new(b: Binding) -> Part {
+        Part(Rc::new(Printed { b, prints: Default::default() }))
+    }
+
+    /// [`read_print`] of it.
+    fn print(&self, value: bool) -> u64 {
+        let known = &self.0.prints[usize::from(value)];
+        if known.get() == 0 {
+            known.set(read_print(value, Some(self)));
+        }
+        known.get()
+    }
+}
 
 impl std::ops::Deref for Part {
     type Target = Binding;
     fn deref(&self) -> &Binding {
-        &self.0
+        &self.0.b
     }
 }
 
@@ -706,7 +881,8 @@ impl<'de> serde::Deserialize<'de> for Part {
 
 /// `b` as a kept effect holds it. A name still bound as the run found it (`current`) is
 /// looked up by its assignment: another kept effect that read the same copy shares it.
-/// A found copy is used only where it is the same part.
+/// A found copy is used only where it is the same part. The copy of a slot that did not
+/// change since the last record that read it is found by its name alone.
 fn part_of(
     env: &crate::engine::env::Env,
     sym: u32,
@@ -715,13 +891,22 @@ fn part_of(
     part: &dyn Fn(&Binding) -> Binding,
 ) -> Part {
     type Parts = std::collections::HashMap<(u32, (u64, u64)), Part, crate::engine::tex::NameHash>;
-    thread_local!(static PARTS: std::cell::RefCell<Parts> = Default::default());
+    type Last = Vec<(crate::engine::env::Moment, Option<Part>)>;
+    thread_local! {
+        static PARTS: std::cell::RefCell<Parts> = Default::default();
+        static LAST: std::cell::RefCell<Last> = Default::default();
+    }
     if !current {
-        return Part(Rc::new(part(b)));
+        return Part::new(part(b));
+    }
+    let (at, i) = (env.last_change(sym), sym as usize);
+    let last = LAST.with_borrow(|l| l.get(i).filter(|e| e.0 == at).and_then(|e| e.1.clone()));
+    if let Some(p) = last {
+        return p;
     }
     // a write of this run's history: another run's (a kernel built before) is not shared
     let key = (sym, env.write_of(Sym(sym)));
-    PARTS.with_borrow_mut(|parts| {
+    let p = PARTS.with_borrow_mut(|parts| {
         if let Some(p) =
             parts.get(&key).filter(|p| p.global == b.global && crate::engine::env::same_part(Some(&**p), Some(b), true))
         {
@@ -730,10 +915,17 @@ fn part_of(
         if parts.len() >= 1 << 16 {
             parts.clear();
         }
-        let p = Part(Rc::new(part(b)));
+        let p = Part::new(part(b));
         parts.insert(key, p.clone());
         p
-    })
+    });
+    LAST.with_borrow_mut(|l| {
+        if i >= l.len() {
+            l.resize((i + 1).next_power_of_two(), Default::default());
+        }
+        l[i] = (at, Some(p.clone()));
+    });
+    p
 }
 
 /// What a replay compares of one name a run read ([`Machine::stands`]), hashed: equal
@@ -777,8 +969,8 @@ fn read_print(value: bool, b: Option<&Binding>) -> u64 {
 }
 
 /// A key's variants as a tree of their reads: an edge is a name read and the
-/// [`read_print`] of what it held. A lookup peeks each name once on the paths the state
-/// agrees with, not once per variant. A filter only: [`Machine::stands`] decides.
+/// [`read_print`] of what it held. A lookup peeks a name where variants part, and once on the
+/// paths the state agrees with, not once per variant. A filter only: [`Machine::stands`] decides.
 #[derive(Debug, Clone)]
 struct Sieve {
     /// Per node: its first edge ([`Sieve::NONE`] for none) and the variants whose reads end there.
@@ -815,7 +1007,7 @@ impl Sieve {
         // A read of several values ends the path: the variant is a candidate past its prefix.
         let upto = m.more.iter().map(|(i, _)| *i as usize).min().unwrap_or(m.reads.len());
         for (sym, value, b) in &m.reads[..upto] {
-            let (sym, value, print) = (*sym, *value, read_print(*value, b.as_deref()));
+            let (sym, value, print) = (*sym, *value, b.as_ref().map_or(0, |b| b.print(*value)));
             let (mut e, mut last) = (self.nodes[at].0, Self::NONE);
             while let Some(x) = self.edges.get(e as usize)
                 && (x.sym, x.value, x.print) != (sym, value, print)
@@ -850,13 +1042,18 @@ impl Sieve {
         self.gone += 1;
     }
 
-    /// The variants whose every read prints as `now` prints that name.
+    /// The variants whose reads print as `now` prints those names, wherever variants part: what
+    /// all of them read alike is no choice, and the comparison that follows asks it.
     fn candidates(&self, now: impl Fn(u32, bool) -> u64) -> Vec<*const Memo> {
         let (mut found, mut todo) = (Vec::new(), vec![0]);
         while let Some(at) = todo.pop() {
             let (first, ends) = &self.nodes[at];
             let mut e = *first;
             found.extend(ends.iter().map(Rc::as_ptr));
+            if let Some(only) = self.edges.get(e as usize).filter(|x| x.next == Self::NONE) {
+                todo.push(only.child as usize);
+                continue;
+            }
             let mut last: Option<(u32, bool, u64)> = None;
             while let Some(&Edge { sym, child, next, value, print }) = self.edges.get(e as usize) {
                 let p = match last {
@@ -882,7 +1079,7 @@ impl CallRec {
     pub(crate) fn alike_view(&self, lax: bool) -> CallRec {
         let natural = if lax { Rc::new(None) } else { self.natural.clone() };
         // the memo's start holds absolute counts too: whether one is kept is what compares
-        CallRec { assigned: 0, reads: 0, forks_at: 0, natural, memo: None, ..self.clone() }
+        CallRec { assigned: 0, reads: None, forks_at: 0, natural, memo: None, ..self.clone() }
     }
 
     /// [`CallRec::alike_view`] of a record whose text is read to its end, with the list being
@@ -1022,16 +1219,17 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::F
     thread_local! {
         static IDS: std::cell::RefCell<crate::fixed::LookupMap<usize, (Rc<crate::engine::tex::MacroDef>, u64)>> =
             Default::default();
-        /// The entry asked for last: one call asks several times.
-        static LAST: std::cell::Cell<(usize, u64)> = const { std::cell::Cell::new((0, 0)) };
+        /// The entries asked for last, by a mix of their address: one call asks several times.
+        static LAST: [std::cell::Cell<(usize, u64)>; 1 << 10] = const { [const { std::cell::Cell::new((0, 0)) }; 1 << 10] };
     }
     let at = Rc::as_ptr(code) as usize;
-    let last = LAST.get();
+    let slot = (at as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize >> (64 - 10);
+    let last = LAST.with(|l| l[slot].get());
     if last.0 == at {
         return last.1;
     }
     if let Some(id) = IDS.with_borrow(|ids| ids.get(&at).map(|e| e.1)) {
-        LAST.set((at, id));
+        LAST.with(|l| l[slot].set((at, id)));
         return id;
     }
     let mut h = crate::engine::tex::NameHash.build_hasher();
@@ -1055,10 +1253,11 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::F
     IDS.with_borrow_mut(|ids| {
         if ids.len() >= 1 << 14 {
             ids.clear();
+            LAST.with(|l| l.iter().for_each(|e| e.set((0, 0))));
         }
         ids.insert(at, (code.clone(), id));
     });
-    LAST.set((at, id));
+    LAST.with(|l| l[slot].set((at, id)));
     id
 }
 
@@ -1286,6 +1485,10 @@ impl Machine<'_> {
             a.base == b.base && Rc::ptr_eq(&a.code, code) && Rc::ptr_eq(&b.code, code)
         };
         let learn = !round && self.step_depth == 1 && self.teaches(code);
+        // A definition that has its lessons needs the record, to be cut, and no log.
+        let lessons = usize::from(self.limits.call_learn_after);
+        let learning =
+            learn && self.call_runs.get(&learned_key(code, &self.out.files)).is_none_or(|r| r.runs.len() < lessons);
         let worth = if head && self.step_depth == 1 { self.memo_worth(code) } else { Worth::Elsewhere };
         if worth == Worth::Refused {
             self.memo_refused(code);
@@ -1305,10 +1508,12 @@ impl Machine<'_> {
                 self.runs_entry(key).active += 1;
                 true
             };
+        let logs = learning || site;
         self.drop_long_records();
         // Nested recordings are capped: every call pays for the length of this stack.
         if (site || learn || memo) && self.call_recs.len() < usize::from(self.limits.call_rec_depth) {
-            if self.call_recs.is_empty() {
+            if !logs {
+            } else if self.call_recs.iter().all(|r| r.reads.is_none()) {
                 self.env.log_reads(false);
                 self.env.log_reads(true);
             } else if self.env.read_log_len() > crate::engine::env::READ_LOG {
@@ -1323,7 +1528,7 @@ impl Machine<'_> {
             let rec = CallRec {
                 key,
                 base: self.input.len(),
-                reads: self.env.read_mark(),
+                reads: logs.then(|| self.env.read_mark()),
                 assigned: self.env.assignments,
                 groups: self.env.group_level(),
                 conds: self.conds.len(),
@@ -1600,6 +1805,7 @@ impl Machine<'_> {
 
     fn end_calls(&mut self, peeks: bool) {
         let needed = usize::from(self.limits.call_summary_after);
+        let open = self.call_recs.len();
         while let Some(rec) = self.call_recs.last()
             && self.input.len() <= rec.base
         {
@@ -1650,7 +1856,7 @@ impl Machine<'_> {
             }
             // The top record: no open one began past it, so its part of the log folds.
             let fold = self.call_recs.iter().all(|r| r.reads <= rec.reads);
-            let Some(reads) = self.env.reads_since(rec.reads, fold) else {
+            let Some(reads) = rec.reads.and_then(|from| self.env.reads_since(from, fold)) else {
                 self.runs_of(rec.key).leaky = true;
                 continue;
             };
@@ -1681,7 +1887,7 @@ impl Machine<'_> {
             // an input it rewrote (read while it held what the call met, then written): a pop
             let mut written: Vec<Sym> = writes.iter().map(|w| w.0).collect();
             written.sort_unstable();
-            let updated = self.env.read_before(rec.reads, rec.assigned, &written);
+            let updated = rec.reads.and_then(|from| self.env.read_before(from, rec.assigned, &written));
             let run = Run {
                 writes,
                 reads,
@@ -1696,7 +1902,14 @@ impl Machine<'_> {
             };
             self.runs_of(rec.key).runs.push(run);
         }
-        if self.call_recs.is_empty() {
+        if self.call_recs.len() < open {
+            self.end_logs();
+        }
+    }
+
+    /// The read log ends with the last record that needs it.
+    pub(super) fn end_logs(&mut self) {
+        if self.env.logging() && self.call_recs.iter().all(|r| r.reads.is_none()) {
             self.env.log_reads(false);
         }
     }
@@ -1746,7 +1959,8 @@ impl Machine<'_> {
         // Names it read as it met them are state; the rest it wrote first.
         let loose = forked || rec.soft;
         let syms: Vec<Sym> = writes.iter().filter(|_| loose).map(|w| w.0).collect();
-        let met = self.env.read_before(rec.reads, rec.assigned, &syms).unwrap_or_else(|| syms.clone());
+        let met = rec.reads.and_then(|from| self.env.read_before(from, rec.assigned, &syms));
+        let met = met.unwrap_or_else(|| syms.clone());
         let outputs = syms.into_iter().filter(|s| met.binary_search(s).is_err()).collect();
         let entry = self.runs_of(key);
         entry.runs.push(Run {
@@ -2005,8 +2219,28 @@ impl Machine<'_> {
     /// Whether a binding holds unknown text that a parser would walk token by
     /// token. An inexact number does not count: it is computed with, not walked.
     fn imprecise(&self, b: &Binding) -> bool {
-        b.may.is_some() || matches!(&b.meaning, Meaning::Macro(d) if self.has_unknown(&d.replacement_text))
+        b.may.is_some() || matches!(&b.meaning, Meaning::Macro(d) if !self.plainly_known(d))
     }
+
+    /// Whether `d`'s text holds nothing unknown. A record's end asks of every name it read, so a
+    /// text with no name of satex's own (such names alone stand for unknown text, whatever
+    /// they hold) is remembered by its definition, held so that its address names no other.
+    fn plainly_known(&self, d: &Rc<crate::engine::tex::MacroDef>) -> bool {
+        const KNOWN: usize = 1 << 12;
+        type Known = Vec<Option<Rc<crate::engine::tex::MacroDef>>>;
+        thread_local!(static PLAIN: std::cell::RefCell<Known> = vec![None; KNOWN].into());
+        let at = (Rc::as_ptr(d) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize >> (64 - 12);
+        if PLAIN.with_borrow(|k| k[at].as_ref().is_some_and(|k| Rc::ptr_eq(k, d))) {
+            return true;
+        }
+        let own = |t: &Token| matches!(t.tok, Tok::Cs(s) if self.out.interner.own(s) || self.is_unknown_marker(s));
+        if d.replacement_text.iter().any(own) {
+            return !self.has_unknown(&d.replacement_text);
+        }
+        PLAIN.with_borrow_mut(|k| k[at] = Some(d.clone()));
+        true
+    }
+
     /// Every open recording keeps nothing, and its logs go.
     pub(crate) fn drop_memos(&mut self) {
         for rec in Rc::make_mut(&mut self.call_recs) {
@@ -2039,7 +2273,8 @@ impl Machine<'_> {
         }
         if floor.is_none() {
             self.memo_said.clear();
-            self.memo_uses_base += self.memo_uses.len();
+            // One more, so that a record of a path set aside knows that its part is gone.
+            self.memo_uses_base += self.memo_uses.len() + 1;
             self.memo_uses.clear();
         }
         if self.memo_uses.is_empty() {
@@ -2360,10 +2595,10 @@ impl Machine<'_> {
         if self.unrecorded {
             return Some(Worth::Elsewhere);
         }
-        if self.teaches(code) || self.memo_codes.get(&code_id(code, &self.out.files)).is_some_and(|c| c.forked) {
-            return None;
-        }
-        Some(self.memo_worth(code)).filter(|w| *w != Worth::Kept)
+        // Asked of every call at a command's head: first what most are, then the rarer tests.
+        let worth = self.memo_worth(code);
+        let forked = |s: &Self| s.memo_codes.get(&code_id(code, &s.out.files)).is_some_and(|c| c.forked);
+        (worth != Worth::Kept && !forked(self) && !self.teaches(code)).then_some(worth)
     }
 
     /// Whether a run of `code` may still teach its definition, or be cut by what it taught.
@@ -2519,8 +2754,14 @@ impl Machine<'_> {
         Some(out.into())
     }
 
-    /// The places of the user's tokens a write or the rest holds, sorted ([`Self::memo_effect`]).
-    fn own_spans(&mut self, writes: &[(Sym, Binding, bool)], rest: Option<&Rest>) -> Vec<Span> {
+    /// The places of the user's tokens a write, a written text or the rest holds, sorted ([`Self::memo_effect`]).
+    fn own_spans(
+        &mut self,
+        writes: &[(Sym, Binding, bool)],
+        said: &[SaidAgain],
+        after: &[Token],
+        rest: Option<&Rest>,
+    ) -> Vec<Span> {
         let mut out: Vec<Span> = Vec::new();
         // Most tokens are a package's, many in a row of one file.
         let mut last = (crate::engine::tex::FileId::MAX, false);
@@ -2536,7 +2777,21 @@ impl Machine<'_> {
         for (_, b, _) in writes {
             carries_where(b, &mut note);
         }
-        rest.iter().flat_map(|r| r.1.iter()).for_each(|t| {
+        let texts = said.iter().filter_map(|s| match s {
+            SaidAgain::Did(Deed::Write(w), _, at) => {
+                Some((at.unwrap_or(w.span), w.span, w.text.iter().chain(w.later.as_deref().unwrap_or_default())))
+            }
+            SaidAgain::Did(Deed::Color(_, span) | Deed::Stack(.., span), _, at) => {
+                Some((at.unwrap_or(*span), *span, [].iter().chain(&[])))
+            }
+            SaidAgain::Occurrence(..) | SaidAgain::Did(..) => None,
+        });
+        for (site, at, text) in texts {
+            note(site);
+            note(at);
+            text.for_each(|t| _ = note(t.span));
+        }
+        rest.iter().flat_map(|r| r.1.iter()).chain(after).for_each(|t| {
             note(t.span);
         });
         out.sort_unstable_by_key(|s| span_key(*s));
@@ -2633,14 +2888,18 @@ impl Machine<'_> {
         }
     }
 
-    fn facts_mine(&mut self, from: [usize; 12]) -> bool {
+    fn facts_mine(&mut self, start: &MemoStart) -> bool {
+        let from = start.facts;
+        // The literals of its color changes a replay makes again, at its own call.
+        let colors = self.did_since(start).filter(|d| matches!(d.deed, Deed::Color(..))).count();
         let f = &self.out.facts;
+        let drawn = if f.literals.len() - from[3] == colors { f.literals.len() } else { from[3] };
         // a counter named for labels has no place: any is the user's
         if f.label_counters.len() > from[10] {
             return true;
         }
         let mut files: Vec<_> = (f.defs.iter_from(from[0]).map(|d| d.span.file))
-            .chain(f.literals.iter_from(from[3]).map(|l| l.at.file))
+            .chain(f.literals.iter_from(drawn).map(|l| l.at.file))
             .chain(f.letters[from[4]..].iter().map(|l| l.0.file))
             .chain(f.items[from[5]..].iter().map(|i| i.span.file))
             .chain(f.quantities[from[6]..].iter().map(|q| q.span.file))
@@ -2699,7 +2958,7 @@ impl Machine<'_> {
     fn keep_memo(&mut self, rec: &CallRec, start: &MemoStart, steps: u64, rest: Option<Rest>) -> bool {
         let Some(memo) = self.memo_effect(rec, start, steps, rest) else { return false };
         self.memo_stats[MemoStat::KeptSteps as usize] += memo.steps;
-        self.out.call_memo[3] += (memo.reads.len() + memo.logged.as_ref().map_or(0, |l| l.len())) as u64;
+        self.out.call_memo[3] += (memo.reads.len() + memo.logged.len()) as u64;
         self.hold_memo(memo_key(&rec.code, &rec.args, &self.out.files), memo);
         self.out.call_memo[0] += 1;
         true
@@ -2722,11 +2981,12 @@ impl Machine<'_> {
     }
 
     /// The variant kept for `key` that stands for a call on `args`, used last now. Only one
-    /// whose reads all print as the state's now is compared ([`Sieve`]); a lone variant is
-    /// compared outright: the comparison stops at the first read that differs. `stand` is
-    /// taken when first needed.
-    fn native_memo(&mut self, key: u64, args: &[Vec<Token>]) -> Option<Rc<Memo>> {
+    /// whose reads print as the state's now where the variants part is compared ([`Sieve`]); the
+    /// one used last is compared outright: the comparison stops at the first read that differs.
+    /// `stand` is taken when first needed. Also where the call has the tokens it wrote.
+    fn native_memo(&mut self, key: u64, args: &[Vec<Token>]) -> Option<(Rc<Memo>, Places)> {
         let stand = &std::cell::OnceCell::new();
+        let places = &Default::default();
         // The run before's effects name places by its file numbers: each is read in this run's
         // first, before its places are compared ([`Self::translated`]).
         if let Some(carry) = self.memo_carry.clone()
@@ -2743,17 +3003,17 @@ impl Machine<'_> {
         let kept = self.memos.map.get(&key)?;
         self.memo_stats[MemoStat::Lookups as usize] += 1;
         self.memo_stats[MemoStat::Variants as usize] += kept.len() as u64;
-        let fits = match kept.len() {
-            1 => None,
-            _ => {
-                let env = &self.env;
-                let sieve = self.memos.sieves.entry(key).or_insert_with(|| Sieve::of(kept));
-                Some(sieve.candidates(|sym, value| read_print(value, env.peek(sym))))
-            }
+        let (last, rest) = kept.split_last()?;
+        let at = if self.stands(last, args, stand, places) {
+            rest.len()
+        } else if rest.is_empty() {
+            return None;
+        } else {
+            let env = &self.env;
+            let sieve = self.memos.sieves.entry(key).or_insert_with(|| Sieve::of(kept));
+            let fits = sieve.candidates(|sym, value| read_print(value, env.peek(sym)));
+            rest.iter().rposition(|m| fits.contains(&Rc::as_ptr(m)) && self.stands(m, args, stand, places))?
         };
-        let at = kept
-            .iter()
-            .rposition(|m| fits.as_ref().is_none_or(|f| f.contains(&Rc::as_ptr(m))) && self.stands(m, args, stand))?;
         let mut memo = kept[at].clone();
         if memo.carried {
             let carry = self.memo_carry.clone()?;
@@ -2764,7 +3024,7 @@ impl Machine<'_> {
         }
         self.memo_stats[MemoStat::Hits as usize] += 1;
         self.memos.use_variant(key, at);
-        Some(memo)
+        Some((memo, places.take()))
     }
 
     /// Whether a run that read `b` met something it could not know.
@@ -2781,20 +3041,149 @@ impl Machine<'_> {
                 }
     }
 
-    /// Whether every occurrence a run since `start` made is a catcode one, made where its call
+    /// Before a write: what counts then, where a recording is open ([`Self::memo_wrote`]).
+    pub(crate) fn memo_write_opens(&self) -> Option<(Counts, usize)> {
+        self.env.memo_recording().then(|| (self.memo_counts(), self.memo_said.len()))
+    }
+
+    /// The write `write` was made, begun at `open`. The recordings around it hold the write, not
+    /// what it said: a replay makes it again, at its own call. One that did more than write to one
+    /// stream is not held, and what it counted keeps the runs around it from being kept.
+    pub(crate) fn memo_wrote(&mut self, open: Option<(Counts, usize)>, write: WriteText) {
+        let Some((was, from)) = open else { return };
+        self.memo_said.truncate(from);
+        let now = self.memo_counts();
+        let mut rest = now.clone();
+        WROTE.iter().for_each(|&i| rest.said[i] = was.said[i]);
+        rest.side = was.side;
+        if rest != was || write.stream.is_none_or(|n| n == 18) {
+            return;
+        }
+        // Each line its own text printed was one read of it, made before `open`.
+        let side = now.side - was.side + write.lines.len() as u64;
+        let counted = (WROTE.map(|i| now.said[i] - was.said[i]), side);
+        self.memo_did(Deed::Write(write), was.said[1]..now.said[1], counted);
+    }
+
+    /// `deed` was done here: each open recording holds it.
+    pub(crate) fn memo_did(&mut self, deed: Deed, rows: std::ops::Range<usize>, counted: ([usize; 3], u64)) {
+        self.memo_said.push(Again::Did(Box::new(Did {
+            deed,
+            raise: self.raise(),
+            site: self.text_site,
+            package: self.package(),
+            certain: self.exact(),
+            conds: self.cds.len(),
+            within: self.within.last().map(|w| w.1),
+            rows,
+            counted,
+        })));
+    }
+
+    /// What a run did since `start`.
+    fn did_since(&self, start: &MemoStart) -> impl Iterator<Item = &Did> {
+        self.memo_said.get(start.said..).unwrap_or_default().iter().filter_map(|s| match s {
+            Again::Did(w) => Some(&**w),
+            Again::Said(..) => None,
+        })
+    }
+
+    /// What a run since `start` said, as a replay says it again, or `None` where one cannot.
+    /// Lemma: all a write does is a function of [`WriteText`], the files and streams, the call in the
+    /// user's file it stands in and how far that file is read, and what [`Did`] holds of its
+    /// place. The text is the run's, its streams and files the replay's own, and the rest is as at
+    /// the call's start, which the replay's call has as its own; but the vertex it lies within,
+    /// which is kept by its site. The line its text printed is the replay's: no other read of it is
+    /// counted as the write's, so one the run used otherwise keeps the run from being kept.
+    fn said_again(&self, start: &MemoStart) -> Option<Vec<SaidAgain>> {
+        let Some(told) = self.memo_said.get(start.said..).filter(|t| !t.is_empty()) else { return Some(Vec::new()) };
+        let graph = &self.out.graph;
+        let (cds, _, vertex) = &start.context;
+        let moves = self.raise() == start.occ.0;
+        let again = |s: &Again| match s {
+            // A catcode one's place, where the call raised, is the replay's own, unless the run raised elsewhere too.
+            Again::Said(k, key, detail, at) => {
+                let own = moves && *k == crate::engine::builtins::OccKind::Catcode && Some(*at) == start.occ.1;
+                Some(SaidAgain::Occurrence(*k, key.clone(), detail.clone(), (!own).then_some(*at)))
+            }
+            Again::Did(w) => {
+                let (call, command, typed) = start.occ.0;
+                let alike = (w.raise.0, w.raise.2) == (call, typed)
+                    && (w.raise.1.is_some() || command.is_none())
+                    && call.is_some()
+                    && (w.site, w.package, w.certain, w.conds)
+                        == (start.occ.2, start.occ.3, start.stand.certain.0, cds.len());
+                let within = match w.within {
+                    w if w == *vertex => None,
+                    w => {
+                        let v = graph.vertex(w?)?;
+                        Some((v.span, v.name, v.tag)).filter(|k| graph.find(k.0, k.1, k.2) == w)
+                    }
+                };
+                let at = w.raise.1.filter(|_| w.raise.1 != command);
+                (alike && (within.is_some() || w.within == *vertex)).then(|| SaidAgain::Did(w.deed.clone(), within, at))
+            }
+        };
+        // A name defined again tells nothing new ([`crate::analysis::observe::relate`] takes the first).
+        let mut named = crate::fixed::HashSet::default();
+        let new = |s: &&Again| match s {
+            Again::Did(d) => !matches!(d.deed, Deed::Name(n) if !named.insert(n)),
+            Again::Said(..) => true,
+        };
+        told.iter().filter(new).map(again).collect()
+    }
+
+    /// Does what a kept run did at the replay's call.
+    fn do_again(&mut self, deed: &Deed, within: Option<(Sym, NodeId)>, site: Option<Span>, places: &Places) {
+        let pushed = within.is_some();
+        if let Some(within) = within {
+            crate::push_shared(&mut self.within, within);
+        }
+        let command = self.project_site;
+        let at = |s: &Span| places.get(s).copied().unwrap_or(*s);
+        self.project_site = site.as_ref().map(at).or(command);
+        match deed {
+            Deed::Write(w) => self.write_again(w, places),
+            Deed::Name(name) => crate::analysis::observe::key_name(self, *name),
+            Deed::Color(text, span) => crate::analysis::observe::color_set(self, text.clone(), at(span)),
+            Deed::Stack(stack, op, span) => crate::analysis::observe::color_stack(self, *stack, *op, at(span)),
+        }
+        self.project_site = command;
+        if pushed {
+            Rc::make_mut(&mut self.within).pop();
+        }
+    }
+
+    fn write_again(&mut self, w: &WriteText, places: &Places) {
+        let text = |t: &Rc<[Token]>| if places.is_empty() { t.clone() } else { moved_tokens(t, places) };
+        let span = places.get(&w.span).copied().unwrap_or(w.span);
+        let w = WriteText { text: text(&w.text), later: w.later.as_ref().map(text), span, ..w.clone() };
+        // What a read of the line does, at each ([`Machine::last_item`]).
+        let w = w.on_line(self.input_line().unwrap_or_default());
+        if !w.lines.is_empty() {
+            self.leak_call_summaries();
+            self.side_effects += w.lines.len() as u64;
+        }
+        self.written(w);
+    }
+
+    /// Whether every occurrence a run since `start` made is a write's or a catcode one, made where its call
     /// stood: a replay makes it again where it stands ([`Memo::said`]). Any other is made by a
     /// command that does more than a replay makes ([`Self::occurrence`]'s callers). Its vertex
     /// lies within the replay's call: the calls the run made inside it, a replay does not make.
     fn occurrences_move(&self, start: &MemoStart) -> bool {
         let ((call, expanded, _), raised, site, package) = start.occ;
         let section = &self.section;
+        let writes: Vec<_> = self.did_since(start).map(|w| &w.rows).filter(|r| !r.is_empty()).collect();
+        let own = |i: usize| writes.iter().any(|w| w.contains(&i));
         self.raise() == start.occ.0
-            && self.out.facts.occurrences.iter_from(start.counts.said[1]).all(|o| {
-                o.kind == crate::engine::builtins::OccKind::Catcode
-                    && Some(o.span) == raised
-                    && (o.call, o.package, &o.section, o.certain) == (call, package, section, start.stand.certain.0)
-                    && o.expanded == expanded.filter(|e| *e != o.span)
-                    && o.site == site.filter(|s| s.1 != o.span)
+            && self.out.facts.occurrences.iter_from(start.counts.said[1]).enumerate().all(|(i, o)| {
+                own(start.counts.said[1] + i)
+                    || o.kind == crate::engine::builtins::OccKind::Catcode
+                        && Some(o.span) == raised
+                        && (o.call, o.package, &o.section, o.certain) == (call, package, section, start.stand.certain.0)
+                        && o.expanded == expanded.filter(|e| *e != o.span)
+                        && o.site == site.filter(|s| s.1 != o.span)
             })
     }
 
@@ -2806,7 +3195,11 @@ impl Machine<'_> {
     /// A run that read what it could not know keeps nothing.
     fn memo_effect(&mut self, rec: &CallRec, start: &MemoStart, steps: u64, rest: Option<Rest>) -> Option<Memo> {
         let mut now = self.memo_counts();
-        if self.occurrences_move(start) {
+        for w in self.did_since(start) {
+            WROTE.iter().zip(w.counted.0).for_each(|(&i, n)| now.said[i] -= n);
+            now.side -= w.counted.1;
+        }
+        if now.said[1] != start.counts.said[1] && self.occurrences_move(start) {
             now.said[1] = start.counts.said[1];
         }
         if now != start.counts {
@@ -2819,20 +3212,25 @@ impl Machine<'_> {
         let now = Stand { after: self.env.after_len_at(depth), ..self.stand() };
         let want = match rest {
             Some((Some(_), _)) => Stand { catcodes: now.catcodes.clone(), after: now.after, ..start.stand.clone() },
-            _ => start.stand.clone(),
+            // A group's `\aftergroup` list only grows, and only its end reads it.
+            _ => Stand { after: now.after.max(start.stand.after), ..start.stand.clone() },
         };
         if now != want {
             return None;
         }
         let opens = self.env.opened_since(depth)?;
-        let colors = self.color_uses_moved(start)?;
-        let sites = self.sites_again(rec, start)?;
-        if self.env.written_since(start.assignments).is_none() || self.facts_mine(start.facts) {
+        let said = self.said_again(start)?;
+        let after = if closed { Vec::new() } else { self.env.after_from(depth, start.stand.after).to_vec() };
+        // A replay gives them to the group it stands in, before it opens any.
+        if !after.is_empty() && !opens.groups.is_empty() {
             return None;
         }
-        let (reads, kinds, pre, [globals, locals]) = self.env.memo_since(start.mark)?;
-        let fold = self.call_recs.iter().all(|r| r.reads <= rec.reads);
-        let logged = self.env.reads_since(rec.reads, fold);
+        let colors = self.color_uses_moved(start)?;
+        let sites = self.sites_again(rec, start)?;
+        if !self.env.logged_since(start.assignments) || self.facts_mine(start) {
+            return None;
+        }
+        let (reads, kinds, logged, pre, [globals, locals]) = self.env.memo_since(start.mark)?;
         // What it assigned outside the groups it left open, then in each.
         let mut writes = vec![Vec::new(); opens.groups.len() + 1];
         for sym in self.env.recent_since(rec.assigned) {
@@ -2886,7 +3284,18 @@ impl Machine<'_> {
             })
             .collect();
         let writes = writes.concat();
-        let held = |sym: u32| pre.get(&sym).map_or_else(|| self.env.peek(sym), Option::as_ref);
+        // Whether a written heading is one hangs on its level's mark being defined
+        // ([`crate::analysis::observe`]): asked where the replay stands, before its assignments.
+        let levels = |line: &WriteText, level: &str| self.text_of(&line.text).contains(level);
+        let marks = |w: &(Sym, Binding, bool)| self.name(w.0).strip_suffix("mark").filter(|l| !l.is_empty());
+        if said.iter().any(|s| match s {
+            SaidAgain::Did(Deed::Write(w), ..) => writes.iter().filter_map(marks).any(|l| levels(w, l)),
+            SaidAgain::Occurrence(..) | SaidAgain::Did(..) => false,
+        }) {
+            return None;
+        }
+        let own = |sym: u32| pre.binary_search_by_key(&sym, |p| p.0).ok();
+        let held = |sym: u32| own(sym).map_or_else(|| self.env.peek(sym), |i| pre[i].1.as_ref());
         // A value the run could not know stands for any of several: the run holds for each
         // of them (it met no choice: `Counts`), so its writes do. But an unknown it named
         // itself is that run's own value: a replay would call another call's value the same.
@@ -2910,15 +3319,16 @@ impl Machine<'_> {
         let reads: Vec<_> = reads
             .into_iter()
             .map(|(sym, value)| {
-                let own = pre.contains_key(&sym);
-                (sym, value, held(sym).map(|b| part_of(&self.env, sym, b, !own, &part)))
+                let (own, now) = (own(sym), self.env.peek(sym));
+                let b = own.map_or(now, |i| pre[i].1.as_ref());
+                (sym, value, b.map(|b| part_of(&self.env, sym, b, own.is_none(), &part)))
             })
             .collect();
         // The user's tokens it wrote: a replay writes them where they stand there ([`Memo::places`]),
         // so each came from an argument, its own text, which its key names ([`memo_key`]), or
         // a read. A run that wrote one from elsewhere is not kept.
         let vars: Rc<[_]> = self.out.facts.vars.get(start.facts[2]..).unwrap_or_default().into();
-        let mut carried = self.own_spans(&writes, rest.as_ref());
+        let mut carried = self.own_spans(&writes, &said, &after, rest.as_ref());
         // A group the user's text opened stands at no place a replay knows, but for its own text's.
         if opened.iter().any(|o| self.own_file(o.2.file) && !rec.code.replacement_text.iter().any(|t| t.span == o.2)) {
             return None;
@@ -2951,13 +3361,6 @@ impl Machine<'_> {
         for v in vars.iter().filter(|v| from_args.has(&v.span)) {
             carried.push(v.span);
         }
-        // A catcode one's place, where the call raised, is the replay's own, unless the run raised elsewhere too.
-        let moves = self.raise() == start.occ.0;
-        let here =
-            |k, at| (!moves || k != crate::engine::builtins::OccKind::Catcode || Some(at) != start.occ.1).then_some(at);
-        let said = self.memo_said.get(start.said..).filter(|s| !s.is_empty());
-        let said = said
-            .map(|s| s.iter().map(|(k, key, detail, at)| (*k, key.clone(), detail.clone(), here(*k, *at))).collect());
         let uses = self.uses_since(start.uses);
         let texts = uses.iter().filter_map(|&(u, _)| match u {
             Use::Definition(at, name, package) => {
@@ -2986,9 +3389,10 @@ impl Machine<'_> {
         Some(Memo {
             met: Met::default(),
             opens: opened.into(),
+            held: start.mark.began.into(),
             boxes,
             breaks: crate::analysis::observe::breaks_since(self, start.breaks),
-            said,
+            told: (!said.is_empty() || !after.is_empty()).then(|| Rc::new(Told { said, after })),
             texts,
             uses,
             logged,
@@ -3039,25 +3443,31 @@ impl Machine<'_> {
         if let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) {
             (c.dry, c.rounds) = if memo.is_some() { (0, 0) } else { (c.dry.saturating_add(1), c.rounds) };
         }
-        let Some(memo) = memo else { return false };
+        let Some((memo, places)) = memo else { return false };
         // Its color uses stand at the document's call: a replay with none makes the call.
         if !memo.colors.is_empty() && self.call_site(Span::default()) == Span::default() {
             return false;
         }
         // Records around this call read what its run read.
-        let reads: Vec<(u32, bool)> = memo.reads.iter().map(|(sym, value, _)| (*sym, *value)).collect();
         let kinds: Vec<u32> = memo.kinds.iter().map(|k| k.0).collect();
-        self.env.replay_reads(&reads, &kinds, memo.logged.as_deref().unwrap_or_default());
-        if let Some(said) = &memo.said {
-            let here = self.raised_at(Span::default());
-            for (kind, key, detail, at) in said.iter() {
-                self.occurrence(*kind, key.clone(), detail.clone(), at.unwrap_or(here));
-            }
-        }
-        // Asked before a write: they stand as the reads do ([`Self::stands`]).
-        let places = memo.places(&self.env, args).unwrap_or_default();
+        let reads = memo.reads.iter().map(|(sym, value, _)| (*sym, *value));
+        self.env.replay_reads(reads, &kinds, &memo.logged);
         let mut moved = Moved::of(&memo.args, args);
         moved.read(&places);
+        for said in memo.said() {
+            match said {
+                SaidAgain::Occurrence(kind, key, detail, at) => {
+                    let at = at.unwrap_or_else(|| self.raised_at(Span::default()));
+                    self.occurrence(*kind, key.clone(), detail.clone(), at);
+                }
+                SaidAgain::Did(deed, within, site) => {
+                    // Found by `stands`.
+                    let inner = |k: &VertexKey| self.out.graph.find(moved.at(k.0), k.1, k.2).map(|id| (k.1, id));
+                    let within = within.as_ref().map_or(Some(call), inner);
+                    self.do_again(deed, within, *site, &places);
+                }
+            }
+        }
         self.remake_sites(&memo.sites, &|at| moved.at(at), call);
         // Its uses at its arguments' tokens are the replay's: so the records around it meet them.
         let uses: Rc<[(Use, u32)]> = match moved.lines {
@@ -3130,6 +3540,9 @@ impl Machine<'_> {
             ..v.clone()
         };
         self.out.facts.vars.extend(memo.vars.iter().take(room).map(var));
+        for t in memo.after() {
+            self.env.save_after(Token { span: places.get(&t.span).copied().unwrap_or(t.span), ..*t });
+        }
         // The rest first, as the run had it left to read when it closed the group: a recorded
         // run around this one that ends at that close keeps it ([`Self::note_group_closed`]).
         if let Some((token, rest)) = &memo.rest {
@@ -3237,12 +3650,18 @@ impl Machine<'_> {
         Some(fact)
     }
 
-    /// Whether `m` stands for a call on `args` in `stand`.
-    fn stands(&self, m: &Memo, args: &[Vec<Token>], stand: &std::cell::OnceCell<Stand>) -> bool {
+    /// Whether `m` stands for a call on `args` in `stand`; if so, `places` is [`Memo::places`].
+    fn stands(
+        &self,
+        m: &Memo,
+        args: &[Vec<Token>],
+        stand: &std::cell::OnceCell<Stand>,
+        places: &std::cell::RefCell<Places>,
+    ) -> bool {
         let env = &self.env;
         let closes = m.rest.as_ref().is_some_and(|r| r.0.is_some());
         let same = |a: &Token, b: &Token| a.tok == b.tok;
-        let holds: [&dyn Fn() -> bool; 8] = [
+        let holds: [&dyn Fn() -> bool; 7] = [
             &|| {
                 m.args.len() == args.len()
                     && m.args
@@ -3252,11 +3671,20 @@ impl Machine<'_> {
             },
             &|| {
                 use crate::engine::env::same_part;
-                m.reads.iter().enumerate().all(|(i, (sym, value, b))| {
-                    let now = env.peek(*sym);
-                    same_part(now, b.as_deref(), *value)
-                        || m.more.iter().any(|(j, b)| *j as usize == i && same_part(now, b.as_deref(), *value))
-                }) && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
+                let changed = env.changed_since(m.held.get());
+                let held = m.reads.iter().enumerate().all(|(i, (sym, value, b))| {
+                    let alike = || {
+                        let now = env.peek(*sym);
+                        same_part(now, b.as_deref(), *value)
+                            || m.more.iter().any(|(j, b)| *j as usize == i && same_part(now, b.as_deref(), *value))
+                    };
+                    debug_assert!(changed(*sym) || alike(), "a name said unchanged holds another value");
+                    !changed(*sym) || alike()
+                }) && m.kinds.iter().all(|(sym, kind)| !changed(*sym) || env.kind(*sym) == Some(*kind));
+                if held {
+                    m.held.set(env.moment());
+                }
+                held
             },
             // Comparing the list is a look at it: the caller's run now hangs on it too. Last
             // of the cheap checks: reads that differ already say no without a look.
@@ -3267,8 +3695,7 @@ impl Machine<'_> {
                 }
                 m.stand.fits(stand, closes)
             },
-            &|| m.logged.is_some() || !env.logging(),
-            &|| m.places(env, args).is_some(),
+            &|| m.places(env, args).map(|p| places.replace(p)).is_some(),
             &|| !closes || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none(),
             &|| {
                 let moved = Moved::of(&m.args, args);
@@ -3283,11 +3710,17 @@ impl Machine<'_> {
                     })
             },
             &|| {
-                m.said.as_ref().is_none_or(|said| {
-                    said.iter().all(|(k, key, _, at)| match at {
-                        Some(at) => self.said_before(*k, key, *at).is_some(),
-                        None => self.file_call.is_some(),
-                    })
+                m.said().iter().all(|s| match s {
+                    SaidAgain::Occurrence(k, key, _, Some(at)) => self.said_before(*k, key, *at).is_some(),
+                    SaidAgain::Occurrence(.., None) | SaidAgain::Did(_, None, _) => self.file_call.is_some(),
+                    SaidAgain::Did(_, Some(k), _) => {
+                        let mut moved = Moved::of(&m.args, args);
+                        if m.carried_spans.binary_search_by_key(&span_key(k.0), |s| span_key(*s)).is_ok() {
+                            moved.read(&m.places(env, args).unwrap_or_default());
+                        }
+                        let at = moved.at(k.0);
+                        self.file_call.is_some() && self.out.graph.find(at, k.1, k.2).is_some()
+                    }
                 })
             },
         ];

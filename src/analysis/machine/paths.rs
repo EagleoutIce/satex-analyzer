@@ -157,9 +157,7 @@ impl<'a> Machine<'a> {
         (self.script_pending, self.math_operand) = (state.script_pending, state.math_operand);
         *self.script_groups = state.script_groups;
         self.scan_cut = self.scan_starts.iter().any(|s| s.1);
-        if self.call_recs.is_empty() {
-            self.env.log_reads(false);
-        }
+        self.end_logs();
         // Joined lists hold what they hold now ([`Machine::widen_input`]).
         self.held_tokens = (self.input.iter())
             .map(|f| match f {

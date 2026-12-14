@@ -985,6 +985,23 @@ pub struct Conditional {
     pub test_end: Option<Span>,
 }
 
+impl Conditional {
+    pub fn new(name: Sym, at: Span) -> Self {
+        Self { name, at, arms: Vec::new(), fi: None, taken: Vec::new(), undecided: false, test_end: None }
+    }
+
+    /// Adds what `met`, the same conditional met later, knows of it.
+    pub fn merge(&mut self, met: &Self) {
+        let arms: Vec<Span> = met.arms.iter().filter(|at| !self.arms.contains(at)).copied().collect();
+        self.arms.extend(arms);
+        let taken: Vec<Option<u32>> = met.taken.iter().filter(|arm| !self.taken.contains(arm)).copied().collect();
+        self.taken.extend(taken);
+        self.fi = met.fi.or(self.fi);
+        self.undecided |= met.undecided;
+        self.test_end = self.test_end.or(met.test_end);
+    }
+}
+
 /// What a `\csname…\endcsname` was formed for, read off the command an
 /// `\expandafter` held back while the name was formed (tex.web § 368).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]

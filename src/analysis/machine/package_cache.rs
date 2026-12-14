@@ -1051,6 +1051,8 @@ pub(super) struct Log {
     pub(super) touched: HashMap<(Span, Sym), (Expansion, u32)>,
     /// Call sites reached since last checkpoint, in order, with prior count.
     sites: Vec<((Span, Sym), u32)>,
+    /// The conditionals met since the last checkpoint, and where each stands in the list.
+    pub(super) conditionals: (Vec<crate::analysis::facts::Conditional>, crate::fixed::LookupMap<Span, usize>),
     /// Modes of the calls at each site in `sites`.
     site_modes: HashMap<(Span, Sym), crate::engine::mode::Modes>,
     /// Sites first reached (for identifying a site's first segment).
@@ -1154,6 +1156,8 @@ struct FactsAdded {
     kept_spaces: Vec<(Span, bool)>,
     paragraph_enders: Vec<(Sym, bool)>,
     overfull: Vec<((Span, crate::analysis::facts::Wide), Option<crate::analysis::facts::Overfull>)>,
+    /// The conditionals it met, with what it met of them: merged into what the run knows.
+    conditionals: Vec<crate::analysis::facts::Conditional>,
 }
 
 impl Before {
@@ -1249,6 +1253,10 @@ struct Rest {
     /// ([`Effect::left`]), so a line it wrote or a name it read ends no stretch at rest.
     own: bool,
 }
+
+/// Ends the path of a file a recording asked only the size class of ([`Machine::note_sized`]):
+/// its stamp is that class, any other's the hash of its content.
+const ONLY_SIZE: char = '\0';
 
 /// A package being recorded.
 #[derive(Clone)]
@@ -1913,6 +1921,7 @@ impl Machine<'_> {
             kept_spaces: f.kept_spaces.delta(&before.kept_spaces),
             paragraph_enders: f.paragraph_enders.delta(&before.paragraph_enders),
             overfull: f.overfull.delta(&before.overfull),
+            conditionals: self.package_capture.as_ref().map_or(Vec::new(), |rec| rec.log.conditionals.0.clone()),
         }
     }
 
@@ -1940,6 +1949,9 @@ impl Machine<'_> {
         f.kept_spaces.apply(&added.kept_spaces);
         f.paragraph_enders.apply(&added.paragraph_enders);
         f.overfull.apply(&added.overfull);
+        for met in &added.conditionals {
+            self.on_conditional(met.name, met.at, |fact| fact.merge(met));
+        }
     }
 
     /// Interpreter state that must match for checkpoints. Every machine field is listed with its cache role.
@@ -2914,7 +2926,11 @@ impl Machine<'_> {
         let roots = self.cache_roots();
         for (path, hash) in &node.stamps {
             let path = roots.decode(path);
-            if crate::caches::format::content_hash(Path::new(&path)) != Some(*hash) {
+            let same = match path.strip_suffix(ONLY_SIZE) {
+                Some(path) => crate::project::overlay::sized(Path::new(path)) == *hash,
+                None => crate::caches::format::content_hash(Path::new(&path)) == Some(*hash),
+            };
+            if !same {
                 return Err(format!("content changed: {path}"));
             }
             // Served, the segment stands for a read of the build's own text it stamped: that
@@ -4010,6 +4026,7 @@ impl Machine<'_> {
         rec.log.rows.clear();
         rec.log.rows_seen.clear();
         rec.log.site_modes.clear();
+        rec.log.conditionals = Default::default();
     }
 
     /// Checkpoint when the package's file is at line start and interpreter matches initial state.
@@ -4279,6 +4296,12 @@ impl Machine<'_> {
             self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
         rec.log.sites.push(((span, name), count));
         true
+    }
+
+    /// The recording asked whether the file is there and how many digits its size has
+    /// ([`crate::project::overlay::sized`]), and nothing else of it.
+    pub(crate) fn note_sized(&mut self, path: &str) {
+        self.note_opened(&format!("{path}{ONLY_SIZE}"));
     }
 
     /// File opened during recording: part of segment dependency.
@@ -5145,6 +5168,10 @@ impl Machine<'_> {
             if path.starts_with('<') || !seen.insert(path.clone()) {
                 continue;
             }
+            if let Some(sized) = path.strip_suffix(ONLY_SIZE) {
+                stamps.push((roots.encode(&path), crate::project::overlay::sized(Path::new(sized))));
+                continue;
+            }
             // changed while the run read it: the reads are of the old text, the hash of the new one
             if self.read_stamps.get(&path).is_some_and(|&then| then != crate::caches::format::stamp(Path::new(&path))) {
                 return None;
@@ -5195,6 +5222,7 @@ impl Machine<'_> {
         let rec = self.package_capture.as_mut()?;
         rec.lookups = self.resolver.asked();
         rec.log.site_modes.clear();
+        rec.log.conditionals = Default::default();
         for (key, _) in std::mem::take(&mut rec.log.sites) {
             rec.log.first_seen.insert(key);
         }

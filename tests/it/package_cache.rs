@@ -2198,6 +2198,48 @@ fn the_backend_loaded_by_begin_document_is_served_from_a_cache() {
     );
 }
 
+/// Intuition: satex answers `\pdffilesize` of a project file by how many digits the size has, so
+/// only that is what a package asking it depends on. Pins a package read again after every edit
+/// of the file it measured, and one that must be read again once the digits change.
+#[test]
+fn a_package_that_measures_a_file_is_served_until_the_size_gains_a_digit() {
+    if !installed() {
+        return;
+    }
+    let dir = project("measures");
+    let sty = "\\ProvidesPackage{measures}\n\\edef\\measured{\\pdffilesize{data.txt}}\n";
+    std::fs::write(dir.join("measures.sty"), sty).expect("measures.sty");
+    let document = DOCUMENT.replacen("{outer}", "{measures,outer}", 1);
+    let with = |data: &str| {
+        std::fs::write(dir.join("data.txt"), data).expect("data.txt");
+        let warm = run(&dir, &document);
+        same_facts(&run_cold(&dir, &document), &warm);
+        served(&warm, "measures")
+    };
+    assert_eq!(with("one\n"), Some(false));
+    assert_eq!(with("others\n"), Some(true), "one digit as before");
+    assert_eq!(with("a longer text\n"), Some(false), "two digits");
+    assert_eq!(with(""), Some(false), "empty");
+}
+
+/// Intuition: an empty file is a file with a content like any other. Pins a package that inputs
+/// one read again in every run: its stamp was taken for the size of a measured file.
+#[test]
+fn a_package_that_reads_an_empty_file_is_served() {
+    if !installed() {
+        return;
+    }
+    let dir = project("empty-file");
+    let sty = "\\ProvidesPackage{reads}\n\\input{empty.cfg}\n\\def\\readsit{}\n";
+    std::fs::write(dir.join("reads.sty"), sty).expect("reads.sty");
+    std::fs::write(dir.join("empty.cfg"), "").expect("empty.cfg");
+    let document = DOCUMENT.replacen("{outer}", "{reads,outer}", 1);
+    run(&dir, &document);
+    assert_eq!(served(&run(&dir, &document), "reads"), Some(true));
+    std::fs::write(dir.join("empty.cfg"), "\\def\\filled{}\n").expect("empty.cfg");
+    assert!(defined(&run(&dir, &document), "filled"));
+}
+
 /// Intuition: whether a file is there is something a package reads, however often the run asked
 /// before. Pins a cached package that went on as if `late.cfg` were missing once it was there:
 /// only the run's first look at a name was kept as a dependency, and the document had looked.

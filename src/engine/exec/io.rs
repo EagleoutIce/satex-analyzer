@@ -1,6 +1,7 @@
 //! Files and terminal: \write, \read, \openin, \message.
 
 use super::*;
+use crate::analysis::machine::WriteText;
 
 impl Machine<'_> {
     /// `\input⟨file name⟩` (tex.web § 537): the file is read next.
@@ -19,21 +20,36 @@ impl Machine<'_> {
         if !immediate {
             // What the call records: its text as a shipout now would expand it.
             let shown = crate::analysis::observe::shipped_later(self, &text);
-            self.write_facts(stream, &shown, false, span);
-            return self.defer(crate::analysis::machine::Whatsit::Write { stream, text: text.into(), span });
+            return self.written(WriteText {
+                stream,
+                text: shown.into(),
+                line: None,
+                later: Some(text.into()),
+                lines: Rc::from([]),
+                span,
+            });
         }
+        self.scratch.line_prints = Some((self.edef_depth + 1, Vec::new()));
         let text = self.expand_tokens(Rc::from(text));
-        self.write_text(stream, text, true, span);
+        let prints = self.scratch.line_prints.take().map(|p| p.1).unwrap_or_default();
+        self.write_text(stream, text, Some(prints), span);
     }
 
-    /// An expanded `\write` text written now, recorded when `immediate`. One
+    /// An expanded `\write` text written now, recorded when `immediate`, with where the
+    /// input line is printed in it. One
     /// of several texts: now, a path per text, so the file holds it exactly;
     /// at shipout, a write per text, the files joined.
-    pub(crate) fn write_text(&mut self, number: Option<i64>, mut text: Vec<Token>, immediate: bool, span: Span) {
+    pub(crate) fn write_text(
+        &mut self,
+        number: Option<i64>,
+        mut text: Vec<Token>,
+        immediate: Option<Vec<(u32, u32)>>,
+        span: Span,
+    ) {
         if let Some((i, texts)) =
             text.iter().enumerate().find_map(|(i, t)| self.one_of_members(*t).filter(|m| m.len() > 1).map(|m| (i, m)))
         {
-            if !immediate {
+            if immediate.is_none() {
                 // Past `limits.meaning_set` squared texts, each is unknown text of its class.
                 let bound = usize::from(self.cfg.limits.meaning_set).pow(2);
                 let n = text
@@ -43,7 +59,7 @@ impl Machine<'_> {
                 if n <= bound {
                     let texts: Vec<Vec<Token>> =
                         texts.iter().map(|m| [&text[..i], &m[..], &text[i + 1..]].concat()).collect();
-                    return self.apart(texts, |m, t| m.write_text(number, t, false, span));
+                    return self.apart(texts, |m, t| m.write_text(number, t, None, span));
                 }
             } else {
                 let mut pick = None;
@@ -54,7 +70,7 @@ impl Machine<'_> {
                 });
                 if let Some(arm) = pick {
                     text.splice(i..=i, texts[arm].iter().copied());
-                    return self.write_text(number, text, true, span);
+                    return self.write_text(number, text, Some(Vec::new()), span);
                 }
             }
         }
@@ -65,13 +81,44 @@ impl Machine<'_> {
         let escape = self.escape_char();
         let file = self.as_written(&text);
         let line = crate::engine::tex::detokenize_in(&file, &self.out.interner, escape, &self.catcodes, to);
-        self.write_output(number, &line);
+        let Some(prints) = immediate else { return self.write_line(number, &line) };
+        // Where the line stands in what is printed: TeX prints from left to right.
+        let place = |&(at, len): &(u32, u32)| {
+            let (from, end) = (at as usize, (at + len) as usize);
+            let before =
+                crate::engine::tex::detokenize_in(file.get(..from)?, &self.out.interner, escape, &self.catcodes, to);
+            let digits = text.get(from..end)?.iter().filter_map(|t| match t.tok {
+                Tok::Chr(c, _) => Some(c),
+                _ => None,
+            });
+            let digits: String = digits.collect();
+            let same = file.len() == text.len() && line.get(before.len()..)?.starts_with(&digits);
+            (same && Some(digits) == self.input_line().map(|l| l.to_string())).then_some((at, len, before.len() as u32))
+        };
+        let lines = prints.iter().map(place).collect::<Option<Vec<_>>>().unwrap_or_default();
+        let (line, lines) = (Some(line.into()), lines.into());
+        self.written(WriteText { stream: number, text: text.into(), line, later: None, lines, span });
+    }
+
+    fn write_line(&mut self, number: Option<i64>, line: &str) {
+        self.write_output(number, line);
         if number == Some(18) {
-            self.run_shell(&line);
+            self.run_shell(line);
         }
-        if immediate {
-            self.write_facts(number, &text, true, span);
+    }
+
+    /// Makes the write `w` whose text is expanded: a run of `\write`, or a replay of one
+    /// ([`Machine::write_again`]).
+    pub(crate) fn written(&mut self, w: WriteText) {
+        let open = self.memo_write_opens();
+        if let Some(line) = &w.line {
+            self.write_line(w.stream, line);
         }
+        self.write_facts(w.stream, &w.text, w.line.is_some(), w.span);
+        if let Some(text) = w.later.clone() {
+            self.defer(crate::analysis::machine::Whatsit::Write { stream: w.stream, text, span: w.span });
+        }
+        self.memo_wrote(open, w);
     }
 
     /// `text` as a file or a `\scantokens` pseudo file holds it: unknown

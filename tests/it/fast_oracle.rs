@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use crate::support::installed;
+use satex::analysis::graph::VertexTag;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::OccKind;
 use satex::project::config::{Cache, Config};
@@ -893,4 +894,90 @@ fn names_a_written_line_defines_agree() {
     let keys: Vec<&str> =
         a.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label).map(|o| o.key.as_str()).collect();
     assert!(["one", "two", "sec:s"].iter().all(|k| keys.contains(k)), "{keys:?}");
+}
+
+/// Intuition: the operand of `\the` is written in the text of the macro that prints it, so its use
+/// belongs to that call, also where it is the text's last token. Bug class pinned: an operand put
+/// back to be read again ends the list it came from, and with it the call, before its use is
+/// recorded. The graph then lacks the call's edge to the register.
+#[test]
+fn the_operand_of_the_belongs_to_the_call_that_writes_it() {
+    if !installed() {
+        return;
+    }
+    // The text of `\everymath` comes from a `\the`, no call's: there only the tiers are compared.
+    let pre = r"\newtoks\t\t={u}\newcount\n\n=5 \newdimen\d\d=2pt \newskip\s\def\q{Q}";
+    for (i, operand) in [r"\t", r"\n", r"\d", r"\s"].iter().enumerate() {
+        for (k, after) in ["", "\\relax"].iter().enumerate() {
+            let body = format!(
+                "\\def\\x{{a\\q\\the{operand}{after}}}\\x b \\def\\y{{\\q\\x}}\\y\\edef\\w{{\\x}}\n\\everymath{{\\q\\the{operand}{after}}}$x$"
+            );
+            let source = doc(pre, &body);
+            let (on, off) = (run(&format!("the{i}{k}"), &source, true), run(&format!("the{i}{k}"), &source, false));
+            for (tier, a) in [("on", &on), ("off", &off)] {
+                let uses: Vec<_> = a
+                    .graph
+                    .vertices
+                    .iter()
+                    .filter(|v| v.tag == VertexTag::Use && a.interner.name(v.name) == &operand[1..] && v.span.line == 4)
+                    .collect();
+                assert!(!uses.is_empty(), "{operand}{after}, tier {tier}: no use of it");
+                assert!(
+                    uses.iter().all(|v| v.within.is_some()),
+                    "{operand}{after}, tier {tier}: a use in no call: {uses:?}"
+                );
+            }
+            agree_of(&format!("the{i}{k}"), on, off);
+        }
+    }
+}
+
+/// Intuition: in a cell a read may end the cell: an `&` or `\cr` at the cell's own brace level brings
+/// the `v` part first (tex.web § 342), and the end of the `u` part sets that level (§ 324). The tier
+/// reads a cell's text up to there. Pins a token that ends the cell taken as an operand, skipped
+/// with a false test, passed as an argument, brought by a macro, `\the` or `\csname`, and a `u`
+/// part whose last token a look ahead takes, so that a cell ends elsewhere or not at all.
+#[test]
+fn cells_read_in_runs_end_where_they_end() {
+    if !installed() {
+        return;
+    }
+    let pre = r"\outer\def\out{o}\newtoks\t\t={u&v}\def\q{Q}\def\a#1{[#1]}\def\two#1#2{<#1#2>}\def\next{n&m}\def\row{r\cr}\let\tab=&
+\def\d#1;{(#1)}\def\b{{\bf x}}\def\open{\hbox\bgroup}\def\close{\egroup}\newcount\n
+\def\look{\futurelet\x\seen}\def\seen{\ifx\x\undefined u\else s\fi}\def\u#1{\setbox1\hbox{\q#1}\box1 \expandafter\a\q}";
+    let halign = |body: &str| {
+        [
+            r"#&#\cr",
+            r"\u{z}#\q&\hfil\q\two{#}{\q}\cr",
+            r"\hbox\bgroup\q{\it#}\egroup&$\q{#}$\cr",
+            r"\q#&\expandafter\a\q{\q#}\cr",
+            r"\ifnum1<2 #\else n\fi&\expandafter\hbox\expandafter{\q#}\cr",
+        ]
+        .iter()
+        .map(|p| format!("\\setbox0\\vbox{{\\halign{{{p}{body}}}}}\\the\\wd0 \\box0\n\n"))
+        .collect::<String>()
+    };
+    let rows = [
+        r"\a\q&\two\q\q\cr\q&\b\cr",
+        r"\a{1&2}&{\a\q}\cr\next\cr\q\tab\q\cr",
+        r"\ifnum1=2 x&y\else z\fi&\iftrue\a b\else&\fi\cr",
+        r"\look&\look\cr\look a&\look{b}\cr",
+        r"\the\t\cr\expandafter\a\csname q\endcsname&\csname cr\endcsname \q&\q\row",
+        r"\edef\y{\q\a\q}\y&\n=1\advance\n2 \number\n\cr\number1&\number2\cr",
+        r"\d\q;&\d a;\cr\def\z{\q\q}\z\z&\let\z\q\z\cr",
+        r"\hbox{\a\q\vbox{\halign{##\cr\q\cr\a\q\cr}}}&\q\cr\omit\q&\q\cr",
+        r"\expandafter\a\expandafter{\q}&\string\q\cr\q\span\q\cr",
+        r"\a\q&\q\cr\noalign{\a\q\global\n=3 \hrule}\q&\a\q\cr\noalign{}\omit\a\q\span\omit\q\cr",
+        r"\a\q\out&\two\q\out\cr\q&\q\cr",
+        r"\ifnum0`{=0\fi\a\q&\iffalse{\fi}\q\cr{\ifnum0=`}\fi\a\q&\q\cr",
+        r"\n=\pdfuniformdeviate 5 \ifnum\n<2 \a\q&\else\q&\fi\two\q\q\cr\q&\number\n\cr",
+    ];
+    for (i, row) in rows.iter().enumerate() {
+        agree(&format!("cells{i}"), &doc(pre, &halign(row)));
+    }
+    let latex = r"\begin{tabular}{l|r@{\q}p{2cm}}\a\q&\two ab&\q\q\\\multicolumn{2}{c}{\a\q}&\q\end{tabular}
+\begin{tabular}{cc}\begin{tabular}{r}\a\q\\\two{\q}{&}\end{tabular}&\a{\q}\\\hline\a\q&\two ab\end{tabular}";
+    agree("cellslatex", &doc(pre, latex));
+    let align = r"\begin{align}\a x&=\two ab\\\frac{\q}{2}&=2\label{e}\end{align}\begin{align}\a x&=\two ab\\\frac{\q}{2}&=2\end{align}";
+    agree("cellsalign", &doc(&format!("\\usepackage{{amsmath}}{pre}"), align));
 }

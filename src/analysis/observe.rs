@@ -313,9 +313,18 @@ pub fn color_literal(m: &mut Machine, color: Option<(&[Token], bool)>, span: Spa
         }
         None => POP_COLOR.to_string(),
     };
-    if m.out.facts.literals.len() < m.cfg.limits.facts {
-        let (at, chars) = (m.file_call.map_or(span, |(_, at)| at), m.out.facts.text.at.len() as u32);
-        m.out.facts.literals.push(crate::analysis::facts::Literal { at, text, chars });
+    color_set(m, text.into(), span);
+}
+
+/// The literal `text` of a color change, here or where a replay changes it again.
+pub(crate) fn color_set(m: &mut Machine, text: std::rc::Rc<str>, span: Span) {
+    if m.out.facts.literals.len() >= m.cfg.limits.facts {
+        return;
+    }
+    let (at, chars) = (m.file_call.map_or(span, |(_, at)| at), m.out.facts.text.at.len() as u32);
+    m.out.facts.literals.push(crate::analysis::facts::Literal { at, text: text.to_string(), chars });
+    if m.env.memo_recording() {
+        m.memo_did(crate::analysis::machine::Deed::Color(text, span), 0..0, Default::default());
     }
 }
 
@@ -380,6 +389,9 @@ pub fn color_stack(m: &mut Machine, stack: Option<i64>, op: crate::analysis::fac
         return;
     }
     m.out.facts.color_stack.push(crate::analysis::facts::ColorStack { stack, op, span, certain: m.exact() });
+    if m.env.memo_recording() {
+        m.memo_did(crate::analysis::machine::Deed::Stack(stack, op, span), 0..0, Default::default());
+    }
 }
 
 /// Where an occurrence recorded once the run has ended belongs.
@@ -567,6 +579,15 @@ pub fn defined_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
     // holds no key `a`).
     if m.package().is_some() || m.reading_format() || m.last_named_cs != Some(sym) {
         return;
+    }
+    key_name(m, sym);
+}
+
+/// A name `\csname` built was defined here: a key, where the document call around gave part of it.
+/// A replay asks again, its own call may give another.
+pub(crate) fn key_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
+    if m.env.memo_recording() {
+        m.memo_did(crate::analysis::machine::Deed::Name(sym), 0..0, Default::default());
     }
     let Some((call, span)) = m.file_call else { return };
     if !m.own_file(span.file) {

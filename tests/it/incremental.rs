@@ -2423,6 +2423,186 @@ fn a_replay_writes_the_users_text_where_its_call_has_it() {
     }
 }
 
+/// Each occurrence with all it says of its place, the vertex it lies within by its site.
+fn placed_occurrences(a: &Analysis) -> Vec<String> {
+    let name = |s: satex::engine::tex::Sym| a.interner.name(s).to_string();
+    let named = |n: Option<(satex::engine::tex::Sym, satex::engine::tex::Span)>| n.map(|(s, p)| (name(s), at(a, p)));
+    let row = |o: &satex::analysis::facts::Occurrence| {
+        let within = a.graph.vertex(o.node).and_then(|v| v.within).and_then(|w| a.graph.vertex(w));
+        format!(
+            "{:?}|{}|{:?}|{}|call {:?}|site {:?}|expanded {:?}|{:?}|{:?}|{}|within {:?}",
+            o.kind,
+            o.key,
+            o.detail,
+            at(a, o.span),
+            named(o.call),
+            named(o.site),
+            o.expanded.map(|p| at(a, p)),
+            o.package.map(name),
+            o.section,
+            o.certain,
+            within.map(|v| (name(v.name), at(a, v.span)))
+        )
+    };
+    a.facts.occurrences.iter().map(row).collect()
+}
+
+/// Asserts that a further `body` after `defs` is one replay, not only the loop in it: a few steps.
+#[track_caller]
+fn assert_whole(defs: &str, body: &str) {
+    let steps = |n: usize| {
+        let uses = format!("{body}\n").repeat(n);
+        let text =
+            format!("\\documentclass{{article}}\n{COUNTING}{defs}\n\\begin{{document}}\n{uses}\\end{{document}}\n");
+        Machine::analyze(&text, None, &crate::support::config()).steps
+    };
+    let more = steps(9) - steps(5);
+    assert!(more < 4 * 25, "{body}: four more uses took {more} steps");
+}
+
+/// Intuition: a call that warns, writes to the `.aux` file or leaves a `\write` to the next page does
+/// more than assign, yet the same call later in the text does the same once more, at its own place: its
+/// replay makes each write again there. The file a later `\input` reads holds every line, in order, the
+/// page's `\write`s wait for the shipout, and the warnings, keys and labels stand at their own calls.
+/// Bug class pinned: a call that said or wrote something was never kept, so each `\cite`, `\ref` and
+/// `\label` ran whole again; and a replay that said it at the first call's place, or lost a line.
+#[test]
+fn a_replay_writes_what_its_run_wrote() {
+    if !installed() {
+        return;
+    }
+    let defs = r"\newwrite\out \immediate\openout\out=lines.tex
+\def\spin{\n=0 \def\step{\advance\n 1 \ifnum\n<300 \expandafter\step\fi}\step}
+\def\say#1{{\spin\immediate\write\out{\string\gdef\string\got{\string\got\space #1}}\immediate\write17{LaTeX Warning: Reference `#1' on page 1 undefined}}}
+\def\cites#1{{\spin\immediate\write\csname @auxout\endcsname{\string\citation{#1}}\expandafter\let\expandafter\z\csname b@#1\endcsname}}
+\def\later#1{{\spin\write\csname @auxout\endcsname{\string\newlabel{#1}{{\thepage}{}}}}}
+\def\deep#1{{\spin\say{#1}\cites{#1}\later{#1}}}
+\def\levels{{\spin\gdef\foomark{}\write\csname @auxout\endcsname{\string\@writefile{toc}{\string\contentsline{foo}{Title}{1}}}}}
+\def\line{{\spin\immediate\write17{On input line \the\inputlineno\space of \the\inputlineno.}}}
+\def\lines{{\spin\count0=\inputlineno \immediate\write17{On \the\numexpr14-\inputlineno, \the\count0.}\edef\here{\the\inputlineno}\immediate\write17{\here}}}
+\def\decl#1{{\spin\expandafter\gdef\csname x@#1\endcsname{1}}}
+\def\got{}";
+    for (body, whole) in [
+        (r"\say{a}", true),
+        (r"\cites{a}", true),
+        (r"\later{a}", false),
+        (r"\deep{a}", false),
+        (r"\say{\deep{a}\relax a}", false),
+        (r"\levels", false),
+        (r"\decl{a}", true),
+        (r"See \cite{k} and \ref{u}.", false),
+        (r"\footnote{See \deep{a}}", false),
+        (r"\line", true),
+        (r"\lines", false),
+    ] {
+        let uses = format!("{body}\n {body} {body}\n\n\\section{{Two}}\n  {body}\\textbf{{{body}}}");
+        let text = format!(
+            "\\documentclass{{article}}\n{COUNTING}{defs}\n\\begin{{document}}\n{uses}\n\\newpage {body}\n\\immediate\\closeout\\out \\input{{lines}}\n\\end{{document}}\n"
+        );
+        for fast in [true, false] {
+            let (on, off) = memo_on_off_in(&text, None, fast);
+            assert!(on.call_memo[1] > 0, "{body}: a call replays: {:?}", on.call_memo);
+            assert_eq!(first_difference(&placed_occurrences(&on), &placed_occurrences(&off)), None, "{body}");
+            assert_eq!(text_of(&on, "got"), text_of(&off, "got"), "{body}: the file read back");
+            assert_eq!(first_difference(&said_but_steps(&on), &said_but_steps(&off)), None, "{body}");
+            assert_eq!(on.tex_steps(), off.tex_steps(), "{body}");
+            assert_eq!(on.facts.written_files, off.facts.written_files, "{body}");
+        }
+        if whole {
+            assert_whole(defs, body);
+        }
+    }
+}
+
+/// Intuition: `\aftergroup` gives a token to the group the call stands in, which that group's end puts
+/// back. A call that does so leaves more than assignments, but a group's list only grows, so its replay
+/// gives its own group the same tokens, in order, where its own arguments have them.
+/// Bug class pinned: every color change (`\color` restores with `\aftergroup`) ran again, as would a
+/// label under cleveref; and a replay that dropped the tokens would lose the restore at the group's end.
+#[test]
+fn a_replay_gives_its_group_the_same_last_tokens() {
+    if !installed() {
+        return;
+    }
+    let defs = r"\def\add#1{\global\advance\m by #1 \xdef\log{\log,#1}}\def\log{}
+\def\late#1{{\n=0 \def\step{\advance\n 1 \ifnum\n<300 \expandafter\step\fi}\step}\aftergroup\add\aftergroup#1\let\held#1}
+\def\two{\late2\late3}";
+    assert_whole(r"\def\leave{\upto{300}\aftergroup\relax\aftergroup\relax}", r"{\leave}");
+    let body = r"{\late1}{\late1} {\late1\two}{\two\late1\two}
+ {\late1 {\two}\late3}\begingroup\two\two\endgroup \textcolor{red}{a}\textcolor{red}{a} \textcolor{red}{a}";
+    let text = format!(
+        "\\documentclass{{article}}\n\\usepackage{{xcolor}}\n{COUNTING}{defs}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+    );
+    for fast in [true, false] {
+        let (on, off) = memo_on_off_in(&text, None, fast);
+        assert!(on.call_memo[1] >= 8, "the calls replay: {:?}", on.call_memo);
+        assert!(text_of(&off, "log").len() > 20, "the tokens ran: {}", text_of(&off, "log"));
+        same_as_off(&on, &off, &["log", "held"]);
+        assert_eq!(text_places(&on, "log"), text_places(&off, "log"));
+        assert_eq!(on.tex_steps(), off.tex_steps());
+    }
+}
+
+/// Intuition: a color set in a box pushes it on the engine's color stack and pops it at the box's end.
+/// Both stand in the box, so the list around it is as before, yet the rule that looks for unbalanced
+/// pushes reads every one.
+/// Bug class pinned: a run that set a color was never kept, its literal stands at the user's call; and a
+/// replay that lost what its run did to the color stack.
+#[test]
+fn a_replay_keeps_its_runs_color_stack() {
+    if !installed() {
+        return;
+    }
+    assert_whole("\\usepackage{xcolor}\\newsavebox\\one\\def\\c{\\upto{300}\\sbox\\one{\\color{red}}}", "\\c");
+    let text = format!(
+        "\\documentclass{{article}}\n\\usepackage{{xcolor}}\n{COUNTING}\\newsavebox\\one\n\\def\\c{{\\upto{{300}}\\sbox\\one{{\\color{{red}}}}}}\n\\begin{{document}}\n{}\\end{{document}}\n",
+        "\\c\n".repeat(6)
+    );
+    for fast in [true, false] {
+        let (on, off) = memo_on_off_in(&text, None, fast);
+        assert!(on.call_memo[1] > 0, "{:?}", on.call_memo);
+        let rows = |a: &Analysis| {
+            let row = |c: &satex::analysis::facts::ColorStack| format!("{:?} {:?} {}", c.stack, c.op, at(a, c.span));
+            a.facts.color_stack.iter().map(row).collect::<Vec<_>>()
+        };
+        assert!(rows(&off).len() >= 12, "{:?}", rows(&off));
+        assert_eq!(rows(&on), rows(&off));
+        assert!(on.facts.literals.iter().eq(off.facts.literals.iter()), "a literal stands elsewhere");
+    }
+}
+
+/// Intuition: a call that defines a name built of its own argument declares that argument as a key, or
+/// uses one declared before. Which call declares it is the first in the document's order, not in the
+/// run's: one after an `\input` stands before those in the file it reads. So a replay must say at its own
+/// call that it built the name. A call that gives its argument through another says it for that one.
+/// Bug class pinned: what a run left for the rules after it, and no counter of a kept effect named,
+/// was lost by a replay: the calls after the `\input` used no key.
+#[test]
+fn a_replay_declares_the_keys_its_run_declared() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-incremental-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let calls = "\\decl{aa}\n\\give{aa}\n".repeat(4);
+    std::fs::write(dir.join("sub.tex"), &calls).unwrap();
+    let text = format!(
+        "\\documentclass{{article}}\n{COUNTING}\\def\\decl#1{{{{\\upto{{300}}\\expandafter\\gdef\\csname x@#1\\endcsname{{1}}}}}}\n\\def\\give#1{{\\decl{{#1}}\\relax}}\n\\begin{{document}}\n\\input{{sub}}\n{calls}\\end{{document}}\n"
+    );
+    let path = dir.join("doc.tex");
+    std::fs::write(&path, &text).unwrap();
+    for fast in [true, false] {
+        let (on, off) = memo_on_off_in(&text, Some(&path), fast);
+        assert!(on.call_memo[1] > 4, "the calls replay: {:?}", on.call_memo);
+        let keys = |a: &Analysis| placed_occurrences(a).into_iter().filter(|o| o.contains("|aa|")).collect::<Vec<_>>();
+        assert_eq!(keys(&off).len(), 16, "{:#?}", keys(&off));
+        assert_eq!(keys(&on), keys(&off));
+        same_as_off(&on, &off, &[]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Intuition: a call whose text ends early leaves a rest that its replay reads again: a hop to
 /// a macro with parameters, or the close of a group opened before it. TeX's steps are the same
 /// with and without kept effects. Bug pinned: the rest's first read was counted in the kept
@@ -2662,9 +2842,15 @@ fn rounds(starts: &[&str], items: &[&str]) -> String {
 
 /// `text` analyzed with kept effects and without.
 fn memo_on_off(text: &str) -> (Analysis, Analysis) {
-    let mut off = crate::support::config();
+    memo_on_off_in(text, None, true)
+}
+
+/// [`memo_on_off`] of the file `path`, with the `fast` tier or without.
+fn memo_on_off_in(text: &str, path: Option<&std::path::Path>, fast: bool) -> (Analysis, Analysis) {
+    let on = satex::project::config::Config { fast, ..crate::support::config() };
+    let mut off = on.clone();
     off.limits.call_memo_steps = 0;
-    (Machine::analyze(text, None, &crate::support::config()), Machine::analyze(text, None, &off))
+    (Machine::analyze(text, path, &on), Machine::analyze(text, path, &off))
 }
 
 /// `on` says and leaves in `names` what `off` does.
@@ -2948,4 +3134,35 @@ fn a_replayed_alignment_in_an_alignment_measures_alike() {
         assert_eq!(text_of(&on, name).replace(' ', ""), width, "\\{name}");
     }
     same_as_off(&on, &off, &["first", "other", "last"]);
+}
+
+/// `on` and `off` of calls whose arguments differ at each use, around runs that count.
+fn new_arguments(least: u32) -> (Analysis, Analysis) {
+    let defs = r"\newcount\k \def\tick{\global\advance\k 1 }\let\last\relax \def\all{}
+\def\head#1{\upto{40}\edef\a{\the\m}\upto{60}\begingroup\upto{50}\edef\b{\the\m}\def\title{#1}\upto{70}%
+\xdef\all{\all[\title\a\b]}\endgroup\tick\upto{30}\ifnum\k>3 \upto{45}\edef\c{over\the\m}\else\upto{55}\edef\c{under\the\m}\fi
+\xdef\all{\all\c,\the\k;}\upto{20}\edef\last{\the\m}\upto{80}}";
+    let uses: String = (0..14).map(|i| format!("\\head{{t{}{i}}}", ["a", "bb", "c"][i % 3])).collect();
+    let text =
+        format!("\\documentclass{{article}}\n{COUNTING}{defs}\n\\begin{{document}}\n{uses}\n\\end{{document}}\n");
+    let (mut on, mut off) = (crate::support::config(), crate::support::config());
+    (on.limits.call_memo_steps, off.limits.call_memo_steps) = (least, 0);
+    (Machine::analyze(&text, None, &on), Machine::analyze(&text, None, &off))
+}
+
+/// Intuition: a macro called with another argument each time still runs the same calls around it,
+/// and those replay. One stands before an open group, one after the argument went into a
+/// definition, one in a conditional that changes its arm, one last in the text. Guards the class: a
+/// replay that leaves another value, or counts other steps, than the run it stands for.
+#[test]
+fn constant_calls_around_new_arguments_replay_alike() {
+    if !installed() {
+        return;
+    }
+    for least in [5, 40, 100] {
+        let (on, off) = new_arguments(least);
+        assert!(on.call_memo[1] > 0, "{least}: a call replays: {:?}", on.call_memo);
+        assert_eq!(on.tex_steps(), off.tex_steps(), "{least}: {:?}", on.call_memo);
+        same_as_off(&on, &off, &["a", "c", "all", "last"]);
+    }
 }

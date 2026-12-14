@@ -1901,33 +1901,35 @@ impl Machine<'_> {
     /// The next token as `get_x_token` reads it: the tier expands what it handles, and gives up
     /// (`None`) at anything else that expands or is unknown. The token is taken.
     fn fast_read(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken) -> Option<Token> {
+        let (t, cur) = self.fast_reach(lists, steps)?;
+        // A name that does not expand is read for its meaning, as `get_x_token` reads it:
+        // what ends a number may lie in text a false test then skips.
+        if lists.record
+            && matches!(self.fast_kind(t), Kind::Plain)
+            && let Some(s) = self.fast_sym(t)
+        {
+            self.env.read_meaning(s);
+        }
+        lists.cut(cur);
+        *steps += 1;
+        lists.align += brace(&t);
+        taken.toks.push(t);
+        Some(t)
+    }
+
+    /// [`Machine::fast_read`] with the token left in its list, and the place behind it.
+    fn fast_reach(&mut self, lists: &mut Lists, steps: &mut u64) -> Option<(Token, Cur)> {
         loop {
             let top = lists.stack.len() - 1;
             let (&t, cur) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })?;
             match self.fast_kind(t) {
-                Kind::Plain => {
-                    // A name that does not expand is read for its meaning, as `get_x_token` reads it:
-                    // what ends a number may lie in text a false test then skips.
-                    if lists.record
-                        && let Some(s) = self.fast_sym(t)
-                    {
-                        self.env.read_meaning(s);
-                    }
-                    lists.cut(cur);
-                    *steps += 1;
-                    lists.align += brace(&t);
-                    taken.toks.push(t);
-                    return Some(t);
-                }
+                Kind::Plain => return Some((t, cur)),
                 // TeX pushed the test's conditional before its operands (§ 498): one opened or closed
                 // while they are read is the full machine's to place.
                 Kind::Cond(_) if lists.testing > 0 => return None,
                 // `\numexpr` is read where a number is: the caller looks at it.
                 Kind::No if matches!(self.fast_meaning(t), Some(Meaning::Primitive(P::Expr(RegKind::Count)))) => {
-                    lists.cut(cur);
-                    *steps += 1;
-                    taken.toks.push(t);
-                    return Some(t);
+                    return Some((t, cur));
                 }
                 Kind::No | Kind::Stores(_) => return None,
                 kind => {
@@ -2227,9 +2229,36 @@ impl Machine<'_> {
         lists.push_made(pre, &made);
         true
     }
+
+    /// Whether [`Machine::fast_the_text`] may print the quantity `t` names: a register's value is known.
+    fn fast_prints(&mut self, t: Token) -> bool {
+        use crate::engine::value::Value;
+        let Some(sym) = self.fast_sym(t) else { return false };
+        let kind = match self.env.peek(sym.0).map(|b| &b.meaning) {
+            Some(Meaning::Register(kind, _)) => *kind,
+            Some(Meaning::Primitive(p)) => return matches!(p, P::Expr(RegKind::Count) | P::Register(RegKind::Count)),
+            _ => return false,
+        };
+        let storage = self.storage(sym);
+        !self.kept_symbolic(storage)
+            && self.env.peek(storage.0).is_some_and(|b| {
+                let printed = match kind {
+                    RegKind::Count | RegKind::Char | RegKind::MathChar => b.value.as_int().is_some(),
+                    RegKind::Toks => matches!(b.value, Value::Toks(_)),
+                    _ => false,
+                };
+                printed && b.certain && b.may.is_none()
+            })
+    }
+
     /// What `\the` at `t` yields, its operand read.
     fn fast_the_text(&mut self, lists: &mut Lists, t: Token, steps: &mut u64, taken: &mut Taken) -> Option<Vec<Token>> {
-        let operand = self.fast_read(lists, steps, taken)?;
+        // One it cannot print stays in its list: put back with `\the`, its use would belong to no call.
+        let (operand, _) = self.fast_reach(lists, steps)?;
+        if !self.fast_prints(operand) {
+            return None;
+        }
+        self.fast_read(lists, steps, taken)?;
         match self.fast_meaning(operand)?.clone() {
             Meaning::Register(RegKind::Count | RegKind::Char | RegKind::MathChar, _) => {
                 let storage = self.fast_register(lists, operand, t.span)?;

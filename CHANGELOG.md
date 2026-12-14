@@ -19,6 +19,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Two `\edef`s that hold the same value are no clones.** `clones` told one to become an alias of the other.
 - `feat` **A long run shows its findings as it reads.** After a second the editor and the playground show what the lines read so far gave, dimmed until the run ends. `stream` in `satex.yaml` sets the pace or switches it off.
 - `perf` **`satex lint` runs its rules at the very start and the very end only.** No run of a build is linted on the way. `stream.command_line: true` brings that back.
+- `perf` **Recording and replaying a call costs less.** What a call reads is logged with one look per name, and a replay compares only the names changed since it last held: about 5 % fewer instructions on a 110-page thesis, with the same report.
 - `perf` **A rerun after an edit inside a comment is served from the stored run.** On a thesis it takes about 2 % of the time it took, with the same report. Findings that read comments (suppressions, `TODO` markers) follow the new text. Edits that add or remove a line still run.
 
 ### Typing in the PDF
@@ -176,8 +177,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Each package counts once in the progress line.** Packages loaded by others were counted as read and as served, so the line named more packages than there were.
 - `perf` **Calls that open a group, look ahead or end in text are kept.** Their effect stops in front of the look or the text, which then run as before. The seventh `\ref` of a document takes a quarter fewer steps, a large drawing 5 %.
 - `fix` **A replay keeps what a global assignment left under a local one.** `\gdef` then `\def` of one name, kept outside all groups and replayed in one, left the local value after the group.
+- `perf` **Calls that write a line or leave `\aftergroup` tokens are kept.** A `\cite` takes 11 % fewer instructions, a `\label` 14 %, a `\ref` 8 %.
 - `fix` **A cached package notices a file that appeared, also where the document looked for it first.** Only a run's first look for a name counted as something the package depends on.
 - `fix` **A stop ends a LaTeX pass that ignores interrupts.** Under a script in the background it ran on.
+- `fix` **The operand of `\the` belongs to the call that writes it.** The graph missed the edge from a macro to a register its text ends in.
+- `fix` **A kept project file counts by the size it was measured for, and keeps the conditionals it met.** Only with `cache.files`, which is off by default.
 - `perf` **Plain text costs less.** A letter typed in a paragraph runs without saving the state first: a paragraph takes 8 % fewer instructions.
 - `perf` **A run starts faster.** The kernel, the packages and the list of installed files are read from packed tables, and a lookup lists no folder. Small documents take about a third fewer instructions and a quarter less memory.
 - `perf` **A kept effect holds wherever its text stands.** A macro that stores its argument, or text it read, ran again at every use, since the stored text has another place each time. A replay now moves the text to its own place. The seventh `\cref` of a document takes a quarter fewer steps, `\textcolor` a fifth.

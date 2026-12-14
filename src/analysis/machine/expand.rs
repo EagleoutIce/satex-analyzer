@@ -1,6 +1,7 @@
 //! Control sequences, expansion counting and macro calls.
 
 use super::*;
+use crate::analysis::facts::Conditional;
 
 impl<'a> Machine<'a> {
     pub(super) fn do_control_sequence(&mut self, sym: Sym, span: Span) {
@@ -432,24 +433,26 @@ impl<'a> Machine<'a> {
         if !self.packages.is_empty() {
             return;
         }
-        let facts = &mut self.out.facts.conditionals;
-        let index = *self.cond_sites.entry(at).or_insert_with(|| {
-            facts.push(crate::analysis::facts::Conditional {
-                name,
-                at,
-                arms: Vec::new(),
-                fi: None,
-                taken: Vec::new(),
-                undecided: false,
-                test_end: None,
-            });
-            facts.len() - 1
-        });
-        let fact = &mut facts[index];
-        match taken {
+        self.on_conditional(name, at, |fact| match taken {
             Some(arm) if !fact.taken.contains(&arm) => fact.taken.push(arm),
             Some(_) => {}
             None => fact.undecided = true,
+        });
+    }
+
+    /// `f` on the conditional at `at`, as the run knows it and as a recording met it: a replay
+    /// adds what the recorded file met, not what was met before it.
+    pub(super) fn on_conditional(&mut self, name: Sym, at: Span, f: impl Fn(&mut Conditional)) {
+        let on = |facts: &mut Vec<Conditional>, sites: &mut crate::fixed::LookupMap<Span, usize>| {
+            let index = *sites.entry(at).or_insert_with(|| {
+                facts.push(Conditional::new(name, at));
+                facts.len() - 1
+            });
+            f(&mut facts[index]);
+        };
+        on(&mut self.out.facts.conditionals, &mut self.cond_sites);
+        if let Some(rec) = self.package_capture.as_mut() {
+            on(&mut rec.log.conditionals.0, &mut rec.log.conditionals.1);
         }
     }
 
@@ -467,7 +470,10 @@ impl<'a> Machine<'a> {
             Some(Frame::File { mouth, .. }) => Some(mouth.here()),
             _ => None,
         };
-        self.out.facts.conditionals[index].test_end.get_or_insert(end.unwrap_or_default());
+        let name = self.out.facts.conditionals[index].name;
+        self.on_conditional(name, at, |fact| {
+            fact.test_end.get_or_insert(end.unwrap_or_default());
+        });
     }
 
     /// The `\else`, `\or` or (`fi`) `\fi` at `mark` of the conditional at
@@ -478,12 +484,12 @@ impl<'a> Machine<'a> {
             return;
         }
         let Some(&index) = self.cond_sites.get(&at).filter(|_| mark.file == at.file) else { return };
-        let fact = &mut self.out.facts.conditionals[index];
-        if fi {
-            fact.fi = Some(mark);
-        } else if !fact.arms.contains(&mark) {
-            fact.arms.push(mark);
-        }
+        let name = self.out.facts.conditionals[index].name;
+        self.on_conditional(name, at, |fact| match fi {
+            true => fact.fi = Some(mark),
+            false if !fact.arms.contains(&mark) => fact.arms.push(mark),
+            false => {}
+        });
     }
 
     /// `\pickup@font` over a font name with unknown parts (an unknown size,

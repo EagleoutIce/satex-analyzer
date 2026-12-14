@@ -336,9 +336,7 @@ impl Machine<'_> {
                     }
                     (TextOf::Meaning, Tok::Chr(c, cat)) => char_meaning_text(c, cat),
                     (TextOf::The, _) => {
-                        // read again by `the_tokens`: TeX reads it once
-                        self.unread_uncounted(token);
-                        let tokens = self.the_tokens(span);
+                        let tokens = self.the_tokens_from(token, span);
                         self.unread_all(&tokens);
                         return;
                     }
@@ -354,10 +352,20 @@ impl Machine<'_> {
     /// tokens themselves, anything else the characters of its value.
     pub fn the_tokens(&mut self, span: Span) -> Vec<Token> {
         self.amb = None;
+        self.scratch.line_print = false;
+        self.next_token().map_or_else(Vec::new, |first| self.the_tokens_from(first, span))
+    }
+
+    /// [`Machine::the_tokens`] from its first token, already read. Put back for a second read, the
+    /// last token of a macro's text would end that call, and its use would belong to no call.
+    fn the_tokens_from(&mut self, first: Token, span: Span) -> Vec<Token> {
+        self.amb = None;
+        self.scratch.line_print = false;
+        let mut first = Some(first);
         // `the_toks` reads its operand with `get_x_token`, so
         // `\the\csname c@page\endcsname` reaches the register.
         let sym = loop {
-            let Some(token) = self.next_token() else { return Vec::new() };
+            let Some(token) = first.take().or_else(|| self.next_token()) else { return Vec::new() };
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
                 return Vec::new();
             };
@@ -373,6 +381,11 @@ impl Machine<'_> {
                 return Vec::new();
             }
         };
+        self.scratch.line_print = self.scratch.line_prints.is_some()
+            && matches!(
+                self.env.peek(sym.0).and_then(|b| b.meaning.prim()),
+                Some(Primitive::LastItem(crate::engine::builtins::LastItem::InputLineNo))
+            );
         // A name of unknown meaning (a join's, `\chardef` to an unknown
         // number) prints some text, never nothing: the digits of the number
         // it holds while every meaning it may have is a number, any text

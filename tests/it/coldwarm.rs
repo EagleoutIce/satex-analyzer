@@ -893,6 +893,47 @@ fn a_file_the_body_inputs_says_the_same_read_and_served() {
     );
 }
 
+/// Intuition: an `\if` in a document's file is a fact of the document whichever run read it.
+/// Pins the conditionals a file met (the arms taken, where they end) missing from the run that
+/// was served the file: some met only there, and one met before it with another arm (`\pick`).
+#[test]
+fn a_served_file_keeps_the_conditionals_it_met() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("coldwarm-files-conditionals");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let part = "Text of the part.\n\n\\ifnum\\value{mine}>0 one\\else none\\fi\n\\pick1\n\n\\ifodd\\value{mine} odd\\fi\n\nMore text.\n\n";
+    std::fs::write(dir.join("part.tex"), part).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.cache.dir = Some(dir.join("cache"));
+    crate::support::seed_kernel(&cfg);
+    cfg.cache.document = false;
+    let path = dir.join("main.tex");
+    let main = "\\documentclass{article}\n\\newcounter{mine}\n\\newcommand\\pick[1]{\\ifnum#1=0 zero\\else more\\fi}\n\\begin{document}\n\\pick0\n\n\\input{part}\n\nAfter.\n\\end{document}\n";
+    std::fs::write(&path, main).unwrap();
+    let mut met = |files: bool| {
+        cfg.cache.files = files;
+        let a = Machine::analyze(main, Some(&path), &cfg);
+        let rows: Vec<String> = (a.facts.conditionals.iter())
+            .map(|c| format!("{} {:?}", a.interner.name(c.name), (c.at, &c.arms, c.fi, &c.taken, c.undecided)))
+            .collect();
+        let served = (a.package_caches.iter())
+            .any(|(name, _, state)| name.ends_with("part.tex") && satex::analysis::machine::cache_served(state));
+        (rows, served)
+    };
+    // a build's second run is served what its first one stored: only a run without is a fresh read
+    met(true);
+    let ((read, _), (again, served)) = (met(false), met(true));
+    assert!(served, "the file is served");
+    let lost: Vec<_> = read.iter().filter(|row| !again.contains(row)).collect();
+    let more: Vec<_> = again.iter().filter(|row| !read.contains(row)).collect();
+    assert!(lost.is_empty() && more.is_empty(), "lost {lost:#?}, more {more:#?}");
+    assert_eq!(read, again, "in the same order");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Chapters read by `\include` write their headings and labels to their own `.aux` files,
 /// which the next build run reads back. Served or read, the document says the same.
 /// Pins: the `.aux` files a run wrote were taken for files of the document and kept as loads.

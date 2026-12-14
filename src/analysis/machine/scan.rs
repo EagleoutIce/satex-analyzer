@@ -955,6 +955,13 @@ impl<'a> Machine<'a> {
             // again.
             Meaning::Primitive(Primitive::Text(crate::engine::builtins::TextOf::The)) => {
                 let tokens = self.the_tokens(token.span);
+                let before =
+                    out.len() + if self.cfg.arm_joins { self.scans.last().map_or(0, |acc| acc.len()) } else { 0 };
+                if std::mem::take(&mut self.scratch.line_print)
+                    && let Some((_, prints)) = self.scratch.line_prints.as_mut().filter(|p| p.0 == self.edef_depth)
+                {
+                    prints.push((before as u32, tokens.len() as u32));
+                }
                 // A count the recorded load knows as an expression over its leaves, printed
                 // into the body being defined: a hole the definition may keep.
                 let scanned = self.amb.take().filter(|a| {
