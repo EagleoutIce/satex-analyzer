@@ -99,3 +99,44 @@ fn the_distribution_query_lists_the_indexed_directories() {
     assert!(graphics.is_some_and(|r| r["count"].as_u64() >= Some(2)), "{graphics:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Intuition: the document's depp option names the dependency file, so it may name any file of
+/// the user's. `--fix` edits it in the document's folder only, links resolved, and says so
+/// otherwise. Pins: nothing tested that a fix stays inside, and the finding gave no reason.
+#[test]
+fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
+    if !installed() {
+        return;
+    }
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-depp-outside"));
+    let dir = root.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let outside = root.join("outside.txt");
+    let fixed = |name: &str| {
+        std::fs::write(&outside, "hard latex\n").unwrap();
+        let text = format!(
+            "\\documentclass{{article}}\n\\usepackage[dependency-file={name}]{{depp}}\n\\usepackage{{graphicx}}\n\\begin{{document}}x\\end{{document}}\n"
+        );
+        std::fs::write(dir.join("doc.tex"), text).unwrap();
+        let out = crate::support::satex()
+            .args(["lint", "-f", "doc.tex", "--fix", "--filter", "code=missing-dependency"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let mut names = vec!["../outside.txt".to_string(), crate::support::tex_path(&outside)];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, dir.join("link.txt")).unwrap();
+        names.push("link.txt".into());
+    }
+    for name in names {
+        let said = fixed(&name);
+        assert!(said.contains("satex leaves it alone"), "{name}: {said}");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "hard latex\n", "{name}");
+    }
+    std::fs::write(dir.join("inside.txt"), "hard latex\n").unwrap();
+    fixed("inside.txt");
+    assert!(std::fs::read_to_string(dir.join("inside.txt")).unwrap().contains("graphics"), "its own is edited");
+}

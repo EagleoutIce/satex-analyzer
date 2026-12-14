@@ -445,10 +445,20 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
     out
 }
 
+/// How a message names the dependency file, and what its fix says where satex does not edit it:
+/// the document's own depp option may name any file.
+fn dependency_file(report: &Report, file: &std::path::Path) -> (String, &'static str) {
+    let path = file.to_str().unwrap_or_default();
+    match report.edits().sources.editable(report.analysis, path) {
+        true => (file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string(), ""),
+        false => (path.to_string(), " yourself: it is not in the document's folder, so satex leaves it alone"),
+    }
+}
+
 fn missing_dependency(report: &mut Report) {
     let Some(depp) = &report.analysis.plugins.depp else { return };
     let Some(file) = &depp.file else { return };
-    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+    let (name, left) = dependency_file(report, file);
     for needed in depp.missing() {
         let directive = depp.declared.last().and_then(|d| d.directive.as_deref());
         let edits = report.edits().add_dependency(file, &needed.package, directive);
@@ -456,7 +466,7 @@ fn missing_dependency(report: &mut Report) {
             needed.span,
             &needed.package,
             format!("{} is read from but {name} does not list it", needed.package),
-            Fix::new(format!("add `{}` to {name}", needed.package), Applicability::Safe, edits),
+            Fix::new(format!("add `{}` to {name}{left}", needed.package), Applicability::Safe, edits),
         );
     }
 }
@@ -465,7 +475,7 @@ fn unused_dependency(report: &mut Report) {
     let analysis = report.analysis;
     let Some(depp) = &analysis.plugins.depp else { return };
     let Some(file) = &depp.file else { return };
-    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+    let (name, left) = dependency_file(report, file);
     let at = depp
         .loaded
         .as_ref()
@@ -478,7 +488,7 @@ fn unused_dependency(report: &mut Report) {
             &declared.package,
             format!("{name}:{} lists {}, but nothing the run reads comes from it", declared.line, declared.package),
             Fix::new(
-                format!("delete `{}` from {name} if nothing else needs it", declared.package),
+                format!("delete `{}` from {name} if nothing else needs it{left}", declared.package),
                 Applicability::Unsafe,
                 edits,
             ),
