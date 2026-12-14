@@ -307,7 +307,7 @@ fn limits(analysis: &Analysis) -> Option<String> {
     if cells.is_empty() {
         return None;
     }
-    let line: Vec<String> = cells.iter().map(|(n, v)| format!("{n} {}", prose(&v))).collect();
+    let line: Vec<String> = cells.iter().map(|(n, v)| format!("{n} {}", prose(v))).collect();
     Some(format!("Limits as the run ended: {}\n", line.join(" · ")))
 }
 

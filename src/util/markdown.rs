@@ -7,7 +7,10 @@ fn span(text: &str, from: usize) -> Option<usize> {
     let run = |at: usize| text[at..].len() - text[at..].trim_start_matches('`').len();
     let ticks = run(from);
     let mut at = from + ticks;
-    while ticks <= 2 {
+    if ticks > 2 {
+        return None;
+    }
+    loop {
         at += text[at..].find('`')?;
         let n = run(at);
         at += n;
@@ -15,7 +18,6 @@ fn span(text: &str, from: usize) -> Option<usize> {
             return Some(at);
         }
     }
-    None
 }
 
 /// `text` as prose on one line. Code spans and emphasis keep their looks (a manual's `\cs{x}` is

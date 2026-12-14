@@ -907,10 +907,8 @@ fn a_preview_run_starts_no_program_and_ends() {
         .output()
         .unwrap();
     let asked = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(!asked.is_empty(), "{run:?}");
-    for line in asked.lines().filter(|l| l.contains("previews.tex")) {
-        assert!(line.contains("-no-shell-escape"), "{line}");
-    }
+    let runs: Vec<_> = asked.lines().filter(|l| l.contains("previews.tex")).collect();
+    assert!(!runs.is_empty() && runs.iter().all(|l| l.contains("-no-shell-escape")), "{asked}{run:?}");
     assert!(start.elapsed().as_secs() < 250, "{:?}", start.elapsed());
     std::fs::remove_dir_all(dir).ok();
 }
