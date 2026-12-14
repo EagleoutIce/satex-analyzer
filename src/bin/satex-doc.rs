@@ -914,8 +914,14 @@ fn run_command(command: &str, limit: Option<usize>) -> Result<String, String> {
         ));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
+    // The settings files above the repository and the user's own are this machine's alone.
+    let here = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let elsewhere = |line: &str| {
+        line.ends_with("satex.yaml") && Path::new(line.trim()).is_absolute() && !line.trim().starts_with(&here)
+    };
     let mut lines: Vec<String> = stdout
         .lines()
+        .filter(|line| !elsewhere(line))
         .map(|line| match line.starts_with("satex ") {
             true => line.find(" (").or_else(|| line.find(", built ")).map_or(line, |at| &line[..at]),
             false => line,
