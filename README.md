@@ -331,7 +331,7 @@ warning   style        S014    sentence-spacing                  wrong space aft
 warning   style        S015    space-before-command              line may break before a mark                           
 warning   style        S016    space-before-punctuation          space before punctuation                               
 warning   style        S017    stray-italic-correction           stray italic correction                                
-warning   style        S076    tagging-testphase                 deprecated testphase of tagging                        
+warning   style        S075    tagging-testphase                 deprecated testphase of tagging                        
 warning   style        S018    unknown-suppress-code             suppression names no rule                              
 warning   style        S019    user-pattern                      matches a project pattern                              
 warning   style        S064    wider-than-line                   box wider than its lines                               
