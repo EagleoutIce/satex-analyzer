@@ -816,15 +816,9 @@ pub fn early_line(records: &[Record]) -> String {
         let style = [ERROR, WARNING, BOLD][rank(&r)];
         let message = text(r, "message");
         let message = message.lines().next().unwrap_or_default();
-        let _ = write!(
-            out,
-            "\n    {style}{}{style:#} {} {}",
-            text(r, "code"),
-            label(&place_text(r)),
-            terminal_safe(message)
-        );
+        let _ = write!(out, "\n    {style}{}{style:#} {} {}", text(r, "code"), label(&place_text(r)), message);
     }
-    out
+    terminal_safe(&out)
 }
 
 /// Findings the rows of a run going on name.
@@ -833,10 +827,10 @@ const EARLY_SHOWN: usize = 3;
 /// A status line of the run for stderr: on a terminal without the `satex:` prefix and a margin
 /// like the rows of the progress, elsewhere as it is.
 pub fn report(line: &str) -> String {
-    match (crate::util::progress::terminal(std::io::stderr()), line.strip_prefix("satex: ")) {
+    terminal_safe(&match (crate::util::progress::terminal(std::io::stderr()), line.strip_prefix("satex: ")) {
         (true, Some(rest)) => format!("  {}", status(rest)),
         _ => status(line),
-    }
+    })
 }
 
 /// `satex lint`'s text output: findings grouped by category, with build-cost
@@ -2204,6 +2198,8 @@ mod tests {
         let ours = format!("{BOLD}x{BOLD:#} \x1b]8;;file:///a.tex\x1b\\a.tex\x1b]8;;\x1b\\\n\tz");
         assert_eq!(terminal_safe(&ours), ours);
         assert_eq!(terminal_safe("a\x1b]0;title\x07b\x1b[2Jc\rd"), "a\u{FFFD}]0;title\u{FFFD}b\u{FFFD}[2Jc\u{FFFD}d");
+        // C1: U+009B alone is `ESC [`
+        assert_eq!(terminal_safe("a\u{9b}2Jb\u{80}\u{9f}"), "a\u{FFFD}2Jb\u{FFFD}\u{FFFD}");
     }
 
     /// Text without its terminal styles.

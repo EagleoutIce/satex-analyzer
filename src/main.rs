@@ -215,6 +215,7 @@ fn main() {
     if let Err(message) = run() {
         // no message glued to a live row
         satex::util::progress::finish();
+        let message = render::terminal_safe(&message);
         match satex::util::progress::terminal(io::stderr()) {
             true => {
                 let red = anstyle::Style::new().bold().fg_color(Some(anstyle::AnsiColor::Red.into()));
@@ -674,7 +675,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     let listing = move |shown: &[satex::queries::query::Record], early: bool| {
         let which = if early { "early findings" } else { "findings of the lines read so far" };
         let head = render::status(&format!("satex: {which}, to be confirmed by the analysis"));
-        format!("{head}\n{}", render::lint(shown, links, true))
+        render::terminal_safe(&format!("{head}\n{}", render::lint(shown, links, true)))
     };
     // What shows while the run goes on: the early findings, then those it hands on (`stream:`), and their listing.
     let shown = std::sync::Arc::new(std::sync::Mutex::new(early.clone()));
@@ -930,7 +931,10 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let _ = out.flush();
         anstream::eprint!(
             "{}",
-            render::timings(&analysis, cli.link_policy(satex::util::progress::terminal(io::stderr())))
+            render::terminal_safe(&render::timings(
+                &analysis,
+                cli.link_policy(satex::util::progress::terminal(io::stderr()))
+            ))
         );
     }
     if cli.stats_json {

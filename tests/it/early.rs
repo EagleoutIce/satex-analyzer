@@ -490,3 +490,18 @@ fn prefixes_leave_the_run_as_it_is() {
     assert_eq!(messages(&satex::linter::lint(&with)), messages(&satex::linter::lint(&without)));
     assert_eq!(with.steps, without.steps);
 }
+
+/// Intuition: nothing a document holds may drive the reader's terminal, wherever it is printed. The
+/// hole: the findings on standard output were cleaned, the early ones on standard error were not,
+/// and U+009B alone starts a terminal command as `ESC [` does.
+#[test]
+fn control_characters_stay_out_of_everything_printed() {
+    let name = "n\u{1b}[2J\u{9b}2Jo";
+    let project = project("control", &[("doc.tex", &document(&format!("\\input{{{name}}}\n% FIXME {name}\n")))]);
+    let run = crate::support::satex().args(["lint", "-f", "doc.tex"]).current_dir(&project.0).output().unwrap();
+    for (stream, bytes) in [("stdout", &run.stdout), ("stderr", &run.stderr)] {
+        let text = String::from_utf8_lossy(bytes);
+        assert!(!text.contains(|c: char| c.is_control() && c != '\n'), "{stream}: {text:?}");
+    }
+    assert!(String::from_utf8_lossy(&run.stderr).contains("early findings"), "{run:?}");
+}
