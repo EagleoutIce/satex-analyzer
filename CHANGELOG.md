@@ -298,6 +298,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A `.latexmkrc` value ends before its `#` comment**, as in `$out_dir = 'build'; # output`.
 - `feat` **`limits.line_choices` sets how many lines one joined line of an `.aux` may be** (default 4). Past it the line is unknown.
 
+### Slices
+
+- `fix` **`satex slice` ends on any graph.** It met a vertex once per rising bound, and a document of twelve lines with `hyperref` ran for over a minute.
+- `fix` **A slice of a built document keeps `\begin{document}`.** The `.aux` file's lines stood in its place, so the slice did not compile.
+
 ### Caches
 
 - `fix` **A line whose unread input grows with every command stops at its budget at once.** A saved path copies that input, which now counts as the line's work.

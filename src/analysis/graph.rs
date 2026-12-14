@@ -1114,15 +1114,15 @@ impl DependencyGraph {
         // Each vertex also travels with the last vertex it may be: what an
         // expansion read was made before it ended (`ends`), and a body
         // vertex's edges from later expansions point past that.
-        let mut stack: Vec<(NodeId, Option<NodeId>, NodeId)> =
-            criteria.iter().map(|&c| (c, None, bound.limit)).collect();
-        let mut seen: crate::fixed::HashMap<(NodeId, Option<NodeId>), NodeId> = Default::default();
-        while let Some((node, entry, last)) = stack.pop() {
+        // That bound only falls along a path: the highest first meets each vertex once per call.
+        let mut open: std::collections::BinaryHeap<(NodeId, NodeId, Option<NodeId>)> =
+            criteria.iter().map(|&c| (bound.limit, c, None)).collect();
+        let mut seen: crate::fixed::HashSet<(NodeId, Option<NodeId>)> = Default::default();
+        while let Some((last, node, entry)) = open.pop() {
             let index = node.index();
-            if index >= kept.len() || node > last || seen.get(&(node, entry)).is_some_and(|&l| l >= last) {
+            if index >= kept.len() || node > last || !seen.insert((node, entry)) {
                 continue;
             }
-            seen.insert((node, entry), last);
             kept[index] = true;
             let at_home = |id: NodeId| bound.home.is_some_and(|h| self.vertices[id.index()].span.file == h);
             let next = match &transposed {
@@ -1172,7 +1172,7 @@ impl DependencyGraph {
                     Some(&end) if expands && !forward => last.min(NodeId(end.0.saturating_sub(1))),
                     _ => last,
                 };
-                stack.push((*other, entry, last));
+                open.push((last, *other, entry));
             }
         }
         (0..kept.len()).map(NodeId::at).filter(|&id| kept[id.index()]).collect()

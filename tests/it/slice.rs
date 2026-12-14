@@ -490,6 +490,29 @@ fn a_slice_reaches_into_an_input_file() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// A slice is a document of its own, so it keeps `\begin{document}` and leaves the `.aux` file to its
+/// own build. `\begin{document}` reads the `.aux`, and was taken for an `\input` of it: the file's lines
+/// stood in its place and nothing compiled. The search for the slice also met each vertex once per
+/// rising bound, which did not end in a minute here.
+#[test]
+fn a_slice_of_a_built_document_keeps_its_begin_document() {
+    if !installed() {
+        return;
+    }
+    let directory = scratch("built");
+    let main = directory.join("main.tex");
+    let source = "\\documentclass{article}\n\\usepackage{xcolor}\\usepackage{hyperref}\n\\newcommand\\hi[1]{Hi #1}\n\
+        \\begin{document}\n\\section{One}\\label{s}\n\\hi{you} \\ref{s} \\ref{nope}\n\
+        \\begin{itemize}\\item a\\end{itemize}\n\\end{document}\n";
+    std::fs::write(&main, source).unwrap();
+    let analysis = Machine::analyze_build(source, Some(&main), &crate::support::config());
+    let records = slice_at(&analysis, &["\\hi"], None, Direction::Backward);
+    let text = query::reconstruct(&analysis, &records, source);
+    assert!(text.contains("\\begin{document}\n") && text.contains("\\hi{you}"), "{text}");
+    assert!(!text.contains("newlabel") && !text.contains("% from"), "{text}");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 // --- the real engine ---------------------------------------------------
 
 fn pdflatex() -> Option<PathBuf> {

@@ -3846,8 +3846,12 @@ fn straight(analysis: &Analysis, v: &crate::analysis::graph::Vertex) -> bool {
 
 /// Whether a file's own lines go into the reconstruction: the main file,
 /// and a file that one of those reads as input rather than as a package or
-/// a class.
+/// a class. Not a file the build writes (`.aux`, `.toc`): the slice's own
+/// build writes it again, and the line that reads it stays.
 fn inlined(analysis: &Analysis, file: FileId) -> bool {
+    if file != analysis.main_file && analysis.settings.load.is_build_file(Path::new(analysis.file_name(file))) {
+        return false;
+    }
     let mut file = file;
     for _ in 0..analysis.files.len() {
         if file == analysis.main_file {
