@@ -87,14 +87,21 @@ async function theorems(p, fails, info) {
   await p.drv.until({ findingsCurrent: true }, 60000);
   await sleep(500);
   const look = () => p.eval(`(() => { const v = ${view}, top = v.coordsAtPos(v.state.doc.line(6).from)?.top; if (top == null) return null;
-    const m = [...document.querySelectorAll('.cm-wmark')].find((m) => Math.abs(m.getBoundingClientRect().top + m.getBoundingClientRect().height / 2 - top - 9) < 9);
-    if (!m) return { none: true }; const r = m.getBoundingClientRect(); return { title: m.title, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const at = (sel) => [...document.querySelectorAll(sel)].find((m) => Math.abs(m.getBoundingClientRect().top + m.getBoundingClientRect().height / 2 - top - 9) < 9);
+    const lint = at('.cm-lint-marker'), m = lint ?? at('.cm-wmark');
+    if (!m) return { none: true }; const r = m.getBoundingClientRect(); return { lint: !!lint, title: m.title, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   // the marks come with the run of the new text: wait for them
   let g = await look();
   for (let n = 0; n < 40 && (!g || g.none); n++) { await sleep(500); g = await look(); }
   info.theoremGutter = g;
   if (!g || g.none) { fails.push('no gutter mark on the \\begin{theorem} line'); return; }
   await p.mouse(g.x, g.y);
+  // the line has a finding (its label is never referenced): the finding's marker covers the widget's, its menu offers the manager
+  if (g.lint) {
+    const item = `[...document.querySelectorAll('#play-ctx:not([hidden]) li')].find((l) => /theorem/i.test(l.textContent))`;
+    if (!await p.until(`!!${item}`, 8000)) { fails.push(`the finding's marker on the \\begin{theorem} line offers no theorem manager (menu: ${await p.eval(`document.getElementById('play-ctx').textContent.slice(0, 120)`)})`); return; }
+    await p.mouse(...await p.eval(`(() => { const r = ${item}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`));
+  }
   if (!await p.until(`/Theorem-like environments/.test(document.querySelector('dialog[open]')?.textContent ?? '')`, 8000)) fails.push(`the \\begin{theorem} gutter mark (${g.title}) opens no theorem manager`);
   else if (!await p.until(`[...document.querySelectorAll('dialog[open] tr.on')].some((r) => /Theorem 1\\.1/.test(r.textContent))`, 4000)) fails.push('the theorem manager does not select instance Theorem 1.1');
   if (process.env.MENU_SHOTS) await p.shot(`theorem-gutter-${process.env.MENU_SHOTS}.png`);
