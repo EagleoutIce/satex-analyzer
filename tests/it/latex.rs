@@ -7110,3 +7110,35 @@ fn a_remade_expansion_site_stands_where_a_run_makes_it() {
     let (last, line) = (kept.steps - six.steps, empty.steps - empty_six.steps);
     assert!(last <= line + 1, "the seventh call took {last} steps, its line {line}: {:?}", kept.call_memo);
 }
+
+/// Hooks with arguments are LaTeX's own code run as it is: a body gets the arguments of
+/// `\UseHookWithArguments` or of the command it is on, a next-only body runs once and after the others,
+/// a reversed hook backwards. Order and texts are those in the `.aux` pdfLaTeX writes for the document.
+#[test]
+fn hooks_with_arguments_run_as_in_latex() {
+    let text = r"\documentclass{article}
+\NewHookWithArguments{my/hook}{2}
+\AddToHookWithArguments{my/hook}{\label{A-#1-#2}}
+\AddToHookNextWithArguments{my/hook}{\label{next-#2-#1}}
+\newcommand\duck[2]{\label{duck-#1-#2}}
+\AddToHookWithArguments{cmd/duck/before}{\label{before-#1-#2}}
+\AddToHookWithArguments{cmd/duck/after}{\label{after-#1}}
+\NewReversedHookWithArguments{my/rev}{1}
+\AddToHookWithArguments{my/rev}[one]{\label{one-#1}}
+\AddToHookWithArguments{my/rev}[two]{\label{two-#1}}
+\begin{document}
+Text.
+\UseHookWithArguments{my/hook}{2}{x}{y}
+\UseHookWithArguments{my/hook}{2}{p}{q}
+\duck{one}{two}
+\UseHookWithArguments{my/rev}{1}{r}
+\end{document}
+";
+    let analysis = analyze(text);
+    let labels: Vec<&str> = (analysis.facts.occurrences.iter())
+        .filter(|o| o.kind == satex::engine::builtins::OccKind::Label)
+        .map(|o| o.key.as_str())
+        .collect();
+    let real = ["A-x-y", "next-y-x", "A-p-q", "before-one-two", "duck-one-two", "after-one", "two-r", "one-r"];
+    assert_eq!(labels, real);
+}
