@@ -209,8 +209,6 @@ type Said = Rc<[(crate::engine::builtins::OccKind, String, Option<String>, Optio
 pub(crate) struct Memo {
     #[serde(with = "crate::fixed::shared")]
     args: Rc<[Vec<Token>]>,
-    /// Whether an argument holds a token of the user's own files.
-    own: bool,
     stand: Stand,
     /// Each name read, whether more than its meaning, and what it held.
     reads: Vec<(u32, bool, Option<Part>)>,
@@ -269,10 +267,15 @@ pub(crate) struct Memo {
     /// The colors it used, tested or aliased at the document's call ([`crate::analysis::facts::ColorUse`]), in order: a
     /// replay uses them again at its own call ([`Machine::color_uses_moved`]).
     colors: Rc<[(String, crate::analysis::facts::CsnameRole)]>,
-    /// The reads (by index) it took tokens of the user's files from that it wrote: it holds only
-    /// where these hold them at the same places ([`Machine::stands`]).
+    /// The places of the user's tokens it wrote, and the reads (by index) that held them: a
+    /// replay writes each where its own arguments and reads hold it ([`Memo::places`]).
+    #[serde(default)]
+    carried_spans: Rc<[Span]>,
     #[serde(default)]
     pinned: Rc<[u32]>,
+    /// Those of them its own text holds, which stay where they are.
+    #[serde(default)]
+    fixed: Rc<[Span]>,
     /// The expansion sites it made at its arguments' tokens: a replay makes each again at its own
     /// ([`Machine::remake_sites`]).
     #[serde(default)]
@@ -292,6 +295,29 @@ impl Clone for Met {
     }
 }
 
+/// A set of places: a bit per line turns most questions away unhashed.
+#[derive(Default)]
+struct Spots {
+    lines: u64,
+    at: crate::fixed::HashSet<Span>,
+}
+
+impl Spots {
+    fn of(spans: impl IntoIterator<Item = Span>) -> Spots {
+        let at: crate::fixed::HashSet<Span> = spans.into_iter().collect();
+        Spots { lines: at.iter().fold(0, |l, s| l | 1 << (s.line % 64)), at }
+    }
+
+    fn has(&self, at: &Span) -> bool {
+        self.lines >> (at.line % 64) & 1 == 1 && self.at.contains(at)
+    }
+}
+
+/// An order on places.
+fn span_key(s: Span) -> (crate::engine::tex::FileId, u32, u32) {
+    (s.file, s.line as u32, s.col as u32)
+}
+
 /// Where a kept effect's run had its arguments' tokens, and where a call now has them.
 struct Moved {
     was: Vec<Span>,
@@ -308,6 +334,17 @@ impl Moved {
         Moved { was, now, lines }
     }
 
+    /// The places a read has moved count too.
+    fn read(&mut self, places: &Places) {
+        for (&was, &now) in places {
+            if !self.was.contains(&was) {
+                self.was.push(was);
+                self.now.push(now);
+                self.lines |= 1 << (was.line % 64);
+            }
+        }
+    }
+
     fn at(&self, at: Span) -> Span {
         match self.lines >> (at.line % 64) & 1 {
             0 => at,
@@ -316,7 +353,51 @@ impl Moved {
     }
 }
 
+/// Where a replay has each token of the user's that its run wrote; empty where all stand as the run had them.
+type Places = crate::fixed::HashMap<Span, Span>;
+
 impl Memo {
+    /// Where a call on `args` in `env` has the user's tokens the run wrote ([`Memo::carried_spans`]): an
+    /// argument or a read holds the same text as the run's, so a token stands where that text has it.
+    /// `None` where two of them have it at two places: none says which one a run here would write.
+    fn places(&self, env: &crate::engine::env::Env, args: &[Vec<Token>]) -> Option<Places> {
+        let mut places = Places::default();
+        // The same text, not only an equal one, stands where it stood.
+        let stays = |(a, b): (&Token, &Token)| a.span == b.span;
+        if self.carried_spans.is_empty()
+            || self.args.iter().flatten().zip(args.iter().flatten()).all(stays)
+                && self.pinned.iter().all(|&i| {
+                    let (sym, _, b) = &self.reads[i as usize];
+                    b.as_deref().zip(env.peek(*sym)).is_some_and(|(b, now)| one_text(b, now))
+                })
+        {
+            return Some(places);
+        }
+        let mut put = |was: Span, now: Span| {
+            self.carried_spans.binary_search_by_key(&span_key(was), |s| span_key(*s)).is_err()
+                || *places.entry(was).or_insert(now) == now
+        };
+        let fixed = self.fixed.iter().all(|&s| put(s, s));
+        let moved = self.args.iter().flatten().zip(args.iter().flatten()).all(|(a, b)| put(a.span, b.span));
+        let read = self.pinned.iter().all(|&i| {
+            let (sym, value, b) = &self.reads[i as usize];
+            let now = env.peek(*sym);
+            let held = std::iter::once(b).chain(self.more.iter().filter(|m| m.0 == i).map(|m| &m.1));
+            let mut held = held.filter(|b| crate::engine::env::same_part(now, b.as_deref(), *value));
+            let (Some(Some(was)), Some(now)) = (held.next(), now) else { return false };
+            let (was, now) = (spans_of(was), spans_of(now));
+            was.len() == now.len() && was.into_iter().zip(now).all(|(a, b)| put(a, b))
+        });
+        if !(fixed && moved && read) {
+            return None;
+        }
+        if places.iter().all(|(a, b)| a == b) {
+            places.clear();
+        }
+        // A thing said at a place of its own was said there by the run's call, not by one elsewhere.
+        (places.is_empty() || self.said.iter().flat_map(|s| s.iter()).all(|s| s.3.is_none())).then_some(places)
+    }
+
     /// About what it holds of its own: its rows and tokens, not the texts it shares with the run.
     pub(crate) fn bytes(&self) -> usize {
         use std::mem::size_of_val;
@@ -337,6 +418,8 @@ impl Memo {
             + size_of_val(&self.vars[..])
             + self.rest.as_ref().map_or(0, |r| tokens(&r.1))
             + self.colors.iter().map(|c| size_of_val(c) + c.0.len()).sum::<usize>()
+            + size_of_val(&self.carried_spans[..])
+            + size_of_val(&self.fixed[..])
     }
 }
 
@@ -495,8 +578,8 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
             differ = Some(i);
         }
     }
-    let same_effect = (e.own, e.approximated, e.minted, e.carried, e.foreign)
-        == (n.own, n.approximated, n.minted, n.carried, n.foreign)
+    let same_effect = (e.approximated, e.minted, e.carried, e.foreign)
+        == (n.approximated, n.minted, n.carried, n.foreign)
         && n.more.is_empty()
         && e.kinds == n.kinds
         && e.logged == n.logged
@@ -506,7 +589,7 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.vars == n.vars
         && e.said == n.said
         && e.colors == n.colors
-        && e.pinned == n.pinned
+        && (&e.pinned, &e.carried_spans, &e.fixed) == (&n.pinned, &n.carried_spans, &n.fixed)
         && e.sites == n.sites
         && e.texts.len() == n.texts.len()
         && e.texts.iter().zip(n.texts.iter()).all(|(a, b)| {
@@ -833,6 +916,61 @@ fn spans_of(b: &Binding) -> Vec<Span> {
         false
     });
     out
+}
+
+/// Whether `a` and `b` hold one text, by allocation, and no other.
+fn one_text(a: &Binding, b: &Binding) -> bool {
+    use crate::engine::value::Value;
+    let value = match (&a.value, &b.value) {
+        (Value::Toks(a), Value::Toks(b)) => Rc::ptr_eq(a, b),
+        (Value::Toks(_) | Value::OneOf(_), _) | (_, Value::Toks(_) | Value::OneOf(_)) => false,
+        _ => true,
+    };
+    let meaning = match (&a.meaning, &b.meaning) {
+        (Meaning::Macro(a), Meaning::Macro(b)) => Rc::ptr_eq(a, b),
+        (Meaning::Macro(_), _) | (_, Meaning::Macro(_)) => false,
+        _ => true,
+    };
+    value && meaning && a.may.is_none() && b.may.is_none()
+}
+
+/// `b` with its tokens moved as `places` says, or `None` where it holds none of them.
+fn moved_binding(b: &Binding, places: &Places) -> Option<Binding> {
+    fn value(v: &crate::engine::value::Value, places: &Places) -> crate::engine::value::Value {
+        use crate::engine::value::Value;
+        match v {
+            Value::Toks(t) => Value::Toks(moved_tokens(t, places)),
+            Value::OneOf(vs) => Value::OneOf(vs.iter().map(|v| value(v, places)).collect()),
+            v => v.clone(),
+        }
+    }
+    if !carries_where(b, &mut |s| places.contains_key(&s)) {
+        return None;
+    }
+    let meaning = |m: &Meaning| match m {
+        Meaning::Macro(d) => Meaning::Macro(moved_text(d, places)),
+        m => m.clone(),
+    };
+    Some(Binding {
+        meaning: meaning(&b.meaning),
+        may: b.may.as_ref().map(|m| m.iter().map(meaning).collect()),
+        value: value(&b.value, places),
+        ..b.clone()
+    })
+}
+
+fn moved_tokens(text: &[Token], places: &Places) -> Rc<[Token]> {
+    text.iter().map(|t| Token { span: places.get(&t.span).copied().unwrap_or(t.span), ..*t }).collect()
+}
+
+fn moved_text(d: &Rc<crate::engine::tex::MacroDef>, places: &Places) -> Rc<crate::engine::tex::MacroDef> {
+    match d.replacement_text.iter().any(|t| places.contains_key(&t.span)) {
+        true => Rc::new(crate::engine::tex::MacroDef {
+            replacement_text: moved_tokens(&d.replacement_text, places),
+            ..(**d).clone()
+        }),
+        false => d.clone(),
+    }
 }
 
 /// Whether `b` holds a token at one of `spans`.
@@ -2284,8 +2422,8 @@ impl Machine<'_> {
         Some(out.into())
     }
 
-    /// Whether a write or the rest holds a token of the user's files outside `spans` ([`Self::memo_effect`]).
-    fn stale_spans(&mut self, writes: &[(Sym, Binding, bool)], rest: Option<&Rest>, spans: &[Span]) -> Vec<Span> {
+    /// The places of the user's tokens a write or the rest holds, sorted ([`Self::memo_effect`]).
+    fn own_spans(&mut self, writes: &[(Sym, Binding, bool)], rest: Option<&Rest>) -> Vec<Span> {
         let mut out: Vec<Span> = Vec::new();
         // Most tokens are a package's, many in a row of one file.
         let mut last = (crate::engine::tex::FileId::MAX, false);
@@ -2293,7 +2431,7 @@ impl Machine<'_> {
             if s.file != last.0 {
                 last = (s.file, self.own_file(s.file));
             }
-            if last.1 && s.line > 0 && !spans.contains(&s) {
+            if last.1 && s.line > 0 {
                 out.push(s);
             }
             false
@@ -2304,7 +2442,7 @@ impl Machine<'_> {
         rest.iter().flat_map(|r| r.1.iter()).for_each(|t| {
             note(t.span);
         });
-        out.sort_unstable_by_key(|s| (s.file, s.line, s.col));
+        out.sort_unstable_by_key(|s| span_key(*s));
         out.dedup();
         out
     }
@@ -2645,42 +2783,39 @@ impl Machine<'_> {
                 (sym, value, held(sym).map(|b| part_of(&self.env, sym, b, !own, &part)))
             })
             .collect();
-        // The user's tokens of its arguments that what it wrote carries:
-        // such a call is the same only at the same place.
-        let mut spans: Vec<Span> = Vec::new();
-        for t in rec.args.iter().flatten() {
-            if self.own_file(t.span.file) {
-                spans.push(t.span);
-            }
-        }
-        // A token of the user's files it wrote that is none of its arguments' came from what it
-        // read, which a replay compares by text alone: written again, it would stand where the run
-        // read it, not where the replay's state has it (a definition's fact placed at another
-        // call's line). Such a run holds only where what it read stands at the same places
-        // ([`Memo::pinned`]); one whose token came from no read is not kept.
-        // Its own text's tokens are the code's, which its key names ([`memo_key`]).
-        let code: Vec<Span> = rec.code.replacement_text.iter().map(|t| t.span).collect();
-        let mut stale = self.stale_spans(&writes, rest.as_ref(), &spans);
-        stale.retain(|s| !code.contains(s));
+        // The user's tokens it wrote: a replay writes them where they stand there ([`Memo::places`]),
+        // so each came from an argument, its own text, which its key names ([`memo_key`]), or
+        // a read. A run that wrote one from elsewhere is not kept.
+        let vars: Rc<[_]> = self.out.facts.vars.get(start.facts[2]..).unwrap_or_default().into();
+        let mut carried = self.own_spans(&writes, rest.as_ref());
+        let none = carried.is_empty() && vars.is_empty();
+        let spots =
+            |t: &mut dyn Iterator<Item = &Token>| if none { Spots::default() } else { Spots::of(t.map(|t| t.span)) };
+        let code = spots(&mut rec.code.replacement_text.iter());
+        let from_args = spots(&mut rec.args.iter().flatten());
+        let mut stale: Vec<Span> = carried.iter().filter(|s| !from_args.has(s) && !code.has(s)).copied().collect();
+        let wrote = Spots::of(carried.iter().copied());
+        let mut held = Vec::new();
+        // Every read that holds one, so that the places they have are compared.
         let mut pinned = Vec::new();
         for (i, r) in reads.iter().enumerate() {
-            if stale.is_empty() {
-                break;
-            }
-            let Some(b) = r.2.as_deref().filter(|b| carries(b, &stale)) else { continue };
-            let held = spans_of(b);
-            stale.retain(|s| !held.contains(s));
+            let Some(b) = r.2.as_deref().filter(|b| wrote.lines != 0 && carries_where(b, &mut |s| wrote.has(&s)))
+            else {
+                continue;
+            };
+            held.extend(spans_of(b));
             pinned.push(i as u32);
         }
+        let held = Spots::of(held);
+        stale.retain(|s| !held.has(s));
         if !stale.is_empty() {
             return None;
         }
         let pinned: Rc<[u32]> = pinned.into();
-        let vars: Rc<[_]> = self.out.facts.vars.get(start.facts[2]..).unwrap_or_default().into();
-        let own = !spans.is_empty()
-            && (writes.iter().any(|(_, b, _)| carries(b, &spans))
-                || vars.iter().any(|v| spans.contains(&v.span))
-                || rest.as_ref().is_some_and(|r| r.1.iter().any(|t| spans.contains(&t.span))));
+        // Its variables at its arguments move with them.
+        for v in vars.iter().filter(|v| from_args.has(&v.span)) {
+            carried.push(v.span);
+        }
         // A catcode one's place, where the call raised, is the replay's own, unless the run raised elsewhere too.
         let moves = self.raise() == start.occ.0;
         let here =
@@ -2705,6 +2840,14 @@ impl Machine<'_> {
             (kind == crate::engine::tex::RegKind::Box).then_some((n, *global))
         });
         let boxes = boxes.collect();
+        // What it met at a token a pinned read holds is met where that token stands.
+        carried.extend(uses.iter().filter_map(|(u, _)| match *u {
+            Use::Type(at, _) | Use::Slot(at, _) | Use::Expansion(at, _) => held.has(&at).then_some(at),
+            Use::Definition(..) => None,
+        }));
+        carried.sort_unstable_by_key(|s| span_key(*s));
+        carried.dedup();
+        let fixed = carried.iter().filter(|s| code.has(s)).copied().collect();
         Some(Memo {
             met: Met::default(),
             boxes,
@@ -2713,7 +2856,6 @@ impl Machine<'_> {
             texts,
             uses,
             logged,
-            own,
             args: rec.args.clone(),
             // A run that never looked at the list holds on any.
             stand: Stand {
@@ -2734,7 +2876,9 @@ impl Machine<'_> {
             carried: false,
             foreign: false,
             colors,
+            carried_spans: carried.into(),
             pinned,
+            fixed,
             sites,
         })
     }
@@ -2774,7 +2918,10 @@ impl Machine<'_> {
                 self.occurrence(*kind, key.clone(), detail.clone(), at.unwrap_or(here));
             }
         }
-        let moved = Moved::of(&memo.args, args);
+        // Asked before a write: they stand as the reads do ([`Self::stands`]).
+        let places = memo.places(&self.env, args).unwrap_or_default();
+        let mut moved = Moved::of(&memo.args, args);
+        moved.read(&places);
         self.remake_sites(&memo.sites, &|at| moved.at(at), call);
         // Its uses at its arguments' tokens are the replay's: so the records around it meet them.
         let uses: Rc<[(Use, u32)]> = match moved.lines {
@@ -2816,7 +2963,8 @@ impl Machine<'_> {
             crate::analysis::observe::read_sym(self, name);
         }
         for (sym, b, global) in &memo.writes {
-            self.env.set(*sym, b.clone(), *global);
+            let b = moved_binding(b, &places).unwrap_or_else(|| b.clone());
+            self.env.set(*sym, b, *global);
         }
         crate::analysis::observe::break_again(self, memo.breaks);
         for &(n, global) in memo.boxes.iter() {
@@ -2829,15 +2977,20 @@ impl Machine<'_> {
         for (site, mac) in memo.texts.iter() {
             if let Some(&at) = self.definition_sites.get(site) {
                 let certain = self.def_certain(mac.as_deref());
-                self.site_rerun(at, self.out.facts.defs[at].span, certain, mac.clone());
+                let mac = mac.as_ref().map(|mac| moved_text(mac, &places));
+                self.site_rerun(at, self.out.facts.defs[at].span, certain, mac);
             }
         }
         let room = self.cfg.limits.facts.saturating_sub(self.out.facts.vars.len());
-        self.out.facts.vars.extend(memo.vars.iter().take(room).cloned());
+        let var = |v: &crate::analysis::facts::VarUse| crate::analysis::facts::VarUse {
+            span: places.get(&v.span).copied().unwrap_or(v.span),
+            ..v.clone()
+        };
+        self.out.facts.vars.extend(memo.vars.iter().take(room).map(var));
         // The rest first, as the run had it left to read when it closed the group: a recorded
         // run around this one that ends at that close keeps it ([`Self::note_group_closed`]).
         if let Some((token, rest)) = &memo.rest {
-            self.push_tokens(rest.clone());
+            self.push_tokens(if places.is_empty() { rest.clone() } else { moved_tokens(rest, &places) });
             if let Some(token) = token {
                 self.close_group(crate::engine::env::GroupKind::SemiSimple, *token);
             }
@@ -2945,10 +3098,8 @@ impl Machine<'_> {
     fn stands(&self, m: &Memo, args: &[Vec<Token>], stand: &std::cell::OnceCell<Stand>) -> bool {
         let env = &self.env;
         let closes = m.rest.as_ref().is_some_and(|r| r.0.is_some());
-        // A run that wrote the user's tokens of its arguments holds
-        // only at the same place: a replay writes them as they stood.
-        let same = |a: &Token, b: &Token| a.tok == b.tok && (!m.own || a.span == b.span);
-        let holds: [&dyn Fn() -> bool; 7] = [
+        let same = |a: &Token, b: &Token| a.tok == b.tok;
+        let holds: [&dyn Fn() -> bool; 8] = [
             &|| {
                 m.args.len() == args.len()
                     && m.args
@@ -2957,15 +3108,11 @@ impl Machine<'_> {
                         .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)))
             },
             &|| {
-                // A pinned run's reads hold at the same places too ([`Memo::pinned`]).
-                let same = |i: usize, now: Option<&Binding>, b: Option<&Binding>, value| {
-                    crate::engine::env::same_part(now, b, value)
-                        && (!m.pinned.contains(&(i as u32)) || now.map(spans_of) == b.map(spans_of))
-                };
+                use crate::engine::env::same_part;
                 m.reads.iter().enumerate().all(|(i, (sym, value, b))| {
                     let now = env.peek(*sym);
-                    same(i, now, b.as_deref(), *value)
-                        || m.more.iter().any(|(j, b)| *j as usize == i && same(i, now, b.as_deref(), *value))
+                    same_part(now, b.as_deref(), *value)
+                        || m.more.iter().any(|(j, b)| *j as usize == i && same_part(now, b.as_deref(), *value))
                 }) && m.kinds.iter().all(|(sym, kind)| env.kind(*sym) == Some(*kind))
             },
             // Comparing the list is a look at it: the caller's run now hangs on it too. Last
@@ -2978,6 +3125,7 @@ impl Machine<'_> {
                 m.stand.fits(stand, closes)
             },
             &|| m.logged.is_some() || !env.logging(),
+            &|| m.places(env, args).is_some(),
             &|| !closes || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none(),
             &|| {
                 let moved = Moved::of(&m.args, args);

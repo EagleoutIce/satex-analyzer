@@ -2380,6 +2380,49 @@ fn a_replay_gives_its_definition_sites_their_last_text() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
+/// Each token of the user's files the text of `name` holds, with its place.
+fn text_places(analysis: &Analysis, name: &str) -> Vec<String> {
+    let sym = analysis.interner.lookup(name);
+    let defs = analysis.facts.defs.iter().filter(|d| Some(d.name) == sym);
+    let text = defs.filter_map(|d| d.mac.as_ref()).flat_map(|m| m.replacement_text.iter());
+    text.map(|t| format!("{}:{}:{}", analysis.files[usize::from(t.span.file)].path, t.span.line, t.span.col)).collect()
+}
+
+/// Intuition: a call that keeps its argument, or what a name it read holds, does the same work
+/// wherever that text stands: only the places differ, and a replay writes the text where this
+/// call has it. Here the text comes as an argument, through a macro the call reads, and through
+/// both at once. Bug class pinned: an effect that wrote the user's text held at that one place
+/// alone, so cleveref's lists, color's `\XC@edef` and hyperref's titles ran at every use. A
+/// replay that kept the first call's places would send go-to-definition to the wrong line.
+#[test]
+fn a_replay_writes_the_users_text_where_its_call_has_it() {
+    if !installed() {
+        return;
+    }
+    let read = "\\def\\keepit{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step\\global\\let\\last\\held}}\n";
+    let both = "\\def\\both#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step\\expandafter\\gdef\\expandafter\\last\\expandafter{\\held#1}}}\n";
+    for body in [
+        "\\keep{b}\n\\keep{b}\n \\keep{b}",
+        "\\def\\held{b}\\keepit\n\\def\\held{b}\\keepit\n \\def\\held{b}\\keepit",
+        "\\def\\held{b}\\both{c}\n\\def\\held{b}\\both{c}\n \\def\\held{b}\\both{c}",
+        "\\def\\held{b}\\both{\\held}\n\\def\\held{b}\\both{\\held}\n  \\both{\\held}",
+    ] {
+        let text = format!(
+            "\\documentclass{{article}}\n{COUNTING}{KEEPING}{read}{both}\\begin{{document}}\n{body}\n\\expandafter\\def\\expandafter\\seen\\expandafter{{\\last}}\n\\end{{document}}\n"
+        );
+        let mut off = crate::support::config();
+        off.limits.call_memo_steps = 0;
+        let on = Machine::analyze(&text, None, &crate::support::config());
+        let off = Machine::analyze(&text, None, &off);
+        assert!(on.call_memo[1] > 1, "{body}: the second and third call replay: {:?}", on.call_memo);
+        for name in ["last", "seen"] {
+            assert!(!text_places(&off, name).is_empty(), "{body}: \\{name} holds text");
+            assert_eq!(text_places(&on, name), text_places(&off, name), "{body}: \\{name}");
+        }
+        assert_eq!(first_difference(&said_but_steps(&on), &said_but_steps(&off)), None, "{body}");
+    }
+}
+
 /// Intuition: a call whose text ends early leaves a rest that its replay reads again: a hop to
 /// a macro with parameters, or the close of a group opened before it. TeX's steps are the same
 /// with and without kept effects. Bug pinned: the rest's first read was counted in the kept
