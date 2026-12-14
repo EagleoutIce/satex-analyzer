@@ -114,6 +114,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | S015 | [`space-before-command`](#space-before-command) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | line may break before a mark | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 24, 42">chktex 24, 42</a> |
 | S016 | [`space-before-punctuation`](#space-before-punctuation) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space before punctuation | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 26">chktex 26</a> |
 | S017 | [`stray-italic-correction`](#stray-italic-correction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | stray italic correction | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 5, 28">chktex 5, 28</a> |
+| S076 | [`tagging-testphase`](#tagging-testphase) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | deprecated testphase of tagging | 0.2.8 | — |
 | S018 | [`unknown-suppress-code`](#unknown-suppress-code) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | suppression names no rule | 0.1.0 | — |
 | S019 | [`user-pattern`](#user-pattern) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | matches a project pattern | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 20, 44">chktex 20, 44</a> |
 | S064 | [`wider-than-line`](#wider-than-line) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | box wider than its lines | 0.2.5 | — |
@@ -1213,7 +1214,7 @@ See [pdftex § -shell-escape](https://ctan.org/pkg/pdftex).
 </div>
 
 <div class="fold" id="category-style">
-<h3 class="fold-head"><b>style</b> (74 rules)</h3>
+<h3 class="fold-head"><b>style</b> (75 rules)</h3>
 
 ### accent-on-dotted-letter
 
@@ -1520,6 +1521,20 @@ satex reads the characters the document set, so it sees through a closing brace:
 Fix by deleting the `\/`.
 
 See [chktex 5](https://www.nongnu.org/chktex/), [chktex 28](https://www.nongnu.org/chktex/), [tex.web § 1113](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web#L21365).
+
+### tagging-testphase
+
+<p class="badges"><code class="num" title="rule number">S076</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**deprecated testphase of tagging**
+
+`\DocumentMetadata{testphase=phase-III}` once loaded the tagging code in steps. Since the release of 2025-11-01 `\DocumentMetadata` loads all of it, and LaTeX calls the key deprecated. `phase-I`, `phase-II`, `phase-III` and `latest` load nothing more. They only switch tagging on, as `tagging=on` does.
+
+satex asks the run which values loaded something, so an older LaTeX, where the phases still differ, gives no finding. A value that names an experimental module of its own (`testphase={phase-III,tikz}`) stays.
+
+The fix writes `tagging=on`, with the same effect. It is left out where the call sets `tagging` itself.
+
+See [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
 
 ### unknown-suppress-code
 
