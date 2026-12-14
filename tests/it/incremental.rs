@@ -3516,6 +3516,23 @@ fn constant_calls_around_new_arguments_keep_their_edges() {
     assert_eq!((more, less), (vec![], vec![]), "edges only with kept effects, only without");
 }
 
+/// Asserts that kept effects leave the graph of `body`, after `defs`, as it is, though some call replays; how many do.
+fn same_graph_as_off(defs: &str, body: &str) -> u64 {
+    let text =
+        format!("\\documentclass{{article}}\n{COUNTING}{defs}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let [on, off] = [5, 0].map(|least| {
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_steps = least;
+        Machine::analyze(&text, None, &cfg)
+    });
+    let replays = on.call_memo[1];
+    assert!(replays > 0, "a call replays: {:?}", on.call_memo);
+    let (on, off) = (crate::package_cache::edges(&on), crate::package_cache::edges(&off));
+    let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
+    assert_eq!((more, less), (vec![], vec![]), "only with kept effects, only without: {body}");
+    replays
+}
+
 /// Intuition: a call that sets a parameter reads the definition it replaces, whichever that is when
 /// the call is made. Here a `\let` to itself gives the parameter another definition of the same
 /// meaning and value, so the kept effect still holds. Bug pinned: the parameter got its value before
@@ -3535,14 +3552,40 @@ fn a_replayed_parameter_reads_the_definition_it_replaces() {
         ),
     ];
     for body in bodies {
-        let text =
-            format!("\\documentclass{{article}}\n{COUNTING}{defs}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
-        let (mut on, mut off) = (crate::support::config(), crate::support::config());
-        (on.limits.call_memo_steps, off.limits.call_memo_steps) = (5, 0);
-        let (on, off) = (Machine::analyze(&text, None, &on), Machine::analyze(&text, None, &off));
-        assert!(on.call_memo[1] > 0, "a call replays: {:?}", on.call_memo);
-        let (on, off) = (crate::package_cache::edges(&on), crate::package_cache::edges(&off));
-        let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
-        assert_eq!((more, less), (vec![], vec![]), "only with kept effects, only without: {body}");
+        same_graph_as_off(defs, &body);
+    }
+}
+
+/// Intuition: a parameter handed to a call as an argument is used there, not called: a replay for
+/// another token makes the use at that token. Bug pinned: it made a macro call there too, which the
+/// run never does.
+#[test]
+fn a_replayed_use_of_a_parameter_is_no_call() {
+    if !installed() {
+        return;
+    }
+    let (used, anew) = (r"\h\vbadness", r"\let\vbadness\vbadness");
+    let body = format!("\\begingroup{anew}{used}\\endgroup\n{used}\n{anew}{used}\n{used}");
+    same_graph_as_off(r"\def\h#1{\upto{20}#1=1 \upto{25}}", &body);
+}
+
+/// Intuition: a name nothing defined, a primitive or one the format set, gets no vertex where it is
+/// read. Once a definition gives it the meaning it had, a run makes the use and its edges, so what
+/// an earlier run left is no effect of this call. Bug pinned: the kept effect compared meaning and
+/// value alone, and its replay lacked the use.
+#[test]
+fn a_replay_needs_a_definition_where_its_run_had_one() {
+    if !installed() {
+        return;
+    }
+    for (read, anew) in
+        [(r"\relax", r"\let\relax\relax"), (r"\csname if@minipage\endcsname x\fi", r"\csname @minipagefalse\endcsname")]
+    {
+        let defs = format!("\\def\\h{{\\upto{{20}}{read}\\upto{{25}}}}");
+        let calls = |n: usize| "\\h\n".repeat(n);
+        let replays = |before, after| same_graph_as_off(&defs, &format!("{}{anew}\n{}", calls(before), calls(after)));
+        // A call that runs replays the two within it, one that replays is one replay.
+        assert_eq!(replays(4, 0) - replays(3, 0), 1, "{read}: the last call before replays");
+        assert_eq!(replays(4, 4) - replays(4, 3), 1, "{read}: the last call after replays");
     }
 }

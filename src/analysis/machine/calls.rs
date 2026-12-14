@@ -252,6 +252,8 @@ type VertexKey = (Span, Sym, crate::analysis::graph::VertexTag);
 pub(crate) struct SiteAgain {
     name: Sym,
     at: Span,
+    /// Of its vertex: a primitive with a definition is a use, not a call.
+    tag: crate::analysis::graph::VertexTag,
     meaning: Option<crate::analysis::facts::MeaningKind>,
     within: Option<VertexKey>,
     held: Option<Sym>,
@@ -790,7 +792,10 @@ enum Held {
 /// than `values` values. A guard over two differing reads would admit pairs neither run met.
 fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<Memo> {
     use crate::engine::env::same_part;
-    let part = |a: &Option<Part>, b: &Option<Part>, value| same_part(a.as_deref(), b.as_deref(), value);
+    let part = |a: &Option<Part>, b: &Option<Part>, value| {
+        a.as_ref().is_some_and(|p| p.0.made) == b.as_ref().is_some_and(|p| p.0.made)
+            && same_part(a.as_deref(), b.as_deref(), value)
+    };
     let tokens = |a: &[Token], b: &[Token]| {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
     };
@@ -923,13 +928,22 @@ pub(crate) struct Part(Rc<Printed>);
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Printed {
     b: Binding,
+    /// Whether it had a definition: only then does a read make edges, which a replay makes again.
+    made: bool,
     #[serde(skip)]
     prints: [std::cell::Cell<u64>; 2],
 }
 
 impl Part {
-    fn new(b: Binding) -> Part {
-        Part(Rc::new(Printed { b, prints: Default::default() }))
+    /// `b` as `kept` of it.
+    fn new(b: &Binding, kept: &dyn Fn(&Binding) -> Binding) -> Part {
+        Part(Rc::new(Printed { b: kept(b), made: !b.defs.is_empty(), prints: Default::default() }))
+    }
+
+    /// Whether a read of `now` finds what one of `kept` found.
+    fn read_alike(now: Option<&Binding>, kept: Option<&Part>, value: bool) -> bool {
+        now.is_some_and(|b| !b.defs.is_empty()) == kept.is_some_and(|p| p.0.made)
+            && crate::engine::env::same_part(now, kept.map(|p| &**p), value)
     }
 
     /// [`read_print`] of it.
@@ -979,7 +993,7 @@ fn part_of(
         static LAST: std::cell::RefCell<Last> = Default::default();
     }
     if !current {
-        return Part::new(part(b));
+        return Part::new(b, part);
     }
     let (at, i) = (env.last_change(sym), sym as usize);
     let last = LAST.with_borrow(|l| l.get(i).filter(|e| e.0 == at).and_then(|e| e.1.clone()));
@@ -989,15 +1003,13 @@ fn part_of(
     // a write of this run's history: another run's (a kernel built before) is not shared
     let key = (sym, env.write_of(Sym(sym)));
     let p = PARTS.with_borrow_mut(|parts| {
-        if let Some(p) =
-            parts.get(&key).filter(|p| p.global == b.global && crate::engine::env::same_part(Some(&**p), Some(b), true))
-        {
+        if let Some(p) = parts.get(&key).filter(|p| p.global == b.global && Part::read_alike(Some(b), Some(p), true)) {
             return p.clone();
         }
         if parts.len() >= 1 << 16 {
             parts.clear();
         }
-        let p = Part::new(part(b));
+        let p = Part::new(b, part);
         parts.insert(key, p.clone());
         p
     });
@@ -2933,6 +2945,7 @@ impl Machine<'_> {
             out.push(SiteAgain {
                 name: e.name,
                 at: e.span,
+                tag: v.tag,
                 meaning: (!matches!(e.meaning, crate::analysis::facts::MeaningKind::Macro(_))).then_some(e.meaning),
                 within,
                 held: e.within,
@@ -2979,8 +2992,9 @@ impl Machine<'_> {
             // Checked by `site_ready` before the replay began.
             let (Some(within), Some(inner)) = (within, inner) else { continue };
             let cds: Vec<_> = self.cds.iter().copied().chain(inner).collect();
-            let (node, def) = self.remake_call(s.name, at, within, cds.clone());
-            let meaning = s.meaning.unwrap_or(crate::analysis::facts::MeaningKind::Macro(def.unwrap_or(node)));
+            let (node, def) = self.remake_call(s.tag, s.name, at, within, cds.clone());
+            let meaning =
+                s.meaning.unwrap_or(crate::analysis::facts::MeaningKind::Macro(def.or(node).unwrap_or(call.1)));
             let depth = u16::try_from(level + s.depth).unwrap_or(u16::MAX);
             self.remake_site(s.name, at, node, meaning, s.package, s.held, cds, s.mode, depth);
         }
@@ -3927,13 +3941,12 @@ impl Machine<'_> {
                         .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)))
             },
             &|| {
-                use crate::engine::env::same_part;
                 let changed = env.changed_since(m.held.get());
                 let held = m.reads.iter().enumerate().all(|(i, (sym, value, b))| {
                     let alike = || {
                         let now = env.peek(*sym);
-                        same_part(now, b.as_deref(), *value)
-                            || m.more.iter().any(|(j, b)| *j as usize == i && same_part(now, b.as_deref(), *value))
+                        Part::read_alike(now, b.as_ref(), *value)
+                            || m.more.iter().any(|(j, b)| *j as usize == i && Part::read_alike(now, b.as_ref(), *value))
                     };
                     debug_assert!(changed(*sym) || alike(), "a name said unchanged holds another value");
                     !changed(*sym) || alike()

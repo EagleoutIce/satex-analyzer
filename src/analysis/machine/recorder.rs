@@ -70,16 +70,23 @@ impl Machine<'_> {
     /// call and under `cds`, as the run made it, wired to the definitions the name has now.
     pub(super) fn remake_call(
         &mut self,
+        tag: VertexTag,
         sym: Sym,
         span: Span,
         within: (Sym, NodeId),
         cds: Vec<ControlDep>,
-    ) -> (NodeId, Option<NodeId>) {
+    ) -> (Option<NodeId>, Option<NodeId>) {
         let mut calls = (**self.within).clone();
         calls.push(within);
         let calls = std::mem::replace(&mut *self.within, Rc::new(calls));
         let cds = std::mem::replace(&mut *self.cds, Rc::new(cds));
-        let made = self.note_call(sym, span);
+        let made = match tag {
+            VertexTag::Use => (self.reference(sym, span), None),
+            _ => {
+                let (node, def) = self.note_call(sym, span);
+                (Some(node), def)
+            }
+        };
         (*self.within, *self.cds) = (calls, cds);
         made
     }

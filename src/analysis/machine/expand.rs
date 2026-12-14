@@ -396,7 +396,7 @@ impl<'a> Machine<'a> {
         &mut self,
         name: Sym,
         span: Span,
-        node: NodeId,
+        node: Option<NodeId>,
         meaning: MeaningKind,
         package: Option<Sym>,
         within: Option<Sym>,
@@ -404,19 +404,8 @@ impl<'a> Machine<'a> {
         mode: crate::engine::mode::Modes,
         depth: u16,
     ) {
-        let made = Expansion {
-            name,
-            span,
-            package,
-            node: Some(node),
-            meaning,
-            within,
-            arguments: Vec::new(),
-            cds,
-            count: 0,
-            mode,
-            depth,
-        };
+        let made =
+            Expansion { name, span, package, node, meaning, within, arguments: Vec::new(), cds, count: 0, mode, depth };
         let fact = self.out.facts.expansions.len();
         let saved = u32::try_from(self.undo.len()).unwrap_or(u32::MAX);
         if self.undo_mark != NO_UNDO {
