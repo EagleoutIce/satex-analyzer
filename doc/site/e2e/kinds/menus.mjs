@@ -51,8 +51,12 @@ async function pageMenu(p, fails, ms, w, select = false) {
 const DOC = '\\documentclass{article}\n\\begin{document}\n\\section{Start}\nPlain words and \\textbf{boldword here} end.\n\\end{document}\n';
 /** The open menu's bar dropdowns and color button, and its Color ▸ submenu's swatches (the row hovered). */
 async function barAndColors(p, rowSel, subSel) {
+  const rowAt = `(() => { const r = [...document.querySelectorAll(${JSON.stringify(rowSel)})].find((x) => x.textContent.trim().replace('▸', '') === 'Color')?.getBoundingClientRect(); return r && [r.left + 20, r.top + r.height / 2]; })()`, before = await p.eval(rowAt);
+  // the worker's rows come late: no row moves away from the hand
+  if (await p.eval(`!!document.querySelector('#play-ctx:not([hidden]) > .ctx-wait')`)) await p.until(`!document.querySelector('#play-ctx > .ctx-wait')`, 30000);
   const bar = await p.eval(`(() => { const s = [...document.querySelectorAll('.pa-bar .pa-dd')].map((x) => x.dataset.labels.split('\\n')); return { size: s[0], family: s[1], color: !!document.querySelector('.pa-bar .pa-col') }; })()`);
-  const at = await p.eval(`(() => { const r = [...document.querySelectorAll(${JSON.stringify(rowSel)})].find((x) => x.textContent.trim().replace('▸', '') === 'Color')?.getBoundingClientRect(); return r && [r.left + 20, r.top + r.height / 2]; })()`);
+  const at = await p.eval(rowAt);
+  bar.moved = before && at ? at[1] - before[1] : null;
   if (at) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] }); await sleep(300); }
   bar.swatches = await p.eval(`document.querySelectorAll(${JSON.stringify(subSel)}).length`);
   return bar;
@@ -118,7 +122,7 @@ async function theorems(p, fails, info) {
   await p.key('t');
   if (!await p.until(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].some((l) => /Browse all labels/.test(l.textContent))`, 8000)) { fails.push('no "Browse all labels…" in a reference\'s completion'); return; }
   await p.eval(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].find((l) => /Browse all labels/.test(l.textContent)).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
-  if (!await p.until(`!!document.querySelector('dialog[open] .tv-actions .tv-primary')`, 8000)) { fails.push('"Browse all labels…" opens no labels list with Insert'); return; }
+  if (!await p.until(`!!document.querySelector('dialog[open] .tv-actions .tv-primary')`, 8000)) { fails.push(`"Browse all labels…" opens no labels list with Insert; open: ${await p.eval(`document.querySelector('dialog[open]')?.textContent.slice(0, 200) ?? 'nothing, toast ' + document.getElementById('play-toast')?.textContent`)}`); return; }
   if (process.env.MENU_SHOTS) await p.shot(`labels-browse-${process.env.MENU_SHOTS}.png`);
   await p.eval(`document.querySelector('dialog[open] .tv-actions .tv-primary').click()`);
   if (!await p.until(`${view}.state.doc.toString().includes('\\\\ref{thm:a}')`, 4000)) fails.push('Insert wrote no thm:a into \\ref{}');
@@ -150,6 +154,7 @@ export async function menus(p, sc) {
   info.colors = { editor: ec, page: pc };
   // one color picker: the editor's Color ▸ draws the same swatches as the page's
   if (!(ec.swatches > 5) || ec.swatches !== pc.swatches) fails.push(`Color ▸ swatches: editor ${ec.swatches}, page ${pc.swatches}`);
+  for (const [n, c] of [['editor', ec], ['page', pc]]) if (c.moved) fails.push(`the ${n} menu's rows moved by ${c.moved} px when the worker answered`);
   // the bar: sizes in pt with Custom…, families with their face and Custom…, a color button; both menus alike
   for (const [n, c] of [['editor', ec], ['page', pc]]) {
     if (!/^small · 9 pt$/.test(c.size?.[3] ?? '') || c.size?.at(-1) !== 'Custom…') fails.push(`${n} bar sizes: ${JSON.stringify(c.size)}`);

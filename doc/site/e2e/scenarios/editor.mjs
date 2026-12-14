@@ -17,6 +17,7 @@ export default [
   // completion and command colors by the catcodes at the caret (user 2026-11-21: `\(\sum_` listed `\c__socket_…`)
   // user 2026-11-24: "Let's look at an example \\sum" in a paragraph gave pdfTeX's `Missing $ inserted`
   { kind: 'busylist', name: 'complete-while-busy' },
+  { kind: 'overtaken', name: 'panels-while-typing', steps: 'type, open the caches dialog or the library, type on: each lists \\greet' },
   { kind: 'mathwrap', name: 'complete-math-in-text', text: "\\documentclass{article}\n\\begin{document}\nLet's look at an example \n\n\\(x + \\)\n\\end{document}\n", want: "example \\(\\sum_i\\)",
     steps: 'a paragraph; type `\\sum` after "example ", Tab, `_i`: `\\(\\sum_i\\)`; in `\\(x + \\)` `\\sum` Tab `_k` stays `\\sum_k`; the PDF builds' },
   { kind: 'catcomplete', name: 'catcode-complete', steps: 'a body line and an \\ExplSyntaxOn block; type `\\(\\sum` then `_` in the body, `\\c__` in expl3: no list after `_`, only typeable names' },

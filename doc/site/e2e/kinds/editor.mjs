@@ -403,3 +403,31 @@ export async function busylist(p, sc) {
   }
   return { name: sc.name, fails, perf: [], info: {} };
 }
+
+/** `overtaken`: a panel opened while the text still changes lists its names all the same. Pins: the worker drops a question
+ * a newer text overtakes, and the caches dialog and the library took that for "no names" until the next run. */
+export async function overtaken(p, sc) {
+  const fails = [], view = `document.querySelector('#play-editor .cm-editor').satexView`;
+  await p.until(`satexHealth().example && satexHealth().text?.length > 5`, 30000);
+  await p.drv.until({ findingsCurrent: true }, 60000);
+  // the worker's replies, the dropped ones counted
+  await p.eval(`(() => { self.__dropped = 0; const post = Worker.prototype.postMessage, heard = new WeakSet(); Worker.prototype.postMessage = function (m, ...r) {
+    if (!heard.has(this)) { heard.add(this); this.addEventListener('message', (e) => { self.__dropped += (e.data.out ?? []).filter((x) => x.dropped).length; }); } return post.call(this, m, ...r); }; })()`);
+  for (const [open, dialog, search, list] of [['cache-open', 'cache-filter', 'cache-filter', '#cache-list .cache-hit'], ['lib-open', 'play-library', 'lib-search', '#lib-list .cs-ref']]) {
+    // the questions go out while the worker is on a run, and a second text follows them before it ends
+    const type = (c) => p.eval(`(() => { const v = ${view}, e = v.state.doc.toString().indexOf('\\\\end{document}'); v.dispatch({ changes: { from: e, insert: ${JSON.stringify(c)} } }); })()`);
+    await type('Quokka ');
+    if (!await p.until('!!satexHealth().running', 5000)) fails.push(`${open}: no run was busy`);
+    await p.eval(`document.getElementById('${open}').click()`);
+    await sleep(30);
+    await type('wombat ');
+    const found = await p.until(`(() => { const s = document.getElementById('${search}'); if (s.value !== '\\\\greet') { s.value = '\\\\greet'; s.dispatchEvent(new Event('input')); }
+      return [...document.querySelectorAll('${list}')].some((c) => /\\\\greet/.test(c.textContent)); })()`, 20000);
+    if (!found) { fails.push(`${open}: lists no \\greet`); await p.shot(`${sc.name}-${open}.png`); }
+    await p.eval(`document.getElementById('${dialog}').closest('dialog').close()`);
+    await p.drv.until({ findingsCurrent: true }, 30000);
+  }
+  const dropped = await p.eval('self.__dropped');
+  if (!dropped) fails.push('no question was overtaken: the case tests nothing');
+  return { name: sc.name, fails, perf: [], info: { dropped } };
+}

@@ -473,7 +473,7 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
 }
 
 /** A question that only reads the last analysis (a completion asked ahead, the typeset text, the lenses): one still
- * waiting when a newer text comes, or another file is shown, is of a text or file the page no longer shows, and is answered null unasked, so
+ * waiting when a newer text comes, or another file is shown, is of a text or file the page no longer shows, and is answered null unasked (`dropped`), so
  * the newer text's analysis never waits behind it. */
 const readOnly = (m: Rec) => m.id !== undefined && (/^textDocument\/(completion|hover|codeLens|documentColor|inlayHint|codeAction|documentSymbol|documentHighlight|documentLink|foldingRange|signatureHelp)$|^satex\/(typeset|written|caches)$/.test(m.method)
   || (m.method === 'workspace/executeCommand' && m.params?.command === 'satex/query'));
@@ -602,7 +602,7 @@ if (typeof cjs === 'object' && cjs.exports) {
         await engine!.uncache(data.paths);
         self.postMessage({ type: 'caches', entries: engine!.caches() });
       } else if (data.type === 'lsp' && outdated(data) && readOnly(data.message)) {
-        self.postMessage({ type: 'lsp', out: [{ jsonrpc: '2.0', id: data.message.id, result: null }] });
+        self.postMessage({ type: 'lsp', out: [{ jsonrpc: '2.0', id: data.message.id, result: null, dropped: true }] });
       } else if (data.type === 'lsp') {
         // the page's shared counter of texts sent: a run of fewer stops once a newer one came
         const flag = cancelFlag, sent = data.sent;

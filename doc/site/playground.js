@@ -693,8 +693,9 @@
   let typedSincePush = false;
   /** Findings of a text older than the server's: the editor no longer has it. */
   const outdated = (p) => p.version != null && (sentVersions.get(p.uri) ?? -Infinity) > p.version;
-  /** `soon`: a question of something the user did (a click, a menu): never behind a run, see the mailbox. */
-  function lsp(method, params, notify = false, soon = false) {
+  /** `keep`: a question a newer text overtakes is asked again behind that text's run, else it answers null.
+   * `soon`: a question of something the user did (a click, a menu): never behind a run, see the mailbox. */
+  function lsp(method, params, notify = false, soon = false, keep = method === 'workspace/executeCommand' && !soon) {
     // while a new worker starts, nothing is asked of the old one: restart() then tells the new one everything
     if (recovering || halted) return notify ? null : Promise.resolve(null);
     // a widget never waits for a run: the run stops (the shared counter), the widget is answered from the last
@@ -730,13 +731,24 @@
     }
     // a request at a place of the open text: that text goes first, the worker answers in order (positions never outrun it)
     if (!notify && !runs && params?.textDocument?.uri === uri()) push();
+    if (notify || runs) underWay.clear();
+    else if (read && underWay.has(key)) return underWay.get(key);
     order.push(runs);
     running += +runs;
     worker.postMessage({ type: 'lsp', message, sent: textsSent ? Atomics.load(textsSent, 0) : null });
     if (notify) return null;
-    const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now() }));
-    return read ? reply.then((r) => { if (answered.size > 300) answered.delete(answered.keys().next().value); answered.set(key, r); return r; }) : reply;
+    // what a panel lists (`satex/query`) never takes a dropped question for an empty list; a `soon` one goes to the mailbox next time
+    const again = keep && !runs ? message : null;
+    const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now(), again }));
+    if (!read) return reply;
+    const kept = reply.then((r) => { if (r == null) return r; if (answered.size > 300) answered.delete(answered.keys().next().value); answered.set(key, r); return r; });
+    const over = () => { if (underWay.get(key) === kept) underWay.delete(key); };
+    underWay.set(key, kept);
+    Object.assign(pending.get(message.id) ?? {}, { key, kept });
+    kept.then(over, over);
+    return kept;
   }
+  const underWay = new Map(); // read-only request -> its answer under way: asked by several at once, sent once
   const answered = new Map(); // read-only request -> its last finished answer
   /** What a question asks, as the status line names it while the worker is on it. */
   const QUERY = { scope: 'listing the commands in force', files: 'listing the files', dependencies: 'listing the packages', occurrences: 'finding the occurrences' };
@@ -1049,7 +1061,6 @@
    * A file keeps its last table until a run answers again: text typed since then reads the last known state of that
    * region (the lines may have moved), never a guess from the text. A file no run read yet has TeX's letters only. */
   const letterTables = new Map(), lettersAsked = new Set();
-  let lettersTries = { key: '', n: 0 };
   function primeLetters() {
     const key = `${state.root ?? state.file}|${analyzedVersion}`;
     if (lettersAsked.has(key)) return;
@@ -1057,8 +1068,7 @@
     const request = { file: path(state.root ?? state.file), queries: [{ type: 'letters' }] };
     lsp('workspace/executeCommand', { command: 'satex/query', arguments: [request] }).then((r) => {
       const rows = r?.[0]?.records;
-      // no answer (the worker drops a read-only question a newer message overtook): asked again in a second, a few times
-      if (!Array.isArray(rows)) { lettersAsked.delete(key); if ((lettersTries = (lettersTries.key === key ? lettersTries : { key, n: 0 })).n++ < 5) setTimeout(primeLetters, 1000); return; }
+      if (!Array.isArray(rows)) { lettersAsked.delete(key); return; }
       const by = new Map(Object.keys(state.texts).map((n) => [n, []]));
       for (const x of rows) { const n = Object.keys(state.texts).find((f) => x.path === f || String(x.path ?? '').endsWith(`/${f}`)); if (n) by.get(n).push({ line: x.line, col: x.col, char: x.char, letter: x.letter }); }
       for (const [n, changes] of by) { const was = JSON.stringify(letterTables.get(n) ?? []); letterTables.set(n, changes); if (n === state.file && was !== JSON.stringify(changes)) editor?.relex?.(); }
@@ -3097,7 +3107,7 @@
     const doc = { uri: uri() };
     const [views, actions] = await Promise.all([
       lsp('satex/view', { textDocument: doc, position: p }).catch(() => []),
-      lsp('textDocument/codeAction', { textDocument: doc, range: { start: p, end: p }, context: { diagnostics: [] } }).catch(() => []),
+      lsp('textDocument/codeAction', { textDocument: doc, range: { start: p, end: p }, context: { diagnostics: [] } }, false, false, true).catch(() => []),
     ]);
     const own = (actions ?? []).filter((a) => !a.diagnostics?.length && !a.data?.scope);
     // an action that only opens a dialog (`satex.openDialog`, VS Code's `satex.openView`) is a widget here
@@ -3538,7 +3548,7 @@
     const now = await Promise.race([asked, new Promise((ok) => setTimeout(() => ok(null), 150))]);
     const [a, b] = editor.cursor().slice().sort((m, n) => m - n), where = `${state.file.split('/').pop()}:${p.line + 1}`;
     const head = a < b ? `Selection at ${where}` : w?.[3] ? `\\${w[2]} at ${where}` : `Line ${p.line + 1} of ${state.file.split('/').pop()}`;
-    const shown = showMenu([head, ...menuItems(x, y, w, p, now ?? [false, []], !now)], x, y);
+    const shown = showMenu([head, ...menuItems(x, y, w, p, now, !now)], x, y);
     if (now) return true;
     // the worker's rows in place once answered, the same text and menu still open
     const [renamable, rows] = await asked;
@@ -3546,13 +3556,15 @@
     const fill = () => {
       if (ctxMenu.hidden || ctxMenu.shown !== shown) return;
       if (ctxMenu.querySelector('[aria-expanded=true]')) return setTimeout(fill, 300); // not under an open submenu
-      showMenu([head, ...menuItems(x, y, w, p, [renamable, rows], false)], x, y, null, shown);
+      showMenu([head, ...menuItems(x, y, w, p, [renamable, rows], true)], x, y, null, shown);
     };
     fill();
     return true;
   }
-  /** The editor menu's rows at word `w`, position `p`: `[renamable, rows]` the worker's answers, `waiting` while it has none. */
-  function menuItems(x, y, w, p, [renamable, rows], waiting) {
+  /** The editor menu's rows at word `w`, position `p`: `answers` the worker's `[renamable, rows]`, null while it has none. `late`: the
+   * menu opened without them, so they stand at its end: no row moves away from the pointer. */
+  function menuItems(x, y, w, p, answers, late) {
+    const [renamable, rows] = late || !answers ? [false, []] : answers;
     const found = findingsAt(p.line, p.character).map(([d]) => d);
     const fixes = found.flatMap((d) => d.fixes);
     const rules = [...new Set(found.filter((d) => d.fixes.length).map((d) => d.code))];
@@ -3563,7 +3575,6 @@
     const pa = editable ? paRows(x, y) : () => [];
     return [
       ...pa('Format bar'),
-      ...waiting ? [['Widgets, rewrites and Rename after the analysis…', '', null]] : [],
       ...rows.filter((r) => r[3] && !history(r)).map(run),
       ...['Insert', 'Format', 'Color', 'Font', 'Size'].flatMap((t) => { const r = pa(t); return r.length ? [[t, '', r]] : []; }),
       ...group('Navigate', [
@@ -3584,6 +3595,8 @@
       ...(scratchable() ? [['Work on this in a scratch document', '', scratchHere]] : []),
       ['Slice', '', sliceItems()],
       ['Copy link to this line', '', lineLink],
+      ...!late ? [] : !answers ? [['Widgets, rewrites and Rename after the analysis…', '', null]] : [
+        ...answers[1].filter((r) => r[3]).map(run), ...(answers[0] ? [['Rename symbol', 'F2', renameBox]] : []), ...group('Rewrite', answers[1].filter((r) => !r[3]).map(run))],
     ];
   }
   /** The page's one context menu at (x, y): rows `[label, hint, action]`, a row `[label, hint, rows]` a submenu.
@@ -3639,7 +3652,12 @@
     ctxMenu.hidden = false;
     tips.card.hide();
     tips.note.hide();
-    Object.assign(ctxMenu.style, { left: `${Math.max(4, Math.min(x, innerWidth - ctxMenu.offsetWidth - 8))}px`, top: `${Math.max(4, Math.min(y, innerHeight - ctxMenu.offsetHeight - 8))}px` });
+    // rows replaced in place: the menu stays where it stands, what does not fit below scrolls
+    if (again) Object.assign(ctxMenu.style, { maxHeight: `${innerHeight - ctxMenu.getBoundingClientRect().top - 8}px`, overflowY: 'auto' });
+    else {
+      Object.assign(ctxMenu.style, { maxHeight: '', overflowY: '' });
+      Object.assign(ctxMenu.style, { left: `${Math.max(4, Math.min(x, innerWidth - ctxMenu.offsetWidth - 8))}px`, top: `${Math.max(4, Math.min(y, innerHeight - ctxMenu.offsetHeight - 8))}px` });
+    }
     ctxMenu.onclick = (e) => { const li = e.target.closest('li[role=menuitem]'); if (li) { e.stopPropagation(); runRow(li); } };
     ctxMenu.onmouseover = (e) => {
       const li = e.target.closest('li[role=menuitem]');
@@ -14811,6 +14829,16 @@
       for (const m of data.out) {
         if (m.id !== undefined && pending.has(m.id)) {
           const p = pending.get(m.id);
+          // dropped for a newer text: asked again behind that text's run
+          // (or joins the same question asked since then)
+          if (m.dropped && p.again) {
+            const since = underWay.get(p.key);
+            if (since && since !== p.kept) { pending.delete(m.id); since.then(p.resolve, p.reject); continue; }
+            if (p.key) underWay.set(p.key, p.kept);
+            order.push(false);
+            worker.postMessage({ type: 'lsp', message: p.again, sent: null });
+            continue;
+          }
           pending.delete(m.id);
           if (m.error) p.reject(new Error(m.error.message.replace(/^[\w/]+: /, ''))); else p.resolve(m.result ?? null);
         } else notified(m, ended);

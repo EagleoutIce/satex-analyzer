@@ -602,6 +602,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Playground
 
+- `fix` **Caches, library and other lists fill when opened while typing.** A question a newer text overtook was taken for an empty answer, so the caches filter said "No match" until the next run. It is asked again behind that text.
+- `fix` **The editor menu's rows stay where they are.** Opened during a run, its late rows pushed the others down under the pointer. They now come at its end.
 - `fix` **A turned TikZ node's outline and handles turn with it.** After a rotation the hover outline, the move pin and the rotate knob stood upright beside the node; hovering and dragging now act on the node as drawn.
 - `feat` **The theorem manager lists every instance.** Each with its number as typeset, its note and labels, where it stands and where it is referenced, searchable and a click away. A kind shows its counter and the counter that resets it as two pills.
 - `feat` **Feature models are edited with toggles.** When the document defines feature-model styles for forest (named abstract, concrete, mandatory, optional, or, alternative, with or without a prefix such as `fm`), the tree widget and the PDF node toolbar show toggles for them on a tree that uses them. They switch a node abstract or concrete and mandatory or optional, and a parent's children between and, or and alternative, writing the style names into the node's options. The analysis finds the styles by their names, so a document's own feature-model styles work too.
