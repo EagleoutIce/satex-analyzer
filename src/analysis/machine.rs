@@ -2068,12 +2068,13 @@ fn stream_slot(n: i64) -> usize {
     usize::try_from(n).ok().filter(|&n| n < STREAM_SLOTS - 1).unwrap_or(STREAM_SLOTS - 1)
 }
 
-/// The files this run opened with `\openout`, by name: the text written so
-/// far, or `None` once what they hold is unknown (a deferred `\write`, an
-/// unpinned stream).
 /// Names written and what they held then.
 type Written = Vec<(Sym, Option<Binding>)>;
-type Outputs = Rc<HashMap<String, Option<String>>>;
+/// The files this run opened with `\openout`, by name: the text written so
+/// far, or `None` once what they hold is unknown (a deferred `\write`, an
+/// unpinned stream). Ordered: states are compared as printed
+/// ([`provisional::comparable_path`]), and a hash table prints by how it grew.
+type Outputs = Rc<std::collections::BTreeMap<String, Option<String>>>;
 /// A deferred `\openout`, `\write` or `\closeout` (tex.web §§ 1341, 1350-1356),
 /// run at the next shipout (§ 1374): the stream is read now, a write's text
 /// expanded then (§ 1370). `Lost`: more alternatives than `limits.meaning_set`,
@@ -7408,6 +7409,32 @@ mod kept_tests {
         m.input.2.check = true;
         m.run_guarded();
         assert!(m.out.forks > 0, "the document makes choices");
+    }
+}
+
+#[cfg(test)]
+mod outputs_tests {
+    /// Intuition: two runs' states are compared as written out ([`provisional::comparable_path`],
+    /// [`super::Machine::rejoin`]), so a table in them prints by its entries, never by how it grew.
+    /// Pins: the written files were a hash map. A state read back from disk fills a table of
+    /// another size than the live run's, and printed equal files in another order: a rerun in a
+    /// new process was refused as "path state" at every line start past the first `\include`.
+    #[test]
+    fn written_files_print_alike_however_the_table_grew() {
+        let file = |i: u32| (format!("p{i}.aux"), Some(format!("\\relax {i}\n")));
+        // As a run fills it: one file after the other.
+        let mut live = super::Outputs::default();
+        for i in 0..40 {
+            let (name, text) = file(i);
+            std::rc::Rc::make_mut(&mut live).insert(name, text);
+        }
+        let bytes = postcard::to_allocvec(&*live).unwrap();
+        let read: super::Outputs = std::rc::Rc::new(postcard::from_bytes(&bytes).unwrap());
+        assert_eq!(live, read);
+        assert_eq!(format!("{live:?}"), format!("{read:?}"));
+        // One order for every table that holds these files: the names'.
+        let names: Vec<&String> = live.keys().collect();
+        assert!(names.is_sorted(), "{names:?}");
     }
 }
 
