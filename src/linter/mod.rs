@@ -1022,7 +1022,7 @@ fn lint_kept(
             || !r.get("path").and_then(|v| v.as_str()).is_some_and(written_by_run)
     });
     let main = std::path::Path::new(analysis.file_name(analysis.main_file));
-    let frozen = Frozen::new(&analysis.settings.project, &crate::project::paths::dir_of(main));
+    let frozen = Frozen::new(&analysis.settings.project, &[crate::project::paths::dir_of(main)]);
     out.retain(|r| r.get("path").and_then(|v| v.as_str()).is_none_or(|p| !frozen.holds(std::path::Path::new(p))));
     if silent(analysis) {
         out.retain(|r| {
@@ -1043,19 +1043,23 @@ pub fn silent(analysis: &Analysis) -> bool {
 
 /// The files a project takes as given, never its own to fix: those its
 /// `project.frozen` globs match and, with `freeze_other_repositories`,
-/// those of another repository than the directory `home`'s (a submodule,
-/// a nested clone).
+/// those of another repository than those of the directories `homes`
+/// (a submodule, a nested clone).
 pub struct Frozen {
     globs: Vec<globset::GlobMatcher>,
-    home: Option<std::path::PathBuf>,
+    homes: Vec<std::path::PathBuf>,
 }
 
 impl Frozen {
-    pub fn new(project: &crate::project::config::Project, home: &std::path::Path) -> Frozen {
+    pub fn new(project: &crate::project::config::Project, homes: &[std::path::PathBuf]) -> Frozen {
         let globs =
             project.frozen.iter().filter_map(|g| globset::Glob::new(g).ok().map(|g| g.compile_matcher())).collect();
-        let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-        Frozen { globs, home: project.freeze_other_repositories.then(|| repository(&home)).flatten() }
+        let homes = homes
+            .iter()
+            .filter(|_| project.freeze_other_repositories)
+            .filter_map(|home| repository(&home.canonicalize().unwrap_or_else(|_| home.clone())))
+            .collect();
+        Frozen { globs, homes }
     }
 
     pub fn holds(&self, path: &std::path::Path) -> bool {
@@ -1063,8 +1067,8 @@ impl Frozen {
         // A name with no file behind it (stdin, an unsaved buffer) is the document's own.
         let dir = crate::project::paths::dir_of(&path);
         let foreign =
-            dir.canonicalize().ok().and_then(|dir| repository(&dir)).is_some_and(|r| Some(&r) != self.home.as_ref());
-        (self.home.is_some() && foreign) || self.globs.iter().any(|g| g.is_match(&path))
+            dir.canonicalize().ok().and_then(|dir| repository(&dir)).is_some_and(|r| !self.homes.contains(&r));
+        (!self.homes.is_empty() && foreign) || self.globs.iter().any(|g| g.is_match(&path))
     }
 }
 

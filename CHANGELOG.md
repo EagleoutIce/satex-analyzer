@@ -15,6 +15,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `feat` **`satex clones` finds code copied between TeX packages.** `satex clones --installed` compares a whole TeX tree: files that several packages hold, blocks copied with names, values or comments changed, and how much each two packages share. `satex clones DIR --installed` says what one package copies. `clones` in `satex.yaml` sets the sizes.
 
+### Editor
+
+- `fix` **Findings for a document of another repository.** The server sent none for a document opened without a folder, or in a workspace's second folder, when its git repository was not the first one.
+
 ### The build on a terminal
 
 - `feat` **`satex compile` opens a full-screen view on a terminal.** It shows the running pass, the findings and the files written. `d`, `l`, `p` and `f` open the diagnostics, log, passes and files, which scroll with keys and mouse, `Enter` opens `file:line` in `$EDITOR`, `?` lists the keys. Unicode, colour and links follow the terminal, and bars estimate from the last build with `pass k/n` and an eta. `--no-tui` keeps the lines.

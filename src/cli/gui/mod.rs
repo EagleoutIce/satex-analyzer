@@ -189,7 +189,7 @@ impl Gui {
                     listed.iter().map(|(p, n)| json!([n, p.metadata().map(|m| m.len()).unwrap_or(0)])).collect();
                 // files the project takes as given (`project.frozen`, another repository): no findings, no fixes
                 let config = crate::project::config::Config::discover(&self.dir);
-                let frozen = crate::linter::Frozen::new(&config.project, &self.dir);
+                let frozen = crate::linter::Frozen::new(&config.project, std::slice::from_ref(&self.dir));
                 let frozen: Vec<&String> = listed.iter().filter(|(p, _)| frozen.holds(p)).map(|(_, n)| n).collect();
                 let name = self.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let local =

@@ -212,7 +212,7 @@ pub fn serve(cfg: Config, root: PathBuf, main: Option<PathBuf>) -> Result<(), St
         .stack_size(cfg.limits.stack.as_u64() as usize)
         .spawn(move || {
             handlers::VIEW.with_borrow_mut(|view| named.iter().for_each(|r| view.add(r)));
-            let engine = Engine::new(cfg, root, main, outbox).with_hovers(engine_hovers);
+            let engine = Engine::new(cfg, root, main, outbox).with_hovers(engine_hovers).with_folders(named);
             engine_loop(engine_rx.clone(), Engine { inbox: Some(engine_rx), ..engine }, debounce)
         })
         .map_err(|e| e.to_string())?;
@@ -1068,6 +1068,9 @@ struct Engine {
     /// Leaked once per server: the checkpoints of a run hold it.
     cfg: &'static Config,
     root: PathBuf,
+    /// The folders the client opened, none when it named none: a file of another repository than
+    /// theirs is taken as given.
+    folders: Vec<PathBuf>,
     /// The root `satex lsp -f` names, tried first for an input file.
     main: Option<PathBuf>,
     /// The last run of each root an open document is answered from.
@@ -1170,6 +1173,7 @@ impl Engine {
             dirty: Vec::new(),
             flushed: None,
             cfg: Box::leak(Box::new(cfg)),
+            folders: vec![root.clone()],
             root,
             main,
             runs: HashMap::default(),
@@ -1205,6 +1209,10 @@ impl Engine {
     /// Keeps the hovers in `hovers`, which another thread reads.
     fn with_hovers(self, hovers: Hovers) -> Self {
         Engine { hovers, ..self }
+    }
+
+    fn with_folders(self, folders: Vec<PathBuf>) -> Self {
+        Engine { folders, ..self }
     }
 
     /// Analyzes `uri` through its root, then publishes the diagnostics of a
@@ -2094,7 +2102,7 @@ impl Engine {
     /// [`Self::flush`], at most `most` documents: the rest stays edited.
     fn flush_some(&mut self, most: usize) {
         self.flushed = Some(std::time::Instant::now());
-        let frozen = crate::linter::Frozen::new(&self.cfg.project, &self.root);
+        let frozen = crate::linter::Frozen::new(&self.cfg.project, &self.folders);
         let mut dirty = std::mem::take(&mut self.dirty);
         self.cancelled = false;
         let mut ran = 0;

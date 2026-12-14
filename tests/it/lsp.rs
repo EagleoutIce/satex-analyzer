@@ -370,6 +370,36 @@ fn open_unsaved(tag: &str, text: &str) -> (Server, String, Value, std::path::Pat
     (server, uri, published, dir)
 }
 
+/// What counts as another repository's file is asked of the folders the client opened, not of where the
+/// server was started: a document opened on its own, or in a workspace's second folder, has its findings
+/// though its repository is not the first one. Bug pinned: the server sent nothing for such a document, ever.
+#[test]
+fn a_document_of_another_repository_has_its_findings() {
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-repository-{}", std::process::id()));
+    let (first, second) = (dir.join("first"), dir.join("second"));
+    for d in [&first, &second] {
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+    }
+    let file = second.join("main.tex");
+    std::fs::write(&file, FIXTURE).unwrap();
+    let folder = |d: &std::path::Path| json!({ "uri": fixture_uri(d), "name": "folder" });
+    for folders in [json!(null), json!([folder(&first), folder(&second)])] {
+        let mut server = Server::start_in(&dir, &first);
+        let params = json!({ "processId": null, "rootUri": null, "workspaceFolders": folders, "capabilities": {} });
+        let id = server.request("initialize", params);
+        server.response(id);
+        server.notify("initialized", json!({}));
+        server.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": fixture_uri(&file), "languageId": "tex", "version": 1, "text": FIXTURE } }),
+        );
+        let published = server.published();
+        assert!(published["params"]["diagnostics"].as_array().is_some_and(|d| !d.is_empty()), "{published:?}");
+        server.shutdown();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The findings of the buffer are `satex lint`'s, info ones included,
 /// though the file on disk differs.
 #[test]
