@@ -188,12 +188,19 @@ fn installation(bin: &str) -> Result<String, String> {
         .args(["summary", "--all", "-f", "samples/paper.tex"])
         .output()
         .map_err(|e| format!("running `satex summary`: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    stamp_of(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The stamp of the installation that `satex summary --all` described by `text`.
+fn stamp_of(text: &str) -> Result<String, String> {
     let kernel = text
         .lines()
         .find_map(|line| line.trim().strip_prefix("installation "))
         .ok_or("`satex summary` reported no installation")?;
-    let files: Vec<&str> = text.lines().filter(|line| line.contains("/texmf")).collect();
+    // Whether the kernel came from the cache says nothing about the installation: in the stamp it
+    // made the check skip itself on every run but the first.
+    let files: Vec<&str> =
+        text.lines().filter(|line| line.contains("/texmf")).map(|line| line.trim_end_matches(" (cached)")).collect();
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in files.concat().bytes() {
         hash ^= u64::from(byte);
@@ -336,7 +343,7 @@ fn run(check: bool) -> Result<(), String> {
             return Err(format!("{src}: links to no heading of the page: {}", dead.join(", ")));
         }
         let existing = fs::read_to_string(dst).unwrap_or_default();
-        if existing == generated {
+        if existing == generated || check && without_cache_state(&existing) == without_cache_state(&generated) {
             continue;
         }
         if check {
@@ -845,6 +852,13 @@ fn expand(directive: &str) -> Result<String, String> {
         return run_command(command.trim(), Some(count));
     }
     Err(format!("unknown directive: {{{{{directive}}}}}"))
+}
+
+/// `page` without the output of `satex cache`: what this machine's cache holds changes with every document it
+/// reads and leaves no page stale.
+fn without_cache_state(page: &str) -> String {
+    let block = Regex::new(r"(?s)(\$ satex cache\n).*?\n```").expect("valid regex");
+    block.replace_all(page, "${1}```").into_owned()
 }
 
 /// A `{{run: ...}}` transcript is real `satex` output against this
@@ -1929,7 +1943,19 @@ fn enum_list(variants: &[&str]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::linkify_citations;
+    use super::{linkify_citations, stamp_of, without_cache_state};
+
+    /// Intuition: a cache that is warm or holds other packages is the same installation, and leaves no page
+    /// stale. Pins a stamp that held "(cached)": the check of the pages skipped itself and passed.
+    #[test]
+    fn the_state_of_the_cache_is_no_part_of_the_check() {
+        let summary = "  installation TeX Live 2026, LaTeX2e 2025-11-01, 6 trees\n  format 7 definitions from /t/texmf-dist/x.ltx";
+        assert_eq!(stamp_of(summary), stamp_of(&format!("{summary} (cached)")));
+        assert_ne!(stamp_of(summary), stamp_of(&summary.replace('7', "8")));
+        let page = |stored| format!("a\n```text\n$ satex cache\n  packages {stored}\n```\nb");
+        assert_eq!(without_cache_state(&page(1)), without_cache_state(&page(2)));
+        assert_ne!(without_cache_state(&page(1)), without_cache_state(&page(1).replace('b', "c")));
+    }
 
     /// A citation inside a `{{run: ...}}` transcript ("prints `tex.web §
     /// 211` on success") must become a markdown link, exactly like the same
