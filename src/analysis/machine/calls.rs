@@ -2355,7 +2355,7 @@ impl Machine<'_> {
     /// from, which cuts a run that meets undecided choices ([`Machine::learned_cut`]).
     /// Gives what the call counts as where the tier takes it.
     pub(super) fn memo_skips(&mut self, code: &Rc<crate::engine::tex::MacroDef>) -> Option<Worth> {
-        if self.building_kernel {
+        if self.unrecorded {
             return Some(Worth::Elsewhere);
         }
         if self.teaches(code) || self.memo_codes.get(&code_id(code, &self.out.files)).is_some_and(|c| c.forked) {

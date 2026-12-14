@@ -2761,6 +2761,9 @@ pub struct Machine<'a> {
     /// installed format once it ends ([`Machine::replay_calls`]), so none is recorded on the way.
     /// What only a document's run reads is not read meanwhile ([`Machine::kernel_keys`]).
     pub(crate) building_kernel: bool,
+    /// What the run records of calls and reads is dropped: the kernel's build, and the sandbox a
+    /// written line runs in, of which only the names it defines are asked.
+    pub(crate) unrecorded: bool,
     /// Tokens the input stack currently holds, so that deep nesting of large
     /// replacement texts cannot grow without bound.
     held_tokens: usize,

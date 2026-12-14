@@ -486,12 +486,16 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// From here on nothing is recorded that only a report reads, or it is again ([`Machine::unrecorded`]).
+    pub(crate) fn record_nothing(&mut self, on: bool) {
+        (self.unrecorded, self.out.graph.vertices_only) = (on, on);
+    }
+
     /// Whether the expansion was written in the source macro's replacement
     /// text, not handed to it as an argument: its expansion reached this one.
     pub(super) fn observe_call(&mut self, sym: Sym, span: Span) {
         // The call open innermost is the one whose text the name is read from.
-        let Some(source) =
-            self.within.last().map(|&(s, _)| s).filter(|_| span != Span::default() && !self.building_kernel)
+        let Some(source) = self.within.last().map(|&(s, _)| s).filter(|_| span != Span::default() && !self.unrecorded)
         else {
             return;
         };
@@ -548,7 +552,7 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn record_calls(&mut self, name: Sym, body: &[Token]) {
-        if self.building_kernel {
+        if self.unrecorded {
             return;
         }
         // A redefinition replaces what the name calls. Without clearing, a

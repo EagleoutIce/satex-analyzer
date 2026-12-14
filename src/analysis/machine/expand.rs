@@ -830,7 +830,7 @@ impl<'a> Machine<'a> {
         if self.message_output_only(sym, &m, span) {
             return;
         }
-        if self.building_kernel && self.cfg.fast && self.expand_concrete(sym, &m, span, node) {
+        if self.unrecorded && self.cfg.fast && self.expand_concrete(sym, &m, span, node) {
             return;
         }
 

@@ -2164,6 +2164,7 @@ impl Machine<'_> {
             budget,
             format_progress: _,
             building_kernel: _,
+            unrecorded: _,
             region: _,
             guard: _,
             scan_starts: _,

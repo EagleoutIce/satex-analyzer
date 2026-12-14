@@ -59,7 +59,7 @@ impl Machine<'_> {
         let (node, met) = self.site_vertex_met(VertexTag::MacroCall, sym, span, &defs);
         // Met in the same context within a caller of the same name: added the last time. Rows
         // are kept only outside the kernel's build ([`DependencyGraph::call`]).
-        if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.building_kernel && !met) {
+        if let Some(caller) = self.within.last().map(|(name, _)| *name).filter(|_| !self.unrecorded && !met) {
             self.out.calls.add(caller, sym);
         }
         self.observe_call(sym, span);

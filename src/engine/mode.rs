@@ -502,12 +502,29 @@ impl Packing {
 /// [`Looked::adopt`] puts a copy back above both. [`Looked::peek`] is for
 /// snapshots that are compared with each other only: two of one run differ
 /// only after a write, which counted.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Looked<T> {
     value: T,
     looks: std::cell::Cell<u64>,
     /// The value at a count of looks, behind one pointer ([`Looked::shared`]).
     shared: std::cell::RefCell<Option<(u64, std::rc::Rc<T>)>>,
+}
+
+impl<T: Clone> Clone for Looked<T> {
+    fn clone(&self) -> Self {
+        Self { value: self.value.clone(), looks: self.looks.clone(), shared: self.shared.clone() }
+    }
+
+    /// In place: a list's sizes take kilobytes, and each command's start saves them.
+    fn clone_from(&mut self, other: &Self) {
+        self.value.clone_from(&other.value);
+        self.looks.set(other.looks());
+        let (mine, theirs) = (self.shared.get_mut(), other.shared.borrow());
+        let same = matches!((&*mine, &*theirs), (Some(a), Some(b)) if a.0 == b.0 && std::rc::Rc::ptr_eq(&a.1, &b.1));
+        if !same {
+            mine.clone_from(&theirs);
+        }
+    }
 }
 
 impl<T> Looked<T> {

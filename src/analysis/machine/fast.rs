@@ -412,7 +412,7 @@ impl Machine<'_> {
         // In a document: an engine input's text and an ambient name are read as their source,
         // and what a name is formed or tested for is a fact of the full machine's
         // ([`crate::analysis::observe`]), as are a case's arms.
-        if !self.building_kernel
+        if !self.unrecorded
             && (self.env.tagged(s)
                 || matches!(
                     b.meaning,
@@ -551,7 +551,7 @@ impl Machine<'_> {
             lists.stack.push(List::of(Toks::Own(Vec::new())));
         }
         lists.base = real.max(1);
-        lists.record = !self.building_kernel;
+        lists.record = !self.unrecorded;
         lists.watched = self.on_paths() || self.watched_at(self.out.steps);
         lists.room = match lists.record && !lists.watched {
             true => self.unwatched_for(self.out.steps).clamp(1, RUN_STEPS),
@@ -1718,7 +1718,7 @@ impl Machine<'_> {
                 Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
                 // tex.web § 336: an `\outer` macro in a text being absorbed is an error.
                 Tok::Cs(s) => {
-                    let outer = match self.building_kernel {
+                    let outer = match self.unrecorded {
                         true => matches!(self.env.peek(s.0).map(|b| &b.meaning), Some(Meaning::Macro(d)) if d.outer),
                         false => self.env.is_outer(s),
                     };
@@ -1942,7 +1942,7 @@ impl Machine<'_> {
     /// The meaning of `t` as TeX code reads it: in a document the read is logged ([`Env::read_meaning`]).
     fn fast_meaning(&self, t: Token) -> Option<&Meaning> {
         let s = self.fast_sym(t)?;
-        let b = if self.building_kernel { self.env.peek(s.0) } else { self.env.read_meaning(s) };
+        let b = if self.unrecorded { self.env.peek(s.0) } else { self.env.read_meaning(s) };
         b.filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
     }
 
@@ -1955,7 +1955,7 @@ impl Machine<'_> {
 
     /// The register `storage`'s binding as TeX code reads its value, logged in a document ([`Env::read_value`]).
     fn fast_value(&self, storage: crate::engine::tex::Sym) -> Option<&crate::engine::env::Binding> {
-        let b = if self.building_kernel { self.env.peek(storage.0) } else { self.env.read_value(storage) };
+        let b = if self.unrecorded { self.env.peek(storage.0) } else { self.env.read_value(storage) };
         b.filter(|b| b.certain && b.may.is_none())
     }
 
@@ -1987,7 +1987,7 @@ impl Machine<'_> {
             }
         };
         // What the number's first token is read as ([`Machine::scan_int`]).
-        if !self.building_kernel {
+        if !self.unrecorded {
             self.probe_scans(t, "number");
         }
         // § 442: `'` octal, `"` hexadecimal digits (`A`-`F` of category 11 or 12).

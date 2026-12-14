@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Machine};
+use satex::engine::builtins::OccKind;
 use satex::project::config::{Cache, Config};
 
 /// FNV-1a of a byte string: a short stand-in for a serialized graph in a row.
@@ -867,4 +868,29 @@ fn effects_kept_up_to_a_look_or_with_open_groups_agree() {
     let low = |cfg: &mut Config| cfg.limits.call_memo_steps = 5;
     let of = |fast| run_set("look", &source, fast, low);
     agree_of("look", of(true), of(false));
+}
+
+/// Intuition: a line written to the `.aux` runs in a sandbox that is asked only for the names it
+/// defines, so it records nothing else, and the tier forms and tests names there too. Pins a key
+/// lost or invented that way: names built by `\csname` and a nested call, defined in one arm of a
+/// test, defined by an earlier line, and counted by a loop.
+#[test]
+fn names_a_written_line_defines_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = r"\makeatletter
+\newcommand\put@line[1]{\immediate\write\@auxout{#1}}\newcount\n
+\def\keep@two#1#2{\expandafter\xdef\csname k@\ifx a#1a\else b\fi @#2\endcsname{#1}}
+\def\keep@once#1{\@ifundefined{o@#1}{\expandafter\gdef\csname o@#1\endcsname{}}{\expandafter\gdef\csname t@#1\endcsname{}}}
+\def\keep@all#1{\n=0 \loop\ifnum\n<3 \advance\n 1 \expandafter\gdef\csname l@#1\romannumeral\n\endcsname{}\repeat}
+\newcommand\mine[1]{\put@line{\string\keep@two{a}{#1}}\put@line{\string\keep@once{#1}}\put@line{\string\keep@all{#1}}}
+\newcommand\see[1]{\@nameuse{k@a@#1}\@nameuse{o@#1}\@nameuse{l@#1ii}}
+\makeatother";
+    let body = "\\mine{one}\\mine{two}\\mine{one}\\see{one}\\see{three}\\section{S}\\label{sec:s}\\ref{sec:s}\\cite{x}";
+    agree("writtennames", &doc(pre, body));
+    let a = run("writtennames", &doc(pre, body), true);
+    let keys: Vec<&str> =
+        a.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label).map(|o| o.key.as_str()).collect();
+    assert!(["one", "two", "sec:s"].iter().all(|k| keys.contains(k)), "{keys:?}");
 }

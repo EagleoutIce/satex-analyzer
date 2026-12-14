@@ -516,9 +516,11 @@ impl<'a> Machine<'a> {
         self.format_progress = Some(self.input.len() - 1);
         let job_lists = self.lists_state();
         // The kernel's graph and call graphs are dropped below, cached or not: build only the vertices.
-        (self.building_kernel, self.out.graph.vertices_only) = (true, true);
+        self.building_kernel = true;
+        self.record_nothing(true);
         self.run();
-        (self.building_kernel, self.out.graph.vertices_only) = (false, false);
+        self.building_kernel = false;
+        self.record_nothing(false);
         (self.limits, self.cfg) = own;
         let read = self.out.plugins.take_asked();
         // A kernel cut short leaves its files open: the format ends where the cut was, and the

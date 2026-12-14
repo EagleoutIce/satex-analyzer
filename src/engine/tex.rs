@@ -2261,6 +2261,25 @@ impl Mouth {
         line.contains(&LINE_OR).then(|| line.split(|&c| c == LINE_OR).map(|s| s.iter().collect()).collect())
     }
 
+    /// Whether [`Mouth::next_with`] takes one character next, inside a line, and gives it as a
+    /// letter, other character or space: no escape, no stand-in for text not known, no line's start.
+    pub fn types_next(&self, cats: &CatcodeTable) -> bool {
+        /// The stand-ins for unknown text are private use characters.
+        const PRIVATE: char = '\u{E000}';
+        self.col != 1
+            && self.force_eof.is_none()
+            && self.reduced.is_none()
+            && self.peek_at(0).is_some_and(|c| {
+                c < PRIVATE
+                    && !cats.is_unknown(c)
+                    && match cats.get(c) {
+                        Catcode::Letter | Catcode::Other => true,
+                        Catcode::Space => self.state == LineState::Middle && !self.line_ends_at(self.pos),
+                        _ => false,
+                    }
+            })
+    }
+
     /// Reads the line at the mouth's place as `text`. The text is copied for
     /// this mouth alone; the line count stays, so later lines keep their numbers.
     pub fn put_line(&mut self, text: &str) {

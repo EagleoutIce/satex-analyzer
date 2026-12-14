@@ -1076,7 +1076,11 @@ fn sandbox_run(m: &mut Machine, text: &str) -> Vec<String> {
         if fragment {
             m.out.preamble = Some(Box::new((m.env.snapshot(), (*m.catcodes).clone())));
         }
-        let sandbox = Machine::sandbox(m.base_cfg, &m.out, crate::analysis::probe::State::Preamble).map(Box::new);
+        let mut sandbox = Machine::sandbox(m.base_cfg, &m.out, crate::analysis::probe::State::Preamble).map(Box::new);
+        // Only the names a line defines are asked for.
+        if let Some(sandbox) = &mut sandbox {
+            sandbox.record_nothing(true);
+        }
         if fragment {
             m.out.preamble = None;
         }

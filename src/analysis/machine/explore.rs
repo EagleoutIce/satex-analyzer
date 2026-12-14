@@ -4511,7 +4511,7 @@ fn may_be_certain(m: &Meaning) -> bool {
 /// Commands whose run makes no choice ([`Machine::explore_command`] runs them with no start).
 impl Machine<'_> {
     /// Whether the command on top of a list makes no choice: a `\relax`, characters in horizontal
-    /// mode, a macro call whose arguments lie whole and concrete in the list, `\let` or `\def`
+    /// mode (also typed in a file), a macro call whose arguments lie whole and concrete in the list, `\let` or `\def`
     /// whose operands lie there, or a count register set or changed by a number written in digits
     /// that ends in the list. Its meanings and operands are certain and
     /// nothing is pending on it, so the main loop needs no start to rerun it from.
@@ -4522,7 +4522,10 @@ impl Machine<'_> {
             Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos..).filter(|t| !t.is_empty()),
             _ => None,
         };
-        let head = top.map(|t| t[0]).or_else(|| self.token_ahead());
+        // Plain text typed in a file: a character reads no further than itself.
+        let typed = matches!(self.input.last(), Some(Frame::File { mouth, .. })
+            if mouth.types_next(&self.catcodes) && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL));
+        let head = top.map(|t| t[0]).or_else(|| if typed { None } else { self.token_ahead() });
         if let Some(s) = head.and_then(|t| t.cs())
             && !self.certain_meaning(s).is_some_and(may_be_certain)
         {
@@ -4546,6 +4549,9 @@ impl Machine<'_> {
             || self.math_operand.is_some()
         {
             return false;
+        }
+        if typed {
+            return true;
         }
         // Most heads and their operands stand in the list on top: a copy across frames only where
         // the top list ends before an operand that needs reading (a call whose arguments follow it).
