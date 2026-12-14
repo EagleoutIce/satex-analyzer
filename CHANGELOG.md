@@ -30,6 +30,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Typing a math command like `\su` in text lists it again while a run is busy.** The list kept from the last answer has no edit range for a math command, and the page threw. Taking it now writes the math's delimiters around it as the fresh answer does.
 - `fix` **A math command is set in math only where the text needs it.** Taking `\sum` in text writes `\(\sum\)`, inside a formula `\sum`, also from a list kept while a run is busy. Before, a formula got a second pair of delimiters and a stray backslash.
 - `fix` **The shown file's findings no longer wait for other files.** An input file that the document stopped reading runs on its own afterwards, and gives way to anything you ask.
+- `fix` **Documents analyzed at the same time share their package caches.** Both stored a package, yet the next run of one could miss its part and read the package again. The report stayed right, only time was lost.
 - `fix` **The playground ships the package caches its examples use.** The site build lost some of them, so TikZ, beamer and others were read again in the browser.
 - `fix` **The buttons over a forest node stay in place.** A feature model's toggles appear beside them and no longer push another button under the pointer.
 - `fix` **Bold text typed on the page has the page's size.** A letter missing from the page's bold font was drawn up to 5 % too large.

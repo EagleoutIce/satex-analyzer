@@ -2790,6 +2790,10 @@ impl Machine<'_> {
                         }
                     }
                     let mut want = resume;
+                    // `at` and the nodes that stand for the same read as it: they began where it did,
+                    // fit that state too and end on its line. Two runs that stored at once left such
+                    // copies, each with its own document's rest below.
+                    let mut alike: Vec<Option<u32>> = vec![at];
                     // A tree keyed on the streams reads them: a recording around this load takes
                     // that on, and so does a rerun that skips the load ([`Machine::rejoin`]).
                     let adopting = self.package_capture.is_some();
@@ -2804,8 +2808,8 @@ impl Machine<'_> {
                         // node that resumed a recording on the line `at` ends on (or the one asked
                         // for): such a node keys all it read where it resumed, so a segment over a
                         // line with a nested load in it goes on where a read of that line went on.
-                        let own =
-                            children.get(&at).into_iter().flatten().filter(|&&k| tree.nodes[k as usize].resume == want);
+                        let below = alike.iter().filter_map(|k| children.get(k)).flatten();
+                        let own = below.filter(|&&k| tree.nodes[k as usize].resume == want);
                         let line = want.or(at.map(|k| tree.nodes[k as usize].end.line));
                         let resumes = line.and_then(|l| resuming.get(&l)).into_iter().flatten().rev();
                         // Each reads on past the line: the chain never comes back to it.
@@ -2821,9 +2825,10 @@ impl Machine<'_> {
                         let mut chosen = None;
                         // A node that resumed a recording is keyed by the state where it resumed.
                         let mut resumed: Option<Before> = None;
-                        for k in candidates {
+                        let restarts = |node: &Node| node.resume.is_some() && at != parent;
+                        for (i, &k) in candidates.iter().enumerate() {
                             let node = &tree.nodes[k as usize];
-                            let restart = node.resume.is_some() && at != parent;
+                            let restart = restarts(node);
                             if restart && resumed.is_none() {
                                 resumed = Some(self.unnoted(|m| m.before_state()));
                             }
@@ -2852,6 +2857,14 @@ impl Machine<'_> {
                                 reason = Some("the run could not afford it within its budgets".into());
                                 break 'chain;
                             }
+                            // Asked before the segment changes the state they begin in.
+                            let same = |j: &u32| {
+                                let other = &tree.nodes[*j as usize];
+                                children.contains_key(&Some(*j))
+                                    && (other.end, restarts(other)) == (node.end, restart)
+                                    && self.unnoted(|m| m.segment_fits(other, &base)).is_ok()
+                            };
+                            let beside: Vec<u32> = candidates[i + 1..].iter().copied().filter(same).collect();
                             let files = self.out.files.len();
                             let applied = self.unnoted(|m| m.apply_segment(node, span, &moved, from, o, c, a));
                             match applied {
@@ -2862,6 +2875,7 @@ impl Machine<'_> {
                                         written.clear();
                                     }
                                     written.extend(marks);
+                                    alike = std::iter::once(k).chain(beside).map(Some).collect();
                                     chosen = Some(k);
                                     break;
                                 }
@@ -2891,7 +2905,7 @@ impl Machine<'_> {
                     // From the file's start (line 0) where no segment fit before the cut.
                     let line = want.or(at.map(|k| tree.nodes[k as usize].end.line)).or(Some(0));
                     gap = line.and_then(|l| {
-                        let later = children.get(&at).into_iter().flatten();
+                        let later = alike.iter().filter_map(|k| children.get(k)).flatten();
                         later.filter_map(|&k| tree.nodes[k as usize].resume.filter(|&r| r > l)).min()
                     });
                 }
@@ -5947,6 +5961,45 @@ mod tests {
             let run = analyze(&dir, PLAIN);
             assert_eq!(state_of(&run, "guard").as_deref(), Some("cached"), "{:?}", run.package_caches);
             assert_eq!(facts(&run), facts(&first));
+        }
+    }
+
+    /// Two runs read a package at once: neither finds the other's segments, so the tree holds the
+    /// lines both read alike twice, each copy with one document's rest below it. Both copies fit
+    /// either document, so a later run goes on below both. Bug pinned: it went on below the newest
+    /// alone, and the document of the other read the package again though its rest was stored.
+    #[test]
+    fn documents_that_store_a_package_at_once_are_both_served() {
+        if !installed() {
+            return;
+        }
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = project("at-once");
+        let direct = [PLAIN, FLAGGED].map(|doc| facts(&analyze(&dir, doc)));
+        let dir = project("at-once");
+        let first = analyze(&dir, PLAIN);
+        let path = cache_of(&first, "guard").expect("a cache for guard");
+        // The second run finds no cache, and the first one's is there when it stores.
+        let theirs = std::fs::read(&path).expect("the cache");
+        std::fs::remove_file(&path).expect("removed");
+        let once = std::cell::Cell::new(false);
+        let at = path.clone();
+        let _hooked = hook(move |file: &Path| {
+            if file == at && !once.replace(true) {
+                std::fs::write(file, &theirs).expect("written");
+            }
+        });
+        let second = analyze(&dir, FLAGGED);
+        drop(_hooked);
+        assert_eq!(state_of(&second, "guard").as_deref(), Some("stored"), "{:?}", second.package_caches);
+        let stored = std::fs::read(&path).expect("the cache");
+        let file: CacheFile = postcard::from_bytes(&stored).expect("the cache decodes");
+        let firsts = file.trees[0].nodes.iter().filter(|n| n.parent.is_none()).count();
+        assert_eq!((file.trees.len(), firsts), (1, 2), "one tree with a chain of each run");
+        for (doc, direct) in [PLAIN, FLAGGED].iter().zip(direct) {
+            let run = analyze(&dir, doc);
+            assert_eq!(state_of(&run, "guard").as_deref(), Some("cached"), "{:?}", run.package_caches);
+            assert_eq!(facts(&run), direct);
         }
     }
 
