@@ -367,7 +367,7 @@
         },
         "rejoin_steps": {
           "default": 524288,
-          "description": "the fewest steps left of the last run for which a run looks for a state to go on from. Comparing states costs more than a shorter rest. 0: always look",
+          "description": "the fewest steps left of the last run for which a run looks for a state to go on from. Comparing states costs more than a shorter rest. 0: always look, as the language server and `--watch` do",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

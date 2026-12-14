@@ -631,6 +631,7 @@ impl<'a> Machine<'a> {
         // The clock starts once the first run has its kernel in place.
         // Package caching is one-time work, no part of the budget ([`Analysis::caching`]).
         (checkpoints.build_started, checkpoints.build_caching) = (None, std::time::Duration::ZERO);
+        checkpoints.least = if keep { 0 } else { cfg.cache.rejoin_steps };
         let elapsed = |c: &Checkpoints| {
             c.build_started.map_or(std::time::Duration::ZERO, |s| s.elapsed()).saturating_sub(c.build_caching)
         };

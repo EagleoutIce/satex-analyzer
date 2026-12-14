@@ -187,6 +187,8 @@ pub(super) struct Taking<'a> {
     /// only in what came after.
     pub(super) since: (u64, usize, u32),
     pub(super) parted: provisional::Parted,
+    /// [`Checkpoints::least`].
+    least: u64,
     /// Where this run's state first equals the last run's (see [`Checkpoints::converged`]).
     converged: Option<(String, u32, u64)>,
     /// The last run's end with this run's facts before the meeting line: this run's end.
@@ -613,7 +615,7 @@ impl Machine<'_> {
         let Some(old) = old.pop() else { return };
         if taking.prior.end.is_none() && self.cfg.cache.rejoin {
             let ahead = skippable(&taking.prior.stale, old.machine.out.steps);
-            if ahead < self.cfg.cache.rejoin_steps {
+            if ahead < taking.least {
                 taking.prior.stale.clear();
                 return;
             }
@@ -1596,6 +1598,10 @@ pub struct Checkpoints<'a> {
     /// later run does not: it reads build files this run read otherwise, and the rest of this
     /// run, kept, is a second run in memory.
     pub meet: bool,
+    /// The fewest steps of the last run left to skip for which a run looks for a way into it: none
+    /// in a process that stays, whose placed states serve the next edits too. A run that ends
+    /// the process has only its own steps to save (`cache.rejoin_steps`, [`Machine::build`]).
+    pub(super) least: u64,
     /// The last build run's kept effects, for its rerun ([`super::calls::MemoCarry`]).
     pub(super) memo_carry: Option<Rc<super::calls::MemoCarry>>,
 }
@@ -1689,6 +1695,7 @@ impl<'a> Checkpoints<'a> {
             defer_drops: false,
             buried: None,
             meet: true,
+            least: 0,
             memo_carry: None,
             unpacked: 0,
         }
@@ -1827,7 +1834,7 @@ impl<'a> Checkpoints<'a> {
             !end.out.facts.absent.iter().filter_map(|a| name(a)).any(|a| wrote.contains(&a))
         };
         // The most a rejoin can skip lies between the last run's states ahead.
-        let worth = old.first().map_or(0, |c| skippable(&old, c.machine.out.steps)) >= self.cfg.cache.rejoin_steps;
+        let worth = old.first().map_or(0, |c| skippable(&old, c.machine.out.steps)) >= self.least;
         if let Some(end) = self.end.as_ref().filter(|e| !self.meet && self.cfg.cache.rejoin && worth && read(e)) {
             let files = &end.out.files;
             let loose = |f: FileId| files.get(usize::from(f)).is_some_and(|f| end.out.build_file(Path::new(&f.path)));
@@ -1908,6 +1915,7 @@ impl<'a> Checkpoints<'a> {
             used: None,
             since: (m.env.assignments, m.env.journal_len(), m.out.facts.text.at.len() as u32),
             parted: (m.source_progress, m.env.group_ids().0, m.env.assignments),
+            least: self.least,
             provisional: self.hooks.provisional.take().map(|then| (id, Rc::from(source), then)),
             rejoined: None,
             skipped: 0,
@@ -2066,7 +2074,7 @@ impl<'a> Checkpoints<'a> {
     fn plant(&mut self, change: &Change, old: &[Checkpoint<'a>], log: &[crate::project::overlay::Read]) -> bool {
         let Some(last) = self.list.last() else { return false };
         // Placing runs the text around the edit twice: it pays only for a long rest.
-        if self.steps.saturating_sub(last.machine.out.steps) < self.cfg.cache.rejoin_steps {
+        if self.steps.saturating_sub(last.machine.out.steps) < self.least {
             return false;
         }
         // The last one that holds stands on the line before the edit's (or on it): no line start
@@ -2143,6 +2151,7 @@ impl<'a> Checkpoints<'a> {
             used: None,
             since: (m.env.assignments, m.env.journal_len(), m.out.facts.text.at.len() as u32),
             parted: (m.source_progress, m.env.group_ids().0, m.env.assignments),
+            least: self.least,
             provisional: None,
             rejoined: None,
             skipped: 0,

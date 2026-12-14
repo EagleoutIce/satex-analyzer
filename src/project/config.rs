@@ -2237,7 +2237,8 @@ pub struct Cache {
     /// The fewest steps of the last run that may be left to skip for a run to look for a way into
     /// it: comparing two states, numbering a rerun's vertices as the last run's and running the old
     /// text again around an edit each cost by the state's size, which the steps saved must pay for.
-    /// 0: always look.
+    /// 0: always look. The language server and `--watch` always do: states placed around an edit
+    /// serve the next ones there.
     pub rejoin_steps: u64,
     /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
     /// (its reads and its effect, in segments) and served where the state agrees with what it read.
