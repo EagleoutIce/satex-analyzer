@@ -12,7 +12,7 @@ SaTeX merges `satex.yaml` layers, later ones winning:
 4. `--config FILE`,
 5. `--set PATH=VALUE` (repeatable, e.g. `--set limits.memory=8GiB`).
 
-Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). A layer that does not fit the schema is skipped. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address and no port: such a setting says "only your own config sets it" below, works in 2, 4 and 5, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
+Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). A layer that does not fit the schema is skipped. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 4 and 5, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
 
 Rule settings (`lints`, `lint_off`) belong to the [lint rules](lints.md). The `lsp` and `completion` keys belong to the [language server](lsp.md). `limits` is explained [below](#configurable-limits-for-the-analysis).
 
@@ -867,7 +867,7 @@ compile:  # what satex compile runs and shows
     #! example: an unchanged picture is included from its extern, its code not run again
   memoize_pictures: 5  # with memoize on, the satex build loads memoize itself for a pdfLaTeX document with at least this many TikZ pictures, none with a reference, a page position or overlays. Its memos go to JOB.memo.dir. 0: never
     #! affects: speed
-  formats: 10  # preamble formats the satex build keeps in satex's cache (cache.dir, else .satex-build), the last used. A project keeps its last two, so a preamble switched back to finds its format
+  formats: 10  # preamble formats the satex build keeps in satex's cache (cache.dir, else .satex-build), the last used. A project keeps its last two, so a preamble switched back to finds its format. Only your own config sets it
     #! affects: speed
   skip: true  # a watch skips a rebuild where the analysis proves pdfTeX reads no changed byte: an edit inside a comment or a run of skipped spaces of the main file. Without an analysis of the built text the watch makes one, while that is cheaper than a build
     #! affects: speed
@@ -1375,7 +1375,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   checkpoint_memory: 1GiB  # most memory the saved states for reruns may copy together. Past it every other one goes. 0 = only their number bounds them
     #! affects: memory, speed
     #! example: `checkpoint_memory: 256MiB` for a long document on a small machine, reruns then resume further back
-  checkpoint_disk: 4GiB  # most the saved states kept on disk for the next run from the command line may take together, in the cache directory. The least recently used document's go first. 0 = none on disk
+  checkpoint_disk: 4GiB  # most the saved states kept on disk for the next run from the command line may take together, in the cache directory. The least recently used document's go first. 0 = none on disk. Only your own config sets it
     #! affects: speed
     #! example: `checkpoint_disk: 0` keeps no states on disk, a command-line run after an edit then runs the whole document
   checkpoint_disk_steps: 2097152  # a run's saved states are kept on disk from this many steps on, those served from caches counted. A shorter run takes less time than writing them and reading them back
@@ -1399,7 +1399,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   threads: 0  # threads for walking the project's files, 0 lets satex choose. The analysis itself uses one
     #! affects: speed
     #! example: `threads: 1` keeps the walk on one core
-  cache_size: 2GiB  # most disk the caches may take, the least recently used go first. 0 for no bound
+  cache_size: 2GiB  # most disk the caches may take, the least recently used go first. 0 for no bound. Only your own config sets it
     #! affects: speed
     #! example: `cache_size: 500MiB` keeps fewer packages ready
   steps: 4000000000  # how many tokens the document may run through before the run stops. Raise it for huge documents

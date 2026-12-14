@@ -615,7 +615,7 @@
         },
         "formats": {
           "default": 10,
-          "description": "preamble formats the satex build keeps in satex's cache (cache.dir, else .satex-build), the last used. A project keeps its last two, so a preamble switched back to finds its format",
+          "description": "preamble formats the satex build keeps in satex's cache (cache.dir, else .satex-build), the last used. A project keeps its last two, so a preamble switched back to finds its format. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3240,7 +3240,7 @@
         },
         "cache_size": {
           "default": "2.0 GiB",
-          "description": "most disk the caches may take, the least recently used go first. 0 for no bound",
+          "description": "most disk the caches may take, the least recently used go first. 0 for no bound. Only your own config sets it",
           "type": "string",
           "x-affects": [
             "speed"
@@ -3400,7 +3400,7 @@
         },
         "checkpoint_disk": {
           "default": "4.0 GiB",
-          "description": "most the saved states kept on disk for the next run from the command line may take together, in the cache directory. The least recently used document's go first. 0 = none on disk",
+          "description": "most the saved states kept on disk for the next run from the command line may take together, in the cache directory. The least recently used document's go first. 0 = none on disk. Only your own config sets it",
           "type": "string",
           "x-affects": [
             "speed"

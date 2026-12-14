@@ -382,6 +382,7 @@ pub struct Limits {
         /// What the checkpoints kept on disk for the next process may take together, in the cache
         /// directory: a run from the command line then resumes after an edit as one in the editor
         /// does. The least recently used document's go first.  Zero keeps none on disk.
+    #[serde(serialize_with = "user_only")]
     pub checkpoint_disk: bytesize::ByteSize = bytesize::ByteSize::gib(4),
         /// The steps of a run, those served from caches among them, from which on its checkpoints
         /// are kept on disk: writing and reading them back takes longer than a shorter run.
@@ -407,6 +408,7 @@ pub struct Limits {
     pub threads: usize = 0,
         /// How much the caches in the cache directory may take together;
         /// the least recently used go first.  Zero lifts the bound.
+    #[serde(serialize_with = "user_only")]
     pub cache_size: bytesize::ByteSize = bytesize::ByteSize::gib(2),
 }
 }
@@ -750,6 +752,7 @@ pub struct CompileConfig {
     pub memoize_pictures: usize,
     /// Preamble formats the `satex` build keeps in the cache (`cache.dir`, else `.satex-build`),
     /// the last used ones. A project keeps its last two (a preamble switched back to).
+    #[serde(serialize_with = "user_only")]
     pub formats: usize,
     /// A watch skips a rebuild where the analysis proves pdfTeX reads no changed byte: an edit
     /// inside a comment or a run of skipped spaces of the main file (the incremental plugins).
@@ -4147,7 +4150,8 @@ const USER_ONLY: &str = "\0user only";
 /// `#[serde(serialize_with = "user_only")]` on a setting: a project's `satex.yaml`, maybe someone
 /// else's, does not set it, only the user's own config, `--config` and `--set` do. Every setting
 /// that names a program, a file satex writes, a folder of its caches, a network address or a port
-/// has it, and every switch that reaches the network or starts a background process.
+/// has it, every switch that reaches the network or starts a background process, and every bound
+/// past which caches that other projects share are deleted.
 pub(crate) fn user_only<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
     if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { value.serialize(serializer) }
 }
@@ -4184,6 +4188,18 @@ enum Layer {
     Project,
 }
 
+/// Whether the setting at `path` already is what `value` says, however written (`4GiB`, `4.0 GiB`).
+fn changes_nothing(base: &serde_yaml_ng::Value, path: &str, value: &serde_yaml_ng::Value) -> bool {
+    let with = |value: Option<&serde_yaml_ng::Value>| {
+        let mut tree = base.clone();
+        if let (Some(value), Some(map)) = (value, tree.as_mapping_mut()) {
+            set_nested(map, &path.split('.').collect::<Vec<_>>(), value.clone());
+        }
+        serde_yaml_ng::from_value::<Config>(tree).ok().and_then(|cfg| serde_yaml_ng::to_value(cfg).ok())
+    };
+    with(Some(value)).is_some_and(|new| Some(new) == with(None))
+}
+
 /// Parts the [`user_only`] settings of `tree` ([`read_config_value`]) from the rest, at the top and
 /// in each `profiles` block. [`Layer::UserOnly`] keeps them alone. [`Layer::Project`] takes them
 /// out and returns the paths refused. One with the value in effect in
@@ -4209,7 +4225,7 @@ fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, 
                 if keep {
                     return true;
                 }
-                if current != Some(&*value) {
+                if current != Some(&*value) && !changes_nothing(top, &path, value) {
                     refused.push(shown);
                 }
                 return false;

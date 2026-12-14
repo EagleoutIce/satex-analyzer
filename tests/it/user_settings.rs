@@ -262,6 +262,14 @@ fn a_project_that_ignores_other_configs_keeps_what_only_the_user_sets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The settings by which one project could delete caches of the others are the user's own.
+#[test]
+fn the_bounds_of_shared_caches_are_the_users_own() {
+    for key in ["limits.cache_size", "limits.checkpoint_disk", "compile.formats", "cache.dir"] {
+        assert!(user_keys().iter().any(|k| k == key), "{key}");
+    }
+}
+
 /// No test reads the developer's own config: each goes through the test support, which names an
 /// empty one. Pins: tests relied on `ignore_other_configs` for that, those without it did not.
 #[test]
