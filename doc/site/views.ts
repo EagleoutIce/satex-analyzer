@@ -4073,7 +4073,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   };
   /** Completion lists the playground answers from while the worker is busy (playground.js `completions`). */
   type Completion = { label: string; detail?: string; filterText?: string; sortText?: string; insertText?: string; insertTextFormat?: number; textEdit?: { newText: string };
-    additionalTextEdits?: unknown[]; args?: string; math?: boolean; doc?: string; data?: { math?: boolean; args?: string | null; doc?: string; prior?: string };
+    additionalTextEdits?: unknown[]; args?: string; math?: boolean; kept?: boolean; doc?: string; data?: { math?: boolean; wrap?: [string, string]; args?: string | null; doc?: string; prior?: string };
     labelDetails?: { detail?: string; description?: string } };
   /** A command's snippet from its argument letters (`m` mandatory, `o` optional, `s` star: the lean scope's `args`), as the
    * server writes one: a mandatory argument `{}` with a field, what may be left out (`[…]`, the star) left to the writer.
@@ -4114,6 +4114,19 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     text += snip.slice(last);
     return { text, caret: first ?? zero ?? text.length };
+  };
+  /** The text of command item `i` after its `\\`, without the math delimiters the server wrote for the place it was asked at. */
+  const bare = (i: Completion): string => {
+    const raw = i.insertText ?? i.textEdit?.newText ?? i.label, [open, close] = i.data?.wrap ?? ['', ''];
+    return open && raw.startsWith(`${open}\\`) && raw.endsWith(`$0${close}`) ? raw.slice(open.length + 1, -close.length - 2) : raw;
+  };
+  /** The snippet that sets math command `i` in math (`\\(\\sum$0\\)`), written over its `\\` too, or null where the plain name
+   * goes in. `math`: whether the text now at the `\\` is in math. In text a math-only command is wrapped, unless a list
+   * made for this very place (not `kept`) came without delimiters: the run has math there. */
+  const mathWrap = (i: Completion, math: boolean): string | null => {
+    if (math || !i.data?.wrap && !(i.kept && (i.math ?? i.data?.math))) return null;
+    const [open, close] = i.data?.wrap ?? ['\\(', '\\)'];
+    return `${open}\\${bare(i)}$0${close}`;
   };
   /** Whether taking item `i` leaves the caret in a braced first argument (`usepackage{$1}`, `textbf{${1:text}}`): its
    * completion (packages, files, environments, labels) opens there at once, whatever the command. */
@@ -4216,7 +4229,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     const have = new Set((served ?? []).map((i) => i.label)), both = [...(served ?? []), ...(names ?? []).filter((n) => !have.has(n.label))];
     // what the server said of a name last, else a name in force's snippet from its `args`
     const filled = (i: Completion) => { i = recall(memo, i); const s = !i.insertText && snippet(i.label, i.args); return s ? { ...i, insertText: s, insertTextFormat: 2 } : i; };
-    return served || names ? both.map(({ textEdit, sortText: _, ...i }) => filled(textEdit ? { ...i, insertText: i.insertText ?? textEdit.newText } : i)) : null;
+    return served || names ? both.map(({ textEdit, sortText: _, ...i }) => ({ ...filled(textEdit ? { ...i, insertText: bare({ ...i, textEdit }) } : i), kept: true })) : null;
   };
   /** The selection of a list refreshed under the person's eyes: the item of the same label, else the first. */
   const reselect = (items: Completion[], label: string | undefined) => Math.max(0, label == null ? 0 : items.findIndex((i) => i.label === label));
@@ -4247,6 +4260,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { followRows, rowsWin, rowsOf, complete: { rank, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { followRows, rowsWin, rowsOf, complete: { rank, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;

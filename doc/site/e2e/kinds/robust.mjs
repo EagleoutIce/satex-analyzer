@@ -54,7 +54,7 @@ async function table(p, sc, res) {
   await start(p, sc);
   const t0 = await text(p);
   const opened = () => p.until(`(self.__e2eOpen ??= self.satexOpen(${J({ widget: 'table', at: sc.at, k: sc.k ?? 1 })}).then((v) => (self.__e2eOpen = null, v))) && document.querySelector('dialog.sd-dialog[open]')`, 120000);
-  const apply = async () => { await p.eval(`document.querySelector('dialog.sd-dialog[open] .sd-primary')?.click()`); await sleep(300); return written(p, t0, 6000); };
+  const apply = async () => { await p.eval(`document.querySelector('dialog.sd-dialog[open] footer .sd-primary')?.click()`); await sleep(300); return written(p, t0, 6000); };
   if (!await opened()) throw new Error('the table dialog did not open');
   await sleep(800);
   await p.shot(`${sc.name}-dialog.png`);

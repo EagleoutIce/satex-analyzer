@@ -8134,6 +8134,23 @@ fn a_math_command_completed_in_text_is_set_in_math() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A math command typed whole in text is still set in math: the run has read it by then, TeX's inserted `$` set
+/// it and the rest of the paragraph in math, which says nothing of the place it was typed at. Nor does a formula
+/// that ended before it.
+#[test]
+fn a_math_command_typed_whole_in_text_is_set_in_math() {
+    let lines = ["Let's look at \\sum and more", "In \\(x\\) the \\sum", "Then \\(y\\) \\sum"];
+    let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\n\\end{{document}}\n", lines.join("\n\n"));
+    let (mut server, uri, _, dir) = open_loaded("wrap-whole", &text);
+    for (i, line) in lines.iter().enumerate() {
+        let col = line.find("\\sum").unwrap() + "\\sum".len();
+        let (sum, _) = completed_edit(&mut server, &uri, 2 + 2 * i as u32, col as u32, "sum");
+        assert_eq!(sum, "\\(\\sum$0\\)", "{line}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Plain TeX defines no `\(`, and a LaTeX file that sets its formulas with `$` alone keeps to it: a math
 /// command completed in text there is set in `$…$`. `completion.wrap_math: false` leaves it as typed.
 /// Pins the LaTeX spelling written into a plain TeX file, where it is undefined.

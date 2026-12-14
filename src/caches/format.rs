@@ -676,15 +676,30 @@ pub(crate) struct StoreLock(#[allow(dead_code)] std::fs::File);
 
 impl StoreLock {
     pub(crate) fn try_take(target: &Path) -> Option<StoreLock> {
+        Self::take(target, std::time::Duration::ZERO)
+    }
+
+    /// The lock, a holder waited for up to `wait`: a package's store adds this run's variant to the file,
+    /// which another instance storing its own there does not do for it.
+    pub(crate) fn take(target: &Path, wait: std::time::Duration) -> Option<StoreLock> {
         // Read and write, not append: Windows locks only a handle opened so.
         let file =
             std::fs::File::options().read(true).write(true).create(true).truncate(false).open(lock_for(target)).ok()?;
-        match file.try_lock() {
-            Ok(()) => {}
-            // The browser's file system has no locks, and no other instance writes to it.
-            Err(std::fs::TryLockError::Error(e))
-                if cfg!(target_os = "emscripten") && e.kind() == std::io::ErrorKind::Unsupported => {}
-            Err(_) => return None,
+        let since = std::time::Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                // The browser's file system has no locks, and no other instance writes to it.
+                Err(std::fs::TryLockError::Error(e))
+                    if cfg!(target_os = "emscripten") && e.kind() == std::io::ErrorKind::Unsupported =>
+                {
+                    break;
+                }
+                Err(std::fs::TryLockError::WouldBlock) if since.elapsed() < wait => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => return None,
+            }
         }
         Some(StoreLock(file))
     }
@@ -1241,6 +1256,25 @@ mod tests {
     use super::*;
     use crate::engine::tex::{Catcode, Tok, Token};
     use crate::engine::value::Value;
+
+    /// A store waits for another instance storing in the same file, then adds its own variant: dropped, the site's
+    /// build shipped no pgfcore for slides.tex, whose run met another example's store, and the browser built it.
+    #[test]
+    fn a_store_lock_held_elsewhere_is_waited_for() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/scratch/store-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("package-x.postcard");
+        let held = StoreLock::try_take(&target).expect("free");
+        assert!(StoreLock::try_take(&target).is_none(), "held");
+        std::thread::scope(|s| {
+            let waiter = s.spawn(|| StoreLock::take(&target, std::time::Duration::from_secs(30)).is_some());
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(held);
+            assert!(waiter.join().unwrap(), "taken once its holder is done");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A build lock another holder keeps is waited on only for the bound, then the run builds
     /// alone. A blocking wait counted toward no budget: a stopped builder hung every later run.

@@ -3326,11 +3326,11 @@ fn wrap_math(
     typed: &str,
     items: &mut [CompletionItem],
 ) {
-    if !text_around(analysis, doc, file, pos) {
+    let start = Pos::new(pos.line, pos.col.saturating_sub(typed.chars().count() as u32 + 1));
+    if !text_around(analysis, doc, file, start, pos) {
         return;
     }
     let (open, close) = crate::linter::shared::inline_math(analysis, doc.body());
-    let start = Pos::new(pos.line, pos.col.saturating_sub(typed.chars().count() as u32 + 1));
     let range = Range { start: to_lsp(doc, start), end: to_lsp(doc, pos) };
     for it in items.iter_mut().filter(|i| i.data.as_ref().is_some_and(|d| d["math"] == true)) {
         let body = it.insert_text.take().unwrap_or_else(|| it.label.clone());
@@ -3344,23 +3344,36 @@ fn wrap_math(
     }
 }
 
-/// Whether the run set the characters next to `pos` in `file` in text: the last one before and the first one
-/// after it in the same paragraph of `doc`, those it set at all, each in a known mode. None of them is text too.
-fn text_around(analysis: &Analysis, doc: &Text, file: crate::engine::tex::FileId, pos: Pos) -> bool {
+/// Whether a command typed from `start` to `pos` in `file` stands in text: the last character the run set
+/// before it in the same paragraph of `doc` is text, or math that ended in between, else (none before it)
+/// the first one after it. Not both: the run may have read the command typed so far, and TeX's inserted
+/// `$` sets the paragraph's rest in math (`\\sum` typed whole in a paragraph was no longer wrapped).
+/// No character set near it is text too.
+fn text_around(analysis: &Analysis, doc: &Text, file: crate::engine::tex::FileId, start: Pos, pos: Pos) -> bool {
     use crate::engine::mode::Modes;
     let at = |s: &crate::analysis::facts::Spot| (s.span.line, s.span.col);
-    let here = (pos.line, pos.col);
+    let (from, here) = ((start.line, start.col), (pos.line, pos.col));
     let ours = || analysis.facts.text.at.iter().filter(|s| s.span.file == file);
-    let before = ours().filter(|s| at(s) < here).max_by_key(|s| at(s));
+    let before = ours().filter(|s| at(s) < from).max_by_key(|s| at(s));
     let after = ours().filter(|s| at(s) >= here).min_by_key(|s| at(s));
     // a blank line between ends the paragraph: what stands past it says nothing of this one
     let near =
         |line: u32| (line.min(pos.line)..=line.max(pos.line)).all(|l| l == pos.line || !doc.line(l).trim().is_empty());
-    [before, after]
-        .into_iter()
-        .flatten()
-        .filter(|s| near(s.span.line))
-        .all(|s| !s.modes.is_empty() && !s.modes.meets(Modes::ANY_MATH))
+    let text = |s: &crate::analysis::facts::Spot| !s.modes.is_empty() && !s.modes.meets(Modes::ANY_MATH);
+    // what is written after the character set before the command: a delimiter there ended its formula
+    let ended = |s: &crate::analysis::facts::Spot| {
+        (s.span.line..=start.line).any(|l| {
+            let line = doc.line(l);
+            let upto = if l == start.line { start.col.saturating_sub(1) as usize } else { usize::MAX };
+            let skip = if l == s.span.line { s.span.col.saturating_sub(1) as usize } else { 0 };
+            let between: String = line.chars().take(upto).skip(skip).collect();
+            ["$", "\\)", "\\]", "\\end{"].iter().any(|d| between.contains(d))
+        })
+    };
+    match before.filter(|s| near(s.span.line)) {
+        Some(s) => text(s) || ended(s),
+        None => after.filter(|s| near(s.span.line)).is_none_or(text),
+    }
 }
 
 /// Whether `pos` of `doc` is in math: a `$`, `$$`, `\\(`, `\\[` or one of `environments` (starred

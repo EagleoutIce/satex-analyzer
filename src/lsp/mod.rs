@@ -2088,13 +2088,19 @@ impl Engine {
     /// first ([`Self::first`]). One the project takes as given (a submodule's, another
     /// repository's, `project.frozen`) waits until a request asks for it.
     fn flush(&mut self) {
+        self.flush_some(usize::MAX);
+    }
+
+    /// [`Self::flush`], at most `most` documents: the rest stays edited.
+    fn flush_some(&mut self, most: usize) {
         self.flushed = Some(std::time::Instant::now());
         let frozen = crate::linter::Frozen::new(&self.cfg.project, &self.root);
         let mut dirty = std::mem::take(&mut self.dirty);
         self.cancelled = false;
+        let mut ran = 0;
         while let Some(uri) = dirty.pop() {
             // after a stopped run the rest waits, in its order, behind the stopped one and the newer text
-            if self.cancelled {
+            if self.cancelled || ran == most {
                 dirty.push(uri);
                 dirty.retain(|d| !self.dirty.contains(d));
                 dirty.append(&mut self.dirty);
@@ -2103,6 +2109,7 @@ impl Engine {
             }
             if self.docs.get(&uri).is_some_and(|d| d.analysis.is_some() || !frozen.holds(&d.path)) {
                 self.analyze(&uri);
+                ran += 1;
             }
         }
     }

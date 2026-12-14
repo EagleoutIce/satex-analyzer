@@ -67,6 +67,8 @@ impl Batch {
             })],
             // `{"files": true}`: files outside the documents changed, so all run again.
             // `{"first": URI}`: the document the page shows, analyzed before the others.
+            // Only that one where it was edited: `satex/more` then says others wait, for a `satex/analyze` of
+            // their own (an input no root reads any more took the page's findings and answers a minute).
             // `{"typeset": URI}`: its typeset rows go out as `satex/typesetRows` once its run ends.
             Ok(Message::Notification(not)) if not.method == "satex/analyze" => {
                 engine.typeset.early = not.params.get("typeset").and_then(|f| f.as_str()).and_then(|f| f.parse().ok());
@@ -89,7 +91,12 @@ impl Batch {
                     current.then(|| (p.clone(), doc.version))
                 };
                 let before = last(engine).map(|(p, _)| p);
-                engine.flush();
+                let alone = first.as_ref().is_some_and(|f| engine.dirty.contains(f));
+                engine.flush_some(if alone { 1 } else { usize::MAX });
+                if alone && !engine.cancelled && !engine.dirty.is_empty() {
+                    let more = lsp_server::Notification::new("satex/more".into(), serde_json::Value::Null);
+                    let _ = engine.outbox.send(more);
+                }
                 if let Some(f) = first.as_ref() {
                     engine.publish_installed(f);
                 }

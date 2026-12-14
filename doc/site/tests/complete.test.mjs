@@ -266,3 +266,22 @@ test('kept: a name keeps the shape, description and snippet the server gave it l
   const own = recall(memo, { label: 'section', detail: '\\section{⟨title⟩}  (mine)', insertText: 'section{$1}$0', labelDetails: { detail: '{⟨title⟩}' } });
   assert.deepEqual([shapeOf(own), own.insertText, own.detail], ['{⟨title⟩}', 'section{$1}$0', '\\section{⟨title⟩}  (mine)']);
 });
+
+test('mathWrap: math goes around a command by the text it lands in, not by the list it came from', () => {
+  const { mathWrap, bare, kept } = self.satexViews.complete;
+  const inText = { label: 'sum', data: { math: true, wrap: ['\\(', '\\)'] }, textEdit: { newText: '\\(\\sum$0\\)' }, insertTextFormat: 2 };
+  const inMath = { label: 'sum', data: { math: true } };
+  assert.equal(mathWrap(inText, false), '\\(\\sum$0\\)');
+  assert.equal(mathWrap(inText, true), null);
+  assert.equal(bare(inText), 'sum');
+  // the server saw math here, the text alone does not show it (a macro's argument)
+  assert.equal(mathWrap(inMath, false), null);
+  // kept lists: the place they were asked at says nothing of the one they are taken at
+  for (const i of [inText, inMath]) {
+    const [k] = kept([i]);
+    assert.equal(bare(k), 'sum');
+    assert.equal(mathWrap(k, false), '\\(\\sum$0\\)');
+    assert.equal(mathWrap(k, true), null);
+  }
+  assert.equal(mathWrap(kept([{ label: 'emph', insertText: 'emph{$1}', data: { math: false } }])[0], false), null);
+});

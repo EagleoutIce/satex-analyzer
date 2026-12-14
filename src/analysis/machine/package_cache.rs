@@ -4596,7 +4596,8 @@ impl Machine<'_> {
         }
         let dir = rec.cache.parent()?;
         std::fs::create_dir_all(dir).ok()?;
-        let Some(_lock) = crate::caches::format::StoreLock::try_take(&rec.cache) else {
+        let wait = std::time::Duration::from_secs(self.cfg.limits.lock_seconds);
+        let Some(_lock) = crate::caches::format::StoreLock::take(&rec.cache, wait) else {
             self.out.package_caches.push((
                 rec.name.clone(),
                 rec.cache.display().to_string(),

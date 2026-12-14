@@ -212,9 +212,14 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } }));
     };
     // The files published, in the order their runs ended: streamed lines first, then the replies.
+    // `satex/more` says other files wait: the page asks for them in a message of their own, so the shown file's
+    // findings and the questions on them never wait for an input no root reads any more (a minute in the browser).
     let analyze = |first: &str| -> Vec<String> {
-        let all = gui
+        let mut all = gui
             .lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri(first) } }));
+        if all.iter().any(|m| m["method"] == "satex/more") {
+            all.extend(gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": {} })));
+        }
         let published = all.iter().filter(|m| m["method"] == "textDocument/publishDiagnostics");
         published
             .filter_map(|m| m["params"]["uri"].as_str())

@@ -26,6 +26,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A call served from its kept effect declares its keys and sets its colors.** The second call of a command that defines keys or changes a color left both out of the facts.
 - `fix` **LuaTeX documents lint right without a `luatex` on `PATH`, so in the playground too.** `\luatexversion` was unknown there, LaTeX's Lua code stopped at its first test and every run was incomplete or took minutes. It is now LuaTeX 1.24's, as pdfTeX and XeTeX had their version already.
 - `fix` **Typing a math command like `\su` in text lists it again while a run is busy.** The list kept from the last answer has no edit range for a math command, and the page threw. Taking it now writes the math's delimiters around it as the fresh answer does.
+- `fix` **A math command is set in math only where the text needs it.** Taking `\sum` in text writes `\(\sum\)`, inside a formula `\sum`, also from a list kept while a run is busy. Before, a formula got a second pair of delimiters and a stray backslash.
+- `fix` **The shown file's findings no longer wait for other files.** An input file that the document stopped reading runs on its own afterwards, and gives way to anything you ask.
+- `fix` **The playground ships the package caches its examples use.** The site build lost some of them, so TikZ, beamer and others were read again in the browser.
+- `fix` **The buttons over a forest node stay in place.** A feature model's toggles appear beside them and no longer push another button under the pointer.
+- `fix` **Bold text typed on the page has the page's size.** A letter missing from the page's bold font was drawn up to 5 % too large.
 - `fix` **The Font and size view fits a phone screen.** A long package row wraps instead of running past the right edge.
 - `fix` **The playground's LuaTeX and ConTeXt kernels work when chosen first.** Four files were only in the XeTeX download, so without it the kernel was read anew in the browser and did not come to an end. Each download now holds all its kernel needs.
 - `fix` **Building a kernel always ends.** The budget per source line was off while LaTeX itself was read, so a build on unknown values (LuaTeX with `lua.run: false`) went on for many minutes. `limits.format_line_steps` now ends it at the stuck line, and the run says so.

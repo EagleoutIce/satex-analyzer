@@ -705,6 +705,8 @@
     lspRecent.push(method === 'workspace/executeCommand' ? params.command : method);
     if (lspRecent.length > 8) lspRecent.shift();
     const runs = method === 'satex/analyze';
+    // the other files' run (restRun) gives way to anything else asked, and goes on once the page is quiet
+    if (!runs && restRun && running > 0 && textsSent) { restRun = false; Atomics.add(textsSent, 0, 1); restSoon(); }
     // A read-only question asked while a run goes on is answered from the last finished one, never queued behind it.
     const read = !notify && !runs && (method === 'workspace/executeCommand' ? params.command === 'satex/query' : /^textDocument\/(hover|documentSymbol|definition|references|documentHighlight|signatureHelp|foldingRange|inlayHint|documentLink)$/.test(method));
     const key = read && method + JSON.stringify(params);
@@ -967,7 +969,18 @@
     ranWith = landings;
     markStale();
   }
+  /** The server ran only the shown file (`satex/more`): the files its root no longer reads run once nothing is asked or due. */
+  let restRun = false, restTimer = null;
+  function restSoon() {
+    clearTimeout(restTimer);
+    restTimer = setTimeout(() => {
+      if (running > 0 || pending.size || analysisQueued || dirty || timer !== null) return restSoon();
+      restRun = true;
+      lsp('satex/analyze', {}, true);
+    }, 400);
+  }
   function drainAnalysis() {
+    if (running === 0) restRun = false;
     if (running === 0) hang = HANG_MS;
     if (running > 0) return;
     refreshKept();
@@ -977,6 +990,8 @@
     if (!analysisQueued && !loadingFor && analyzedVersion > 0) texReady = true;
     if (!analysisQueued) { if (heldFindings) publish(heldFindings); markStale(); return; }
     analysisQueued = false;
+    // the next run may be another file's, and long: what this one found of the text as it stands is shown now
+    if (heldFindings && !outdated(heldFindings)) publish(heldFindings, true);
     analyze();
   }
   /** A running check shows in the status bar like any other work (`busy`); the worker reports how much of the file is read once the engine says. */
@@ -985,7 +1000,7 @@
   function checking() { phase(`Analyzing ${state.file}…`); checkStart = performance.now(); }
 
   /** Completion order and the lists kept for a busy worker (views.ts `complete`). */
-  const { rank, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, opensArgument, stepsOver, previewOf, tikzTarget } = self.satexViews.complete;
+  const { rank, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget } = self.satexViews.complete;
   /** Whether offset `at` of `text` is in math (`$…$`, `\\(…\\)`, `\\[…\\]`, a math environment), read from the paragraph's start
    * as pdfedit.ts `scan` reads it: math commands rank first there. */
   const inMath = (text, at) => !!self.satexPdfEdit.scan(text, Math.max(0, text.lastIndexOf('\n\n', at - 1)), at, self.satexPdfEdit.start()).math;
@@ -1154,7 +1169,7 @@
       const kept = cmd ? typeableItems(keptFor('\\') ?? [], L) : null;
       const place = cmd ? '\\' : placeAt(before.slice(0, before.length - word.length)), item = place && word && rank(kept ?? (place === 'end' ? endItems(v.state.doc.toString(), head - word.length) : keptFor(place)) ?? [], word, !!cmd && inMath(v.state.sliceDoc(Math.max(0, head - 20000), head), Math.min(head, 20000) - word.length - 1)).find((i) => i.label.toLowerCase().includes(word.toLowerCase()));
       if (item) {
-        const from = head - word.length, a = itemApply(item);
+        const from = head - word.length, a = cmd ? commandApply(item) : itemApply(item);
         if (typeof a === 'function') a(v, null, from, head); else v.dispatch({ changes: { from, to: head, insert: a }, selection: { anchor: from + a.length }, userEvent: 'input.complete' });
         ac.closeCompletion(v);
         return true;
@@ -1259,7 +1274,7 @@
         doc: before === '\\' ? docOf(i) : '', symbol: before === '\\' ? symbolOf(i) : '',
         // the side panel: a command's card, the one hover and Explain show; else the server's documentation
         info: before === '\\' ? () => itemInfo(i) : i.documentation ? () => Object.assign(document.createElement('div'), { className: 'hover cm-item-card', innerHTML: card(i.documentation.value ?? i.documentation) }) : i.data?.key ? () => itemInfo(i, true) : undefined,
-        apply: i.data?.wrap && !math ? wrapApply(i) : itemApply(i),
+        apply: before === '\\' ? commandApply(i) : itemApply(i),
       });
       return { from, to: edit ? Math.max(at(ctx.state.doc, edit.range.end), ctx.pos) : ctx.pos, filter: false, options: options(typed), update };
     }
@@ -1277,10 +1292,18 @@
       }
       return html ? Object.assign(document.createElement('div'), { className: 'hover cm-item-card', innerHTML: html }) : null;
     }
+    /** A server snippet as CodeMirror's: `$0` the field reached last (`#{}`, a number there sorts first), a `\\{` kept as it is. */
+    const fields = (s) => s.replace(/\\([{}])/g, '\\\\$1').replace(/\$\{(\d+)(:[^}]*)?\}|\$(\d+)/g, (_, n, text, d) => (n ?? d) === '0' ? '#{}' : `#{${n ?? d}${text ?? ''}}`);
     /** What taking `i` writes: its snippet (fields as CodeMirror's `#{n:text}`) or text. */
-    const itemApply = (i) => again(i, closing1(i, i.additionalTextEdits?.length ? withLoads(i) : i.insertTextFormat === 2 ? ac.snippet((i.insertText ?? i.textEdit?.newText ?? i.label).replace(/\$\{(\d+)(:[^}]*)?\}|\$(\d+)/g, (_, n, text, bare) => `#{${n ?? bare}${text ?? ''}}`)) : i.textEdit?.newText ?? i.insertText ?? i.label));
-    /** A math command taken in text (`data.wrap`): the server's snippet, set in math, written over the `\\` too. */
-    const wrapApply = (i) => { const snip = ac.snippet((i.textEdit?.newText ?? `${i.data.wrap[0]}\\${i.insertText ?? i.label}$0${i.data.wrap[1]}`).replace(/\$\{(\d+)(:[^}]*)?\}|\$(\d+)/g, (_, n, text, bare) => `#{${n ?? bare}${text ?? ''}}`)); return (v, c, from, to) => snip(v, c, from - (v.state.sliceDoc(from - 1, from) === '\\' ? 1 : 0), to); };
+    const itemApply = (i) => again(i, closing1(i, i.additionalTextEdits?.length ? withLoads(i) : i.insertTextFormat === 2 ? ac.snippet(fields(i.insertText ?? i.textEdit?.newText ?? i.label)) : i.textEdit?.newText ?? i.insertText ?? i.label));
+    /** A command's item taken: the text then at its `\\` decides whether math goes around it (`mathWrap`), whenever the list was made. */
+    const commandApply = (i) => (v, c, from, to) => {
+      const start = from - (v.state.sliceDoc(from - 1, from) === '\\' ? 1 : 0), lead = Math.max(0, start - 20000);
+      const wrap = start < from ? mathWrap(i, inMath(v.state.sliceDoc(lead, start), start - lead)) : null;
+      const a = itemApply({ ...i, textEdit: undefined, insertText: wrap ?? bare(i), insertTextFormat: wrap ? 2 : i.insertTextFormat });
+      if (wrap) from = start;
+      if (typeof a === 'function') a(v, c, from, to); else v.dispatch({ changes: { from, to, insert: a }, selection: { anchor: from + a.length }, userEvent: 'input.complete' });
+    };
     /** An item that writes its name's closing brace (`tabular}` after `\\end{tab`) takes the `}` already after the caret along, so
      * the name never ends in two (`\\end{tabular}}`, a list kept from another place has no range that would cover it). */
     function closing1(i, apply) {
@@ -10240,7 +10263,7 @@
       return [w[1] - m, Math.min(w[2], (r.top - ir.top) * u) - m, (r.right - ir.left) * u + m, Math.max(w[4], (r.bottom - ir.top) * u) + m];
     };
     const hover = forestHover = { ...f, img, box: bridge() };
-    forestFeatures(hover, el, () => { place(); hover.box = bridge(); });
+    forestFeatures(hover, el, () => { hover.box = bridge(); });
   }
   /** A feature model's toggles added to hovered node `f`'s toolbar `el` once the run's feature styles are known (forest plugin `features`). */
   function forestFeatures(f, el, done = () => {}) {
@@ -10250,7 +10273,12 @@
       f.feats = feats;
       const html = FOREST.featureToggles(f.n, FOREST.parentOf(f.t, f.n), feats).map((x) => { const t = `${FOREST.featureName(x.pair, x.now)}: switch to ${FOREST.featureName(x.pair, x.next)}`;
         return `<button type="button" class="pdf-forest-feat" data-add="feat-${x.pair}" title="${t}" aria-label="${t}">${FOREST.featureMark(x.pair, x.now)}</button>`; }).join('');
-      el.querySelector('[data-add=link]')?.insertAdjacentHTML('beforebegin', html);
+      // they come when the run answers, the pointer perhaps on its way to a button: the buttons there stay where they are, the
+      // toggles go after them, or before them where the page ends
+      const at = el.offsetLeft, w = el.offsetWidth, room = el.parentElement.clientWidth;
+      el.insertAdjacentHTML('beforeend', html);
+      const grown = el.offsetWidth - w;
+      if (at + w + grown > room && at >= grown) { el.prepend(...el.querySelectorAll('.pdf-forest-feat')); el.style.left = `${at - grown}px`; }
       done();
     });
   }
@@ -11757,14 +11785,14 @@
       return r > 0.4 && r < 2.5 && Math.abs(r - 1) > 0.05 ? size * r : size;
     };
     if (run && pdfFaceUp(run)) {
-      // the face's own glyphs against the fallback's: a character the subset lacks is that much wider (a bold face)
-      // (over the whole run's letters the face holds, not one word's: a few glyphs misjudge it)
-      const face = `'${run.font}'`, own = [...new Set(run.str ?? w[5])].filter((c) => /\p{L}/u.test(c) && pdfHas(ctx, face, c)).join(''), at = (fam) => { ctx.font = `${run.size}px ${fam}`; return ctx.measureText(own).width; };
-      const r = own ? at(face) / at(PDF_ECHO_FONT) : 1;
-      // the fallback's size for the face's x-height (a letter of x-height the subset holds, else none)
-      const xc = [...'xzvwunmoaecrs'].find((c) => pdfHas(ctx, face, c)), xh = (fam) => { ctx.font = `100px ${fam}`; return ctx.measureText(xc).actualBoundingBoxAscent; }, xs = xc ? xh(face) / xh(PDF_ECHO_FONT) : 1;
       // the fallback as bold or italic as the face (a heading's CMBX12, an \\emph's CMTI10)
       const fb = `${/BX|Bold|CMB|bx/.test(pdfFaceName(run)) ? 'bold ' : ''}${/TI|Ital|SL|Obl/.test(pdfFaceName(run)) ? 'italic ' : ''}`;
+      // the face's own glyphs against the fallback's in that style: a character the subset lacks is that much wider (a bold face)
+      // (over the whole run's letters the face holds, not one word's: a few glyphs misjudge it)
+      const face = `'${run.font}'`, own = [...new Set(run.str ?? w[5])].filter((c) => /\p{L}/u.test(c) && pdfHas(ctx, face, c)).join(''), at = (font) => { ctx.font = font; return ctx.measureText(own).width; };
+      const r = own ? at(`${run.size}px ${face}`) / at(`${fb}${run.size}px ${PDF_ECHO_FONT}`) : 1;
+      // the fallback's size for the face's x-height (a letter of x-height the subset holds, else none)
+      const xc = [...'xzvwunmoaecrs'].find((c) => pdfHas(ctx, face, c)), xh = (font) => { ctx.font = font; return ctx.measureText(xc).actualBoundingBoxAscent; }, xs = xc ? xh(`1000px ${face}`) / xh(`${fb}1000px ${PDF_ECHO_FONT}`) : 1;
       // a fixed-pitch face (\\texttt, \\ttfamily, a teletype listing: every glyph it holds one advance): its advance a px,
       // and the fallback monospace, so a character the subset lacks keeps the column (pdfWordFont, pdfTextWidth)
       ctx.font = `${run.size}px ${face}`;
@@ -11869,7 +11897,7 @@
     let n = 0;
     for (const c of t) {
       if (pdfHas(ctx, f.face, c)) { ctx.font = font; n += ctx.measureText(c).width; }
-      else { ctx.font = `${px}px ${PDF_ECHO_FONT}`; n += ctx.measureText(c).width * f.r; }
+      else { ctx.font = `${f.fb ?? ''}${px}px ${PDF_ECHO_FONT}`; n += ctx.measureText(c).width * f.r; }
     }
     ctx.font = font;
     return n;
@@ -13452,19 +13480,18 @@
     // a name from the list of names in force: the server's item of that name brings its snippet
     item = pdfServed(item);
     let caret = -1, hint = '', zero = -1;
-    // a math command typed in text (`data.wrap`): the server's edit sets it in math, its `\\` included
-    const wrap = !!item.data?.wrap && !!item.textEdit && !inMath(editor.text(), from), lead = wrap ? 0 : 1;
-    const body = (wrap ? '' : '\\') + String(wrap ? item.textEdit.newText : item.insertText ?? item.textEdit?.newText ?? item.label).replace(/\$\{(\d+)(?::([^}]*))?\}|\$(\d+)/g, (_, n, text = '', bare, off) => {
-      if (caret < 0 && (n ?? bare) !== '0') { caret = off; hint = text; }
-      if ((n ?? bare) === '0' && zero < 0) zero = off;
+    // the same rule as the editor's list: math goes around a math command where the text now is none (`mathWrap`)
+    const body = (mathWrap(item, inMath(editor.text(), from)) ?? `\\${bare(item)}`).replace(/\$\{(\d+)(?::([^}]*))?\}|\$(\d+)/g, (_, n, text = '', d, off) => {
+      if (caret < 0 && (n ?? d) !== '0') { caret = off; hint = text; }
+      if ((n ?? d) === '0' && zero < 0) zero = off;
       return text;
     });
     // the offset counted before the replacement: the fields before the first one are none
-    (now ? pdfWritten : pdfEdit)((text, at) => [from, at, body, caret >= 0 ? caret + lead : zero >= 0 ? zero + lead : body.length], { free: true });
+    (now ? pdfWritten : pdfEdit)((text, at) => [from, at, body, caret >= 0 ? caret : zero >= 0 ? zero : body.length], { free: true });
     // the first field's default text (`\\emph{arg}`) is a hint: the first key typed there replaces it, as a selected field
     const hinted = () => {
       if (!pdfCaret) return;
-      if (hint) pdfCaret.hint = { at: from + caret + 1, text: hint };
+      if (hint) pdfCaret.hint = { at: from + caret, text: hint };
       // a picked name is whole (`\\sum|`): no naming wait, the pages follow at once
       pdfCaret.picked = editor.text();
       if (pdfCaret.view === 'pdf' && pdfSent !== editor.text()) pdfRebuild(pdfLive());
@@ -14734,6 +14761,7 @@
     if (m.method === 'satex/log') { if (DEBUG) for (const l of m.params) console.log(`satex: ${l}`); }
     else if (m.method === 'satex/styleCandidates') for (const c of m.params.candidates ?? []) askStyle(c);
     else if (m.method === 'textDocument/publishDiagnostics' && m.params.uri.startsWith(`file://${state.dir}/`)) { provisionalRun = null; publish(m.params, ended); }
+    else if (m.method === 'satex/more') restSoon();
     else if (m.method === 'satex/settled' && (m.params.run || m.params.partial) && m.params.uri.startsWith(`file://${state.dir}/`)) showProvisional(m.params);
     else if (m.method === 'satex/runInfo' && m.params.uri === uri()) runInfoShow(m.params);
     // `preview`: the edited paragraph's rows, run first; the run's own rows follow
@@ -14757,12 +14785,14 @@
     if (data.type === 'mail') for (const m of data.out) mailed(m);
     if (data.type === 'lsp') {
       running -= order.shift() ? 1 : 0;
+      // the run ended: a message here may start the next (`satex/refresh`), which must not hold back this one's findings
+      const ended = running === 0;
       for (const m of data.out) {
         if (m.id !== undefined && pending.has(m.id)) {
           const p = pending.get(m.id);
           pending.delete(m.id);
           if (m.error) p.reject(new Error(m.error.message.replace(/^[\w/]+: /, ''))); else p.resolve(m.result ?? null);
-        } else notified(m);
+        } else notified(m, ended);
       }
       drainAnalysis();
       if (!running && act.idleDue) idle();

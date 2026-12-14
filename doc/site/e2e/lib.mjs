@@ -56,7 +56,7 @@ const PRELUDE = `(() => {
   const fill = CanvasRenderingContext2D.prototype.fillText;
   CanvasRenderingContext2D.prototype.fillText = function (t, x, y, ...r) {
     // where the glyph lands on the canvas under the context's transform (a stretched delimiter, a scaled word), its height's scale
-    const c = this.canvas, m = this.getTransform(); (c.__texts ??= []).push({ t: String(t), font: this.font, x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f, sy: m.d }); return fill.call(this, t, x, y, ...r);
+    const c = this.canvas, m = this.getTransform(); (c.__texts ??= []).push({ t: String(t), font: this.font, n: this.measureText(String(t)).width * m.a, x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f, sy: m.d }); return fill.call(this, t, x, y, ...r);
   };
   const E = self.__e2e = { on: false, frames: [], keys: 0, keyLog: [] };
   // the language server's inputs, for a crash repro: each text sent (didOpen, didChange) and each request, timed
@@ -86,7 +86,7 @@ const PRELUDE = `(() => {
         // a page's embedded face (pdf.js's g_…) counts only while loaded: a closed PDF's face falls back to another font
         const up = (f) => { const g = /px\\s+'?"?(g_[\\w]+)/.exec(f)?.[1]; return !g || [...document.fonts].some((x) => x.status === 'loaded' && x.family.replace(/^["']|["']$/g, '') === g); };
         const fit = (fonts, scale) => fonts.map((f) => { (E.ctx ??= document.createElement('canvas').getContext('2d')).font = f; return E.word && up(f) ? E.ctx.measureText(E.word).width * scale : 0; });
-        if (e.tagName === 'CANVAS') { const fonts = [...new Set((e.__texts ?? []).map((q) => q.font))], scale = r.width / Math.max(1, e.width); return { kind: 'canvas', r: rect(r), scale, text: (e.__texts ?? []).map((q) => q.t).join(' '), at: (e.__texts ?? []).map((q) => [q.t, Math.round((r.left + q.x * scale) * 10) / 10]), fonts, fits: fit(fonts, scale) }; }
+        if (e.tagName === 'CANVAS') { const fonts = [...new Set((e.__texts ?? []).map((q) => q.font))], scale = r.width / Math.max(1, e.width); return { kind: 'canvas', r: rect(r), scale, text: (e.__texts ?? []).map((q) => q.t).join(' '), at: (e.__texts ?? []).map((q) => [q.t, Math.round((r.left + q.x * scale) * 10) / 10]), wide: (e.__texts ?? []).map((q) => [q.t, q.font, q.n * scale]), fonts, fits: fit(fonts, scale) }; }
         const inner = e.querySelector('span') ?? e, ics = getComputedStyle(inner), fonts = [(ics.fontStyle === 'normal' ? '' : ics.fontStyle + ' ') + ics.fontWeight + ' ' + ics.fontSize + ' ' + ics.fontFamily];
         return { kind: 'span', r: rect(r), text: [...e.querySelectorAll('i')].map((i) => i.textContent).join(' ') || e.textContent, fonts, fits: fit(fonts, 1) };
       });

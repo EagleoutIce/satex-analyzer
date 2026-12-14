@@ -116,7 +116,7 @@ function analyse(frames, keyTimes, sc, ins, marker) {
       if (f.caretPage && f.imgs.some((m) => String(m[0]) === f.caretPage && m[2] === 0)) r.blank++;
       // the echo's rows: never over each other, never past the text's right edge
       const rs = f.echoes.map((e) => e.r).filter(Boolean).sort((p, q) => p[1] - q[1]);
-      for (let i = 1; i < rs.length; i++) if (rs[i][1] > rs[i - 1][1] + 1) r.overlap = Math.max(r.overlap, rs[i - 1][1] + rs[i - 1][3] - rs[i][1]);
+      for (let i = 1; i < rs.length; i++) if (rs[i][1] > rs[i - 1][1] + 1) { const d = rs[i - 1][1] + rs[i - 1][3] - rs[i][1]; if (d > r.overlap) { r.overlap = d; r.overlapOf = [rs[i - 1], rs[i], f.echoes.map((e) => [e.text, e.r])]; } }
       if (sc.right != null) for (const e of rs) r.past = Math.max(r.past, e[0] + e[2] - sc.right);
       r.rows = Math.max(r.rows, new Set(rs.map((e) => Math.round(e[1]))).size);
     }
@@ -320,7 +320,7 @@ async function typeScenario(p, sc) {
   if (a.jumps) res.fails.push(`caret jumped ${a.jumps}x without a key (max ${a.maxJump}px, ${J(a.jumpFrame)})`);
   if (a.back) res.fails.push(`caret stepped back ${a.back}x while typing forward`);
   if (a.scrollJumps) res.fails.push(`pages scrolled ${a.scrollJumps}x (max ${a.maxScroll}px) while typing`);
-  if (a.overlap > 3) res.fails.push(`echo rows overlap by ${a.overlap.toFixed(1)}px`);
+  if (a.overlap > 3) res.fails.push(`echo rows overlap by ${a.overlap.toFixed(1)}px (${J(a.overlapOf)})`);
   if (a.past > 4) res.fails.push(`echo ${a.past.toFixed(1)}px past the text's right edge`);
   if (sc.rows && a.rows < sc.rows) res.fails.push(`echo wrapped into ${a.rows} rows, want ${sc.rows}`);
   if (a.flicker) res.fails.push(`caret vanished ${a.flicker}x mid-typing`);
@@ -336,10 +336,16 @@ async function typeScenario(p, sc) {
   // embedded face (pdf.js's `g_…`), which is the very font the page used
   // math scenarios check their fonts by the glyphs' faces (sc.italic): a formula's fonts are not the word's
   if (a.fonts.length && !sc.math) {
-    const pageW = w[2] - w[0], ratio = (f) => (a.fits.get(f) ?? 0) / pageW;
+    // a font other than the clicked word's (a typed `\textbf`) is judged by a word drawn in it, as the landed build sets that word
+    const landed = await p.eval(`(() => { const ws = satexPdfWords(); return ws.map((w) => { const img = document.querySelector('#play-pdf .pdf-page[data-page="' + w[0] + '"] img'); return img ? [w[5], (w[3] - w[1]) * img.getBoundingClientRect().width / (img.naturalWidth * 72 / ws.dpi)] : null; }).filter(Boolean); })()`).catch(() => []);
+    const own = (f) => { for (const e of frames.flatMap((x) => x.echoes).reverse()) for (const [t, font, n] of e.wide ?? []) { const b = font === f && /^\p{L}{3,}$/u.test(t) && landed.find((x) => x[0].replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '') === t && x[0].length - t.length < 2); if (b) return n / b[1]; } return null; };
+    const pageW = w[2] - w[0], ratios = new Map(a.fonts.map((f) => [f, own(f) ?? (a.fits.get(f) ?? 0) / pageW])), ratio = (f) => ratios.get(f);
+    res.info.fontRatio = a.fonts.map((f) => [f.slice(0, 40), +ratio(f).toFixed(3)]);
     // (another of the page's own faces beside the clicked word's, which measures true, is other text's: a paragraph
     // started after the clicked bold word is set in the paragraph's face, not the word's)
-    const off = (f) => Math.abs(ratio(f) - 1) > (sc.fit ?? 0.12), face = (f) => /px '?"?g_/.test(f);
+    // (a page's own face that drew no word, only a formula's letters or digits, says nothing of the word's width)
+    const face = (f) => /px '?"?g_/.test(f), spells = (f) => frames.some((x) => x.echoes.some((e) => (e.wide ?? [[w[5], f]]).some(([t, font]) => font === f && /\p{L}{3}/u.test(t))));
+    const off = (f) => (!face(f) || spells(f)) && Math.abs(ratio(f) - 1) > (sc.fit ?? 0.12);
     const bad = a.fonts.filter((f) => off(f) && !(face(f) && a.fonts.some((o) => o !== f && face(o) && !off(o))));
     const style = sc.style ? a.fonts.filter((f) => !sc.style.test(f) && !/px '?"?g_/.test(f)) : [];
     if (bad.length || style.length) { a.fontBad = bad.length + style.length; res.fails.push(`echo font: ${J(a.fonts.map((f) => f.slice(0, 60)))} width ratio ${a.fonts.map((f) => ratio(f).toFixed(2)).join('/')}${style.length && sc.style ? ` not ${sc.style}` : ''}`); }

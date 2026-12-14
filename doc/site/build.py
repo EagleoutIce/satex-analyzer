@@ -768,8 +768,11 @@ def bundle(satex, work):
     def fresh_run(kernel, flags):
         cache = work / f"cache-docs-{kernel}"
         shutil.rmtree(cache, ignore_errors=True)
-        shutil.copytree(work / f"cache-{kernel}", cache, copy_function=os.link, ignore=shutil.ignore_patterns("*.lock"))
+        cache.mkdir(parents=True)
         penv = dict(os.environ, SATEX_CACHE=str(cache))
+        # from what ships, not from the shared directory: a package keeps its last few variants, and those of the
+        # build's other runs (other configurations) there pushed out an example's, which the page then built itself
+        run(str(satex), "cache", "import", str(work / f"satex-cache-{kernel}.bin"), env=penv)
         # the first download's packages get entries even when no example loads them: a probe document's.
         # Not its classes: a KOMA class's entries are about 9 MiB gz each, too much for the first download.
         first = [probe_doc(probes, n) for n in installed(first_download()) if kernel != "plain" and not n.endswith(".cls")]
