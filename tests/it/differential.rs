@@ -394,6 +394,23 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\xdef\r{\a,\b,\the\lastpenalty}}"
         ),
     ),
+    // tex.web §§ 801, 809, 811: the last row of an alignment, and each cell `\lastbox` takes off
+    // it, as amsmath's `\measure@` walks it: columns as wide as their widest cell, tabskip glue
+    // between them, a later row that widens an earlier one, a short row, a packed width, a span.
+    (
+        "row-cells",
+        concat!(
+            "\\def\\walk{\\setbox2\\vbox{\\unvbox0 \\unpenalty\\global\\setbox1\\lastbox}\\xdef\\r{\\the\\wd1,\\the\\ht1,\\the\\dp1}\\loop\\global\\setbox1\\hbox{\\unhbox1 \\unskip\\global\\setbox3\\lastbox}\\ifhbox3 \\xdef\\r{\\r,\\the\\wd3}\\repeat}",
+            "\\setbox0\\vbox{\\tabskip1pt\\halign{#\\hfil\\tabskip2pt&\\hfil$#$&#\\cr abc&x&y\\cr a&y=2&gg\\cr}}\\walk",
+        ),
+    ),
+    (
+        "row-cells-short",
+        concat!(
+            "\\def\\walk{\\setbox2\\vbox{\\unvbox0 \\unpenalty\\global\\setbox1\\lastbox}\\xdef\\r{\\the\\wd1,\\the\\ht1,\\the\\dp1}\\loop\\global\\setbox1\\hbox{\\unhbox1 \\unskip\\global\\setbox3\\lastbox}\\ifhbox3 \\xdef\\r{\\r,\\the\\wd3}\\repeat}",
+            "\\setbox0\\vbox{\\halign{#&#\\cr a&b\\cr only\\cr}}\\walk",
+        ),
+    ),
     // tex.web § 679: interline glue lies between two boxes of a vertical list, so under a box
     // `\lastbox` took it is the tail, not the glue before it.
     (
@@ -522,6 +539,25 @@ const TYPESET_CASES: &[(&str, &str)] = &[
 /// Cases satex is not meant to follow exactly: it may answer "I do not
 /// know", but never a number the engine does not print.
 const TYPESET_APPROXIMATE: &[(&str, &str)] = &[
+    (
+        "row-cells-to",
+        concat!(
+            "\\def\\walk{\\setbox2\\vbox{\\unvbox0 \\unpenalty\\global\\setbox1\\lastbox}\\xdef\\r{\\the\\wd1,\\the\\ht1,\\the\\dp1}\\loop\\global\\setbox1\\hbox{\\unhbox1 \\unskip\\global\\setbox3\\lastbox}\\ifhbox3 \\xdef\\r{\\r,\\the\\wd3}\\repeat}",
+            "\\setbox0\\vbox{\\halign to100pt{#\\tabskip0pt plus1fil&#\\cr a&b\\cr ccc&d\\cr\\noalign{\\penalty5}}}\\walk",
+        ),
+    ),
+    (
+        "row-cells-span",
+        concat!(
+            "\\def\\walk{\\setbox2\\vbox{\\unvbox0 \\unpenalty\\global\\setbox1\\lastbox}\\xdef\\r{\\the\\wd1,\\the\\ht1,\\the\\dp1}\\loop\\global\\setbox1\\hbox{\\unhbox1 \\unskip\\global\\setbox3\\lastbox}\\ifhbox3 \\xdef\\r{\\r,\\the\\wd3}\\repeat}",
+            "\\setbox0\\vbox{\\halign{#&#\\cr a&b\\cr wide\\span wide\\cr}}\\walk",
+        ),
+    ),
+    // An earlier row of an alignment, as wide as the later one made its columns.
+    (
+        "row-widened-by-a-later-one",
+        r"\setbox0\vbox{\halign{#&#\cr a&b\cr ccc&ddd\cr}}\setbox2\vbox{\unvbox0 \setbox1\lastbox\unskip\global\setbox1\lastbox}\xdef\r{\the\wd1}",
+    ),
     // tex.web § 679: the interline glue between two boxes is not followed,
     // so only the width of the `\vbox` is.
     ("vbox-two-boxes", r"\setbox0=\vbox{\hbox{a}\hbox{bb}}\xdef\r{\the\wd0}"),

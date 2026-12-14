@@ -3878,6 +3878,22 @@ fn a_math_character_named_as_a_script_keeps_the_size_known() {
     }
 }
 
+/// Intuition: amsmath measures an `align` by taking the last row of its box apart with `\lastbox`,
+/// then compares widths to place it. The columns' widths are known once the alignment ended, so
+/// none of those tests is open.
+/// Bug pinned: the row and its cells came back with no size, and each `align` split the run at
+/// every comparison, a dozen times a display.
+#[test]
+fn an_align_is_measured_on_one_path() {
+    let body = |displays: &str| {
+        format!("\\documentclass{{article}}\\usepackage{{amsmath}}\\begin{{document}}{displays}\\end{{document}}")
+    };
+    let display = "\\begin{align}x&=a\\\\y&=2\\end{align}";
+    let none = crate::support::analyze_latex(&body("")).forks;
+    let some = crate::support::analyze_latex(&body(&display.repeat(3))).forks;
+    assert_eq!(some, none);
+}
+
 /// tex.web §§ 777-801: every cell of an alignment holds its template,
 /// `u_j` before and `v_j` after its text, so a `\unskip` in `v_j` reaches
 /// only the cell's own text (array's `\hskip1sp`); columns are as wide as

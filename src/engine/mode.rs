@@ -630,6 +630,8 @@ pub struct Natural {
     /// alignment row (tex.web § 799), glue at even places from the list's
     /// start and cell boxes at odd ones, and nothing below them.
     pub below: Option<u16>,
+    /// The shape of the alignment row whose first items the list is ([`Row`]).
+    pub row: Option<Sym>,
     /// How many items the list holds at least: items leave only from its
     /// end (tex.web §§ 1080, 1105), so it is not empty while this is not
     /// zero. Followed on internal vertical lists.
@@ -901,6 +903,7 @@ impl Natural {
     fn pushed(&mut self, item: Last) {
         self.undo.copy_within(..TAIL - 1, 1);
         self.undo[0] = None;
+        self.row = None;
         self.below = match (self.tail[TAIL - 1], self.below) {
             (Last::Empty, below) => below,
             (out, Some(k)) if out.kind() == Some(k % 2 == 1) => Some(k.saturating_add(1)),
@@ -993,33 +996,51 @@ impl Natural {
         self.tail = [Last::Empty; TAIL];
         self.held = 0;
         self.below = None;
+        self.row = None;
     }
 
-    /// An alignment row of `cols` columns came onto the empty list: tabskip
-    /// glue first and last, a cell box between each two (tex.web § 799).
-    fn unpacked_row(&mut self, cols: u16) {
+    /// An alignment row came onto the empty list: tabskip glue first and
+    /// last, a cell box between each two (tex.web § 799).
+    fn unpacked_row(&mut self, Row { cols, shape }: Row) {
         self.emptied();
         self.below = Some(0);
         for k in 0..=2 * u32::from(cols) {
             self.pushed(Last::row_item(k as u16));
         }
         self.held = u8::try_from(2 * u32::from(cols) + 1).unwrap_or(u8::MAX);
+        self.row = shape;
     }
 
-    /// The columns of the alignment row the list is, tabskip glue first
-    /// and last (what is left of a row after `\unskip` and `\lastbox`,
-    /// down to its first glue alone).
-    fn row_cols(&self) -> Option<u16> {
+    /// The columns of the rows in the window may be wider than when these ended.
+    fn unshape_rows(&mut self) {
+        for item in &mut self.tail {
+            if let Last::HBox(Some(row)) = item {
+                row.shape = None;
+            }
+        }
+    }
+
+    /// How many items the list has where they are the first of an alignment
+    /// row, tabskip glue and cells in turn (what `\unskip` and `\lastbox`
+    /// leave of it).
+    fn row_items(&self) -> Option<u16> {
         let shown = self.tail.iter().take_while(|l| **l != Last::Empty).count();
         let total = self.below?.checked_add(u16::try_from(shown).ok()?)?;
         let fits =
             self.tail[..shown].iter().enumerate().all(|(i, l)| l.kind() == Some((total - 1 - i as u16) % 2 == 1));
-        (total % 2 == 1 && fits).then_some(total / 2)
+        fits.then_some(total)
+    }
+
+    /// The alignment row the list is, glue first and last, down to its
+    /// first glue alone.
+    fn as_row(&self) -> Option<Row> {
+        self.row_items().filter(|n| n % 2 == 1).map(|n| Row { cols: n / 2, shape: self.row })
     }
 
     /// An item that may or may not have been appended: the tail is the one
     /// or the other.
     fn perhaps(&mut self, item: Last) {
+        self.row = None;
         if self.tail[TAIL - 1] != Last::Empty {
             self.below = None;
         }
@@ -1170,6 +1191,7 @@ impl Natural {
             capped: self.capped || other.capped,
             tail: std::array::from_fn(|k| self.tail[k].merge(other.tail[k])),
             below: if self.below == other.below { self.below } else { None },
+            row: if self.row == other.row { self.row } else { None },
             held: self.held.min(other.held),
             pending: self.pending,
             word: self.word,
@@ -1285,9 +1307,9 @@ pub enum Last {
     /// box of a paragraph (tex.web § 1091), or one appended to an empty
     /// list.
     Box,
-    /// An hbox of unknown size; with a count, an alignment row of that many
-    /// columns (tex.web § 799), unset while its alignment is open.
-    HBox(Option<u16>),
+    /// An hbox of unknown size, or an alignment row (tex.web § 799), unset
+    /// while its alignment is open.
+    HBox(Option<Row>),
     /// A vbox, which `\lastbox` takes back (tex.web § 1080).
     VBox,
     /// A node only `\lastnodetype` tells apart, by its type (etex.ch):
@@ -1297,6 +1319,18 @@ pub enum Last {
     /// Not known which item, only what the `\last…` commands may read.
     Unknown(Reads),
 }
+
+/// An alignment row, or what is left of it from its start.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Row {
+    pub cols: u16,
+    /// The sizes of the whole row where all are known, as a name ([`ROW`]): its width,
+    /// height and depth, then each column's width.
+    pub shape: Option<Sym>,
+}
+
+/// What the name of a row's shape starts with.
+const ROW: &str = "\u{4}row";
 
 /// What `\lastskip`, `\lastkern` and `\lastpenalty` may read off a tail
 /// of several possible items (tex.web § 424): an interval each, `None`
@@ -1308,6 +1342,56 @@ pub struct Reads {
     pub mu: bool,
     pub kern: Option<Dim>,
     pub penalty: Option<crate::engine::value::Num>,
+}
+
+impl Row {
+    /// As a box register's slot keeps it.
+    fn value(self) -> Value {
+        match (self.shape, char::from_u32(self.cols.into())) {
+            (Some(shape), Some(cols)) => {
+                let token = |tok| Token { tok, span: Span::default() };
+                Value::Toks(Rc::from([token(Tok::Cs(shape)), token(Tok::Chr(cols, Catcode::Other))]))
+            }
+            _ => Value::Int(self.cols.into()),
+        }
+    }
+
+    fn of(value: &Value) -> Option<Row> {
+        match value {
+            Value::Int(cols) => Some(Row { cols: u16::try_from(*cols).ok()?, shape: None }),
+            Value::Toks(toks) => match toks[..] {
+                [Token { tok: Tok::Cs(shape), .. }, Token { tok: Tok::Chr(cols, _), .. }] => {
+                    Some(Row { cols: u16::try_from(u32::from(cols)).ok()?, shape: Some(shape) })
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+impl Machine<'_> {
+    /// The name of a row's shape: its width, height and depth, then its columns' widths.
+    fn row_shape(&mut self, sizes: &[Scaled]) -> Sym {
+        let mut name = String::from(ROW);
+        for size in sizes {
+            let _ = std::fmt::Write::write_fmt(&mut name, format_args!(" {size}"));
+        }
+        self.out.interner.intern(&name)
+    }
+
+    /// The size of the row `shape` names, or of its cell in column `col`: as high and deep as
+    /// the row, or the empty box a span leaves there (tex.web § 809).
+    fn row_dims(&self, shape: Option<Sym>, col: Option<u16>) -> [Dim; 3] {
+        let size = |i: usize| {
+            let text = shape.and_then(|s| self.name(s).strip_prefix(ROW)?.split_whitespace().nth(i));
+            text.and_then(|t| t.parse().ok()).map_or(Dim::ANY, Dim::exact)
+        };
+        match col {
+            None => [size(0), size(1), size(2)],
+            Some(col) => [size(3 + usize::from(col)), size(1).join(Dim::exact(0)), size(2).join(Dim::exact(0))],
+        }
+    }
 }
 
 impl Last {
@@ -2069,7 +2153,7 @@ impl Machine<'_> {
             Last::Char(_) => Value::Int(ITEM_CHAR),
             Last::Other => Value::Int(ITEM_OTHER),
             Last::Box | Last::HBox(None) => Value::Int(ITEM_HBOX),
-            Last::HBox(Some(cols)) => Value::Int(cols.into()),
+            Last::HBox(Some(row)) => row.value(),
             Last::VBox => Value::Int(ITEM_VBOX),
             _ => Value::Unknown,
         };
@@ -2146,8 +2230,7 @@ impl Machine<'_> {
                     (_, Value::Int(ITEM_OTHER)) => Last::Other,
                     (_, Value::Int(ITEM_HBOX)) => Last::HBox(None),
                     (_, Value::Int(ITEM_VBOX)) => Last::VBox,
-                    (_, Value::Int(cols)) => u16::try_from(cols).map_or(Last::UNKNOWN, |c| Last::HBox(Some(c))),
-                    _ => Last::UNKNOWN,
+                    (_, value) => Row::of(&value).map_or(Last::UNKNOWN, |row| Last::HBox(Some(row))),
                 }
             }
             value => Last::stored(value).unwrap_or(Last::UNKNOWN),

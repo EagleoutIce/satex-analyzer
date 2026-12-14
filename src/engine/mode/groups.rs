@@ -190,6 +190,9 @@ impl Machine<'_> {
                 if let Some(a) = &mut nest.align {
                     a.exact = None;
                 }
+                if let Some(n) = &mut nest.natural {
+                    n.unshape_rows();
+                }
             }
             let width = Self::align_width(&nest);
             if let (Some(n), Some(w)) = (&mut nest.natural, width) {
@@ -453,8 +456,8 @@ impl Machine<'_> {
                 self.set_box_last(register, n.tail[0]);
                 self.set_box_under(register, n.tail);
                 // A row it still is: `\unhbox` gives back its cells.
-                if let (BoxState::HBox, Some(cols)) = (kind, n.row_cols()) {
-                    self.set_box_slot(register, "row", Value::Int(cols.into()));
+                if let (BoxState::HBox, Some(row)) = (kind, n.as_row()) {
+                    self.set_box_slot(register, "row", row.value());
                 }
                 if let Some(ligature) = n.ligature {
                     self.set_box_slot(register, "lig", Value::Int(ligature.into()));

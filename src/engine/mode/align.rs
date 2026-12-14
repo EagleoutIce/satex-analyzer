@@ -38,9 +38,8 @@ impl Machine<'_> {
                 let calm = self.box_calm(n);
                 let list = n.and_then(|k| crate::engine::linebreak::vlist(self.box_fact_slot(k, "vl")));
                 let held = self.natural.map(|m| m.held.saturating_add(self.box_held(n)));
-                let row = n.and_then(|k| self.box_fact(k, "row").as_int());
-                let row = row
-                    .and_then(|k| u16::try_from(k).ok())
+                let row = n
+                    .and_then(|k| Row::of(&self.box_fact(k, "row")))
                     .filter(|_| self.natural.is_some_and(|n| n.tail[0] == Last::Empty));
                 let state = self.fetch_box(n, take);
                 // A vbox's forced breaks come along onto a vertical list.
@@ -124,8 +123,8 @@ impl Machine<'_> {
                         n.unpacked(&base, items);
                     }
                     // An alignment row onto an empty list: its items are the list.
-                    if let (Some(cols), BoxState::HBox, true, Some(n)) = (row, state, horizontal, &mut *self.natural) {
-                        n.unpacked_row(cols);
+                    if let (Some(row), BoxState::HBox, true, Some(n)) = (row, state, horizontal, &mut *self.natural) {
+                        n.unpacked_row(row);
                     }
                 }
             }
@@ -790,10 +789,14 @@ impl Machine<'_> {
                 let [_, h, d] = size;
                 let lost = self.natural.is_some_and(|n| n.para.lost);
                 let mut sum = align.tabskip.known();
+                let mut sizes = vec![0, h.known().unwrap_or_default(), d.known().unwrap_or_default()];
                 for j in 0..self.tpl_int("m") {
                     let (w, t) = (self.tpl(&format!("w.{j}")), self.template_of(j));
                     let t = self.tpl(&format!("t.{t}"));
-                    sum = match (sum, self.env.value(w), self.env.value(t)) {
+                    let w = self.env.value(w);
+                    // § 801: a column no cell reached is 0pt wide.
+                    sizes.push(if let Value::Dimen(w) = w { w } else { 0 });
+                    sum = match (sum, w, self.env.value(t)) {
                         (s, Value::Int(-1), _) => s,
                         (Some(s), Value::Dimen(w), Value::Dimen(t)) => Some(s + w + t),
                         _ => None,
@@ -804,12 +807,19 @@ impl Machine<'_> {
                 let skips = self.interline();
                 // § 799: a row of the columns its cells reached, unless a
                 // cell's marks or insertions follow it (§ 796).
+                let width = sum.and_then(|sum| nest.to.size(Dim::exact(sum)).known());
+                let shape = width.filter(|_| h.known().is_some() && d.known().is_some()).map(|width| {
+                    sizes[0] = width;
+                    self.row_shape(&sizes)
+                });
                 let row = match (self.tpl_int("moved"), u16::try_from(self.tpl_int("col") + 1)) {
-                    (0, Ok(cols)) => Last::HBox(Some(cols)),
+                    (0, Ok(cols)) => Last::HBox(Some(Row { cols, shape })),
                     _ => Last::Other,
                 };
                 if let Some(n) = &mut nest.natural {
                     n.boxed(false, [None, Some(h), Some(d)], skips);
+                    // A later row may widen the columns of those before.
+                    n.unshape_rows();
                     n.pushed(row);
                     n.para.items = None;
                     if lost {
@@ -971,6 +981,8 @@ impl Machine<'_> {
                         // alignment's `\noalign` (§ 1080 takes no unset node).
                         let open =
                             self.env.nests().rev().flatten().next().is_some_and(|n| n.code == Some(group::NO_ALIGN));
+                        // A cell by its column, or the row itself (§§ 809, 811).
+                        let cell = self.natural.and_then(|n| Some((n.row?, n.row_items()?.checked_sub(2)? / 2)));
                         let taken = self.natural.filter(|_| !open).and_then(|mut n| match n.tail[0] {
                             Last::HBox(row) => {
                                 n.popped();
@@ -1031,7 +1043,11 @@ impl Machine<'_> {
                         // The box went: what was under it is the tail.
                         if let (Some((tail, below, row, kind)), Some(n)) = (taken, &mut *self.natural) {
                             (n.tail, n.below) = (tail, below);
-                            let dims = line.map_or([Dim::ANY; 3], |(w, h, d, ..)| [Dim::exact(w), h, d]);
+                            let dims = match (line, row.and_then(|r| r.shape), cell) {
+                                (Some((w, h, d, ..)), ..) => [Dim::exact(w), h, d],
+                                (None, None, Some((shape, col))) => self.row_dims(Some(shape), Some(col)),
+                                (None, shape, _) => self.row_dims(shape, None),
+                            };
                             self.box_end(context, kind, dims);
                             // a line's list, for `\unhbox` (§ 1110)
                             if let (Some(line @ (.., sum)), BoxContext::Set { register, .. }) = (line, context) {
@@ -1039,9 +1055,9 @@ impl Machine<'_> {
                                 self.set_box_first(register, sum.map_or(Dim::ANY, Dim::exact));
                             }
                             // A row's items, for `\unhbox` (§ 799).
-                            if let (Some(cols), BoxContext::Set { register, .. }) = (row, context) {
-                                self.set_box_slot(register, "row", Value::Int(cols.into()));
-                                self.set_box_slot(register, "held", Value::Int(2 * i64::from(cols) + 1));
+                            if let (Some(row), BoxContext::Set { register, .. }) = (row, context) {
+                                self.set_box_slot(register, "row", row.value());
+                                self.set_box_slot(register, "held", Value::Int(2 * i64::from(row.cols) + 1));
                             }
                             return;
                         }

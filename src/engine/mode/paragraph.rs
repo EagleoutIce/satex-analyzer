@@ -171,6 +171,7 @@ impl Machine<'_> {
             capped: outer.capped,
             tail: [if indented { Last::Box } else { Last::Empty }; TAIL],
             below: None,
+            row: None,
             held: u8::from(indented),
             pending: None,
             word: (0, false),
