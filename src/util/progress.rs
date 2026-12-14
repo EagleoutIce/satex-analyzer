@@ -137,6 +137,11 @@ impl Total {
         self.steps.push(Step { stage, since: now, end: None, steps: 0, why });
     }
 
+    /// Whether the document was run before. The kernel's time alone says nothing of it.
+    fn timed(&self) -> bool {
+        self.last.iter().any(|l| l.0 == "pass 1")
+    }
+
     /// `share` of `stage` is done, after `steps` tokens of it.
     fn reach(&mut self, stage: Stage, share: f64, steps: u64, now: u64) {
         self.begin(stage, now);
@@ -154,7 +159,7 @@ impl Total {
         };
         let share = share.clamp(0.0, 1.0);
         let at = match known {
-            Some(_) if self.last.iter().any(|l| l.0 == "pass 1") => {
+            Some(_) if self.timed() => {
                 let left = self.left(share, now).unwrap_or(0) as f64;
                 now as f64 / (now as f64 + left).max(1.0)
             }
@@ -268,11 +273,13 @@ impl Bars {
         let room = width.saturating_sub(title.chars().count() + 24).clamp(8, 40);
         let gap = if title.is_empty() { "" } else { "  " };
         let share = self.total.shown.max(0.001);
-        let left = match self.total.last.is_empty() || self.total.shown < 0.05 {
-            true => None,
-            false => Some((now as f64 * (1.0 - share) / share) as u64).filter(|&ms| ms >= 5000),
+        let left = (now as f64 * (1.0 - share) / share) as u64;
+        let left = match self.total.timed() && self.total.shown >= 0.05 && left >= 5000 {
+            // whole seconds: it is an estimate
+            true if left < 60_000 => format!(" · about {}s left", left / 1000),
+            true => format!(" · about {} left", span(left)),
+            false => String::new(),
         };
-        let left = left.map_or(String::new(), |ms| format!(" · about {} left", span(ms)));
         let bar = paint(&format!(
             "  {cyan}{spin}{cyan:#} {bold}{title}{bold:#}{gap}{} {:>3}%  {dim}{}{left}{dim:#}",
             cells(self.total.shown, room),
@@ -1080,6 +1087,18 @@ mod tests {
         };
         assert!(at(vec![]) < 0.1, "{}", at(vec![]));
         assert!((at(vec![("kernel".to_string(), 9000, 100)]) - 0.06).abs() < 0.001);
+    }
+
+    /// The time left is said from the document's own last run only. Bug pinned: with the kernel's
+    /// time alone a first run said "about 5.4s left", from a share that is no share of time.
+    #[test]
+    fn the_time_left_needs_a_run_before() {
+        let said = |stage: &str| {
+            let mut bars = bars(&["a"]);
+            (bars.total.last, bars.total.shown) = (vec![(stage.to_string(), 9000, 100)], 0.25);
+            bars.rows(super::SIZE, 4000)[0].contains("about 12s left")
+        };
+        assert!(said("pass 1") && !said("kernel"));
     }
 
     /// Every stage has a row: the passes done with their time, the one going on with why it is
