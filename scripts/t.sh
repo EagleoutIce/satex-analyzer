@@ -21,6 +21,11 @@ export SATEX_REQUIRE_TEX=${SATEX_REQUIRE_TEX:-1}
 # with less stack give up deep nesting (xint) that the CLI follows.
 export RUST_MIN_STACK=${RUST_MIN_STACK:-$(sed -n 's/^RUST_MIN_STACK *= *"\([0-9]*\)"/\1/p' .cargo/config.toml)}
 export CARGO_BUILD_JOBS=${JOBS:-12} RUST_TEST_THREADS=${THREADS:-${RUST_TEST_THREADS:-12}}
+# Temporary files go beside the build: /tmp is memory on many systems, and killed runs leave
+# theirs. Those older than two hours go first.
+TMPDIR=$(realpath -m "${CARGO_TARGET_DIR:-target}/test-tmp"); export TMPDIR
+mkdir -p "$TMPDIR"
+find "$TMPDIR" -mindepth 1 -maxdepth 1 -mmin +120 -exec rm -rf {} +
 cap=()
 # In a lock2.sh slot (cap.sh sets SATEX_SLOT) the slot's cap applies.
 [ "${CAP:-1}" = 0 ] || [ -n "${SATEX_SLOT:-}" ] || cap=(systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 -p CPUQuota=1200% nice -n 10)
