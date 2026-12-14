@@ -1402,6 +1402,17 @@ impl Input {
         self.0.last_mut()
     }
 
+    /// The next token of the list on top, read.
+    #[inline]
+    pub(crate) fn next_in_list(&mut self) -> Option<Token> {
+        let Some(Frame::Tokens { toks, pos, .. }) = self.0.last() else { return None };
+        let t = *toks.get(*pos)?;
+        if let Some(Frame::Tokens { pos, .. }) = self.last_mut() {
+            *pos += 1;
+        }
+        Some(t)
+    }
+
     #[inline]
     pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut Frame> {
         self.write(i);

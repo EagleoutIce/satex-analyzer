@@ -80,10 +80,13 @@ impl<'a> Machine<'a> {
         // each name typed text lists: its first token is one of them.
         let token = Token::new(Tok::Cs(name), span);
         let typed = self.typed_shape(token).map(|(_, _, cs)| cs).unwrap_or_default();
-        let mut names: Vec<String> = spelled_names(&spelled).into_iter().flatten().map(str::to_string).collect();
+        let mut names: Vec<String> = Vec::new();
+        if let Some(spelled) = spelled_names(&spelled) {
+            names.extend(spelled.map(str::to_string));
+        }
         names.extend(typed.iter().map(|&cs| self.name(cs).to_string()));
         // A name over unknown digits stands for the names they spell: a lookup reads those.
-        if spelled.contains(|c| crate::engine::tex::unknown_number_chars(c).is_some()) {
+        if !spelled.is_ascii() && spelled.contains(|c| crate::engine::tex::unknown_number_chars(c).is_some()) {
             names.extend(crate::engine::exec::number_spellings(&spelled));
         }
         for n in names {

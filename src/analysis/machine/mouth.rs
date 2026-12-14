@@ -219,6 +219,19 @@ impl<'a> Machine<'a> {
         if !self.list_ready(0) {
             return None;
         }
+        // Most reads: the list on top goes on, and no token was given back uncounted.
+        if self.uncounted.is_empty()
+            && let Some(t) = self.input.next_in_list()
+        {
+            self.last_file = None;
+            return Some(self.counted_read(t));
+        }
+        self.list_token_back()
+    }
+
+    /// [`Machine::list_token`] where a token was given back, or the list on top is read out.
+    #[inline(never)]
+    fn list_token_back(&mut self) -> Option<Token> {
         let timed = self.out.timings.is_enabled();
         // A put-back frame read out goes as `take_token` drops it: no token behind it is a reread.
         if !timed && matches!(self.input.last(), Some(Frame::Returned(back)) if back.is_empty()) {

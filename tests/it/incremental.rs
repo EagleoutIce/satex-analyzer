@@ -2818,3 +2818,25 @@ fn a_rerun_keeps_no_state_of_the_last_run_it_cannot_meet() {
     assert_eq!(kept.first(), Some(&0), "the unseeded rerun kept states it can only renumber");
     assert!(kept.get(1).is_some_and(|&k| k > 0), "the seeded rerun kept none to meet: {kept:?}");
 }
+
+/// Intuition: an alignment's state is kept under a name per level and column, found by those
+/// numbers, and a replayed alignment must leave the state a run leaves. Pins an alignment in a cell
+/// of another, kept and replayed at a low threshold, that gives other widths than one that ran.
+#[test]
+fn a_replayed_alignment_in_an_alignment_measures_alike() {
+    if !installed() {
+        return;
+    }
+    let body = r"\two{a}\edef\first{\the\wd0}\two{a}\two{bb}\edef\other{\the\wd0}\two{a}\edef\last{\the\wd0}";
+    let two = r"\newcommand\two[1]{\setbox0\hbox{\vbox{\halign{A##&B##\cr#1&\vbox{\halign{D##&E##\cr#1#1&3\cr4&\vbox{\halign{F##\cr#1\cr}}\cr}}\cr7&8\cr}}}}";
+    let text = format!("\\documentclass{{article}}\n{two}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let (mut low, mut off) = (crate::support::config(), crate::support::config());
+    (low.limits.call_memo_steps, off.limits.call_memo_steps) = (5, 0);
+    let (on, off) = (Machine::analyze(&text, None, &low), Machine::analyze(&text, None, &off));
+    assert!(on.call_memo[1] > 0, "some call replays: {:?}", on.call_memo);
+    // As pdfTeX measures them.
+    for (name, width) in [("first", "54.72237pt"), ("other", "80.00023pt"), ("last", "54.72237pt")] {
+        assert_eq!(text_of(&on, name).replace(' ', ""), width, "\\{name}");
+    }
+    same_as_off(&on, &off, &["first", "other", "last"]);
+}

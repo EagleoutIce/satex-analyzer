@@ -796,3 +796,57 @@ fn effects_kept_up_to_a_last_word_agree() {
     let of = |fast| run_set("last-word", &source, fast, low);
     agree_of("last-word", of(true), of(false));
 }
+
+/// Intuition: an expanding scan takes a run of plain characters in one go. What ends a run must
+/// still end it: a call, a brace, an active character, the end of a list, a `\par`, the limit on
+/// what an expansion holds. Pins one token too many or too few taken there, in a body, a name and a
+/// number, and steps counted other than one by one.
+#[test]
+fn plain_runs_in_scans_agree() {
+    if !installed() {
+        return;
+    }
+    let long = "ab 1^_&x".repeat(60);
+    let pre = format!(
+        "\\def\\q{{Q}}\\def\\t{{{long}}}\\def\\r{{r\\q r}}\\def\\i{{\\ifx\\q\\relax no\\else y\\fi}}\\def\\w#1{{\\csname n#1\\r n\\endcsname}}\\protected\\def\\p{{P}}"
+    );
+    let body = "\\edef\\a{xy\\q zz{in{n}er\\t}~\\t\\p q\\i\\i end}\\edef\\b{\\a\\a}\\w{abc}\\w{a b}\\expandafter\\def\\csname long name\\endcsname{z}\\csname long name\\endcsname\\count1=12\\ifnum\\count1=123\\else 4\\fi\\the\\count1\\relax";
+    agree("plainruns", &doc(&pre, body));
+    for limit in [100, 481, 1000] {
+        let set = |cfg: &mut Config| cfg.limits.expansion_tokens = limit;
+        let source = format!("{pre}\\edef\\a{{x\\t\\q\\t}}\\edef\\b{{\\a\\q}}\\b\\bye");
+        agree_of("plainlimit", run_set("plainlimit", &source, true, set), run_set("plainlimit", &source, false, set));
+    }
+}
+
+/// Intuition: arguments that span lists are matched in a copy of the tokens ahead, a short one
+/// first. Pins an argument that ends at the copy's end (it may go on behind it), one only the long
+/// copy holds, and one longer than both.
+#[test]
+fn arguments_across_copies_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\def\\q{Q}\\def\\a#1#2{[#2|#1]}\\def\\d#1.#2;{<#2#1>}";
+    let body: String = [30, 60, 61, 62, 63, 64, 65, 1021, 1022, 1023, 1024, 1025, 1500]
+        .iter()
+        .map(|n| {
+            let x = "x".repeat(*n);
+            format!("\\def\\h{{\\expandafter\\a\\q}}\\def\\k{{\\expandafter\\d\\q}}\\def\\s{{\\h{{{x}}}\\k{x}.{x};}}\\s\\s\n\n")
+        })
+        .collect();
+    agree("copies", &doc(pre, &body));
+}
+
+/// Intuition: an alignment's state is kept under a name per level and column, found by those
+/// numbers. Pins two of them under one name: an alignment in a cell of another, or a column next
+/// to one, would take the other's template or width.
+#[test]
+fn alignments_in_alignments_keep_their_own_templates() {
+    if !installed() {
+        return;
+    }
+    let body = r"\setbox0\hbox{\halign{A#&B#&C#\cr 1&\vbox{\halign{D#&E#\cr 2&3\cr 4&\vbox{\halign{F#\cr 5\cr}}\cr}}&6\cr 7&8&9\cr}}\the\wd0 \wd1=\wd0
+\begin{tabular}{l|r@{x}p{2cm}}a&b&\begin{tabular}{cc}c&d\\e&f\end{tabular}\\\multicolumn{2}{c}{g}&h\end{tabular}\box0";
+    agree("nestedalign", &doc("", body));
+}

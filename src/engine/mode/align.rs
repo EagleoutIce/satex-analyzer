@@ -286,20 +286,45 @@ impl Machine<'_> {
     }
 
     /// The name of the template state `what` of the innermost alignment.
-    pub(super) fn tpl(&mut self, what: &str) -> Sym {
-        let depth = self.intern("\u{4}tpl.depth");
-        let d = self.env.value(depth).as_int().unwrap_or(0);
-        self.intern(&format!("\u{4}tpl.{what}.{d}"))
+    pub(super) fn tpl(&mut self, what: &'static str) -> Sym {
+        let d = self.tpl_depth();
+        self.tpl_name(what, (d, 0), format_args!("{what}.{d}"))
     }
 
-    pub(super) fn tpl_int(&mut self, what: &str) -> i64 {
+    /// The name of the template state `what` of column `j`.
+    fn tpl_col(&mut self, what: &'static str, j: impl TryInto<u32> + std::fmt::Display + Copy) -> Sym {
+        let d = self.tpl_depth();
+        let col = j.try_into().ok().and_then(|j| j.checked_add(1)).unwrap_or(u32::MAX);
+        self.tpl_name(what, (d, col), format_args!("{what}.{j}.{d}"))
+    }
+
+    fn tpl_depth(&mut self) -> i64 {
+        let depth = self.intern_static("\u{4}tpl.depth");
+        self.env.value(depth).as_int().unwrap_or(0)
+    }
+
+    /// Found by its parts: spelled and looked up as text once only.
+    fn tpl_name(&mut self, what: &'static str, (d, col): (i64, u32), name: std::fmt::Arguments) -> Sym {
+        use crate::engine::tex::{KeyKind, StaticText};
+        match u32::try_from(d) {
+            Ok(d) if col != u32::MAX => {
+                let parts = u64::from(d) << 32 | u64::from(col);
+                self.intern_keyed((KeyKind::Template, StaticText(what), parts), |s| {
+                    _ = std::fmt::Write::write_fmt(s, format_args!("\u{4}tpl.{name}"));
+                })
+            }
+            _ => self.intern(&format!("\u{4}tpl.{name}")),
+        }
+    }
+
+    pub(super) fn tpl_int(&mut self, what: &'static str) -> i64 {
         let sym = self.tpl(what);
         self.env.value(sym).as_int().unwrap_or(0)
     }
 
     /// Set at the alignment's level, from within the groups a template
     /// may have opened in a cell.
-    pub(super) fn tpl_set(&mut self, what: &str, value: Value) {
+    pub(super) fn tpl_set(&mut self, what: &'static str, value: Value) {
         let sym = self.tpl(what);
         self.env.set_value_in_place(sym, value);
     }
@@ -380,8 +405,12 @@ impl Machine<'_> {
             return false;
         }
         // The state lives at the alignment's level (`tpl_set`).
-        let local = |m: &mut Self, what: &str, value: Value| {
+        let local = |m: &mut Self, what: &'static str, value: Value| {
             let sym = m.tpl(what);
+            m.env.set_value(sym, value, false);
+        };
+        let local_col = |m: &mut Self, what: &'static str, j: usize, value: Value| {
+            let sym = m.tpl_col(what, j);
             m.env.set_value(sym, value, false);
         };
         local(self, "ok", Value::Int(1));
@@ -394,11 +423,11 @@ impl Machine<'_> {
         }
         local(self, "start", Value::Unknown);
         for (j, (u, v, skip)) in columns.into_iter().enumerate() {
-            local(self, &format!("u.{j}"), Value::Toks(Rc::from(u)));
-            local(self, &format!("v.{j}"), Value::Toks(Rc::from(v)));
-            local(self, &format!("t.{j}"), skip.known().map_or(Value::Unknown, Value::Dimen));
+            local_col(self, "u", j, Value::Toks(Rc::from(u)));
+            local_col(self, "v", j, Value::Toks(Rc::from(v)));
+            local_col(self, "t", j, skip.known().map_or(Value::Unknown, Value::Dimen));
             // Not set yet: no cell of the column has ended.
-            local(self, &format!("w.{j}"), Value::Int(-1));
+            local_col(self, "w", j, Value::Int(-1));
         }
         true
     }
@@ -453,7 +482,7 @@ impl Machine<'_> {
         if self.tpl_int("omit") == 0 && self.tpl_int("vdone") == 0 {
             self.tpl_set("vdone", Value::Int(1));
             let v = self.template_of(j);
-            let v = self.tpl(&format!("v.{v}"));
+            let v = self.tpl_col("v", v);
             let Value::Toks(v) = self.env.value(v) else {
                 self.tpl_fail();
                 return false;
@@ -481,7 +510,7 @@ impl Machine<'_> {
             (Some(a), Some(s)) => Some(a - s),
             _ => None,
         };
-        let key = self.tpl(&format!("w.{j}"));
+        let key = self.tpl_col("w", j);
         // § 801: a spanned cell widens its last column by what the columns
         // it spans lack, which is not followed.
         let width = width.filter(|_| self.tpl_int("spans") == 0);
@@ -616,7 +645,7 @@ impl Machine<'_> {
         crate::analysis::observe::align(self, crate::analysis::facts::Align::Cell);
         if j >= self.tpl_int("m") {
             self.tpl_set("m", Value::Int(j + 1));
-            let w = self.tpl(&format!("w.{j}"));
+            let w = self.tpl_col("w", j);
             self.env.set_value_in_place(w, Value::Int(-1));
         }
         self.tpl_set("col", Value::Int(j));
@@ -661,7 +690,7 @@ impl Machine<'_> {
         if !omit {
             self.unread(t);
             let u = self.template_of(j);
-            let u = self.tpl(&format!("u.{u}"));
+            let u = self.tpl_col("u", u);
             match self.env.value(u) {
                 Value::Toks(u) => {
                     base += Self::brace_balance(&u);
@@ -791,8 +820,8 @@ impl Machine<'_> {
                 let mut sum = align.tabskip.known();
                 let mut sizes = vec![0, h.known().unwrap_or_default(), d.known().unwrap_or_default()];
                 for j in 0..self.tpl_int("m") {
-                    let (w, t) = (self.tpl(&format!("w.{j}")), self.template_of(j));
-                    let t = self.tpl(&format!("t.{t}"));
+                    let (w, t) = (self.tpl_col("w", j), self.template_of(j));
+                    let t = self.tpl_col("t", t);
                     let w = self.env.value(w);
                     // § 801: a column no cell reached is 0pt wide.
                     sizes.push(if let Value::Dimen(w) = w { w } else { 0 });

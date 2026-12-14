@@ -1005,9 +1005,16 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::F
     thread_local! {
         static IDS: std::cell::RefCell<crate::fixed::LookupMap<usize, (Rc<crate::engine::tex::MacroDef>, u64)>> =
             Default::default();
+        /// The entry asked for last: one call asks several times.
+        static LAST: std::cell::Cell<(usize, u64)> = const { std::cell::Cell::new((0, 0)) };
     }
     let at = Rc::as_ptr(code) as usize;
+    let last = LAST.get();
+    if last.0 == at {
+        return last.1;
+    }
     if let Some(id) = IDS.with_borrow(|ids| ids.get(&at).map(|e| e.1)) {
+        LAST.set((at, id));
         return id;
     }
     let mut h = crate::engine::tex::NameHash.build_hasher();
@@ -1034,6 +1041,7 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::F
         }
         ids.insert(at, (code.clone(), id));
     });
+    LAST.set((at, id));
     id
 }
 

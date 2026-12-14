@@ -134,12 +134,15 @@ enum Event {
 impl Lists {
     /// Everything before `end` is read: lists read out go, as before TeX pushes a list (tex.web § 325).
     fn cut(&mut self, end: Cur) {
-        for list in self.stack.drain(end.f + 1..).rev() {
-            if list.ends != End::Nothing && self.record {
-                self.events.push(Event::Ended(list.ends));
+        // Mostly the list read is the one on top.
+        if self.stack.len() > end.f + 1 {
+            for list in self.stack.drain(end.f + 1..).rev() {
+                if list.ends != End::Nothing && self.record {
+                    self.events.push(Event::Ended(list.ends));
+                }
             }
+            self.base = self.base.min(self.stack.len());
         }
-        self.base = self.base.min(self.stack.len());
         self.stack[end.f].pos = end.i;
         // TeX pops a list read out when it reads on or pushes another: its call is still open.
         if !self.record {
@@ -787,6 +790,35 @@ impl Machine<'_> {
             lists.pop_used_up();
             let top = lists.stack.len() - 1;
             let Some(&t) = lists.stack[top].all().get(lists.stack[top].pos) else { break };
+            // Characters that only go to the scan, all at once.
+            let plain = |t: &&Token| {
+                matches!(t.tok, Tok::Chr(c, cat) if !matches!(cat, Catcode::Active | Catcode::Begin | Catcode::End)
+                    && !crate::engine::tex::is_unknown_char(c))
+                    && (t.span.tag().is_none() || !lists.record)
+            };
+            let room = (lists.room - steps).min((self.cfg.limits.expansion_tokens - frozen - out.len()) as u64);
+            let run = &lists.stack[top].all()[lists.stack[top].pos..];
+            let n = run.iter().take(room as usize).take_while(plain).count();
+            if n > 0 {
+                (at, expanded) = (Some(run[n - 1].span), false);
+                match &mut name {
+                    Some(name) => run[..n].iter().for_each(|t| {
+                        if let Tok::Chr(c, _) = t.tok {
+                            name.take_char(c, t.span, self.file_call);
+                        }
+                    }),
+                    None => out.extend_from_slice(&run[..n]),
+                }
+                lists.stack[top].pos += n;
+                if !lists.record {
+                    lists.pop_used_up();
+                }
+                steps += n as u64;
+                if self.fast_full(&lists, steps) {
+                    break;
+                }
+                continue;
+            }
             let cur = Cur { f: top, i: lists.stack[top].pos + 1 };
             // A copied text is the scan's own ([`Machine::copy_through`]).
             if self.copy_target.is_some_and(|(s, _)| t.cs() == Some(s)) {
@@ -1381,14 +1413,16 @@ impl Machine<'_> {
                 return false;
             }
             // A match that ends at the copy's end may go on in what was not copied.
-            let (f, i, mut all) = Self::fast_flatten(&lists.stack, (cur.f, cur.i), FLAT[0], flat);
-            let short = matched(text.items.as_slice(), flat).is_some_and(|(_, read)| read < flat.len() || all);
-            if !short && !all {
-                all = Self::fast_flatten(&lists.stack, (f, i), FLAT[1], flat).2;
-            }
-            match matched(text.items.as_slice(), flat) {
-                Some((arguments, read)) if read < flat.len() || all => (arguments, read),
-                _ => return false,
+            let (mut from, mut rooms) = ((cur.f, cur.i), FLAT.into_iter());
+            loop {
+                let Some(room) = rooms.next() else { return false };
+                let (f, i, all) = Self::fast_flatten(&lists.stack, from, room, flat);
+                from = (f, i);
+                match matched(text.items.as_slice(), flat) {
+                    Some((arguments, read)) if read < flat.len() || all => break (arguments, read),
+                    _ if all => return false,
+                    _ => {}
+                }
             }
         } else {
             direct.expect("matched")
@@ -1409,7 +1443,9 @@ impl Machine<'_> {
             Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
             Tok::Param(_) => true,
         };
-        if !text.items.is_empty() && !rest[..read].iter().all(concrete) {
+        // With them what the braces do to `align_state`, one pass over the tokens read.
+        let mut align = 0;
+        if !text.items.is_empty() && !rest[..read].iter().all(|t| (align += brace(t), concrete(t)).1) {
             return false;
         }
         let shared = arguments.iter().any(|a| a.len() >= SHARED_ARGUMENT);
@@ -1443,7 +1479,7 @@ impl Machine<'_> {
             return false;
         }
         *steps += read as u64 + 1;
-        lists.align += rest[..read].iter().map(brace).sum::<i64>();
+        lists.align += align;
         if lists.record {
             let first = arguments.first().and_then(|a| a.first()).map(|t| t.span);
             lists.events.push(Event::Call(t, first));
@@ -1503,9 +1539,14 @@ impl Machine<'_> {
             Skip::Case(k) => k,
             _ => 0,
         };
+        let mut list = stack[cur.f].all();
         loop {
-            let (t, next) = get(stack, cur)?;
-            (cur, n, align) = (next, n + 1, align + brace(&t));
+            let Some(&t) = list.get(cur.i) else {
+                cur = Cur { f: cur.f.checked_sub(1)?, i: 0 };
+                (cur.i, list) = (stack[cur.f].pos, stack[cur.f].all());
+                continue;
+            };
+            (cur.i, n) = (cur.i + 1, n + 1);
             if log && t.span.tag().is_some() {
                 return None;
             }
@@ -1514,8 +1555,8 @@ impl Machine<'_> {
                     if self.out.interner.own(s) {
                         return None;
                     }
+                    // It looks for `\outer` too, the same read ([`Env::is_outer`]).
                     if log {
-                        self.env.is_outer(s);
                         self.env.skip_prim(s);
                     }
                     let Some(b) = self.env.peek(s.0) else { continue };
@@ -1541,7 +1582,9 @@ impl Machine<'_> {
                         _ => {}
                     }
                 }
-                Tok::Chr(c, cat) if cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c) => {}
+                Tok::Chr(c, cat) if cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c) => {
+                    align += brace(&t);
+                }
                 Tok::Param(_) => {}
                 _ => return None,
             }

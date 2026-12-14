@@ -312,7 +312,13 @@ fn reads_as_written(cats: &CatcodeTable, class: TextClass) -> bool {
 }
 
 /// Whether `c` is one character of unknown text.
+#[inline]
 pub fn is_unknown_char(c: char) -> bool {
+    // They stand at the end of Unicode: most characters are told from them by one test.
+    c >= UNKNOWN_HEX_OTHER && is_unknown_end(c)
+}
+
+fn is_unknown_end(c: char) -> bool {
     unknown_number_chars(c).is_some() || matches!(c, UNKNOWN_LETTER | UNKNOWN_OTHER | UNKNOWN_ANY)
 }
 
@@ -633,6 +639,8 @@ pub enum KeyKind {
     Register,
     /// A box register's recorded fact (`\u{4}box.⟨fact⟩.⟨n⟩`): the fact, the register.
     Box,
+    /// An alignment's template state: the state, the alignment's level and column, packed.
+    Template,
 }
 
 /// What satex's own names (registers, unknown text) begin with.
@@ -1036,7 +1044,8 @@ impl Eq for CatcodeTable {}
 
 impl PartialEq for CatcodeTable {
     fn eq(&self, other: &Self) -> bool {
-        self.ascii == other.ascii
+        // Every entry, with no early end: the compiler compares sixteen at once.
+        self.ascii.iter().zip(&other.ascii).fold(true, |same, (a, b)| same & (a == b))
             && self.wide_default == other.wide_default
             && (Rc::ptr_eq(&self.wide, &other.wide) || self.wide == other.wide)
             && (Rc::ptr_eq(&self.unknown, &other.unknown) || self.unknown == other.unknown)
@@ -3189,6 +3198,37 @@ mod text_since_tests {
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod quick_test_tests {
+    use super::*;
+
+    /// Intuition: every saved start and every kept call compares whole tables, so the compare takes
+    /// all entries at once, with no early end. Pins a table that differs in one entry only, at
+    /// either end or between, taken for its equal: a path would go on with another's catcodes.
+    #[test]
+    fn tables_that_differ_in_one_entry_are_not_equal() {
+        let table = CatcodeTable::default();
+        assert!(table == table.clone());
+        for c in (0..=255u8).map(char::from) {
+            let mut other = table.clone();
+            let cat = if table.get(c) == Catcode::Active { Catcode::Other } else { Catcode::Active };
+            other.set(c, cat);
+            assert!(table != other, "{c:?}");
+            other.set(c, table.get(c));
+            assert!(table == other, "{c:?}");
+        }
+    }
+
+    /// Intuition: each character read is asked whether it stands for an unknown one, so most are
+    /// told apart by their code's size. Pins a stand-in below that bound, read as a plain character.
+    #[test]
+    fn every_stand_in_is_an_unknown_char() {
+        for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
+            assert_eq!(is_unknown_char(c), is_unknown_end(c), "{c:?}");
         }
     }
 }
