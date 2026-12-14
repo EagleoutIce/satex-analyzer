@@ -40,7 +40,25 @@ static BARS: Mutex<Bars> = Mutex::new(Bars {
     job: None,
     live: false,
 });
-const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// The characters the rows draw with: block and box-drawing characters that DejaVu Sans Mono,
+/// the Linux console and Windows Terminal all have (a braille spinner showed an empty box in
+/// DejaVu), and ASCII where the locale is not UTF-8.
+struct Glyphs {
+    spin: &'static [&'static str],
+    ok: &'static str,
+    cells: (&'static str, &'static str),
+    sub: &'static str,
+}
+
+fn glyphs() -> &'static Glyphs {
+    static UTF8: Glyphs = Glyphs { spin: &["▌", "▀", "▐", "▄"], ok: "✓", cells: ("━", "─"), sub: "↳" };
+    static ASCII: Glyphs = Glyphs { spin: &["|", "/", "-", "\\"], ok: "+", cells: ("#", "-"), sub: ">" };
+    static UNICODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    match *UNICODE.get_or_init(|| supports_unicode::on(supports_unicode::Stream::Stderr)) {
+        true => &UTF8,
+        false => &ASCII,
+    }
+}
 /// In a bar row: the spinner and the run's elapsed time, put in when the row is drawn.
 const SPINNER: char = '\u{1}';
 const ELAPSED: char = '\u{3}';
@@ -77,10 +95,13 @@ impl Bars {
     /// scrollback, where the next frame cannot overwrite them: each would stay there for good.
     fn rows(&self, (width, height): (usize, usize)) -> Vec<String> {
         let (now, dim, cyan) = (now_ms(), Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Cyan.into())));
-        let spin = SPIN[(now / 100) as usize % SPIN.len()];
+        let spin = glyphs().spin[(now / 150) as usize % glyphs().spin.len()];
         let bars = self.lines.iter().flat_map(|(_, lines)| lines.iter().cloned());
-        let live = (self.lines.is_empty().then_some(&self.phase).into_iter().flatten())
-            .map(|(text, since)| paint(&format!("  {cyan}{spin}{cyan:#} {text} {dim}{}{dim:#}", span(now - since))));
+        let live = (self.lines.is_empty().then_some(&self.phase).into_iter().flatten()).map(|(text, since)| {
+            // a time under a fifth of a second looks like a stuck clock
+            let took = if now - since < 200 { String::new() } else { span(now - since) };
+            paint(&format!("  {cyan}{spin}{cyan:#} {text} {dim}{took}{dim:#}"))
+        });
         let elapsed = span(now);
         (self.head.iter().cloned().chain(live).chain(bars))
             .take(height.max(1))
@@ -133,6 +154,11 @@ fn size() -> (usize, usize) {
     terminal_size::terminal_size_of(std::io::stderr()).map_or(SIZE, |(w, h)| (w.0.into(), h.0.into()))
 }
 
+/// The columns of the terminal.
+pub fn columns() -> usize {
+    size().0
+}
+
 /// `1.2s`, `14s`, `1m 05s`: a time as a status line shows it.
 fn span(ms: u64) -> String {
     match ms {
@@ -145,7 +171,7 @@ fn span(ms: u64) -> String {
 /// `  ✓ what  1.2s`: a finished step, the check green and the time dimmed.
 fn ok(what: &str, ms: u64) -> String {
     let (dim, good) = (Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Green.into())));
-    paint(&format!("  {good}\u{2713}{good:#} {what} {dim}{}{dim:#}", span(ms)))
+    paint(&format!("  {good}{}{good:#} {what} {dim}{}{dim:#}", glyphs().ok, span(ms)))
 }
 
 /// The bytes that turn `shown` rows into `rows`, with `above` printed first.
@@ -234,7 +260,8 @@ fn lock() -> std::sync::MutexGuard<'static, Bars> {
 fn cells(pct: usize, n: usize) -> String {
     let filled = pct.min(100) * n / 100;
     let (dim, done) = (Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Green.into())));
-    format!("{done}{}{done:#}{dim}{}{dim:#}", "━".repeat(filled), "─".repeat(n - filled))
+    let (on, off) = glyphs().cells;
+    format!("{done}{}{done:#}{dim}{}{dim:#}", on.repeat(filled), off.repeat(n - filled))
 }
 
 /// The facts of a bar joined by ` · `. When they do not fit `width`, the least important
@@ -397,7 +424,11 @@ pub fn bar(
             let path = std::path::absolute(&sub.path).unwrap_or_else(|_| sub.path.clone().into());
             format!("\x1b]8;;file://{}\x1b\\{name}\x1b]8;;\x1b\\", path.display())
         };
-        lines.push(row(format!("    {dim}↳{dim:#} {name}  {} {pct:>3}%{dim} {here}{dim:#}", cells(pct, cells_n / 2))));
+        lines.push(row(format!(
+            "    {dim}{}{dim:#} {name}  {} {pct:>3}%{dim} {here}{dim:#}",
+            glyphs().sub,
+            cells(pct, cells_n / 2)
+        )));
     }
     let me = std::thread::current().id();
     let mut bars = lock();
@@ -664,24 +695,52 @@ pub fn message(args: std::fmt::Arguments) {
 /// prefix, the margin, dimmed. Other lines are styled already.
 fn quiet(text: &str) -> String {
     let dim = Style::new().dimmed();
-    let width = size().0.saturating_sub(1).max(40);
     let line = |l: &str| match l.strip_prefix("satex: ") {
-        Some(rest) => {
-            // wrapped at words, the rest of a line under a deeper margin
-            let (mut rows, mut row) = (Vec::<String>::new(), String::from("  "));
-            for word in rest.split(' ') {
-                if row.chars().count() + word.chars().count() >= width && !row.trim().is_empty() {
-                    rows.push(std::mem::replace(&mut row, String::from("    ")));
-                }
-                row.push_str(word);
-                row.push(' ');
-            }
-            rows.push(row);
-            rows.iter().map(|r| paint(&format!("{dim}{}{dim:#}", r.trim_end()))).collect::<Vec<_>>().join("\n")
-        }
+        Some(rest) => paint(&wrap(&format!("  {dim}{rest}{dim:#}"), size().0.saturating_sub(1).max(40), "    ")),
         None => l.to_string(),
     };
     text.lines().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// `line` broken at spaces to `width` visible columns (escape sequences take none), each row
+/// after the first starting with `hang`. A word wider than a row is left whole.
+pub fn wrap(line: &str, width: usize, hang: &str) -> String {
+    let visible = |s: &str| s.chars().count() - escapes(s);
+    // the margin of the line stays on its first row only
+    let lead: String = line.chars().take_while(|c| *c == ' ').collect();
+    let (mut rows, mut row, mut used) = (Vec::<String>::new(), lead.clone(), lead.len());
+    for word in line.trim_start_matches(' ').split(' ') {
+        let w = visible(word);
+        if used + w >= width && used > hang.len().max(lead.len()) {
+            rows.push(std::mem::replace(&mut row, hang.to_string()));
+            used = hang.len();
+        }
+        row.push_str(word);
+        row.push(' ');
+        used += w + 1;
+    }
+    rows.push(row);
+    rows.iter().map(|r| r.trim_end().to_string()).collect::<Vec<_>>().join("\n")
+}
+
+/// The characters of the escape sequences in `s`, which [`wrap`] does not count.
+fn escapes(s: &str) -> usize {
+    let (mut n, mut chars) = (0, s.chars());
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            n += 1;
+            if chars.next() == Some('[') {
+                n += 1;
+                for c in chars.by_ref() {
+                    n += 1;
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    n
 }
 
 /// `line` above the bars until [`finish`]; `None` takes it away.
@@ -935,6 +994,33 @@ mod tests {
         assert_eq!(super::quiet("  ✓ done"), "  ✓ done");
     }
 
+    /// A long summary line breaks at a space, never inside a word, the later rows under a
+    /// deeper margin, and the escapes of its colors take no width: it once wrapped at the
+    /// screen's edge in the middle of `limit-reached`.
+    #[test]
+    fn a_line_wraps_at_words_without_counting_escapes() {
+        let line = "  \x1b[1mone\x1b[0m two three four-five six seven eight";
+        let wrapped = super::wrap(line, 20, "    ");
+        assert!(wrapped.lines().count() > 1);
+        assert!(wrapped.lines().all(|l| l.chars().count() - super::escapes(l) < 20), "{wrapped}");
+        assert!(wrapped.lines().skip(1).all(|l| l.starts_with("    ")));
+        assert_eq!(
+            wrapped.replace(['\n', ' '], "").replace("\x1b[1m", "").replace("\x1b[0m", ""),
+            "onetwothreefour-fivesixseveneight"
+        );
+        assert_eq!(super::wrap("  short", 20, "    "), "  short");
+    }
+
+    /// A phase under a fifth of a second shows no time: `0.0s` next to a row that flashes by
+    /// looks like a broken clock.
+    #[test]
+    fn a_brief_phase_shows_no_time() {
+        let mut quiet = bars(&[]);
+        quiet.lines.clear();
+        quiet.phase = Some(("storing".into(), super::now_ms()));
+        assert!(!quiet.rows(super::SIZE)[0].contains("0.0s"));
+    }
+
     #[test]
     fn times_read_like_a_status_line() {
         assert_eq!([super::span(900), super::span(14_200), super::span(65_000)], ["0.9s", "14s", "1m 05s"]);
@@ -943,7 +1029,7 @@ mod tests {
     /// A bar is as wide as asked in cells, whatever the percentage, so rows do not jitter.
     #[test]
     fn a_bar_has_a_fixed_width() {
-        let width = |pct| super::cells(pct, 12).chars().filter(|c| matches!(c, '━' | '─')).count();
+        let width = |pct| super::cells(pct, 12).chars().filter(|c| matches!(c, '━' | '─' | '#' | '-')).count();
         assert!([0, 1, 50, 99, 100, 250].iter().all(|&p| width(p) == 12));
     }
 

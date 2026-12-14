@@ -953,7 +953,11 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
             (Some(hit), ..) => (WARNING, format!("incomplete: limits.{} = {}{}", hit.key, hit.value, place(hit))),
             (None, true, ..) => (WARNING, "incomplete: budget ran out".to_string()),
             (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {} not read", plural(n, "file"))),
-            (None, false, _, _) if !gaps.is_empty() => (WARNING, format!("incomplete: approximated, {gaps}")),
+            (None, false, _, _) if !gaps.is_empty() => {
+                let first =
+                    gaps.strip_prefix("limit-reached").map_or(gaps.clone(), |at| format!("a limit was reached{at}"));
+                (WARNING, format!("incomplete: {first}"))
+            }
             (None, false, _, false) => (IMPRECISION, format!("complete, approximated by {}", cut.join(", "))),
             _ => (GOOD, "complete".to_string()),
         };

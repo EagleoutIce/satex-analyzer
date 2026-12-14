@@ -877,6 +877,16 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     };
     // JSON escapes what text would print raw.
     let safe = |t: &str| if text { render::terminal_safe(t) } else { t.to_string() };
+    // on a terminal the summary line (the last of body and end) breaks at words under its margin
+    let (body, end) = match !end.is_empty() && satex::util::progress::terminal(io::stdout()) {
+        true => {
+            let all = format!("{body}{end}");
+            let (head, last) = all.trim_end_matches('\n').rsplit_once('\n').unwrap_or(("", all.trim_end_matches('\n')));
+            let wrapped = satex::util::progress::wrap(last, satex::util::progress::columns().saturating_sub(1), "    ");
+            (format!("{head}{}{wrapped}\n", if head.is_empty() { "" } else { "\n" }), String::new())
+        }
+        false => (body, end),
+    };
     let _ = write!(out, "{}{}", safe(&body), safe(&end));
     if let Some(verdict) = verdict {
         let _ = out.flush();
