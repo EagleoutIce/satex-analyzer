@@ -33,6 +33,8 @@ fn bounded(mut cfg: Config) -> Config {
     }
     // A whole run's analysis is kept only where a test asks for it.
     cfg.cache.document = false;
+    // The states of a small test document are compared too.
+    cfg.cache.rejoin_steps = 0;
     // One fixed clock: runs a second apart, cached or not, agree.
     cfg.clock =
         satex::project::config::Clock::At(time::OffsetDateTime::from_unix_timestamp(1_767_268_800).expect("a date"));

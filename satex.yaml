@@ -590,6 +590,9 @@ cache:  # the interpreted kernel and packages kept between runs
   rejoin_apart: 50000  # the most vertices a rerun's state may hold to rejoin a last run that numbered them otherwise. 0: never
     #! affects: speed, memory
     #! example: higher: big documents rejoin past a build file that grew, at the cost of writing both states anew
+  rejoin_steps: 524288  # the fewest steps left of the last run for which a run looks for a state to go on from. Comparing states costs more than a shorter rest. 0: always look
+    #! affects: speed
+    #! example: higher: a document runs to its end after an edit where less than that is left of it
   index:  # packages `satex cache build` prepares, or, when
                             # empty, whatever ordinary runs already found
                             # expensive to interpret (measured, not a hand-picked list)

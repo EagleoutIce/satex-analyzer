@@ -2210,7 +2210,16 @@ fn a_rerun_meets_the_run_before_in_a_file_it_numbered_apart() {
     std::fs::write(dir.join("main.tex"), &main).unwrap();
     let out = crate::support::satex()
         .current_dir(&dir)
-        .args(["lint", "-f", "main.tex", "-vv", "--set", "limits.checkpoint_steps=2000"])
+        .args([
+            "lint",
+            "-f",
+            "main.tex",
+            "-vv",
+            "--set",
+            "limits.checkpoint_steps=2000",
+            "--set",
+            "cache.rejoin_steps=0",
+        ])
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
@@ -3467,6 +3476,45 @@ fn a_word_typed_in_an_included_chapter_meets_the_last_run_after_it() {
         assert_eq!(at.is_some(), meets, "after {from} became {to}: met {at:?}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: looking for a way into the last run (placing states around the edit, numbering a
+/// rerun as the last run, comparing states) costs by the size of a state, so it is done only where
+/// the rest of the last run is longer (`cache.rejoin_steps`). What the runs say never depends on it.
+/// Bug pinned: an edited title in a three-section article ran two builds' steps as a fresh run does
+/// and paid all of that on top: 1.4 times a run with nothing stored.
+#[test]
+fn a_run_with_little_to_skip_looks_for_no_way_into_the_last_one() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-little-to-skip");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let body = |title: &str| {
+        let section = |i: u32| format!("\\section{{Part {i}}}\\label{{s:{i}}}\nText on \\ref{{s:{}}}.\n\n", i % 4 + 1);
+        let all: String = (1..=4).map(section).collect();
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\\end{{document}}\n", all.replace("Part 3", title))
+    };
+    let mut seen = Vec::new();
+    for least in [0, u64::MAX] {
+        let mut cfg = crate::support::config();
+        (cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (least, 1 << 12);
+        let mut checkpoints = Checkpoints::new(&cfg);
+        let mut last = None;
+        for title in ["Part 3", "Another part"] {
+            let text = body(title);
+            std::fs::write(&main, &text).unwrap();
+            last = Some(Machine::build(&mut checkpoints, &text, &main, &cfg, true));
+        }
+        satex::project::overlay::clear();
+        seen.push((checkpoints.kept.iter().any(|&k| k > 0), checkpoints.seeded > 0, said_but_steps(&last.unwrap())));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let [(kept, seeded, said), (kept_not, seeded_not, said_too)] = &seen[..] else { unreachable!() };
+    assert!(*kept && *seeded, "with no bound a rerun looks for the last run");
+    assert!(!kept_not && !seeded_not, "a rerun looked for a last run shorter than the look");
+    assert_eq!(first_difference(said, said_too), None);
 }
 
 /// A word typed into a chapter that changes its length moves the count of justified

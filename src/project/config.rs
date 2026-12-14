@@ -2234,6 +2234,11 @@ pub struct Cache {
     /// otherwise (a build file read before gave more or fewer). Such a rejoin writes both states
     /// anew under this run's numbers, which costs time and memory by their size. 0: never.
     pub rejoin_apart: u32,
+    /// The fewest steps of the last run that may be left to skip for a run to look for a way into
+    /// it: comparing two states, numbering a rerun's vertices as the last run's and running the old
+    /// text again around an edit each cost by the state's size, which the steps saved must pay for.
+    /// 0: always look.
+    pub rejoin_steps: u64,
     /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
     /// (its reads and its effect, in segments) and served where the state agrees with what it read.
     pub files: bool,
@@ -2267,6 +2272,7 @@ impl Default for Cache {
             document: true,
             rejoin: true,
             rejoin_apart: 50_000,
+            rejoin_steps: 1 << 19,
             files: false,
             background: Background::Ask,
         }

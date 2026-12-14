@@ -612,6 +612,11 @@ impl Machine<'_> {
         let total = taking.prior.steps;
         let Some(old) = old.pop() else { return };
         if taking.prior.end.is_none() && self.cfg.cache.rejoin {
+            let ahead = skippable(&taking.prior.stale, old.machine.out.steps);
+            if ahead < self.cfg.cache.rejoin_steps {
+                taking.prior.stale.clear();
+                return;
+            }
             let rejoined = self.rejoin(&old);
             if self.cfg.verbose >= 2 {
                 let why = rejoined.err().unwrap_or("goes on from a later state of the last run");
@@ -1379,6 +1384,11 @@ fn thin(list: &mut Vec<Checkpoint>, every: &mut u64, most: usize, budget: usize)
     }
 }
 
+/// The steps of the last run from its step `from` to its last state `ahead`: the most a run there can skip.
+fn skippable(ahead: &[Checkpoint], from: u64) -> u64 {
+    ahead.last().map_or(0, |c| c.machine.out.steps.saturating_sub(from))
+}
+
 /// `list` in the order its run took them: placed ones may stand past ones the last run kept
 /// ([`Checkpoints::plant`]).
 fn in_run_order(list: &mut [Checkpoint]) {
@@ -1816,7 +1826,9 @@ impl<'a> Checkpoints<'a> {
                 end.out.facts.written_files.iter().filter_map(|w| name(w)).collect();
             !end.out.facts.absent.iter().filter_map(|a| name(a)).any(|a| wrote.contains(&a))
         };
-        if let Some(end) = self.end.as_ref().filter(|e| !self.meet && self.cfg.cache.rejoin && read(e)) {
+        // The most a rejoin can skip lies between the last run's states ahead.
+        let worth = old.first().map_or(0, |c| skippable(&old, c.machine.out.steps)) >= self.cfg.cache.rejoin_steps;
+        if let Some(end) = self.end.as_ref().filter(|e| !self.meet && self.cfg.cache.rejoin && worth && read(e)) {
             let files = &end.out.files;
             let loose = |f: FileId| files.get(usize::from(f)).is_some_and(|f| end.out.build_file(Path::new(&f.path)));
             let (had, seeded) = (m.out.graph.len(), m.out.graph.seed(&end.out.graph, loose));
@@ -1849,7 +1861,7 @@ impl<'a> Checkpoints<'a> {
         // Not met, the last run's states go before this run, not after it: they stay where a
         // rerun may go on from them ([`Machine::rejoin`]).
         // Nor where no state of the last run can be met: they would only hold its memory.
-        if !self.meet && (!self.cfg.cache.rejoin || too_big && !numbered_alike) {
+        if !self.meet && (!self.cfg.cache.rejoin || too_big && !numbered_alike || !worth) {
             old.clear();
         }
         if !self.meet && self.end.is_some() {
@@ -2053,6 +2065,10 @@ impl<'a> Checkpoints<'a> {
     /// `old` are the last run's checkpoints that no longer hold, `log` what it read.
     fn plant(&mut self, change: &Change, old: &[Checkpoint<'a>], log: &[crate::project::overlay::Read]) -> bool {
         let Some(last) = self.list.last() else { return false };
+        // Placing runs the text around the edit twice: it pays only for a long rest.
+        if self.steps.saturating_sub(last.machine.out.steps) < self.cfg.cache.rejoin_steps {
+            return false;
+        }
         // The last one that holds stands on the line before the edit's (or on it): no line start
         // lies between for a run of the old text to place one at.
         let out = &last.machine.out;

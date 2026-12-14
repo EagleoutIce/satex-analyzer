@@ -401,6 +401,7 @@ impl Recording {
             // The body is encoded in place: one encoded copy beside the analysis, not two.
             let start = bytes.len();
             let bytes = crate::fixed::shared::with(|| postcard::to_extend(&*analysis, bytes))?;
+            // The report reads the copy, as a served run does: tables by hash keep one order.
             let copy = crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(&bytes[start..]))?;
             Ok((bytes, copy))
         })();
