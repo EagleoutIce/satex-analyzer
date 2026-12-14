@@ -94,10 +94,11 @@ impl Machine<'_> {
     /// [`Machine::site_vertex`], and whether the call was met before in the same context.
     fn site_vertex_met(&mut self, tag: VertexTag, sym: Sym, span: Span, defs: &[NodeId]) -> (NodeId, bool) {
         let within = self.within.last().copied();
-        if self.package_capture.is_none() && self.out.graph.log().is_none() {
-            return self.out.graph.call(tag, sym, span, within, &self.cds, defs);
+        if self.package_capture.is_none() {
+            let written = self.env.stamp_of(sym);
+            return self.out.graph.call(tag, sym, span, within, &self.cds, (defs, written));
         }
-        // A package being cached or a call being recorded logs the read by name ([`Machine::link_reads`]).
+        // A package being cached logs the read by name ([`Machine::link_reads`]).
         let node = self.out.graph.push(tag, sym, span, within.map(|w| w.1), &self.cds);
         self.link_reads(node, sym, defs);
         (node, false)

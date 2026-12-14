@@ -2840,9 +2840,6 @@ pub struct Machine<'a> {
     pub(crate) memo_stats: [u64; calls::MEMO_STATS.len()],
     /// Occurrences recorded calls made or said again, with their details ([`calls`]).
     memo_said: Vec<calls::Again>,
-    /// For each read the records' graph log linked to a name: the name's write stamp and its
-    /// definitions then ([`calls::Memo::edges`]).
-    memo_links: Vec<(u64, Rc<[NodeId]>)>,
     /// What recorded calls did to the list being built ([`calls::ListOp`]).
     memo_ops: Vec<calls::ListOp>,
     /// Sites recorded calls met, a site met again right away counted in its run: a replay

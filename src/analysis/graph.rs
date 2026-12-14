@@ -3,6 +3,7 @@
 use crate::fixed::HashMap;
 use std::rc::Rc;
 
+pub(crate) mod charges;
 pub(crate) mod edges;
 
 use serde::Serialize;
@@ -149,15 +150,15 @@ pub struct DependencyGraph {
     /// with the call a read was charged to, and each `made_by` among them
     /// as an edge of no kind; every extent noted.
     log: Option<GraphLog>,
-    /// How many logs [`DependencyGraph::record_log`] started ([`DependencyGraph::log_id`]).
-    #[serde(skip)]
-    logs: u64,
     /// Vertices only, no edges, extents or makers: set while building a
     /// kernel whose graph is dropped once it is cached, which reads none of them.
     #[serde(skip)]
     pub vertices_only: bool,
     #[serde(skip)]
     rows: CallRows,
+    /// What the calls being recorded add ([`charges`]).
+    #[serde(skip)]
+    pub(crate) calls: charges::CallLog,
     /// In a build's rerun: the last run's vertices it has not made yet ([`DependencyGraph::seed`]).
     seed: Option<Box<Seed>>,
 }
@@ -189,8 +190,9 @@ const UNMADE: u32 = u32::MAX;
 /// What a macro call did to the graph when it was last met at a site ([`DependencyGraph::call`]),
 /// as far as it is the same for every call read from a file that reaches it: the site, the name of
 /// the one it is made within, the definitions read, and the call's vertex; then the count of
-/// forgotten callees when it was met ([`DependencyGraph::callees_forgotten`]).
-type CallRow = ((Span, Sym, VertexTag, Option<Sym>, [NodeId; 2], usize), NodeId, u64);
+/// forgotten callees when it was met ([`DependencyGraph::callees_forgotten`]), and the call record
+/// that holds it and when the name was written last ([`charges::CallLog`]).
+type CallRow = ((Span, Sym, VertexTag, Option<Sym>, [NodeId; 2], usize), NodeId, u64, (u64, u64));
 
 /// One [`CallRow`] per site, found by the site in one probe, and the count of forgotten callees.
 /// No part of what a graph is: every two are equal, a copy starts empty, none is stored.
@@ -317,8 +319,6 @@ pub struct GraphLog {
     pub links: Vec<(usize, NodeId, Sym, Option<NodeId>, EdgeKind)>,
     /// Set while such a read's own edges are made, which are not logged.
     pub linking: bool,
-    /// The call records' log ([`DependencyGraph::record_call_log`]), not a package's.
-    pub calls: bool,
     pub extents: Vec<(Span, u32)>,
 }
 
@@ -458,9 +458,7 @@ impl DependencyGraph {
     /// stretch changed a vertex this graph holds otherwise, or ends a read before `c`'s last vertex.
     pub(crate) fn rejoined(&self, c: &Self, t: &Self, map: &[u32]) -> Option<Self> {
         let n = c.vertices.len();
-        let quiet = |g: &Self| {
-            g.touched.is_none() && g.log.as_ref().is_none_or(|l| l.calls) && !g.vertices_only && g.cap == self.cap
-        };
+        let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
         if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) {
             return None;
         }
@@ -475,8 +473,6 @@ impl DependencyGraph {
             Some(Vertex { cds, within, ..v.clone() })
         };
         let mut end = self.clone();
-        // The call records' log does not span the rejoin: those open keep nothing.
-        end.log = None;
         for v in t.vertices.iter_from(n) {
             end.push_vertex(vertex(v)?);
         }
@@ -531,16 +527,12 @@ impl DependencyGraph {
     /// order `t`'s run made them: first the ones `c` held already, then the stretch's. `None` where
     /// the stretch changed a vertex this graph holds otherwise, or ends a read before `c`'s last.
     pub(crate) fn rejoined_alike(&self, c: &Self, t: &Self) -> Option<Self> {
-        let quiet = |g: &Self| {
-            g.touched.is_none() && g.log.as_ref().is_none_or(|l| l.calls) && !g.vertices_only && g.cap == self.cap
-        };
+        let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
         if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) || !self.holds(t) {
             return None;
         }
         let made_at = |g: &Self, i: usize| g.is_made(NodeId::at(i));
         let mut end = self.clone();
-        // The call records' log does not span the rejoin: those open keep nothing.
-        end.log = None;
         // A site met again keeps only the branches every visit had ([`DependencyGraph::push_site`]).
         for b in t.vertices.differing(&c.vertices, |x, y| x == y) {
             if made_at(c, b) && made_at(t, b) && end.is_made(NodeId::at(b)) {
@@ -721,21 +713,7 @@ impl DependencyGraph {
 
     /// Start or stop the log of edges, `made_by` and extents.
     pub fn record_log(&mut self, on: bool) {
-        self.logs += u64::from(on);
         self.log = on.then(GraphLog::default);
-    }
-
-    /// Start the call records' log: a rejoin drops it, and the records open keep nothing.
-    pub fn record_call_log(&mut self) {
-        self.record_log(true);
-        if let Some(log) = &mut self.log {
-            log.calls = true;
-        }
-    }
-
-    /// The log started last: a record begun in another log does not know its edges.
-    pub fn log_id(&self) -> u64 {
-        self.logs
     }
 
     pub fn log(&self) -> Option<&GraphLog> {
@@ -985,6 +963,7 @@ impl DependencyGraph {
             let end = self.ends.entry(old).or_insert(now);
             *end = (*end).max(now);
         }
+        self.calls.turn += u64::from(self.reader != reader);
         self.reader = reader;
         if let Some(reader) = reader {
             self.edges.begin(reader);
@@ -1030,6 +1009,11 @@ impl DependencyGraph {
 
     /// Record that `call`'s expansion has just run the definition `def`.
     pub fn made_by(&mut self, def: NodeId, call: NodeId) {
+        self.made_by_times(def, call, 1);
+    }
+
+    /// [`DependencyGraph::made_by`], `times` in a row.
+    fn made_by_times(&mut self, def: NodeId, call: NodeId, times: u32) {
         if self.vertices_only {
             return;
         }
@@ -1038,8 +1022,9 @@ impl DependencyGraph {
             // this call, one before it to the one before.
             log.edges.push((def, call, EdgeKind::default(), None));
         }
+        self.calls.maker(def, times);
         if let Some(v) = self.vertices.get(def.index()) {
-            self.defs_of.add(v.name, 1);
+            self.defs_of.add(v.name, times);
         }
         self.made_by.set(def, call);
     }
@@ -1051,7 +1036,8 @@ impl DependencyGraph {
     /// vertex and its edges are there: the site's row answers, one probe in place of one per
     /// table, and only the edges of the call being read for are added. Not while edges or
     /// vertices are logged (a log keeps every repeat), nor under a control dependency (the
-    /// vertex keeps their intersection).
+    /// vertex keeps their intersection). While calls are recorded, the innermost record gets what
+    /// the call adds once ([`charges::CallLog`]).
     ///
     /// Also whether the row answered and no callee was forgotten since: then the call was met
     /// before in the same context, made within a call of the same name, so what its caller
@@ -1063,7 +1049,7 @@ impl DependencyGraph {
         span: Span,
         within: Option<(Sym, NodeId)>,
         cds: &[ControlDep],
-        defs: &[NodeId],
+        (defs, written): (&[NodeId], u64),
     ) -> (NodeId, bool) {
         let rows = ROWS.get() && cds.is_empty() && defs.len() <= 2 && !self.vertices_only;
         let rows = rows && self.log.is_none() && self.touched.is_none();
@@ -1077,26 +1063,45 @@ impl DependencyGraph {
             ^ usize::from(span.file);
         let at = at & (CALL_ROWS - 1);
         if rows
-            && let Some(&Some((row, node, forgot))) = self.rows.0.get(at)
-            && row == key
+            && let Some(Some((row, node, forgot, met))) = self.rows.0.get_mut(at)
+            && *row == key
         {
+            let (node, again) = (*node, *forgot == self.rows.1);
+            let unheld = self.calls.record().filter(|&r| met.0 < r || met.1 != written);
+            if let Some(record) = unheld {
+                *met = (record, written);
+                self.calls.link(node, name, EdgeKind::READS, written, defs);
+            }
             if let Some(reader) = self.reader.filter(|&r| r != node) {
-                self.add_edge(reader, node, EdgeKind::EXPANDS);
+                if unheld.is_some() {
+                    self.calls.edge(reader, node, EdgeKind::EXPANDS);
+                }
+                self.edges.add(reader, node, EdgeKind::EXPANDS);
             }
             for &def in defs {
                 self.charge_maker(self.reader.unwrap_or(node), def);
             }
-            return (node, forgot == self.rows.1);
+            return (node, again);
         }
         let node = self.push(tag, name, span, within.map(|w| w.1), cds);
-        for def in defs {
-            self.edge(node, *def, EdgeKind::READS);
-        }
+        self.link(node, name, defs, EdgeKind::READS, written);
         if rows {
             self.rows.0.resize(CALL_ROWS, None);
-            self.rows.0[at] = Some((key, node, self.rows.1));
+            let met = (self.calls.record().unwrap_or(0), written);
+            self.rows.0[at] = Some((key, node, self.rows.1, met));
         }
         (node, false)
+    }
+
+    /// `from` reads `name`, last `written` then, whose definitions are `defs`.
+    pub(crate) fn link(&mut self, from: NodeId, name: Sym, defs: &[NodeId], kind: EdgeKind, written: u64) {
+        let log = self.calls.record().is_some() && !self.vertices_only;
+        if log {
+            self.calls.link(from, name, kind, written, defs);
+        }
+        for def in defs {
+            self.edge_as(from, *def, kind, !log);
+        }
     }
 
     /// What some name calls was forgotten (a redefinition): a call met again is noted again.
@@ -1105,6 +1110,11 @@ impl DependencyGraph {
     }
 
     pub fn edge(&mut self, from: NodeId, to: NodeId, kind: EdgeKind) {
+        self.edge_as(from, to, kind, true);
+    }
+
+    /// [`DependencyGraph::edge`], `own` where the call records log it as an edge, not a link.
+    fn edge_as(&mut self, from: NodeId, to: NodeId, kind: EdgeKind, own: bool) {
         if self.vertices_only {
             return;
         }
@@ -1116,6 +1126,9 @@ impl DependencyGraph {
         }
         // Logged as given: a replayed mention charges no maker either.
         self.log_edge(from, to, logged);
+        if own {
+            self.calls.edge(from, to, logged);
+        }
         self.edges.add(from, to, kind);
     }
 
@@ -1125,10 +1138,17 @@ impl DependencyGraph {
     fn charge_maker(&mut self, reader: NodeId, def: NodeId) {
         if let Some(call) = self.maker(def)
             && call != reader
-            && self.defs_of.get(self.vertices[def.index()].name).unwrap_or(0) < SCRATCH_DEFS
+            && !self.scratch(def)
         {
-            self.add_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
+            // The call records log the read: a replay's read charges again.
+            self.log_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
+            self.edges.add(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
         }
+    }
+
+    /// Whether the name `def` defines is defined too often to tell its reader anything.
+    fn scratch(&self, def: NodeId) -> bool {
+        self.defs_of.get(self.vertices[def.index()].name).is_some_and(|n| n >= SCRATCH_DEFS)
     }
 
     /// An edge as it is given, without what [`DependencyGraph::edge`] infers.
@@ -1157,6 +1177,7 @@ impl DependencyGraph {
             return;
         }
         self.log_edge(from, to, kind);
+        self.calls.edge(from, to, kind);
         self.edges.add(from, to, kind);
     }
 

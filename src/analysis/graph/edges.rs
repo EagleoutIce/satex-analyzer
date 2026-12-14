@@ -109,6 +109,42 @@ impl Edges {
         self.here.apply((from, to, kind));
     }
 
+    /// [`Self::add`] for all of `to`, each another vertex.
+    pub(crate) fn add_all(&mut self, from: NodeId, to: &[(NodeId, EdgeKind)]) {
+        let stamped = self.here.from == Some(from);
+        let Some(slot) = self.here.table.get(from.index()) else { return };
+        let had = slot.len();
+        if !stamped && had >= WIDE {
+            return to.iter().for_each(|&(t, k)| self.add(from, t, k));
+        }
+        let find = |slot: &Slot, stamps: &[(NodeId, u32)], t: NodeId| match stamped {
+            true => stamps.get(t.index()).filter(|s| s.0 == from).map(|s| s.1 as usize),
+            false => slot[..had].iter().position(|e| e.0 == t),
+        };
+        let has =
+            |&(t, k): &(NodeId, EdgeKind)| find(slot, &self.here.stamps, t).is_some_and(|i| slot[i].1 | k == slot[i].1);
+        let Some(new) = to.iter().position(|e| !has(e)) else { return };
+        // Past every target, so a stamp only writes.
+        if let Some(last) = to.iter().map(|e| e.0).max().filter(|_| stamped) {
+            let len = self.here.stamps.len().max(last.index() + 1);
+            self.here.stamps.resize(len, (VERTEX, 0));
+        }
+        let Out { table, stamps, .. } = &mut self.here;
+        let slot = &mut table[from.index()];
+        slot.reserve(to.len() - new);
+        for &(t, k) in &to[new..] {
+            match find(slot, stamps, t) {
+                Some(i) => slot[i].1 |= k,
+                None => {
+                    if stamped {
+                        stamps[t.index()] = (from, slot.len() as u32);
+                    }
+                    slot.push((t, k));
+                }
+            }
+        }
+    }
+
     /// After a run joined the last one's end (`self`): where its edges (`new`) differ from the
     /// last run's at the same place (`at`), its own, plus what the last run added since. A
     /// vertex's edges are only added or given kinds, so that is the edge or the kind bits its

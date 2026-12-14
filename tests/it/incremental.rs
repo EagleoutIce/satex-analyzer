@@ -3302,6 +3302,58 @@ fn a_replayed_call_gets_the_edges_of_its_run() {
     assert_eq!((more, less), (vec![], vec![]), "edges only with kept effects, only without");
 }
 
+/// Intuition: the vertices of a run stand at its call, at its arguments' tokens or in the code
+/// it ran, and only the last are the same at another call. A replay's edges hang on those a run
+/// there would make. Bug class pinned: a replay's edge led to a vertex of the call the effect was
+/// kept at: a definition made there, a use at an argument's token (of a replay inside the run as
+/// well), the run's own call at such a token, a line the run wrote that names its place, the call around
+/// the run's own (the one charged in one place, not in another), or a use of a name that has no definition now.
+#[test]
+fn a_replayed_call_has_its_own_vertices() {
+    if !installed() {
+        return;
+    }
+    let spin = r"\def\spin{\n=0 \def\step{\advance\n 1 \ifnum\n<60 \expandafter\step\fi}\step}";
+    let calls = [
+        ("a definition", r"\def\a{\spin\gdef\held{x}\held}", r"\a"),
+        ("a nested definition", r"\def\b{\spin\gdef\held{x}}\def\a{\spin\b\held\b}", r"\a"),
+        ("an argument's use", r"\def\r{y}\def\a#1{\spin#1\csname r\endcsname}", r"\a{\r}"),
+        ("a nested argument's use", r"\def\r{y}\def\b#1{\spin#1}\def\a#1{\spin\b{#1}\b{#1}}", r"\a{\r}"),
+        ("its own call", r"\newenvironment{e}{\spin\gdef\in{1}}{\spin\gdef\in{0}}", r"\begin{e}x\end{e}"),
+        ("an environment of the kernel", r"", r"\begin{minipage}{3cm}x\end{minipage}"),
+        ("a section", r"", r"\section{x}"),
+        ("a list", r"", r"\begin{itemize}\item x\end{itemize}"),
+        ("a warning with its line", r"", r"\cite{none}"),
+        (
+            "an effect on the call around",
+            r"\def\t{\global\let\held\iffalse}\def\c{\spin\t}\def\a{\c\relax}\def\b{\relax\a\relax}",
+            r"\c\a\b",
+        ),
+    ];
+    for (what, code, call) in calls {
+        let body = format!("{call}\n").repeat(5);
+        let text = format!(
+            "\\documentclass{{article}}\n{COUNTING}{spin}{code}\n\\begin{{document}}\n{body}\\end{{document}}\n"
+        );
+        for fast in [true, false] {
+            let run = |steps| {
+                let mut cfg = crate::support::config();
+                (cfg.fast, cfg.limits.call_memo_steps) = (fast, steps);
+                Machine::analyze(&text, None, &cfg)
+            };
+            let (on, off) = (run(20), run(0));
+            assert!(on.call_memo[1] > 0, "{what}: a call replays: {:?}", on.call_memo);
+            let (on, off) = (crate::package_cache::edges(&on), crate::package_cache::edges(&off));
+            let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
+            assert_eq!(
+                (more, less),
+                (vec![], vec![]),
+                "{what}, fast {fast}: edges only with kept effects, only without"
+            );
+        }
+    }
+}
+
 /// Intuition: an alignment's state is kept under a name per level and column, found by those
 /// numbers, and a replayed alignment must leave the state a run leaves. Pins an alignment in a cell
 /// of another, kept and replayed at a low threshold, that gives other widths than one that ran.
@@ -3449,4 +3501,17 @@ fn a_word_typed_in_a_chapter_gives_the_full_runs_count_of_justified_characters()
         assert_eq!(incremental.justified_text, full.justified_text, "meeting {meet_steps} steps past the edit");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: the edges of those calls hang on the call in the file, replayed or run. Guards the
+/// class: a replay that leaves out an edge of its run, or charges it to another use.
+#[test]
+fn constant_calls_around_new_arguments_keep_their_edges() {
+    if !installed() {
+        return;
+    }
+    let (on, off) = new_arguments(5);
+    let (on, off) = (crate::package_cache::edges(&on), crate::package_cache::edges(&off));
+    let (more, less): (Vec<_>, Vec<_>) = (on.difference(&off).collect(), off.difference(&on).collect());
+    assert_eq!((more, less), (vec![], vec![]), "edges only with kept effects, only without");
 }

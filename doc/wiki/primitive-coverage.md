@@ -924,7 +924,7 @@ A primitive that scans its operands and drops their effect with neither of the l
 | `\luafunctioncall` | [`Command(Number)`][builtins-2915] | approximated | Scanned, not built |
 | `\luatexbanner` | [`Unmodeled`][builtins-2748] | unsupported + diagnostic | Widens the mode |
 | `\luatexrevision` | [`Unmodeled`][builtins-2748] | unsupported + diagnostic | Widens the mode |
-| `\luatexversion` | [`LastItem(LuatexVersion)`][builtins-2844] | exact | Probed from the real `luatex --version` for this run, 124 without one |
+| `\luatexversion` | [`LastItem(LuatexVersion)`][builtins-2844] | exact | Probed from the real `luatex --version` for this run |
 | `\mathdefaultsmode` | [`IntegerParameter`][builtins-2700] | exact | Stored parameter table |
 | `\mathdelimitersmode` | [`IntegerParameter`][builtins-2700] | exact | Stored parameter table |
 | `\mathdir` | [`Unmodeled`][builtins-2748] | unsupported + diagnostic | Widens the mode |

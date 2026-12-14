@@ -12,27 +12,14 @@ use std::rc::Rc;
 
 use super::Machine;
 use crate::analysis::facts::Severity;
+use crate::analysis::graph::DependencyGraph;
+use crate::analysis::graph::charges::CallEdges;
 use crate::engine::env::{Binding, NodeId};
 use crate::engine::tex::{Meaning, Span, Sym, Tok, Token};
 
 /// Identifies a call: the macro's definition, the call site, and a hash of
 /// the control sequences in its arguments (a call may write the names it is given).
 pub(crate) type CallKey = (NodeId, Span, u64);
-
-/// An entry of [`Memo::edges`]: from (`None`: the reader), to, kind.
-type MemoEdge = (Option<NodeId>, EdgeTo, crate::analysis::graph::EdgeKind);
-
-/// Where an edge of [`Memo::edges`] goes.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
-enum EdgeTo {
-    /// The call the run was charged to: the replay's own.
-    Reader,
-    /// A vertex of a site: the same wherever the call is.
-    Vertex(NodeId),
-    /// The definitions in force of a name the run read but had not written: a replay reads the
-    /// ones it finds (equal values are not one definition).
-    Defs(Sym),
-}
 
 /// A call being recorded. It ends when the main loop reads below input depth `base`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -198,9 +185,9 @@ pub(crate) struct MemoStart {
     facts: [usize; 12],
     /// [`Machine::memo_said`]'s length at the start.
     said: usize,
-    /// The graph's log ([`crate::analysis::graph::DependencyGraph::log_id`]), its edges' and
-    /// [`Machine::memo_links`]'s lengths at the start ([`Memo::edges`]).
-    edges: (u64, usize, usize),
+    /// Where the graph's log stood at the start ([`Memo::edges`]). A stored record knows no graph.
+    #[serde(skip)]
+    edges: crate::analysis::graph::charges::LogMark,
     /// [`Machine::memo_uses`]'s length at the start.
     uses: usize,
     /// [`Machine::memo_uses_count`] at the start.
@@ -211,8 +198,12 @@ pub(crate) struct MemoStart {
     /// ([`Machine::sites_again`]).
     #[serde(skip)]
     context: (Vec<crate::analysis::graph::ControlDep>, usize, Option<NodeId>),
+    /// The call its own was made in.
+    outer: Option<NodeId>,
     /// Where the document's call stands ([`Machine::call_site`]): a color use the run makes there is the replay's.
     place: Option<Span>,
+    /// Where a register assigned for a macro is defined ([`Machine::file_call`]).
+    made_at: Span,
     /// Where an occurrence made now stands ([`Machine::occurrences_move`]): the raise, the place
     /// it raises at, the file call's command and the package.
     #[allow(clippy::type_complexity)]
@@ -477,9 +468,8 @@ pub(crate) struct Memo {
     /// The colors it used, tested or aliased at the document's call ([`crate::analysis::facts::ColorUse`]), in order: a
     /// replay uses them again at its own call ([`Machine::color_uses_moved`]).
     colors: Rc<[(String, crate::analysis::facts::CsnameRole)]>,
-    /// The graph's log of its run, in order, each once: edges, and makers of definitions (no
-    /// kind). `None` is the call the run was charged to: a replay puts its own there.
-    edges: Rc<[MemoEdge]>,
+    /// What its run added to the graph.
+    edges: CallEdges,
     /// The places of the user's tokens it wrote, and the reads (by index) that held them: a
     /// replay writes each where its own arguments and reads hold it ([`Memo::places`]).
     #[serde(default)]
@@ -669,7 +659,7 @@ impl Memo {
             + size_of_val(&self.ops[..])
             + size_of_val(&self.carried_spans[..])
             + size_of_val(&self.fixed[..])
-            + size_of_val(&*self.edges)
+            + self.edges.bytes()
     }
 }
 
@@ -705,7 +695,13 @@ impl Memos {
     /// Past `variants` the coldest one gives way ([`Memo::hits`], the least recently used
     /// among equals), past `cap` bytes the least recently used keys. One larger than `cap`
     /// is kept alone.
-    fn hold(&mut self, key: u64, memo: Memo, (variants, values, cap): (usize, usize, usize)) -> (Rc<Memo>, Held) {
+    fn hold(
+        &mut self,
+        key: u64,
+        memo: Memo,
+        (variants, values, cap): (usize, usize, usize),
+        graph: &DependencyGraph,
+    ) -> (Rc<Memo>, Held) {
         while self.bytes + memo.bytes() > cap {
             let Some((_, old)) = self.order.pop_first() else { break };
             self.used.remove(&old);
@@ -717,7 +713,7 @@ impl Memos {
         let mut sieve = self.sieves.remove(&key);
         let mut held = Held::New;
         let mut age = 0;
-        let memo = match kept.iter().enumerate().find_map(|(i, e)| Some((i, merged(e, &memo, values)?))) {
+        let memo = match kept.iter().enumerate().find_map(|(i, e)| Some((i, merged(e, &memo, values, graph)?))) {
             Some((i, m)) => {
                 let old = kept.remove(i);
                 sieve.iter_mut().for_each(|s| s.remove(&old));
@@ -792,7 +788,7 @@ enum Held {
 /// alike but for one, which `e` may already hold several values of: its guard is then exactly
 /// the two guards' union. `None` where they differ otherwise, or that read would hold more
 /// than `values` values. A guard over two differing reads would admit pairs neither run met.
-fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
+fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<Memo> {
     use crate::engine::env::same_part;
     let part = |a: &Option<Part>, b: &Option<Part>, value| same_part(a.as_deref(), b.as_deref(), value);
     let tokens = |a: &[Token], b: &[Token]| {
@@ -840,7 +836,6 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
         && e.said().len() == n.said().len()
         && e.said().iter().zip(n.said()).all(|(a, b)| a.same(b))
         && e.colors == n.colors
-        && e.edges == n.edges
         && (&e.pinned, &e.carried_spans, &e.fixed) == (&n.pinned, &n.carried_spans, &n.fixed)
         && e.sites == n.sites
         && e.opens == n.opens
@@ -853,7 +848,8 @@ fn merged(e: &Memo, n: &Memo, values: usize) -> Option<Memo> {
                 }
         })
         && tokens(e.after(), n.after())
-        && rest(e) == rest(n);
+        && rest(e) == rest(n)
+        && e.edges.alike(&n.edges, graph);
     if !same_effect {
         return None;
     }
@@ -1611,11 +1607,6 @@ impl Machine<'_> {
             if memo && self.env.memo_full() {
                 self.drop_memos();
             }
-            // The edge log is the records' while no package is captured, which logs its own.
-            if memo && self.package_capture.is_none() && self.out.graph.log().is_none() {
-                self.out.graph.record_call_log();
-                self.memo_links.clear();
-            }
             let rec = CallRec {
                 key,
                 base: self.input.len(),
@@ -1649,16 +1640,14 @@ impl Machine<'_> {
                         breaks: self.text_breaks,
                         facts: self.fact_lens(),
                         said: self.memo_said.len(),
-                        edges: (
-                            self.out.graph.log_id(),
-                            self.out.graph.log().map_or(0, |l| l.edges.len()),
-                            self.memo_links.len(),
-                        ),
+                        edges: self.out.graph.calls.open(),
                         uses: self.memo_uses_base + self.memo_uses.len(),
                         count: self.memo_uses_count.0,
                         mints: self.mints,
                         context: (self.cds.to_vec(), self.env.group_level(), self.within.last().map(|w| w.1)),
+                        outer: self.within.iter().nth_back(1).map(|w| w.1),
                         place: Some(self.call_site(Span::default())).filter(|s| *s != Span::default()),
+                        made_at: self.file_call.map_or(Span::default(), |c| c.1),
                         occ: (
                             self.raise(),
                             self.file_call.map(|_| self.raised_at(Span::default())),
@@ -2361,7 +2350,11 @@ impl Machine<'_> {
                 }
             }
         }
-        let floor = floor.and_then(|_| self.call_recs.iter().rev().find_map(|r| r.memo_mark()));
+        let inner = floor.and_then(|_| self.call_recs.iter().rev().find_map(|r| r.memo.as_ref()));
+        if let Some(inner) = inner {
+            self.out.graph.calls.back_to(inner.edges);
+        }
+        let floor = inner.map(|m| m.mark);
         let end = self.memo_uses_base + self.memo_uses.len();
         let oldest = self.call_recs.iter().filter_map(|r| r.memo.as_ref().map(|m| m.uses)).min().unwrap_or(end);
         let drop = oldest.saturating_sub(self.memo_uses_base).min(self.memo_uses.len());
@@ -2372,10 +2365,7 @@ impl Machine<'_> {
         if floor.is_none() {
             self.memo_said.clear();
             self.memo_ops.clear();
-            if self.package_capture.is_none() && self.out.graph.log().is_some() {
-                self.out.graph.record_log(false);
-                self.memo_links.clear();
-            }
+            self.out.graph.calls.close();
             // One more, so that a record of a path set aside knows that its part is gone.
             self.memo_uses_base += self.memo_uses.len() + 1;
             self.memo_uses.clear();
@@ -3079,7 +3069,7 @@ impl Machine<'_> {
             usize::from(l.call_memo_values),
             usize::try_from(l.call_memo_bytes.as_u64()).unwrap_or(usize::MAX),
         );
-        let (memo, held) = self.memos.hold(key, memo, bounds);
+        let (memo, held) = self.memos.hold(key, memo, bounds, &self.out.graph);
         match held {
             Held::Merged => self.memo_stats[MemoStat::Merged as usize] += 1,
             Held::Evicted => self.memo_stats[MemoStat::Evicted as usize] += 1,
@@ -3092,9 +3082,11 @@ impl Machine<'_> {
     /// whose reads print as the state's now where the variants part is compared ([`Sieve`]); the
     /// one used last is compared outright: the comparison stops at the first read that differs.
     /// `stand` is taken when first needed. Also where the call has the tokens it wrote.
-    fn native_memo(&mut self, key: u64, args: &[Vec<Token>]) -> Option<(Rc<Memo>, Places)> {
+    fn native_memo(&mut self, key: u64, args: &[Vec<Token>], call: NodeId) -> Option<(Rc<Memo>, Places)> {
         let stand = &std::cell::OnceCell::new();
         let places = &Default::default();
+        let reader = self.out.graph.reader.unwrap_or(call);
+        let one = [reader == call, self.within.last().is_some_and(|w| w.1 == reader)];
         // The run before's effects name places by its file numbers: each is read in this run's
         // first, before its places are compared ([`Self::translated`]).
         if let Some(carry) = self.memo_carry.clone()
@@ -3112,7 +3104,7 @@ impl Machine<'_> {
         self.memo_stats[MemoStat::Lookups as usize] += 1;
         self.memo_stats[MemoStat::Variants as usize] += kept.len() as u64;
         let (last, rest) = kept.split_last()?;
-        let at = if self.stands(last, args, stand, places) {
+        let at = if self.stands(last, args, stand, one, places) {
             rest.len()
         } else if rest.is_empty() {
             return None;
@@ -3127,7 +3119,7 @@ impl Machine<'_> {
                 m.stand.fits(stand.get_or_init(|| self.stand()), closes, m.end)
             };
             rest.iter()
-                .rposition(|m| fits.contains(&Rc::as_ptr(m)) && alike(m) && self.stands(m, args, stand, places))?
+                .rposition(|m| fits.contains(&Rc::as_ptr(m)) && alike(m) && self.stands(m, args, stand, one, places))?
         };
         let mut memo = kept[at].clone();
         if memo.carried {
@@ -3156,9 +3148,13 @@ impl Machine<'_> {
                 }
     }
 
-    /// Before a write: what counts then, where a recording is open ([`Self::memo_wrote`]).
-    pub(crate) fn memo_write_opens(&self) -> Option<(Counts, usize)> {
-        self.env.memo_recording().then(|| (self.memo_counts(), self.memo_said.len()))
+    /// Before a write: what counts then, where a recording is open ([`Self::memo_wrote`]). Its edges
+    /// are not the run's: a replay's write makes its own.
+    pub(crate) fn memo_write_opens(&mut self) -> Option<(Counts, usize)> {
+        self.env.memo_recording().then(|| {
+            self.out.graph.calls.pause(true);
+            (self.memo_counts(), self.memo_said.len())
+        })
     }
 
     /// The write `write` was made, begun at `open`. The recordings around it hold the write, not
@@ -3166,6 +3162,7 @@ impl Machine<'_> {
     /// stream is not held, and what it counted keeps the runs around it from being kept.
     pub(crate) fn memo_wrote(&mut self, open: Option<(Counts, usize)>, write: WriteText) {
         let Some((was, from)) = open else { return };
+        self.out.graph.calls.pause(false);
         self.memo_said.truncate(from);
         let now = self.memo_counts();
         let mut rest = now.clone();
@@ -3608,7 +3605,10 @@ impl Machine<'_> {
             _ => None,
         });
         let texts = texts.collect();
-        let edges = self.memo_edges(start)?;
+        let reader = self.out.graph.reader;
+        let calls = [start.context.2, start.outer];
+        let edges = self.out.graph.calls.since(start.edges, reader, start.assignments, calls, start.made_at);
+        let edges = edges?;
         let boxes = writes.iter().enumerate().filter_map(|(i, (sym, ..))| {
             let (kind, n) = super::package_cache::storage_register(self.name(*sym))?;
             (kind == crate::engine::tex::RegKind::Box).then_some((i as u32, n))
@@ -3664,84 +3664,6 @@ impl Machine<'_> {
 
     /// A call of `code` on `args` that a kept effect stands for: makes its
     /// assignments instead of running it. `true` when it did.
-    /// The graph's log since `start`: the edges a replay makes again ([`Memo::edges`]). A read
-    /// linked to a name the run had not written goes to the definitions in force at the replay.
-    /// `None` where another log took over meanwhile (a package captured).
-    fn memo_edges(&self, start: &MemoStart) -> Option<Rc<[MemoEdge]>> {
-        use crate::analysis::graph::EdgeKind;
-        let (id, at, link) = start.edges;
-        let log = self.out.graph.log().filter(|_| self.package_capture.is_none() && self.out.graph.log_id() == id)?;
-        let logged = log.edges.get(at..)?;
-        let mut links = log.links.get(link..)?.iter().zip(self.memo_links.get(link..)?).peekable();
-        let reader = self.out.graph.reader;
-        let mut seen = crate::fixed::HashSet::default();
-        let mut edges: Vec<MemoEdge> = Vec::new();
-        let mut push = |from: NodeId, to: EdgeTo, kind: EdgeKind| {
-            let e = (Some(from).filter(|&f| Some(f) != reader), to, kind);
-            if seen.insert((e.0, e.1, kind.0)) {
-                edges.push(e);
-            }
-        };
-        let linked = |(&(_, from, name, _, kind), (stamp, defs)): (
-            &(usize, NodeId, Sym, Option<NodeId>, EdgeKind),
-            &(u64, Rc<[NodeId]>),
-        ),
-                      push: &mut dyn FnMut(NodeId, EdgeTo, EdgeKind)| {
-            if *stamp > start.assignments {
-                defs.iter().for_each(|&d| push(from, EdgeTo::Vertex(d), kind));
-            } else {
-                push(from, EdgeTo::Defs(name), kind);
-            }
-        };
-        for (i, &(from, to, kind, _)) in logged.iter().enumerate() {
-            while let Some(l) = links.next_if(|((pos, ..), _)| *pos <= at + i) {
-                linked(l, &mut push);
-            }
-            // A read's charge to a definition's maker: the replay's read makes it again.
-            if kind == EdgeKind::SIDE_EFFECT_ON_CALL
-                && logged
-                    .get(i + 1)
-                    .is_some_and(|&(f, _, k, r)| k.intersects(EdgeKind::READS) && r.unwrap_or(f) == from)
-            {
-                continue;
-            }
-            push(from, if Some(to) == reader { EdgeTo::Reader } else { EdgeTo::Vertex(to) }, kind);
-        }
-        for l in links {
-            linked(l, &mut push);
-        }
-        Some(edges.into())
-    }
-
-    /// Makes the edges a kept effect's run made ([`Memo::edges`]) at this call.
-    fn replay_edges(&mut self, edges: &[MemoEdge]) {
-        use crate::analysis::graph::EdgeKind;
-        let reader = self.out.graph.reader;
-        for &(from, to, kind) in edges {
-            let Some(from) = from.or(reader) else { continue };
-            match to {
-                EdgeTo::Defs(name) => {
-                    let defs = self.env.link_defs(name);
-                    self.link_edges(from, name, &defs, kind);
-                }
-                EdgeTo::Reader | EdgeTo::Vertex(_) => {
-                    let to = match to {
-                        EdgeTo::Vertex(v) => v,
-                        _ => match reader {
-                            Some(r) => r,
-                            None => continue,
-                        },
-                    };
-                    match kind {
-                        k if k == EdgeKind::default() => self.out.graph.made_by(from, to),
-                        k if k.intersects(EdgeKind::READS) => self.out.graph.edge(from, to, k),
-                        k => self.out.graph.add_raw_edge(from, to, k),
-                    }
-                }
-            }
-        }
-    }
-
     pub(crate) fn replay_memo(
         &mut self,
         code: &Rc<crate::engine::tex::MacroDef>,
@@ -3755,7 +3677,7 @@ impl Machine<'_> {
         if !self.memos.map.contains_key(&key) {
             return false;
         }
-        let memo = self.native_memo(key, args);
+        let memo = self.native_memo(key, args, call.1);
         // A lookup that stands is what the records are for: the probing starts over.
         if let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) {
             (c.dry, c.rounds) = if memo.is_some() { (0, 0) } else { (c.dry.saturating_add(1), c.rounds) };
@@ -3823,7 +3745,14 @@ impl Machine<'_> {
             (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(mode));
         }
         self.note_uses(&uses);
-        self.replay_edges(&memo.edges);
+        let place = self.file_call.map_or(Span::default(), |c| c.1);
+        let env = &self.env;
+        let at = |at| moved.at(at);
+        let was = if moved.lines == 0 { &[][..] } else { &moved.was[..] };
+        let outer = self.within.last().map_or(call.1, |w| w.1);
+        let arrived = crate::analysis::graph::charges::Arrived { outer, place, was, at: &at };
+        let defs = |name: Sym| (env.peek(name.0).map_or(&[][..], |b| &b.defs[..]), env.stamp_of(name));
+        self.out.graph.charge_again(&memo.edges, call.1, &self.cds, arrived, defs);
         for &name in memo.names.iter() {
             crate::analysis::observe::read_sym(self, name);
         }
@@ -3835,7 +3764,8 @@ impl Machine<'_> {
                 self.open_group(kind, at);
             }
             let Some((sym, b, global)) = memo.writes.get(i) else { break };
-            let b = moved_binding(b, &places).unwrap_or_else(|| b.clone());
+            let mut b = moved_binding(b, &places).unwrap_or_else(|| b.clone());
+            b.defs.iter_mut().for_each(|d| *d = self.out.graph.def_there(&memo.edges, *d, call.1, &self.cds, arrived));
             self.env.set(*sym, b, *global);
             if let Some(&(_, n)) = boxes.next_if(|b| b.0 as usize == i) {
                 self.set_box_chars(Some(n), Vec::new(), *global);
@@ -3981,6 +3911,7 @@ impl Machine<'_> {
         m: &Memo,
         args: &[Vec<Token>],
         stand: &std::cell::OnceCell<Stand>,
+        one: [bool; 2],
         places: &std::cell::RefCell<Places>,
     ) -> bool {
         let env = &self.env;
@@ -3988,7 +3919,8 @@ impl Machine<'_> {
         let same = |a: &Token, b: &Token| a.tok == b.tok;
         let holds: [&dyn Fn() -> bool; 7] = [
             &|| {
-                m.args.len() == args.len()
+                m.edges.fits(one)
+                    && m.args.len() == args.len()
                     && m.args
                         .iter()
                         .zip(args)
@@ -4127,19 +4059,8 @@ impl Machine<'_> {
                 *def = self.vertex_here(carry, *def, &mut moved)?;
             }
         }
-        let mut edges = Vec::with_capacity(m.edges.len());
-        for &(from, to, kind) in m.edges.iter() {
-            let from = match from {
-                Some(v) => Some(self.vertex_here(carry, v, &mut moved)?),
-                None => None,
-            };
-            let to = match to {
-                EdgeTo::Vertex(v) => EdgeTo::Vertex(self.vertex_here(carry, v, &mut moved)?),
-                to => to,
-            };
-            edges.push((from, to, kind));
-        }
-        Some(Memo { writes, edges: edges.into(), carried: false, ..m.clone() })
+        let edges = m.edges.moved(|v| self.vertex_here(carry, v, &mut moved))?;
+        Some(Memo { writes, edges, carried: false, ..m.clone() })
     }
 
     /// Vertex `old` of the run before in this run's graph: found at its site (its file by

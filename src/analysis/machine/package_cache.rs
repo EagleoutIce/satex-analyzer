@@ -2112,7 +2112,6 @@ impl Machine<'_> {
             memo_carry: _,
             memo_stats: _,
             memo_said: _,
-            memo_links: _,
             memo_ops: _,
             memo_uses: _,
             memo_uses_open: _,
@@ -4341,20 +4340,12 @@ impl Machine<'_> {
         self.link_edges(from, name, defs, EdgeKind(EdgeKind::READS.0 | EdgeKind::MENTION.0));
     }
 
-    pub(crate) fn link_edges(&mut self, from: NodeId, name: Sym, defs: &[NodeId], kind: EdgeKind) {
-        // The call records' log links every read: a replay reads the definitions in force then,
-        // or the ones its run made ([`super::calls::Memo::edges`]).
-        let records = self.package_capture.is_none() && self.out.graph.log().is_some();
-        let linked = records || self.package_capture.is_some() && !self.env.meaning_written(name);
+    pub(super) fn link_edges(&mut self, from: NodeId, name: Sym, defs: &[NodeId], kind: EdgeKind) {
+        let linked = self.package_capture.is_some() && !self.env.meaning_written(name);
         if linked {
             self.out.graph.begin_link(from, name, kind);
         }
-        if records {
-            self.memo_links.push((self.env.stamp_of(name), defs.into()));
-        }
-        for def in defs {
-            self.out.graph.edge(from, *def, kind);
-        }
+        self.out.graph.link(from, name, defs, kind, self.env.stamp_of(name));
         if linked {
             self.out.graph.end_link();
         }
