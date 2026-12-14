@@ -1223,7 +1223,7 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::F
         static LAST: [std::cell::Cell<(usize, u64)>; 1 << 10] = const { [const { std::cell::Cell::new((0, 0)) }; 1 << 10] };
     }
     let at = Rc::as_ptr(code) as usize;
-    let slot = (at as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize >> (64 - 10);
+    let slot = ((at as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - 10)) as usize;
     let last = LAST.with(|l| l[slot].get());
     if last.0 == at {
         return last.1;
@@ -2229,7 +2229,7 @@ impl Machine<'_> {
         const KNOWN: usize = 1 << 12;
         type Known = Vec<Option<Rc<crate::engine::tex::MacroDef>>>;
         thread_local!(static PLAIN: std::cell::RefCell<Known> = vec![None; KNOWN].into());
-        let at = (Rc::as_ptr(d) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize >> (64 - 12);
+        let at = ((Rc::as_ptr(d) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - 12)) as usize;
         if PLAIN.with_borrow(|k| k[at].as_ref().is_some_and(|k| Rc::ptr_eq(k, d))) {
             return true;
         }

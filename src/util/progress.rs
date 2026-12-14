@@ -54,7 +54,12 @@ fn glyphs() -> &'static Glyphs {
     static UTF8: Glyphs = Glyphs { spin: &["▌", "▀", "▐", "▄"], ok: "✓", cells: ("━", "─"), sub: "↳" };
     static ASCII: Glyphs = Glyphs { spin: &["|", "/", "-", "\\"], ok: "+", cells: ("#", "-"), sub: ">" };
     static UNICODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    match *UNICODE.get_or_init(|| supports_unicode::on(supports_unicode::Stream::Stderr)) {
+    // The wasm build has no terminal to ask.
+    #[cfg(not(target_os = "emscripten"))]
+    let ask = || supports_unicode::on(supports_unicode::Stream::Stderr);
+    #[cfg(target_os = "emscripten")]
+    let ask = || false;
+    match *UNICODE.get_or_init(ask) {
         true => &UTF8,
         false => &ASCII,
     }

@@ -241,6 +241,7 @@ await run('navigation', async () => {
 await run('compile', async () => {
   await exampleClick(A, 'hello.tex');
   await sleep(100);
+  await A.js(`localStorage.setItem('satex-auto-chosen', 'chaos')`);
   // Compile during the analysis: the page says at once what happens (compiling, or why it cannot)
   const said = async () => A.js(`const s = document.getElementById('pdf-status'), b = document.getElementById('pdf-compile'), p = document.getElementById('play-pdf');
     return { text: s.textContent, running: p.classList.contains('pdf-running'), visible: !p.hidden, busy: b.getAttribute('aria-busy'), main: document.getElementById('play-status').textContent }`);
@@ -254,7 +255,8 @@ await run('compile', async () => {
   for (const end = Date.now() + SETTLE; Date.now() < end && !done; await sleep(500)) { s = await said(); done = !s.running; }
   check('compile: ends', done, JSON.stringify(s));
   await A.shot('compile');
-  // a switch after a build: that PDF is not shown live for the other project
+  // a switch after a build: that PDF is not shown live for the other project. The first Compile turns the automatic
+  // build on, which would rebuild at the switch: the choice is made before it, so it stays off
   await exampleClick(A, 'slides.tex');
   const h = await settle(A, 'compile-switch');
   consistent('compile-switch', h, { example: 'slides.tex' });

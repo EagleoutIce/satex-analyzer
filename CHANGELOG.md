@@ -20,6 +20,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `feat` **A long run shows its findings as it reads.** After a second the editor and the playground show what the lines read so far gave, dimmed until the run ends. `stream` in `satex.yaml` sets the pace or switches it off.
 - `perf` **`satex lint` runs its rules at the very start and the very end only.** No run of a build is linted on the way. `stream.command_line: true` brings that back.
 - `perf` **Recording and replaying a call costs less.** What a call reads is logged with one look per name, and a replay compares only the names changed since it last held: about 5 % fewer instructions on a 110-page thesis, with the same report.
+- `fix` **A package served from a cache keeps its errors and drawn literals.** What a package raised, drew or numbered while loading was lost from the second run on, so an error could go unreported. Every kind of recorded fact is now kept, or the package is read again.
+- `fix` **A call served from its kept effect declares its keys and sets its colors.** The second call of a command that defines keys or changes a color left both out of the facts.
+- `fix` **The playground builds again.** The progress display asked a terminal library that the wasm build leaves out.
 - `perf` **A rerun after an edit inside a comment is served from the stored run.** On a thesis it takes about 2 % of the time it took, with the same report. Findings that read comments (suppressions, `TODO` markers) follow the new text. Edits that add or remove a line still run.
 - `perf` **A word changed in an `\include`d chapter meets the stored run again after the chapter.** A shorter word, a run that starts before the chapter opens and loops begun on the way to the edit no longer keep the runs apart, so the rest of the document is taken from the stored run with the same report.
 - `perf` **The findings of a rerun come out before its checkpoints are written.** `satex lint` says them and flushes, then writes the files for the next run (aside, then renamed): a word edit on a small document ends about 0.3 s after its findings instead of with them.
@@ -172,7 +175,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Speed
 
-- `perf` **Linting running text costs about an eighth.** Rules about fonts and colors judge a run of equal text once, rules about marks look for those marks, and the source is read as TeX only where a rule may report it. A document of plain text takes about a fifth fewer instructions in all.
+- `perf` **The lint rules take about an eighth of their former time on running text.** Rules about fonts and colors judge a run of equal text once, rules about marks look for those marks, and the source is read as TeX only where a rule may report it. A document of plain text takes about a fifth fewer instructions in all.
 - `perf` **A font size change met before is not run again.** `\selectfont` sets `\strutbox`, and no call that set a box kept its effect. A document that switches sizes often costs a third fewer instructions per rerun.
 - `perf` **Shorter calls keep their effects.** A call that ran 100 steps is replayed when it comes again, before it took 200 (`limits.call_memo_steps`). Text that switches fonts often costs about a fifth fewer instructions, plain text about 6 %.
 - `perf` **Package caches serve documents of any name.** A package that loads others was keyed by the name of the document, so each document but the first read `hyperref` or `amsmath` in part on every run. A small document with the usual packages takes about half the instructions, and a third on its first run.
