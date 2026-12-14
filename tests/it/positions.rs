@@ -115,7 +115,8 @@ fn lint_after_umlaut(tag: &str, args: &[&str]) -> String {
 fn the_text_view_marks_a_command_after_a_non_ascii_letter() {
     let text = lint_after_umlaut("caret", &[]);
     let lines: Vec<&str> = text.lines().collect();
-    let at = lines.iter().position(|l| l.ends_with("Grüße \\foo")).unwrap_or_else(|| panic!("{text}"));
+    // the last excerpt: the text before `\documentclass` is a finding of its own, at column 1
+    let at = lines.iter().rposition(|l| l.ends_with("Grüße \\foo")).unwrap_or_else(|| panic!("{text}"));
     let (shown, marks) = (lines[at], lines[at + 1]);
     let column = |l: &str, s: &str| l.find(s).map(|b| l[..b].chars().count());
     assert_eq!(column(marks, "^^^^"), column(shown, "\\foo"), "{text}");
