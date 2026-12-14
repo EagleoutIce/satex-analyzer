@@ -3737,6 +3737,32 @@ fn a_kern_at_a_hyphenation_point_keeps_the_lines_known() {
     }
 }
 
+/// Intuition: where a word may break depends on the lower-case codes as its paragraph ends (tex.web
+/// § 891), so a letter's code is read once for a paragraph and again for the next one. Bug class
+/// pinned: a code remembered past the paragraph it was read for. With `\lccode` 0 an `i` ends the
+/// word (§ 897), and the third paragraph, its code restored, has the points of the first again.
+#[test]
+fn a_paragraph_hyphenates_by_the_codes_at_its_end() {
+    if !installed() {
+        return;
+    }
+    let words = "international consideration of hyphenation points in considerable paragraphs ".repeat(3);
+    let src = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n{words}\\par\n\\lccode`\\i=0 {words}\\par\n\\lccode`\\i=`\\i {words}\\par\n\\end{{document}}"
+    );
+    let analysis = analyze(&src);
+    let text = &analysis.facts.text;
+    let points = |line: u32| -> Vec<u32> {
+        let from = text.at.iter().position(|s| s.span.line == line).expect("the line is set") as u32;
+        let on = |at: &&u32| text.at.get(**at as usize).is_some_and(|s| s.span.line == line);
+        text.hyphens.iter().filter(on).map(|at| at - from).collect()
+    };
+    let (first, without, again) = (points(3), points(4), points(5));
+    assert!(!first.is_empty(), "the first paragraph has points");
+    assert_ne!(first, without, "an `i` that is no letter changes them");
+    assert_eq!(first, again, "its code is back");
+}
+
 /// tex.web §§ 898, 903-918: a word's ligatures hyphenate by their letters.
 /// Inside "ff" or "ffi" the discretionary's pre-break text is "f-", its
 /// post-break text the rest, and it replaces the ligature. Values as

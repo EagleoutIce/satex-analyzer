@@ -116,12 +116,14 @@ impl Machine<'_> {
         let (left, right) = self.hyphen_mins();
         let tables = self.hyph_tables();
         let mut marks = Vec::new();
+        // No command runs in between, so each character's code is read once.
+        let mut codes = crate::fixed::HashMap::<char, Option<i64>>::default();
         let mut i = 0;
         while i < chars.len() {
             let mut word = Vec::new();
             let start = i;
             while let Some(&(c, false)) = chars.get(i) {
-                match self.char_code_known(CodeTable::Lower, c) {
+                match *codes.entry(c).or_insert_with(|| self.char_code_known(CodeTable::Lower, c)) {
                     Some(0) => break,
                     lc => word.push(lc.map(|v| v as u32)),
                 }
