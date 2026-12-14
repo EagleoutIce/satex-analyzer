@@ -1980,13 +1980,8 @@ impl Accum {
     /// when it has one.
     /// The name built, or the text around its unknown part and whether
     /// that part is digits.
-    pub(crate) fn built(&self) -> Result<String, Gapped> {
-        if let Some(NameAccum { names, .. }) = self.name.as_deref()
-            && let [(None, name)] = &names[..]
-        {
-            return Ok(name.clone());
-        }
-        let mut n = self.name.as_deref().cloned().unwrap_or_default();
+    pub(crate) fn built(self) -> Result<String, Gapped> {
+        let mut n = self.name.unwrap_or_default();
         n.collapse();
         match n.names.remove(0) {
             (None, name) => Ok(name),
@@ -1996,7 +1991,7 @@ impl Accum {
 
     /// The names of a name scan that is one of several known names.
     pub(crate) fn spelled(&self) -> Option<Vec<String>> {
-        let n = self.name.as_deref()?;
+        let n = self.name.as_deref().filter(|n| n.names.len() > 1)?;
         let mut names: Vec<String> =
             n.names.iter().map(|(p, name)| p.is_none().then(|| name.clone())).collect::<Option<_>>()?;
         names.sort_unstable();
@@ -4960,12 +4955,14 @@ impl Machine<'_> {
     /// not a name built around a gap: defining it defines some fresh name,
     /// never the token itself, whose expansion would then name itself.
     pub(crate) fn unknown_text_name(&self, sym: Sym) -> bool {
-        let rest = self.out.interner.name(sym).strip_prefix(UNKNOWN_NAME);
+        // Every name that stands for unknown text is one of satex's own.
+        let rest = self.out.interner.own(sym).then(|| self.name(sym)).and_then(|n| n.strip_prefix(UNKNOWN_NAME));
         rest.is_some_and(|rest| text_rest(rest) || !rest.contains(is_gap))
     }
 
     pub(crate) fn name_pattern(&self, sym: Sym) -> Option<(String, String)> {
-        let rest = self.out.interner.name(sym).strip_prefix(UNKNOWN_NAME).filter(|rest| !text_rest(rest))?;
+        let rest = self.out.interner.own(sym).then(|| self.name(sym))?.strip_prefix(UNKNOWN_NAME)?;
+        let rest = Some(rest).filter(|rest| !text_rest(rest))?;
         let rest = rest.split_once(NAME_NUMBER).map_or(rest, |(family, _)| family);
         let (prefix, suffix) = rest.split_once(is_gap)?;
         Some((prefix.to_string(), suffix.to_string()))

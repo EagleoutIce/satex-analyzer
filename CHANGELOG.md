@@ -184,6 +184,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A stop ends a LaTeX pass that ignores interrupts.** Under a script in the background it ran on.
 - `fix` **The operand of `\the` belongs to the call that writes it.** The graph missed the edge from a macro to a register its text ends in.
 - `fix` **A kept project file counts by the size it was measured for, and keeps the conditionals it met.** Only with `cache.files`, which is off by default.
+- `perf` **A command met again records less.** Its site keeps one row whoever calls it, and a name built by `\csname` is no longer copied. A heading takes about 2 % fewer instructions, an `align` or an `itemize` 3 to 5 %.
 - `perf` **Plain text costs less.** A letter typed in a paragraph runs without saving the state first: a paragraph takes 8 % fewer instructions.
 - `perf` **A run starts faster.** The kernel, the packages and the list of installed files are read from packed tables, and a lookup lists no folder. Small documents take about a third fewer instructions and a quarter less memory.
 - `perf` **A kept effect holds wherever its text stands.** A macro that stores its argument, or text it read, ran again at every use, since the stored text has another place each time. A replay now moves the text to its own place. The seventh `\cref` of a document takes a quarter fewer steps, `\textcolor` a fifth.

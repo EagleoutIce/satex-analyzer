@@ -1011,9 +1011,7 @@ impl Machine<'_> {
                 acc.name.as_deref_mut().expect("the name scan").collapse();
             }
         }
-        let built = acc.built();
-        let none = crate::analysis::machine::NameAccum::default();
-        let n = acc.name.as_deref().unwrap_or(&none);
+        let n = &mut **acc.name.get_or_insert_default();
         if !n.closed {
             let why = n.stopped.map_or_else(
                 || "the input ends".to_string(),
@@ -1030,7 +1028,8 @@ impl Machine<'_> {
         }
         // the text the calling file wrote into the name, after what the code put before it
         self.name_slot = n.written_from.zip(n.at);
-        (built, n.at.unwrap_or(span), n.files.clone(), acc.spelled())
+        let (at, files, spelled) = (n.at.unwrap_or(span), std::mem::take(&mut n.files), acc.spelled());
+        (acc.built(), at, files, spelled)
     }
 
     /// One token of the name a `\csname` builds, on the scan on top of

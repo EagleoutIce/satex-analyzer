@@ -1,6 +1,6 @@
 //! The dependency graph: vertices, edges, data and control dependencies.
 
-use crate::fixed::{HashMap, LookupMap};
+use crate::fixed::HashMap;
 use std::rc::Rc;
 
 pub(crate) mod edges;
@@ -127,10 +127,10 @@ pub struct DependencyGraph {
     /// The call read from a file whose expansion last ran a definition site.
     /// A definition vertex stands for its site in every expansion that runs
     /// it, so what reads the definition reads the call that made it now.
-    made_by: LookupMap<NodeId, NodeId>,
+    made_by: Dense<NodeId, NodeId>,
     /// How many times each name has been defined so far, counting every run of a
     /// definition site.
-    defs_of: LookupMap<Sym, u32>,
+    defs_of: Dense<Sym, u32>,
     /// The call read from a file whose expansion is running, if any: what
     /// it reads is read on behalf of that call.  Set through
     /// [`DependencyGraph::set_reader`].
@@ -183,17 +183,103 @@ struct Seed {
 /// The stamp of a vertex not made yet ([`Seed::stamps`]).
 const UNMADE: u32 = u32::MAX;
 
-/// What a macro call did to the graph when it was last met at a site ([`DependencyGraph::call`]):
-/// the site, the call being read for, the name of the one it is made within, the definitions
-/// read, the count of maker changes, and the call's vertex; then the count of forgotten callees
-/// when it was met ([`DependencyGraph::callees_forgotten`]).
-type CallRow = ((Span, Sym, VertexTag, Option<NodeId>, Option<Sym>, [NodeId; 2], usize, u64), NodeId, u64);
+/// What a macro call did to the graph when it was last met at a site ([`DependencyGraph::call`]),
+/// as far as it is the same for every call read from a file that reaches it: the site, the name of
+/// the one it is made within, the definitions read, and the call's vertex; then the count of
+/// forgotten callees when it was met ([`DependencyGraph::callees_forgotten`]).
+type CallRow = ((Span, Sym, VertexTag, Option<Sym>, [NodeId; 2], usize), NodeId, u64);
 
-/// One [`CallRow`] per site, found by the site in one probe, and the count of maker changes
-/// ([`DependencyGraph::made_by`]). No part of what a graph is: every two are equal, a copy
-/// starts empty, none is stored.
+/// One [`CallRow`] per site, found by the site in one probe, and the count of forgotten callees.
+/// No part of what a graph is: every two are equal, a copy starts empty, none is stored.
 #[derive(Default)]
-struct CallRows(Vec<Option<CallRow>>, u64, u64);
+struct CallRows(Vec<Option<CallRow>>, u64);
+
+/// A table by the number of its key, a name or a vertex: as dense as these are, a slot each and
+/// no hashing. A slot holds one more than its value's number, 0 for none.
+///
+/// Stored as its entries, each as what it is: another run numbers its names and vertices
+/// otherwise, so a bare number would name another one there.
+#[derive(Clone, PartialEq)]
+struct Dense<K, V>(Vec<u32>, std::marker::PhantomData<(K, V)>);
+
+/// What a [`Dense`] table holds by number.
+trait Number: Copy {
+    fn number(self) -> u32;
+    fn of(n: u32) -> Self;
+}
+
+impl Number for NodeId {
+    fn number(self) -> u32 {
+        self.0
+    }
+    fn of(n: u32) -> Self {
+        NodeId(n)
+    }
+}
+
+impl Number for Sym {
+    fn number(self) -> u32 {
+        self.0
+    }
+    fn of(n: u32) -> Self {
+        Sym(n)
+    }
+}
+
+impl Number for u32 {
+    fn number(self) -> u32 {
+        self
+    }
+    fn of(n: u32) -> Self {
+        n
+    }
+}
+
+impl<K: Number, V: Number> Dense<K, V> {
+    fn get(&self, k: K) -> Option<V> {
+        self.0.get(k.number() as usize).and_then(|v| v.checked_sub(1)).map(V::of)
+    }
+
+    fn set(&mut self, k: K, v: V) {
+        let i = k.number() as usize;
+        if self.0.len() <= i {
+            self.0.resize(i + 1, 0);
+        }
+        self.0[i] = v.number() + 1;
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (K, V)> + '_ {
+        (0..).zip(&self.0).filter_map(|(i, v)| Some((K::of(i), V::of(v.checked_sub(1)?))))
+    }
+}
+
+impl<K: Number> Dense<K, u32> {
+    fn add(&mut self, k: K, n: u32) {
+        self.set(k, self.get(k).unwrap_or(0) + n);
+    }
+}
+
+impl<K, V> Default for Dense<K, V> {
+    fn default() -> Self {
+        Dense(Vec::new(), std::marker::PhantomData)
+    }
+}
+
+impl<K: Number + serde::Serialize, V: Number + serde::Serialize> serde::Serialize for Dense<K, V> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.iter().collect::<Vec<_>>())
+    }
+}
+
+impl<'de, K: Number + serde::Deserialize<'de>, V: Number + serde::Deserialize<'de>> serde::Deserialize<'de>
+    for Dense<K, V>
+{
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut table = Dense::default();
+        Vec::<(K, V)>::deserialize(d)?.into_iter().for_each(|(k, v)| table.set(k, v));
+        Ok(table)
+    }
+}
 
 /// Rows a graph keeps: a power of two.
 const CALL_ROWS: usize = 1 << 12;
@@ -412,11 +498,11 @@ impl DependencyGraph {
         for (k, v) in t.extents.iter().filter(|(k, v)| c.extents.get(*k) != Some(*v)) {
             end.extents.insert(*k, *v);
         }
-        for (k, v) in t.made_by.iter().filter(|(k, v)| c.made_by.get(*k) != Some(*v)) {
-            end.made_by.insert(get(*k)?, get(*v)?);
+        for (k, v) in t.made_by.iter().filter(|&(k, v)| c.made_by.get(k) != Some(v)) {
+            end.made_by.set(get(k)?, get(v)?);
         }
         for (s, k) in t.defs_of.iter() {
-            *end.defs_of.entry(*s).or_default() += k.saturating_sub(c.defs_of.get(s).copied().unwrap_or(0));
+            end.defs_of.add(s, k.saturating_sub(c.defs_of.get(s).unwrap_or(0)));
         }
         // An end counts the vertices made by then: one past `c`'s last is one past this graph's.
         let count = |v: NodeId| (v.index() >= n).then(|| NodeId::at(self.vertices.len() + v.index() - n));
@@ -496,14 +582,14 @@ impl DependencyGraph {
         for (k, v) in t.extents.iter().filter(|(k, v)| c.extents.get(*k) != Some(*v)) {
             end.extents.insert(*k, *v);
         }
-        for (k, v) in t.made_by.iter().filter(|(k, v)| c.made_by.get(*k) != Some(*v)) {
-            if !ours(&end, *k) || !ours(&end, *v) {
+        for (k, v) in t.made_by.iter().filter(|&(k, v)| c.made_by.get(k) != Some(v)) {
+            if !ours(&end, k) || !ours(&end, v) {
                 return None;
             }
-            end.made_by.insert(*k, *v);
+            end.made_by.set(k, v);
         }
         for (s, k) in t.defs_of.iter() {
-            *end.defs_of.entry(*s).or_default() += k.saturating_sub(c.defs_of.get(s).copied().unwrap_or(0));
+            end.defs_of.add(s, k.saturating_sub(c.defs_of.get(s).unwrap_or(0)));
         }
         // An end counts the vertices made by then: one made past `c`'s last is made past `base`
         // here. A stretch vertex this run had made already leaves a gap: the end reaches further.
@@ -551,8 +637,8 @@ impl DependencyGraph {
         }
         g.extents = self.extents.clone();
         for (k, v) in self.made_by.iter() {
-            if let (Some(k), Some(v)) = (get(*k), get(*v)) {
-                g.made_by.insert(k, v);
+            if let (Some(k), Some(v)) = (get(k), get(v)) {
+                g.made_by.set(k, v);
             }
         }
         g.defs_of = self.defs_of.clone();
@@ -873,6 +959,9 @@ impl DependencyGraph {
             *end = (*end).max(now);
         }
         self.reader = reader;
+        if let Some(reader) = reader {
+            self.edges.begin(reader);
+        }
     }
 
     /// Record that the construct beginning at `span` reads as far as `line`.
@@ -909,7 +998,7 @@ impl DependencyGraph {
 
     /// The call read from a file whose expansion last ran `def`.
     pub fn maker(&self, def: NodeId) -> Option<NodeId> {
-        self.made_by.get(&def).copied()
+        self.made_by.get(def)
     }
 
     /// Record that `call`'s expansion has just run the definition `def`.
@@ -923,22 +1012,19 @@ impl DependencyGraph {
             log.edges.push((def, call, EdgeKind::default(), None));
         }
         if let Some(v) = self.vertices.get(def.index()) {
-            *self.defs_of.entry(v.name).or_default() += 1;
+            self.defs_of.add(v.name, 1);
         }
-        if self.made_by.insert(def, call) != Some(call) {
-            self.rows.1 += 1;
-        }
+        self.made_by.set(def, call);
     }
 
     /// The vertex of a macro call or use (`tag`) of `name` at `span` that reads the
     /// definitions `defs`: [`DependencyGraph::push`] and a read edge to each.
     ///
-    /// A call met again does nothing new when the site, the call being read for, the
-    /// definitions and their makers are the ones of its last time: the vertex is there,
-    /// its edges are there, and an edge is added once. Then the site's row answers, one
-    /// probe in place of one per table. Not while edges or vertices are logged (a log
-    /// keeps every repeat), nor under a control dependency (the vertex keeps their
-    /// intersection).
+    /// Where the site, the caller's name and the definitions are the ones of its last time, the
+    /// vertex and its edges are there: the site's row answers, one probe in place of one per
+    /// table, and only the edges of the call being read for are added. Not while edges or
+    /// vertices are logged (a log keeps every repeat), nor under a control dependency (the
+    /// vertex keeps their intersection).
     ///
     /// Also whether the row answered and no callee was forgotten since: then the call was met
     /// before in the same context, made within a call of the same name, so what its caller
@@ -958,16 +1044,22 @@ impl DependencyGraph {
         if rows {
             read[..defs.len()].copy_from_slice(defs);
         }
-        let key = (span, name, tag, self.reader, within.map(|w| w.0), read, defs.len(), self.rows.1);
+        let key = (span, name, tag, within.map(|w| w.0), read, defs.len());
         let at = (span.line.wrapping_mul(0x9e37) ^ span.col.wrapping_mul(0x85eb) ^ name.0.wrapping_mul(0xc2b3))
             as usize
             ^ usize::from(span.file);
         let at = at & (CALL_ROWS - 1);
         if rows
-            && let Some(Some((row, node, forgot))) = self.rows.0.get(at)
-            && *row == key
+            && let Some(&Some((row, node, forgot))) = self.rows.0.get(at)
+            && row == key
         {
-            return (*node, *forgot == self.rows.2);
+            if let Some(reader) = self.reader.filter(|&r| r != node) {
+                self.add_edge(reader, node, EdgeKind::EXPANDS);
+            }
+            for &def in defs {
+                self.maker_edge(node, def);
+            }
+            return (node, forgot == self.rows.1);
         }
         let node = self.push(tag, name, span, within.map(|w| w.1), cds);
         for def in defs {
@@ -975,14 +1067,14 @@ impl DependencyGraph {
         }
         if rows {
             self.rows.0.resize(CALL_ROWS, None);
-            self.rows.0[at] = Some((key, node, self.rows.2));
+            self.rows.0[at] = Some((key, node, self.rows.1));
         }
         (node, false)
     }
 
     /// What some name calls was forgotten (a redefinition): a call met again is noted again.
     pub fn callees_forgotten(&mut self) {
-        self.rows.2 += 1;
+        self.rows.1 += 1;
     }
 
     pub fn edge(&mut self, from: NodeId, to: NodeId, kind: EdgeKind) {
@@ -992,21 +1084,25 @@ impl DependencyGraph {
         let mention = kind.intersects(EdgeKind::MENTION);
         let logged = kind;
         let kind = EdgeKind(kind.0 & !EdgeKind::MENTION.0);
-        // A vertex inside a macro body stands for every expansion of it, so
-        // the dependency on the call that made the definition belongs to the
-        // call from the file this read is part of.
-        let reader = self.reader.unwrap_or(from);
-        if kind.intersects(EdgeKind::READS)
-            && !mention
-            && let Some(&call) = self.made_by.get(&to)
-            && call != reader
-            && self.defs_of.get(&self.vertices[to.index()].name).copied().unwrap_or(0) < SCRATCH_DEFS
-        {
-            self.add_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
+        if kind.intersects(EdgeKind::READS) && !mention {
+            self.maker_edge(from, to);
         }
         // Logged as given: a replayed mention charges no maker either.
         self.log_edge(from, to, logged);
         self.edges.add(from, to, kind);
+    }
+
+    /// The edge to the call whose expansion last made the definition `def`, read at `from`. A
+    /// vertex inside a macro body stands for every expansion of it, so the dependency on that
+    /// call belongs to the call from the file this read is part of.
+    fn maker_edge(&mut self, from: NodeId, def: NodeId) {
+        let reader = self.reader.unwrap_or(from);
+        if let Some(call) = self.maker(def)
+            && call != reader
+            && self.defs_of.get(self.vertices[def.index()].name).unwrap_or(0) < SCRATCH_DEFS
+        {
+            self.add_edge(reader, call, EdgeKind::SIDE_EFFECT_ON_CALL);
+        }
     }
 
     /// An edge as it is given, without what [`DependencyGraph::edge`] infers.
@@ -1092,10 +1188,15 @@ impl DependencyGraph {
         out
     }
 
+    /// How often each name was defined so far.
+    pub fn definitions(&self) -> impl Iterator<Item = (Sym, u32)> + '_ {
+        self.defs_of.iter()
+    }
+
     /// The names the run defines over and over, like `\toks@` or `\reserved@a`:
     /// a definition of one is only ever read soon after it is made.
     fn scratch_names(&self) -> crate::fixed::HashSet<Sym> {
-        self.defs_of.iter().filter(|&(_, &n)| n >= SCRATCH_DEFS).map(|(&name, _)| name).collect()
+        self.definitions().filter(|&(_, n)| n >= SCRATCH_DEFS).map(|(name, _)| name).collect()
     }
 
     /// Backward: what the criteria depend on.  Forward: what depends on them.
@@ -1839,6 +1940,23 @@ mod call_splice_tests {
 #[cfg(test)]
 mod seeded {
     use super::*;
+
+    /// Intuition: a stored graph is read back where names and vertices have other numbers, and
+    /// both are mapped as they are written or read. A table by number must hand its keys and
+    /// values to that. Bug pinned: one stored as its bare slots counted the definitions of one
+    /// name for another after a resume.
+    #[test]
+    fn a_table_by_number_is_stored_by_what_its_numbers_mean() {
+        let (mut made, mut defs) = (Dense::<NodeId, NodeId>::default(), Dense::<Sym, u32>::default());
+        made.set(NodeId(0), NodeId(2));
+        made.set(NodeId(2), NodeId(1));
+        defs.add(Sym(3), 2);
+        defs.add(Sym(3), 1);
+        assert_eq!(postcard::to_allocvec(&defs), postcard::to_allocvec(&vec![(Sym(3), 3u32)]));
+        let bytes = crate::engine::env::renumbered(vec![5, 6, 4], || postcard::to_allocvec(&made)).expect("all mapped");
+        let back: Dense<NodeId, NodeId> = postcard::from_bytes(&bytes.expect("encodes")).expect("decodes");
+        assert_eq!(back.iter().collect::<Vec<_>>(), [(NodeId(4), NodeId(6)), (NodeId(5), NodeId(4))]);
+    }
 
     fn at(file: FileId, line: u32) -> Span {
         Span { file, line, col: 1 }

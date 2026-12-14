@@ -239,7 +239,8 @@ impl Machine<'_> {
     }
 
     pub(crate) fn kp_list(&self, mut id: u32) -> Vec<Kp> {
-        let mut out = Vec::new();
+        let len = id.checked_sub(1).map_or(0, |i| self.kp.nodes[i as usize].2);
+        let mut out = Vec::with_capacity(len as usize);
         while id > 0 {
             let (k, prev, _) = self.kp.nodes[id as usize - 1];
             out.push(k);

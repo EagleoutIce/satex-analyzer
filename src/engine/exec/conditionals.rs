@@ -284,7 +284,8 @@ impl Machine<'_> {
     /// sequences, and a class whose tokens have one meaning already.
     pub(crate) fn typed_meanings(&self, sym: Sym) -> Option<Rc<[Meaning]>> {
         use crate::engine::tex::{TextClass as C, UNKNOWN_DIGIT, UNKNOWN_LETTER, UNKNOWN_OTHER};
-        let (class, one, cs) = crate::engine::env::Typed::parse_name(self.name(sym))?;
+        let name = self.out.interner.own(sym).then(|| self.name(sym))?;
+        let (class, one, cs) = crate::engine::env::Typed::parse_name(name)?;
         if !one || !cs.is_empty() || class.meets(C::CS) || class.one_char().is_some() {
             return None;
         }

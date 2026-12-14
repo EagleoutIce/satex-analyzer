@@ -825,6 +825,28 @@ fn a_context_fact_repeats_only_after_the_recent_window() {
     assert_eq!(greet, 3, "first, second, and second again past the window");
 }
 
+/// One definition site run in a second environment, the name undefined the first time and
+/// defined the second: each fact says whether it redefined the name then. `\@currenvir` is
+/// defined by its own change of environment. Pins that what only a fact tells is still asked
+/// before the new meaning is set, and for every run that makes a fact.
+#[test]
+fn each_context_fact_tells_whether_it_redefined_the_name() {
+    let analysis = analyze_kernel(
+        r"\makeatletter
+\newcommand{\setgreet}{\gdef\greet{hi}}
+\newenvironment{first}{\setgreet}{}
+\newenvironment{second}{\setgreet}{}
+\begin{first}\end{first}
+\begin{first}\end{first}
+\begin{second}\end{second}",
+    );
+    let greet: Vec<bool> = (analysis.facts.defs.iter())
+        .filter(|d| analysis.interner.name(d.name) == "greet")
+        .map(|d| d.redefines)
+        .collect();
+    assert_eq!(greet, [false, true], "new in `first`, redefined in `second`");
+}
+
 /// latex.ltx `\let`s `\documentclass` to `\@twoclasseserror` once a class
 /// is loaded. The preamble view must show the meaning the call ran with:
 /// an optional argument and a mandatory one, not the error's `#1#{`.

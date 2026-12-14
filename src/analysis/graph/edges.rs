@@ -15,15 +15,42 @@ const VERTEX: NodeId = NodeId(u32::MAX);
 /// reaches every vertex the loop makes, and finding an edge by scanning would be quadratic.
 const WIDE: usize = 32;
 
-/// A table and the index of its wide vertices. A copy starts without the index: it is
+/// A table and the indexes of its targets. A copy starts without them: they are
 /// rebuilt per vertex when that vertex is written next.
 #[derive(Default)]
 struct Out {
     table: Table,
     wide: LookupMap<NodeId, LookupMap<NodeId, u32>>,
+    /// The vertex whose edges are all in `stamps`: the call being read for, which most new edges
+    /// leave ([`Out::begin`]).
+    from: Option<NodeId>,
+    /// By target: the last `from` with an edge to it, and that edge's place in its slot.
+    stamps: Vec<(NodeId, u32)>,
 }
 
 impl Out {
+    /// The edges written next leave `from`: while it has few, its targets are stamped, and from
+    /// then on an edge is found by its target alone.
+    fn begin(&mut self, from: NodeId) {
+        if self.from == Some(from) {
+            return;
+        }
+        self.from = None;
+        let Some(slot) = self.table.get(from.index()).filter(|s| s.len() < WIDE) else { return };
+        let slot: smallvec::SmallVec<[NodeId; WIDE]> = slot.iter().map(|(to, _)| *to).collect();
+        for (i, to) in (0..).zip(slot) {
+            self.stamp(to, from, i);
+        }
+        self.from = Some(from);
+    }
+
+    fn stamp(&mut self, to: NodeId, from: NodeId, at: u32) {
+        if self.stamps.len() <= to.index() {
+            self.stamps.resize(self.table.len().max(to.index() + 1), (VERTEX, 0));
+        }
+        self.stamps[to.index()] = (from, at);
+    }
+
     /// Adds the edge, or its kind to the edge already there. Only a new edge or kind unshares
     /// the vertex's chunk.
     fn apply(&mut self, (from, to, kind): Item) {
@@ -31,7 +58,12 @@ impl Out {
             return self.table.push(Vec::new());
         }
         let Some(slot) = self.table.get(from.index()) else { return };
+        let stamped = self.from == Some(from);
         let (len, at) = match slot.len() < WIDE {
+            _ if stamped => {
+                let stamp = self.stamps.get(to.index()).filter(|s| s.0 == from);
+                (slot.len(), stamp.map(|s| s.1 as usize))
+            }
             true => (slot.len(), slot.iter().position(|(t, _)| *t == to)),
             false => {
                 let index = self
@@ -46,7 +78,9 @@ impl Out {
             Some(i) if self.table[from][i].1 | kind == self.table[from][i].1 => {}
             Some(i) => self.table[from][i].1 |= kind,
             None => {
-                if let Some(index) = self.wide.get_mut(&NodeId::at(from)) {
+                if stamped {
+                    self.stamp(to, NodeId::at(from), len as u32);
+                } else if let Some(index) = self.wide.get_mut(&NodeId::at(from)) {
                     index.insert(to, len as u32);
                 }
                 self.table[from].push((to, kind));
@@ -64,6 +98,11 @@ pub(crate) struct Edges {
 impl Edges {
     pub(crate) fn push_vertex(&mut self) {
         self.here.apply((VERTEX, NodeId(0), EdgeKind::default()));
+    }
+
+    /// Most edges written next leave `from`.
+    pub(crate) fn begin(&mut self, from: NodeId) {
+        self.here.begin(from);
     }
 
     pub(crate) fn add(&mut self, from: NodeId, to: NodeId, kind: EdgeKind) {
@@ -97,6 +136,7 @@ impl Edges {
             }
             out.table[i] = slot;
             out.wide.remove(&NodeId::at(i));
+            (out.from, out.stamps) = (None, Vec::new());
         }
     }
 
@@ -163,5 +203,36 @@ mod tests {
         let mut end = graph(&[(0, 1, r), (0, 1, x), (0, 3, x), (2, 3, r)]);
         end.splice(&new, &at);
         assert!(end == graph(&[(0, 2, r), (0, 1, x), (0, 3, x), (2, 3, r)]));
+    }
+
+    /// Intuition: edges of the call being read for are found by a stamp on their target, others
+    /// by a look through the slot or its index. The three must add alike, however often the call
+    /// being read for changes, past the width an index begins at, and after a splice replaced
+    /// slots. Bug pinned: a stamp left by an earlier stretch that names an edge no longer there
+    /// loses the edge or gives its kind to another.
+    #[test]
+    fn stamped_edges_are_the_ones_looked_up() {
+        const VERTICES: u32 = 3 * WIDE as u32;
+        let fill = |begins: bool| {
+            let mut e = Edges::default();
+            (0..VERTICES).for_each(|_| e.push_vertex());
+            let at = e.clone();
+            let mut x = 1u32;
+            for i in 0..40 * VERTICES {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let from = NodeId(i / 50 % 4);
+                if begins {
+                    e.begin(from);
+                }
+                e.add(from, NodeId(x >> 16 & 63 | x >> 20 & 1), EdgeKind(1 << (x >> 28 & 3)));
+                // To a vertex not made yet, as a stored package's edges are read.
+                e.add(NodeId(x >> 8 & 3), NodeId(VERTICES + i % 5), EdgeKind::READS);
+                if i == 500 {
+                    e.splice(&at, &e.clone());
+                }
+            }
+            e
+        };
+        assert!(fill(true) == fill(false));
     }
 }

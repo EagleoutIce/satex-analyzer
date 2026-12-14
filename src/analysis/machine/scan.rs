@@ -452,9 +452,8 @@ impl<'a> Machine<'a> {
         if self.scan_stop.is_some_and(|j| j >= depth) {
             self.scan_stop = None;
         }
-        let acc = self.scans.get(depth).cloned().unwrap_or_default();
-        self.scans.truncate(depth);
-        acc
+        self.scans.truncate(depth + 1);
+        if self.scans.len() > depth { self.scans.pop().unwrap_or_default() } else { Accum::default() }
     }
 
     /// One run of the scan on top of `scans` ([`Unit`]): one token, or

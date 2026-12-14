@@ -2035,6 +2035,51 @@ fn letters_typed_between_generated_sections_meet_the_last_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The edges, vertices and call graph `body` gives with call rows, checked against a run without
+/// them. No kept effects: every call runs, so every repeat asks its row.
+fn rows_agree(name: &str, body: &str) -> Analysis {
+    let run = |on: bool| {
+        let mut cfg = crate::support::config();
+        (cfg.call_rows, cfg.limits.call_memo_steps) = (on, 0);
+        Machine::analyze(body, None, &cfg)
+    };
+    let (off, on) = (run(false), run(true));
+    let edges = |a: &Analysis| -> Vec<_> {
+        (0..a.graph.len()).map(|v| a.graph.outgoing(satex::engine::env::NodeId::at(v)).to_vec()).collect()
+    };
+    let (was, is) = (edges(&off), edges(&on));
+    assert_eq!(was.len(), is.len(), "{name}: vertices");
+    if let Some(v) = (0..was.len()).find(|&v| was[v] != is[v]) {
+        panic!("{name}: vertex {v} has {:?} with call rows, {:?} without", is[v], was[v]);
+    }
+    let calls = |a: &Analysis| postcard::to_allocvec(&a.calls).expect("encodes");
+    assert!(calls(&off) == calls(&on), "{name}: call graphs differ");
+    on
+}
+
+/// Intuition: the `\x` in `\two` is one site. After a redefinition its call reads another
+/// definition, so the row of its last time must not answer. The same where one command defines it
+/// again: the definition is the one read before, its maker is another call. Bug class pinned: a
+/// row kept by the site alone loses the read of the new definition, or the edge to its maker.
+#[test]
+fn a_call_site_reads_the_definition_made_since_its_last_time() {
+    rows_agree("redefined", "\\def\\x{1}\\def\\two{\\x}\n\\two\n\\two\n\\def\\x{2}\n\\two\n\\two\n");
+    rows_agree("made again", "\\def\\mk{\\def\\x{1}}\\def\\two{\\x}\n\\mk\n\\two\n\\two\n\\mk\n\\two\n\\two\n");
+}
+
+/// Intuition: the `\x` in `\leaf` is one site for every call from the file that gets there, and
+/// each of them expands it: the row answers, the edge from the new caller is still made. An `\x`
+/// handed to two macros is one site within two calls, which read it each. Bug class pinned: a row
+/// that answers for another caller loses that caller's edge, or a name its caller calls.
+#[test]
+fn a_call_site_reached_from_two_callers_belongs_to_both() {
+    rows_agree("two calls", "\\def\\x{1}\\def\\leaf{\\x}\\def\\a{\\leaf}\\def\\b{\\leaf}\n\\a\n\\b\n\\a\n\\b\n");
+    rows_agree(
+        "handed on",
+        "\\def\\x{1}\\def\\a#1{#1}\\def\\b#1{#1}\\def\\pass#1{\\a{#1}\\b{#1}}\n\\pass{\\x}\n\\pass{\\x}\n",
+    );
+}
+
 /// Call rows (`call_rows`) leave the graph the run makes without them: the same vertices,
 /// edges in the same order, stored bytes and findings. Intuition: a row only says that a
 /// call's vertex and read edges are there already. Covered: a macro called again at one
@@ -2042,7 +2087,9 @@ fn letters_typed_between_generated_sections_meet_the_last_run() {
 /// another call from the file (other reader), re-made by another call (other maker), under
 /// an undecided test (a control dependency: no row), and an edit resumed from a checkpoint
 /// copy (a copy starts without rows), and a caller redefined at one site between two calls
-/// (what it calls is forgotten, so it is noted again). A row that answered after any of these
+/// (what it calls is forgotten, so it is noted again). With kept effects and without: then every
+/// call runs, and most repeats differ in nothing but the call they are read for, whose edges a
+/// row adds itself. A row that answered after any of these
 /// changed would lose a read edge, a side effect edge, or a call graph edge here.
 #[test]
 fn call_rows_keep_the_graph_the_run_keeps() {
@@ -2063,7 +2110,7 @@ fn call_rows_keep_the_graph_the_run_keeps() {
         let calls = postcard::to_allocvec(&a.calls).expect("encodes");
         (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"), said(a), calls)
     };
-    let runs = |on: bool| {
+    let runs = |on: bool, memo: u64| {
         // One folder for both: what the runs say names the file.
         let dir = crate::support::tmp_root().join("incremental-call-rows");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2071,6 +2118,7 @@ fn call_rows_keep_the_graph_the_run_keeps() {
         let mut cfg = crate::support::config();
         // A cache of its own with only the kernel: what another test stores would change the graph.
         (cfg.call_rows, cfg.cache.dir) = (on, Some(dir.join("cache")));
+        cfg.limits.call_memo_steps = memo as _;
         crate::support::seed_kernel(&cfg);
         let mut checkpoints = Checkpoints::new(&cfg).every(64);
         std::fs::write(&main, &doc).unwrap();
@@ -2081,12 +2129,14 @@ fn call_rows_keep_the_graph_the_run_keeps() {
         let _ = std::fs::remove_dir_all(&dir);
         out
     };
-    let (off, on) = (runs(false), runs(true));
-    for (i, (off, on)) in off.iter().zip(&on).enumerate() {
-        assert!(off.0 == on.0, "graph {i}: edges differ");
-        assert!(off.1 == on.1, "graph {i}: stored bytes differ");
-        assert_eq!(first_difference(&off.2, &on.2), None, "graph {i}");
-        assert!(off.3 == on.3, "graph {i}: call graphs differ");
+    for memo in [crate::support::config().limits.call_memo_steps as u64, 0] {
+        let (off, on) = (runs(false, memo), runs(true, memo));
+        for (i, (off, on)) in off.iter().zip(&on).enumerate() {
+            assert!(off.0 == on.0, "graph {i}, {memo}: edges differ");
+            assert!(off.1 == on.1, "graph {i}, {memo}: stored bytes differ");
+            assert_eq!(first_difference(&off.2, &on.2), None, "graph {i}, {memo}");
+            assert!(off.3 == on.3, "graph {i}, {memo}: call graphs differ");
+        }
     }
 }
 

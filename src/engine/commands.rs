@@ -428,7 +428,7 @@ impl Machine<'_> {
         let sym = self.intern_static("globaldefs");
         match self.env.get(sym) {
             None => Some(0),
-            Some(_) => self.env.value(sym).as_int(),
+            Some(b) => b.value.as_int(),
         }
     }
 

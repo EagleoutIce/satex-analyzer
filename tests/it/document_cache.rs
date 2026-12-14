@@ -769,6 +769,97 @@ fn a_builds_report_is_a_fresh_run_of_its_last_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a graph says whichever numbers its run gave names and vertices: each vertex by name, kind
+/// and place with its edges and the call that made it, and how often each name was defined.
+fn graph_by_name(x: &Analysis) -> (Vec<String>, Vec<String>, Vec<String>) {
+    use satex::engine::env::NodeId;
+    let g = &x.graph;
+    let of = |v: NodeId| {
+        let v = g.vertex(v).expect("a vertex");
+        let file = x.files.get(v.span.file as usize).map_or("", |f| f.path.as_str());
+        format!("{} {:?} {file}:{}:{}", x.interner.name(v.name), v.tag, v.span.line, v.span.col)
+    };
+    let all = || (0..g.len()).map(NodeId::at);
+    let mut edges: Vec<String> = all()
+        .flat_map(|v| g.outgoing(v).iter().map(move |e| (v, *e)))
+        .map(|(v, (to, kind))| format!("{} {kind:?} {}", of(v), of(to)))
+        .collect();
+    let mut makers: Vec<String> = all().filter_map(|v| Some(format!("{} by {}", of(v), of(g.maker(v)?)))).collect();
+    let mut counts: Vec<String> = g.definitions().map(|(s, n)| format!("{} {n}", x.interner.name(s))).collect();
+    [&mut edges, &mut makers, &mut counts].into_iter().for_each(|t| t.sort_unstable());
+    (edges, makers, counts)
+}
+
+/// Intuition: a build's rerun holds names only the run before met, so it numbers names otherwise
+/// than a fresh run of the same files, and a run may go on from a stored one or be served. What the graph says must not
+/// depend on that: the same edges, the same maker of each definition, the same count per name.
+/// Bug class pinned: a table kept by bare numbers, read or compared under another numbering.
+#[test]
+fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
+    if !installed() {
+        return;
+    }
+    let dir = project("graph-numbers");
+    let mut cfg = config(&dir);
+    cfg.limits.seconds = 3600;
+    let doc = dir.join("doc.tex");
+    // `\stage` grows through the `.aux`: a second run. The names defined after it was read (one often, one by two
+    // calls) come after `\r@a` in a run that finds the file filled, before it in a build that began without:
+    // its rerun resumes after the preamble with the names of the run before.
+    let source = "\\documentclass{article}\\providecommand\\stage{0}\\makeatletter\
+        \\AtEndDocument{\\immediate\\write\\@auxout{\\gdef\\string\\stage{\\ifnum\\stage<1 \
+        \\the\\numexpr\\stage+1\\relax\\else1\\fi}}}\\makeatother\n\
+        \\begin{document}\n\\newcommand\\often{\\def\\scratch{x}}\\newcommand\\make{\\def\\made{y}}\n\
+        \\often\\often\\often\\often\\often\\often\\often\\often\\often\\often\\often\\often\\often\\often\\often\\often\\often\
+        \\make\\make\n\\section{A}\\label{a}Stage \\stage, see \\ref{a} \\scratch \\made\n\\end{document}\n";
+    let uncached = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
+    analyze(&doc, source, &uncached);
+    // Its last run holds the names the runs before it met.
+    let rerun = analyze(&doc, source, &uncached);
+    satex::analysis::machine::BUILD_CUT.set(1);
+    let cut = analyze(&doc, source, &cfg);
+    satex::analysis::machine::BUILD_CUT.set(0);
+    assert!(cut.build_pending.is_some(), "{:?}", cut.limits);
+    let resumed = analyze(&doc, source, &cfg);
+    let stored = analyze(&doc, source, &cfg);
+    assert!(!served(&resumed) && served(&stored), "{:?}", stored.package_caches);
+    // A run the document cache stored has handed it its files.
+    for (at, text) in &rerun.build_files {
+        satex::project::overlay::set(at, text.clone());
+    }
+    let mut once = uncached.clone();
+    once.limits.build_runs = 1;
+    let fresh = Machine::build(&mut satex::analysis::machine::Checkpoints::new(&once), source, &doc, &once, false);
+    for (at, _) in &rerun.build_files {
+        satex::project::overlay::remove(at);
+    }
+    // Else nothing is tested.
+    let moved = |run: &Analysis| {
+        fresh.graph.definitions().filter(|(s, _)| run.interner.lookup(fresh.interner.name(*s)) != Some(*s)).count()
+    };
+    let moved = [&rerun, &resumed, &stored].map(moved);
+    assert!(moved.iter().any(|n| *n > 0), "every run numbers the defined names alike");
+    let expected = graph_by_name(&fresh);
+    assert!(expected.2.contains(&"scratch 17".to_string()), "{:?}", expected.2);
+    for (what, run) in [("rerun", &rerun), ("resumed", &resumed), ("served", &stored)] {
+        let got = graph_by_name(run);
+        assert!(got.0 == expected.0, "{what}: edges");
+        assert!(got.1 == expected.1, "{what}: makers");
+        assert!(got.2 == expected.2, "{what}: counts");
+        assert!(
+            sorted_bytes(named(run, &run.graph)) == sorted_bytes(named(&fresh, &fresh.graph)),
+            "{what}: written by name"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tables in the order each run filled them, so only which bytes there are is compared.
+fn sorted_bytes(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.sort_unstable();
+    bytes
+}
+
 /// The stored run of `doc` after `edit` changed its text, whether it was served, and the run.
 fn after_edit(dir: &Path, cfg: &Config, edit: impl Fn(&str) -> String) -> (bool, Analysis) {
     let doc = dir.join("doc.tex");
