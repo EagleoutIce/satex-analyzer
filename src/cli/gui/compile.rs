@@ -933,13 +933,14 @@ mod tests {
         for d in [&base.join("build"), &work] {
             std::fs::create_dir_all(d).unwrap();
         }
-        std::fs::write(base.join(".latexmkrc"), r"$out_dir = 'build';").unwrap();
+        std::fs::write(base.join(".latexmkrc"), "$out_dir = 'build'").unwrap();
         std::fs::write(base.join("build/main.aux"), "\\relax").unwrap();
         let wrote = super::Wrote::of(&base, "main.tex");
         assert_eq!(wrote.file("pdf"), std::path::Path::new("build/main.pdf"));
         assert_eq!(wrote.file("log"), std::path::Path::new("build/main.log"));
         super::seed(&dir, &work, "l", Some(&base), "main.tex");
         assert!(work.join("build/main.aux").is_file(), "the first build starts from the project's .aux");
+        // not prose: a latexmkrc
         std::fs::write(base.join(".latexmkrc"), "$out_dir = 'out';\n$aux_dir = 'aux';\n").unwrap();
         let wrote = super::Wrote::of(&base, "sub/main.tex");
         assert_eq!(wrote.file("log").file_name().unwrap(), "main.log");
