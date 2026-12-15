@@ -20,6 +20,15 @@ test("crop to content", async () => {
   assert.deepEqual(trimTo([2, 3, 7, 6], 10, 8, [100, 80], -5), [25, 25, 35, 35], 'negative padding cuts into the content');
 });
 
+// The image dialog's width and height. Intuition: `width=5` or `width=banana` is a TeX error (graphicx needs a unit) and the
+// dialog wrote it silently. A text with a command (`\\textwidth-2cm`, `\\dimexpr`) is TeX's to judge, an empty one is none.
+test("image size fields name a plain length without unit", async () => {
+  const { plainLength } = self.satexDialogs.image;
+  for (const ok of ['', '5cm', '12PT', '0.5\\linewidth', '\\textwidth-2cm', '\\dimexpr 3cm+1pt\\relax', '1,5in']) assert.equal(plainLength(ok), '', ok);
+  for (const bad of ['5', 'banana', '3 cm cm']) assert.match(plainLength(bad), /length/, bad);
+  assert.match(plainLength('999999cm'), /too large/);
+});
+
 // tint: the channels decodearray maps (PNG colour type, JPEG components) and its presets
 test("tint", async () => {
   const { colorModel, DECODE } = self.satexDialogs.image;

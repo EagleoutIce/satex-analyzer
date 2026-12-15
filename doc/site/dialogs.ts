@@ -242,7 +242,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
 .sd-prop-on { color: var(--p-m); font-size: .75rem; }
 .sd-prop-btns { display: inline-flex; } .sd-prop-btns button { border: 0; background: none; color: var(--p-m); cursor: pointer; padding: 0 .2rem; font: inherit; line-height: 1.4; border-radius: 4px; }
 .sd-prop-btns button:hover:not(:disabled) { color: var(--c-fg, var(--tv-fg)); background: var(--c-sunk, var(--tv-sunk)); } .sd-prop-btns button:disabled { opacity: .3; cursor: default; }
-.sd-prop.sd-prop-pending code { font-style: italic; } .sd-prop .sd-bad, .sd-prop-add .sd-bad { border-color: var(--danger, #c33) !important; }
+.sd-prop.sd-prop-pending code { font-style: italic; } .sd-prop .sd-bad, .sd-prop-add .sd-bad, .sd-tex-in .sd-bad { border-color: var(--danger, #c33) !important; }
 .sd-prop-add { display: flex; gap: .3rem; align-items: center; margin-top: .15rem; } .sd-prop-add input { flex: 1; min-width: 0; font: .8rem ui-monospace, monospace; }
 .sd-prop-hint { color: var(--p-m); font-size: .72rem; }
 /* the file picker: a button and a drop zone naming the file */
@@ -1619,6 +1619,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     r.addEventListener('input', fill);
     return Object.assign(r, { fill });
   };
+  /** What is wrong with a size typed as a plain length (words and numbers only), else ''. `width=5` is a TeX error (no unit),
+   * `\textwidth-2cm` or `\dimexpr…` has a command and is left to TeX. */
+  const plainLength = (v: string) => /^[-+.,\w\s]+$/.test(v) ? self.satexLengths.check(v) || (self.satexLengths.parts(v)?.unit ? '' : self.satexLengths.MESSAGE) : '';
   let filters = 0;
   function image(view: DlgView, host: DlgHost) {
     const s = () => view.state as ImgState;
@@ -1649,8 +1652,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const angle = slider({ min: -180, max: 180, step: 1, 'aria-label': 'angle', oninput: (e: Event) => setAngle(+(e.target as HTMLInputElement).value) });
     const angleNum = h('input', { type: 'number', step: 'any', class: 'sd-num', 'aria-label': 'angle in degrees', oninput: (e: Event) => setAngle(+(e.target as HTMLInputElement).value) });
     const setAngle = (a: number) => { s().angle = a ? ((a % 360) + 540) % 360 - 180 : null; sync(); };
+    const lengthNote = (input: HTMLElement, key: string, v: string) => {
+      const bad = plainLength(v);
+      input.classList.toggle('sd-bad', !!bad);
+      input.setAttribute('aria-invalid', String(!!bad));
+      say(bad ? `${key}: ${bad}` : '');
+    };
     const lenInput = (key: 'width' | 'height', presets: string[]) => {
-      const input = h('input', { class: 'sd-len', id: `sd-${key}-${fid}`, list: `sd-${key}-l-${fid}`, 'aria-label': key, placeholder: 'natural', oninput: (e: Event) => { s()[key] = (e.target as HTMLInputElement).value || null; sync(); } });
+      const input = h('input', { class: 'sd-len', id: `sd-${key}-${fid}`, list: `sd-${key}-l-${fid}`, 'aria-label': key, placeholder: 'natural', oninput: (e: Event) => { const v = (e.target as HTMLInputElement).value; s()[key] = v || null; sync(); lengthNote(input, key, v); } });
       return [input, h('datalist', { id: `sd-${key}-l-${fid}` }, presets.map((p) => h('option', { value: p }))), texField(input)];
     };
     const [wIn, wList, wBox] = lenInput('width', ['\\linewidth', '0.8\\linewidth', '0.5\\linewidth', '\\textwidth', '5cm']);
@@ -1891,7 +1900,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (view?.kind === 'float') return placement(view, host);
       return null;
     },
-    popup, enhance, store, picker, footer, discard, applier, keys, texText, texIssue, texSafe, check, guard, table: T, image: { contentBox, trimTo, colorModel, DECODE },
+    popup, enhance, store, picker, footer, discard, applier, keys, texText, texIssue, texSafe, check, guard, table: T, image: { contentBox, trimTo, colorModel, DECODE, plainLength },
     texTokens, history, HINT, properties, keyval: { split: splitKeys, of: keyOf, text: keyText },
   };
   return api;
