@@ -13,6 +13,7 @@ pub mod correctness;
 pub mod dashes;
 pub mod early;
 pub mod expl3;
+pub mod files;
 pub mod fix;
 pub mod italics;
 pub mod languages;
@@ -72,6 +73,7 @@ pub fn all() -> impl Iterator<Item = &'static Rule> {
         .chain(precision::RULES)
         .chain(assertions::RULES)
         .chain(build::RULES)
+        .chain(files::RULES)
         .chain(suppress::RULES)
         .chain(colors::RULES)
         .chain(languages::RULES)

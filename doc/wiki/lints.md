@@ -90,6 +90,8 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C042 | [`unintended-escape`](#unintended-escape) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | command followed by escaped punctuation | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 21">chktex 21</a> |
 | C044 | [`assertion-proved`](#assertion-proved) | <span class="sev sev-hint" title="default: hint">●</span> <span class="cat cat-correctness">correctness</span> | — | — | assertion always holds | 0.2.0 | — |
 | X001 | [`build-shell-escape-unneeded`](#build-shell-escape-unneeded) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | build allows unused shell escape | 0.1.0 | — |
+| X003 | [`foreign-read`](#foreign-read) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | reads a file outside the project | 0.2.8 | — |
+| X004 | [`runnable-write`](#runnable-write) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | writes a file that programs run | 0.2.8 | — |
 | X002 | [`shell-escape`](#shell-escape) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | document runs a program | 0.1.0 | — |
 | S001 | [`accent-on-dotted-letter`](#accent-on-dotted-letter) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | accent on a dotted i or j | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 7">chktex 7</a> |
 | S002 | [`command-terminated-space`](#command-terminated-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space eaten after a command | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 1">chktex 1</a> |
@@ -1186,7 +1188,7 @@ See [Assertions](#assertions).
 </div>
 
 <div class="fold" id="category-security">
-<h3 class="fold-head"><b>security</b> (2 rules)</h3>
+<h3 class="fold-head"><b>security</b> (4 rules)</h3>
 
 ### build-shell-escape-unneeded
 
@@ -1199,6 +1201,30 @@ See [Assertions](#assertions).
 Fix by removing `-shell-escape` from the engine command (or `shell: yes` from the arara directive).
 
 See [pdftex § -shell-escape](https://ctan.org/pkg/pdftex).
+
+### foreign-read
+
+<p class="badges"><code class="num" title="rule number">X003</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**reads a file outside the project**
+
+TeX reads any file you can read: `openin_any` in `texmf.cnf` is `a`, for all, by default. So `\openin`, `\input` or `\verbatiminput` of a document somebody sent you can put `~/.ssh/config` or `/etc/passwd` into the PDF you send back. The run opened a file that is neither in the project nor in the TeX installation, and whose name is not that of a TeX file, a bibliography, an image or a data table (`lints.foreign-read.kinds`). The document also does not build elsewhere.
+
+Fix by copying the file into the project, or by removing the command. Build documents you do not trust with `openin_any=p`, which keeps TeX in the project.
+
+See [tex.web § 1275](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web), [TeX Live manual § openin_any](https://tug.org/texlive/doc.html).
+
+### runnable-write
+
+<p class="badges"><code class="num" title="rule number">X004</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**writes a file that programs run**
+
+TeX writes any file name in the project, without shell escape. Some names are code that a later command runs: `latexmk` runs `latexmkrc` as Perl, `make` runs a `Makefile`, a shell its scripts. So a document can wait for the next build to run a program. TeX Live refuses names with a leading dot (`openout_any=p`), other systems may not. The names and endings are `lints.runnable-write.names` and `lints.runnable-write.endings`.
+
+Fix by removing the command, or by shipping the script as a file of the project.
+
+See [tex.web § 1374](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web), [latexmk § CONFIGURATION/INITIALIZATION (RC) FILES](https://ctan.org/pkg/latexmk), [TeX Live manual § openout_any](https://tug.org/texlive/doc.html).
 
 ### shell-escape
 

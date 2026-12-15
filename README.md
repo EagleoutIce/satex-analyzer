@@ -307,6 +307,8 @@ info      correctness  C041    math-mode-mismatch                math delimiter 
 info      correctness  C042    unintended-escape                 command followed by escaped punctuation                
 hint      correctness  C044    assertion-proved                  assertion always holds                                 
 warning   security     X001    build-shell-escape-unneeded       build allows unused shell escape                       
+warning   security     X003    foreign-read                      reads a file outside the project                       
+warning   security     X004    runnable-write                    writes a file that programs run                        
 warning   security     X002    shell-escape                      document runs a program                                
 warning   style        S001    accent-on-dotted-letter           accent on a dotted i or j                              
 warning   style        S002    command-terminated-space          space eaten after a command                            

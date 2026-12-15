@@ -2961,6 +2961,8 @@ pub struct Lints {
     pub clones: Clones,
     pub spelled_out_macro: SpelledOutMacro,
     pub quiet_arguments: QuietArguments,
+    pub foreign_read: ForeignRead,
+    pub runnable_write: RunnableWrite,
     /// The rules on the links a document and its bibliography give.
     pub links: LinkRules,
     /// When an editor asks whether a frequent finding is the project's style.
@@ -3083,6 +3085,45 @@ impl Default for QuietArguments {
         // `href`: its text names what the link points to, such as lines of an online file.
         let names = ["todo", "missingfigure", "href", "lstinputlisting", "lstinline", "inputminted", "mintinline"];
         QuietArguments { commands: names.map(String::from).to_vec() }
+    }
+}
+
+/// `lints.foreign-read:` in `satex.yaml`: what a document may read outside its project unreported.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ForeignRead {
+    /// Endings of files that projects share: TeX files, bibliographies, images and data tables.
+    pub kinds: Vec<String>,
+}
+
+impl Default for ForeignRead {
+    fn default() -> ForeignRead {
+        let kinds = "tex ltx sty cls clo def cfg ldf fd code lua bib bbx cbx lbx bst ist tikz pgf pdf png jpg jpeg eps ps svg \
+                     mps csv tsv dat tfm vf pfb otf ttf enc map fmt";
+        ForeignRead { kinds: kinds.split_whitespace().map(String::from).collect() }
+    }
+}
+
+/// `lints.runnable-write:` in `satex.yaml`: the files some program runs as code.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RunnableWrite {
+    /// Whole file names.
+    pub names: Vec<String>,
+    /// File endings without the dot.
+    pub endings: Vec<String>,
+}
+
+impl Default for RunnableWrite {
+    fn default() -> RunnableWrite {
+        let list = |l: &str| l.split_whitespace().map(String::from).collect();
+        RunnableWrite {
+            names: list(
+                "latexmkrc .latexmkrc arararc.yaml .arararc.yaml build.lua Makefile makefile GNUmakefile .bashrc \
+                 .bash_profile .profile .zshrc .zshenv .vimrc .exrc .envrc",
+            ),
+            endings: list("sh bash zsh fish bat cmd ps1 vbs exe desktop"),
+        }
     }
 }
 

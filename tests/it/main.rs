@@ -76,6 +76,7 @@ mod engine;
 mod engine_trace;
 mod engine_truth;
 mod explain;
+mod files;
 mod fix;
 mod fonts;
 mod format_flags;

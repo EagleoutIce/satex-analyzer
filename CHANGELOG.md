@@ -11,6 +11,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Security and projects
 
+- `feat` **New security rules `foreign-read` and `runnable-write`.** The first reports a document that reads a file outside the project and the TeX installation, such as `/etc/passwd` or `~/.ssh/config`, which can end up in the PDF. The second reports one that writes a file programs run, such as `latexmkrc` or `run.sh`. Both follow the files the run opens, whatever macro or package names them. The lists are in `lints.foreign-read` and `lints.runnable-write`.
 - `fix` **A project's `satex.yaml` no longer decides what runs or where satex writes.** Programs, files satex writes, the cache folder, network addresses, downloads and the language server's port come only from your own config, `--config` and `--set`, also inside `profiles`. A project that sets one gets a warning that names the place for it.
 - `fix` **A project's `ignore_other_configs` keeps what only you set, and an empty `satex.yaml` sets nothing.** Your cache folder, programs, downloads and cache sizes stay as in your own config. `limits.cache_size`, `limits.checkpoint_disk` and `compile.formats` are such settings now, since they delete caches other projects share. An empty project file used to put every setting back to its default.
 - `fix` **Previews and builds run only what you allowed.** `satex gui` asks for a click before it builds a folder for the first time and remembers the folder. The TeX runs behind previews use no shell escape and end after `compile.preview_timeout` (120 s). A `build.lua` that never ends is stopped after `l3build.seconds` (10 by default) and its plain assignments are read.
@@ -172,6 +173,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Smaller fixes
 
+- `fix` **`\input{notes}` reads a file named `notes`** where there is no `notes.tex`, as TeX does. It was reported as not installed.
 - `fix` **The file tree and the landing page are tidier.** Row buttons line up, the ligature claim shows its fi again, and the landing page keeps its room while pictures load, marks the thesis example's own findings and fits a phone screen in the Font and size view.
 - `fix` **Small fixes while a run goes on.** `satex cache show` works before the first run, the background cache builder's log no longer grows, documents analyzed at the same time share their package caches, progress is not drawn over a pager, and the shown file's findings no longer wait for other files. Buttons over a forest node stay in place, bold text typed on the page has the page's size, Escape closes a gutter marker's menu, and a hover names every argument after one with a default. The microtype lint's character count after a rerun is right.
 - `fix` **Small build fixes.** A warm pdfTeX whose build folder was removed ends after its minute, a `.latexmkrc` value ends before its `#` comment, and the release benchmark measures a whole build and shows each entry's scenario.

@@ -6441,6 +6441,57 @@
           },
           "type": "object"
         },
+        "foreign-read": {
+          "properties": {
+            "kinds": {
+              "default": [
+                "tex",
+                "ltx",
+                "sty",
+                "cls",
+                "clo",
+                "def",
+                "cfg",
+                "ldf",
+                "fd",
+                "code",
+                "lua",
+                "bib",
+                "bbx",
+                "cbx",
+                "lbx",
+                "bst",
+                "ist",
+                "tikz",
+                "pgf",
+                "pdf",
+                "png",
+                "jpg",
+                "jpeg",
+                "eps",
+                "ps",
+                "svg",
+                "mps",
+                "csv",
+                "tsv",
+                "dat",
+                "tfm",
+                "vf",
+                "pfb",
+                "otf",
+                "ttf",
+                "enc",
+                "map",
+                "fmt"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
         "indistinct-colors": {
           "description": "colors used side by side that look alike with a color vision deficiency",
           "properties": {
@@ -6818,6 +6869,53 @@
                 "lstinline",
                 "inputminted",
                 "mintinline"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "runnable-write": {
+          "properties": {
+            "endings": {
+              "default": [
+                "sh",
+                "bash",
+                "zsh",
+                "fish",
+                "bat",
+                "cmd",
+                "ps1",
+                "vbs",
+                "exe",
+                "desktop"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "names": {
+              "default": [
+                "latexmkrc",
+                ".latexmkrc",
+                "arararc.yaml",
+                ".arararc.yaml",
+                "build.lua",
+                "Makefile",
+                "makefile",
+                "GNUmakefile",
+                ".bashrc",
+                ".bash_profile",
+                ".profile",
+                ".zshrc",
+                ".zshenv",
+                ".vimrc",
+                ".exrc",
+                ".envrc"
               ],
               "items": {
                 "type": "string"
