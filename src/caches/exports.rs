@@ -385,22 +385,28 @@ impl Exports {
     pub fn wider(&self, package: &str, name: &str) -> Vec<String> {
         let public = |n: &str| !n.contains(['@', '_', ':']);
         let Some(&own) = self.position().get(&format!("{package}.sty")) else { return Vec::new() };
-        let names_of = |f: u32| -> HashSet<&str> {
-            self.defines.iter().filter(|(n, fs)| public(n) && fs.contains(&f)).map(|(n, _)| n.as_str()).collect()
-        };
-        let mine = names_of(own);
         let definers = self.defines.get(name).into_iter().flatten().copied();
-        let fits: Vec<u32> = definers
+        // how many public names each defines beyond `package`'s; one that lacks any of those is out
+        let mut fits: Vec<(u32, usize)> = definers
             .filter(|&f| f != own && self.files[f as usize].ends_with(".sty"))
             // one that requires `package` itself builds on it, it does not replace it (tcolorbox loads
             // tikz); a load further down may hang on an option (xcolor's `table` loads colortbl, color)
             .filter(|&f| !self.loads[f as usize].contains(&own))
-            // more than `package`: a copy of it (`color-ltx`) is no other choice
-            .filter(|&f| {
-                let theirs = names_of(f);
-                theirs.len() > mine.len() && theirs.is_superset(&mine)
-            })
+            .map(|f| (f, 0))
             .collect();
+        // most names have no other definer: the index is read only for the few that have
+        if fits.is_empty() {
+            return Vec::new();
+        }
+        for (_, files) in self.defines.iter().filter(|(n, _)| public(n)) {
+            if files.contains(&own) {
+                fits.retain(|(f, _)| files.contains(f));
+            } else {
+                fits.iter_mut().filter(|(f, _)| files.contains(f)).for_each(|(_, more)| *more += 1);
+            }
+        }
+        // more than `package`: a copy of it (`color-ltx`) is no other choice
+        let fits: Vec<u32> = fits.into_iter().filter(|&(_, more)| more > 0).map(|(f, _)| f).collect();
         // a file another one loads is that one's part (xcolor's rollback copy `xcolor-2022-06-12`)
         let reached: HashSet<u32> =
             fits.iter().chain([&own]).flat_map(|&g| self.reach(g).into_iter().filter(move |&f| f != g)).collect();
