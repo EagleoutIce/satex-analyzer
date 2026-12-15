@@ -7,9 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **A + click on a TikZ line shows the new bend point.** Its grip stands there until the build shows it.
-- `fix` **Arrows meet turned nodes.** Anchors of a rotated node turn with it, and a concave tip (Stealth) no longer shows the line through its notch.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -52,6 +49,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Site cards say what a primitive does.** The card of `\par` shows its description and each reference once as a short link, not raw URLs.
 - `fix` **Typing in a displayed formula no longer refuses.** A letter in an align or gather row, read from the run, was "not plain text" though math takes keys.
 - `fix` **A rebuild no longer moves the pages you scrolled.** Typing, then scrolling away from the caret, kept the view where it was only while the caret stayed in sight.
+- `fix` **A + click on a TikZ line shows the new bend point.** Its grip stands there until the build shows it.
+- `fix` **Arrows meet turned nodes.** Anchors of a rotated node turn with it, and a concave tip (Stealth) no longer shows the line through its notch.
 - `feat` **The Typeset view shows text that only some paths typeset by default** (`playground.typeset_layers: [maybe]`).
 
 #### Site and landing page
