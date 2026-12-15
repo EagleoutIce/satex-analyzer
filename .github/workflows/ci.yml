@@ -351,7 +351,9 @@ jobs:
         env:
           SATEX_REQUIRE_TEX: '1'
         run: |
-          cargo test --locked --profile ci --no-fail-fast --lib
+          # the integration tests run after failed unit tests too: one round shows every failure
+          failed=0
+          cargo test --locked --profile ci --no-fail-fast --lib || failed=1
           bash scripts/ci-test.sh quick \
             distribution_guard:: \
             engine:: \
@@ -366,7 +368,8 @@ jobs:
             primitives:: \
             termination:: \
             tex_compliance:: \
-            trace_range::
+            trace_range:: || failed=1
+          exit $failed
 
       # What the typesetting sets depends on the package versions, and these runners install the latest
       # ones: reported here, blocking on Linux, whose image pins TL2025-historic.
@@ -523,7 +526,9 @@ jobs:
         env:
           SATEX_REQUIRE_TEX: '1'
         run: |
-          cargo test --locked --profile ci --no-fail-fast --lib
+          # the integration tests run after failed unit tests too: one round shows every failure
+          failed=0
+          cargo test --locked --profile ci --no-fail-fast --lib || failed=1
           bash scripts/ci-test.sh quick \
             distribution_guard:: \
             engine:: \
@@ -538,7 +543,8 @@ jobs:
             primitives:: \
             termination:: \
             tex_compliance:: \
-            trace_range::
+            trace_range:: || failed=1
+          exit $failed
 
       # What the typesetting sets depends on the package versions, and these runners install the latest
       # ones: reported here, blocking on Linux, whose image pins TL2025-historic.

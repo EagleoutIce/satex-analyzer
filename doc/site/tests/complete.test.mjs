@@ -1,5 +1,6 @@
 // The completion lists the playground answers from while the worker is busy (views.ts `complete`): ranking, the kept
 // list of a kind of place, and the selection of a list refreshed under the person's eyes.
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from './harness.mjs';
 
@@ -292,4 +293,17 @@ test('mathWrap: math goes around a command by the text it lands in, not by the l
     assert.equal(mathWrap(k, true), null);
   }
   assert.equal(mathWrap(kept([{ label: 'emph', insertText: 'emph{$1}', data: { math: false } }])[0], false), null);
+});
+
+// Intuition: the page takes its completion helpers by name, which no type check sees. Pins a helper the page took
+// and the views did not hand out: every completion of a command failed.
+test('the views hand out every helper the page takes', () => {
+  const page = readFileSync(new URL('../playground.js', import.meta.url), 'utf8');
+  const taken = [...page.matchAll(/const \{([^}]*)\} = self\.satexViews(?:\.(\w+))?;/g)];
+  assert.ok(taken.length > 0);
+  for (const [, names, part] of taken) {
+    const given = part ? self.satexViews[part] : self.satexViews;
+    const missing = names.split(',').map((n) => n.split(':')[0].trim()).filter((n) => n && !(n in given));
+    assert.deepEqual(missing, [], part);
+  }
 });

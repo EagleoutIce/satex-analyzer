@@ -17,6 +17,9 @@ source scripts/texlive.sh
 texlive_use
 # A missing TeX fails the tests that need it rather than skipping them green.
 export SATEX_REQUIRE_TEX=${SATEX_REQUIRE_TEX:-1}
+# As on CI: no terminal named, and no packages from the user's own TeX folder.
+unset TERM
+export TEXMFHOME=/nonexistent
 # The binary runs without cargo, so it takes cargo's [env] itself: test threads
 # with less stack give up deep nesting (xint) that the CLI follows.
 export RUST_MIN_STACK=${RUST_MIN_STACK:-$(sed -n 's/^RUST_MIN_STACK *= *"\([0-9]*\)"/\1/p' .cargo/config.toml)}
