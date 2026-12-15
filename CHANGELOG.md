@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **The table dialog reads `\tabularnewline` rows and `w{c}{3cm}` columns.** A row ended by `\tabularnewline` was one long row, and a column letter's extra braced arguments (`w{c}{3cm}`, `D{.}{,}{2}`) became columns of their own.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

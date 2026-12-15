@@ -317,6 +317,13 @@ fn spec_at(spec: &str) -> (Vec<Spanned>, Vec<String>) {
                     at = wants.then_some((i + 1, e - 1));
                     i = e;
                 }
+                // more braced groups are the letter's own (`w{c}{3cm}`, dcolumn's `D{.}{,}{2}`): kept as written
+                while s[i..].starts_with('{')
+                    && let Some((_, e)) = arg(i)
+                {
+                    col.post.push_str(&s[i..e]);
+                    i = e;
+                }
                 cols.push((col, at, (start, i)));
                 seps.push(String::new());
             }
@@ -586,6 +593,15 @@ pub fn parse_with(text: &str, is_key: &dyn Fn(&str) -> bool) -> Option<Table> {
     Some(t)
 }
 
+/// The length of the row end (`\\` or `\tabularnewline`) opening `s`, 0 where none does.
+fn row_end(s: &str) -> usize {
+    match s.strip_prefix("\\tabularnewline") {
+        _ if s.starts_with("\\\\") => 2,
+        Some(r) if !r.starts_with(|c: char| c.is_ascii_alphabetic()) => s.len() - r.len(),
+        _ => 0,
+    }
+}
+
 /// Splits the body into rows at `\\`, cells at `&`, outside groups.
 fn body_rows(b: &str, t: &mut Table) {
     let keyed = t.inner.is_some();
@@ -654,8 +670,8 @@ fn body_rows(b: &str, t: &mut Table) {
                 cur.push_str(&b[i..e]);
                 i = e;
             }
-            '\\' if rest.starts_with("\\\\") => {
-                let mut e = i + 2;
+            '\\' if row_end(rest) > 0 => {
+                let mut e = i + row_end(rest);
                 if b[e..].starts_with('*') {
                     e += 1;
                 }
@@ -1143,5 +1159,27 @@ mod tests {
             [">{\\raggedleft\\arraybackslash} >{x}p{1cm}", "l"]
         );
         assert_eq!(specs("\\begin{tabular}{*{2}{m{1cm}}l}\\end{tabular}"), ["m{1cm}", "m{1cm}", "l"]);
+    }
+
+    /// Intuition: a column letter may take several braced arguments (`w{c}{3cm}`, dcolumn's `D{.}{.}{2}`);
+    /// they belong to that column. Pins the second and third group being read as columns named `{`.
+    #[test]
+    fn a_column_keeps_all_its_braced_arguments() {
+        for (spec, n) in [("lw{c}{3cm}r", 3), ("lD{.}{,}{2}r", 3), ("W{r}{2cm}|c", 2)] {
+            let (cols, seps) = parse_spec(spec);
+            assert_eq!(cols.len(), n, "{spec}: {cols:?}");
+            assert_eq!(spec_text(&cols, &seps), spec);
+        }
+    }
+
+    /// Intuition: `\\tabularnewline` ends a row as `\\\\` does (paragraph columns need it). Pins a table
+    /// whose rows end so reading as one row of 3 cells, and the dialog writing it back misaligned.
+    #[test]
+    fn tabularnewline_ends_a_row() {
+        let src = "\\begin{tabular}{ll}\na & b \\tabularnewline\nc & d \\tabularnewline\n\\end{tabular}";
+        let t = parse(src).unwrap();
+        assert_eq!(t.rows.iter().map(|r| r.cells.len()).collect::<Vec<_>>(), [2, 2]);
+        assert_eq!(emit(&t), src);
+        assert_eq!(parse("\\begin{tabular}{l}\na \\tabularnewlinex\n\\end{tabular}").unwrap().rows.len(), 1);
     }
 }
