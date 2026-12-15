@@ -568,6 +568,39 @@ fn a_format_keeps_the_at_sign_as_the_preamble_left_it() {
     }
 }
 
+/// A page built on the format is the page LaTeX sets: the same places, the same colors. The first
+/// build reads the preamble, the second the format. Pins: the empty line and fill TeX adds to a
+/// page before a dump, which moved an `[h]` figure down the page, and a color of the preamble
+/// held back until the first float.
+#[test]
+fn a_page_built_on_the_format_is_the_page_latex_sets() {
+    let tools = ["pdflatex", "pdftoppm", "kpsewhich"];
+    if !crate::support::installed()
+        || tools.iter().any(|t| satex::project::paths::which(t).is_err())
+        || !found(&["mylatexformat.ltx", "xcolor.sty"])
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-same-page"));
+    let figure = "\\begin{figure}[h]\\rule{1cm}{2cm}\\caption{A}\\end{figure}";
+    for (job, body) in [("float", figure), ("plain", "")] {
+        let doc = format!(
+            "\\documentclass{{article}}\n\\usepackage{{xcolor}}\\color{{blue}}\n\\begin{{document}}\n{body}\nHi.\n\\end{{document}}\n"
+        );
+        let name = format!("{job}.tex");
+        let pages = [0, 1].map(|build| {
+            // a comment is an edit, so the second build runs
+            std::fs::write(dir.join(&name), format!("{doc}% {build}\n")).unwrap();
+            let (_, said) = satex_build(&dir, &name);
+            assert_eq!(said.contains("-fmt="), build == 1, "{job} {build}: {said}");
+            dumped(&dir, job);
+            let pdf = dir.join(format!("{job}.pdf"));
+            std::process::Command::new("pdftoppm").args(["-r", "40"]).arg(pdf).output().unwrap().stdout
+        });
+        assert!(!pages[0].is_empty() && pages[0] == pages[1], "{job}: the format sets another page");
+    }
+}
+
 /// An error and a warning in the preamble are reported though the preamble comes from a
 /// format: the error keeps the format from being used, the warning is read from the dump's
 /// log, also in a later build that reuses the format. Pins: messages lost to the format.

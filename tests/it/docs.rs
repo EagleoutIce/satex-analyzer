@@ -73,6 +73,8 @@ fn generated_docs_have_no_bare_citations() {
     // Reference definitions, `[tw-347]: https://…/tex.web#L7326`.
     let definition_re = Regex::new(r"(?m)^\[[^\]]+\]:\s*\S+.*$").unwrap();
     let section_re = Regex::new("§").unwrap();
+    // a clause of an ISO standard, which has no page to link
+    let iso_re = Regex::new(r"ISO \d+(-\d+)? § [\d.]+").unwrap();
 
     // Names that, in these docs, are never an ordinary word: every mention
     // is a citation, so `linkify_citations` links every one of them, with
@@ -111,6 +113,7 @@ fn generated_docs_have_no_bare_citations() {
         let masked = mask(&masked, &link_re);
         let masked = mask(&masked, &code_re);
         let masked = mask(&masked, &definition_re);
+        let masked = mask(&masked, &iso_re);
 
         if let Some(m) = section_re.find(&masked) {
             let line = masked[..m.start()].matches('\n').count() + 1;
@@ -191,6 +194,8 @@ fn prose_has_no_semicolons_or_em_dashes() {
         Regex::new(r"<td[^>]*>\s*—\s*</td>|\|[ \t]*—[ \t]*").unwrap(),
         Regex::new(r"(?s)<pre.*?</pre>|<code.*?</code>|<script.*?</script>|<style.*?</style>").unwrap(),
         Regex::new(r"`[^`\n]*`").unwrap(),
+        // a character as a setting's value
+        Regex::new("\"—\"").unwrap(),
         Regex::new(r"<[^>\n]*>").unwrap(),
         Regex::new(r"&#?\w+;").unwrap(),
         // A link's target: a URL may hold `;`.

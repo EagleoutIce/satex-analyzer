@@ -1699,7 +1699,7 @@ impl Dump {
         let ini = ["-ini", "-interaction=nonstopmode", "-file-line-error", "-recorder"];
         let shell: &[&str] = if self.shell { &["-shell-escape"] } else { &[] };
         let keep = self.at("keep.tex");
-        std::fs::write(&keep, KEEP_AT).ok()?;
+        std::fs::write(&keep, CARRY).ok()?;
         let keep = format!("\"{}\"", keep.display());
         let dumped =
             run("pdftex", &[&ini[..], shell, &[&out, &name, "&pdflatex", "mylatexformat.ltx", &keep, &input]].concat());
@@ -1727,7 +1727,7 @@ impl Dump {
     /// `\makeglossaries`), which a pass on the preamble does not. The proof is a draft pass of the
     /// preamble with an empty body on the format, in a directory of its own with an `.aux` of its own.
     /// The body lists what the preamble set ([`STATE`]), which a pass on the preamble itself must
-    /// list alike: a format that reads the text differently typesets another document.
+    /// list alike: a format that sets the text differently typesets another document.
     fn proven(&self, cut: bool, run: &dyn Fn(&str, &[&str]) -> bool) -> Result<(), String> {
         let at = self.at("proof");
         let probe = at.join(&self.file);
@@ -1768,7 +1768,7 @@ impl Dump {
         }
         match state == plain.1 {
             true => Ok(()),
-            false => Err("reads the text differently".into()),
+            false => Err("sets the text differently".into()),
         }
     }
 
@@ -1863,26 +1863,45 @@ const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 
 /// How formats are made: another way makes the old ones, and what was built from them, stale.
 fn format_way() -> u64 {
-    hash([KEEP_AT, SKIP, STATE].concat().as_bytes())
+    hash([CARRY, SKIP, STATE].concat().as_bytes())
 }
 
-/// Read between mylatexformat and the preamble. Its `\endofdump` ends with `\makeatother`, so a
-/// text that uses `\@title` after a preamble's `\makeatletter` would read `\@` and `title`: the
-/// `@` is put back as the preamble left it. The last line reads the file named next, as mylatexformat's does.
-const KEEP_AT: &str = r"\makeatletter
+/// Read between mylatexformat and the preamble: the dump keeps what the preamble left.
+/// - mylatexformat ends with `\makeatother`, so a text that says `\@title` after a preamble's
+///   `\makeatletter` would read `\@` and `title`: `@` is put back.
+/// - It sets a sample text in each font size to preload fonts, whose boxes, math sizes and font
+///   substitutions move what the text sets: left out.
+/// - TeX ends a page that holds anything (a preamble's `\color`) before it dumps, with an empty
+///   line and a `\vfill` that LaTeX's output routine keeps for the first page: an output routine
+///   of ours holds the page without them, and the job starts with it and its `\prevdepth`.
+///
+/// The last line reads the file named next, as mylatexformat's does.
+const CARRY: &str = r"\makeatletter
+\let\MYLATEX@fontpreloading\relax
 \let\SATEX@endofdump\endofdump
 \let\SATEX@dump\dump
-\def\endofdump{\edef\dump{\catcode`\noexpand\@=\the\catcode`\@\relax\let\noexpand\dump\noexpand\SATEX@dump\noexpand\dump}%
+\def\endofdump{\edef\dump{\catcode`\noexpand\@=\the\catcode`\@\relax\noexpand\SATEX@hold\noexpand\dump}%
   \SATEX@endofdump}
+\def\SATEX@hold{\let\dump\SATEX@dump
+  \edef\SATEX@output{\unexpanded\expandafter{\the\output}}\edef\SATEX@depth{\the\prevdepth}%
+  \output{\global\setbox\@holdpg\vbox{\unvbox\@cclv\unskip\setbox\z@\lastbox\unskip}\global\deadcycles\z@}%
+  \everyjob\expandafter{\expandafter\SATEX@page\the\everyjob}}
+\def\SATEX@page{\output\expandafter{\SATEX@output}\unvbox\@holdpg\prevdepth\SATEX@depth\relax}
 \makeatother
 \expandafter\input\endinput%
 ";
 
-/// Lists into the log how each character reads and the parameters a line is read with.
-const STATE: &str = r"{\count255=0 \loop\immediate\write-1{satex state \the\count255:
+/// Lists into the log how each character reads, the registers, the parameters text is set
+/// with and the next color stack (pdfTeX dumps none: a package that makes one cannot be dumped).
+const STATE: &str = r"{\edef\SATEXdepth{\the\prevdepth}\count255=0 \loop\immediate\write-1{satex state \the\count255:
 \the\catcode\count255 \space\the\lccode\count255 \space\the\uccode\count255 \space\the\mathcode\count255 \space\the\sfcode\count255}%
 \ifnum\count255<255 \advance\count255 by 1 \repeat
-\immediate\write-1{satex state \the\endlinechar,\the\escapechar,\the\newlinechar,\the\language,\the\parindent,\the\parskip,\the\textwidth}}
+\count255=0 \loop\immediate\write-1{satex state r\the\count255: \the\count\count255 \space\the\dimen\count255 \space
+\the\skip\count255 \space\the\muskip\count255 \space\the\wd\count255 \space\the\ht\count255 \space\the\dp\count255}%
+\ifnum\count255<4095 \advance\count255 by 1 \repeat
+\immediate\write-1{satex state \the\endlinechar,\the\escapechar,\the\newlinechar,\the\language,\the\parindent,\the\parskip,
+\the\hsize,\the\vsize,\the\baselineskip,\the\lineskip,\the\topskip,\the\pagetotal,\the\maxdepth,\the\tolerance,\fontname\font,
+\SATEXdepth,\ifdefined\pdfcolorstackinit\the\numexpr\pdfcolorstackinit page direct{}\relax\fi}}
 ";
 
 /// The lines (from 1) of a preamble a prefix may end before: after the `\documentclass` line,
