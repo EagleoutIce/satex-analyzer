@@ -2648,8 +2648,9 @@ impl Machine<'_> {
         }
         run.rehearsal = Some((parent, false));
         run.load_file(&name, kind, span, options, required);
-        // The command that asked is over: what the copy reads on is the main loop's.
-        run.step_depth = 0;
+        // The command that asked is over: what the copy reads on is the main loop's, and no
+        // command around it runs again.
+        (run.step_depth, run.replayable) = (0, false);
         // Done once the segment over the request is written: stored if it serves them whole.
         let written = |m: &Machine| m.package_capture.as_ref().is_some_and(|r| r.file == parent && !r.chain.is_empty());
         run.drive(super::Unit::Command, |m| m.rehearsal.is_some_and(|(_, done)| done) || written(m) || m.halted);

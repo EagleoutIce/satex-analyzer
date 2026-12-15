@@ -306,6 +306,34 @@ fn an_unread_stream_served_from_a_cache_reads_this_projects_file() {
     assert_eq!(keys, ["same"]);
 }
 
+/// A class that turns tagging on and then loads a package, with no package cached yet. The copy
+/// of the run that reads on to fill the caches stands at the main loop, so nothing runs it again.
+/// Pins a copy that took itself for a part of the command that asked: it split without end and
+/// a build with an empty cache never finished.
+#[test]
+fn a_tagged_class_fills_an_empty_cache_and_ends() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let dir = seeded("tagged-class");
+    let class = "\\NeedsTeXFormat{LaTeX2e}\\ProvidesClass{tagged}\n\\makeatletter\n\
+                 \\@firstofone{\\let\\documentclass\\relax\\DocumentMetadata{tagging=on}\
+                 \\let\\documentclass\\@twoclasseserror}\\makeatletter\n\
+                 \\LoadClass{article}\n\\RequirePackage{keyed}\n\\relax\n";
+    let package = "\\ProvidesPackage{keyed}\n\\RequirePackage{xkeyval}\n\
+                   \\define@key{fam}{scale}{\\def\\oscale{#1}}\n\\setkeys{fam}{scale=.9}\n";
+    std::fs::write(dir.join("tagged.cls"), class).expect("tagged.cls");
+    std::fs::write(dir.join("keyed.sty"), package).expect("keyed.sty");
+    let document = "\\documentclass{tagged}\n\\begin{document}\nA\n\\end{document}\n";
+    let mut cfg = config(&dir);
+    cfg.limits.steps = 200_000_000;
+    for round in ["empty", "filled"] {
+        let run = analyze(&dir, document, &cfg);
+        assert!(!run.exhausted, "{round} cache: the run gave up");
+        assert!(run.forks < 2_000, "{round} cache: {} forks", run.forks);
+    }
+}
+
 /// Reads what the main vertical list holds after the class: whether the
 /// kernel and the class were read or replayed, a job reads the same.
 const LISTS: &str = "\\documentclass{article}\n\
