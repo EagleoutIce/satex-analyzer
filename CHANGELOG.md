@@ -7,15 +7,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **A tagged document with an empty cache finishes.** A class that calls `\DocumentMetadata` itself and then loads packages made the first build run on without end.
-- `fix` **`satex gui` shows the PDF of a project with its own output folder.** With `$out_dir = 'build'` in a `.latexmkrc`, Compile said "the build wrote no PDF" although it had written one. After a failed build, the next good one shows its pages again.
-- `fix` **Labels in margin and column notes are found.** `\label` and `\cite` in a KOMA `\makenote` no longer lead to false `undefined-reference`, `unused-label` or `unused-bibitem` findings, and point to the note.
-- `fix` **`tagging-without-language` sees a language set later.** A second `\DocumentMetadata{lang=…}`, as classes call it once babel knows the language, counts.
-- `fix` **`package-load-order` leaves the kernel's tagging code alone.** It advised loading `float` before code that always comes first.
-- `fix` **A package's cache no longer leads one project to another's files.** A package that opens a file beside the document and reads it later, as `scrlayer-notecolumn` does with `\jobname.slnc`, was served with the folder it was first seen in. The labels in margin notes then went missing (`undefined-reference`), and `foreign-read` named the other project.
-- `fix` **`malformed-url` leaves a macro's parameter alone.** `\newcommand\x[1]{\emph{\url{#1}}}` was reported as a link with an unescaped `#`. Links written out in a macro are still checked.
-
-## v0.2.8 (2026-12-14)
+## v0.2.8 (2026-12-15)
 
 ### Security and projects
 
@@ -97,6 +89,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 #### Rules
 
+- `fix` **Labels in margin and column notes are found.** `\label` and `\cite` in a KOMA `\makenote` no longer lead to false `undefined-reference`, `unused-label` or `unused-bibitem` findings, and point to the note.
+- `fix` **`tagging-without-language` sees a language set later.** A second `\DocumentMetadata{lang=…}`, as classes call it once babel knows the language, counts.
+- `fix` **`package-load-order` leaves the kernel's tagging code alone.** It advised loading `float` before code that always comes first.
+- `fix` **`malformed-url` leaves a macro's parameter alone.** `\newcommand\x[1]{\emph{\url{#1}}}` was reported as a link with an unescaped `#`. Links written out in a macro are still checked.
 - `fix` **Text that never reaches the page gets no contrast finding.** A box title typeset on a path that was later dropped was checked against the white page.
 - `fix` **An undefined name offers every installed package that defines it, the most general first.** xcolor comes before color for `\textcolor`. A package that loads the other one is not offered.
 - `fix` **`lint --fix` adds a missing package to the dependency file once.** With depp loaded it added the same lines again in every round of fixes.
@@ -114,6 +110,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 #### Builds
 
+- `fix` **`satex gui` shows the PDF of a project with its own output folder.** With `$out_dir = 'build'` in a `.latexmkrc`, Compile said "the build wrote no PDF" although it had written one. After a failed build, the next good one shows its pages again.
 - `fix` **A build on the preamble's format gives the PDF LaTeX gives.** After a preamble that ends with `\makeatletter`, `\@title` in the text came out as the word "title". An `[h]` figure could slide to the foot of the first page, and a package's own color stack was lost. The format now keeps all of this or is not used: satex compares characters, registers and parameters with a plain run first. The next build replaces a PDF made with an old format.
 - `fix` **`satex gui` finds the pages of the last `cargo playground`.** It looked only in the checkout its own binary was built in.
 - `fix` **One writer on the terminal at a time.** The analysis drew its progress into the output of the build and over the full-screen view. latexmk's build now has a line per pass and tool as satex's own has, and `-v` shows its whole output.
@@ -137,6 +134,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 #### Reruns
 
+- `fix` **A package's cache no longer leads one project to another's files.** A package that opens a file beside the document and reads it later, as `scrlayer-notecolumn` does with `\jobname.slnc`, was served with the folder it was first seen in. The labels in margin notes then went missing (`undefined-reference`), and `foreign-read` named the other project.
 - `fix` **Reruns end that did not end before.** A file that keeps changing is joined into one text, a value a build changes once stays exact, a widened build file keeps every text the run's paths wrote, lines written in a new order are joined once an order comes back. A large thesis lint now ends in 5 runs, and a thesis with a note column ends in 4 (`analysis.assume_forced_page_breaks`).
 - `fix` **Reruns reuse caches and resumed states only where they hold.** A package that reads a file its build writes (scrlayer-notecolumn's `.slnc`) is cached for every run and counts as a read of the build file it stamped. A segment keeps its own file's facts and a pattern read back keeps its meanings. A run that resumes inside a file reads it as it is now, leaves the definitions a full run leaves, keeps page numbers as numbers and takes a line of choices after a control word or `%` apart.
 - `fix` **A run cut by a budget keeps its states on disk.** The next run goes on from them, also on another `-v` level or time limit. A lint stopped by `limits.seconds` inside a run goes on from there, `--stats` counts the lines before the resume, and a rerun counts earlier caching once so "took" and `limits.seconds` are right.
