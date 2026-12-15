@@ -2005,6 +2005,14 @@ warning: see [tex.web § 211](https://github.com/TeX-Live/texlive-source/blob/{s
         );
     }
 
+    /// A `§` after an ISO standard is the standard's clause, not a tex.web module: the wiki's
+    /// graphic-without-alt cited `ISO 14289-1 § 7.3` and linked `§§ 7` and `3` into tex.web.
+    #[test]
+    fn section_after_iso_standard_stays_plain() {
+        let src = "per PDF/UA, ISO 14289-1 § 7.3). Then more.\n";
+        assert_eq!(linkify_citations(src), src);
+    }
+
     /// `SEMANTICS § 14` links its heading, a TeXbook chapter the book's
     /// page, which has no anchor per chapter (audit B 18, 52).
     #[test]

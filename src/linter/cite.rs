@@ -147,7 +147,7 @@ pub fn linkify_citations(markdown: &str) -> String {
         r#"(?:,?\s*§§?\s*(?:{list}|{word}))|(?:,\s*{quoted})|(?:,\s*(?:chapters?|appendix|appendices)\s+[0-9A-Z][0-9.]*)"#
     );
     let master = Regex::new(&format!(
-        r#"(?P<link>\[[^\]]*\]\([^)]*\))|(?P<code>`[^`]*`)|\b(?P<alias>{alias_pattern})\b(?P<qual>(?:\s+[0-9][0-9.]*)?(?:\s+(?:manual|reference))?)(?P<cite>{cite})?|(?P<bare>§§?\s*(?:{list}|{word}))"#
+        r#"(?P<link>\[[^\]]*\]\([^)]*\))|(?P<code>`[^`]*`)|(?P<iso>\bISO\s+[0-9]+(?:-[0-9]+)?)|\b(?P<alias>{alias_pattern})\b(?P<qual>(?:\s+[0-9][0-9.]*)?(?:\s+(?:manual|reference))?)(?P<cite>{cite})?|(?P<bare>§§?\s*(?:{list}|{word}))"#
     ))
     .expect("linkify_citations: invalid citation regex");
 
@@ -272,6 +272,10 @@ fn linkify_prose(text: &str, master: &Regex, aliases: &[Alias], last_url: &mut O
             out.push_str(link.as_str());
         } else if let Some(code) = caps.name("code") {
             out.push_str(code.as_str());
+        } else if let Some(iso) = caps.name("iso") {
+            // a standard is no tex.web: its `§` stays plain
+            *last_url = Some(String::new());
+            out.push_str(iso.as_str());
         } else if let Some(alias) = caps.name("alias") {
             // A `/`-preceded match is a URL path segment shown as output
             // (`https://texdoc.org/serve/source2e/0`), not a citation: a
@@ -307,7 +311,7 @@ fn linkify_prose(text: &str, master: &Regex, aliases: &[Alias], last_url: &mut O
             if last_url.as_deref().is_none_or(|u| u == Source::TeXWeb.url()) {
                 let rendered = tex_web_citation("", bare.as_str());
                 out.push_str(rendered.as_deref().unwrap_or(bare.as_str()));
-            } else if let Some(url) = &last_url {
+            } else if let Some(url) = last_url.as_deref().filter(|u| !u.is_empty()) {
                 out.push_str(&format!("[{}]({url})", bare.as_str()));
             } else {
                 out.push_str(bare.as_str());
