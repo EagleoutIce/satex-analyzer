@@ -586,6 +586,12 @@ impl Command {
     /// `\setkeys`-family call was made with, which is only recorded when
     /// this is on (`record_arguments` in `satex.yaml`, off by default —
     /// keeping every argument costs real memory on a large document).
+    /// Whether the command stays up and idles between requests (the editor's server, the
+    /// playground): such a process hands freed memory back instead of keeping it.
+    pub fn idles(&self) -> bool {
+        matches!(self, Command::Lsp { .. } | Command::Gui { .. })
+    }
+
     pub fn wants_arguments(&self) -> bool {
         matches!(self, Command::Query { name: Some(n), request: None, .. } if n == "options")
             || matches!(self, Command::Trace { interactive: true, .. })

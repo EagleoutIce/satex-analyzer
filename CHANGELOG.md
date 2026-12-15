@@ -139,6 +139,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 #### Speed
 
+- `perf` **Long runs keep the memory they free.** The next allocation reuses it, so the system no longer takes pages back and hands them out again. The editor server and the playground still give it back, and `keep_freed: false` turns it off.
 - `fix` **Replays keep local, global and group state right.** `\gdef` then `\def` of one name leaves the global value, a replayed call keeps its caller's group so `\pgfmathresult` is not lost, an assignment such as `\parshape` keeps the end of the main list, and a replay keeps the facts it made in the document (a replayed `\item` keeps its list item).
 - `fix` **The graph is complete when calls are reused.** A reused call has the edges to what it ran, and the operand of `\the` belongs to the call that writes it, so a slice or a search for uses misses nothing.
 - `fix` **Caches are used only where they hold.** A kernel cache is used only where the files its build looked up are found as they were, a cached package notices a file that appeared, no cache is written from a file that changed during the run, a kept project file counts by the size it was measured for, and a kernel build that a limit cuts ends there with the limit in its message. A project with its own `fonttext.cfg` or `hyphen.cfg` gets a kernel of its own.

@@ -154,7 +154,7 @@ cc = "1.4.7"
 # A run moves to a stack of `limits.stack` where its thread has less. The playground has one stack.
 stacker = "0.1.25"
 mimalloc = { version = "0.1", default-features = false, optional = true }
-libmimalloc-sys = { version = "0.1", default-features = false, optional = true }
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended"], optional = true }
 clap_complete = { version = "4", features = ["unstable-dynamic"] }
 # The full-screen view of `satex compile` (cli/screen.rs) and what the terminal can show.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }

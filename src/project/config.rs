@@ -2576,6 +2576,9 @@ pub struct Config {
     /// rules alone, without the full machine's records and termination checks (the kernel's
     /// build only, for now). Off, every call goes through the full machine.
     pub fast: bool,
+    /// Freed memory stays with the process for its next allocations
+    /// ([`crate::analysis::budget::keep_freed`]). Off, and always in the editor server and the playground, it goes back to the system after a delay.
+    pub keep_freed: bool,
     pub record_arguments: bool,
     /// How the files a run reads map to TeX Live packages, for the
     /// dependency file depp writes.
@@ -2670,6 +2673,7 @@ impl Default for Config {
             arm_joins: true,
             call_rows: true,
             fast: true,
+            keep_freed: true,
             record_arguments: false,
             depp: Default::default(),
             magic: Default::default(),
@@ -3879,6 +3883,8 @@ impl Config {
         (settings.updates, settings.type_plugins) = (defaults.updates.clone(), defaults.type_plugins.clone());
         // the fast path does what the full machine does on concrete input
         settings.fast = defaults.fast;
+        // where freed memory goes changes the speed only
+        settings.keep_freed = defaults.keep_freed;
         // kept call arguments are a report (completion reads them), not interpretation
         settings.record_arguments = false;
         settings.engine = None;

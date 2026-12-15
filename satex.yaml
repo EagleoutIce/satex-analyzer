@@ -1353,6 +1353,8 @@ arm_joins: true  # inside an \edef or \csname, merge both branches of an undecid
 call_rows: true  # answer a macro call met again at a site from one row of the dependency graph. Off, every call looks its vertex and edges up
 fast: true  # expand a macro whose arguments lie whole in a token list by TeX's rules alone, without the full machine's records. Off, every call uses it
   #! affects: speed
+keep_freed: true  # keep the memory a run frees for its next allocations instead of handing it back to the system: a run that frees and grows big tables then faults no page in again. The editor server and the playground always hand it back, as they idle between requests. Off, a run shrinks sooner
+  #! affects: speed, memory
 
 # Limits: the termination argument. Reaching one stops that part of the run
 # and records a diagnostic. Only choices, site_forks, digit_lengths, paths, meaning_splits, widen_after, recursion_depth,

@@ -619,9 +619,9 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     pdftex-2025 cached (9.0 MiB)
-  packages   331 stored, 373.8 MiB
-  prepare    `satex cache build` builds 57 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +51
-… 1 more line omitted
+  pruned     1 caches, 39.1 MiB: no build can use them, or past limits.cache_size
+  packages   222 stored, 421.3 MiB
+… 2 more lines omitted
 ```
 
 </details>

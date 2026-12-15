@@ -1091,6 +1091,7 @@ fn configure(cli: &Cli, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), 
         ));
     }
     satex::analysis::budget::set_limit(cfg.limits.memory.as_u64());
+    satex::analysis::budget::keep_freed(cfg.keep_freed && !cli.command.as_ref().is_some_and(Command::idles));
     satex::analysis::budget::whole_process(true);
     Ok((cfg, layers))
 }

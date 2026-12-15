@@ -4971,6 +4971,15 @@
       ],
       "x-example": "`\\ifnum\\interactionmode=0` is true under batchmode"
     },
+    "keep_freed": {
+      "default": true,
+      "description": "keep the memory a run frees for its next allocations instead of handing it back to the system: a run that frees and grows big tables then faults no page in again. The editor server and the playground always hand it back, as they idle between requests. Off, a run shrinks sooner",
+      "type": "boolean",
+      "x-affects": [
+        "speed",
+        "memory"
+      ]
+    },
     "kernel": {
       "description": "the format the engine starts with: latex2e, plain, context (experimental) or none",
       "enum": [

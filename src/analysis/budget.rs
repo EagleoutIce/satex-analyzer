@@ -175,6 +175,22 @@ pub fn whole_process(on: bool) {
     WHOLE.store(on, Ordering::Relaxed);
 }
 
+/// Keeps the pages of freed memory for the next allocations (`keep_freed` in `satex.yaml`).
+/// mimalloc hands them back to the system after a delay, and a run that frees and grows big
+/// tables then faults every page in again: a fifth of a long text's cycles. An explicit
+/// `MIMALLOC_PURGE_DELAY` wins.
+pub fn keep_freed(on: bool) {
+    #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+    if on && std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
+        // SAFETY: sets one option to a plain value; mimalloc reads its options atomically at any time.
+        unsafe { libmimalloc_sys::mi_option_set(PURGE_DELAY, -1) };
+    }
+}
+
+/// `mi_option_purge_delay` in mimalloc.h (v2 and v3); libmimalloc-sys names no constant for it.
+#[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+const PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
+
 /// Sets `limits.memory`, which every run is held to.
 pub fn set_limit(bytes: u64) {
     LIMIT.store(usize::try_from(bytes).unwrap_or(usize::MAX), Ordering::Relaxed);
@@ -431,5 +447,21 @@ mod tests {
         assert_eq!(in_use(), 0);
         let handed = Run::current().expect("entered");
         assert!(std::ptr::eq(run.0, handed.0));
+    }
+
+    /// Intuition: with `keep_freed` mimalloc never hands freed pages back, so a run that
+    /// frees a big table and makes the next one reuses them, with no page faults.
+    /// Pins the option id: a wrong one would set some other option and keep the faults.
+    #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+    #[test]
+    fn keeping_freed_memory_turns_purging_off() {
+        if std::env::var_os("MIMALLOC_PURGE_DELAY").is_some() {
+            return;
+        }
+        // SAFETY: reads one option by value.
+        let before = unsafe { libmimalloc_sys::mi_option_get(PURGE_DELAY) };
+        assert!(before >= 0, "purging is on by default");
+        keep_freed(true);
+        assert_eq!(unsafe { libmimalloc_sys::mi_option_get(PURGE_DELAY) }, -1);
     }
 }
