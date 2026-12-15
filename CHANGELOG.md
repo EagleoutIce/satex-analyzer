@@ -7,8 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **Two settings changed at once both stay.** The Settings dialog applied one change at a time wrongly: a second change read the settings before the first had applied and dropped it.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -57,6 +55,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A read-only project folder says what it could not create.** `satex compile` printed only the path and `Permission denied`.
 - `fix` **The table dialog reads `\tabularnewline` rows and `w{c}{3cm}` columns.** A row ended by `\tabularnewline` was one long row, and a column letter's extra braced arguments (`w{c}{3cm}`, `D{.}{,}{2}`) became columns of their own.
 - `fix` **No "Edit table" on `alignat{2}` or an `align` whose next line opens with a group.** A column spec must stand on the `\begin` line and is no count.
+- `fix` **Two settings changed at once both stay.** The Settings dialog applied one change at a time wrongly: a second change read the settings before the first had applied and dropped it.
 - `feat` **The Typeset view shows text that only some paths typeset by default** (`playground.typeset_layers: [maybe]`).
 
 #### Site and landing page
