@@ -63,12 +63,12 @@ Every name the document or its packages define. `origin` is `document` for files
 
 ```text
 $ satex query definitions -f samples/paper.tex --filter 'tag=macro and arity>0'
-tag    name      paramet…  comment   arguments    body      file                  
-macro  \__sys_…  #1                               \str_if…  expl3-code.tex        @ expl3-code.tex:8182:19
-macro  \sys_gs…  #1                               \tex_se…  expl3-code.tex        @ expl3-code.tex:8226:27
-macro  \reserv…  #1.sty\…                         \def \r…  latex.ltx             @ latex.ltx:18742:20
-macro  \reserv…  #10#2#{                          \expand…  latex.ltx             @ latex.ltx:1277:3
-macro  \reserv…  #1\@nil                          \@for \…  latex.ltx             @ latex.ltx:18611:3
+tag    name                      paramet…  comment                   arguments                 body      file                  
+macro  \__sys_tmp:w              #1                                                            \str_if…  expl3-code.tex        @ expl3-code.tex:8182:19
+macro  \sys_gset_rand_seed:n     #1                                                            \tex_se…  expl3-code.tex        @ expl3-code.tex:8226:27
+macro  \reserved@c               #1.sty\…                                                      \def \r…  latex.ltx             @ latex.ltx:18742:20
+macro  \reserved@a               #10#2#{                                                       \expand…  latex.ltx             @ latex.ltx:1277:3
+macro  \reserved@a               #1\@nil                                                       \@for \…  latex.ltx             @ latex.ltx:18611:3
 … 2592 more lines omitted
 ```
 
@@ -210,12 +210,12 @@ The pgfkeys keys defined at the end of the run and what each does (`initial`, `c
 
 ```text
 $ satex query pgfkeys -f samples/keys.tex
-kind       key       value     default                                      detail    file      
-is family  /demo     \edef \…                                                         keys.tex  @ keys.tex:5:1
-style      /demo/c…  \pgfkey…  red                                                    keys.tex  @ keys.tex:5:1
-is if      /demo/d…  \pgfkey…  true                                                   keys.tex  @ keys.tex:5:1
-initial    /demo/f…  /demo                                                            keys.tex  @ keys.tex:5:1
-code args  /demo/l…  \def \d…                                                         keys.tex  @ keys.tex:5:1
+kind       key                       value                     default                   detail    file      
+is family  /demo                     \edef \pgfkeysdefaultpa…                                      keys.tex  @ keys.tex:5:1
+style      /demo/color               \pgfkeysalso {fill=#1, …  red                                 keys.tex  @ keys.tex:5:1
+is if      /demo/draft               \pgfkeys@handle@boolean…  true                                keys.tex  @ keys.tex:5:1
+initial    /demo/family              /demo                                                         keys.tex  @ keys.tex:5:1
+code args  /demo/label               \def \demolabel {#1: #2}                                      keys.tex  @ keys.tex:5:1
 … 1929 more lines omitted
 ```
 
@@ -349,12 +349,12 @@ Every step: which macro expanded, which primitive ran, what changed. Use `satex 
 
 ```text
 $ satex trace -f samples/paper.tex
-index   step         name                        detail    arguments       file           
-678     expand       \documentclass                                        paper.tex      @ paper.tex:1:1
-8412    open-file    article                     /usr/lo…                  paper.tex      @ paper.tex:1:1
-10261   expand       \par                                                  paper.tex      @ paper.tex:2:1
-10268   expand       \newif                                \ifdraft        paper.tex      @ paper.tex:3:1
-10272   define       \ifdraft                    iffalse                   paper.tex      @ paper.tex:3:7
+index   step         name                      detail    arguments                 file           
+678     expand       \documentclass                                                paper.tex      @ paper.tex:1:1
+8412    open-file    article                   /usr/lo…                            paper.tex      @ paper.tex:1:1
+10261   expand       \par                                                          paper.tex      @ paper.tex:2:1
+10268   expand       \newif                              \ifdraft                  paper.tex      @ paper.tex:3:1
+10272   define       \ifdraft                  iffalse                             paper.tex      @ paper.tex:3:7
 … 185 more lines omitted
 ```
 

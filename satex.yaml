@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/satex.schema.json
 # satex configuration. Merged from the global config, then every satex.yaml
 # from the filesystem root down to the input file's directory, then --config PATH, then --set.
-# `satex --version` can be used to list the files actually merged for a run.
+# `satex --version` lists the files merged for a run.
 # A line `#! affects:` names what a setting changes, `#! example:` shows it, `#! range:` bounds it.
 
 load:  # which files the run follows from the document
@@ -1436,7 +1436,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   replay_steps: 50000  # how long satex may rerun a line the document wrote to a file, to learn the labels in it
     #! affects: precision, speed
     #! example: a huge `\write` to the `.aux` is read without its labels past this
-  seconds: 600  # most seconds one run may take, a safety net. 0 for no limit
+  seconds: 600  # most seconds one run may take. 0 for no limit
     #! affects: speed
     #! example: `seconds: 30` for an editor that should never wait long
   lock_seconds: 60  # how long a run waits for another one building the same cache before it builds it itself

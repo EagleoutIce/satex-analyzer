@@ -3975,7 +3975,7 @@
         },
         "seconds": {
           "default": 600,
-          "description": "most seconds one run may take, a safety net. 0 for no limit",
+          "description": "most seconds one run may take. 0 for no limit",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
