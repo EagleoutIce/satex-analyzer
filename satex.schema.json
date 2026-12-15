@@ -6742,6 +6742,13 @@
                   "successor": "fancyvrb"
                 },
                 {
+                  "changes": "xcolor has every command of color, and also mixes (`red!50`), more color models, named color sets and table rows",
+                  "lost": [],
+                  "options": "",
+                  "package": "color",
+                  "successor": "xcolor"
+                },
+                {
                   "changes": "epsfig only wraps graphicx for old documents. `\\includegraphics` replaces `\\epsfig` and `\\psfig`",
                   "lost": [
                     "epsfig",
