@@ -3,11 +3,19 @@
 import assert from 'node:assert/strict';
 import { test } from './harness.mjs';
 
-const { rank, kept, reselect } = self.satexViews.complete;
+const { rank, scattered, kept, reselect } = self.satexViews.complete;
 const labels = (items) => items.map((i) => i.label);
 
 // Intuition: the exact name comes first, then prefixes (the project's own before the kernel's, internals last), then
 // parts of the name, then the characters in order; what matches none is dropped. Pins `\emp` + Tab taking `emph`.
+// Intuition: letters scattered over a name fit it least, whatever its tier; a list that stands in for the server's
+// leaves such names out. Pins `\toprul` + Tab giving the kernel's `\topfigrule` while booktabs' `\toprule` was on its way.
+test('rank: scattered letters come after every closer name', () => {
+  const items = [{ label: '\\topfigrule', sortText: '0' }, { label: '\\toprule', sortText: '5' }];
+  assert.deepEqual(labels(rank(items, '\\toprul')), ['\\toprule', '\\topfigrule']);
+  assert.deepEqual(items.map((i) => scattered(i, '\\toprul')), [true, false]);
+});
+
 test('rank: exact, prefix by tier, part, characters in order', () => {
   const items = [
     { label: 'empty' }, { label: '@empty' }, { label: 'emph' }, { label: 'myemph', detail: 'macro (document)' },
