@@ -7260,7 +7260,13 @@
     // one view at a time: the pages, the messages, the log, the commands run
     const views = [['pages', 'Pages', pages.length || ''], ['messages', 'Messages', records.length || ''], ['log', 'Logs', ''], ['files', 'Files', (pdf.outputs ?? []).length || ''], ['commands', 'Commands', runs.length || '']];
     // (never away from pages that stay shown)
-    if (pdf.error && pdfView === 'pages' && !pdf.kept) pdfView = 'commands';
+    if (pdf.error && !pdf.kept) {
+      if (pdfView === 'pages') pdfView = 'commands';
+      pdfFailedLast = true;
+    } else if (pdf.pdf && pdfFailedLast) {
+      // the PDF that failure kept back is here: what was read of the failure gives way to it
+      [pdfView, pdfFailedLast] = ['pages', false];
+    }
     const tab = ([id, label, n]) => `<button type="button" role="tab" data-view="${id}" aria-selected="${id === pdfView}"${id === 'messages' && errors ? ' class="pdf-err"' : ''}>${label}${n !== '' ? ` <b class="count">${n}</b>` : ''}</button>`;
     const log = (title, text) => text ? `<h4>${title}</h4><pre>${escape(text)}</pre>` : '';
     $('pdf-views').innerHTML = views.map(tab).join('');
@@ -7444,6 +7450,8 @@
   const pdfSetsShown = () => { const sets = pdfSets(); return sets.length ? `, with the playground's settings: ${sets.map((x) => `<code>--set ${escape(x)}</code>`).join(' ')}` : ''; };
   /** The view of the build shown: `pages`, `messages`, `log` or `commands`. */
   let pdfView = 'pages';
+  /** Whether the last build shown left no pages. */
+  let pdfFailedLast = false;
   function pdfViewShow() {
     pdfMarksOff();
     for (const t of $('pdf-views').querySelectorAll('[data-view]')) t.setAttribute('aria-selected', String(t.dataset.view === pdfView));

@@ -298,4 +298,11 @@ export default [
     do: [{ editor: '\\begin{document}', before: true }, { key: 'Enter' }, { key: 'ArrowUp' }, { type: '\\usep' }, { until: { sel: '.cm-tooltip-autocomplete li' }, ms: 15000 }, { key }, { type: 'xcolor' }],
     expect: [{ has: /\\usepackage\{xcolor\}\n\\begin\{document\}/ }],
     steps: `a preamble; type "\\usep", ${key} on the list, "xcolor": \\usepackage{xcolor} (user: the braces missing)` })),
+  // user 2026-12-15: a failed build shows its commands, the next good one its pages
+  { kind: 'user', name: 'u-pages-after-failure', source: '\\documentclass{nosuchclass}\n\\begin{document}\nText.\n\\end{document}\n',
+    do: [{ do: { press: { sel: '.side-tabs [data-panel=play-pdf]' } } }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
+      { until: { sel: '#pdf-body > [data-view=commands]:not([hidden])' }, ms: 60000 },
+      { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
+      { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
+    steps: 'a class that does not exist; Compile: no PDF, the commands shown; a real class, Compile: the pages shown (was: the commands stayed)' },
 ];

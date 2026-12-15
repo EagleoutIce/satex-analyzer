@@ -7,6 +7,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **A tagged document with an empty cache finishes.** A class that calls `\DocumentMetadata` itself and then loads packages made the first build run on without end.
+- `fix` **`satex gui` shows the PDF of a project with its own output folder.** With `$out_dir = 'build'` in a `.latexmkrc`, Compile said "the build wrote no PDF" although it had written one. After a failed build, the next good one shows its pages again.
+- `fix` **Labels in margin and column notes are found.** `\label` and `\cite` in a KOMA `\makenote` no longer lead to false `undefined-reference`, `unused-label` or `unused-bibitem` findings, and point to the note.
+- `fix` **`tagging-without-language` sees a language set later.** A second `\DocumentMetadata{lang=…}`, as classes call it once babel knows the language, counts.
+- `fix` **`package-load-order` leaves the kernel's tagging code alone.** It advised loading `float` before code that always comes first.
 - `fix` **A package's cache no longer leads one project to another's files.** A package that opens a file beside the document and reads it later, as `scrlayer-notecolumn` does with `\jobname.slnc`, was served with the folder it was first seen in. The labels in margin notes then went missing (`undefined-reference`), and `foreign-read` named the other project.
 - `fix` **`malformed-url` leaves a macro's parameter alone.** `\newcommand\x[1]{\emph{\url{#1}}}` was reported as a link with an unescaped `#`. Links written out in a macro are still checked.
 

@@ -191,7 +191,8 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
             Some(format!("{n} {} {:?}", m.len(), m.modified().ok()?))
         })
         .collect();
-    request["base"] = json!(stamps);
+    // another satex may read the same build otherwise
+    request["base"] = json!([env!("SATEX_SOURCE_ID"), stamps]);
     let key = request_key(&request);
     if let Some(kept) = kept(root, &key) {
         return Ok(kept);
@@ -536,12 +537,12 @@ fn request_key(request: &Value) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// The answer of a kept build with this key.
+/// The answer of a kept build with this key. One that failed for no reason TeX gave is built again.
 fn kept(root: &Path, key: &str) -> Option<Value> {
     std::fs::read_dir(root).ok()?.find_map(|d| {
         let mut answer: Value =
             serde_json::from_slice(&std::fs::read(d.ok()?.path().join("answer.json")).ok()?).ok()?;
-        (answer["key"] == key).then(|| {
+        (answer["key"] == key && answer["error"].is_null()).then(|| {
             answer["cached"] = json!(true);
             answer
         })
@@ -945,6 +946,20 @@ mod tests {
         let wrote = super::Wrote::of(&base, "main.tex");
         assert_eq!(wrote.file("synctex.gz"), std::path::Path::new("out/main.synctex.gz"));
         assert_eq!(wrote.file("log"), std::path::Path::new("aux/main.log"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Compile after such a failure builds again. Pins the stored "wrote no PDF" of an older
+    /// satex shown as the answer of the one that had it fixed.
+    #[test]
+    fn a_failure_tex_did_not_explain_is_not_kept() {
+        let dir = std::env::temp_dir().join(format!("satex-kept-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("1")).unwrap();
+        for (error, kept) in [(serde_json::json!("the build wrote no PDF"), false), (serde_json::Value::Null, true)] {
+            let answer = serde_json::json!({ "key": "k", "error": error });
+            std::fs::write(dir.join("1/answer.json"), answer.to_string()).unwrap();
+            assert_eq!(super::kept(&dir, "k").is_some(), kept);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
