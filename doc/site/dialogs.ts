@@ -1535,7 +1535,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
           if (o && o.r < k) return '';
           const a = alignOf(c.spec || s.cols[at]?.align || 'l');
           const align = { c: 'center', r: 'right', S: 'center' }[a] ?? 'left';
-          const wide = ['p', 'm', 'b'].includes(a) && span === 1 ? `width:${/^\d/.test(s.cols[at].arg) ? +s.cols[at]!.arg.replace(/cm$/, '') * 37.8 + 'px' : '8em'};white-space:normal;` : a === 'X' ? 'width:100%;' : '';
+          // a column's width in any TeX unit (1in is 72.27pt and 96px); one relative to the page (`.3\\linewidth`) is not known here
+          const pt = self.satexLengths.to(s.cols[at]?.arg ?? '', 'pt');
+          const wide = ['p', 'm', 'b'].includes(a) && span === 1 ? `width:${pt != null && pt > 0 ? `${pt * 96 / 72.27}px` : '8em'};white-space:normal;` : a === 'X' ? 'width:100%;' : '';
           // the column's injects (a \multicolumn's own spec instead), after its alignment so `\centering` wins as in LaTeX
           const look = injectStyle(span > 1 || c.spec ? injected(c.spec) : `${injected(s.cols[at]?.pre)}${injected(s.cols[at]?.post)}`);
           const st = [`text-align:${align}`, look, top || part.has(at) ? `border-top:${top || '.5px'} solid` : '', k === s.rows.length - 1 && rule(s.after) ? `border-bottom:${rule(s.after)} solid` : '', at === 0 && vb(0) ? `border-left:${vb(0)}` : '', vb(at + span) ? `border-right:${vb(at + span)}` : '', wide].filter(Boolean).join(';');

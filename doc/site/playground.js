@@ -7851,14 +7851,14 @@
   /** The edit `make(span, text)` writes over the selection's source span (`[from, to, text, caret]`, checked as typing is),
    * the caret put at the span's start; null (said in a toast) where the selection is not found in the open file or the
    * edit is refused there. A build landed since the drag: the same words where it sets them (unmoved), else none. */
-  function pdfSelTake(sel, make) {
+  function pdfSelTake(sel, make, how = {}) {
     if (sel.of !== pdf?.wordList && pdf?.wordList) {
       const ws = pdfWordsOn(sel.page), words = sel.words.map((o) => ws.find((w) => w[5] === o[5] && Math.abs(w[1] - o[1]) < 2 && Math.abs(w[4] - o[4]) < 2));
       if (words.every(Boolean)) Object.assign(sel, { words, of: pdf.wordList });
     }
     const span = sel.of === pdf?.wordList && pdfSelSpan(), text = editor.text();
     if (!span) return void toast('Not typed here: the selection is not found in the open file. Edit it in the editor');
-    const edit = make(span, text), why = PE.checked(text, edit, { keys: pdfKeySpans(state.file, text) });
+    const edit = make(span, text), why = PE.checked(text, edit, { keys: pdfKeySpans(state.file, text), ...how });
     if (why) return void toast(`Not typed here: ${why}`);
     const w = sel.words[0], home = $('play-pdf');
     if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
@@ -13210,7 +13210,8 @@
     if (act?.kind === 'run') { e.preventDefault(); keyRun(act.name); return; }
     if (act && pdfSel) {
       e.preventDefault();
-      const edit = pdfSelTake(pdfSel, (span, text) => keyed(text, span[0], span[1]));
+      // a toggle takes its own command off again (Ctrl+B on bold text)
+      const edit = pdfSelTake(pdfSel, (span, text) => keyed(text, span[0], span[1]), act.kind === 'wrap' ? { drop: `\\${act.cmd}` } : {});
       if (edit) { pdfSelOff(); pdfEdit(() => edit); }
       return;
     }

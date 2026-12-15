@@ -73,3 +73,13 @@ test('rewrites read back: shape, draw/fill, tip, text', () => {
     assert.ok(T.nodes(wrap(lab.text)).some((n) => n.kind === 'label' && n.text === 'l'), lab.text);
   }
 });
+
+// Intuition: the grid of a picture is drawn from its origin, which a node at its own point gives (no `at`, or an
+// `at` of numbers). Bug pinned: a node turned or scaled stopped counting, so a picture whose only such node was
+// rotated drew no grid at all, and its grid button did nothing.
+test('origin: a turned or scaled node stays at its point, a placed or shifted one does not', () => {
+  const pic = (o) => `\\begin{tikzpicture}\n\\node${o} (a) {A};\n\\node (b) [right of=a] {B};\n\\end{tikzpicture}`;
+  for (const o of ['', '[rotate=90]', '[scale=2]', '[draw, label=above:x]']) assert.equal(T.nodes(pic(o))[0].plain, true, o);
+  for (const o of ['[anchor=west]', '[xshift=1cm]', '[above=of c]']) assert.equal(T.nodes(pic(o))[0].plain, false, o);
+  assert.equal(T.nodes(pic(''))[1].plain, false, 'right of=');
+});

@@ -718,8 +718,9 @@ declare global {
     return !br && !dl && !dd && !p && !q && !o && !env.length;
   }
   /** What a caret edit may know: the text typed since the caret was put (`fresh`, `[from, to)`: commands typed there
-   * may still change), the run's key spans, whether it adds a table row (`row`) or is a snippet (`free`). */
-  type Opts = { fresh?: [number, number] | null; keys?: [number, number][]; row?: boolean; free?: boolean; inline?: string; smart?: boolean };
+   * may still change), the run's key spans, whether it adds a table row (`row`) or is a snippet (`free`), the command
+   * a format toggle takes off with its braces (`drop`: `\\textbf` of Ctrl+B on bold text). */
+  type Opts = { fresh?: [number, number] | null; keys?: [number, number][]; row?: boolean; free?: boolean; inline?: string; smart?: boolean; drop?: string };
   /** Why edit `[from, to, body]` of `text` would change its structure, null when it keeps it. Kept: every brace,
    * command name, environment, math delimiter, comment and verbatim body around it, each argument with its command;
    * what it removes or adds is balanced, removes only escapes and text, adds no comment, no table cell outside a row
@@ -771,7 +772,7 @@ declare global {
       if (m.t === 'par' || freshWas(m)) continue;
       if (!ownWas(m)) return m.t[0] === '\\' ? `it would change the command ${m.t}` : 'it would change the markup around it';
       // a formula's delimiters go only in pairs (balanced above): a whole formula may go
-      if (m.t[0] === '\\' && !ESC.test(m.t) && !/^\\[()[\]]$/.test(m.t)) return `it would delete the command ${m.t}`;
+      if (m.t[0] === '\\' && m.t !== o.drop && !ESC.test(m.t) && !/^\\[()[\]]$/.test(m.t)) return `it would delete the command ${m.t}`;
       if (/^(%|verb|&|#)$/.test(m.t)) return 'it would delete markup';
       // an argument's braces go only with their command
       const arg = m.t === '{' ? argOf(text, m.s) : null;
@@ -2226,8 +2227,8 @@ declare global {
   }
   const PLACED = /^(above|below|left|right)(\s+(left|right))?\s*=.*\bof\b/, SHIFTS = /^[xy]shift\s*=/;
   const ALONG: Record<string, number> = { 'at start': 0, 'very near start': 0.125, 'near start': 0.25, midway: 0.5, 'near end': 0.75, 'very near end': 0.875, 'at end': 1 };
-  /** Anything but a centred node at its point: an anchor, a placement, a shift, a transformation. */
-  const OFFSET = /^(anchor|above|below|left|right|[xy]?shift|rotate|scale|[xy]scale|label|pin)\b/;
+  /** What moves a node's centre off its point: an anchor, a placement, a shift. A turn, a scale or a label leaves it there. */
+  const OFFSET = /^(anchor|above|below|left|right|[xy]?shift)\b/;
   /** The parts of statement `s`: each node with its options (`o`: `[`..`]`, else where they go), name, `at`, text. */
   type Part = { kind: 'node' | 'label'; o: [number, number] | null; oAt: number; name: string | null; at: [number, number] | null; t: [number, number]; seg: [string, string] | null; after: boolean };
   function parts(s: string): Part[] {

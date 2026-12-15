@@ -41,6 +41,8 @@ struct Target {
     start: usize,
     end: usize,
     detail: Option<String>,
+    /// A table without a column spec: a math alignment (`align`), whose cells its `&` and `\\\\` make.
+    math: bool,
 }
 
 /// Every table and figure of the file at `path` the run met.
@@ -67,6 +69,7 @@ fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
                     start,
                     end: head + placement(&text[head..]).map_or(0, |(_, n)| n),
                     detail: Some(name),
+                    math: false,
                 });
             }
             continue;
@@ -82,10 +85,11 @@ fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
         };
         // code that reaches `\@array` is not yet a table (amsmath's `equation`): it takes a column spec
         // (`{lr}` after `\begin{tabular}`), or its own body splits into cells or rows (`align`)
-        if !spec_follows(&text[start..end], &name) && !splits(&text[start..end]) {
+        let spec = spec_follows(&text[start..end], &name);
+        if !spec && !splits(&text[start..end]) {
             continue;
         }
-        out.push(Target { kind: Kind::Table, start, end, detail: Some(name) });
+        out.push(Target { kind: Kind::Table, start, end, detail: Some(name), math: !spec });
     }
     // a figure is a call naming a file the run's graphics read: the driver reads a file once, so
     // a second call of the same name is found by its name, not by an occurrence of its own
@@ -106,7 +110,7 @@ fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
         else {
             continue;
         };
-        out.push(Target { kind: Kind::Image, start, end: start + len, detail: detail.cloned() });
+        out.push(Target { kind: Kind::Image, start, end: start + len, detail: detail.cloned(), math: false });
     }
     out.sort_by_key(|t| (t.start, t.end));
     out.dedup_by_key(|t| t.start);
@@ -147,8 +151,9 @@ fn lsp_range(doc: &Text, start: usize, end: usize) -> Range {
     Range::new(to_lsp(doc, doc.pos(start)), to_lsp(doc, doc.pos(end)))
 }
 
-fn open_command(kind: Kind, uri: &str, at: Position) -> Command {
-    let title = match kind {
+fn open_command(t: &Target, uri: &str, at: Position) -> Command {
+    let title = match t.kind {
+        Kind::Table if t.math => "Edit alignment…",
         Kind::Table => "Edit table…",
         Kind::Image => "Edit image…",
         Kind::Float => "Edit placement…",
@@ -165,7 +170,7 @@ pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str, kind: Kind) ->
         .filter(|t| t.kind == kind)
         .map(|t| {
             let range = lsp_range(doc, t.start, t.start);
-            CodeLens { range, command: Some(open_command(t.kind, uri, range.start)), data: None }
+            CodeLens { range, command: Some(open_command(&t, uri, range.start)), data: None }
         })
         .collect()
 }
@@ -182,7 +187,7 @@ pub fn hover_link(analysis: &Analysis, doc: &Text, path: &str, uri: &str, pos: P
     let t = target_at(analysis, doc, path, pos)?;
     let first = to_lsp(doc, doc.pos(t.start)).line;
     (first == pos.line).then(|| {
-        let c = open_command(t.kind, uri, to_lsp(doc, doc.pos(t.start)));
+        let c = open_command(&t, uri, to_lsp(doc, doc.pos(t.start)));
         let args = c.arguments.unwrap_or_default();
         let q = percent(&serde_json::to_string(&args).unwrap_or_default());
         let link = format!("[{}](command:{OPEN}?{q} \"Open the {} dialog\")", c.title, t.kind.name());
@@ -673,7 +678,7 @@ pub fn actions(analysis: &Analysis, doc: &Text, path: &str, uri: &str, range: Ra
     let (mut out, mut refused) = (Vec::new(), Vec::new());
     for t in targets(analysis, doc, path).into_iter().filter(|t| t.start <= b && a <= t.end) {
         let at = to_lsp(doc, doc.pos(t.start));
-        let cmd = open_command(t.kind, uri, at);
+        let cmd = open_command(&t, uri, at);
         out.push(json!({ "title": cmd.title, "kind": "refactor", "command": cmd }));
         let text = &doc.body()[t.start..t.end];
         let r = lsp_range(doc, t.start, t.end);

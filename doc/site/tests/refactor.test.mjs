@@ -453,6 +453,18 @@ test('format: Ctrl+B wraps a selection and unwraps its own call', () => {
   assert.equal(edit(w, [R.formatToggle(w, w.indexOf('\\textbf'), w.indexOf('} later') + 1, 'textbf').edit]), t);
 });
 
+// Intuition: on the page, Ctrl+B over bold words takes the bold off as in the editor. Bug pinned: the gate of every
+// page edit refused it as "it would delete the command \textbf", so bold could be put on there but never taken off.
+test('format: the page gate lets a toggle take its own command off', () => {
+  const E = self.satexPdfEdit, w = 'Runs on \\textbf{generated} documents', a = w.indexOf('generated'), b = a + 9;
+  const off = R.formatToggle(w, a, b, 'textbf'), e = [off.edit.from, off.edit.to, off.edit.now];
+  assert.equal(edit(w, [off.edit]), 'Runs on generated documents');
+  assert.equal(E.checked(w, e, { drop: '\\textbf' }), null);
+  // another command is still guarded, and without the toggle the deletion is refused as before
+  assert.match(E.checked(w, e, { drop: '\\textit' }) ?? '', /delete the command \\textbf/);
+  assert.match(E.checked(w, e) ?? '', /delete the command \\textbf/);
+});
+
 // Intuition: a shortcut's value names its action: playground names and `math` first, `env:NAME`, a command with or
 // without its backslash, else a template whose `#1` the selection takes. Pins a template written as a command, an
 // environment around part of a line instead of its whole lines, and a caret outside the template's argument.
