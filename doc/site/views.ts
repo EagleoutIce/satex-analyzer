@@ -1251,14 +1251,15 @@ const satexViews = (() => {
   // LaTeX's font switches a `font=` key may hold: the size relative to \normalsize, and the face
   const FONT: Record<string, number> = { tiny: 0.5, scriptsize: 0.7, footnotesize: 0.8, small: 0.9, normalsize: 1, large: 1.2, Large: 1.44, LARGE: 1.73, huge: 2.07, Huge: 2.49 };
   const PT = 2.54 / 72.27;
-  /** An arrow tip TeX drew (`previews.json`) as a marker: its last 8pt, the line's height its reference.
+  /** An arrow tip TeX drew (`previews.json`) as a marker: its last 8pt, the line's end and height its reference.
    * The sample's shaft (`M0 0H…`) is dropped: the edge draws its own line, dashed or bent as it is. */
   function tipMarker(svg: string) {
     const box = svg.match(/viewBox='([^']*)'/)?.[1].trim().split(/\s+/).map(Number), line = svg.match(/translate\(([-\d.]+),([-\d.]+)\)/);
     if (box?.length !== 4 || !line) return null;
-    const [x, y, w, h] = box, cut = Math.min(w, 8);
+    // `data-end`: where the sample's line ends; the view box reaches further (room for tips that stick out), an older sheet has none
+    const [x, y, w, h] = box, cut = Math.min(w, 8), end = +(svg.match(/data-end='([^']*)'/)?.[1] ?? NaN) || x + w;
     const inner = svg.replace(/^[^]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '').replace(/\sid='[^']*'/g, '').replace(/<path d='M0 0H[\d.]+'[^>]*\/>/g, '').replace(/#888(888)?\b/g, 'currentColor');
-    return { box: [x + w - cut, y, cut, h], ref: [x + w, +line[2]], inner };
+    return { box: [end - cut, y, cut, h], ref: [end, +line[2]], inner };
   }
   /** A node shape TeX drew (`previews.json` `shape:…`) as the canvas draws it: its view box and paths,
    * without the sample's ink and widths, so the node's own fill, outline and width apply. A path TeX only
@@ -1351,6 +1352,8 @@ const satexViews = (() => {
     const lookOf = (n: Item) => [...style, ...expand(n.opts ?? [])];
     const shapeName = (n: Item) => { const e = lookOf(n).map(kv).findLast(([key, v]) => key === 'shape' || (!v && shapes.includes(key))); return e ? e[1] || e[0] : run.get(n.name)?.shape ?? 'rectangle'; };
     const round = (n: Item) => ['circle', 'ellipse'].includes(shapeName(n));
+    /** A node's turn in degrees, counterclockwise: the run's for a node of code, else its `rotate=` key. */
+    const rot = (n: Item): number => (n.fixed ? n.rot : +(lookOf(n).map(kv).findLast(([key]) => key === 'rotate')?.[1] ?? 0)) || 0;
     // the run's size while label and options are the text's, else one from the label's length and the minimum size
     /** Whether the run's size of `n` holds: its text and look as the run had them. */
     const exact = (n: Item) => { const r = run.get(n.name); return r?.w != null && (n.label === undefined || n.label === said.get(n.name)) && (lookKey(n.opts) ?? n.orig) === n.orig; };
@@ -1671,7 +1674,12 @@ const satexViews = (() => {
       const turn = (look.bend ?? 0) * Math.PI / 180, chord = Math.atan2(b.y - a.y, b.x - a.x);
       const away = (n: Item, ang: number) => [n.x + Math.cos(ang), n.y + Math.sin(ang)];
       // from border to border, or from the anchors the text names
-      const cut = (p: Item, q: number[]) => { const [w, h] = size(p), dx = q[0] - p.x, dy = q[1] - p.y, t = Math.min(Math.abs(w / 2 / (dx || 1e-9)), Math.abs(h / 2 / (dy || 1e-9)), turn ? Infinity : 0.5); return [p.x + dx * t, p.y + dy * t]; };
+      // a turned node's box is met in its own frame
+      const cut = (p: Item, q: number[]) => {
+        const [w, h] = size(p), dx = q[0] - p.x, dy = q[1] - p.y, r = rot(p) * Math.PI / 180, lx = dx * Math.cos(r) + dy * Math.sin(r), ly = dy * Math.cos(r) - dx * Math.sin(r);
+        const t = Math.min(Math.abs(w / 2 / (lx || 1e-9)), Math.abs(h / 2 / (ly || 1e-9)), turn ? Infinity : 0.5);
+        return [p.x + dx * t, p.y + dy * t];
+      };
       const fa = e.fromAt ? anchorAt(a, size(a), round(a), e.fromAt) : null, ta = e.toAt ? anchorAt(b, size(b), round(b), e.toAt) : null;
       const p = fa || cut(a, turn ? away(a, chord + turn) : ta || [b.x, b.y]), q = ta || cut(b, turn ? away(b, chord + Math.PI - turn) : fa || [a.x, a.y]);
       const d = Math.hypot(q[0] - p[0], q[1] - p[1]) * 0.3915;
@@ -1716,7 +1724,10 @@ const satexViews = (() => {
       if (smp) { body.innerHTML = smp.inner; body.style.setProperty('--k', String(Math.sqrt(smp.box[2] / w * smp.box[3] / h))); }
       if (o.get('fill')) body.style.fill = css(o.get('fill')) ?? '';
       if (o.get('draw')) body.style.stroke = css(o.get('draw')) ?? '';
-      g.append(body);
+      // turned about its centre, as `rotate=` turns it: the frame and the label in one group
+      const ink = rot(n) ? svgEl('g', { transform: `rotate(${-rot(n)} ${n.x} ${-n.y})` }) : g;
+      ink.append(body);
+      if (ink !== g) g.append(ink);
       const t = setLabel(svgEl('text', { x: n.x, y: -n.y }), n.coordinate ? '' : n.label);
       const f = (o.get('font') ?? font).match(/\\(\w+)/g) ?? [];
       for (const cs of f.map((x) => x.slice(1))) {
@@ -1731,7 +1742,7 @@ const satexViews = (() => {
       const bg = /^#[0-9a-f]{6}$/i.test(body.style.fill ? String(css(o.get('fill'))) : '') && PARSE.HTML!(css(o.get('fill'))!);
       if (text) t.style.fill = css(text) ?? '';
       else if (bg) t.style.fill = 0.3 * bg[0] + 0.59 * bg[1] + 0.11 * bg[2] > 0.45 ? '#000' : '#fff';
-      g.append(t);
+      ink.append(t);
       if (n.fixed) g.append(Object.assign(svgEl('title'), { textContent: `${n.name}: made by code, kept as it is` }));
       else if (!drawn) g.append(Object.assign(svgEl('title'), { textContent: `${n.name}: no outline drawn (no draw key), the faint frame shows its size` }));
       drag(g, n);

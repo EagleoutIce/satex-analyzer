@@ -126,6 +126,9 @@ test("the canvas's model beyond nodes and arrows (views.js `drawing`)", async ()
   const m = D.tipMarker("<svg version='1.1' width='52' height='10' viewBox='76 57 26 5'><g id='page1'><g transform='translate(77,59.5)scale(1,-1)'><g fill='#888' stroke='#888'><path d='M0 0H21'/></g></g></g></svg>");
   assert.deepEqual([m.box, m.ref], [[94, 57, 8, 5], [102, 59.5]]);
   assert.ok(m.inner.includes("fill='currentColor'") && !m.inner.includes('id='), m.inner);
+  // the view box reaches past the line's end (room for tips): the tip stands at `data-end`, never at the box's edge
+  const ended = D.tipMarker("<svg data-end='98.5' viewBox='76 57 34 5'><g transform='translate(77,59.5)scale(1,-1)'><path d='M0 0H21'/></g></svg>");
+  assert.deepEqual([ended.box, ended.ref], [[90.5, 57, 8, 5], [98.5, 59.5]]);
   // the sample's shaft is the edge's line, not the marker's: else a solid stub sits on a dashed or missing line
   const shaft = 'M0 0H24.8';
   const shafted = D.tipMarker(`<svg viewBox='76 55 26 7'><g transform='translate(77,59)'><path d='${shaft}' fill='none'/><g transform='translate(25,0)'><path d='M-2.5 3C-1 1 0 0 0 0' fill='none'/></g></g></svg>`);

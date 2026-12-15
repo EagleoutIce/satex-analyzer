@@ -543,7 +543,22 @@ pub fn sheet(analysis: &Analysis) -> BTreeMap<String, String> {
         sheet.svgs.extend(render(&plan, path.as_deref()).unwrap_or_default());
         save(path.as_deref(), &sheet.svgs);
     }
-    wanted.into_iter().filter_map(|w| Some((w.clone(), sheet.svgs.get(&w)?.clone()))).collect()
+    wanted.into_iter().filter_map(|w| Some((w.clone(), with_end(&w, sheet.svgs.get(&w)?)))).collect()
+}
+
+/// An arrow sprite with `data-end`: where its line ends in the view box (x), the point a tip must reach. The
+/// box reaches `TIP_ROOM` past it, so the box's edge is no reference. Other sprites stay as they are.
+fn with_end(key: &str, svg: &str) -> String {
+    let at = |s: &str| -> Option<f64> { s.split("translate(").nth(1)?.split([',', ')']).next()?.parse().ok() };
+    // the first translate is the line's start; TeX's points (0.99626 bp) scale the line's length
+    let scale = svg.split("scale(").nth(1).and_then(|s| s.split([',', ')']).next()?.parse::<f64>().ok()).unwrap_or(1.0);
+    match (key.starts_with("arrow:"), at(svg), svg.find("<svg")) {
+        (true, Some(x), Some(i)) if !svg.contains("data-end") => {
+            let end = x + ARROW_W * 72.27 / 2.54 * scale;
+            format!("{}<svg data-end='{end}'{}", &svg[..i], &svg[i + 4..])
+        }
+        _ => svg.to_string(),
+    }
 }
 
 /// Draws each sprite of `plan` on its own page with `latex` and `dvisvgm`, beside the sheet
@@ -824,5 +839,18 @@ mod tests {
         assert!(!whole("arrow:diamond-", "<svg/>"));
         assert!(whole("shape:circle", "<svg/>"));
         assert!(!whole("shape:circle", ""));
+    }
+
+    /// A tip must reach where the sample's line ends, not the view box's edge: the box reaches `TIP_ROOM` further.
+    /// Pins tips drawn 0.3 cm short of a node's border (the Edit drawing canvas).
+    #[test]
+    fn an_arrow_sprite_names_its_line_end() {
+        let svg =
+            "<svg viewBox='76.7 54.2 42.5 8.5'><g transform='translate(85.2,58.5)scale(0.996264,-0.996264)'/></svg>";
+        let out = with_end("arrow:->", svg);
+        let end: f64 = out.split("data-end='").nth(1).unwrap().split('\'').next().unwrap().parse().unwrap();
+        assert!((end - (85.2 + 0.9 / 2.54 * 72.27 * 0.996264)).abs() < 1e-9, "{out}");
+        assert_eq!(with_end("arrow:->", &out), out, "once");
+        assert_eq!(with_end("shape:circle", svg), svg);
     }
 }
