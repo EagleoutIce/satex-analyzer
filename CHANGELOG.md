@@ -7,6 +7,12 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+
+
+- `fix` **`satex compile --tui` shows its board on terminals that never answer the cursor query.** It stalled 2 s per screen clear, so the board never appeared.
+- `fix` **`--format compact` prints one whole line per finding.** `file:line:col: severity code message`, not a table that cut the message to 24 characters.
+- `fix` **A missing file is reported without `(os error 2)`.** The message ends at the reason, as in other tools.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

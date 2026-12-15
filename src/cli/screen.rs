@@ -80,6 +80,14 @@ fn capable() -> bool {
         && std::env::var("TERM").is_ok_and(|t| !t.is_empty() && t != "dumb")
 }
 
+/// Clears the screen and forces a full redraw. Not `Terminal::clear`: that asks the terminal for
+/// its cursor (`ESC[6n`) and waits 2 s for an answer a multiplexer or serial console may never
+/// give, once per call. The board is fullscreen and hides the cursor, so none is needed.
+fn wipe<B: ratatui::backend::Backend>(term: &mut Terminal<B>) {
+    let area = term.get_frame().area();
+    let _ = term.resize(area);
+}
+
 /// The glyphs of one look.
 struct Glyphs {
     ok: &'static str,
@@ -820,7 +828,7 @@ impl Screen {
             restore();
             hook(info);
         }));
-        let _ = term.clear();
+        wipe(&mut term);
         Some(Screen(std::thread::Builder::new().name("screen".into()).spawn(move || run(&mut term)).ok()))
     }
 }
@@ -858,7 +866,7 @@ fn run(term: &mut Term) {
             }
             // stray writes to the terminal (other threads' stderr) are painted over now and then
             if tick % 30 == 29 {
-                let _ = term.clear();
+                wipe(term);
             }
             let mut view = board::snapshot();
             (view.tick, tick) = (tick, tick + 1);
@@ -931,7 +939,7 @@ fn open(term: &mut Term, ui: &mut Ui, n: usize) {
     leave();
     let status = std::process::Command::new(cmd).args(words).args(args).status();
     let _ = enter();
-    let _ = term.clear();
+    wipe(term);
     if let Err(e) = status {
         ui.say(format!("{cmd}: {e}"));
     }
@@ -941,6 +949,54 @@ fn open(term: &mut Term, ui: &mut Ui, n: usize) {
 mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
+
+    /// A terminal that never answers the cursor query: asking panics.
+    struct Mute(TestBackend);
+    impl ratatui::backend::Backend for Mute {
+        type Error = std::convert::Infallible;
+        fn draw<'a, I>(&mut self, c: I) -> Result<(), Self::Error>
+        where
+            I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+        {
+            self.0.draw(c)
+        }
+        fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+            self.0.hide_cursor()
+        }
+        fn show_cursor(&mut self) -> Result<(), Self::Error> {
+            self.0.show_cursor()
+        }
+        fn get_cursor_position(&mut self) -> Result<ratatui::layout::Position, Self::Error> {
+            panic!("asked the terminal for its cursor");
+        }
+        fn set_cursor_position<P: Into<ratatui::layout::Position>>(&mut self, p: P) -> Result<(), Self::Error> {
+            self.0.set_cursor_position(p)
+        }
+        fn clear(&mut self) -> Result<(), Self::Error> {
+            self.0.clear()
+        }
+        fn clear_region(&mut self, t: ratatui::backend::ClearType) -> Result<(), Self::Error> {
+            self.0.clear_region(t)
+        }
+        fn size(&self) -> Result<ratatui::layout::Size, Self::Error> {
+            self.0.size()
+        }
+        fn window_size(&mut self) -> Result<ratatui::backend::WindowSize, Self::Error> {
+            self.0.window_size()
+        }
+        fn flush(&mut self) -> Result<(), Self::Error> {
+            self.0.flush()
+        }
+    }
+
+    /// The full screen clears without the cursor query `ESC[6n`. Bug pinned: `Terminal::clear`
+    /// sent it, and a terminal that never answers (a multiplexer, a serial console, a CI pty)
+    /// held `compile --tui` for 2 s per clear, so the board never showed.
+    #[test]
+    fn wiping_the_screen_never_asks_for_the_cursor() {
+        let mut term = Terminal::new(Mute(TestBackend::new(20, 5))).unwrap();
+        wipe(&mut term);
+    }
 
     const ALL: Caps = Caps { unicode: true, color: Level::True, links: true };
 

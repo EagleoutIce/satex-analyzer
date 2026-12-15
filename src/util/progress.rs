@@ -537,7 +537,10 @@ impl Bars {
             let _ = std::thread::Builder::new().name("progress".into()).spawn(|| {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(THROTTLE_MS));
-                    lock().tick(now_ms(), &mut std::io::stderr().lock());
+                    // a full screen took the terminal: the rows would be painted over its board
+                    if ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                        lock().tick(now_ms(), &mut std::io::stderr().lock());
+                    }
                 }
             });
         });
