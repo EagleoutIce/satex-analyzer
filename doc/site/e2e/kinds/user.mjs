@@ -11,7 +11,7 @@
 //   · { watch: target, ms } the first text of `target` as it changes · { drag: word, dx, dy } a mouse drag from a page word ({ drag: [from, to] } between targets) · { wheel: target, dy } the wheel turned over a target · { reload: true } the playground loaded again
 //   { build: true } Compile, wait · { settle: true } the checks done · { findingsWithin: ms } the edit's findings shown
 //   in time · { wait: ms } · { shot: tag } · any other step of the drivers' vocabulary (page.mjs: { do: action },
-//   { click: target }, { until: cond } …) · { right: text, k, ms } a right click into the editor at text (+k), the selection kept, or on a target ({ word }) · { row: { sel, starts }, click, ms } the mouse onto an element by its text
+//   { click: target }, { until: cond } …) · { right: text, k, ms } a right click (`alt`: Alt+click) into the editor at text (+k), the selection kept, or on a target ({ word }) · { row: { sel, starts }, click, ms } the mouse onto an element by its text
 // Asserts (`expect`, at the end): { changed: true } the steps wrote, { has: regex } / { not: regex } on the root's text, { once: str } typed text once,
 // { noFinding: regex }, { finding: regex }, { buildErrorsCovered: true } each build error's line has a finding there,
 // { built: true } the last build has no error, { first: target, want } the first element's text, { selected: text } the editor's selection, { caretSync: true } the
@@ -148,7 +148,7 @@ export async function user(p, sc) {
         // a right click into the editor at `right` (its first occurrence, `k` on), the selection kept (a src target moves the caret)
         const [x, y] = typeof a.right === 'object' ? await d.target(a.right) : await p.eval(`(() => { const v = document.querySelector('#play-editor .cm-editor').satexView, c = v.coordsAtPos(v.state.doc.toString().indexOf(${J(a.right)}) + ${a.k ?? 0}); return [c.left + 1, (c.top + c.bottom) / 2]; })()`);
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-        for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+        for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: a.alt ? 'left' : 'right', clickCount: 1, modifiers: a.alt ? 1 : 0 });
         await sleep(a.ms ?? 500);
       }
       else await d.step(a);

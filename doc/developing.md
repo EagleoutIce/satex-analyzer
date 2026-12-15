@@ -234,7 +234,7 @@ It sets up the engine and returns, and `src/lsp/wasm.rs` exports `satex_lsp`, wh
 `doc/site/playground.js` sends the edits, debounced, and asks for completion, hover, code actions and rename. The editor is CodeMirror 6, vendored as `doc/site/codemirror.js`.
 The command line is the one way to act. `lint`, `explain`, `query` and the rest are runs. `rename` and `fix` are language server edits applied in the editor.
 Plain `lint` runs only on Enter: the findings panel already shows the language server's.
-F2, the context menu and Ctrl+click rename, explain and go to a definition. A definition in a bundle file opens read-only.
+F2, the context menu and Ctrl+click rename, explain and go to a definition. Alt+click shows the place in the PDF. A definition in a bundle file opens read-only.
 The layout follows flowR's playground. The project's files are a tree left of the editor, the open ones are tabs, the command line and its output sit under the editor, the analysis is on the right.
 A project is an example (`examples/projects.txt` names the files it reads besides itself) or an upload. One file is its root. Runs and the language server start there, so an `\input` file is analyzed with it.
 The tree adds, renames and deletes files and makes another file the root. A rename also renames the `\input`, `\include` and `\bibliography` arguments that name the file.

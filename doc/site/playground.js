@@ -1794,6 +1794,10 @@
       ev.dispatch({ selection: { anchor: pos } });
       definition(e.clientX, e.clientY);
     }, true);
+    // Alt+click: the place in the PDF. Alt and a drag stay the column selection
+    parent.addEventListener('click', (e) => {
+      if (e.altKey && e.button === 0 && e.target.closest?.('.cm-content') && ev.state.selection.main.empty) pdfLocate();
+    });
     // a press on the gutter left the focus on the scroller, so the next keys went nowhere: the editor keeps it,
     // a line number puts the caret at its line's start
     parent.addEventListener('mousedown', (e) => {
@@ -3595,6 +3599,7 @@
         ...(w && editable && (w[3] || renamable) ? [['Find references', '', references]] : []),
         ...rows.filter((r) => r[3] && history(r)).map(run),
       ]),
+      ...(/\.(tex|ltx)$/.test(state.file) ? [['Locate in PDF', 'Alt+click', pdfLocate]] : []),
       ...(renamable ? [['Rename symbol', 'F2', renameBox]] : []),
       ...group('Explain', [
         ...(w?.[3] ? [['Explain', '', focusExplain], ['Show expansions', '', () => expansions(w)], ['Trace expansion', '', () => traceCall(`\\${w[2]}`, { file: state.file, line: p.line + 1, col: w[0] + 1 })]] : []),
@@ -7260,13 +7265,11 @@
     // one view at a time: the pages, the messages, the log, the commands run
     const views = [['pages', 'Pages', pages.length || ''], ['messages', 'Messages', records.length || ''], ['log', 'Logs', ''], ['files', 'Files', (pdf.outputs ?? []).length || ''], ['commands', 'Commands', runs.length || '']];
     // (never away from pages that stay shown)
-    if (pdf.error && !pdf.kept) {
-      if (pdfView === 'pages') pdfView = 'commands';
-      pdfFailedLast = true;
-    } else if (pdf.pdf && pdfFailedLast) {
-      // the PDF that failure kept back is here: what was read of the failure gives way to it
-      [pdfView, pdfFailedLast] = ['pages', false];
-    }
+    if (pdf.error && pdfView === 'pages' && !pdf.kept) pdfView = 'commands';
+    // a PDF after a build that gave none: the pages again, whatever was read of the failure
+    const none = !pdf.pdf || !!pdf.kept;
+    if (pdfNone && !none) pdfView = 'pages';
+    pdfNone = none;
     const tab = ([id, label, n]) => `<button type="button" role="tab" data-view="${id}" aria-selected="${id === pdfView}"${id === 'messages' && errors ? ' class="pdf-err"' : ''}>${label}${n !== '' ? ` <b class="count">${n}</b>` : ''}</button>`;
     const log = (title, text) => text ? `<h4>${title}</h4><pre>${escape(text)}</pre>` : '';
     $('pdf-views').innerHTML = views.map(tab).join('');
@@ -7371,7 +7374,7 @@
   }
   function pdfSettle() {
     clearTimeout(pdfLoadTimer);
-    pdfLoadTimer = setTimeout(() => { if (pdfZoom.fit === 'page') pdfZoomTo(0, 'page'); if (pdfKeep) { const p = pdfBody.querySelector('.pdf-pages'); [p.scrollLeft, p.scrollTop] = pdfKeep; pdfKeep = null; } else if (pdfSpotWant) { const at = pdfSpotWant; pdfSpotWant = null; pdfScroll(at.page, at.y); } else if (pdfFollowOn && !pdfTyping && !pdfDrag && !pdfHeld()) pdfFollow(true); pdfOverlay(); pdfWroteDraw(); tikzLandingDraw(); }, 50);
+    pdfLoadTimer = setTimeout(() => { if (pdfZoom.fit === 'page') pdfZoomTo(0, 'page'); if (pdfKeep) { const p = pdfBody.querySelector('.pdf-pages'); [p.scrollLeft, p.scrollTop] = pdfKeep; pdfKeep = null; } else if (pdfSpotWant) { const at = pdfSpotWant; pdfSpotWant = null; pdfScroll(at.page, at.y); } else if (pdfFollowOn && !pdfTyping && !pdfDrag && !pdfHeld()) pdfFollow(true); if (pdfLocating) pdfLocate(); pdfOverlay(); pdfWroteDraw(); tikzLandingDraw(); }, 50);
   }
   /** The commands of the build: the server's, the engine runs `satex compile` names on its console (`$ …`) after it. */
   const pdfRuns = () => (pdf.commands ?? []).flatMap((r) => [r, ...(/ compile( |$)/.test(r.command) ? String(pdf.stderr ?? '').split('\n').filter((l) => l.startsWith('$ ')).map((l) => ({ command: l.slice(2), inner: true })) : [])]);
@@ -7450,8 +7453,8 @@
   const pdfSetsShown = () => { const sets = pdfSets(); return sets.length ? `, with the playground's settings: ${sets.map((x) => `<code>--set ${escape(x)}</code>`).join(' ')}` : ''; };
   /** The view of the build shown: `pages`, `messages`, `log` or `commands`. */
   let pdfView = 'pages';
-  /** Whether the last build shown left no pages. */
-  let pdfFailedLast = false;
+  /** Whether the last build shown gave no PDF. */
+  let pdfNone = false;
   function pdfViewShow() {
     pdfMarksOff();
     for (const t of $('pdf-views').querySelectorAll('[data-view]')) t.setAttribute('aria-selected', String(t.dataset.view === pdfView));
@@ -7572,7 +7575,23 @@
     clearTimeout(pdfMarkTimer);
     document.querySelectorAll('#pdf-body .pdf-mark').forEach((m) => m.remove());
   }
-  function pdfFollow(again = false) {
+  /** Whether a build was started to locate the cursor's place in. */
+  let pdfLocating = false;
+  /** Brings the cursor's place in the PDF into view and marks it, whether Follow is on or not. Without pages of this
+   * project, it builds them first. */
+  function pdfLocate() {
+    const other = !pdf?.boxes || pdf.kept && !pdf.pdf || pdf.slice || $('play-pdf').classList.contains('pdf-other');
+    if (other && !pdfLocating) { pdfLocating = true; compile(); return; }
+    pdfLocating = false;
+    if (other) return;
+    if ($('play-pdf').hidden) showPanel('play-pdf');
+    if (pdfView !== 'pages') { pdfView = 'pages'; pdfViewShow(); }
+    // once the pane is laid out
+    requestAnimationFrame(() => { if (!pdfFollow(true, true)) toast('This line sets nothing in the PDF'); });
+  }
+  /** Marks the cursor's place in the pages, and scrolls to it once the cursor moved to another line. `again`: marks only,
+   * Follow on or off. `go`: scrolls whatever the line was. Returns whether there is such a place. */
+  function pdfFollow(again = false, go = false) {
     const pos = editor?.position();
     // every call clears the last place first: a return below never leaves it drawn (a Type caret, another file, no build)
     pdfMarksOff();
@@ -7608,12 +7627,13 @@
     const word = same[Math.min(nth, same.length - 1)];
     if (word) mark(word[0], ' word', word[1], word[2], word[3], word[4]);
     const first = pdfBody.querySelector('.pdf-mark'), pages = pdfBody.querySelector('.pdf-pages');
-    if (first && !again && moved) {
+    if (first && (go || !again && moved)) {
       const a = first.getBoundingClientRect(), b = pages.getBoundingClientRect();
       if (a.top < b.top || a.bottom > b.bottom) pages.scrollTop += a.top - b.top - b.height / 3;
     }
     // shown a moment: it fades once the cursor rests, so no later change (a redrawn page, a new build) leaves it stale
-    if (first) pdfMarkTimer = setTimeout(() => { pdfBody.querySelectorAll('.pdf-mark').forEach((m) => m.classList.add('fade')); pdfMarkTimer = setTimeout(pdfMarksOff, 400); }, 1500);
+    if (first) pdfMarkTimer = setTimeout(() => { pdfBody.querySelectorAll('.pdf-mark').forEach((m) => m.classList.add('fade')); pdfMarkTimer = setTimeout(pdfMarksOff, 400); }, go ? 3000 : 1500);
+    return !!first;
   }
   /** The source of a point on a page: the nearest record of the project's files, one line above another counting more.
    * Boxes carry the line where they closed, so only the points TeX set count. Over a word, only those on its row. */

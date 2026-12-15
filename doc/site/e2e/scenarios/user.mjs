@@ -298,11 +298,20 @@ export default [
     do: [{ editor: '\\begin{document}', before: true }, { key: 'Enter' }, { key: 'ArrowUp' }, { type: '\\usep' }, { until: { sel: '.cm-tooltip-autocomplete li' }, ms: 15000 }, { key }, { type: 'xcolor' }],
     expect: [{ has: /\\usepackage\{xcolor\}\n\\begin\{document\}/ }],
     steps: `a preamble; type "\\usep", ${key} on the list, "xcolor": \\usepackage{xcolor} (user: the braces missing)` })),
-  // user 2026-12-15: a failed build shows its commands, the next good one its pages
+  // user 2026-12-15: the commands of a failed build read, the next good build shows its pages
   { kind: 'user', name: 'u-pages-after-failure', source: '\\documentclass{nosuchclass}\n\\begin{document}\nText.\n\\end{document}\n',
     do: [{ do: { press: { sel: '.side-tabs [data-panel=play-pdf]' } } }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
-      { until: { sel: '#pdf-body > [data-view=commands]:not([hidden])' }, ms: 60000 },
+      { until: { sel: '#play-pdf .x-err' }, ms: 60000 }, { do: { press: { sel: '#pdf-views [data-view=commands]' } } },
+      { until: { sel: '#pdf-body > [data-view=commands]:not([hidden])' }, ms: 5000 },
       { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
-    steps: 'a class that does not exist; Compile: no PDF, the commands shown; a real class, Compile: the pages shown (was: the commands stayed)' },
+    steps: 'a class that does not exist; Compile: no PDF; Commands; a real class, Compile: the pages shown (was: the commands stayed)' },
+  // user 2026-12-15: the cursor's place in the PDF, from the menu and by Alt+click, with Follow off
+  ...[['menu', [{ right: 'On the last page', k: 4 }, { click: { sel: '.ctx [role=menuitem]', starts: 'Locate in PDF' } }]], ['altclick', [{ right: 'On the last page', k: 4, alt: true }]]].map(([how, steps]) => ({
+    kind: 'user', name: `u-locate-${how}`, pdf: true, word: { word: 'First' }, source: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\newpage\nOn the last page.\n\\end{document}\n',
+    do: [{ settle: true }, { js: "document.getElementById('pdf-follow').getAttribute('aria-pressed') === 'true' && document.getElementById('pdf-follow').click()" }, { do: { press: { sel: '#pdf-views [data-view=log]' } } }, ...steps,
+      { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page[data-page="3"] .pdf-mark.word' }, ms: 5000 }, { wait: 300 },
+      { js: "(() => { const a = document.querySelector('.pdf-mark.word').getBoundingClientRect(), b = document.querySelector('.pdf-pages').getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom ? 'in view' : 'out of view'; })()" }],
+    expect: [{ js: /^in view$/ }],
+    steps: `three pages, built, Follow off, the logs shown; ${how} on the third page's text: the pages shown, its word marked and in view` })),
 ];

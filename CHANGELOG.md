@@ -22,6 +22,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 #### Typing in the PDF
 
+- `feat` **Locate in PDF.** Alt+click in the editor, or "Locate in PDF" in its right-click menu, scrolls the PDF to that place and marks it, with Follow off too. Without a PDF it compiles first.
 - `fix` **Clicks and selections in the PDF land on what you meant.** A click is read at its own pixel, a click on a reference chooses its key, a click on an index term opens the index manager on it, and a click on a word the bibliography style adds opens that entry. A selection over the words of an `\input` file can be typed over. A click on text set away from where it was written, such as an abstract `\maketitle` sets or a margin line number (lineno, a review copy), goes to its source without waiting for the analysis, and type mode places its caret the same way.
 - `fix` **The PDF keeps its place and its look while you type.** A reload, a slice and its merge back reopen each root's pages where they were read. Typing in a bold title or after an author with `\thanks` no longer jumps or loses its centering. A page that a section heading fills breaks before the heading, as pdfTeX does.
 - `fix` **The forest toolbar and TikZ grips sit closer to their node.** The forest toolbar sits centred on its node and stays on the page, TikZ grips sit next to the node, and a moved TikZ node keeps its ghost until the build shows it there.
