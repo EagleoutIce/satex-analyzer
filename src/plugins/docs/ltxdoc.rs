@@ -214,6 +214,19 @@ mod tests {
         assert_eq!(min.text.as_deref(), Some("Macro `\\intcalcMin` returns the smaller of both."));
     }
 
+    /// blindtext's manual starts the prose on the usage line and ends a paragraph with `\par`. Both lost the
+    /// description, so the card of `\Blinddocument` only linked the package. A plain usage line is still skipped.
+    #[test]
+    fn prose_on_the_usage_line_and_before_par() {
+        let dtx = "% \\DescribeMacro{\\Blinddocument}\n% \\cmd{\\Blinddocument} create a\n% document with longer\n% lists.\\par\n%\n% \\DescribeMacro{\\blindtext}\n% \\cmd{\\blindtext}\\oarg{x} create a text. The optional parameter define a\n% repetition.\n%\n% \\DescribeMacro{\\plain}\n% \\cmd{\\plain}\\oarg{x}\n% Prints it.\n";
+        let mut out = Vec::new();
+        Ltxdoc.mine(&DocsConfig::default(), Path::new("blindtext.dtx"), dtx, &mut out);
+        let text = |n: &str| out.iter().find(|e| e.name == n).expect(n).text.clone().unwrap_or_default();
+        assert_eq!(text("Blinddocument"), "`\\Blinddocument` create a document with longer lists.");
+        assert!(text("blindtext").ends_with("create a text."), "{}", text("blindtext"));
+        assert_eq!(text("plain"), "Prints it.");
+    }
+
     /// A pgf key's name ends at its value or at its note, whichever comes first.
     #[test]
     fn pgf_keys_lose_their_notes() {

@@ -297,7 +297,7 @@ pub fn description(after: &str, usage_of: Option<&str>) -> Option<String> {
             }
             rest = tail;
         } else if !line.is_empty()
-            && (usage_of.is_some_and(|name| usage(&render(line, true), name).is_some())
+            && (usage_of.is_some_and(|name| usage(&render(line, true), name).is_some_and(|u| !described(line, &u)))
                 || placeholders_only(&render(line, true)))
         {
             rest = &start[line.len()..];
@@ -310,6 +310,11 @@ pub fn description(after: &str, usage_of: Option<&str>) -> Option<String> {
     for line in rest.split('\n') {
         let ends = ["\\begin{", "\\end{", "\\section"].iter().any(|m| line.starts_with(m));
         if line.is_empty() || meta(line) || ends {
+            break;
+        }
+        // `\par` ends a paragraph as an empty line does
+        if let Some(last) = line.trim_end().strip_suffix("\\par") {
+            para.push(last);
             break;
         }
         para.push(line);
@@ -327,6 +332,16 @@ pub fn description(after: &str, usage_of: Option<&str>) -> Option<String> {
 pub fn is_sentence(s: &str) -> bool {
     let starts = s.chars().next().is_some_and(|c| c.is_uppercase() || "`⟨*\\".contains(c));
     starts && s.trim_end().ends_with(['.', '!', '?', ':', '…']) && s.split_whitespace().count() > 1
+}
+
+/// Whether the prose starts on the usage line itself (`\cmd{\blindtext}\oarg{x} create a text. The`): two words in a
+/// row follow the usage at the line's start.
+fn described(line: &str, usage: &str) -> bool {
+    let line = render(line, true);
+    let Some(after) = line.trim_start().strip_prefix(usage) else { return false };
+    let word = |w: &str| w.trim_end_matches(['.', ',', ':', ';']).chars().all(char::is_alphabetic);
+    let mut words = after.split_whitespace();
+    after.starts_with(' ') && words.by_ref().take(2).filter(|w| word(w)).count() == 2
 }
 
 /// A usage line without the name: `{⟨color⟩}[⟨model⟩]`, groups of placeholders only.
