@@ -7,9 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **The table dialog reads `\tabularnewline` rows and `w{c}{3cm}` columns.** A row ended by `\tabularnewline` was one long row, and a column letter's extra braced arguments (`w{c}{3cm}`, `D{.}{,}{2}`) became columns of their own.
-- `fix` **No "Edit table" on `alignat{2}` or an `align` whose next line opens with a group.** A column spec must stand on the `\begin` line and is no count.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -56,6 +53,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Arrows meet turned nodes.** Anchors of a rotated node turn with it, and a concave tip (Stealth) no longer shows the line through its notch.
 - `fix` **A graphic in a figure stays in the figure.** Its Typeset row names the environment instead of standing above the float.
 - `fix` **A read-only project folder says what it could not create.** `satex compile` printed only the path and `Permission denied`.
+- `fix` **The table dialog reads `\tabularnewline` rows and `w{c}{3cm}` columns.** A row ended by `\tabularnewline` was one long row, and a column letter's extra braced arguments (`w{c}{3cm}`, `D{.}{,}{2}`) became columns of their own.
+- `fix` **No "Edit table" on `alignat{2}` or an `align` whose next line opens with a group.** A column spec must stand on the `\begin` line and is no count.
 - `feat` **The Typeset view shows text that only some paths typeset by default** (`playground.typeset_layers: [maybe]`).
 
 #### Site and landing page
