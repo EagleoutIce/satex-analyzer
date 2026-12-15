@@ -7,9 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **Key chips no longer cover words.** A chip over a tight line moves up past other chips and words.
-- `fix` **Contents and list lines are marked as read back from build files.** The origins layer tints text read from the `.toc`, `.lof` or `.aux` the run wrote, with its own kind.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -42,6 +39,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A right click on a gutter mark only opens the context menu.** The line's widgets are listed in it, and a line using a glossary key offers the glossary next to the index.
 - `fix` **An align environment's dialog is titled "Edit alignment".** It matches its code lens.
 - `fix` **A beamer frame in Typeset shows its items from the left and its title first.** A covered item no longer pushes its text to the right edge, the frame's title heads the card, and the diff switch is a pill like the slide steps.
+- `fix` **Key chips no longer cover words.** A chip over a tight line moves up past other chips and words.
+- `fix` **Contents and list lines are marked as read back from build files.** The origins layer tints text read from the `.toc`, `.lof` or `.aux` the run wrote, with its own kind.
 
 #### Site and landing page
 
