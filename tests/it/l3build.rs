@@ -167,3 +167,18 @@ fn a_build_lua_that_never_ends_is_stopped() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Intuition: a `build.lua` that fails leaves its later settings unread, and the run says so.
+/// Pins: a syntax error in `build.lua` was silent: the bundle just looked configured by less.
+#[test]
+fn a_failing_build_file_is_named() {
+    if !installed() || satex::project::paths::which("texlua").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-l3build-broken"));
+    std::fs::write(dir.join("build.lua"), "module = \"demo\"\nthis is not lua (((\n").unwrap();
+    std::fs::write(dir.join("m.tex"), "\\documentclass{article}\n\\begin{document}x\\end{document}\n").unwrap();
+    let out = crate::support::satex().args(["lint", "-f", "m.tex"]).current_dir(&dir).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("build.lua:") && stderr.contains("only what it assigns before is used"), "{stderr}");
+}

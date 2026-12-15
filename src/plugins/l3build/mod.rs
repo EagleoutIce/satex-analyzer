@@ -158,7 +158,11 @@ impl L3build {
                 config.how = if error.is_some() { "texlua, then read" } else { "texlua" };
                 config.vars = vars.iter().map(|(k, (v, _))| (k.clone(), v.clone())).collect();
                 // What the run did not reach is read from the file itself.
-                if error.is_some() {
+                if let Some(error) = &error {
+                    crate::project::config::warn(format!(
+                        "satex: {}: {error}: only what it assigns before is used",
+                        path.display()
+                    ));
                     for (key, value) in written {
                         if !vars.get(&key).is_some_and(|(_, set)| *set) {
                             config.vars.insert(key, value);
