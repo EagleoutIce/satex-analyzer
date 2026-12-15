@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **An unknown request to the language server gets `MethodNotFound`.** It was answered as an internal error.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

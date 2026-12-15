@@ -9530,3 +9530,33 @@ fn a_server_exits_when_its_editor_is_gone() {
     assert!(gone, "the server outlived its editor");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A request for a method the server lacks gets the protocol's `MethodNotFound` (-32601), not
+/// `InternalError` (-32603): a client may probe optional methods and treats -32603 as a server bug.
+/// The document sits in a folder with a space and an umlaut, its URI percent-encoded as editors send it.
+#[test]
+fn an_unknown_method_is_method_not_found_and_odd_paths_open() {
+    let dir = crate::support::tmp_root().join(format!("satex-lsp odd ü-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ok ü.tex");
+    std::fs::write(&file, FIXTURE).unwrap();
+    let uri = fixture_uri(&file);
+    let mut server = Server::start(&dir);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": FIXTURE } }),
+    );
+    server.published();
+    let id = server.request("nosuch/method", json!({}));
+    assert_eq!(server.response(id)["error"]["code"], json!(-32601));
+    let id = server.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": 3 } }),
+    );
+    let text = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(text.contains("greet"), "no hover for a path with a space and a umlaut: {text}");
+    server.shutdown();
+}

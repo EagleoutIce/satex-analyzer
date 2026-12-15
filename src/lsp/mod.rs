@@ -601,6 +601,9 @@ fn to_engine(engine_tx: &Sender<EngineMsg>, msg: EngineMsg) -> bool {
     engine_tx.send(msg).is_ok()
 }
 
+/// What `dispatch` says of a method it does not know: answered with the protocol's own code.
+const NO_METHOD: &str = "method not found";
+
 /// `req` answered through `send`, which hands a message to the engine.
 fn respond(send: Send<'_>, req: Request) -> Response {
     let id = req.id.clone();
@@ -608,7 +611,11 @@ fn respond(send: Send<'_>, req: Request) -> Response {
     match dispatch(send, req) {
         // the answer moves in: `new_ok` would build a second tree of it
         Ok(value) => Response { id, response_result: Ok(value) },
-        Err(message) => Response::new_err(id, ErrorCode::InternalError as i32, format!("{method}: {message}")),
+        Err(message) => {
+            let code =
+                if message.starts_with(NO_METHOD) { ErrorCode::MethodNotFound } else { ErrorCode::InternalError };
+            Response::new_err(id, code as i32, format!("{method}: {message}"))
+        }
     }
 }
 
@@ -811,7 +818,7 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, String> {
             let body = p.arguments.into_iter().next().ok_or("expected one argument: a `satex query --request` body")?;
             ask(engine_tx, |reply| EngineMsg::ExecuteCommand(body, reply))?.map(Json::Array)
         }
-        other => Err(format!("method not found: {other}")),
+        other => Err(format!("{NO_METHOD}: {other}")),
     }
 }
 
