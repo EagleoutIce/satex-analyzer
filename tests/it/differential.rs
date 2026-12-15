@@ -1684,6 +1684,26 @@ fn a_picture_is_drawn_from_the_literals_the_run_wrote() {
     assert_eq!(picture["approximate"], false);
 }
 
+/// Intuition: a node turned by `rotate=90` is drawn turned in the PDF, its frame and its text. The run's
+/// picture names the text's turn, so the Typeset view can turn it about its centre; an upright node names none.
+/// Pins a rotated node shown with its text upright (the frame was turned, the text was not).
+#[test]
+fn a_turned_nodes_text_names_its_turn() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "\\begin{tikzpicture}\n\\node[draw, rotate=90] (a) {TeX file};\n\\node[draw] (b) at (3,0) {B};\n\\end{tikzpicture}";
+    let rows = typeset_rows("turned", "\\usepackage{tikz}", body);
+    let picture = rows.iter().flat_map(|r| [r["sketch"].clone()]).find(|p| p.is_object());
+    let picture = picture.unwrap_or_else(|| panic!("a drawn picture: {rows:?}"));
+    let turn = |name: &str| {
+        let t = picture["texts"].as_array().unwrap().iter().find(|t| t["text"] == name).expect("a text");
+        t["turn"].as_f64().unwrap_or(0.0)
+    };
+    assert!((turn("TeX file") - 90.0).abs() < 0.5, "{picture}");
+    assert_eq!(turn("B"), 0.0, "{picture}");
+}
+
 /// Intuition: a `forest` tree is a picture its package's code draws, so it is drawn like a
 /// `tikzpicture`: its edges and each node's text where the run put the node's box.
 /// Pins two bugs: only an environment named `tikzpicture` was drawn, and a box set while

@@ -875,7 +875,9 @@ interface Stream {
     const framed = pic.texts.map((t: Rec) => t.base ? undefined : frames.filter((b: number[]) => b[0] <= t.x && t.x <= b[2] && b[1] <= t.y && t.y <= b[3]).sort((a: number[], b: number[]) => (a[2] - a[0]) * (a[3] - a[1]) - (b[2] - b[0]) * (b[3] - b[1]))[0]);
     // one size for the whole picture (its texts were set in one font): the median of the sizes each framed text fits
     // at (a monospace glyph .6 of the size wide), so one odd frame does not shrink them all; a text wider is squeezed
-    const fits = pic.texts.map((t: Rec, k: number) => { const f = framed[k]; return f ? Math.min(f[3] - f[1] - 3, (f[2] - f[0] - 4) / (Math.max(1, String(t.text).length) * 0.6)) : 9; }).sort((a: number, b: number) => a - b);
+    // a text turned a quarter stands along the frame's height: its room is the frame turned back
+    const roomIn = (f: number[], t: Rec) => { const [fw, fh] = [f[2]! - f[0]!, f[3]! - f[1]!]; return Math.round(Math.abs(t.turn ?? 0) / 90) % 2 ? [fh, fw] : [fw, fh]; };
+    const fits = pic.texts.map((t: Rec, k: number) => { const f = framed[k]; if (!f) return 9; const [fw, fh] = roomIn(f, t); return Math.min(fh - 3, (fw - 4) / (Math.max(1, String(t.text).length) * 0.6)); }).sort((a: number, b: number) => a - b);
     const size = Math.max(4, Math.min(9, fits[(fits.length - 1) >> 1] ?? 9));
     // the ends of the open paths (edges): an unframed text stays between those on its row, never drawn through an edge
     const ends = pic.paths.filter((p: Rec) => !/Z/.test(p.d)).flatMap((p: Rec) => { const v = (p.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number); return v.length >= 4 ? [[v[0], v[1]], [v.at(-2), v.at(-1)]] : []; });
@@ -885,17 +887,20 @@ interface Stream {
         // from its left end up to the first edge end on its row
         const room = Math.min(Infinity, ...ends.filter(([ex, ey]: number[]) => ey! <= t.y + 3 && ey! >= t.y - 10 && ex! - t.x >= 10).map(([ex]: number[]) => ex! - t.x - 1));
         const fit = String(t.text).length * 6 > room ? ` textLength="${room.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
-        return `<text class="ts-base" data-k="${k}" x="${t.x}" y="${t.y}" font-size="10"${fit} fill="${ink(t.color)}">${esc(t.text)}</text>`;
+        const turn = t.turn ? ` transform="rotate(${-t.turn} ${t.x} ${t.y})"` : '';
+        return `<text class="ts-base" data-k="${k}" x="${t.x}" y="${t.y}" font-size="10"${turn}${fit} fill="${ink(t.color)}">${esc(t.text)}</text>`;
       }
-      const f = framed[k], x = f ? (f[0] + f[2]) / 2 : t.x, y = f ? (f[1] + f[3]) / 2 : t.y, room = f ? f[2] - f[0] - 4 : gap(t);
-      const fit = String(t.text).length * size * 0.6 > room ? ` textLength="${room.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
-      return `<text data-k="${k}" x="${x}" y="${y}" font-size="${size}" text-anchor="middle" dominant-baseline="central"${fit}>${esc(t.text)}</text>`;
+      const f = framed[k], x = f ? (f[0] + f[2]) / 2 : t.x, y = f ? (f[1] + f[3]) / 2 : t.y, avail = f ? roomIn(f, t)[0]! - 4 : gap(t);
+      const fit = String(t.text).length * size * 0.6 > avail ? ` textLength="${avail.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
+      // a node turned by `rotate=`: its text about its centre
+      const turn = t.turn ? ` transform="rotate(${-t.turn} ${x} ${y})"` : '';
+      return `<text data-k="${k}" x="${x}" y="${y}" font-size="${size}" text-anchor="middle" dominant-baseline="central"${turn}${fit}>${esc(t.text)}</text>`;
     }).join(' ');
     // the drawn area: the run's box, every frame and every text's extent (a text centred at x=0 reaches left of 0), with a
     // margin, so the sketch never clips what it draws (`Henlo` showed as `nlo`)
     const ext = pic.texts.map((t: Rec, k: number) => {
       const n = Math.max(1, String(t.text).length), f = framed[k];
-      if (t.base) return [t.x, t.y - 10, t.x + n * 6, t.y + 3];
+      if (t.base) return t.turn ? [t.x - n * 6, t.y - n * 6, t.x + n * 6, t.y + n * 6] : [t.x, t.y - 10, t.x + n * 6, t.y + 3];
       if (f) return f;
       const hw = n * size * 0.3;
       return [t.x - hw, t.y - size / 2, t.x + hw, t.y + size / 2];

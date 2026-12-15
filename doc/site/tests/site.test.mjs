@@ -359,6 +359,20 @@ test('sketchSvg: a fixed scale for the PDF', async () => {
   assert.ok(num('data-x') <= -13 && num('data-y') <= -7, 'the origin holds the run\'s box');
   assert.equal(num('width'), +num('data-w').toFixed(2), 'as wide as the drawn area');
 });
+// Intuition: `\node[draw, rotate=90] {TeX file}` is a frame turned a quarter with its text turned as well: the run
+// records the turn, the sketch turns the text about its centre and sets it along the frame's height (a tall frame holds
+// the text's length, not its width). Pins a rotated node drawn with its text upright, squeezed into the frame's width.
+test('sketchSvg: a turned node\'s text turns with its frame', async () => {
+  const { sketchSvg } = self.satexCards;
+  const frame = 'M 0 -20 L 12 -20 L 12 20 L 0 20 Z', pic = (turn) => ({ box: [-5, -25, 30, 50], paths: [{ d: frame, stroke: true, width: 0.4 }], texts: [{ text: 'TeX file', x: 6, y: 0, ...(turn ? { turn } : {}) }] });
+  const turned = sketchSvg(pic(90)), flat = sketchSvg(pic(0));
+  assert.match(turned, /<text data-k="0"[^>]*transform="rotate\(-90 6 0\)"/, turned);
+  assert.ok(!/textLength/.test(turned), 'along the 40pt height the text fits unsqueezed');
+  // a text the run put by its box turns about its baseline's left end, the point it was put at
+  const based = sketchSvg({ box: [0, -4, 40, 8], paths: [], texts: [{ base: true, text: 'TeX file', x: 6, y: -2, turn: 90 }] });
+  assert.match(based, /<text class="ts-base"[^>]*transform="rotate\(-90 6 -2\)"/, based);
+  assert.ok(/textLength/.test(flat) && !/transform="rotate/.test(flat.replace(/<g transform[^>]*>/, '')), 'upright, it is squeezed into the 12pt width');
+});
 // Intuition: `\node (a) {\TeX{} file}; \node (b) [right=of a] {findings}; \draw[->] (a) -- (b);` has no frames: each text
 // stands at its node's centre, the edge starts at a's east border. The sketch's font is wider than TeX's, so a text
 // laid out by its own estimate ran into the edge ("TEX file" struck through by the arrow); it is squeezed to the gap.

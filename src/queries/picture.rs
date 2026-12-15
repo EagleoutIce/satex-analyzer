@@ -48,8 +48,9 @@ fn apply(m: Matrix, x: f64, y: f64) -> (f64, f64) {
     (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
 }
 
-/// A text's characters, where it stands, its color, and whether a box placed it there.
-type Placed = ((u32, u32), f64, f64, Option<String>, bool);
+/// A text's characters, where it stands, its color, whether a box placed it there, and its turn in degrees
+/// (counterclockwise) as the drawing's transformation stood where it was set.
+type Placed = ((u32, u32), f64, f64, Option<String>, bool, f64);
 
 /// A painted path, its bounds, the literal that painted it and how far boxes placed moved it.
 struct Drawn {
@@ -260,22 +261,27 @@ impl Canvas {
 
     /// The waiting text, at `(x, y)`.
     fn place(&mut self, x: f64, y: f64) {
+        let turn = self.ctm[1].atan2(self.ctm[0]).to_degrees();
         for (range, color) in std::mem::take(&mut self.pending) {
-            self.texts.push((range, x, y, color, false));
+            self.texts.push((range, x, y, color, false, turn));
         }
     }
 
     /// `x y a:b …`: the text in the ranges (counted back from `chars`) moves by `(x, y)`,
-    /// to there where no box placed it yet. Unknown shifts, or a turned or scaled
+    /// to there where no box placed it yet, turned as the drawing is. Unknown shifts, or a scaled
     /// drawing, leave it where it was and the picture approximate.
     fn place_box(&mut self, place: &str, chars: u32) {
         let mut words = place.split_whitespace();
         let shift =
             (words.next().and_then(|w| w.parse::<f64>().ok()), words.next().and_then(|w| w.parse::<f64>().ok()));
-        let ((Some(dx), Some(dy)), [1.0, 0.0, 0.0, 1.0, ..]) = (shift, self.ctm) else {
+        // a plain shift or a turn about the origin (a `rotate=` node), no scale
+        let [a, b, c, d, ..] = self.ctm;
+        let turned = (a - d).abs() < 1e-6 && (b + c).abs() < 1e-6 && (a * a + b * b - 1.0).abs() < 1e-6;
+        let ((Some(dx), Some(dy)), true) = (shift, turned) else {
             self.approximate = true;
             return;
         };
+        let turn = b.atan2(a).to_degrees();
         let (ox, oy) = apply(self.ctm, dx, dy);
         let ranges = ranges(words, chars);
         let within = |r: (u32, u32)| ranges.iter().any(|&(a, b)| a <= r.0 && r.1 <= b);
@@ -287,9 +293,13 @@ impl Canvas {
         }
         let (inside, rest) = std::mem::take(&mut self.pending).into_iter().partition(|(r, _)| within(*r));
         self.pending = rest;
-        self.texts.extend(inside.into_iter().map(|(r, c): ((u32, u32), _)| (r, 0.0, 0.0, c, false)));
+        self.texts.extend(inside.into_iter().map(|(r, c): ((u32, u32), _)| (r, 0.0, 0.0, c, false, 0.0)));
         for t in self.texts.iter_mut().filter(|t| within(t.0)) {
-            (t.1, t.2) = if t.4 { (t.1 + dx, t.2 + dy) } else { (ox, oy) };
+            if t.4 {
+                (t.1, t.2) = (t.1 + dx, t.2 + dy);
+            } else {
+                (t.1, t.2, t.5) = (ox, oy, turn);
+            }
             t.4 = true;
         }
     }
@@ -351,12 +361,16 @@ pub fn draw(analysis: &Analysis, from: Span, to: Span) -> Option<Value> {
     }
     let texts: Vec<Value> = (canvas.texts.iter().zip(shipped))
         .filter(|(t, shipped)| *shipped || !t.4)
-        .filter_map(|(((from, to), x, y, color, base), _)| {
+        .filter_map(|(((from, to), x, y, color, base, turn), _)| {
             let text: String = chars.get(*from as usize..*to as usize)?.iter().collect();
             let text = text.trim();
             let mut at = json!({ "text": text, "x": round(*x), "y": round(-y), "color": color });
             if *base {
                 at["base"] = json!(true);
+            }
+            // a node turned by `rotate=`: its text turns with it (a turn of the whole picture too)
+            if turn.abs() >= 0.5 {
+                at["turn"] = json!(round(*turn));
             }
             (!text.is_empty()).then_some(at)
         })

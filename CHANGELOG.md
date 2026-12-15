@@ -7,6 +7,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **Arrow tips on the drawing canvas stand at the end of their edge.** They stood 0.3 cm short, in the middle of a short edge or at the top of a bent one.
+- `fix` **Turned TikZ nodes show their turn.** The drawing canvas and the Typeset view turn a `rotate=` node's frame and text, and edges meet its turned border.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

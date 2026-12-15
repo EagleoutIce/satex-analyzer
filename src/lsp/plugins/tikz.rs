@@ -321,15 +321,18 @@ fn nodes(cx: &Cx, p: &super::Body) -> Vec<Json> {
         .map(|(name, [shape, np, nt])| {
             let place = place(&np, &nt);
             let cm = |v: f64| (v / PT_PER_CM * 1000.0).round() / 1000.0;
-            let [x, y, w, h] = place.map_or([None; 4], |v| v.map(|v| Some(cm(v))));
-            json!({ "name": name, "shape": shape, "x": x, "y": y, "w": w, "h": h })
+            let [x, y, w, h] = place.map_or([None; 4], |v| [v[0], v[1], v[2], v[3]].map(|v| Some(cm(v))));
+            // degrees counterclockwise, as `rotate=`; w and h are the node's own, before the turn
+            let rot = place.map(|v| (v[4] * 100.0).round() / 100.0);
+            json!({ "name": name, "shape": shape, "x": x, "y": y, "w": w, "h": h, "rot": rot })
         })
         .collect()
 }
 
 /// A node's center and size in pt: the shift of its transformation (`nt`) plus its center
-/// anchor, else the middle of its `southwest` and `northeast` (`np`).
-fn place(np: &str, nt: &str) -> Option<[f64; 4]> {
+/// anchor, else the middle of its `southwest` and `northeast` (`np`), turned as `nt` turns. The fifth value is
+/// its rotation in degrees.
+fn place(np: &str, nt: &str) -> Option<[f64; 5]> {
     let pt = |s: &str| s.trim().strip_suffix("pt")?.trim().parse::<f64>().ok();
     let shift = braced_groups(nt);
     let (sx, sy) = (pt(shift.get(4)?)?, pt(shift.get(5)?)?);
@@ -344,5 +347,27 @@ fn place(np: &str, nt: &str) -> Option<[f64; 4]> {
         (_, Some((x0, y0)), Some((x1, y1)), _) => ((x0 + x1) / 2.0, (y0 + y1) / 2.0, x1 - x0, y1 - y0),
         _ => return None,
     };
-    Some([sx + cx, sy + cy, w, h])
+    let num = |i: usize| {
+        shift.get(i).and_then(|g| g.trim().parse::<f64>().ok()).unwrap_or(f64::from(u8::from(i == 0 || i == 3)))
+    };
+    let (a, b, c, d) = (num(0), num(1), num(2), num(3));
+    // the anchors lie in the node's own frame: the transformation turns them with the node
+    let (tx, ty) = (a * cx + c * cy, b * cx + d * cy);
+    Some([sx + tx, sy + ty, w, h, b.atan2(a).to_degrees()])
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::place;
+
+    /// A node turned by `rotate=90` has its anchors in its own frame: its size stays w x h, the turn is
+    /// reported, and a centre off the origin turns with it. Pins a rotated node drawn upright (Typeset).
+    #[test]
+    fn a_turned_node_reports_its_rotation() {
+        let np = "\\southwest {\\pgfqpoint {-10.0pt}{-5.0pt}}\\northeast {\\pgfqpoint {10.0pt}{5.0pt}}";
+        let up = place(np, "{1.0}{0.0}{0.0}{1.0}{100.0pt}{50.0pt}").unwrap();
+        assert_eq!(up, [100.0, 50.0, 20.0, 10.0, 0.0]);
+        let turned = place(np, "{0.0}{1.0}{-1.0}{0.0}{100.0pt}{50.0pt}").unwrap();
+        assert_eq!(&turned[2..], &[20.0, 10.0, 90.0], "size before the turn");
+    }
 }
