@@ -519,7 +519,7 @@ fn gui_keeps_the_chosen_root_in_the_projects_config() {
     let set = |name: &str| gui.page("POST", "/__satex/root", &serde_json::json!({ "root": name }).to_string()).1;
     assert!(set("other.tex").contains("satex.yaml"));
     assert_eq!(root(&gui), "other.tex");
-    let named = satex::project::config::Config::discover(&gui.dir).project.root;
+    let named = crate::support::settings(&gui.dir).project.root;
     assert_eq!(named.as_deref(), Some(std::path::Path::new("other.tex")));
     std::fs::write(&yaml, "# mine\nproject:\n  root: other.tex  # old\nlint_off: [S026]\n").unwrap();
     set("main.tex");
