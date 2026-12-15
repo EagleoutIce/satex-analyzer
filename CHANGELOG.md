@@ -7,6 +7,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **"Add entry" in the glossary, index and bibliography managers is a button.** It opens the empty form in the detail pane, as an entry does, and Save writes the new entry.
 - `fix` **The image dialog flags a size without a unit.** `width=5` was written as typed and failed in LaTeX.
 - `fix` **Length fields read units as TeX does.** `12PT`, `1,5cm`, `1truecm` and `--2cm` were refused, `px` had no size and a length past TeX's 16383.99998pt passed.
 

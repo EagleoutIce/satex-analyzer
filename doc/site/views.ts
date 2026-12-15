@@ -195,8 +195,18 @@ const satexViews = (() => {
       b.onclick = () => { on.has(c.id) ? on.delete(c.id) : on.add(c.id); b.setAttribute('aria-pressed', String(on.has(c.id))); draw(); };
       chipBox.append(b);
     }
-    left.append(head, chipBox, scroll);
+    // `o.add` {title, show(pane)}: a button under the list opens the detail empty, as a record would
+    const NEW: Rec = {};
+    const addBtn = o.add ? Object.assign(el('button', 'tv-button tv-md-add', `+ ${esc(o.add.title)}`), { type: 'button', onclick: async () => {
+      if (sel === NEW) return;
+      if (o.leave && !(await o.leave())) return;
+      sel = NEW;
+      draw();
+      show();
+    } }) : null;
+    left.append(head, chipBox, scroll, ...(addBtn ? [addBtn] : []));
     const draw = () => {
+      addBtn?.setAttribute('aria-pressed', String(sel === NEW));
       const sort = o.sorts?.find((k: Rec) => k.id === by.value) ?? o.sorts?.[0];
       rows = o.rows.filter((r: Rec) => passes(r, search.value, o.chips ?? [], on, o.hay(r)));
       if (sort) rows.sort((a, b) => sort.key(a).localeCompare(sort.key(b), undefined, { numeric: true, sensitivity: 'base' }) * (down ? -1 : 1));
@@ -213,7 +223,7 @@ const satexViews = (() => {
       table.append(body);
       scroll.replaceChildren(rows.length ? table : el('div', 'tv-md-empty', 'Nothing matches.'));
     };
-    const show = () => sel ? o.show(sel, right) : right.replaceChildren(el('div', 'tv-md-empty', o.none ?? 'Select an entry.'));
+    const show = () => sel === NEW ? o.add.show(right) : sel ? o.show(sel, right) : right.replaceChildren(el('div', 'tv-md-empty', o.none ?? 'Select an entry.'));
     const pick = async (r: Rec) => {
       if (r === sel) return;
       if (o.leave && !(await o.leave())) return;
@@ -253,7 +263,7 @@ const satexViews = (() => {
     set(pct);
     node.append(left, bar, right);
     new ResizeObserver(([e]) => node.classList.toggle('tv-md-narrow', e!.contentRect.width < 640)).observe(node);
-    return { node, search, right, scroll, bar, selected: () => sel, rows: () => rows, draw, pick, show, start: () => { draw(); show(); setTimeout(() => (sel ? scroll : search).focus(), 0); } };
+    return { node, search, right, scroll, bar, selected: () => sel === NEW ? null : sel, rows: () => rows, draw, pick, show, start: () => { draw(); show(); setTimeout(() => (sel ? scroll : search).focus(), 0); } };
   }
   /** Every use of a thing, from the run (`sites`: {file, line}), each with its source line and a link that opens it: the one view all managers show. */
   function usesView(sites: Rec[], ctx: ViewCtx, what = 'Uses', none = 'Not used.') {
@@ -388,6 +398,21 @@ const satexViews = (() => {
       const first = (r: Rec) => Object.values(r.facets ?? {})[0];
       // the facets after the first: a pill each, beside the title in the list and in the detail
       const pills = (r: Rec, from: number) => Object.values(r.facets ?? {}).slice(from).map((v) => `<span class="tv-type" style="--h:${hue(v)}">${esc(v)}</span>`).join('');
+      // a kind that `insert`s writes at the editor's cursor: only where the page has one
+      const kinds: Rec[] = s.add ? (s.add.kinds ?? [s.add]).filter((k: Rec) => !k.insert || ctx.insert) : [];
+      // the detail of a new record: its kind (when there are several) and the empty form
+      const newRecord = () => {
+        const body = el('div', 'tv-body'), slot = el('div');
+        const pick = el('select', 'tv-input', kinds.map((k: Rec) => `<option>${esc(k.name ?? s.add.title)}</option>`).join(''));
+        pick.ariaLabel = 'kind';
+        const show = () => { const k = kinds[pick.selectedIndex]; slot.replaceChildren(form(k.fields, 'Save', (vals: Rec) => k.insert ? { insert: fill(k.insert, vals) } : chosen(k, vals), k.note)); };
+        pick.onchange = show;
+        body.append(el('div', 'tv-md-title', `<b>${esc(s.add.title)}</b>`));
+        if (kinds.length > 1) body.append(pick);
+        body.append(slot);
+        show();
+        return body;
+      };
       const md = masterDetail({
         label: s.title ?? 'records', placeholder: s.placeholder ?? 'search', query: s.query, rows: s.items, chips, head: [first(s.items[0] ?? {}) ? 'Kind' : '', 'Entry'],
         hay: (r: Rec) => (r.search ?? r.title).toLowerCase(),
@@ -395,6 +420,7 @@ const satexViews = (() => {
         row: (r: Rec) => ({ kind: first(r), title: r.title, sub: r.detail, flags: pills(r, 1) + (r.badge ? `<span class="tv-flag">${esc(r.badge)}</span>` : '') }),
         selected: s.items.find((r: Rec) => r.title === s.focus) ?? s.items[0] ?? null, none: s.empty ?? 'nothing found',
         show: (r: Rec, pane: Rec) => pane.replaceChildren(record(r)),
+        add: kinds.length ? { title: s.add.title, show: (pane: Rec) => pane.replaceChildren(newRecord()) } : null,
       });
       // what the manager shows again after an Apply: the search and the open record
       const kept = () => ({ q: md.search.value, open: md.selected()?.title });
@@ -482,20 +508,6 @@ const satexViews = (() => {
       // closing with a field typed in and not written asks first
       ctx.guard?.(() => [...box.querySelectorAll('[data-was]')].some((i) => i.value !== i.dataset.was));
       box.append(md.node);
-      // a kind that `insert`s writes at the editor's cursor: only where the page has one
-      const kinds = s.add ? (s.add.kinds ?? [s.add]).filter((k: Rec) => !k.insert || ctx.insert) : [];
-      if (kinds.length) {
-        const more = el('details', 'tv-add', `<summary>${esc(s.add.title)}</summary>`);
-        const pick = el('select', 'tv-input', kinds.map((k: Rec) => `<option>${esc(k.name ?? s.add.title)}</option>`).join(''));
-        pick.ariaLabel = 'kind';
-        const slot = el('div');
-        const show = () => { const k = kinds[pick.selectedIndex]; slot.replaceChildren(form(k.fields, s.add.title, (vals: Rec) => k.insert ? { insert: fill(k.insert, vals) } : chosen(k, vals), k.note)); };
-        pick.onchange = show;
-        if (kinds.length > 1) more.append(pick);
-        more.append(slot);
-        show();
-        box.append(more);
-      }
       md.start();
       return box;
     },
@@ -3712,7 +3724,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
 .tv-body { display: grid; gap: .6rem; padding: .3rem .6rem .7rem; min-width: 0; } .tv-body .tv-table { font-size: .8rem; display: block; overflow-x: auto; }
 .tv-form { display: grid; gap: .4rem; } .tv-field { display: grid; grid-template-columns: 7rem 1fr; gap: .5rem; align-items: center; font-size: .8rem; color: var(--tv-muted); }
 .tv-field textarea { min-height: 3.2rem; resize: vertical; } .tv-field .tv-input { font-family: ui-monospace, monospace; font-size: .82rem; }
-.tv-add summary { cursor: pointer; font-size: .85rem; color: var(--tv-accent); } .tv-add[open] { display: grid; gap: .5rem; } .tv-add > select { justify-self: start; }
+.tv-md-add { align-self: flex-start; } .tv-md-add[aria-pressed=true] { border-color: var(--tv-accent); }
 @media (max-width: 560px) { .tv-field { grid-template-columns: 1fr; gap: .15rem; } .tv-field > .sd-err { grid-column: auto; } }
 @media (max-width: 560px) { .tv-color { grid-template-columns: 1fr; } .tv-pick { max-width: 16rem; } }
 .tv-draw { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: .5rem; min-width: min(40rem, 100%); height: min(calc(90vh - 6rem), 48rem); } .tv-tools { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
