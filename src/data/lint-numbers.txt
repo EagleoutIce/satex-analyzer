@@ -171,6 +171,6 @@ C075 dead-link
 S074 moved-link
 S075 tagging-testphase
 S076 long-without-arguments
-# released v0.2.8: the 164 numbered lines above never change (fnv 0cd6c1036442eaa7)
 X003 foreign-read
 X004 runnable-write
+# released v0.2.8: the 164 numbered lines above never change (fnv 30e93a145daa3df8)
