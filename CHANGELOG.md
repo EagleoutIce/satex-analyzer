@@ -7,8 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **The inspection commands print what they mean.** `query exports` listed control characters and U+FFFD as names, `query trace` named a file step `\article` or `\`, `query letters` hid its `char` column, and `summary --no-config` still read and warned about satex.yaml. Tables keep 24 columns for a name, a filter's `name` matches with or without the backslash, a `(` in a filter value says to quote it, an empty `explain` name and a `controls` name that governs nothing are answered.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -155,6 +153,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A memory limit too small to run is a sentence.** `--set limits.memory=1MiB` aborted with "memory allocation failed". It now says the least it needs. Memory limits in messages read as `64.0 MiB`.
 - `fix` **`satex compile` without TeX on the PATH says so.** Before: "cannot run pdflatex: No such file or directory (os error 2)".
 - `fix` **`satex cache show NAME` of an uncached package names only that package.**
+- `fix` **The inspection commands print what they mean.** `query exports` listed control characters and U+FFFD as names, `query trace` named a file step `\article` or `\`, `query letters` hid its `char` column, and `summary --no-config` still read and warned about satex.yaml. Tables keep 24 columns for a name, a filter's `name` matches with or without the backslash, a `(` in a filter value says to quote it, an empty `explain` name and a `controls` name that governs nothing are answered.
 - `feat` **Smaller changes.** `missing-dependency` and `unused-dependency` say when the dependency file is not satex's to edit.
 - `docs` **The compile benchmarks are linked, not quoted.**
 
