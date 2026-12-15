@@ -195,6 +195,7 @@ fn written(report: &Report) -> Vec<Written> {
     let analysis = report.analysis();
     let cfg = &analysis.settings.lints.links;
     let sources = report.edits().sources;
+    let macros = macro_text(report);
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for x in &analysis.facts.expansions {
@@ -217,6 +218,10 @@ fn written(report: &Report) -> Vec<Written> {
         }
         let Some((open, close)) = bibdb::argument(body, at + 1 + name.len()) else { continue };
         let raw = body[open + 1..close].to_string();
+        // the caller writes this link: `#1` of a macro's text is its parameter
+        if has_parameter(&raw) && macros.contains(&x.span) {
+            continue;
+        }
         out.push(Written {
             span: x.span,
             path,
@@ -229,6 +234,20 @@ fn written(report: &Report) -> Vec<Written> {
         });
     }
     out
+}
+
+/// Where the replacement texts of the document's own macros name a command.
+fn macro_text(report: &Report) -> crate::fixed::HashSet<Span> {
+    let own = report.analysis().facts.defs.iter().filter(|d| report.index().origin(d.span.file) == "document");
+    let tokens = own.filter_map(|d| d.mac.as_deref()).flat_map(|m| m.replacement_text.iter());
+    tokens.filter(|t| t.cs().is_some()).map(|t| t.span).collect()
+}
+
+/// Whether `text` holds a parameter as a replacement text writes it: an unescaped `#` and a digit.
+fn has_parameter(text: &str) -> bool {
+    text.match_indices('#').any(|(at, _)| {
+        !text[..at].ends_with('\\') && text[at + 1..].starts_with(|c: char| c.is_ascii_digit() && c != '0')
+    })
 }
 
 /// Whether byte `at` of `body` stands in a command's braced argument: its innermost open

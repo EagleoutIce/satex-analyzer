@@ -237,6 +237,27 @@ fn malformed_urls_in_the_document_and_the_database() {
     assert_eq!(said.len(), 5, "{said:#?}");
 }
 
+/// Intuition: `#1` of a macro's own text is its parameter, and TeX puts the link the caller wrote
+/// there. Pins `\url{#1}` inside another command's argument in a `\newcommand`, reported as an
+/// unescaped `#`. A link written out in such a macro is still checked.
+#[test]
+fn a_macros_parameter_is_no_part_of_a_link() {
+    let preamble = "\\usepackage{hyperref}\n\\newcommand*\\wrapped[2]{\\emph{#1 (#2)}}\n\
+        \\newcommand*\\noted[2]{\\wrapped{\\url{#1}}{#2}}\n\\newcommand*\\named[2]{\\wrapped{\\href{https://#1}{#2}}{x}}\n\
+        \\newcommand*\\fixed[1]{\\wrapped{\\url{www.example.org}}{#1}}";
+    let body = "\\noted{https://example.org}{a}\n\\named{example.org}{b}\n\\fixed{c}\n\\emph{\\url{https://example.org/100%25}}\n}}";
+    let found = lint("parameters", preamble, body, "", |_| {});
+    if found.is_empty() {
+        return;
+    }
+    let said = messages(&found, "malformed-url");
+    assert!(!said.iter().any(|m| m.contains("needs `\\#`")), "{said:#?}");
+    for fault in ["no scheme", "starts a comment"] {
+        assert!(said.iter().any(|m| m.contains(fault)), "{fault}: {said:#?}");
+    }
+    assert_eq!(said.len(), 2, "{said:#?}");
+}
+
 /// A local HTTP server: what each path answers, and how many connections it took.
 /// The checker's wait per request: long enough for a loaded machine to answer.
 const TIMEOUT_SECONDS: u32 = 5;

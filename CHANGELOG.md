@@ -8,6 +8,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ## Unreleased
 
 - `fix` **A package's cache no longer leads one project to another's files.** A package that opens a file beside the document and reads it later, as `scrlayer-notecolumn` does with `\jobname.slnc`, was served with the folder it was first seen in. The labels in margin notes then went missing (`undefined-reference`), and `foreign-read` named the other project.
+- `fix` **`malformed-url` leaves a macro's parameter alone.** `\newcommand\x[1]{\emph{\url{#1}}}` was reported as a link with an unescaped `#`. Links written out in a macro are still checked.
 
 ## v0.2.8 (2026-12-14)
 
