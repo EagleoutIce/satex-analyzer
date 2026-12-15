@@ -414,10 +414,7 @@ fn links() -> bool {
 
 /// The `file://` address of `path`, made absolute.
 pub fn file_url(path: &std::path::Path) -> String {
-    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-    const KEEP: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'.').remove(b'-').remove(b'_');
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    format!("file://{}", utf8_percent_encode(&abs.to_string_lossy(), KEEP))
+    crate::project::paths::file_url(&std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
 /// `text`, its words that name a file (`a.tex`, `a.tex:12`) as OSC 8 links when `on`.

@@ -785,7 +785,8 @@ static IN_USE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::fs::Fil
 /// and as in use by this process ([`IN_USE`]). A cache stored anew is another
 /// file under the same name: the mark moves to it.
 pub(crate) fn touch(path: &Path) {
-    let Ok(file) = std::fs::File::options().append(true).open(path) else { return };
+    // (read too: Windows locks no file opened to append only)
+    let Ok(file) = std::fs::File::options().read(true).append(true).open(path) else { return };
     let _ = file.set_modified(std::time::SystemTime::now());
     // Where the file system has no locks (the browser's) no other process prunes.
     let _ = file.try_lock_shared();
@@ -794,7 +795,7 @@ pub(crate) fn touch(path: &Path) {
 
 /// Whether some process runs on the cache at `path` ([`touch`]): its file is locked.
 fn in_use(path: &Path) -> bool {
-    let Ok(file) = std::fs::File::options().append(true).open(path) else { return false };
+    let Ok(file) = std::fs::File::options().read(true).append(true).open(path) else { return false };
     matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
 }
 
