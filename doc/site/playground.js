@@ -11460,7 +11460,7 @@
         // read at a macro's call (an undecided `\\tleapy`): typed into the definition that spells the word
         const [made] = a < 0 || spelled ? [] : PE.defining(text, a, bare).filter(([, b]) => !pdfWhy(text, b, b + bare.length));
         if (made) [from, span, def] = [made[1], [0, bare.length], { file: got.file, def: made[0], defLine: made[2], bare, before: text, call: got.line, callFile: file }];
-        else if (!spelled || pdfWhy(text, a, a + bare.length)) return toast(`Not typed here: “${bare}” is not plain text where it was read. Edit it in the editor`);
+        else if (!spelled || !/^(?:|it is math)$/.test(pdfWhy(text, a, a + bare.length) ?? '')) return toast(`Not typed here: “${bare}” is not plain text where it was read. Edit it in the editor`);
         else [from, span, def] = [a, [0, bare.length], got.def ? { ...got, bare, before: text, call: line, callFile: file } : null];
         // at the edge of a macro's output the caret is the call's: before it, after it (never the body's `{|` or `|}`)
         edge = got.def ? pdfCallEdge(text, got, word, k) : null;

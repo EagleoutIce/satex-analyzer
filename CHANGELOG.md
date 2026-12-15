@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **Typing in a displayed formula no longer refuses.** A letter in an align or gather row, read from the run, was "not plain text" though math takes keys.
+
 - `fix` **A rebuild no longer moves the pages you scrolled.** Typing, then scrolling away from the caret, kept the view where it was only while the caret stayed in sight.
 
 ## v0.2.8 (2026-12-14)
