@@ -7,6 +7,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **Key chips no longer cover words.** A chip over a tight line moves up past other chips and words.
 - `fix` **Contents and list lines are marked as read back from build files.** The origins layer tints text read from the `.toc`, `.lof` or `.aux` the run wrote, with its own kind.
 
 ## v0.2.8 (2026-12-14)

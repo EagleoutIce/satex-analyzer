@@ -146,3 +146,12 @@ test('a line of one text in another: above, below and inside an edit', async () 
   const rep = lineMap(text('x', 'x', 'x'), text('x', 'x', 'x', 'x'));
   assert.ok([1, 2, 3].every((n) => rep(n) >= n && rep(n) <= n + 1), 'a line among equals stays or moves by the one added');
 });
+
+// A chip over a word moves up by its height until it is off chips and words (the keys chip of a tight second line sat on
+// the line above and covered "SaTeX"). Pins fitChip: free in place, over ink then up, else least ink.
+{
+  const L = self.satexLayers, R = (l, t, r, b) => ({ l, t, r, b });
+  assert.equal(L.fitChip(R(0, 10, 50, 20), [], []), 0);
+  assert.equal(L.fitChip(R(0, 10, 50, 20), [], [R(0, 10, 50, 20)]), -10, 'a word under it: up');
+  assert.equal(L.fitChip(R(0, 10, 50, 20), [R(0, 0, 50, 20)], [R(0, -10, 50, 10)]), -30, 'a chip and a word above: past both');
+}

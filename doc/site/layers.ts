@@ -20,6 +20,7 @@ declare global {
       runsBy<T>(items: T[], key: (x: T) => string | null | undefined): [string, number, number][];
       mathSpans(boxes: Box[], displays?: [string, number, number][]): { page: number; l: number; t: number; r: number; d: number; file: string; line: number }[];
       fitLabels(labels: Rect[], fixed: Rect[], ink: Rect[]): (number | null)[];
+      fitChip(chip: Rect, placed: Rect[], ink: Rect[]): number;
       lineMap(from: string, to: string): ((n: number) => number) & { changed(n: number): boolean };
       SHOW: Record<string, [string, string, boolean, boolean]>;
       showClasses(on: On): string[]; showDefaults(): On; showHtml(on: On): string;
@@ -174,6 +175,20 @@ declare global {
       return best;
     });
   }
+  /** The shift up (0 or a negative multiple of the chip's height, at most three) for a chip: the first spot off the
+   * `placed` chips and off the `ink` (words), else the one off the chips covering the least ink, else in place. */
+  function fitChip(a: Rect, placed: Rect[], ink: Rect[]) {
+    const h = a.b - a.t;
+    let best = 0, cost = Infinity;
+    for (let n = 0; n < 4; n++) {
+      const q = { l: a.l, r: a.r, t: a.t - n * h, b: a.b - n * h };
+      if (placed.some((p) => meets(p, q))) continue;
+      const c = ink.reduce((s, w) => s + area(w, q), 0);
+      if (c < cost) { cost = c; best = n ? -n * h : 0; }
+      if (!c) break;
+    }
+    return best;
+  }
   /** Inline math as SyncTeX records it: a `$` record where math begins and one where it ends, in the order TeX shipped
    * them. One span per pair on a line, from the first to the second; math broken over lines runs to the first line's end
    * and from the next line's start. Its height is the line box's, a 7bp ascent and 2bp descent where none is found. */
@@ -223,5 +238,5 @@ declare global {
     const changed = (n: number) => from !== to && n > top && n <= a.length - end;
     return Object.assign((n: number) => from === to || n <= top ? n : n > a.length - end ? n + b.length - a.length : Math.min(n, Math.max(top + 1, b.length - end)), { changed });
   }
-  self.satexLayers = { GROUPS, LAYERS, groups, html, state, wire, count, menu, length, SHOW, showClasses, showDefaults, showHtml, indentOf, glueShort, fitLabels, mathSpans, runsBy, lineMap };
+  self.satexLayers = { GROUPS, LAYERS, groups, html, state, wire, count, menu, length, SHOW, showClasses, showDefaults, showHtml, indentOf, glueShort, fitLabels, fitChip, mathSpans, runsBy, lineMap };
 })();
