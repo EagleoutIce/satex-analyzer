@@ -5624,9 +5624,13 @@ fn insert_creates(record: &mut Record, analysis: &Analysis, sym: Sym) {
             continue;
         }
         let name = analysis.interner.name(def.name);
-        // A name no document spells as a control word or symbol (`\OT1/cmr/m/n/10`,
-        // a font the selection loaded) is the code's own, like an internal one.
-        let spelled = name.chars().count() == 1 || name.chars().all(char::is_alphabetic);
+        // A name no one can write (`\OT1/cmr/m/n/10`, `\<-6>msam5`: fonts the selection loaded)
+        // is listed in neither kind. Letters, `@`, `_` and `:` can be written, letters alone by anyone.
+        let one = name.chars().count() == 1;
+        if !one && !name.chars().all(|c| c.is_alphabetic() || "@_:".contains(c)) {
+            continue;
+        }
+        let spelled = one || name.chars().all(char::is_alphabetic);
         match analysis.settings.conventions.is_internal(name) || !spelled {
             true => internal.insert(analysis.interner.cs(def.name)),
             false => public.insert(analysis.interner.cs(def.name)),
@@ -6735,7 +6739,12 @@ pub fn explain_at(
             return Err("no control sequence named: give a name such as `\\par`".into());
         }
         let name = crate::engine::tex::bare_name(raw);
-        let Some(sym) = analysis.interner.lookup(name) else { continue };
+        // A lone character written without a backslash is the active character when it is one.
+        let active = (name.len() == raw.len() && name.chars().count() == 1)
+            .then(|| analysis.interner.lookup(&format!("{}{name}", crate::engine::tex::ACTIVE)))
+            .flatten()
+            .filter(|&s| analysis.env.is_defined(s));
+        let Some(sym) = active.or_else(|| analysis.interner.lookup(name)) else { continue };
         let total = analysis.facts.defs.iter().filter(|d| d.name == sym).count();
         if let Some(at) = at {
             let boundary = explain_boundary(analysis, at)?;

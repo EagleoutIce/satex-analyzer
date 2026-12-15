@@ -602,6 +602,18 @@ fn row_end(s: &str) -> usize {
     }
 }
 
+/// The length of the `\verb` (or `\verb*`) text opening `s`, up to its closing delimiter on the line, 0 where none does.
+fn verb_len(s: &str) -> usize {
+    let Some(r) = s.strip_prefix("\\verb") else { return 0 };
+    let r2 = r.strip_prefix('*').unwrap_or(r);
+    let Some(d) = r2.chars().next().filter(|c| !c.is_ascii_alphabetic() && !c.is_whitespace()) else { return 0 };
+    let body = &r2[d.len_utf8()..];
+    match body.find([d, '\n']) {
+        Some(k) if body[k..].starts_with(d) => s.len() - body.len() + k + d.len_utf8(),
+        _ => 0,
+    }
+}
+
 /// Splits the body into rows at `\\`, cells at `&`, outside groups.
 fn body_rows(b: &str, t: &mut Table) {
     let keyed = t.inner.is_some();
@@ -699,6 +711,12 @@ fn body_rows(b: &str, t: &mut Table) {
                 let e = nested.map_or(i + 1, |(_, e)| e);
                 cur.push_str(&b[i..e]);
                 i = e;
+            }
+            // `\verb|x&y|` is one piece: its text is no cell or row end
+            '\\' if verb_len(rest) > 0 => {
+                let n = verb_len(rest);
+                cur.push_str(&rest[..n]);
+                i += n;
             }
             '\\' => {
                 let n = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
@@ -1061,6 +1079,16 @@ mod tests {
         assert_eq!(t.rows[0].cells.len(), 2);
         assert_eq!(t.rows[0].cells[0].text, "{a & b}");
         assert_eq!((t.rows[1].cells[0].span, t.rows[1].cells[0].spec.as_str()), (2, "|c|"));
+    }
+
+    /// `\verb|x&y|` holds a raw `&`: it is text of its cell, as TeX reads it (the bug split the cell there).
+    #[test]
+    fn verb_text_is_no_cell_break() {
+        let t = parse("\\begin{tabular}{ll}\n\\verb|x&y| & \\verb*+a\\\\b+ \\\\\n\\end{tabular}").unwrap();
+        assert_eq!(t.rows.len(), 1);
+        assert_eq!(t.rows[0].cells.len(), 2);
+        assert_eq!(t.rows[0].cells[0].text, "\\verb|x&y|");
+        assert_eq!(t.rows[0].cells[1].text.trim(), "\\verb*+a\\\\b+");
     }
 
     #[test]

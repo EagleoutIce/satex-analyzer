@@ -1021,6 +1021,7 @@ fn expands_lists_no_unknown_value() {
 
 /// What a command's calls leave defined: the public name after the call's
 /// group, the internal one folded apart, the local one inside it not at all.
+/// A name only `\csname` can build (`\f/1`, a font's `\<-6>msam5`) is no one's to write: listed nowhere.
 #[test]
 fn creates_lists_what_the_calls_leave_defined() {
     let analysis = analyze(
@@ -1031,7 +1032,7 @@ fn creates_lists_what_the_calls_leave_defined() {
         record.get(field).and_then(Json::as_array).map_or(vec![], |a| a.iter().map(|v| v.as_str().unwrap()).collect())
     };
     assert_eq!(names("creates"), vec![r"\made"]);
-    assert_eq!(names("creates_internal"), vec![r"\f/1", r"\in@ner"]);
+    assert_eq!(names("creates_internal"), vec![r"\in@ner"]);
 }
 
 /// A kernel macro that took a primitive's name is described as itself,
@@ -1282,4 +1283,15 @@ fn explain_gives_the_comment_or_the_sources_asked() {
     let bare = explain("\\bare");
     assert!(bare[0].get("does").is_none());
     assert!(bare[0]["tried"].as_array().is_some_and(|t| !t.is_empty()), "{bare}");
+}
+
+/// `explain '~'` asks about the character the document writes, the active tie, not the
+/// accent `\~` that a backslash would name. Bug pinned: both were looked up as the name `~`.
+#[test]
+fn a_bare_active_character_is_the_active_one() {
+    let analysis = analyze_kernel(r"\documentclass{article}\begin{document}a~b\end{document}");
+    let tie = explain_one(&analysis, "~");
+    assert_eq!(str_field(&tie, "name"), Some("~"), "{tie:?}");
+    let accent = explain_one(&analysis, r"\~");
+    assert_ne!(str_field(&accent, "name"), Some("~"), "{accent:?}");
 }
