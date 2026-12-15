@@ -629,7 +629,7 @@ pub fn bar(
     let mut said = vec![text.to_string()];
     said.extend(file.map(|(name, path, line)| {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
-        format!("\x1b]8;;{}\x1b\\{name}:{line}\x1b]8;;\x1b\\", crate::project::paths::file_url(&path))
+        format!("\x1b]8;;{}\x1b\\{name}:{line}\x1b]8;;\x1b\\", crate::util::url::file_url(&path))
     }));
     if stage == Stage::Pass(1) {
         said.push(packages_said(packages(Path::new(""))));

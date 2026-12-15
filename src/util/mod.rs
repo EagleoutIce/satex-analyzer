@@ -8,6 +8,7 @@ pub(crate) mod markdown;
 pub mod process;
 pub mod progress;
 pub mod timing;
+pub mod url;
 
 /// `count word`, with an `s` unless the count is one ("1 file", "3 files").
 pub(crate) fn plural(count: usize, word: &str) -> String {
