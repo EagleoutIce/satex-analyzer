@@ -22,6 +22,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 #### Typing in the PDF
 
+- `feat` **The PDF left of the editor, or in a tab of its own.** Flip in the panels' tab row puts the panels left of the editor, and stays. The button ⧉ in the PDF's bar shows the pages in their own tab, which follows every build, marks the cursor's line and goes to the source at a click.
 - `feat` **Locate in PDF.** Alt+click in the editor, or "Locate in PDF" in its right-click menu, scrolls the PDF to that place and marks it, with Follow off too. Without a PDF it compiles first.
 - `fix` **Clicks and selections in the PDF land on what you meant.** A click is read at its own pixel, a click on a reference chooses its key, a click on an index term opens the index manager on it, and a click on a word the bibliography style adds opens that entry. A selection over the words of an `\input` file can be typed over. A click on text set away from where it was written, such as an abstract `\maketitle` sets or a margin line number (lineno, a review copy), goes to its source without waiting for the analysis, and type mode places its caret the same way.
 - `fix` **The PDF keeps its place and its look while you type.** A reload, a slice and its merge back reopen each root's pages where they were read. Typing in a bold title or after an author with `\thanks` no longer jumps or loses its centering. A page that a section heading fills breaks before the heading, as pdfTeX does.
@@ -90,6 +91,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 #### Rules
 
+- `fix` **`low-contrast-color` names each color once.** One pale color on one background is one finding at its first place, with the number of the others. A paper with one orange macro had a finding per use.
+- `fix` **The question about a project's style is asked of its root document.** `satex gui` ran another document of the folder beside the chosen root and asked about its findings. It now opens only the files the root reads.
 - `fix` **Labels in margin and column notes are found.** `\label` and `\cite` in a KOMA `\makenote` no longer lead to false `undefined-reference`, `unused-label` or `unused-bibitem` findings, and point to the note.
 - `fix` **`tagging-without-language` sees a language set later.** A second `\DocumentMetadata{lang=…}`, as classes call it once babel knows the language, counts.
 - `fix` **`package-load-order` leaves the kernel's tagging code alone.** It advised loading `float` before code that always comes first.
@@ -113,6 +116,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **`satex gui` shows the PDF of a project with its own output folder.** With `$out_dir = 'build'` in a `.latexmkrc`, Compile said "the build wrote no PDF" although it had written one. After a failed build, the next good one shows its pages again.
 - `feat` **"Set as root" in `satex gui` stays.** The root is written to `project.root` in the project's `satex.yaml`, made if missing with its comments kept, so a reload and the command line use it too.
+- `fix` **Breakable `tcolorbox`es no longer stall the analysis.** A breakable box after text, or around a wrapped table, a formula or content of unknown height, was followed both as fitting and as broken over pages: thousands of paths, and some documents never ended. It now takes a handful of paths (`page-one-arm` names the assumption). The heights of wrapped table cells and of lines with `$2\times$` are now TeX's.
 - `fix` **`satex gui` shows a finished PDF at once.** While satex built its kernel cache, questions to the language server took all of the browser's connections, and a PDF built in 3 s came up to a minute later.
 - `fix` **A build on the preamble's format gives the PDF LaTeX gives.** After a preamble that ends with `\makeatletter`, `\@title` in the text came out as the word "title". An `[h]` figure could slide to the foot of the first page, and a package's own color stack was lost. The format now keeps all of this or is not used: satex compares characters, registers and parameters with a plain run first. The next build replaces a PDF made with an old format.
 - `fix` **`satex gui` finds the pages of the last `cargo playground`.** It looked only in the checkout its own binary was built in.

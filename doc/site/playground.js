@@ -148,6 +148,10 @@
       next.focus();
     });
     split.onclick = () => pair(!side.classList.contains('beside'));
+    // the panels left of the editor, kept per browser
+    const flip = $('side-flip'), mirror = (on) => { splitEl.toggleAttribute('data-flip', on); flip.setAttribute('aria-pressed', String(on)); set('satex-side-flip', on ? '1' : '0'); };
+    flip.onclick = () => mirror(!splitEl.hasAttribute('data-flip'));
+    mirror(get('satex-side-flip') === '1');
     editorTab.onclick = () => view('editor');
     phone.addEventListener('change', () => show(current()));
     view('editor');
@@ -193,8 +197,10 @@
       divider.setAttribute('aria-valuenow', String(Math.round(f)));
       Object.assign(kept, { split: v, open });
     };
+    // the split is the editor's share, whichever side it stands on
+    const flipped = () => split.hasAttribute('data-flip');
     const at = (x) => {
-      const b = split.getBoundingClientRect(), min = PANES.min * rem(), px = x - b.left;
+      const b = split.getBoundingClientRect(), min = PANES.min * rem(), px = flipped() ? b.right - x : x - b.left;
       if (px < min / 2) return '0%';
       if (b.width - px < min / 2) return '100%';
       const f = clamp(px, min, b.width - min) / b.width;
@@ -205,8 +211,8 @@
     drag(divider, () => 0, (m) => place(at(m.clientX)), (moved) => { if (!moved && split.dataset.fold) place(open); keep(); });
     divider.addEventListener('dblclick', () => { place('50%'); keep(); });
     divider.addEventListener('keydown', (e) => {
-      const f = parseFloat(split.style.getPropertyValue('--split')) || 50;
-      const to = { ArrowLeft: `${clamp(f - 5, 0, 100)}%`, ArrowRight: `${clamp(f + 5, 0, 100)}%`, Home: '0%', End: '100%', Enter: split.dataset.fold ? open : '50%' }[e.key];
+      const f = parseFloat(split.style.getPropertyValue('--split')) || 50, step = flipped() ? -5 : 5;
+      const to = { ArrowLeft: `${clamp(f - step, 0, 100)}%`, ArrowRight: `${clamp(f + step, 0, 100)}%`, Home: '0%', End: '100%', Enter: split.dataset.fold ? open : '50%' }[e.key];
       if (to) { e.preventDefault(); place(to); keep(); }
     });
 
@@ -5820,9 +5826,6 @@
     ranWith = landings;
     // the editor's text as it is now, not the last sync's: `synced = version` below says the server has it
     if (editor && state.file && !(state.file in state.ro)) state.texts[state.file] = editor.text();
-    // The server publishes findings of open files only: a few of the project's inputs too, for the tree's counts.
-    // Another document is analyzed only once opened: a folder of documents would run them all first.
-    for (const n of state.files.filter((n) => !rootable(n)).slice(0, OPEN_AT_START)) open(n, false);
     // the shown file last: the server runs the latest opened first
     open(state.root, false);
     open(state.file, false);
@@ -6761,7 +6764,7 @@
     if (!cached && !pdfTrusted) { pdfStatus.textContent = 'Not built yet: a build may run programs this folder\'s files name. Click Compile to build it.'; return; }
     // a click is answered at once, in the PDF pane: one build at a time, a newer request waits (the newest only) and says so.
     // A build nobody clicked for (auto, on save, after a switch) leaves the open tab alone.
-    if (!cached && !auto && $('play-pdf').hidden) showPanel('play-pdf');
+    if (!cached && !auto && !pdfWatched()) showPanel('play-pdf');
     // a write's loads still being chosen (pdfLater): its text would stop at an undefined name
     // project files still on their way: the build would miss them
     if (!cached && arriving) { $('play-pdf').classList.add('pdf-running'); pdfStatus.textContent = `Fetching ${plural(arriving.left(), 'file')}…`; arriving.done.catch(() => {}).then(() => compile(slice, cached, alone, auto)); return; }
@@ -7081,7 +7084,7 @@
   }
   /** Rebuild per editor key while builds are fast; half-typed `\\name` waits. */
   function pdfLiveEdit() {
-    if (!play.live_editor || !pdf || pdf.slice || pdf.dir !== state.dir || !pdfLive() || $('play-pdf').hidden || state.file in state.ro) return false;
+    if (!play.live_editor || !pdf || pdf.slice || pdf.dir !== state.dir || !pdfLive() || !pdfWatched() || state.file in state.ro) return false;
     if (!document.activeElement?.closest?.('.cm-editor')) return false;
     clearTimeout(pdfAuto.timer);
     pdfAuto.want = false;
@@ -7095,7 +7098,7 @@
     if (pdfNaming() && ((pdfAuto.held ??= performance.now()) > performance.now() - 1500 || pdfListing())) { pdfAuto.timer = setTimeout(pdfAutoNow, TYPE_MS); return; }
     pdfAuto.held = null;
     // paused while the PDF is not shown: the build waits for its tab (`satex-pdf-shown`)
-    if (!pdfAuto.want || $('play-pdf').hidden) return;
+    if (!pdfAuto.want || !pdfWatched()) return;
     pdfAuto.want = false;
     if (pdfAuto.on && !pdfButtons[0].disabled) compile(false, false, null, true);
   }
@@ -7259,6 +7262,92 @@
     clearTimeout(pdfSpotTimer);
     pdfSpotTimer = setTimeout(() => { try { sessionStorage.setItem('satex-pdf-spots', JSON.stringify([...pdfSpots].slice(-20))); } catch {} }, 300);
   }, true);
+  /** The pages in a tab of their own (`pdf-pop`): drawn from here at each build, a page with the same content left as
+   * it is, so the tab keeps its place. A click there goes to the source, a link is followed, the cursor's line is marked. */
+  const pdfPop = (() => {
+    /** @type {any} */
+    let win = null;
+    let near = null;
+    const on = () => !!win && !win.closed, all = () => [...win.document.querySelectorAll('.page')];
+    const shown = (n) => pdf.pagekeys?.[n - 1] ?? `build ${pdf.gen}`;
+    async function draw(el) {
+      const n = +el.dataset.page, key = shown(n), view = pdfViewer;
+      if (el.__key === key || el.__due === key) return;
+      el.__due = key;
+      try {
+        const img = Object.assign(win.document.createElement('img'), { alt: `page ${n}`, src: view ? await view.drawUnseen(n) : pdf.blobs?.[pdf.pages[n - 1]] ?? `${COMPILE}/${pdf.base}${pdf.pages[n - 1]}` });
+        await img.decode();
+        const old = el.querySelector('img');
+        // a newer build came meanwhile: its own draw is under way
+        if (el.__due !== key) return URL.revokeObjectURL(img.src);
+        old ? old.replaceWith(img) : el.prepend(img);
+        if (old) URL.revokeObjectURL(old.src);
+        el.__key = key;
+      } catch { /* the build was replaced while the page was drawn: the new one draws it */ }
+      if (el.__due === key) el.__due = null;
+    }
+    function show() {
+      if (!on() || !pdf || pdf.slice) return;
+      const list = win.document.querySelector('main'), sizes = pdfViewer?.sizes ?? pdf.pages ?? [];
+      win.document.title = `${pdf.pdf ?? 'PDF'}, SaTeX`;
+      const sample = pdfBody.querySelector('.pdf-page img');
+      list.style.setProperty('--paper', sample ? getComputedStyle(sample).filter : 'none');
+      for (const el of all().slice(sizes.length)) { near.unobserve(el); el.remove(); }
+      sizes.forEach((s, i) => {
+        let el = list.children[i];
+        if (!el) { el = win.document.createElement('div'); el.className = 'page'; el.dataset.page = String(i + 1); list.append(el); near.observe(el); }
+        if (Array.isArray(s)) el.style.aspectRatio = `${s[0]} / ${s[1]}`;
+        if (el.__near) draw(el);
+      });
+    }
+    /** Marks `rects` (bp) of the cursor's line; `go`: scrolls there. */
+    function mark(rects, go) {
+      if (!on()) return;
+      win.document.querySelectorAll('.mark').forEach((m) => m.remove());
+      for (const r of rects) {
+        const el = all()[r.page - 1], [w, h] = sizeOf(r.page);
+        el?.insertAdjacentHTML('beforeend', `<div class="mark" style="left:${r.l / w * 100}%;top:${r.t / h * 100}%;width:${(r.r - r.l) / w * 100}%;height:${(r.d - r.t) / h * 100}%"></div>`);
+      }
+      if (go) win.document.querySelector('.mark')?.scrollIntoView({ block: 'center' });
+    }
+    /** Page `n`'s size in bp. */
+    const sizeOf = (n) => {
+      const s = pdfViewer?.sizes?.[n - 1], img = s ? null : all()[n - 1]?.querySelector('img');
+      return (s ?? [img?.naturalWidth || 1, img?.naturalHeight || 1]).map((v) => v * 72 / pdf.dpi);
+    };
+    function click(e) {
+      const el = e.target.closest('.page');
+      if (!el || !pdf) return;
+      const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, n = +el.dataset.page, [w, h] = sizeOf(n);
+      const link = (pdf.linkList ?? []).find((l) => l.page === n && x >= l.rect[0] && x <= l.rect[0] + l.rect[2] && y >= l.rect[1] && y <= l.rect[1] + l.rect[3]);
+      if (link?.uri) win.open(link.uri, '_blank', 'noopener');
+      else if (link?.to) { const to = all()[link.to.page - 1]; if (to) win.scrollTo({ top: to.offsetTop + (link.to.y ?? 0) * to.offsetHeight - 16 }); }
+      else pdfGo(n, x * w, y * h, pdfWordUnder(n, x * w, y * h));
+    }
+    function open() {
+      win = window.open('', 'satex-pdf');
+      if (!win) return toast('The browser blocked the new tab: allow pop-ups for this page');
+      win.document.open();
+      win.document.write(`<!doctype html><html lang="en"><meta charset="utf-8"><title>PDF, SaTeX</title><style>
+        body { margin: 0; background: #52565c; font: 14px system-ui, sans-serif; } main { display: grid; gap: 14px; justify-content: center; padding: 14px; }
+        .page { position: relative; width: min(60rem, 100vw - 28px); background: #fff; box-shadow: 0 1px 6px #0006; filter: var(--paper, none); cursor: pointer; } .page img { display: block; width: 100%; }
+        .mark { position: absolute; background: #ffd54a66; pointer-events: none; } .gone { position: fixed; inset: auto 0 0; margin: 0; padding: .6rem; text-align: center; background: #222; color: #fff; }
+        </style><main></main></html>`);
+      win.document.close();
+      near = new win.IntersectionObserver((seen) => { for (const e of seen) { e.target.__near = e.isIntersecting; if (e.isIntersecting) draw(e.target); } }, { rootMargin: '800px' });
+      win.document.querySelector('main').addEventListener('click', click);
+      win.focus();
+      show();
+      // the build that waited for the pages to be seen, or the first one
+      if (!pdf?.pdf && !pdfBusy) compile();
+      else dispatchEvent(new Event('satex-pdf-shown'));
+    }
+    addEventListener('pagehide', () => { if (on()) win.document.body.insertAdjacentHTML('beforeend', '<p class="gone">The editor\'s tab was closed or reloaded: these pages follow no build. Pop the PDF out again there.</p>'); });
+    $('pdf-pop').onclick = open;
+    return { on, show, mark };
+  })();
+  /** Whether the PDF is looked at, in the pane or in its own tab. */
+  const pdfWatched = () => !$('play-pdf').hidden || pdfPop.on();
   /** The build `pdf` in the pane. `keep`: a new build of the shown project replaces the last one's pages in place:
    * the page list and each page's element stay, with the last image and the layers on it, until the page's new image
    * is drawn and decoded off screen and swapped in (pdfDrawNext, pdfPageSwap). No page is blank, dimmed or made anew
@@ -7352,6 +7441,7 @@
     pdfUndoWire();
     pdfDatedMark();
     pdfBody.querySelectorAll('.pdf-frame').forEach((f) => pdfStep(f, +f.dataset.step));
+    pdfPop.show();
     const pagesNow = pdfBody.querySelector('.pdf-pages');
     // the words are there (find, typing): a browser build learns them after its first pages
     if (pdf.wordList) pagesNow.dataset.words = '';
@@ -7600,7 +7690,7 @@
     if (other && !pdfLocating) { pdfLocating = true; compile(); return; }
     pdfLocating = false;
     if (other) return;
-    if ($('play-pdf').hidden) showPanel('play-pdf');
+    if (!pdfWatched()) showPanel('play-pdf');
     if (pdfView !== 'pages') { pdfView = 'pages'; pdfViewShow(); }
     // once the pane is laid out
     requestAnimationFrame(() => { if (!pdfFollow(true, true)) toast('This line sets nothing in the PDF'); });
@@ -7623,6 +7713,7 @@
     // a line that sets nothing (a blank line, a comment) is marked by the nearest line above that does
     let rects = [];
     for (let l = line; l > 0 && l > line - 8 && !rects.length; l--) rects = pdfRects(state.file, l);
+    pdfPop.mark(rects, go || !again && moved);
     // a line that closes a frame or a float sets all of it: one lighter tint around all of it
     const coarse = rects.length > 8;
     // the word at the cursor, its n-th occurrence in the line the n-th among the marked rows' words
@@ -7649,7 +7740,7 @@
     }
     // shown a moment: it fades once the cursor rests, so no later change (a redrawn page, a new build) leaves it stale
     if (first) pdfMarkTimer = setTimeout(() => { pdfBody.querySelectorAll('.pdf-mark').forEach((m) => m.classList.add('fade')); pdfMarkTimer = setTimeout(pdfMarksOff, 400); }, go ? 3000 : 1500);
-    return !!first;
+    return !!first || pdfPop.on() && !!rects.length;
   }
   /** The source of a point on a page: the nearest record of the project's files, one line above another counting more.
    * Boxes carry the line where they closed, so only the points TeX set count. Over a word, only those on its row. */
@@ -13720,6 +13811,10 @@
     if (!files) return;
     writtenFiles = files;
     readFiles = read ?? readFiles;
+    // The server publishes findings of open files only: the inputs this root read are opened too, for the tree's counts.
+    // A file of another document in the folder is not: its whole document would run for it.
+    const took = new Set((read ?? []).map((r) => String(r.path ?? r.file)));
+    for (const n of state.files.filter((n) => !rootable(n) && [...took].some((p) => p === n || p.endsWith(`/${n}`))).slice(0, OPEN_AT_START)) open(n, false);
     libraries = loads ?? libraries;
     kernelDate = project?.[0]?.kernel ?? kernelDate;
     writtenShow();

@@ -314,4 +314,18 @@ export default [
       { js: "(() => { const a = document.querySelector('.pdf-mark.word').getBoundingClientRect(), b = document.querySelector('.pdf-pages').getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom ? 'in view' : 'out of view'; })()" }],
     expect: [{ js: /^in view$/ }],
     steps: `three pages, built, Follow off, the logs shown; ${how} on the third page's text: the pages shown, its word marked and in view` })),
+  // user 2026-12-15: the PDF left of the editor
+  { kind: 'user', name: 'u-flip-panes', source: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n',
+    do: [{ do: { press: { sel: '#side-flip' } } }, { wait: 300 },
+      { js: "(() => { const x = (s) => document.querySelector(s).getBoundingClientRect(); const a = x('.side-pane'), d = x('#play-divider'), e = x('.play-split > .pane:first-child'); return a.right <= d.left + 1 && d.right <= e.left + 1 && a.width > 200 && e.width > 200 ? 'panels left' : [a.left, d.left, e.left].join(); })()" }],
+    expect: [{ js: /^panels left$/ }],
+    steps: 'Flip: the panels stand left of the editor, the divider between' },
+  // user 2026-12-15: the PDF in a tab of its own, which follows the builds while the pane shows another panel
+  { kind: 'user', name: 'u-pdf-own-tab', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\end{document}\n',
+    do: [{ settle: true }, { js: "(() => { const open = window.open; window.open = (...a) => (window.__pop = open.apply(window, a)); document.getElementById('pdf-pop').click(); return !!window.__pop; })()" },
+      { wait: 1500 }, { do: { press: { sel: '.side-tabs [data-panel=play-explain]' } } },
+      { text: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\newpage\nThird page.\n\\end{document}\n' }, { wait: 500 }, { key: 's', ctrl: true }, { wait: 6000 },
+      { js: "(() => { const p = [...window.__pop.document.querySelectorAll('.page')], said = `${p.length} pages, ${p.filter((e) => e.querySelector('img')?.naturalWidth).length} drawn`; window.__pop.close(); return said; })()" }],
+    expect: [{ js: /^3 pages, [123] drawn$/ }],
+    steps: 'two pages built; the PDF popped out, the pane on Explain; a third page written, Ctrl+S: the tab shows three pages' },
 ];

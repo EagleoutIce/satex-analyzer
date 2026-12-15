@@ -101,11 +101,12 @@ const satexTex = (() => {
   }
   const png = (canvas: HTMLCanvasElement) => new Promise<Blob>((done) => canvas.toBlob((b) => done(b!), 'image/png'));
   /** A page as a PNG blob at `DPI`. */
-  async function draw(page: PdfPage) {
+  /** `unseen`: this tab may be in the background, where the display intent waits for animation frames that never come. */
+  async function draw(page: PdfPage, unseen = false) {
     const viewport = page.getViewport({ scale: DPI / BP_PER_INCH }), canvas = document.createElement('canvas');
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
+    await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, intent: unseen ? 'print' : 'display' }).promise;
     return png(canvas);
   }
   /** A page's raster images as `[l, t, r, d]` in bp from the top left: each image's unit square under the
@@ -176,6 +177,8 @@ const satexTex = (() => {
       sizes, pagelabels: (labels ?? []).map((label, index) => ({ index, label: { '/P': label } })),
       /** Page `n` as a PNG URL at `DPI`. */
       draw: async (n: number) => { const p = await page(n), blob = await draw(p); rasters.set(n, await rastersOf(lib, p).catch(() => [])); p.cleanup(); return URL.createObjectURL(blob); },
+      /** The same for a page shown in another tab (pdfPop). */
+      drawUnseen: async (n: number) => URL.createObjectURL(await draw(await page(n), true)),
       /** Page `n`'s raster images (rastersOf), once it was drawn. */
       images: (n: number) => rasters.get(n) ?? [],
       /** Page `n`'s text runs in bp from the top left: baseline `y`, `size`, and `font`, the family pdf.js loaded the
