@@ -7,18 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-### Playground
-
-- `fix` **Ctrl+B or Ctrl+I over bold or italic words in the PDF takes the style off.** The page refused it as deleting the command.
-- `fix` **The grid button of a TikZ picture shows its grid when the node at the origin is turned or scaled.** It did nothing.
-- `fix` **A math alignment's code lens says "Edit alignment…".** `align` said "Edit table…".
-- `fix` **The table dialog's preview sets a `p{…}` column in any unit.** Only centimetres were read.
-
-- `fix` **The bibliography date check refuses months such as `2020-13`.** Only full days were checked.
-- `fix` **"Add entry" in the glossary, index and bibliography managers is a button.** It opens the empty form in the detail pane, as an entry does, and Save writes the new entry.
-- `fix` **The image dialog flags a size without a unit.** `width=5` was written as typed and failed in LaTeX.
-- `fix` **Length fields read units as TeX does.** `12PT`, `1,5cm`, `1truecm` and `--2cm` were refused, `px` had no size and a length past TeX's 16383.99998pt passed.
-
 ## v0.2.8 (2026-12-14)
 
 ### Documents of others
@@ -56,6 +44,17 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Editor
 
 - `fix` **Findings for a document of another repository.** The server sent none for a document opened without a folder, or in a workspace's second folder, when its git repository was not the first one.
+
+### Playground
+
+- `fix` **Ctrl+B or Ctrl+I over bold or italic words in the PDF takes the style off.** The page refused it as deleting the command.
+- `fix` **The grid button of a TikZ picture shows its grid when the node at the origin is turned or scaled.** It did nothing.
+- `fix` **A math alignment's code lens says "Edit alignment…".** `align` said "Edit table…".
+- `fix` **The table dialog's preview sets a `p{…}` column in any unit.** Only centimetres were read.
+- `fix` **The bibliography date check refuses months such as `2020-13`.** Only full days were checked.
+- `fix` **"Add entry" in the glossary, index and bibliography managers is a button.** It opens the empty form in the detail pane, as an entry does, and Save writes the new entry.
+- `fix` **The image dialog flags a size without a unit.** `width=5` was written as typed and failed in LaTeX.
+- `fix` **Length fields read units as TeX does.** `12PT`, `1,5cm`, `1truecm` and `--2cm` were refused, `px` had no size and a length past TeX's 16383.99998pt passed.
 
 ### The build on a terminal
 
