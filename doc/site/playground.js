@@ -1175,11 +1175,24 @@
     return hit;
   }
 
+  /** Tab and Shift+Tab in an editor: `first` (a completion) or an indent, so the focus stays in the text. Lines selected
+   * move by basicSetup's own commands (Ctrl+], Ctrl+[), else `unit` goes in at the caret. Escape, then Tab leaves the editor. */
+  function tabKeys(view, unit, first) {
+    const own = (key, v) => v.state.facet(view.keymap).flat().find((b) => b.key === key)?.run(v) ?? false;
+    const indent = (v) => {
+      if (v.state.readOnly) return false;
+      if (v.state.selection.ranges.some((r) => !r.empty)) return own('Mod-]', v);
+      v.dispatch(v.state.update(v.state.replaceSelection(unit), { scrollIntoView: true, userEvent: 'input' }));
+      return true;
+    };
+    return view.keymap.of([{ key: 'Tab', run: (v) => first(v, () => indent(v)) || indent(v), shift: (v) => !v.state.readOnly && (own('Mod-[', v), true) }]);
+  }
+
   async function codemirror(parent, text) {
     const [{ EditorView, basicSetup }, language, lint, ac, view, st, { oneDark }, tex] = [...await EDITOR, await self.siteTex()];
     /** Tab takes the completion list's item; right after `\\name` before the list shows (typed fast) it asks for the list
      * and takes its first item once it comes, the focus kept in the editor (Tab moved it away, the keys after it lost). */
-    const tabCompletes = (v) => {
+    const tabCompletes = (v, indent) => {
       if (ac.completionStatus(v.state) === 'active') return ac.acceptCompletion(v);
       const { head, empty } = v.state.selection.main, line = v.state.doc.lineAt(head), before = line.text.slice(0, head - line.from);
       if (!empty) return false;
@@ -1191,6 +1204,8 @@
       const place = cmd ? '\\' : placeAt(before.slice(0, before.length - word.length)), item = place && word && rank(kept ?? (place === 'end' ? endItems(v.state.doc.toString(), head - word.length) : keptFor(place)) ?? [], word, !!cmd && inMath(v.state.sliceDoc(Math.max(0, head - 20000), head), Math.min(head, 20000) - word.length - 1)).find((i) => i.label.toLowerCase().includes(word.toLowerCase()));
       if (item) {
         const from = head - word.length, a = cmd ? commandApply(item) : itemApply(item);
+        // written out already: nothing to complete
+        if (a === word) { ac.closeCompletion(v); return false; }
         if (typeof a === 'function') a(v, null, from, head); else v.dispatch({ changes: { from, to: head, insert: a }, selection: { anchor: from + a.length }, userEvent: 'input.complete' });
         ac.closeCompletion(v);
         return true;
@@ -1198,7 +1213,8 @@
       if (!cmd) return false;
       if (!ac.completionStatus(v.state)) ac.startCompletion(v);
       // a key typed meanwhile cancels: the list would take a name the person typed on
-      const t0 = performance.now(), doc = v.state.doc, tick = () => { const s = ac.completionStatus(v.state); if (v.state.doc !== doc) return; if (s === 'active') ac.acceptCompletion(v); else if (s === 'pending' || performance.now() - t0 < 1500) setTimeout(tick, 30); };
+      // no list came: the tab typed
+      const t0 = performance.now(), doc = v.state.doc, tick = () => { const s = ac.completionStatus(v.state); if (v.state.doc !== doc || v.state.selection.main.head !== head) return; if (s === 'active') ac.acceptCompletion(v); else if (s === 'pending' || performance.now() - t0 < 300) setTimeout(tick, 30); else indent(); };
       tick();
       return true;
     };
@@ -1693,7 +1709,7 @@
         if (c.doc) span.append(Object.assign(document.createElement('span'), { className: 'cm-doc', textContent: c.doc }));
         return span;
       } }, { position: 20, render: (c) => c.symbol ? Object.assign(document.createElement('span'), { className: 'cm-math-symbol', innerHTML: c.symbol }) : null }] }),
-        linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), view.keymap.of([{ key: 'Tab', run: tabCompletes }]),
+        linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), tabKeys(view, '\t', tabCompletes),
         EditorView.updateListener.of(smartWrap),
         EditorView.updateListener.of((u) => { if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
     });
@@ -4631,7 +4647,7 @@
         v.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
       };
       yamlLint = (v) => lint.forceLinting(v);
-      yamlView = new EditorView({ parent: $('cfg-yaml-ed'), doc: configYamlOf({ ...yamlDefaults(keys), ...configSet }), extensions: [basicSetup, mode, language.syntaxHighlighting(highlighter), ac.autocompletion({ override: [complete] }), hover, found,
+      yamlView = new EditorView({ parent: $('cfg-yaml-ed'), doc: configYamlOf({ ...yamlDefaults(keys), ...configSet }), extensions: [tabKeys(view, '  ', ac.acceptCompletion), basicSetup, mode, language.syntaxHighlighting(highlighter), ac.autocompletion({ override: [complete] }), hover, found,
         lint.linter(check, { delay: 250 }), EditorView.updateListener.of((u) => { if (u.docChanged && !yamlSetting) yamlChanged(); })] });
       return yamlView;
     } catch (e) { console.warn('settings YAML editor:', e); return null; }

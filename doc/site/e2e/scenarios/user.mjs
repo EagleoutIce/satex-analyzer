@@ -340,6 +340,14 @@ export default [
       { js: "(() => { const k = JSON.parse(localStorage.getItem('satex-panes')); return k.back === k.split && typeof k.open === 'object' ? 'kept apart' : JSON.stringify(k); })()" }],
     expect: [{ js: /^kept apart$/ }],
     steps: 'the divider moved by a key: its place and the open sections are stored apart' },
+  // user 2026-12-15: Tab with nothing to complete moved the focus out of the editor
+  { kind: 'user', name: 'u-tab-enters-a-tab', source: '\\documentclass{article}\n\\begin{document}\nOne word\nTwo words\n\\end{document}\n',
+    do: [{ editor: 'word', before: true }, { key: 'Tab' }, { type: 'Quokka' },
+      { js: "(() => { const V = document.querySelector('.cm-content').cmTile.view, t = V.state.doc.toString(); window.__tab = /^One \\tQuokkaword$/m.test(t) && V.hasFocus ? 'tab' : 'no tab: ' + t; V.dispatch({ selection: { anchor: t.indexOf('One'), head: t.indexOf('words') } }); })()" },
+      { key: 'Tab' }, { js: "window.__tab += /^\\s+One[^]*^\\s+Two/m.test(document.querySelector('.cm-content').cmTile.view.state.doc.toString()) ? ', in' : ', not in'" },
+      { chord: 'Tab', mods: 8 }, { js: "(() => { const V = document.querySelector('.cm-content').cmTile.view; return window.__tab + (/^One[^]*^Two/m.test(V.state.doc.toString()) && V.hasFocus ? ', out' : ', not out'); })()" }],
+    expect: [{ js: /^tab, in, out$/ }],
+    steps: 'Tab before "word", then "Quokka": a tab and the keys after it; two lines selected: Tab indents both, Shift+Tab takes it back, the focus stays' },
   // user 2026-12-15 (the typing video): text typed into a list just inserted showed at the next build only
   { kind: 'user', name: 'u-empty-item-echo', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nIt converges.\n\n\\begin{itemize}\n  \\item \n\\end{itemize}\n\nThe end.\n\\end{document}\n', word: { word: 'converges.' },
     do: [{ settle: true }, { js: "(() => { const V = document.querySelector('.cm-content').cmTile.view, at = V.state.doc.toString().indexOf('item ') + 5; V.dispatch({ selection: { anchor: at } }); V.focus(); })()" }, { wait: 300 },
