@@ -7,10 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **A document with a space in its file name no longer raises "Missing \begin{document}".** `\jobname` is quoted as TeX Live does, so `\input{\jobname.aux}` reads one file.
-- `fix` **An unknown request to the language server gets `MethodNotFound`.** It was answered as an internal error.
-- `fix` **The playground's failed build says how `satex compile` ended.** A build killed by a signal showed "exit undefined".
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -159,6 +155,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **`satex compile` without TeX on the PATH says so.** Before: "cannot run pdflatex: No such file or directory (os error 2)".
 - `fix` **`satex cache show NAME` of an uncached package names only that package.**
 - `fix` **The inspection commands print what they mean.** `query exports` listed control characters and U+FFFD as names, `query trace` named a file step `\article` or `\`, `query letters` hid its `char` column, and `summary --no-config` still read and warned about satex.yaml. Tables keep 24 columns for a name, a filter's `name` matches with or without the backslash, a `(` in a filter value says to quote it, an empty `explain` name and a `controls` name that governs nothing are answered.
+- `fix` **A document with a space in its file name no longer raises "Missing \begin{document}".** `\jobname` is quoted as TeX Live does, so `\input{\jobname.aux}` reads one file.
+- `fix` **An unknown request to the language server gets `MethodNotFound`.** It was answered as an internal error.
+- `fix` **The playground's failed build says how `satex compile` ended.** A build killed by a signal showed "exit undefined".
 - `feat` **Smaller changes.** `missing-dependency` and `unused-dependency` say when the dependency file is not satex's to edit.
 - `docs` **The compile benchmarks are linked, not quoted.**
 
