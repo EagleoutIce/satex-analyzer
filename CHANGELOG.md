@@ -7,6 +7,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **A + click on a TikZ line shows the new bend point.** Its grip stands there until the build shows it.
 - `fix` **Arrows meet turned nodes.** Anchors of a rotated node turn with it, and a concave tip (Stealth) no longer shows the line through its notch.
 
 ## v0.2.8 (2026-12-14)

@@ -9422,6 +9422,14 @@
     tikzClear('.pdf-tikz-landing');
     if ((pdf?.version ?? -1) >= tikzLanding.version || performance.now() > tikzLanding.until) { tikzLanding = null; return; }
     for (const [p, cls, dx, dy, label] of tikzLanding.marks) tikzMark(p, `${cls} pdf-tikz-landing`, dx, dy, label);
+    // a new bend point's grip, where the click put it
+    for (const { page, at } of tikzLanding.bends ?? []) {
+      const img = pdfImg(page);
+      if (!img?.naturalWidth) continue;
+      const [pw, ph] = pageSize(img), el = Object.assign(document.createElement('span'), { className: 'pdf-tikz-bend pdf-tikz-landing', title: 'The new bend point: the build shows it soon' });
+      el.style.cssText = `left:${at[0] / pw * 100}%;top:${at[1] / ph * 100}%`;
+      img.parentElement.append(el);
+    }
   }
   /** The page point of a pointer event over a page: [page, x, y, bp per screen px, img]; null off the pages. */
   function tikzPoint(e) {
@@ -9670,7 +9678,7 @@
     }
     const [pw, ph] = pageSize(img), el = Object.assign(document.createElement('span'), { className: 'pdf-tikz-add', textContent: '+', title: 'Add a bend point here (or drag the line)' });
     el.style.cssText = `left:${best.q[0] / pw * 100}%;top:${best.q[1] / ph * 100}%`;
-    el.__add = { s: { e: h.e, k: h.k, a: s.a, b: s.b }, at: best.q, px: pt[3] };
+    el.__add = { s: { e: h.e, k: h.k, a: s.a, b: s.b }, at: best.q, px: pt[3], page: s.page };
     img.parentElement.append(el);
   }
   pdfBody.addEventListener('pointerdown', (e) => {
@@ -9678,9 +9686,11 @@
     if (!el) return;
     e.preventDefault(); e.stopPropagation();
     pdfSelEnd = performance.now();
-    const { s, at, px } = el.__add, c = tikzCoordOf(s.e, at, [s.a, s.b], 4 * px, e), text = editor.text(), now = c && TM.bendAdd(text.slice(s.e.from, s.e.to), s.k, c.text);
+    const { s, at, px, page } = el.__add, c = tikzCoordOf(s.e, at, [s.a, s.b], 4 * px, e), text = editor.text(), now = c && TM.bendAdd(text.slice(s.e.from, s.e.to), s.k, c.text);
     tikzClear('.pdf-tikz-add');
-    if (now) paWrite(text, [{ from: s.e.from, to: s.e.to, now }]);
+    if (!now) return;
+    // the grip stays where the point went until the build shows it
+    paWrite(text, [{ from: s.e.from, to: s.e.to, now }]).then((ok) => { if (ok) { tikzLanding = { marks: [], bends: [{ page, at: c.at }], version, until: performance.now() + 20000 }; tikzLandingDraw(); } });
   }, true);
   /** Page point `[x, y]` (bp) in path `e`'s picture as written: `1.5,2` in its convention, aligned with `near` (points
    * within `tol` bp share their x or y; Shift: not), on the grid with Ctrl; and where that lands on the page. */

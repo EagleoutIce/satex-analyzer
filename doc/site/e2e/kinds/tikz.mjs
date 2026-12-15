@@ -218,6 +218,25 @@ export async function tikz(p, sc) {
       } catch (e) { r.fails.push(String(e.message)); }
       results.push(r);
     }
+    // a click on the + shows the new bend point's grip at once (the build follows later), not only at the next hover
+    {
+      const r = { name: 'plus-click-lands', fails: [], info: {} };
+      try {
+        const [x, y] = await between('source', 'run')();
+        await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 40, y: y + 40 });
+        await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        if (!await p.until(`document.querySelector('.pdf-tikz-add')`, 3000)) r.fails.push('no + on the hovered line');
+        else {
+          const q = await p.eval(`(() => { const b = document.querySelector('.pdf-tikz-add').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+          await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: q[0], y: q[1], button: 'left', clickCount: 1 });
+          await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: q[0], y: q[1], button: 'left', clickCount: 1 });
+          if (!await p.until(`document.querySelector('.pdf-tikz-bend')`, 3000)) r.fails.push('no grip after the + click');
+          await undo(p);
+          await build(p);
+        }
+      } catch (e) { r.fails.push(String(e.message)); }
+      results.push(r);
+    }
     // bend points: a drag on the path adds one (its glow and grip on hover), a right click on it removes it or makes a curve
     {
       const r = { name: 'bend-drag', fails: [], info: {} };
