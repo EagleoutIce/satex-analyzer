@@ -1542,7 +1542,7 @@
       const sel = v.state.selection.main, r = self.satexRefactor.keyEdit(v.state.doc.toString(), sel.from, sel.to, act);
       if (!r) return false;
       e.preventDefault();
-      v.dispatch({ changes: { from: r.edit.from, to: r.edit.to, insert: r.edit.now }, selection: { anchor: r.caret }, userEvent: 'input' });
+      v.dispatch({ changes: { from: r.edit.from, to: r.edit.to, insert: r.edit.now }, selection: { anchor: r.anchor ?? r.caret, head: r.caret }, userEvent: 'input' });
       return true;
     } });
     const closeEnvironment = view.EditorView.inputHandler.of((v, from, to, text) => {
@@ -5496,7 +5496,7 @@
   $('play-editor').addEventListener('scroll', () => { scratchBubbleEl.hidden = true; }, true);
   async function start() {
     sync();
-    const a = argv();
+    const a = argv(), ex = state.example;
     button.disabled = true;
     status.textContent = 'running…';
     delete status.dataset.done;
@@ -5506,6 +5506,8 @@
       const need = unlanded(wanted_(named(projectTexts()), state.kernel, true));
       if (need.length) await land(need);
       const data = await runCommand({ type: 'run', args: a, edits: edits(), cwd: state.dir });
+      // another example opened meanwhile: its own run owns the bar and the output
+      if (state.example !== ex) return;
       const lacking = unlanded(missing(data.lines.map(([, t]) => plain(t)), true));
       // a run that lacked a package is never shown: it runs again once that is in
       if (lacking.length && await land(lacking)) return start();
@@ -5988,6 +5990,9 @@
     if (!await restart()) return;
     args.value = command ?? commandOf(ex);
     outBox.hidden = true;
+    // the last console command's result belongs to the example left
+    act.rest = READY;
+    if (!['ready', 'error'].includes(status.dataset.done)) { status.textContent = restLine(); status.dataset.done = 'ready'; }
     if (!plainLint()) start();
   }
   /** The menu entry that makes a TeX file the root. */
@@ -6231,8 +6236,8 @@
       if (state.root === name) { state.root = to; redraw(); await restart(); } else { redraw(); open(state.file, false); analyze(); }
     });
   }
-  /** Deletes a file: the first click asks, the second within a few seconds deletes. */
-  async function deleteFile(name, button) {
+  /** Deletes a file: the first call (row button or menu) turns the row's button into "delete?", the second within a few seconds deletes. */
+  async function deleteFile(name, button = [...treeBox.querySelectorAll('.file[data-name]')].find((r) => r.dataset.name === name)?.querySelector('.tact[data-act=delete]')) {
     const bin = !state.files.includes(name);
     if (!bin && state.files.length < 2) return toast('A project keeps at least one file');
     if (button && !button.classList.contains('sure')) {

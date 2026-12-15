@@ -31,6 +31,8 @@ export default [
   { kind: 'typeundo', name: 'type-undo-redo', word: 'world', steps: 'hello.tex, Typeset; click "world", K; Ctrl+Z: gone; Ctrl+Shift+Z: back; Ctrl+Z, J: J types' },
   // sweep 2026-12-15: findings arriving while a file name was typed redrew the tree and committed half the name
   { kind: 'namebox', name: 'name-box-survives-findings', steps: 'hello.tex; New file…, type half a name before the first findings arrive: the box keeps it, Enter adds the whole name' },
+  // sweep 2026-12-15: the menu's Delete removed a file at once, the row's button asked first
+  { kind: 'deletemenu', name: 'delete-menu-asks', steps: 'thesis.tex; context menu of chapter.tex, Delete: the file stays, its row asks "delete?"; click it: gone' },
   // sweep 2026-11-19: a click on a line number left the focus on the scroller, the next keys went nowhere
   { kind: 'gutterkey', name: 'gutter-click-keys', line: 3, steps: 'hello.tex; click line number 3, press W: W starts line 3' },
   // sweep 2026-11-19: a fix of chapter.tex from thesis.tex left the caret at the top, the note did not say where
@@ -42,6 +44,9 @@ export default [
   // sweep 2026-12-15: two settings changed in one frame, the first was lost
   { kind: 'cfgrace', name: 'settings-two-changes',
     steps: 'Settings > Playground; change font_size and flip lenses at once: both are kept' },
+  // sweep 2026-12-15: the status bar kept a console command's result after another example opened
+  { kind: 'stalestatus', name: 'status-after-example-switch',
+    steps: 'macros.tex (runs explain, status "explain · exit 0"), then spacing.tex: the bar no longer names that command' },
   // user 2026-11-24: the finding card under a resting pointer flickered as runs came and went (each rewrote it)
   { kind: 'hoversteady', name: 'hover-finding-steady', line: 3, word: 'section',
     steps: 'hello.tex; rest the pointer on \\section of line 3 (already-defined) while three runs come and go: the card never hides or redraws its text; it offers Ignore here and Ignore rule' },

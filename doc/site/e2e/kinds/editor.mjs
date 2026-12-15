@@ -190,6 +190,19 @@ export async function cfgrace(p, sc) {
   return res;
 }
 
+/** `stalestatus`: the status bar keeps no console result of the example left (macros.tex runs `explain`, spacing.tex
+ * only lints: its bar once still read "explain · exit 0"). */
+export async function stalestatus(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} };
+  const quiet = () => p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
+  await started(p);
+  for (const ex of ['hello.tex', 'macros.tex', 'runaway.tex']) { await example(p, ex); await quiet(); await sleep(500); }
+  const bar = await p.eval(`document.getElementById('play-status').textContent`);
+  res.info = { bar };
+  if (/exit \d/.test(bar)) res.fails.push(`status after the switch: ${bar}`);
+  return res;
+}
+
 /** `fixfile`: in example `example`, the Findings panel's Fix of the finding that reads `finding` edits only another
  * file: that file is shown with the caret on the edited line (`line` in it), the note names the file. */
 export async function fixfile(p, sc) {
@@ -243,6 +256,28 @@ export async function namebox(p, sc) {
   await sleep(500);
   const names = await p.eval(`[...document.querySelectorAll('#play-files-tree .file')].map((e) => e.dataset.name).join(' ')`);
   if (!/(^| )whole\.tex( |$)/.test(names)) res.fails.push(`whole.tex not added: ${J(names)}`);
+  return res;
+}
+
+/** `deletemenu`: Delete in a file's context menu asks like the row's button does: the file stays and the row shows
+ * "delete?", a second click deletes. Pins the menu removing the file at once. */
+export async function deletemenu(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} };
+  await started(p);
+  await example(p, 'thesis.tex');
+  const names = () => p.eval(`[...document.querySelectorAll('#play-files-tree .file')].map((e) => e.dataset.name)`);
+  const victim = (await names()).find((n) => n !== 'thesis.tex' && n.endsWith('.tex'));
+  if (!victim) { res.fails.push('setup: no second .tex file'); return res; }
+  await p.eval(`(() => { const r = [...document.querySelectorAll('#play-files-tree .file')].find((e) => e.dataset.name === ${J(victim)}); const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.x + 10, clientY: b.y + 5 })); })()`);
+  await p.until(`!![...document.querySelectorAll('.ctx [role=menuitem]')].find((e) => e.textContent.startsWith('Delete'))`, 3000);
+  await p.eval(`[...document.querySelectorAll('.ctx [role=menuitem]')].find((e) => e.textContent.startsWith('Delete')).click()`);
+  await sleep(300);
+  if (!(await names()).includes(victim)) res.fails.push(`${victim} deleted at once by the menu`);
+  const ask = await p.eval(`document.querySelector('#play-files-tree .tact.sure')?.textContent ?? null`);
+  if (!/delete\?/.test(ask ?? '')) res.fails.push(`no confirmation on the row: ${J(ask)}`);
+  await p.eval(`document.querySelector('#play-files-tree .tact.sure')?.click()`);
+  await sleep(500);
+  if ((await names()).includes(victim)) res.fails.push(`${victim} still there after the second click`);
   return res;
 }
 

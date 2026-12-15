@@ -38,10 +38,10 @@ declare global {
       insertPlan(text: string, all: string, kind: string, at: number, mode: InsMode): InsPlan | null;
       lineHabit(text: string): number; wrapLine(text: string, at: number, max: number, indent?: boolean): PaEdit | null;
       fontAt(text: string, at: number): { bold: boolean; italic: boolean; family: string; size: string; color?: string };
-      formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number };
+      formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number; anchor: number };
       shortcut(bindings: Record<string, string> | null | undefined, e: KeyLike, mac: boolean): string | null;
       keyAction(spec: string): KeyAct;
-      keyEdit(text: string, a: number, b: number, act: KeyAct): { edit: PaEdit; caret: number } | null;
+      keyEdit(text: string, a: number, b: number, act: KeyAct): { edit: PaEdit; caret: number; anchor?: number } | null;
       mathToggle(text: string, a: number, b: number): { edit: PaEdit; caret: number } | null;
       pieces(text: string, a: number, b: number): [number, number][];
       alphabet(cmd: string, t: string): string;
@@ -544,23 +544,24 @@ declare global {
     return null;
   }
   /** Ctrl/Cmd+B or +I over a selection `[a, b]` (`cmd` textbf, textit): unwraps the call of `cmd` whose argument is the
-   * selection (blanks aside), else wraps it. The edit and the caret after it, at the argument's end inside the call
-   * (Right then leaves it, as at a typed one). */
-  function formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number } {
+   * selection (blanks aside), else wraps it. The edit and the selection after it, the same text again (`anchor`..`caret`),
+   * so the key pressed again finds the call it made and takes it off. */
+  function formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number; anchor: number } {
     const call = (t: string) => t.trim() ? `\\${cmd}{${t}}` : t, sel = text.slice(a, b);
     // inside call: split selection out
     const c = callOf(text, a, b, cmd);
     if (c) {
       const before = call(text.slice(c[2], a));
-      return { edit: { from: c[0], to: c[1], now: before + sel + call(text.slice(b, c[3])) }, caret: c[0] + before.length + sel.length };
+      const anchor = c[0] + before.length;
+      return { edit: { from: c[0], to: c[1], now: before + sel + call(text.slice(b, c[3])) }, anchor, caret: anchor + sel.length };
     }
     // whole call selected: unwrap
     const lead = sel.length - sel.trimStart().length, whole = callOf(text, a + lead + cmd.length + 2, a + lead + cmd.length + 2, cmd);
     if (whole && whole[0] === a + lead && !text.slice(whole[1], b).trim()) {
       const inner = text.slice(whole[2], whole[3]);
-      return { edit: { from: whole[0], to: whole[1], now: inner }, caret: whole[0] + inner.length };
+      return { edit: { from: whole[0], to: whole[1], now: inner }, anchor: whole[0], caret: whole[0] + inner.length };
     }
-    return { edit: { from: a, to: b, now: `\\${cmd}{${sel}}` }, caret: b + cmd.length + 2 };
+    return { edit: { from: a, to: b, now: `\\${cmd}{${sel}}` }, anchor: a + cmd.length + 2, caret: b + cmd.length + 2 };
   }
   /** The innermost `\\cmd{…}` whose argument holds `a`..`b`: [from, to, inner from, inner to]. */
   function callOf(text: string, a: number, b: number, cmd: string): [number, number, number, number] | null {
@@ -585,7 +586,7 @@ declare global {
     return { kind: 'template', text: t };
   }
   /** Edit for `act` over `a`..`b` with caret after; null for runs. */
-  function keyEdit(text: string, a: number, b: number, act: KeyAct): { edit: PaEdit; caret: number } | null {
+  function keyEdit(text: string, a: number, b: number, act: KeyAct): { edit: PaEdit; caret: number; anchor?: number } | null {
     if (act.kind === 'wrap') {
       if (a !== b) return formatToggle(text, a, b, act.cmd);
       const [from, to, now, k] = self.satexPdfEdit.toggle(text, a, act.cmd);
@@ -642,11 +643,11 @@ declare global {
   /** Ctrl/Cmd+M: math in and out. Outside math the selection goes into `\\(…\\)` (none: an empty one, the caret
    * inside); inside, the caret leaves the formula past its closer (an empty one goes), and a selection of the whole
    * body unwraps it. Null for a selection of part of a formula. */
-  function mathToggle(text: string, a: number, b: number): { edit: PaEdit; caret: number } | null {
+  function mathToggle(text: string, a: number, b: number): { edit: PaEdit; caret: number; anchor?: number } | null {
     const m = mathAt(text, a, b);
     if (!m) {
       const body = text.slice(a, b);
-      return { edit: { from: a, to: b, now: `\\(${body}\\)` }, caret: a + 2 + body.length };
+      return { edit: { from: a, to: b, now: `\\(${body}\\)` }, anchor: a === b ? undefined : a + 2, caret: a + 2 + body.length };
     }
     if (a === b) {
       if (!m.body.trim()) return { edit: { from: m.from, to: m.to, now: '' }, caret: m.from };
@@ -654,7 +655,7 @@ declare global {
     }
     const head = m.from + m.open.length, foot = m.to - m.close.length;
     if (text.slice(head, a).trim() || text.slice(b, foot).trim()) return null;
-    return { edit: { from: m.from, to: m.to, now: m.body.trim() }, caret: m.from + m.body.trim().length };
+    return { edit: { from: m.from, to: m.to, now: m.body.trim() }, anchor: m.from, caret: m.from + m.body.trim().length };
   }
   const SIZE_NAMES = ['tiny', 'scriptsize', 'footnotesize', 'small', 'normalsize', 'large', 'Large', 'LARGE', 'huge', 'Huge'];
   /** A heading's size and family in the standard classes (KOMA's set headings sans serif), bold in all. */

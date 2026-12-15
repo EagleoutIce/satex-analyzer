@@ -453,6 +453,22 @@ test('format: Ctrl+B wraps a selection and unwraps its own call', () => {
   assert.equal(edit(w, [R.formatToggle(w, w.indexOf('\\textbf'), w.indexOf('} later') + 1, 'textbf').edit]), t);
 });
 
+// Intuition: Ctrl+B twice in a row takes the bold off again (the setting promises it). Bug pinned: the first press left
+// only a caret, so the second press (a caret) left the group instead of unwrapping. The selection stays on the same text.
+test('format: the selection stays so a second press undoes the first, for every toggle command', () => {
+  for (const cmd of ['textbf', 'emph', 'texttt', 'underline']) {
+    const t = 'make bold later', a = t.indexOf('bold');
+    const on = R.formatToggle(t, a, a + 4, cmd), w = edit(t, [on.edit]);
+    assert.equal(w.slice(on.anchor, on.caret), 'bold');
+    const off = R.formatToggle(w, on.anchor, on.caret, cmd);
+    assert.equal(edit(w, [off.edit]), t);
+    assert.equal(edit(w, [off.edit]).slice(off.anchor, off.caret), 'bold');
+  }
+  const t = 'a x b', m = R.keyEdit(t, 2, 3, R.keyAction('math')), w = edit(t, [m.edit]);
+  assert.equal(w.slice(m.anchor, m.caret), 'x');
+  assert.equal(edit(w, [R.keyEdit(w, m.anchor, m.caret, R.keyAction('math')).edit]), t);
+});
+
 // Intuition: on the page, Ctrl+B over bold words takes the bold off as in the editor. Bug pinned: the gate of every
 // page edit refused it as "it would delete the command \textbf", so bold could be put on there but never taken off.
 test('format: the page gate lets a toggle take its own command off', () => {

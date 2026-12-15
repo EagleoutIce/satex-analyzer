@@ -808,7 +808,7 @@ details.more[open] > summary { margin-bottom: .3rem; }
 .tree .file .tname { flex: 0 1 auto; }
 .tree .tcount { margin-left: auto; }
 .tacts { position: absolute; right: 0; top: 0; bottom: 0; display: none; align-items: center; gap: 1px; padding: 0 .25rem 0 .6rem; background: linear-gradient(to right, transparent, var(--rowbg) .55rem); }
-.tree .file:is(:hover, :focus-within) .tacts { display: flex; }
+.tree .file:is(:hover, :focus-within, :has(.sure)) .tacts { display: flex; }
 .tact { display: inline-flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; padding: 0; border: 0; border-radius: .25rem; background: none; color: var(--muted); }
 .tact svg { width: .85rem; height: .85rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .tact:hover:not(:disabled) { color: var(--accent); background: color-mix(in srgb, var(--fg) 8%, transparent); transform: none; box-shadow: none; }
@@ -1416,8 +1416,11 @@ dialog[autofocus]:focus-visible { outline: none; }
 /* the popup's pad: --draw-w (kept as ?drawpad=) sets its width, centred in the box; full width where the box stacks */
 .draw-dialog .draw-pad { width: var(--draw-w, min(19.2rem, 46vw)); max-width: 60%; }
 .draw-cv { position: relative; width: 100%; }
-.draw-grip { position: absolute; right: 2px; bottom: 2px; width: 1.1rem; height: 1.1rem; padding: 0; border: 0; border-radius: 4px; background: linear-gradient(135deg, transparent 45%, var(--muted) 45% 55%, transparent 55% 70%, var(--muted) 70% 80%, transparent 80%); cursor: nwse-resize; touch-action: none; opacity: .7; }
-.draw-grip:hover, .draw-grip:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+.draw-grip { position: absolute; right: 9px; bottom: 9px; width: .75rem; height: .75rem; padding: 0; border: 0; border-radius: 1px; background: linear-gradient(135deg, transparent 48%, var(--muted) 48% 60%, transparent 60% 74%, var(--muted) 74% 86%, transparent 86%); cursor: nwse-resize; touch-action: none; opacity: .65; transition: opacity var(--quick); }
+/* a bigger target than the mark */
+.draw-grip::before { content: ''; position: absolute; inset: -8px; }
+.draw-grip:hover, .draw-grip:focus-visible { opacity: 1; outline: none; background-image: linear-gradient(135deg, transparent 48%, var(--accent) 48% 60%, transparent 60% 74%, var(--accent) 74% 86%, transparent 86%); }
+.draw-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (max-width: 52rem) { .draw-dialog .draw-pad { width: min(var(--draw-w, 100%), 100%); max-width: none; align-self: center; } }
 
 
