@@ -357,7 +357,9 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         }
         outputs.push(json!({ "name": name, "size": entry.metadata().map(|m| m.len()).unwrap_or(0) }));
     }
+    let error = no_pdf_why(pdf.is_file(), &records, &out);
     let answer = json!({
+        "error": error,
         "key": key,
         "base": format!("{base}/"),
         "pdf": pdf.is_file().then(|| stem.with_extension("pdf")),
@@ -377,6 +379,19 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     });
     std::fs::write(dir.join("answer.json"), answer.to_string()).map_err(|e| e.to_string())?;
     Ok(answer)
+}
+
+/// Why a build has no PDF when no record says (a TeX error does): how `satex compile` ended. A
+/// signal leaves no exit status, so the page had nothing to show but "exit undefined".
+fn no_pdf_why(pdf: bool, records: &[Value], out: &std::process::Output) -> Option<String> {
+    if pdf || records.iter().any(|r| r["severity"] == "error") {
+        return None;
+    }
+    let last = said(out).lines().next_back().unwrap_or_default().to_string();
+    Some(match out.status.success() {
+        true => format!("the build wrote no PDF: {last}"),
+        false => format!("satex compile ended with {}: {last}", out.status),
+    })
 }
 
 /// Where a lineage's builds run, beside the builds: `w-` and the lineage.
@@ -814,6 +829,25 @@ fn pagelabels(pdf: &Path) -> Value {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    /// A `satex compile` killed by a signal has no exit code: the answer names the signal, so the page
+    /// never prints "exit undefined". A finished build, or one a TeX error explains, needs no extra error.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_without_pdf_says_how_it_ended() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = |code| std::process::Output {
+            status: std::process::ExitStatus::from_raw(code),
+            stdout: vec![],
+            stderr: b"first\nlast words".to_vec(),
+        };
+        let killed = super::no_pdf_why(false, &[], &out(9)).expect("an error");
+        assert!(killed.contains("signal: 9") && killed.ends_with("last words"), "{killed}");
+        assert!(super::no_pdf_why(false, &[], &out(0)).unwrap().starts_with("the build wrote no PDF"));
+        assert_eq!(super::no_pdf_why(true, &[], &out(9)), None);
+        let tex = [serde_json::json!({ "severity": "error" })];
+        assert_eq!(super::no_pdf_why(false, &tex, &out(256)), None);
+    }
+
     use super::*;
 
     /// Whether process `pid` still runs (a zombie has ended).

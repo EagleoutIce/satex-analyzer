@@ -7356,7 +7356,7 @@
     const bang = /^! (.+)$/m.exec(text), at = bang && /^l\.(\d+)/m.exec(text.slice(bang.index));
     // a file missing while downloads are off: the setting is why, said beside the error
     const off = pdf.browser && !pdf.asked?.length && /File `[^']+' not found|Emergency stop/.test(text) ? ' Downloading TeX files on demand is off (Settings, Playground).' : '';
-    const what = rec ? `${rec.message} (${rec.line ? `${rec.path}:${rec.line}` : rec.path})` : bang ? `${bang[1]}${at ? ` (line ${at[1]})` : ''}` : pdf.error ?? `the build stopped (exit ${status})`;
+    const what = rec ? `${rec.message} (${rec.line ? `${rec.path}:${rec.line}` : rec.path})` : bang ? `${bang[1]}${at ? ` (line ${at[1]})` : ''}` : pdf.error ?? `the build stopped${status ? ` (exit ${status})` : ''}`;
     const undo = pdfLastType && state.file === pdfLastType.file && pdfLastType.after === editor.text() ? '<button type="button" class="small" data-do="undo">Undo typing since the last good build</button>' : '';
     return `<p class="pdf-head pdf-fail x-err" role="alert"><span>${pdfDated() ? '<b>The last build, of an older text:</b> ' : ''}${pdf.error && rec ? `${escape(pdf.error)}: ` : status || !gave ? 'The build failed: ' : 'TeX stopped at an error: '}${escape(what)}${pdf.kept ? '. The pages below are the last build\'s' : ''}${off}</span> ${undo}</p>`;
   }

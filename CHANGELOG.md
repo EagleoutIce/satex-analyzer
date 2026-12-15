@@ -9,6 +9,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **A document with a space in its file name no longer raises "Missing \begin{document}".** `\jobname` is quoted as TeX Live does, so `\input{\jobname.aux}` reads one file.
 - `fix` **An unknown request to the language server gets `MethodNotFound`.** It was answered as an internal error.
+- `fix` **The playground's failed build says how `satex compile` ended.** A build killed by a signal showed "exit undefined".
 
 ## v0.2.8 (2026-12-14)
 
