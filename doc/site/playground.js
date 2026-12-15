@@ -12924,8 +12924,10 @@
     // a delimiter or radical stretched (`sy`) about its baseline
     for (const [t, gx, gy, s, face, sy] of q.math.g) {
       cg.font = q.M.font(face, t, em * s);
-      if (sy == null) { cg.fillText(t, x + gx * em, y - gy * em); continue; }
-      cg.save(); cg.translate(x + gx * em, y - gy * em); cg.scale(1, sy); cg.fillText(t, 0, 0); cg.restore();
+      // as wide as TeX sets it: a fallback's narrower ∑ left a gap before its index
+      const own = cg.measureText(t).width, sx = own > 0 ? q.M.metric(t, face)[0] * em * s / own : 1, wide = sx > 0.75 && sx < 1.5 ? sx : 1;
+      if (sy == null && Math.abs(wide - 1) < 0.02) { cg.fillText(t, x + gx * em, y - gy * em); continue; }
+      cg.save(); cg.translate(x + gx * em, y - gy * em); cg.scale(wide, sy ?? 1); cg.fillText(t, 0, 0); cg.restore();
     }
     for (const [rx, ry, rw, rh] of q.math.r) cg.fillRect(x + rx * em, y - (ry + rh) * em, rw * em, Math.max(1, rh * em));
     cg.restore();
