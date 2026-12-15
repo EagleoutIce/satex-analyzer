@@ -357,7 +357,8 @@ body.play main { padding: 0; height: 100%; display: grid; grid-template-rows: mi
 .side-tabs [role=tab] { display: inline-flex; align-items: center; gap: .35rem; padding: .4rem .75rem; font-size: .85rem; }
 .side-tabs .count { padding: 0 .4rem; border-radius: 999px; font-size: .68rem; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); } .side-tabs .count:empty { display: none; }
 .split-toggle { display: inline-flex; align-items: center; gap: .35rem; flex: none; padding: .1rem .6rem; border-radius: 999px; font-size: .74rem; background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
-#side-flip { margin-left: auto; padding: .25rem .4rem; }
+#side-flip { margin-left: auto; }
+:is(#side-flip, #pdf-pop) { padding: .25rem .4rem; }
 /* the PDF itself is open: its button needs no words */
 .side-tabs:has([data-panel=play-pdf][aria-selected=true]) #side-split { padding: .25rem .4rem; }
 .side-tabs:has([data-panel=play-pdf][aria-selected=true]) #side-split span { display: none; }

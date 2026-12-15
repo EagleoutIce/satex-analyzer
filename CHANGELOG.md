@@ -22,7 +22,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 #### Typing in the PDF
 
-- `feat` **The PDF left of the editor, or in a tab of its own.** The button ⇄ in the panels' tab row puts the panels left of the editor, and stays. The button ⧉ in the PDF's bar shows the pages in their own tab, which follows every build, marks the cursor's line and goes to the source at a click.
+- `feat` **The PDF left of the editor, or in a tab of its own.** The button ⇄ in the panels' tab row puts the panels left of the editor, and stays. The button beside it shows the pages in their own tab, which follows every build, marks the cursor's line and goes to the source at a click.
 - `fix` **The preview keeps up in new lists and sums.** Text typed into an empty `\item` shows at once, not at the next build. The gap after a typed `\sum` no longer flickers at each key.
 - `fix` **The layout survives a reload.** After the divider between editor and panels was moved, the next load failed once and reset the layout.
 - `feat` **Locate in PDF.** Alt+click in the editor, or "Locate in PDF" in its right-click menu, scrolls the PDF to that place and marks it, with Follow off too. Without a PDF it compiles first.

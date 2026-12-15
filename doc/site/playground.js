@@ -5737,6 +5737,14 @@
   const store = (names = state.files, removed = []) => post({ type: 'project', dir: state.dir, removed,
     files: Object.fromEntries(names.filter((n) => n in state.texts && !(n in state.ro)).map((n) => [n, encode(state.texts[n])])) });
   const OPEN_AT_START = 16;
+  /** The project's files the text of `root` inputs by name, theirs too. */
+  function inputsOf(root, seen = new Set()) {
+    for (const m of (state.texts[root] ?? '').replace(/(?<!\\)%.*/g, '').matchAll(/\\(?:input|include|subfile)\s*\{([^{}]+)\}/g)) {
+      const name = m[1].trim().replace(/^\.\//, ''), file = [name, `${name}.tex`].find((n) => state.files.includes(n));
+      if (file && !seen.has(file)) { seen.add(file); inputsOf(file, seen); }
+    }
+    return seen;
+  }
   // The engine follows the root: a `% !TEX program =` comment or a package only XeTeX has, else pdfTeX
   // (plain TeX for a `\bye` file without a class). Choosing in the selector overrides it until the root changes.
   let manualKernel = false, following = false;
@@ -5827,6 +5835,10 @@
     ranWith = landings;
     // the editor's text as it is now, not the last sync's: `synced = version` below says the server has it
     if (editor && state.file && !(state.file in state.ro)) state.texts[state.file] = editor.text();
+    // The server publishes findings of open files only: a few of the project's inputs too, for the tree's counts.
+    // Another document is analyzed only once opened, so neither is a file only that one inputs: its document would run for it.
+    const own = inputsOf(state.root), others = new Set(state.files.filter((n) => n !== state.root && rootable(n)).flatMap((n) => [...inputsOf(n)]));
+    for (const n of state.files.filter((n) => !rootable(n) && (own.has(n) || !others.has(n))).slice(0, OPEN_AT_START)) open(n, false);
     // the shown file last: the server runs the latest opened first
     open(state.root, false);
     open(state.file, false);
@@ -13833,10 +13845,6 @@
     if (!files) return;
     writtenFiles = files;
     readFiles = read ?? readFiles;
-    // The server publishes findings of open files only: the inputs this root read are opened too, for the tree's counts.
-    // A file of another document in the folder is not: its whole document would run for it.
-    const took = new Set((read ?? []).map((r) => String(r.path ?? r.file)));
-    for (const n of state.files.filter((n) => !rootable(n) && [...took].some((p) => p === n || p.endsWith(`/${n}`))).slice(0, OPEN_AT_START)) open(n, false);
     libraries = loads ?? libraries;
     kernelDate = project?.[0]?.kernel ?? kernelDate;
     writtenShow();
