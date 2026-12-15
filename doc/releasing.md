@@ -86,4 +86,4 @@ Each archive contains the satex binary and documentation files.
 
 ## Release Notes
 
-Release notes are stored in `doc/release-notes/<version>.md`. This file is created automatically by the release script and should contain a title (heading) and a list of commits since the previous release. Before tagging, shorten it to a title, the highlights, what to know before updating, and links to the version's section of the [online changelog](https://eagleoutice.github.io/satex-analyzer/changelog.html) and to the playground (`0.2.8.md` is the model). You can edit it before pushing your commit if needed.
+Release notes are stored in `doc/release-notes/<version>.md`. This file is created automatically by the release script and should contain a title (heading) and a list of commits since the previous release. Before tagging, shorten it to a title, the highlights, what to know before updating, and links to the [online changelog](https://eagleoutice.github.io/satex-analyzer/changelog.html) and to the playground (`0.2.8.md` is the model). You can edit it before pushing your commit if needed.
