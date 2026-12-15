@@ -1567,6 +1567,22 @@ pub fn github(records: &[Record]) -> String {
     out
 }
 
+/// `compact`: one line per finding, `file:line:col: severity code message`, nothing
+/// elided, so a pipe or a grep sees the whole message. Records without a
+/// message (not findings) keep the table.
+pub fn compact(records: &[Record], links: Links) -> String {
+    if records.iter().any(|r| r.get("message").is_none()) {
+        return table(records, links);
+    }
+    let mut out = String::new();
+    for record in records {
+        let field = |name: &str| record.get(name).map(plain).unwrap_or_default();
+        let message = field("message").split_whitespace().collect::<Vec<_>>().join(" ");
+        let _ = writeln!(out, "{}: {} {} {message}", place_text(record), field("severity"), field("code"));
+    }
+    out
+}
+
 /// Findings as TeX's own log reports them: a file frame `(./f.tex … )`,
 /// `! Package satex Error: …` with `l.⟨line⟩`, and `Package satex Warning:
 /// … on input line ⟨line⟩.` for the rest, which TeXstudio's log view reads.
@@ -2062,6 +2078,19 @@ mod tests {
         let mut widths = [30, 60, 14];
         fit(&columns, &mut widths, 10);
         assert_eq!(widths, [24, MIN_COLUMN, 14]);
+    }
+
+    /// `compact` is one whole line per finding. Bug pinned: it was the wide table, which cut
+    /// the message to 24 characters even into a pipe.
+    #[test]
+    fn compact_keeps_the_whole_message_on_one_line() {
+        let record = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let long = "File ended while scanning use of \\textbf: the argument never closes";
+        let one = record(serde_json::json!({
+            "file": "a.tex", "line": 5, "col": 1, "severity": "error", "code": "raised-error", "message": long
+        }));
+        let text = compact(&[one], Links::default());
+        assert_eq!(text, format!("a.tex:5:1: error raised-error {long}\n"));
     }
 
     fn node_with(provides: &[(&'static str, &[&str])]) -> crate::queries::query::Node {

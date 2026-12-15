@@ -46,7 +46,8 @@ impl Format {
 
     pub fn render(self, records: &[Record], links: Links, version: &str) -> String {
         match self {
-            Format::Text | Format::Compact => render::table(records, links),
+            Format::Text => render::table(records, links),
+            Format::Compact => render::compact(records, links),
             Format::Json => crate::queries::query::render_json(records),
             Format::Csv => render::csv(records),
             Format::Markdown => render::markdown(records),

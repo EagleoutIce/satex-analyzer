@@ -215,7 +215,7 @@ fn main() {
     if let Err(message) = run() {
         // no message glued to a live row
         satex::util::progress::finish();
-        let message = render::terminal_safe(&message);
+        let message = render::terminal_safe(&without_os_code(&message));
         match satex::util::progress::terminal(io::stderr()) {
             true => {
                 let red = anstyle::Style::new().bold().fg_color(Some(anstyle::AnsiColor::Red.into()));
@@ -225,6 +225,18 @@ fn main() {
         }
         std::process::exit(1);
     }
+}
+
+/// `No such file or directory (os error 2)` as real tools say it: the code is noise.
+fn without_os_code(message: &str) -> String {
+    let mut out = message.to_string();
+    while let Some(at) = out.find(" (os error ") {
+        match out[at..].find(')') {
+            Some(end) => out.replace_range(at..at + end + 1, ""),
+            None => break,
+        }
+    }
+    out
 }
 
 fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
@@ -1474,6 +1486,17 @@ fn range(text: &str) -> Result<(u64, u64), String> {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+
+    /// A missing file is reported as "No such file or directory", the way real tools say it.
+    /// Bug pinned: every I/O error ended in the noise `(os error 2)`.
+    #[test]
+    fn io_errors_drop_the_os_code() {
+        assert_eq!(
+            super::without_os_code("a.tex: No such file or directory (os error 2)"),
+            "a.tex: No such file or directory"
+        );
+        assert_eq!(super::without_os_code("plain"), "plain");
+    }
 
     /// `satex gui` hands its config flags to every satex it starts, so
     /// `--set` and `--config` apply there as on any other command. Bug
