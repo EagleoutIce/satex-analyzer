@@ -4253,10 +4253,13 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
    * with the item, so a list answered from kept items ranks as the server does; `~` (after digits) where none. */
   const prior = (i: Completion): string => i.data?.prior ?? '~';
   const cased = (i: Completion, typed: string) => i.label.startsWith(typed) ? 2 : i.label.includes(typed) ? 1 : 0;
+  /** Whether `i` holds what is typed only as characters scattered over its label (`\\toprul` in `topfigrule`). */
+  const scattered = (i: Completion, typed: string) => closeness(i, typed.toLowerCase()) === 3;
   const rank = <T extends Completion>(items: T[], typed: string, math = false): T[] => items
     .map((i) => [i, tier(i) + (math ? (mathItem(i) ? -3 : 3) : 0), closeness(i, typed.toLowerCase())] as const).filter((x) => x[2] !== null)
     // the case typed decides between equally close names: `\\Blind` takes `Blinddocument` before `blinddocument`
-    .sort((a, b) => unloaded(a[0]) - unloaded(b[0]) || a[2]! - b[2]! || cased(b[0], typed) - cased(a[0], typed) || a[1] - b[1] || byCode(prior(a[0]), prior(b[0])) || byCode(a[0].sortText ?? '', b[0].sortText ?? '') || a[0].label.length - b[0].label.length || a[0].label.localeCompare(b[0].label)).map((x) => x[0]);
+    // (scattered letters after every closer name: `\\toprul` takes booktabs' `\\toprule` before the kernel's `\\topfigrule`)
+    .sort((a, b) => +(a[2] === 3) - +(b[2] === 3) || unloaded(a[0]) - unloaded(b[0]) || a[2]! - b[2]! || cased(b[0], typed) - cased(a[0], typed) || a[1] - b[1] || byCode(prior(a[0]), prior(b[0])) || byCode(a[0].sortText ?? '', b[0].sortText ?? '') || a[0].label.length - b[0].label.length || a[0].label.localeCompare(b[0].label)).map((x) => x[0]);
   /** The kept list of a kind of place: the server's last items there, then the names in force it lacks (no snippet, they
    * add only names). An item asked elsewhere replaces no range here: its text goes in at the cursor's word, and the
    * server's order there (`sortText`, for another word) ranks nothing here: `\\emp` takes `emph` before `empty`. */

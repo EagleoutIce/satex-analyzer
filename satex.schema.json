@@ -7704,7 +7704,7 @@
           "x-example": "`check_delay: 1000`: fewer runs on a slow machine"
         },
         "compile_after": {
-          "default": 0,
+          "default": 1000,
           "description": "how long the edits rest before a PDF build, in ms. 0 builds only on request. The Compile menu sets it too",
           "minimum": 0,
           "type": "integer",

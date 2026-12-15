@@ -13,7 +13,7 @@ export default [
     steps: 'hello.tex; Page layout, top margin 3cm, X: the question; X again: closed, nothing written' },
   { kind: 'close', name: 'close-edited-esc', example: 'hello.tex', widget: 'page', at: '\\documentclass', k: 1, edit: ['top', '3cm'], how: 'escape',
     steps: 'hello.tex; Page layout, top margin 3cm, Esc: the question; Esc again: closed, nothing written' },
-  // user 2026-11-19: auto-compile on by default once Compile was pressed in the PDF tab; paused while the PDF is hidden
+  // auto-compile is on by default (user 2026-12-15) once a first build is there; paused while the PDF is hidden
   // completion and command colors by the catcodes at the caret (user 2026-11-21: `\(\sum_` listed `\c__socket_…`)
   // user 2026-11-24: "Let's look at an example \\sum" in a paragraph gave pdfTeX's `Missing $ inserted`
   { kind: 'busylist', name: 'complete-while-busy' },

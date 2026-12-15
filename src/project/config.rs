@@ -1351,7 +1351,7 @@ impl Default for PlaygroundConfig {
             wrap: false,
             line_numbers: true,
             check_delay: 400,
-            compile_after: 0,
+            compile_after: 1000,
             compile_rest: 0,
             type_mode: true,
             tint_macro: String::new(),

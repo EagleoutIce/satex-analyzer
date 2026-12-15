@@ -1019,7 +1019,7 @@
   function checking() { phase(`Analyzing ${state.file}…`); checkStart = performance.now(); }
 
   /** Completion order and the lists kept for a busy worker (views.ts `complete`). */
-  const { rank, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget } = self.satexViews.complete;
+  const { rank, scattered, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget } = self.satexViews.complete;
   /** Whether offset `at` of `text` is in math (`$…$`, `\\(…\\)`, `\\[…\\]`, a math environment), read from the paragraph's start
    * as pdfedit.ts `scan` reads it: math commands rank first there. */
   const inMath = (text, at) => !!self.satexPdfEdit.scan(text, Math.max(0, text.lastIndexOf('\n\n', at - 1)), at, self.satexPdfEdit.start()).math;
@@ -1200,7 +1200,7 @@
       // list's first item that holds the word replaces it at once, the worker never waited for (a run may hold it)
       // a command's name ends where the letters there end (`\\sum_` in the body: none typed)
       const L = lettersAt(letterTables.get(state.file), line.number, head - line.from + 1), name = nameBefore(before, L), cmd = name ? [null, name] : null, word = cmd?.[1] ?? /[\w@*:./-]*$/.exec(before)[0];
-      const kept = cmd ? typeableItems(keptFor('\\') ?? [], L) : null;
+      const kept = cmd ? typeableItems(keptFor('\\') ?? [], L).filter((i) => !scattered(i, word)) : null;
       const place = cmd ? '\\' : placeAt(before.slice(0, before.length - word.length)), item = place && word && rank(kept ?? (place === 'end' ? endItems(v.state.doc.toString(), head - word.length) : keptFor(place)) ?? [], word, !!cmd && inMath(v.state.sliceDoc(Math.max(0, head - 20000), head), Math.min(head, 20000) - word.length - 1)).find((i) => i.label.toLowerCase().includes(word.toLowerCase()));
       if (item) {
         const from = head - word.length, a = cmd ? commandApply(item) : itemApply(item);
@@ -1214,7 +1214,7 @@
       if (!ac.completionStatus(v.state)) ac.startCompletion(v);
       // a key typed meanwhile cancels: the list would take a name the person typed on
       // no list came: the tab typed
-      const t0 = performance.now(), doc = v.state.doc, tick = () => { const s = ac.completionStatus(v.state); if (v.state.doc !== doc || v.state.selection.main.head !== head) return; if (s === 'active') ac.acceptCompletion(v); else if (s === 'pending' || performance.now() - t0 < 300) setTimeout(tick, 30); else indent(); };
+      const t0 = performance.now(), doc = v.state.doc, tick = () => { const s = ac.completionStatus(v.state); if (v.state.doc !== doc || v.state.selection.main.head !== head) return; if (s === 'active') ac.acceptCompletion(v); else if (s === 'pending' || performance.now() - t0 < (retryCompletion ? 4000 : 300)) setTimeout(tick, 30); else if (!retryCompletion) indent(); };
       tick();
       return true;
     };
@@ -1292,7 +1292,9 @@
       // in math (`\\(x - \\su`) math commands first; the text before the caret's paragraph is all that is read
       const lead = Math.max(0, ctx.pos - 20000), math = before === '\\' && inMath(ctx.state.sliceDoc(lead, ctx.pos), ctx.pos - lead);
       const typeableHere = before === '\\' && !bib ? typeableItems(items, L) : items;
-      const options = (typed) => rank(typeableHere, typed, math).slice(0, 200).map((i) => made.get(i) ?? made.set(i, option(i)).get(i));
+      // a command's kept items stand in for the server's: what only their scattered letters fit waits for its answer
+      const standIn = before === '\\' && answerKept;
+      const options = (typed) => rank(standIn ? typeableHere.filter((i) => !scattered(i, typed)) : typeableHere, typed, math).slice(0, 200).map((i) => made.get(i) ?? made.set(i, option(i)).get(i));
       // typing on in the same word filters these items here, at once: the server is asked again only in a new
       // place or where its list was cut short (`isIncomplete`)
       const goesOn = (t) => before === '\\' ? [...t].every((ch) => isLetter(ch, L)) : /^[\w@*:./ -]*$/.test(t);
@@ -1300,7 +1302,9 @@
         const now = c.state.sliceDoc(from, c.pos);
         // a `.` typed after a node's name (`(x.`) asks again: its anchors, not the names
         const anchor = before === '(' && now.slice(typed.length).includes('.');
-        return items.length && !items.incomplete && !anchor && now.startsWith(typed) && goesOn(now.slice(typed.length)) ? { ...r, to: Math.max(to, c.pos), options: options(now) } : null;
+        if (!items.length || items.incomplete || anchor || !now.startsWith(typed) || !goesOn(now.slice(typed.length))) return null;
+        const left = options(now);
+        return standIn && !left.length ? null : { ...r, to: Math.max(to, c.pos), options: left };
       };
       const option = (i) => ({
         // what the item is (a package's description, a citation's title, what a label points at), else its detail
@@ -7035,10 +7039,7 @@
   var pdfTrusted = manifest.local?.trusted ?? true;
   /** A build asked for while one runs (the newest only), and what the last build said. */
   var pdfQueued = null, pdfSummary = '';
-  // the first build asked for (Compile, Ctrl+S) turns on the automatic one after 1 s, unless a delay (off too) was chosen
-  // in its menu or in Settings: that choice is kept
-  const autoChosen = () => { try { return !!localStorage.getItem('satex-auto-chosen') || 'playground.compile_after' in configSet; } catch { return true; } };
-  const pdfAsked = (auto = false) => { if (!pdfAuto.on && !autoChosen()) { try { localStorage.setItem('satex-auto-chosen', 'first compile'); } catch {} playSet('compile_after', 1000); } pdfTrusted = true; compile(false, false, null, auto); };
+  const pdfAsked = (auto = false) => { pdfTrusted = true; compile(false, false, null, auto); };
   pdfButtons.forEach((b) => { b.onclick = (e) => { e.preventDefault(); pdfAsked(); }; });
   /** Auto-compile: a build once the edits rest for the chosen delay, remembered per viewer. var: an edit may come first. */
   var pdfAuto = { on: play.compile_after > 0, delay: play.compile_after || 1000, timer: 0, want: false, asked: 0 };
@@ -7050,14 +7051,15 @@
     $('pdf-compile').title = pdfAuto.on ? `Automatic compile is on: a build ${pdfAuto.delay / 1000} s after the edits rest. Click to build now (Ctrl+S)` : `Build the project with ${pdfWhere(serverUp)} and show the PDF (Ctrl+S)`;
   };
   pdfAutoKeep();
-  $('pdf-auto-list').onchange = (e) => { try { localStorage.setItem('satex-auto-chosen', 'menu'); } catch {} playSet('compile_after', +e.target.value); pdfEdited(); };
+  $('pdf-auto-list').onchange = (e) => { playSet('compile_after', +e.target.value); pdfEdited(); };
   // the Compile menu closes after a choice and when clicking elsewhere
   addEventListener('pointerdown', (e) => { for (const d of document.querySelectorAll('.pdf-menu[open], .pdf-layers[open]')) if (!d.contains(e.target)) d.open = false; });
   /** An edit: with auto-compile on, a build once the edits rest; one running then queues it. A slice is asked for, never rebuilt on its own. */
   function pdfEdited() {
     pdfMirror();
     if (pdfLiveEdit()) return;
-    if (!pdfAuto?.on || pdf?.slice) return pdfDatedMark();
+    // in the browser alone the first build fetches a whole TeX: that one is asked for
+    if (!pdfAuto?.on || pdf?.slice || !serverUp && !pdf) return pdfDatedMark();
     clearTimeout(pdfAuto.timer);
     // built once this version's analysis lands (`pdfAutoNow`), the delay a backstop for an analysis that never does.
     // This machine's TeX needs no analysis: with `compile_rest` it builds once the edits rest that long

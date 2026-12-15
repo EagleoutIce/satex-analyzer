@@ -242,7 +242,7 @@ await run('navigation', async () => {
 await run('compile', async () => {
   await exampleClick(A, 'hello.tex');
   await sleep(100);
-  await A.js(`localStorage.setItem('satex-auto-chosen', 'chaos')`);
+  await A.js(`localStorage.setItem('satex-config', JSON.stringify({ ...JSON.parse(localStorage.getItem('satex-config') ?? '{}'), 'playground.compile_after': 0 }))`);
   // Compile during the analysis: the page says at once what happens (compiling, or why it cannot)
   const said = async () => A.js(`const s = document.getElementById('pdf-status'), b = document.getElementById('pdf-compile'), p = document.getElementById('play-pdf');
     return { text: s.textContent, running: p.classList.contains('pdf-running'), visible: !p.hidden, busy: b.getAttribute('aria-busy'), main: document.getElementById('play-status').textContent }`);
