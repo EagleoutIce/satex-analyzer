@@ -2278,13 +2278,12 @@ fn site_key(d: &MacroDef) -> u64 {
 /// A TFM font's path, and its metrics when they parse.
 pub(crate) type FoundFont = (String, Option<Rc<crate::engine::tfm::Metrics>>);
 
-/// An arm [`Machine::page_arm`] assumed: where, which of how many, at which
-/// step, after how many real choices.
+/// An arm [`Machine::page_arm`] assumed: where, the arm to try after it, at
+/// which step, after how many real choices.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PageArm {
     pub(crate) span: Span,
-    pub(crate) arm: usize,
-    pub(crate) arms: usize,
+    pub(crate) next: Option<usize>,
     pub(crate) step: u64,
     pub(crate) choices: usize,
 }
@@ -2365,6 +2364,8 @@ pub(crate) struct Scratch {
     /// assumption takes another arm: the assumed one repeated a loop.
     pub(crate) page_assumed: Option<PageArm>,
     pub(crate) page_flip: Option<(Span, usize)>,
+    /// Where the file stood as a command asked how full the page is.
+    pub(crate) page_asked: Option<Span>,
     pub(crate) split_rests: HashMap<(Span, Tok), u16>,
     /// The marks of one-of arguments used more than once
     /// ([`Machine::mark_one_choice`]).

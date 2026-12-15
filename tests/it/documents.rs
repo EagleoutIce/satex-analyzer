@@ -1205,7 +1205,7 @@ fn one_pgfmath_reciprocal_of_an_interval_stays_on_few_forks() {
 
 /// A breakable `blanker` tcolorbox around one rule of unknown height: the smallest
 /// form of the hang (the underlay is not needed). Bug pinned: the run ends out of
-/// steps instead of closing the box's groups. RED (owner: Root T (W4)).
+/// steps instead of closing the box's groups.
 #[test]
 fn a_breakable_blanker_box_around_a_rule_of_unknown_height_ends() {
     check("tcolorbox_unknown_height_hang", "main.tex", &[]);

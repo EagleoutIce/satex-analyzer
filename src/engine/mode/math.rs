@@ -12,7 +12,7 @@ impl Machine<'_> {
     /// last character's italic correction added; any size where the list is not followed.
     pub(super) fn formula_box(&mut self, math: Option<Natural>) -> [Dim; 3] {
         let Some(mut m) = math.filter(|m| m.script.is_none() && m.accent.is_none()) else { return [Dim::ANY; 3] };
-        Self::end_atoms(&mut m);
+        self.end_atoms(&mut m);
         let italic = self.prev_italic(m.math_prev);
         [m.along.extended_by(italic), m.height.at_least_zero(), m.depth.at_least_zero()]
     }
@@ -163,7 +163,9 @@ impl Machine<'_> {
         }
         match math.filter(|m| m.script.is_none() && m.accent.is_none()) {
             Some(mut m) => {
-                Self::end_atoms(&mut m);
+                if let Some(back) = m.math_bin.take() {
+                    self.take_back(&mut m, back);
+                }
                 let surround = self.dimen_parameter("mathsurround");
                 let last = self.prev_italic(m.math_prev);
                 m.along = m.along.extended_by(last);
@@ -402,12 +404,7 @@ impl Machine<'_> {
         if let Some(back) = n.math_bin.take()
             && matches!(t, 3 | 5 | 6)
         {
-            // The space before the binary atom went to the line breaker already.
-            Self::math_lost(n);
-            n.along = match back {
-                Scaled::MIN => Dim::ANY,
-                b => n.along.reduced_by(Dim::exact(b)),
-            };
+            self.take_back(n, back);
             left = Some(0);
         }
         let size = n.style >> 1;
@@ -513,13 +510,33 @@ impl Machine<'_> {
     }
 
     /// tex.web § 729: a binary atom last in its list is ordinary.
-    pub(super) fn end_atoms(n: &mut Natural) {
+    pub(super) fn end_atoms(&mut self, n: &mut Natural) {
         if let Some(back) = n.math_bin.take() {
+            self.take_back(n, back);
             Self::math_lost(n);
-            n.along = match back {
-                Scaled::MIN => Dim::ANY,
-                b => n.along.reduced_by(Dim::exact(b)),
-            };
+        }
+    }
+
+    /// The last atom, a binary one, is ordinary: the space `back` before it goes, also
+    /// from the line breaker's items, where it is the last thing they hold.
+    fn take_back(&mut self, n: &mut Natural, back: Scaled) {
+        if back == Scaled::MIN {
+            Self::math_lost(n);
+            n.along = Dim::ANY;
+            return;
+        }
+        n.along = n.along.reduced_by(Dim::exact(back));
+        match &mut n.math_seg {
+            Some(seg) if seg.after == Some(2) => (seg.after, seg.start) = (None, seg.start - back),
+            _ => return Self::math_lost(n),
+        }
+        match self.kp_last(n.para.items) {
+            Some((Kp::Glue { w, .. }, glued)) if w == back => match self.kp_last(Some(glued)) {
+                Some((Kp::Penalty(INF_PENALTY), before)) => n.para.items = Some(before),
+                _ => Self::math_lost(n),
+            },
+            _ if back == 0 => {}
+            _ => Self::math_lost(n),
         }
     }
 
@@ -616,7 +633,7 @@ impl Machine<'_> {
         let n = std::mem::replace(&mut *self.natural, saved)?;
         let italic = self.prev_italic(n.math_prev);
         let mut n = n;
-        Self::end_atoms(&mut n);
+        self.end_atoms(&mut n);
         Some([n.along.extended_by(italic).known()?, n.height.known()?, n.depth.known()?])
     }
 
@@ -823,7 +840,7 @@ impl Machine<'_> {
             return None;
         }
         let italic = self.prev_italic(inner.math_prev);
-        Self::end_atoms(&mut inner);
+        self.end_atoms(&mut inner);
         let w = inner.along.extended_by(italic).known()?;
         let (h, d) = (inner.height.known()?, inner.depth.known()?);
         let [w, top, d] = self.over_box(outer.style, outer.display, accent, [w, h, d])?;
@@ -1159,7 +1176,7 @@ impl Machine<'_> {
             return;
         };
         let italic = self.prev_italic(n.math_prev);
-        Self::end_atoms(&mut n);
+        self.end_atoms(&mut n);
         let size = n.along.extended_by(italic).known().zip(n.height.known()).zip(n.depth.known());
         match (size, outer.script) {
             (Some(((w, h), d)), Some(sup)) => self.place_script(outer, sup, w, h, d),

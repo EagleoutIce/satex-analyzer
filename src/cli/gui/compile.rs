@@ -933,7 +933,7 @@ mod tests {
         for d in [&base.join("build"), &work] {
             std::fs::create_dir_all(d).unwrap();
         }
-        std::fs::write(base.join(".latexmkrc"), "$out_dir = 'build';\n").unwrap();
+        std::fs::write(base.join(".latexmkrc"), "$out_dir = 'build';").unwrap();
         std::fs::write(base.join("build/main.aux"), "\\relax").unwrap();
         let wrote = super::Wrote::of(&base, "main.tex");
         assert_eq!(wrote.file("pdf"), std::path::Path::new("build/main.pdf"));

@@ -1076,7 +1076,16 @@ impl Machine<'_> {
                 // One of several dimensions a join left, where no path parts: their hull.
                 let joined = token.cs().filter(|_| !self.plain_token(token)).and_then(|sym| self.joined_texts(sym));
                 let texts = joined.or_else(|| self.one_of_members(token)).unwrap_or_default();
-                let hull = texts.iter().map(|t| self.dimen_text(t)).reduce(|a, b| Some(a?.join(&b?))).flatten();
+                // The join may have left the unit they share behind them.
+                let unit = if texts.is_empty() { Vec::new() } else { self.take_points() };
+                let spelled = |m: &Self, t: &[Token]| match &unit[..] {
+                    [] => m.dimen_text(t),
+                    unit => m.dimen_text(&[t, unit].concat()),
+                };
+                let hull = texts.iter().map(|t| spelled(self, t)).reduce(|a, b| Some(a?.join(&b?))).flatten();
+                if hull.is_none() {
+                    unit.into_iter().rev().for_each(|t| self.unread(t));
+                }
                 if let Some(num) = hull {
                     let num = clamp_dimen(&if negative { num.neg() } else { num });
                     // tex.web § 455: one space after the unit.
@@ -1191,6 +1200,20 @@ impl Machine<'_> {
             self.abs_exact = None;
         }
         (value.map(|v| self.attach_sign(v, negative)), order)
+    }
+
+    /// The characters `pt` where they come next, else nothing.
+    fn take_points(&mut self) -> Vec<Token> {
+        let mut unit = Vec::new();
+        for want in ['p', 't'] {
+            let next = self.next_token();
+            unit.extend(next);
+            if !next.is_some_and(|t| matches!(t.tok, Tok::Chr(c, Catcode::Letter | Catcode::Other) if c == want)) {
+                unit.drain(..).rev().for_each(|t| self.unread(t));
+                break;
+            }
+        }
+        unit
     }
 
     /// The dimension `text` spells in points, as `\the` prints one (tex.web

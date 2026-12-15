@@ -6957,6 +6957,39 @@ fn a_page_standing_for_several_takes_all_its_output_splits_off() {
     assert!(defined(&short, "someleft") && !defined(&short, "allgone"));
 }
 
+/// How often paths may part for the two breakable boxes of a document here.
+const BOX_FORKS: u64 = 16;
+
+/// tcolorbox asks how full the page is (`\pagetotal`, `\pageshrink`) to place a breakable
+/// box after text. Intuition: a box that surely fits has one path, and where its height or
+/// the page's is not known it is assumed to fit (`page-one-arm`), on one path as well.
+/// Bugs pinned: `\pageshrink` was any length, the room it left lost its interval where two
+/// arms met, and a table cell that wraps had no height, so each box was also broken over
+/// pages of unknown height: 2k forks for one box, and a paper's analysis never ended.
+#[test]
+fn a_breakable_box_after_text_stays_on_few_paths() {
+    if !installed() {
+        return;
+    }
+    let long = "A longer text that must break somewhere, as it is far too long for a single line. ";
+    let bodies = [
+        "Body.".to_string(),
+        format!("\\begin{{tabular}}{{lp{{3cm}}}}a & {long}\\end{{tabular}}"),
+        format!("{long}\\begin{{equation}}a=\\sum_i b_i\\end{{equation}}{long}"),
+        long.repeat(60),
+    ];
+    for body in bodies {
+        let a = analyze(&format!(
+            "\\documentclass{{article}}\\usepackage[most]{{tcolorbox}}\\begin{{document}}\nText.\n\n\
+             \\begin{{tcolorbox}}[enhanced,breakable,title=T]\n{body}\n\\end{{tcolorbox}}\n\nMore.\n\n\
+             \\begin{{tcolorbox}}[breakable]\nShort.\n\\end{{tcolorbox}}\n\\gdef\\atend{{}}\\end{{document}}\n"
+        ));
+        let body: String = body.chars().take(40).collect();
+        assert!(defined(&a, "atend"), "{body}: the end was not reached");
+        assert!(a.forks <= BOX_FORKS, "{body}: {} forks", a.forks);
+    }
+}
+
 /// soul sets a word in a `\vbox` one sp wide with hyphens forced, then takes
 /// the lines back apart with `\unskip\unpenalty\lastbox`, one per round, and
 /// measures each with `\unhbox`. TeX knows every line: each is an hbox with

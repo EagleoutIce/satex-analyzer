@@ -422,13 +422,16 @@ impl Machine<'_> {
     /// around a page clear ends. Float placement decides little else, and
     /// following every arm would run the output routine once per arm of every
     /// float and widen everything it wrote. The other arms are not followed.
+    /// The same holds for a command that asked how full the page is
+    /// ([`Machine::placing`]): its choices take the last arm, where its box fits.
     /// This is a named assumption, reported once per site. A site whose
     /// assumed arm repeated a loop ([`Machine::flip_page_arm`]) takes the next arm.
     fn page_arm(&mut self, span: Span, arms: usize) -> Option<usize> {
         if !self.assumes("assume_page_one_arm", |a| a.assume_page_one_arm) {
             return None;
         }
-        if !self.output_active() && !self.clearing_page() {
+        let building = self.output_active() || self.clearing_page();
+        if !building && !self.placing(span) {
             return None;
         }
         if self.out.output_forks < self.limits.output_forks {
@@ -438,18 +441,26 @@ impl Machine<'_> {
             Severity::Assumption,
             "page-one-arm",
             span,
-            "an undecided choice while a page is made takes its first arm: floats fit, loops around a page end"
-                .to_string(),
+            match building {
+                true => {
+                    "an undecided choice while a page is made takes its first arm: floats fit, loops around a page end"
+                }
+                false => {
+                    "an undecided choice of a command that asked how full the page is takes its last arm: its box fits"
+                }
+            }
+            .to_string(),
         );
         let arm = match self.scratch.page_flip.take() {
             Some((at, arm)) if at == span => arm,
             flip => {
                 self.scratch.page_flip = flip;
-                0
+                if building { 0 } else { arms - 1 }
             }
         };
+        let next = if building { Some(arm + 1).filter(|&a| a < arms) } else { arm.checked_sub(1) };
         let (step, choices) = (self.out.steps, self.choices.len());
-        self.scratch.page_assumed = Some(super::PageArm { span, arm, arms, step, choices });
+        self.scratch.page_assumed = Some(super::PageArm { span, next, step, choices });
         Some(arm)
     }
 
@@ -459,13 +470,21 @@ impl Machine<'_> {
     /// takes the next arm, the exit the same state also has. Whether it did.
     pub(super) fn flip_page_arm(&mut self, step: u64) -> bool {
         match self.scratch.page_assumed {
-            Some(p) if p.step > step && p.choices == self.choices.len() && p.arm + 1 < p.arms => {
-                self.scratch.page_flip = Some((p.span, p.arm + 1));
+            Some(super::PageArm { span, next: Some(next), step: at, choices })
+                if at > step && choices == self.choices.len() =>
+            {
+                self.scratch.page_flip = Some((span, next));
                 self.scratch.page_assumed = None;
                 true
             }
             _ => false,
         }
+    }
+
+    /// Whether package code at `span` still runs for the command that asked how full the
+    /// page is: it places a box there.
+    fn placing(&mut self, span: Span) -> bool {
+        self.scratch.page_asked == Some(self.position_span()) && !self.own_file(span.file)
     }
 
     /// Whether the text of `\\clearpage` is still being read. Checks the input

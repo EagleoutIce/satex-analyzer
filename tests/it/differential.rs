@@ -366,6 +366,23 @@ const TYPESET_CASES: &[(&str, &str)] = &[
     ("vbox-kern-box", r"\setbox0=\vbox{\kern3pt\hbox{a}}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
     ("vbox-hrule", r"\setbox0=\vbox{\hrule}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
     ("vbox-spread", r"\setbox0=\vbox spread 3pt{}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
+    // §§ 651, 729: a rule as deep as its line, and a binary atom that turns ordinary, in wrapped lines.
+    (
+        "lines-after-running-rule",
+        r"\setbox0=\vtop{\hsize100pt a longer text that must break somewhere \noindent\vrule height5pt width0pt  a longer text that must break somewhere \noindent\vrule height5pt width0pt  a longer text that must break somewhere }\xdef\r{\the\wd0,\the\ht0,\the\dp0}",
+    ),
+    (
+        "lines-formula-ends-binary",
+        r"\setbox0=\vtop{\hsize100pt a longer text that must break somewhere $2\times$ a longer text that must break somewhere $2\times$ a longer text that must break somewhere }\xdef\r{\the\wd0,\the\ht0,\the\dp0}",
+    ),
+    (
+        "lines-formula-binary-before-relation",
+        r"\setbox0=\vtop{\hsize100pt a longer text that must break somewhere $a+=b$ a longer text that must break somewhere $a+=b$ a longer text that must break somewhere }\xdef\r{\the\wd0,\the\ht0,\the\dp0}",
+    ),
+    (
+        "lines-formula-binary-before-closing",
+        r"\setbox0=\vtop{\hsize100pt a longer text that must break somewhere $(a+)+b-$ a longer text that must break somewhere $(a+)+b-$ a longer text that must break somewhere }\xdef\r{\the\wd0,\the\ht0,\the\dp0}",
+    ),
     ("vtop-kern", r"\setbox0=\vtop{\kern3pt}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
     ("vtop-box", r"\setbox0=\vtop{\hbox{abc}}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
     ("vtop-kern-box", r"\setbox0=\vtop{\kern3pt\hbox{a}}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),

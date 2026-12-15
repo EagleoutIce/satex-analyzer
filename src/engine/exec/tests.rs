@@ -572,45 +572,59 @@ impl Machine<'_> {
             // tex.web § 986: while the page is empty the page builder has
             // not frozen its dimensions, so the read is the empty page's
             // whatever was assigned.
-            Owned::PageSoFar { empty } if self.page_empty() => Some(Value::Dimen(empty)),
+            Owned::PageSoFar { empty } if self.page_empty() => {
+                self.scratch.page_asked = Some(self.position_span());
+                Some(Value::Dimen(empty))
+            }
             // § 987: then the goal is `\vsize`, less what inserts took
             // (§ 1009), and the total no more than what reached the list
             // since the last page.
             Owned::PageSoFar { .. } => {
-                use crate::engine::mode::Dim;
                 // §§ 421, 1245: an assignment reads back until the page
                 // builder moves material (§ 1004).
                 if let Some(v) = self.page_assigned(named).filter(|v| !matches!(v, Value::Int(_))) {
                     return (v != Value::Unknown).then_some(v);
                 }
-                let v = self.dimen_parameter("vsize").known()?;
-                let built = self.fixed_engine_int("page.built") == Some(1);
-                let inserts = self.fixed_engine_int("page.inserts") != Some(0);
-                match self.name(named) {
-                    // An unknown flag reads as not built and as inserted:
-                    // each only widens the goal toward what it may be.
-                    "pagegoal" => Some(
-                        Dim::range(
-                            if inserts { -crate::engine::value::MAX_DIMEN } else { v },
-                            if built { v } else { crate::engine::value::MAX_DIMEN },
-                        )
-                        .value(),
-                    ),
-                    // The length moved to the page (§§ 1003-1004): without
-                    // the last depth, the glue the page discarded and the
-                    // glue and kerns that wait; with the `\topskip` glue
-                    // (§ 1001), unless its first box was not followed.
-                    "pagetotal" => {
-                        let l = self.page_length();
-                        // Paths that disagree on what waits: no more than the length.
-                        let l = self.page_wait().map_or(Dim::exact(0).join(l), |w| w.unwrap_or(l));
-                        let first = self.natural.and_then(|n| n.first);
-                        let top = if first.is_some() { 0 } else { self.glue_parameter("topskip")?.width.max(0) };
-                        (!l.is_any()).then(|| l.extended_by(Dim::range(0, top)).value())
-                    }
-                    _ => None,
-                }
+                self.scratch.page_asked = Some(self.position_span());
+                self.page_dimension(named)
             }
+        }
+    }
+
+    /// tex.web §§ 987, 1004: the page builder's dimension `named` of a page that holds something.
+    fn page_dimension(&mut self, named: Sym) -> Option<Value> {
+        use crate::engine::mode::Dim;
+        let v = self.dimen_parameter("vsize").known()?;
+        let built = self.fixed_engine_int("page.built") == Some(1);
+        let inserts = self.fixed_engine_int("page.inserts") != Some(0);
+        match self.name(named) {
+            // An unknown flag reads as not built and as inserted:
+            // each only widens the goal toward what it may be.
+            "pagegoal" => Some(
+                Dim::range(
+                    if inserts { -crate::engine::value::MAX_DIMEN } else { v },
+                    if built { v } else { crate::engine::value::MAX_DIMEN },
+                )
+                .value(),
+            ),
+            // The length moved to the page (§§ 1003-1004): without
+            // the last depth, the glue the page discarded and the
+            // glue and kerns that wait; with the `\topskip` glue
+            // (§ 1001), unless its first box was not followed.
+            "pagetotal" => {
+                let l = self.page_length();
+                // Paths that disagree on what waits: no more than the length.
+                let l = self.page_wait().map_or(Dim::exact(0).join(l), |w| w.unwrap_or(l));
+                let first = self.natural.and_then(|n| n.first);
+                let top = if first.is_some() { 0 } else { self.glue_parameter("topskip")?.width.max(0) };
+                (!l.is_any()).then(|| l.extended_by(Dim::range(0, top)).value())
+            }
+            // § 1004: the glue on the page, as assumed no more than the page is high.
+            "pagedepth" => None,
+            _ if v > 0 && self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) => {
+                Some(Dim::range(0, v).value())
+            }
+            _ => None,
         }
     }
 

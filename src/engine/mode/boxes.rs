@@ -549,17 +549,14 @@ impl Machine<'_> {
                 lig: 0,
                 line: None,
             })),
-            // § 668: a running width adds nothing to a vertical list.
+            // A running length adds nothing to the list's size across it: the height and
+            // depth to a horizontal one's (§ 651), the width to a vertical one's (§ 668).
             Item::Rule { width, height, depth } => {
-                let width = if horizontal { known(width) } else { width.unwrap_or(Some(0)) };
-                Some(width.zip(known(height)).zip(known(depth)).map(|((w, h), d)| Kp::Box {
-                    w,
-                    h,
-                    d,
-                    chr: None,
-                    lig: 0,
-                    line: None,
-                }))
+                let across =
+                    |d: Option<Option<Scaled>>, running: bool| if running { d.unwrap_or(Some(0)) } else { known(d) };
+                let (width, height, depth) =
+                    (across(width, !horizontal), across(height, horizontal), across(depth, horizontal));
+                Some(width.zip(height).zip(depth).map(|((w, h), d)| Kp::Box { w, h, d, chr: None, lig: 0, line: None }))
             }
             _ => Some(None),
         }

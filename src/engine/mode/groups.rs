@@ -249,7 +249,7 @@ impl Machine<'_> {
                 let prev = if single && nest.part == 0 { n.math_prev } else { None };
                 if prev.is_none() {
                     let italic = self.prev_italic(n.math_prev);
-                    Self::end_atoms(&mut n);
+                    self.end_atoms(&mut n);
                     n.along = n.along.extended_by(italic);
                 }
                 (n.height, n.depth) = (outer.height.max(n.height), outer.depth.max(n.depth));
