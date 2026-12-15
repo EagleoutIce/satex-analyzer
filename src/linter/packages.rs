@@ -336,6 +336,13 @@ fn package_load_order(report: &mut Report) {
         if rb.by.is_some() || rb.kind != LoadKind::Package {
             continue;
         }
+        // what the kernel loads (`\DocumentMetadata`) comes before every package: no order to choose
+        let parent = |l: &&Load| l.by.and_then(|by| loads.iter().find(|p| p.name == interner.name(by)));
+        let mut chain = std::iter::successors(Some(a), parent).take(loads.len());
+        let called = |at| crate::linter::tagging::metadata_calls(report).any(|call| call == at);
+        if chain.any(|l| called(l.span) || crate::queries::query::is_kernel_file(analysis, l.span.file)) {
+            continue;
+        }
         let made = first[&found[0]];
         let name = interner.name(made.name);
         let more = match found.len() - 1 {

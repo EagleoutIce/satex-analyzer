@@ -5784,7 +5784,7 @@ fn reference_link(source: &str, name: &str) -> String {
 
 /// Whether `file` is the format's own source, so a definition found there is
 /// the kernel's, not the document's or a package's.
-fn is_kernel_file(analysis: &Analysis, file: crate::engine::tex::FileId) -> bool {
+pub(crate) fn is_kernel_file(analysis: &Analysis, file: crate::engine::tex::FileId) -> bool {
     analysis.format.as_ref().is_some_and(|f| analysis.file_name(file) == f.source)
 }
 

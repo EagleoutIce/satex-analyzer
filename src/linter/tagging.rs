@@ -458,11 +458,16 @@ fn title_edit(report: &Report, span: Span, title: &str) -> Option<Vec<Edit>> {
     Some(vec![Edit { path, start: at, end: at, replacement: format!("[pdftitle={{{title}}}]") }])
 }
 
+/// Where `\DocumentMetadata` was called, in the order of the run.
+pub(crate) fn metadata_calls<'a>(report: &Report<'a>) -> impl Iterator<Item = Span> + use<'a> {
+    let a = report.analysis();
+    let sym = a.interner.lookup("DocumentMetadata");
+    a.facts.expansions.iter().filter(move |e| Some(e.name) == sym).map(|e| e.span)
+}
+
 /// Where the document called `\DocumentMetadata`.
 fn metadata_call(report: &Report) -> Option<Span> {
-    let a = report.analysis();
-    let sym = a.interner.lookup("DocumentMetadata")?;
-    a.facts.expansions.iter().find(|e| e.name == sym && report.wanted(e.span)).map(|e| e.span)
+    metadata_calls(report).find(|&at| report.wanted(at))
 }
 
 /// The entries of a key list, each with its byte range: split at the commas outside braces.
@@ -542,6 +547,16 @@ fn tagging_without_language(report: &mut Report) {
         return;
     }
     let Some(at) = metadata_call(report) else { return };
+    // a later call sets it: a class that asks babel in a `begindocument` hook
+    let edits = report.edits();
+    let sets = |span| {
+        let Some((_, text, mut scan, _)) = edits.command(span) else { return false };
+        let list = scan.group().and_then(|g| text.slice(g.inner_start, g.inner_end));
+        list.is_some_and(|l| entries(l).iter().any(|(_, e)| e.split('=').next().is_some_and(|k| k.trim() == "lang")))
+    };
+    if metadata_calls(report).any(sets) {
+        return;
+    }
     let guessed = t.lang.text().filter(|l| !l.contains(['{', '}', ',', '=']));
     let message = match guessed {
         Some(l) => {

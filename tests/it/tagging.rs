@@ -207,6 +207,30 @@ fn a_guessed_language_is_reported_and_written() {
     assert_eq!(fixes(&a, "tagging-without-language"), [", lang=en"]);
 }
 
+/// A later `\DocumentMetadata` sets the language, as a class does that asks babel in a
+/// `begindocument` hook. Pins the rule looking at the first call alone.
+#[test]
+fn a_language_set_by_a_later_call_is_no_finding() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let hook = "\\AddToHook{begindocument}{\\DocumentMetadata{lang=de}}\n";
+    let a = analyze(&metadata("tagging=on", hook, "x"));
+    assert_eq!(found(&a, "tagging-without-language"), Vec::<String>::new());
+}
+
+/// `\DocumentMetadata` loads its code before any package can load, so `float` after it is in
+/// the one order there is. Pins the advice to load `float` first.
+#[test]
+fn what_the_metadata_loads_has_no_order_to_choose() {
+    if !crate::support::tagging_installed() || !crate::support::installed_file_has("float.sty", "") {
+        return;
+    }
+    let body = "\\begin{figure}[H]\\caption{x}\\end{figure}";
+    let a = analyze(&metadata("tagging=on,lang=en", "\\usepackage{float}\n", body));
+    assert_eq!(found(&a, "package-load-order"), Vec::<String>::new());
+}
+
 /// `\DocumentMetadata` after `\documentclass` is an error that leaves tagging off, found by
 /// where the run expanded it. A later call after a first one before the class is allowed
 /// (the first redefines it to set keys), so it is no finding.
