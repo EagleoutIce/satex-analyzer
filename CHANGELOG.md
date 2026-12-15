@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **Two settings changed at once both stay.** The Settings dialog applied one change at a time wrongly: a second change read the settings before the first had applied and dropped it.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

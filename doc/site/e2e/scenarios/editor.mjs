@@ -37,6 +37,9 @@ export default [
   // sweep 2026-11-19: `%` typed before \newcommand{\section}, then erased: the finding stayed gone until the next edit
   { kind: 'heldback', name: 'finding-after-pause', line: 3, key: '%',
     steps: 'hello.tex; type % at the start of line 3 (its finding goes), Backspace; once typing pauses the finding is back' },
+  // sweep 2026-12-15: two settings changed in one frame, the first was lost
+  { kind: 'cfgrace', name: 'settings-two-changes',
+    steps: 'Settings > Playground; change font_size and flip lenses at once: both are kept' },
   // user 2026-11-24: the finding card under a resting pointer flickered as runs came and went (each rewrote it)
   { kind: 'hoversteady', name: 'hover-finding-steady', line: 3, word: 'section',
     steps: 'hello.tex; rest the pointer on \\section of line 3 (already-defined) while three runs come and go: the card never hides or redraws its text; it offers Ignore here and Ignore rule' },

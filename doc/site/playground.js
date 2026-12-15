@@ -4627,7 +4627,10 @@
     if (e.target.closest('[data-add]')) { const li = document.createElement('li'); li.dataset.item = 'new'; li.innerHTML = list.querySelector('li[data-item]')?.innerHTML.replace(/value="[^"]*"/g, 'value=""') ?? '<input type="text" spellcheck="false"><button type="button" class="ghost small" data-drop aria-label="remove">×</button>'; list.lastElementChild.before(li); li.querySelector('input')?.focus(); }
     else if (e.target.closest('[data-drop]')) { e.target.closest('li').remove(); list.dispatchEvent(new Event('change', { bubbles: true })); }
   });
-  $('cfg-list').addEventListener('change', async (e) => {
+  // one change at a time: a second one read the settings before the first had applied and dropped its edit
+  let cfgChanging = Promise.resolve();
+  $('cfg-list').addEventListener('change', (e) => { cfgChanging = cfgChanging.then(() => cfgChanged(e)).catch(console.error); });
+  const cfgChanged = async (e) => {
     const el = e.target.closest('[data-cfg]'), k = el && withOverrides(await configLoad()).find((x) => x.key === el.dataset.cfg);
     if (!k) return;
     // text left in a chips field when it loses focus is an item
@@ -4659,7 +4662,7 @@
     const why = await configRefused(next);
     if (why) return refuse(why);
     configApply(next);
-  });
+  };
   $('cfg-list').addEventListener('click', (e) => { const u = e.target.closest('[data-use]'); if (u) { configApply({ ...configSet, [u.dataset.use]: JSON.parse(u.dataset.value) }); return; } });
   $('cfg-list').addEventListener('click', (e) => { const b = e.target.closest('[data-reset]'); if (b) { const { [b.dataset.reset]: _, [`${b.dataset.reset}+`]: __, ...rest } = configSet; cfgAdded.delete(b.dataset.reset); configApply(rest); } });
   /** The chktex manual, for every description that names one of its options (`chktex's HyphDash`). */

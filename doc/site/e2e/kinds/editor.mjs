@@ -173,6 +173,23 @@ export async function heldback(p, sc) {
   return res;
 }
 
+/** `cfgrace`: two settings changed in quick succession both stay (the second change once read the settings before the
+ * first applied and dropped it). Field: the Settings dialog, a font size and a switch changed within a frame. */
+export async function cfgrace(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} };
+  await started(p);
+  await p.eval(`document.getElementById('cfg-open').click()`);
+  await p.eval(`document.querySelector('#cfg-tabs [data-tab=playground]').click()`);
+  await p.until(`!!document.querySelector('[data-key="playground.lenses"] input')`, 20000);
+  await p.eval(`(() => { const r = document.querySelector('[data-key="playground.font_size"] input'); r.value = '18'; r.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('[data-key="playground.lenses"] input').click(); })()`);
+  await sleep(2500);
+  const kept = await p.eval(`localStorage.getItem('satex-config')`);
+  res.info = { kept };
+  if (!/"playground.font_size":18/.test(kept ?? '') || !/"playground.lenses":true/.test(kept ?? '')) res.fails.push(`settings kept: ${kept}, want font_size 18 and lenses true`);
+  return res;
+}
+
 /** `fixfile`: in example `example`, the Findings panel's Fix of the finding that reads `finding` edits only another
  * file: that file is shown with the caret on the edited line (`line` in it), the note names the file. */
 export async function fixfile(p, sc) {
