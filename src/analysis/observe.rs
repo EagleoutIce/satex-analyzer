@@ -422,6 +422,9 @@ pub struct WrittenLine {
     /// The arguments that are text the document gave the writing call,
     /// each where its own text stands.
     keys: Vec<(String, Span)>,
+    /// The braced texts of a command the document wrote to another file through this line, each
+    /// where that command stands (`\label{k}` of a margin note), if the call's own text has it.
+    carried: Vec<(String, Option<Span>)>,
     /// The contents of the writing call's own braced arguments.
     parts: std::rc::Rc<[String]>,
     defined: Vec<String>,
@@ -904,6 +907,7 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
             elements,
             args,
             keys: Vec::new(),
+            carried: Vec::new(),
             parts: std::rc::Rc::from([]),
             defined: Vec::new(),
             span,
@@ -913,7 +917,7 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         return;
     };
     let mut args = Vec::new();
-    let mut keys: Vec<(String, Span)> = Vec::new();
+    let (mut keys, mut carried): (Vec<(String, Span)>, Vec<(String, Option<Span>)>) = (Vec::new(), Vec::new());
     let extent = m.call_extent(span);
     let here = extent.as_ref().map(|(here, _)| *here);
     let own = extent.as_ref().map(|(_, text)| own_text(span, text));
@@ -928,6 +932,8 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         // A line written onward carries its own keys.
         if document && self::head(m, &group).is_none() {
             keys.extend(given(&group, span, here));
+        } else if document {
+            carried.extend(extent.iter().flat_map(|(_, source)| carrying(&text, span, source)));
         }
         args.push(text);
         at = end;
@@ -980,7 +986,18 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         }
     }
     let parts = call_parts(m, span);
-    m.written_lines.push(WrittenLine { head, elements: Vec::new(), args, keys, parts, defined, span, context, copies });
+    m.written_lines.push(WrittenLine {
+        head,
+        elements: Vec::new(),
+        args,
+        keys,
+        carried,
+        parts,
+        defined,
+        span,
+        context,
+        copies,
+    });
 }
 
 /// Where the writing call's own text ends: at the next control sequence
@@ -1032,6 +1049,26 @@ fn given(group: &[Token], call: Span, here: Option<Span>) -> Vec<(String, Span)>
     }
     flush(&mut run, &mut ours);
     keys
+}
+
+/// The braced texts of commands in the written `line`, split at commas, each where `source`, the
+/// writing call's own text from `call` on, has that command.
+fn carrying(line: &str, call: Span, source: &str) -> Vec<(String, Option<Span>)> {
+    let place = |text: &str| {
+        let before = &source[..source[..source.find(&format!("{{{text}}}"))?].rfind('\\')?];
+        Some(match before.rsplit_once('\n') {
+            Some((lines, last)) => {
+                let down = 1 + lines.matches('\n').count() as u32;
+                Span::new(call.file, call.line + down, 1 + last.chars().count() as u32)
+            }
+            None => Span::new(call.file, call.line, call.col + before.chars().count() as u32),
+        })
+    };
+    let braced = line.split('{').skip(1).filter_map(|rest| rest.split_once('}')).map(|(text, _)| text);
+    braced
+        .flat_map(|text| crate::engine::tex::comma_split(text).into_iter().map(move |key| (key, text)))
+        .map(|(key, text)| (key, place(text)))
+        .collect()
 }
 
 /// A line written onward to a list file, `\contentsline{⟨level⟩}{⟨title⟩}…`
@@ -1127,6 +1164,50 @@ fn shape(shapes: &mut Vec<Shape>, prefix: &str, suffix: &str) -> usize {
     }
 }
 
+/// Gives a key read back from a file the run wrote to the call that wrote it there: a margin
+/// note's `\label` or `\cite` goes to the `.slnc` and is run as its page ships, far from the note.
+/// The key is the argument in a name the line defines, or its call reads. One of a citation
+/// stands in the note's own text: a number a package wrote is none.
+fn trace_back(m: &Machine, lines: &mut [WrittenLine], reads: &crate::fixed::Chunked<NameRead>) {
+    let mut carried: crate::fixed::HashMap<String, (Option<Span>, Span, OccContext)> = crate::fixed::HashMap::default();
+    for line in lines.iter() {
+        for (key, at) in &line.carried {
+            carried.entry(key.clone()).or_insert_with(|| (*at, line.span, line.context.clone()));
+        }
+    }
+    if carried.is_empty() {
+        return;
+    }
+    let mut read_at: crate::fixed::HashMap<Span, Vec<Sym>> = crate::fixed::HashMap::default();
+    for read in reads {
+        read_at.entry(read.span).or_default().push(read.name);
+    }
+    for i in 0..lines.len() {
+        let line = &lines[i];
+        let read = read_at.get(&line.span).into_iter().flatten().map(|&name| m.name(name));
+        let names: Vec<&str> = match line.defined.is_empty() {
+            true => read.collect(),
+            false => line.defined.iter().map(String::as_str).collect(),
+        };
+        let Some((key, ..)) = names.iter().filter_map(|name| within(name, &line.args)).max_by_key(|hit| hit.0.len())
+        else {
+            continue;
+        };
+        if line.keys.iter().any(|(known, _)| *known == key) {
+            continue;
+        }
+        let Some((at, call, context)) = carried.get(&key).cloned() else { continue };
+        let Some(span) = at.or((!line.defined.is_empty()).then_some(call)) else { continue };
+        let line = &mut lines[i];
+        line.keys.push((key, span));
+        line.context = context;
+        // a citation is told by the names read at its own call
+        if !line.defined.is_empty() {
+            line.span = span;
+        }
+    }
+}
+
 /// Relates what was written to what was read, once the run has ended. A
 /// name a written line defined (`\newlabel{k}` defines `\r@k`) is a key the
 /// writing call declares. A name of the same shape (`r@⟨key⟩`) a body call
@@ -1135,8 +1216,9 @@ fn shape(shapes: &mut Vec<Shape>, prefix: &str, suffix: &str) -> usize {
 /// `\citation{k}` and reads `\b@k`) is a citation, and declarations of that
 /// shape are bibliography entries. What is left names files: the databases.
 pub fn relate(m: &mut Machine) {
-    let lines = std::mem::take(&mut m.written_lines);
+    let mut lines = std::mem::take(&mut m.written_lines);
     let reads = std::mem::take(&mut m.name_reads).list;
+    trace_back(m, &mut lines, &reads);
     let mut shapes: Vec<Shape> = Vec::new();
     let mut declared: Vec<(usize, String, usize)> = Vec::new();
     for (i, line) in lines.iter().enumerate() {

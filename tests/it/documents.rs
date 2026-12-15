@@ -1597,3 +1597,45 @@ fn note_column_pages_settle() {
     assert!(defined(&build, "SatexReachedEnd"));
     assert_eq!(build.forks, 0);
 }
+
+/// A KOMA note is written to a file and read back in the output routine, yet its `\label` and
+/// `\cite` are the document's: found, counted once, and placed at the note. Pins "no `\label`"
+/// for a label in a note, and an entry only a note cites reported as never cited.
+#[test]
+fn labels_and_cites_in_notes_stand_at_the_note() {
+    if !crate::support::installed_file_has("scrlayer-notecolumn.sty", "") {
+        return;
+    }
+    let source = r"\documentclass{scrbook}
+\usepackage{scrlayer-scrpage,scrlayer-notecolumn}\pagestyle{scrheadings}
+\begin{document}
+A\label{fig:a}\makenote*{X\label{fig:a}}
+\makenote*{Y\label{fig:b}\cite{one}}
+\makenote*{Z\label{lonely}}
+see~\ref{fig:b}, \ref{fig:a}, \ref{none}
+\begin{thebibliography}{9}\bibitem{one}O\end{thebibliography}
+\end{document}
+";
+    let dir = crate::support::tmp_root().join(format!("satex-notes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.tex");
+    std::fs::write(&path, source).unwrap();
+    let cfg = satex::project::config::Config {
+        load: satex::project::config::Load { classes: true, ..Default::default() },
+        ..crate::support::config()
+    };
+    let lints = satex::linter::lint(&Machine::analyze(source, Some(&path), &cfg));
+    let found = |code: &str| -> Vec<(u64, String)> {
+        let of = lints.iter().filter(|l| l["code"] == code);
+        of.map(|l| (l["line"].as_u64().unwrap(), l["message"].as_str().unwrap().to_string())).collect()
+    };
+    let names = |code: &str, key: &str, line: u64| {
+        let found = found(code);
+        assert!(found.len() == 1 && found[0].0 == line && found[0].1.contains(key), "{code}: {found:?}");
+    };
+    names("undefined-reference", "none", 7);
+    names("duplicate-label", "fig:a", 4);
+    names("unused-label", "lonely", 6);
+    assert_eq!(found("unused-bibitem"), []);
+    let _ = std::fs::remove_dir_all(&dir);
+}
