@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **Arrows meet turned nodes.** Anchors of a rotated node turn with it, and a concave tip (Stealth) no longer shows the line through its notch.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

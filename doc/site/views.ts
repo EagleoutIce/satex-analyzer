@@ -1196,21 +1196,23 @@ const satexViews = (() => {
   }
   // anchors: the compass points a shape has, as directions
   const COMPASS: Record<string, number[]> = { center: [0, 0], north: [0, 1], south: [0, -1], east: [1, 0], west: [-1, 0], 'north east': [1, 1], 'north west': [-1, 1], 'south east': [1, -1], 'south west': [-1, -1] };
-  /** Anchor `a` of a node at `[x, y]` with size `[w, h]`: a compass point or an angle on its border. */
-  function anchorAt(n: Item, [w, h]: number[], round: boolean, a: string): number[] {
+  /** Anchor `a` of a node at `[x, y]` with size `[w, h]`, turned by `turn` degrees: a compass point or an angle on its border. */
+  function anchorAt(n: Item, [w, h]: number[], round: boolean, a: string, turn = 0): number[] {
     const C = COMPASS[a], deg = C ? Math.atan2(C[1]!, C[0]!) : (+a * Math.PI) / 180;
     if (a === 'center' || Number.isNaN(deg)) return [n.x, n.y];
     const c = Math.cos(deg), s = Math.sin(deg);
-    if (round) return [n.x + (c * w!) / 2, n.y + (s * h!) / 2];
+    let dx: number, dy: number;
     // a rectangle's compass points are its corners and sides; an angle meets the border
-    if (C) return [n.x + (C[0]! * w!) / 2, n.y + (C[1]! * h!) / 2];
-    const t = Math.min(Math.abs(w! / 2 / (c || 1e-9)), Math.abs(h! / 2 / (s || 1e-9)));
-    return [n.x + c * t, n.y + s * t];
+    if (round) [dx, dy] = [(c * w!) / 2, (s * h!) / 2];
+    else if (C) [dx, dy] = [(C[0]! * w!) / 2, (C[1]! * h!) / 2];
+    else { const t = Math.min(Math.abs(w! / 2 / (c || 1e-9)), Math.abs(h! / 2 / (s || 1e-9))); [dx, dy] = [c * t, s * t]; }
+    const r = (turn * Math.PI) / 180, cr = Math.cos(r), sr = Math.sin(r);
+    return [n.x + dx * cr - dy * sr, n.y + dx * sr + dy * cr];
   }
-  /** The anchor of `n` nearest to `[x, y]`: a compass point within `reach`, else the angle in steps of 15°. */
-  function nearestAnchor(n: Item, wh: number[], round: boolean, [x, y]: number[], reach = 0.25) {
-    const [name, d] = Object.keys(COMPASS).map((a): [string, number] => [a, Math.hypot(...anchorAt(n, wh, round, a).map((v, i) => v - [x!, y!][i]!))]).sort((a, b) => a[1] - b[1])[0]!;
-    return d <= reach ? name : String(((Math.round((Math.atan2(y! - n.y, x! - n.x) * 180) / Math.PI / 15) * 15) + 360) % 360);
+  /** The anchor of `n` nearest to `[x, y]`: a compass point within `reach`, else the angle in steps of 15° (in the node's turned frame). */
+  function nearestAnchor(n: Item, wh: number[], round: boolean, [x, y]: number[], reach = 0.25, turn = 0) {
+    const [name, d] = Object.keys(COMPASS).map((a): [string, number] => [a, Math.hypot(...anchorAt(n, wh, round, a, turn).map((v, i) => v - [x!, y!][i]!))]).sort((a, b) => a[1] - b[1])[0]!;
+    return d <= reach ? name : String(((Math.round((Math.atan2(y! - n.y, x! - n.x) * 180) / Math.PI / 15 - turn / 15) * 15) + 360) % 360);
   }
 
   // the dialog: an SVG canvas in cm (y up), a tool bar, the selection's inspector, layers, the
@@ -1261,7 +1263,10 @@ const satexViews = (() => {
     // `data-end`: where the sample's line ends; the view box reaches further (room for tips that stick out), an older sheet has none
     const [x, y, w, h] = box, cut = Math.min(w, 8), end = +(svg.match(/data-end='([^']*)'/)?.[1] ?? NaN) || x + w;
     const inner = svg.replace(/^[^]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '').replace(/\sid='[^']*'/g, '').replace(/<path d='M0 0H[\d.]+'[^>]*\/>/g, '').replace(/#888(888)?\b/g, 'currentColor');
-    return { box: [end - cut, y, cut, h], ref: [end, +line[2]], inner };
+    // where TeX's shaft stops short of the tip (a concave tip's notch): the line must stop there too
+    const shaft = svg.match(/<path d='M0 0H([\d.]+)'/), scale = +(svg.match(/scale\(([-\d.]+)/)?.[1] ?? 1);
+    const inset = svg.includes('data-end') && shaft ? Math.max(0, end - (+line[1]! + +shaft[1]! * scale)) : 0;
+    return { box: [end - cut, y, cut, h], ref: [end, +line[2]], inner, inset };
   }
   /** A node shape TeX drew (`previews.json` `shape:…`) as the canvas draws it: its view box and paths,
    * without the sample's ink and widths, so the node's own fill, outline and width apply. A path TeX only
@@ -1579,7 +1584,7 @@ const satexViews = (() => {
       let to: [string, string] | null = null;
       gesture(ev, ([x, y]: number[]) => {
         const near = nodes().map((n): [Item, number] => [n, Math.max(Math.abs(n.x - x) - size(n)[0] / 2, Math.abs(n.y - y) - size(n)[1] / 2)]).sort((a, b) => a[1] - b[1])[0];
-        to = near && near[1] < 0.4 ? [near[0].name, nearestAnchor(near[0], size(near[0]), round(near[0]), [x, y])] : null;
+        to = near && near[1] < 0.4 ? [near[0].name, nearestAnchor(near[0], size(near[0]), round(near[0]), [x, y], 0.25, rot(near[0]))] : null;
         anchorsOf = to && near![0];
         hint = to ? `${which === 'from' ? 'from' : 'to'} (${to[0]}.${to[1]})` : 'drop on a node';
         draw();
@@ -1591,7 +1596,7 @@ const satexViews = (() => {
       });
     };
     // the markers of the tips in use, by tip and color
-    const markers = new Map<string, SVGElement>();
+    const markers = new Map<string, SVGElement>(), insets = new Map<string, number>();
     const marker = (defs: Element, tip: string, color: string | null, start: boolean) => {
       // a start tip is the end tip drawn backwards: `<` at the start is `>` turned round
       let name = start ? tip.replace(/[<>]/g, (c) => (c === '<' ? '>' : '<')) : tip;
@@ -1604,6 +1609,7 @@ const satexViews = (() => {
         e.innerHTML = m ? m.inner : '<path d="M0 0L10 5L0 10z" fill="currentColor"/>';
         e.style.color = color ?? '';
         markers.set(key, e);
+        insets.set(mid, (m?.inset ?? 0) * PT);
       }
       defs.append(markers.get(key)!);
       return `url(#${markers.get(key)!.id})`;
@@ -1658,7 +1664,7 @@ const satexViews = (() => {
       for (const it of items.filter(shown)) out.push(it.type === 'edge' ? edgeG(it, by, defs, base, lw) : nodeG(it));
       // the selected arrow's end handles over the nodes they sit on
       out.push(...handles);
-      if (anchorsOf) for (const a of Object.keys(COMPASS)) { const [x, y] = anchorAt(anchorsOf, size(anchorsOf), round(anchorsOf), a); out.push(svgEl('circle', { class: 'tv-anchor', cx: x, cy: -y, r: 0.06 })); }
+      if (anchorsOf) for (const a of Object.keys(COMPASS)) { const [x, y] = anchorAt(anchorsOf, size(anchorsOf), round(anchorsOf), a, rot(anchorsOf)); out.push(svgEl('circle', { class: 'tv-anchor', cx: x, cy: -y, r: 0.06 })); }
       if (hint && sel && !sel.type?.startsWith('edge')) out.push(Object.assign(svgEl('text', { class: 'tv-hint', x: sel.x, y: -sel.y - size(sel)[1] / 2 - 0.25 }), { textContent: hint }));
       svg.replaceChildren(...out);
       const changed = state.items.filter((i) => i.dirty || i.deleted || i.moved).length + (picDirty ? 1 : 0) + docStyles.filter((d: Rec) => d.isNew || d.deleted || d.body !== d.orig).length;
@@ -1682,22 +1688,26 @@ const satexViews = (() => {
         const t = Math.min(Math.abs(w / 2 / (lx || 1e-9)), Math.abs(h / 2 / (ly || 1e-9)), turn ? Infinity : 0.5);
         return [p.x + dx * t, p.y + dy * t];
       };
-      const fa = e.fromAt ? anchorAt(a, size(a), round(a), e.fromAt) : null, ta = e.toAt ? anchorAt(b, size(b), round(b), e.toAt) : null;
+      const fa = e.fromAt ? anchorAt(a, size(a), round(a), e.fromAt, rot(a)) : null, ta = e.toAt ? anchorAt(b, size(b), round(b), e.toAt, rot(b)) : null;
       const p = fa || cut(a, turn ? away(a, chord + turn) : ta || [b.x, b.y]), q = ta || cut(b, turn ? away(b, chord + Math.PI - turn) : fa || [a.x, a.y]);
       const d = Math.hypot(q[0] - p[0], q[1] - p[1]) * 0.3915;
       const c1 = [p[0] + d * Math.cos(chord + turn), p[1] + d * Math.sin(chord + turn)], c2 = [q[0] + d * Math.cos(chord + Math.PI - turn), q[1] + d * Math.sin(chord + Math.PI - turn)];
-      const path = turn ? `M${p[0]} ${-p[1]}C${c1[0]} ${-c1[1]} ${c2[0]} ${-c2[1]} ${q[0]} ${-q[1]}` : `M${p[0]} ${-p[1]}L${q[0]} ${-q[1]}`;
-      const mid = turn ? [0, 1].map((i) => (p[i] + 3 * c1[i] + 3 * c2[i] + q[i]) / 8) : [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
       const color = sel === e ? 'var(--tv-accent)' : look.color ?? 'currentColor';
+      // tips written in the arrow's options, else those a style of it brings (`flow/.style={-Stealth}`)
+      const [st, en] = tipsOf(e.arrow !== '-' ? e.arrow : expand(e.opts).findLast(tipsOf) ?? '-') ?? ['', ''];
+      const tipUrl = en ? marker(defs, en, color, false) : '', tipUrl0 = st ? marker(defs, st, color, true) : '';
+      // the line stops where a concave tip's notch begins, along the line's direction there
+      const back = (u: string, at: number[], ang: number) => { const k = insets.get(u.slice(5, -1)) ?? 0; return [at[0] + k * Math.cos(ang), at[1] + k * Math.sin(ang)]; };
+      const dir = turn ? chord : Math.atan2(q[1] - p[1], q[0] - p[0]), p1 = back(tipUrl0, p, dir + turn), q1 = back(tipUrl, q, dir + Math.PI - turn);
+      const path = turn ? `M${p1[0]} ${-p1[1]}C${c1[0]} ${-c1[1]} ${c2[0]} ${-c2[1]} ${q1[0]} ${-q1[1]}` : `M${p1[0]} ${-p1[1]}L${q1[0]} ${-q1[1]}`;
+      const mid = turn ? [0, 1].map((i) => (p[i] + 3 * c1[i] + 3 * c2[i] + q[i]) / 8) : [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
       const line = svgEl('path', { d: path });
       if (look.color) line.style.stroke = look.color;
       if (look.width ?? lw) line.style.strokeWidth = String(Math.max(look.width ?? lw!, 0.012));
       if (look.dash) line.style.strokeDasharray = look.dash;
       if (look.opacity != null) line.style.opacity = String(look.opacity);
-      // tips written in the arrow's options, else those a style of it brings (`flow/.style={-Stealth}`)
-      const [st, en] = tipsOf(e.arrow !== '-' ? e.arrow : expand(e.opts).findLast(tipsOf) ?? '-') ?? ['', ''];
-      if (en) line.setAttribute('marker-end', marker(defs, en, color, false));
-      if (st) line.setAttribute('marker-start', marker(defs, st, color, true));
+      if (en) line.setAttribute('marker-end', tipUrl);
+      if (st) line.setAttribute('marker-start', tipUrl0);
       // a band of HIT_PX screen pixels, however far the view is zoomed out
       const hit = svgEl('path', { d: path, class: 'tv-hit' });
       hit.style.strokeWidth = String(HIT_PX / (svg.getScreenCTM()?.a || 60));
