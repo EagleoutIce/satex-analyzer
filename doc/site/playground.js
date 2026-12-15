@@ -12752,13 +12752,16 @@
     // the page's layout mid-typing)
     const key = el && `${el.style.top}|${el.parentElement?.dataset.page}|${pdfGen}`;
     if (c && pdfCaretWas?.c === c && pdfCaretWas.key === key) return;
-    const top = el?.getBoundingClientRect().top;
-    // only a new build moves it so: the echo's own rows (a display formula typed, a wrap) move the caret, not the pages
-    if (c && top != null && pdfCaretWas?.c === c && pdfCaretWas.gen !== pdfGen && Math.abs(top - pdfCaretWas.top) > 2) {
-      const sc = pdfBody.querySelector('.pdf-pages'), dy = top - pdfCaretWas.top;
-      if (sc) { sc.scrollTop += dy; if (pdfKeep) pdfKeep[1] += dy; }
+    const top = el?.getBoundingClientRect().top, sc = pdfBody.querySelector('.pdf-pages');
+    // only a new build moves it so: the echo's own rows (a display formula typed, a wrap) move the caret, not the pages.
+    // Measured in the list's own coordinates: a scroll of the viewer's since the last draw is theirs, never the build's
+    const dy = top != null && sc && pdfCaretWas ? top + sc.scrollTop - pdfCaretWas.top - pdfCaretWas.scroll : 0;
+    // and only to keep a caret the viewer can see: pages scrolled away from it stay where they are
+    const seen = sc && pdfCaretWas && (y => y >= sc.getBoundingClientRect().top && y <= sc.getBoundingClientRect().bottom)(pdfCaretWas.top + pdfCaretWas.scroll - sc.scrollTop);
+    if (c && pdfCaretWas?.c === c && pdfCaretWas.gen !== pdfGen && Math.abs(dy) > 2 && seen) {
+      sc.scrollTop += dy; if (pdfKeep) pdfKeep[1] += dy;
     }
-    pdfCaretWas = c && el ? { c, top: el.getBoundingClientRect().top, key, gen: pdfGen } : null;
+    pdfCaretWas = c && el ? { c, top: el.getBoundingClientRect().top, scroll: sc?.scrollTop ?? 0, key, gen: pdfGen } : null;
     ovNearSoon();
   }
   /** The caret over the pages: in its word as the last build set it, the word as now written beside it while the pages lag. */

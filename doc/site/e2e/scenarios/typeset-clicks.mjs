@@ -47,4 +47,15 @@ export default [
   { ...base, name: 'ts-after-pdf-select', pdf: true, do: [{ select: '1990' }, { ts: '1996' }, { type: '9' }, { key: 'Backspace' }, { wait: 300 }, { js: WHERE }],
     expect: [{ has: /\\ckleapyear\{1990\}/ }, { has: /\\ckleapyear\{1996\}/ }, { js: /^caret:\\ckleapyear\{1996\|$/ }],
     steps: 'a word selected in the PDF, then a click and keys in the Typeset view: the keys go to the caret (was: they erased the PDF selection\'s 1990, or "the selection is not found")' },
+  { kind: 'user', example: 'hello.tex', source: '\\documentclass{article}\n\\begin{document}\nJoin $m(p \\sqcup q) = m(p)$ here.\n\\end{document}\n', name: 'ts-math-sqcup', do: [TS, TYPE, { wait: 400 }, { ts: 'q' }, { type: 'x' }, { wait: 300 }, { js: WHERE }],
+    expect: [{ has: /\\sqcup qx\)/ }, { js: /^caret:Join \$m\(p \\sqcup qx\|$/ }],
+    steps: 'a formula m(p ⊔ q); Typeset view, click after q, type x: x lands after q (was: "q is not plain text where it was read")' },
+  // a rebuild keeps the pages where the viewer scrolled them: the typed line moved 66 px in the build, and the pages
+  // followed it though the caret was out of sight (user 2026-12-15, thesis glossary)
+  { kind: 'user', name: 'pdf-scroll-kept-on-rebuild', pdf: true, example: 'thesis.tex', word: { word: 'Glossary' }, stepMs: 120000,
+    do: [{ pdf: 'Glossary', at: 'end' }, { wait: 300 }, { wheel: { word: 'Glossary' }, dy: -700 }, { wait: 600 },
+      { js: `(() => { const l = document.querySelector('#play-pdf .pdf-pages'); window.__s0 = l.scrollTop; return 'at ' + l.scrollTop; })()` },
+      { type: 'zz' }, { wait: 25000 }, { js: `(() => { const l = document.querySelector('#play-pdf .pdf-pages'); return 'moved ' + Math.round(l.scrollTop - window.__s0); })()` }],
+    expect: [{ js: /^moved -?[0-3]$/ }],
+    steps: 'thesis.tex built, a click at the end of "Glossary", the page list scrolled up, two letters typed, the rebuild landed: the list is where it was (was: jumped)' },
 ];
