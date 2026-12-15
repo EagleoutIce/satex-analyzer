@@ -340,7 +340,7 @@ export default [
     steps: '"$\\sum_i x" typed on the page, then x four times: the caret only goes forward (was: back and forth by the gap after the sum)' },
   // user 2026-12-15: the PDF in a tab of its own, which follows the builds while the pane shows another panel
   { kind: 'user', name: 'u-pdf-own-tab', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\end{document}\n',
-    do: [{ settle: true }, { js: "(() => { const open = window.open; window.open = (...a) => (window.__pop = open.apply(window, a)); document.getElementById('pdf-pop').click(); return !!window.__pop; })()" },
+    do: [{ settle: true }, { js: "(() => { const open = window.open; window.open = (...a) => (window.__pop = open.apply(window, a)); })()" }, { click: { sel: '#pdf-pop' } },
       { wait: 1500 }, { do: { press: { sel: '.side-tabs [data-panel=play-explain]' } } },
       { text: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\newpage\nThird page.\n\\end{document}\n' }, { wait: 500 }, { key: 's', ctrl: true }, { wait: 6000 },
       { js: "(() => { const p = [...window.__pop.document.querySelectorAll('.page')], said = `${p.length} pages, ${p.filter((e) => e.querySelector('img')?.naturalWidth).length} drawn`; window.__pop.close(); return said; })()" }],
