@@ -136,7 +136,10 @@ export async function hoverlate(p, sc) {
   for (const k of sc.keys) { await p.key(k); await sleep(150); }
   await sleep(1500);
   await p.key('Tab');
-  await sleep(500);
+  // Tab waits for the server's names where no kept one fits
+  const t0 = Date.now();
+  await p.until(`satexHealth().text.includes(${J(sc.word)})`, 6000);
+  res.info.tab = Date.now() - t0;
   const at = await p.eval(`(() => { const l = [...document.querySelectorAll('.cm-line')].find((x) => x.textContent.includes(${J(sc.word)})); const w = l && document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let n; while (w && (n = w.nextNode())) { const i = n.textContent.indexOf(${J(sc.word.slice(1))}); if (i >= 0) { const r = document.createRange(); r.setStart(n, i + 2); r.setEnd(n, i + 3); const b = r.getBoundingClientRect(); return [b.x + 1, b.y + b.height / 2]; } } return null; })()`);
   if (!at) { res.fails.push(`setup: no ${sc.word} written: ${J(await p.eval(`satexHealth().text`))}`); return res; }
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });

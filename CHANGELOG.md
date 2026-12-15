@@ -7,7 +7,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-## v0.2.8 (2026-12-15)
+## v0.2.8 (2026-12-16)
 
 ### Security and projects
 
