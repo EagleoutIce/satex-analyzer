@@ -637,6 +637,12 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
     ('Ends a paragraph.', [['tex.web §1094', 'https://x/tex.web#L1'], ['mode.rs', 'https://x/mode.rs']])
     >>> "src" in c["sem"]
     False
+
+    An environment whose start macro copies another name does not take that name's text:
+
+    >>> rec = {"does": "Raises the preamble error.", "via": "\\@notprerr", "file": "latex.ltx", "line": 3}
+    >>> cards(["\\begin{document}"], [], None, R(), {"\\document": rec}, {}, [], {}, {})["\\begin{document}"]["doc"]
+    'No documentation found. Defined at `latex.ltx:3`.'
     """
     defs = defs or {}
     by_row = {cs_of(r[0]): r for r in rows}
@@ -654,7 +660,8 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
                 card["pkg"] = rec.get("provider") or rec["package"]
             if rec and rec.get("file"):
                 card["at"] = f'{rec["file"]}:{rec["line"]}'
-            card["doc"] = said(rec or {}, card)
+            # a start macro that copies another name (`\document` is `\@notprerr` once the body runs) speaks for the copy, not the environment
+            card["doc"] = said({k: v for k, v in (rec or {}).items() if k != "does"} if rec and rec.get("via") else rec or {}, card)
         elif rec or row:
             tag = rec.get("tag") if rec else None
             # the provider defined it first; the package in force may only redefine it

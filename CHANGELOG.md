@@ -57,6 +57,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **The root of a project is the thesis, not a figure beside it.** Of two top-level documents, the one that inputs most of the project's files is taken first, in `satex gui` and `satex lint`.
 - `fix` **The playground starts and runs in the browser.** The first visit uses the shipped kernel cache again (`query files` now lists the files the kernel only looks for), a check no longer stops with "failed to spawn thread", the playground builds again, and it ships the package caches its examples use. The LuaTeX and ConTeXt kernels work when chosen first.
 - `fix` **Number clicks, colour pickers and package completion are fixed.** A click on a number in the text places the caret, a colour's swatch opens its picker at once and the picker fits its dialog, and completion no longer adds a package the preamble already loads.
+- `fix` **The site card of an environment no longer shows its start macro's copy.** `\begin{document}` quoted the error text of `\@notprerr`, now it says no documentation was found.
 - `feat` **Go to a file and search the project.** Ctrl+P jumps to a file and Ctrl+Shift+F searches the project, with hits by file and line. The magnifier in the file tree opens it too. The file tree starts folded and `satex gui` marks the files `project.frozen` and `freeze_other_repositories` take as given, and a folder when all its files are. The + menu adds a `satex.yaml` when the project has none.
 
 ### Findings and lints
