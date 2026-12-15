@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **The inspection commands print what they mean.** `query exports` listed control characters and U+FFFD as names, `query trace` named a file step `\article` or `\`, `query letters` hid its `char` column, and `summary --no-config` still read and warned about satex.yaml. Tables keep 24 columns for a name, a filter's `name` matches with or without the backslash, a `(` in a filter value says to quote it, an empty `explain` name and a `controls` name that governs nothing are answered.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

@@ -139,9 +139,9 @@ fn location(record: &Record) -> String {
 }
 
 #[rustfmt::skip]
-const COLUMNS: [&str; 56] = [
+const COLUMNS: [&str; 58] = [
     "index", "warning", "covered", "rules", "id", "step", "severity", "category", "number", "code", "kind", "status",
-    "tag", "name", "callee", "key", "subject", "for", "means", "when", "context", "redefined", "usage", "effective", "error",
+    "tag", "name", "callee", "key", "char", "letter", "subject", "for", "means", "when", "context", "redefined", "usage", "effective", "error",
     "signature", "roles", "types", "parameters", "arity", "takes", "uses", "count", "value", "default", "governs", "package",
     "class", "by", "detail", "fix", "message", "does", "about", "comment", "arguments", "documentation", "expands", "may_expand", "creates", "creates_internal", "body", "reference", "root",
     "file", "state",
@@ -205,6 +205,12 @@ fn shrink_rank(column: &str) -> usize {
     }
 }
 
+/// The least a column is cut to: free text may shrink to a stub, a name or a file keeps `READABLE`
+/// characters (a line a little too long beats a name cut to a stub).
+fn floor(column: &str) -> usize {
+    if SHRINK_FIRST.contains(&column) || column == "message" { MIN_COLUMN } else { READABLE }
+}
+
 fn fit(columns: &[&str], widths: &mut [usize], budget: usize) {
     let separators = widths.len() * GUTTER;
     loop {
@@ -215,14 +221,14 @@ fn fit(columns: &[&str], widths: &mut [usize], budget: usize) {
         let Some(victim) = widths
             .iter()
             .enumerate()
-            .filter(|(_, width)| **width > MIN_COLUMN)
+            .filter(|(index, width)| **width > floor(columns[*index]))
             .min_by_key(|(index, width)| (shrink_rank(columns[*index]), std::cmp::Reverse(**width)))
             .map(|(index, _)| index)
         else {
             return;
         };
         let excess = total - budget;
-        let room = widths[victim] - MIN_COLUMN;
+        let room = widths[victim] - floor(columns[victim]);
         widths[victim] -= excess.min(room);
     }
 }
@@ -2044,6 +2050,19 @@ pub fn status(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name or a file keeps room to be read when the row is too wide: only free text shrinks to a
+    /// stub. Pins `\c_sys_…` for a long name beside a wide body.
+    #[test]
+    fn identifying_columns_keep_room_when_text_shrinks() {
+        let columns = ["name", "body", "file"];
+        let mut widths = [30, 60, 14];
+        fit(&columns, &mut widths, 70);
+        assert_eq!(widths, [30, 20, 14]);
+        let mut widths = [30, 60, 14];
+        fit(&columns, &mut widths, 10);
+        assert_eq!(widths, [24, MIN_COLUMN, 14]);
+    }
 
     fn node_with(provides: &[(&'static str, &[&str])]) -> crate::queries::query::Node {
         crate::queries::query::Node {

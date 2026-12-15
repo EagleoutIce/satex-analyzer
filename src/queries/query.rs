@@ -76,12 +76,15 @@ impl Filter {
             Filter::Test { field, op, operand, regex } => {
                 let Some(value) = record.get(field) else { return false };
                 let text = render_field(value);
+                // a name is written with or without its backslash: `name=twice` finds `\twice`
+                let bare = if field == "name" { text.strip_prefix('\\') } else { None };
                 match op {
-                    Op::Eq => text == *operand,
-                    Op::Ne => text != *operand,
+                    Op::Eq => text == *operand || bare == Some(operand.as_str()),
+                    Op::Ne => text != *operand && bare != Some(operand.as_str()),
                     Op::Contains => text.contains(operand.as_str()),
                     Op::Match | Op::NotMatch => {
-                        let hit = regex.as_ref().is_some_and(|r| r.is_match(&text));
+                        let hit =
+                            regex.as_ref().is_some_and(|r| r.is_match(&text) || bare.is_some_and(|b| r.is_match(b)));
                         if *op == Op::Match { hit } else { !hit }
                     }
                     _ => {
@@ -246,7 +249,12 @@ impl FilterParser {
         };
         self.pos += 1;
         let Some(Lexeme::Word(operand)) = self.peek().cloned() else {
-            return Err(format!("`{field}` has no value to compare against"));
+            let quoted = if matches!(self.peek(), Some(Lexeme::Open | Lexeme::Close)) {
+                ": quote a value with parentheses"
+            } else {
+                ""
+            };
+            return Err(format!("`{field}` has no value to compare against{quoted}"));
         };
         self.pos += 1;
         let regex = matches!(op, Op::Match | Op::NotMatch)
@@ -2523,6 +2531,13 @@ fn trace(analysis: &Analysis) -> Vec<Record> {
             let name = match (event.name, event.kind) {
                 (Sym(0), crate::analysis::machine::Step::OpenGroup) => "{".to_string(),
                 (Sym(0), crate::analysis::machine::Step::CloseGroup) => "}".to_string(),
+                // a file step names the package (no backslash: it is no control sequence) or else the file
+                (sym, crate::analysis::machine::Step::OpenFile | crate::analysis::machine::Step::CloseFile) => {
+                    match sym {
+                        Sym(0) => analysis.short_name(event.span.file).to_string(),
+                        sym => analysis.interner.name(sym).to_string(),
+                    }
+                }
                 (sym, _) => step_name(analysis, sym),
             };
             record.insert("name".into(), json!(name));
@@ -6695,6 +6710,9 @@ pub fn explain_at(
     let mut out = Vec::new();
     let mut hints = Vec::new();
     for raw in names {
+        if raw.trim().is_empty() {
+            return Err("no control sequence named: give a name such as `\\par`".into());
+        }
         let name = crate::engine::tex::bare_name(raw);
         let Some(sym) = analysis.interner.lookup(name) else { continue };
         let total = analysis.facts.defs.iter().filter(|d| d.name == sym).count();
@@ -7604,5 +7622,31 @@ mod tests {
         let points = super::unicode_points(&text);
         assert_eq!(points.get("textbraceleft"), Some(&'{'));
         assert_eq!(points.get("textbraceright"), Some(&'}'));
+    }
+
+    /// A name is written with or without its backslash in a filter: `name=twice` and `name~^twi` find
+    /// `\twice`, as the table shows it. Pins an empty answer for the spelling without the backslash.
+    #[test]
+    fn a_name_filter_ignores_the_backslash() {
+        let record: super::Record = [("name".to_string(), serde_json::json!("\\twice"))].into_iter().collect();
+        for (text, hit) in [
+            ("name=twice", true),
+            ("name=\\twice", true),
+            ("name~^twi", true),
+            ("name!=twice", false),
+            ("name=twi", false),
+        ] {
+            let filter = super::Filter::parse(text).unwrap();
+            assert_eq!(filter.accepts(&record), hit, "{text}");
+        }
+    }
+
+    /// A value with a parenthesis is read as a group: the error must say to quote it, not that the
+    /// value is missing. Pins `name~(` answering "no value to compare against".
+    #[test]
+    fn an_unquoted_parenthesis_value_says_to_quote_it() {
+        let e = super::Filter::parse("name~(a|b)").unwrap_err();
+        assert!(e.contains("quote"), "{e}");
+        assert!(super::Filter::parse("name~'^(a|b)'").is_ok());
     }
 }

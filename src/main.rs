@@ -466,7 +466,7 @@ fn run() -> Result<(), String> {
                 "{}\n",
                 serde_json::to_string_pretty(&overview_json(
                     &cfg,
-                    &satex::project::build_files::Project::discover(&base_dir(cli.file.as_deref())),
+                    &satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build),
                     &layers
                 ))
                 .map_err(|e| e.to_string())?
@@ -846,7 +846,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     };
     satex::util::progress::finish();
     if matches!(cli.command, Some(Command::Summary { .. })) && cli.format.is_text() {
-        let project = satex::project::build_files::Project::discover(&base_dir(cli.file.as_deref()));
+        let project = satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build);
         let _ = write!(out, "{}", environment_text(&cfg, &project));
     }
     // `lint` already says what the analysis could not follow,

@@ -123,6 +123,10 @@ fn write_project(
 
 pub fn controls(context: &Context, names: &[String], all: bool) -> Result<Output, String> {
     let records = query::controls_of(context.analysis, names, all);
+    if records.is_empty() && !names.is_empty() {
+        let why = format!("`{}` is no switch or option the run reached, and governs nothing", names.join("`, `"));
+        return Ok(Output::Partial(records, why));
+    }
     Ok(match (names.is_empty(), all) {
         (true, false) => {
             Output::Partial(records, "`--all` adds the switches and options the kernel and the packages bring".into())

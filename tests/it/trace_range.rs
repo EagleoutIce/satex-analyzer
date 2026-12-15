@@ -406,3 +406,28 @@ fn a_dev_mode_trace_carries_each_steps_state() {
     assert!(plain.iter().all(|r| r.get("state").is_none()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A file step names the package or file, never a control sequence: `open-file` of article.cls read
+/// `\article` and the close of a file without a package read `\`. Pins a backslash put before a
+/// package name and an empty name for the closing of a data file.
+#[test]
+fn a_file_step_names_the_file_without_a_backslash() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
+    let cfg = satex::project::config::Config { trace: true, ..crate::support::config() };
+    let analysis = satex::analysis::machine::Machine::analyze(source, None, &cfg);
+    let rows = satex::queries::query::run(
+        &analysis,
+        satex::queries::query::Query::Trace,
+        &satex::queries::query::Filter::Always,
+    );
+    let files: Vec<&str> = rows
+        .iter()
+        .filter(|r| r["step"] == "open-file" || r["step"] == "close-file")
+        .filter_map(|r| r["name"].as_str())
+        .collect();
+    assert!(files.contains(&"article"), "{files:?}");
+    assert!(files.iter().all(|n| !n.is_empty() && !n.starts_with('\\')), "{files:?}");
+}

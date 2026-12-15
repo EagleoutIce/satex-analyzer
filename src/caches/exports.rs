@@ -141,7 +141,12 @@ fn pairs<'a>(
             skip(&mut k);
         }
         match tokens.get(k)?.tok {
-            Tok::Cs(name) => Some((t.span.line, cmd, names.name(name).to_string())),
+            // a control character or a bad byte makes no name anyone types
+            Tok::Cs(name) => {
+                let name = names.name(name);
+                (!name.contains(|c: char| c.is_control() || c == '\u{fffd}'))
+                    .then(|| (t.span.line, cmd, name.to_string()))
+            }
             // a word of letters and others closed right after it: no argument made of code
             Tok::Chr(_, Catcode::Letter | Catcode::Other) if braced => {
                 let word: String = tokens[k..]
@@ -700,6 +705,16 @@ mod tests {
         assert!(super::defined_in(&file, &def, "b") && !super::defined_in(&file, &def, "a"));
         assert!(super::defined_in(&file, &both, "a"), "the second set's answer, not the first's");
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// Intuition: a control character or a bad byte after a backslash is no macro name, and a table of
+    /// names (`satex query exports`) must not print one (a tab, a newline, U+FFFD). Pins the index
+    /// listing `\<tab>` and `\<U+FFFD>` as names.
+    #[test]
+    fn unprintable_names_are_not_defined() {
+        let definers = ["def"].into_iter().collect();
+        let (defined, _, _) = super::scan("\\def\\\t{}\\def\\\u{fffd}{}\\def\\ok{}", &definers);
+        assert_eq!(defined, ["ok"]);
     }
 
     #[test]

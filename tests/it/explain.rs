@@ -1245,3 +1245,14 @@ fn kernel_sites_from_the_format_cache_keep_their_column() {
         assert!(rest.contains("\\label"), "points at {rest:?}: {record:?}");
     }
 }
+
+/// An empty name is refused with what to give instead: it once looked up the null control
+/// sequence and printed "`\` has 2 definitions. ... `\` has no meaning". Pins that answer.
+#[test]
+fn an_empty_name_is_refused() {
+    let analysis = analyze_kernel(r"\def\x{}");
+    for name in ["", "  "] {
+        let e = query::explain(&analysis, &[name.to_string()], false).unwrap_err();
+        assert!(e.contains("give a name"), "{e}");
+    }
+}

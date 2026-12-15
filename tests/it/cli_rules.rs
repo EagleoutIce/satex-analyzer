@@ -348,3 +348,22 @@ fn a_slice_names_its_file_copies_relative_to_the_document() {
     let copies: Vec<&str> = stdout.lines().filter(|l| l.starts_with("\\begin{filecontents*}")).collect();
     assert!(copies.iter().all(|l| !l.contains('/')) && copies.len() == 1, "{stdout}");
 }
+
+/// `--no-config` means no satex.yaml is read, also by the environment block `summary` ends with.
+/// Pins that block discovering the configuration again and warning about a key of a file the
+/// run had been told to ignore.
+#[test]
+fn summary_with_no_config_reads_no_config_file() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("summary-no-config");
+    std::fs::write(dir.join("satex.yaml"), "no_such_key: 1\n").unwrap();
+    let out = crate::support::satex()
+        .args(["summary", "--no-config", "-f", "main.tex"])
+        .current_dir(&dir)
+        .output()
+        .expect("satex runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("no_such_key"), "{stderr}");
+}
