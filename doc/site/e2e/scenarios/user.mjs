@@ -320,6 +320,12 @@ export default [
       { js: "(() => { const x = (s) => document.querySelector(s).getBoundingClientRect(); const a = x('.side-pane'), d = x('#play-divider'), e = x('.play-split > .pane:first-child'); return a.right <= d.left + 1 && d.right <= e.left + 1 && a.width > 200 && e.width > 200 ? 'panels left' : [a.left, d.left, e.left].join(); })()" }],
     expect: [{ js: /^panels left$/ }],
     steps: 'Flip: the panels stand left of the editor, the divider between' },
+  // the dragged divider was kept under the key of the tree's open sections: the next load threw and reset the layout
+  { kind: 'user', name: 'u-divider-reload', source: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n',
+    do: [{ do: { press: { sel: '#side-flip' } } }, { js: "document.getElementById('play-divider').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))" }, { wait: 300 },
+      { js: "(() => { const k = JSON.parse(localStorage.getItem('satex-panes')); return k.back === k.split && typeof k.open === 'object' ? 'kept apart' : JSON.stringify(k); })()" }],
+    expect: [{ js: /^kept apart$/ }],
+    steps: 'the divider moved by a key: its place and the open sections are stored apart' },
   // user 2026-12-15: the PDF in a tab of its own, which follows the builds while the pane shows another panel
   { kind: 'user', name: 'u-pdf-own-tab', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\end{document}\n',
     do: [{ settle: true }, { js: "(() => { const open = window.open; window.open = (...a) => (window.__pop = open.apply(window, a)); document.getElementById('pdf-pop').click(); return !!window.__pop; })()" },

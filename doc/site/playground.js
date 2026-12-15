@@ -171,7 +171,7 @@
     if (!record(kept)) kept = {};
     if (!record(kept.heights)) kept.heights = {};
     if (!record(kept.open)) kept.open = {};
-    for (const part of ['heights', 'open']) if (part in kept && !record(kept[part])) delete kept[part];
+    if (typeof kept.back !== 'string') delete kept.back;
     const keep = () => { try { localStorage.setItem('satex-panes', JSON.stringify(kept)); } catch {} };
     /** Drags `grip`: `to(move, down, from())` sizes while it moves, `done(moved)` ends it. */
     const drag = (grip, from, to, done) => grip.addEventListener('pointerdown', (e) => {
@@ -188,14 +188,15 @@
     });
 
     const divider = $('play-divider'), split = divider.parentElement;
-    let open = kept.open ?? '50%'; // the split a folded pane comes back to
+    // the split a folded pane comes back to (`open` in `kept` are the tree's open sections)
+    let open = kept.back ?? '50%';
     const place = (v) => {
       split.style.setProperty('--split', v);
       const f = parseFloat(v);
       if (f <= 0 || f >= 100) split.dataset.fold = f <= 0 ? 'editor' : 'side';
       else { delete split.dataset.fold; open = v; }
       divider.setAttribute('aria-valuenow', String(Math.round(f)));
-      Object.assign(kept, { split: v, open });
+      Object.assign(kept, { split: v, back: open });
     };
     // the split is the editor's share, whichever side it stands on
     const flipped = () => split.hasAttribute('data-flip');
@@ -7331,7 +7332,7 @@
       win.document.write(`<!doctype html><html lang="en"><meta charset="utf-8"><title>PDF, SaTeX</title><style>
         body { margin: 0; background: #52565c; font: 14px system-ui, sans-serif; } main { display: grid; gap: 14px; justify-content: center; padding: 14px; }
         .page { position: relative; width: min(60rem, 100vw - 28px); background: #fff; box-shadow: 0 1px 6px #0006; filter: var(--paper, none); cursor: pointer; } .page img { display: block; width: 100%; }
-        .mark { position: absolute; background: #ffd54a66; pointer-events: none; } .gone { position: fixed; inset: auto 0 0; margin: 0; padding: .6rem; text-align: center; background: #222; color: #fff; }
+        .mark { position: absolute; background: #ffd54a66; pointer-events: none; animation: fade .4s 3s forwards; } @keyframes fade { to { opacity: 0; } } .gone { position: fixed; inset: auto 0 0; margin: 0; padding: .6rem; text-align: center; background: #222; color: #fff; }
         </style><main></main></html>`);
       win.document.close();
       near = new win.IntersectionObserver((seen) => { for (const e of seen) { e.target.__near = e.isIntersecting; if (e.isIntersecting) draw(e.target); } }, { rootMargin: '800px' });
@@ -7713,13 +7714,13 @@
     // a line that sets nothing (a blank line, a comment) is marked by the nearest line above that does
     let rects = [];
     for (let l = line; l > 0 && l > line - 8 && !rects.length; l--) rects = pdfRects(state.file, l);
-    pdfPop.mark(rects, go || !again && moved);
     // a line that closes a frame or a float sets all of it: one lighter tint around all of it
     const coarse = rects.length > 8;
     // the word at the cursor, its n-th occurrence in the line the n-th among the marked rows' words
     const src = state.texts[state.file]?.split('\n')[line - 1] ?? '', at = wordAt(src, pos.character);
     // the rows hug their glyphs; a row the line spells nothing of (the footer's page number) goes when others do
     rects = self.satexViews.followRows(rects, [...new Set(rects.map((r) => r.page))].flatMap((page) => pdfWordsOn(page)), (w) => !!wordInLine(src, w));
+    pdfPop.mark(rects, go || !again && moved);
     const nth = at && !at[3] ? [...src.slice(0, at[0]).matchAll(new RegExp(`(?<![\\p{L}\\p{N}\\\\])${at[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gu'))].length : -1;
     const same = nth < 0 || coarse ? [] : rects.flatMap((r) => pdfWordsOn(r.page).filter((w) => w[4] >= r.t && w[2] <= r.d && w[3] > r.l && w[1] < r.r && wordInLine(w[5], at[2])));
     const mark = (page, cls, l, t, r, d) => {
