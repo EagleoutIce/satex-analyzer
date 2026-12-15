@@ -34,6 +34,19 @@ impl TypePlugin for Glossary {
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         Some((&["printglossaries", "printglossary", "printnoidxglossaries", "newglossaryentry"], "Manage glossary…"))
     }
+    fn use_lines(&self, cx: &Cx) -> Vec<u32> {
+        let (keys, file) = (entries(cx), cx.file());
+        let named: Vec<&str> = keys.iter().map(|e| e.key.as_str()).collect();
+        let occ = &cx.analysis.facts.occurrences;
+        occ.iter()
+            .filter(|o| {
+                Some(o.span.file) == file
+                    && matches!(o.kind, OccKind::Key | OccKind::KeyUse)
+                    && named.contains(&o.key.as_str())
+            })
+            .map(|o| o.span.line)
+            .collect()
+    }
     /// The declared keys an argument naming one takes (`\gls{⟨label⟩}`), behind its prefix.
     fn complete(&self, cx: &Cx, hit: &Hit) -> Option<Vec<lsp_types::CompletionItem>> {
         // the declaring commands of the keys this command was seen to read, else every one but itself

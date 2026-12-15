@@ -1613,6 +1613,8 @@
       widgetMemo = [s.field(lensField), s.field(swatchField), set];
       return set;
     };
+    /** The widgets of the line starting at `from`. */
+    const widgetsAt = (s, from) => { const items = []; widgetsOf(s).between(from, from, (f, _, m) => { if (f === from) items.push(...m.items); }); return items; };
     const widgetGutter = view.gutter({
       class: 'cm-widgets',
       // one column with the findings: a line with a finding shows its marker, not the widget's
@@ -1625,7 +1627,9 @@
         || u.transactions.some((t) => t.effects.some((e) => lint.setDiagnosticsEffect && e.is(lint.setDiagnosticsEffect))),
       domEventHandlers: {
         mousedown: (v, line, e) => {
-          const items = []; widgetsOf(v.state).between(line.from, line.from, (from, _, m) => { if (from === line.from) items.push(...m.items); });
+          // only the primary button opens: a right click leaves the context menu alone
+          if (e.button !== 0) return false;
+          const items = widgetsAt(v.state, line.from);
           if (!items.length || !e.target.closest?.('.cm-wmark')) return false;
           // the window's mousedown closes open menus: the chooser must not see it
           e.preventDefault(); e.stopPropagation();
@@ -1819,8 +1823,7 @@
         if (marker && tab?.getAttribute('aria-selected') !== 'true') tab?.click();
       };
       // a finding's marker covers the line's widget mark (one column): its widgets stay one click away beside the finding
-      const items = [];
-      if (marker) widgetsOf(ev.state).between(line.from, line.from, (from, _, m) => { if (from === line.from) items.push(...m.items); });
+      const items = marker ? widgetsAt(ev.state, line.from) : [];
       if (!items.length) return finding();
       showMenu([`Line ${line.number}`, ['Show the finding', '', finding], ...items.map((x) => [`${x.title}…`, '', () => x.open(ev)])], e.clientX, e.clientY);
     });
@@ -1830,6 +1833,8 @@
     const leftStates = new Map();
     let shownKey = '', textOf = { doc: null, text: '' };
     return {
+      /** The widgets of a 0-based line: `[{title, open}]`. */
+      lineWidgets: (n) => widgetsAt(ev.state, ev.state.doc.line(n + 1).from).map((x) => ({ title: x.title, open: () => x.open(ev) })),
       prefs: () => { ev.dispatch({ effects: prefs.reconfigure(prefsOf()) }); scheme(); },
       // one string per document state (CodeMirror's is immutable): the page asks for the text dozens of times per key
       text: () => { const d = doc(); if (textOf.doc !== d) textOf = { doc: d, text: d.toString() }; return textOf.text; },
@@ -3594,6 +3599,8 @@
       ...group('Fix', editable ? [...fixes.map((f) => [`Fix: ${f.title}`, f.safety, () => fix(f)]),
         ...rules.map((c) => [`Fix all ${c}`, `${fixAllOf('rule', c, true)?.data.count ?? 0}×`, () => fixAll(c, true)])] : []),
       ...group('Refactor', [...rows.filter((r) => !r[3]).map(run), ...pa('Refactor')]),
+      // each widget the line offers (the gutter mark's choices)
+      ...editor.lineWidgets(p.line).map((x) => [`${x.title}…`, '', x.open]),
       ...(scratchable() ? [['Work on this in a scratch document', '', scratchHere]] : []),
       ['Slice', '', sliceItems()],
       ['Copy link to this line', '', lineLink],

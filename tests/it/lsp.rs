@@ -4007,6 +4007,31 @@ fn managers_open_from_their_commands() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// A line holding an `\index` call and a `\gls` use offers both managers: the gutter's mark is a
+/// choice of the line's lenses, and a use of a glossary key is a place to open the glossary from,
+/// not only its print command (a line with `\index` showed the index alone).
+#[test]
+fn a_line_with_two_managers_offers_both() {
+    let text = GLOSSARY
+        .replace("\\end{document}", "\\printindex\nA \\gls{tree}\\index{x}.\n\\end{document}")
+        .replace("\\usepackage{glossaries}", "\\usepackage{glossaries,makeidx}\n\\makeindex");
+    let (mut server, uri, dir) = open_set("two-managers", &text, &[]);
+    let _ = at(&mut server, &uri, "textDocument/hover", 7, 9);
+    let id = server.request("textDocument/codeLens", json!({ "textDocument": { "uri": uri } }));
+    let lenses = server.response(id)["result"].clone();
+    let line = text.lines().position(|l| l.starts_with("A \\gls{tree}")).unwrap() as u64;
+    let on = |plugin: &str| {
+        lenses
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["command"]["arguments"][2] == plugin && l["range"]["start"]["line"] == line)
+    };
+    assert!(on("glossary") && on("index"), "line {line}: {lenses}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// Without geometry the run's paper is still a named one: the papers geometry knows are offered.
 #[test]
 fn page_papers_without_geometry() {

@@ -7,6 +7,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **A right click on a gutter mark only opens the context menu.** The line's widgets are listed in it, and a line using a glossary key offers the glossary next to the index.
+- `fix` **An align environment's dialog is titled "Edit alignment".** It matches its code lens.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

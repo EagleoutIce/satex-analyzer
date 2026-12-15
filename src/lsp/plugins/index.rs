@@ -31,6 +31,11 @@ impl TypePlugin for Index {
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         Some((&["index", "makeindex", "printindex"], "Manage index…"))
     }
+    fn use_lines(&self, cx: &Cx) -> Vec<u32> {
+        let file = cx.file();
+        let occ = &cx.analysis.facts.occurrences;
+        occ.iter().filter(|o| o.kind == OccKind::Entry && Some(o.span.file) == file).map(|o| o.span.line).collect()
+    }
     fn entry(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         self.manage(cx).map(|_| super::open_link(cx, "Manage index…", self.name()))
     }

@@ -109,6 +109,10 @@ pub(super) trait TypePlugin: Sync {
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         None
     }
+    /// The lines of the open file that use a name this manager lists: each gets the manager's lens.
+    fn use_lines(&self, _cx: &Cx) -> Vec<u32> {
+        Vec::new()
+    }
     /// A manager of the whole document's names of its kind, opened without a position (a sidebar).
     fn manage(&self, _cx: &Cx) -> Option<Json> {
         None
@@ -299,11 +303,16 @@ pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLen
             continue;
         }
         let text = doc.body();
-        for name in names {
-            if let Some((at, ..)) = page::calls(text, name, 0, text.len()).first() {
-                out.push(lens(doc, path, (doc.pos(*at).line, 1), title, p.name()));
-            }
-        }
+        let mut lines: Vec<u32> = names
+            .iter()
+            .filter_map(|n| page::calls(text, n, 0, text.len()).first().map(|(at, ..)| doc.pos(*at).line))
+            .collect();
+        // every line using a name of the manager too: a line may hold uses of several managers
+        let at = no_types();
+        lines.extend(p.use_lines(&context(analysis, doc, path, Pos::new(1, 1), &at)));
+        lines.sort_unstable();
+        lines.dedup();
+        out.extend(lines.into_iter().map(|l| lens(doc, path, (l, 1), title, p.name())));
     }
     out
 }
