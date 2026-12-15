@@ -810,6 +810,32 @@ fn completion_offers_images_graphics_can_read() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// `\input{}` and `\include{}` with nothing typed list the project's own files first, before the
+/// installation's thousands: the user's chapter must not hide behind `binhex.tex`. Bug pinned: an `\input{chapter}`
+/// the run saw (key `chapter.tex`) made `.tex` a library suffix, and only the installation's files were offered.
+#[test]
+fn completion_lists_project_files_first_for_input() {
+    let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\input{chapter}\n\\begin{document}\n\\end{document}\n\\input{}\n\\include{}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-inputs-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("chapter.tex"), "x").unwrap();
+    std::fs::write(dir.join("sub/deep.tex"), "x").unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let mut server = serve(&dir, true);
+    let (uri, _) = open_file(&mut server, &dir, "main.tex");
+    for (line, open) in [(5, "\\input{"), (6, "\\include{")] {
+        let items = complete(&mut server, &uri, line, open.len() as u32);
+        let names = labels(&items);
+        let first: Vec<_> = names.iter().take(3).collect();
+        assert!(
+            first.iter().any(|n| n.starts_with("chapter")) && first.iter().any(|n| n.contains("deep")),
+            "{open}: {names:?}"
+        );
+    }
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// TikZ draws with what its keys hand pgf: `thick` a width, `densely dashed`
 /// a dash pattern, `-Stealth` a tip and `pattern=` a fill TeX draws. Each
 /// item carries its picture.

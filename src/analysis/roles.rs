@@ -938,10 +938,10 @@ fn evidence(analysis: &Analysis, cmd: &str) -> Vec<Role> {
                         return Some((i, prefix.to_string(), String::new()));
                     }
                     // A load per item of a list (`\usetikzlibrary{calc,arrows}`), its
-                    // name the item between a fixed prefix and suffix.
+                    // name the item between a fixed prefix and suffix; the default `.tex` of `\input` is none.
                     let item = held.split(',').map(str::trim).filter(|t| !t.is_empty()).find(|t| key.contains(*t))?;
                     let (prefix, suffix) = key.rsplit_once(item)?;
-                    (matches!(kind, RoleKind::Load(_)) && !(prefix.is_empty() && suffix.is_empty()))
+                    (matches!(kind, RoleKind::Load(_)) && !(prefix.is_empty() && matches!(suffix, "" | ".tex")))
                         .then(|| (i, prefix.to_string(), suffix.to_string()))
                 })
             });

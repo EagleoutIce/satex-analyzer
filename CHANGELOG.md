@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **`\input{` offers the project's files.** After an `\input` the run had seen, the list held only installed files.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
