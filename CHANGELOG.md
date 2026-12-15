@@ -7,8 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **A beamer frame in Typeset shows its items from the left and its title first.** A covered item no longer pushes its text to the right edge, the frame's title heads the card, and the diff switch is a pill like the slide steps.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -40,6 +38,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Turned TikZ nodes show their turn.** The drawing canvas and the Typeset view turn a `rotate=` node's frame and text, and edges meet its turned border.
 - `fix` **A right click on a gutter mark only opens the context menu.** The line's widgets are listed in it, and a line using a glossary key offers the glossary next to the index.
 - `fix` **An align environment's dialog is titled "Edit alignment".** It matches its code lens.
+- `fix` **A beamer frame in Typeset shows its items from the left and its title first.** A covered item no longer pushes its text to the right edge, the frame's title heads the card, and the diff switch is a pill like the slide steps.
 
 #### Site and landing page
 
