@@ -8644,9 +8644,10 @@
     const solid = chars.map((ch) => !!ch.c.trim()), lo = solid.indexOf(true), hi = solid.lastIndexOf(true);
     return runs.map(([k, a, b]) => [k, Math.max(a, lo), Math.min(b, hi)]).filter(([, a, b]) => a <= b && solid.slice(a, b + 1).includes(true));
   };
+  const BUILD_TIP = 'read back from a file the run wrote (.toc, .lof, .aux): edit the heading or caption it came from';
   const MADE_TIP = "a macro's text from code outside your files: a click opens the macro's completion";
   /** The origin kinds' names, as the layer's filter lists them; the kinds of the tints drawn last. */
-  const ORIGIN_NAMES = { macro: 'your macros', class: 'class macros', package: 'package macros', kernel: 'kernel macros', generated: 'generated text (numbers, dates)', made: 'library macros', arg: 'arguments', moved: 'elsewhere in your files' };
+  const ORIGIN_NAMES = { macro: 'your macros', class: 'class macros', package: 'package macros', kernel: 'kernel macros', generated: 'generated text (numbers, dates)', made: 'library macros', build: 'read back from build files (.toc, .aux)', arg: 'arguments', moved: 'elsewhere in your files' };
   /** A tint's origins filter: rowOrigins' `key`. */
   const originKey = (q) => q.key;
   /** The macro whose text set character `ch` (rowOrigins'): the run's definition, else the call written where it was set. */
@@ -8990,7 +8991,7 @@
         const { words, texts } = wordsOf([...new Set(chars.map((ch) => `${ch.path}\n${ch.line}`))]), solid = [], at = [];
         chars.forEach((ch, i) => { at[i] = solid.length; if (ch.c.trim()) solid.push(ch.c); });
         for (const [kind, a, b] of runs) {
-          const text = chars.slice(a, b + 1).map((ch) => ch.c).join(''), title = `${text}: ${chars[a].made ? MADE_TIP : ORIGIN_TIPS[kind]}${chars[a].from?.def ? ` (${chars[a].from.def}, line ${chars[a].from.defLine})` : ''}${chars[a].lib ? ` (${chars[a].generated ? 'generated, ' : ''}${chars[a].lib.def ? `${chars[a].lib.def} in ` : ''}${chars[a].lib.source} ${String(chars[a].lib.file ?? '').split('/').pop()}:${chars[a].lib.line})` : ''}`;
+          const text = chars.slice(a, b + 1).map((ch) => ch.c).join(''), title = `${text}: ${chars[a].lib?.source === 'build' ? BUILD_TIP : chars[a].made ? MADE_TIP : ORIGIN_TIPS[kind]}${chars[a].from?.def ? ` (${chars[a].from.def}, line ${chars[a].from.defLine})` : ''}${chars[a].lib ? ` (${chars[a].generated ? 'generated, ' : ''}${chars[a].lib.def ? `${chars[a].lib.def} in ` : ''}${chars[a].lib.source} ${String(chars[a].lib.file ?? '').split('/').pop()}:${chars[a].lib.line})` : ''}`;
           const made = !!chars[a].made, key = chars[a].key, macro = kind === 'macro' ? macroOf(chars[a]) : null;
           const sa = chars.findIndex((ch, i) => i >= a && ch.c.trim()), sb = chars.findLastIndex((ch, i) => i <= b && ch.c.trim());
           const same = (p, q) => p && q && p[0] === q[0] && Math.abs(p[4] - q[4]) < 1;
@@ -9074,10 +9075,14 @@
       }
     }
   }
-  /** Keeps the labels over the pages from overdrawing: a chip equal to one just placed goes, one that hits another moves up by its height. */
+  /** Keeps the labels over the pages from overdrawing: a chip equal to one just placed goes, one that hits another chip or
+   * a word moves up by its height, as far as three times (else where it covers the least ink). */
   function pdfLabelsFit() {
+    const R = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
     for (const page of pdfBody.querySelectorAll('.pdf-page')) {
       const placed = [], seen = new Set();
+      const img = page.querySelector('img'), at = img?.getBoundingClientRect(), wh = img?.naturalWidth && pageSize(img);
+      const ink = wh ? pdfWordsOn(+page.dataset.page).map((w) => ({ l: at.left + w[1] / wh[0] * at.width, r: at.left + w[3] / wh[0] * at.width, t: at.top + w[2] / wh[1] * at.height, b: at.top + w[4] / wh[1] * at.height })) : [];
       for (const el of page.querySelectorAll('.pdf-env > b, .pdf-col > b, .pdf-keys')) {
         el.style.transform = '';
         el.hidden = false;
@@ -9086,8 +9091,7 @@
         const id = `${el.tagName}${el.textContent}${Math.round(r.left / 4)}${Math.round(r.top / 4)}`;
         if (seen.has(id)) { el.hidden = true; continue; }
         seen.add(id);
-        let top = r.top, hit;
-        for (let n = 0; n < 6 && (hit = placed.find((p) => r.left < p.right && r.right > p.left && top < p.bottom && top + r.height > p.top)); n++) top = hit.top - r.height;
+        const top = r.top + self.satexLayers.fitChip(R(r), placed.map((q) => ({ l: q.left, r: q.right, t: q.top, b: q.bottom })), ink);
         if (top !== r.top) el.style.transform = `translateY(calc(-100% + ${top - r.top}px))`;
         placed.push({ left: r.left, right: r.right, top, bottom: top + r.height });
       }
@@ -9095,8 +9099,6 @@
       const specs = [...page.querySelectorAll('.pdf-glue-spec')].map((el) => { el.style.transform = ''; el.hidden = false; return /** @type {[Element, DOMRect, number]} */ ([el, el.getBoundingClientRect(), el.parentElement.getBoundingClientRect().width]); })
         .filter(([, r]) => r.width).sort((a, b) => b[2] - a[2]);
       if (!specs.length) continue;
-      const img = page.querySelector('img'), at = img?.getBoundingClientRect(), wh = img?.naturalWidth && pageSize(img), R = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
-      const ink = wh ? pdfWordsOn(+page.dataset.page).map((w) => ({ l: at.left + w[1] / wh[0] * at.width, r: at.left + w[3] / wh[0] * at.width, t: at.top + w[2] / wh[1] * at.height, b: at.top + w[4] / wh[1] * at.height })) : [];
       const fixed = placed.map((p) => ({ l: p.left, r: p.right, t: p.top, b: p.bottom }));
       self.satexLayers.fitLabels(specs.map(([, r]) => R(r)), fixed, ink).forEach((dy, i) => { const el = specs[i][0]; if (dy == null) el.hidden = true; else if (dy) el.style.transform = `translateY(${dy}px)`; });
     }

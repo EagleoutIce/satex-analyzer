@@ -1803,8 +1803,8 @@ body.type-sync #play-pdf .pdf-pages { box-shadow: inset 0 0 0 2px color-mix(in s
 .ts-orig-moved, .pdf .pdf-orig-moved { background: var(--orig-moved); }
 /* where a macro's text comes from, one blue-to-purple scale: your macros purple, then class, package, library and kernel
    macros toward blue, generated text (numbers, dates) the bluest; the others dashed (typing there changes no file of yours) */
-:root { --orig-class-line: light-dark(#7c3aed, #a78bfa); --orig-package-line: light-dark(#6366f1, #818cf8); --orig-made-line: light-dark(#4f46e5, #8b8ff5); --orig-kernel-line: light-dark(#3b5bdb, #7c9cf5); --orig-gen-line: light-dark(#2563eb, #60a5fa);
-  --orig-class: color-mix(in srgb, var(--orig-class-line) 19%, transparent); --orig-package: color-mix(in srgb, var(--orig-package-line) 19%, transparent); --orig-made: color-mix(in srgb, var(--orig-made-line) 19%, transparent); --orig-kernel: color-mix(in srgb, var(--orig-kernel-line) 19%, transparent); --orig-gen: color-mix(in srgb, var(--orig-gen-line) 19%, transparent); }
+:root { --orig-class-line: light-dark(#7c3aed, #a78bfa); --orig-package-line: light-dark(#6366f1, #818cf8); --orig-made-line: light-dark(#4f46e5, #8b8ff5); --orig-kernel-line: light-dark(#3b5bdb, #7c9cf5); --orig-build-line: light-dark(#0d9488, #2dd4bf); --orig-gen-line: light-dark(#2563eb, #60a5fa);
+  --orig-class: color-mix(in srgb, var(--orig-class-line) 19%, transparent); --orig-package: color-mix(in srgb, var(--orig-package-line) 19%, transparent); --orig-made: color-mix(in srgb, var(--orig-made-line) 19%, transparent); --orig-kernel: color-mix(in srgb, var(--orig-kernel-line) 19%, transparent); --orig-gen: color-mix(in srgb, var(--orig-gen-line) 19%, transparent); --orig-build: color-mix(in srgb, var(--orig-build-line) 19%, transparent); }
 #typeset-body .ts-math-band { background: color-mix(in srgb, var(--ly-math) 14%, transparent); box-shadow: inset 0 -1.5px var(--ly-math); }
 #typeset-body .ts-math-display { box-shadow: inset 2px 0 var(--ly-math); }
 .pdf .pdf-math-display { box-shadow: inset 2px 0 var(--ly-math); }
@@ -1814,7 +1814,8 @@ body.type-sync #play-pdf .pdf-pages { box-shadow: inset 0 0 0 2px color-mix(in s
 :is(.ts-orig-class, .pdf .pdf-orig-class, .sw-orig-class) { --k: var(--orig-class); --kl: var(--orig-class-line); }
 :is(.ts-orig-package, .pdf .pdf-orig-package, .sw-orig-package) { --k: var(--orig-package); --kl: var(--orig-package-line); }
 :is(.ts-orig-kernel, .pdf .pdf-orig-kernel, .sw-orig-kernel) { --k: var(--orig-kernel); --kl: var(--orig-kernel-line); }
-:is(.ts-orig-made, .ts-orig-class, .ts-orig-package, .ts-orig-kernel, .pdf .pdf-orig-made, .pdf .pdf-orig-class, .pdf .pdf-orig-package, .pdf .pdf-orig-kernel) { box-shadow: none; background: var(--k) linear-gradient(90deg, var(--kl) 50%, transparent 0) 0 100% / 4px 2px repeat-x; }
+:is(.ts-orig-build, .pdf .pdf-orig-build, .sw-orig-build) { --k: var(--orig-build); --kl: var(--orig-build-line); }
+:is(.ts-orig-made, .ts-orig-class, .ts-orig-package, .ts-orig-kernel, .ts-orig-build, .pdf .pdf-orig-made, .pdf .pdf-orig-class, .pdf .pdf-orig-package, .pdf .pdf-orig-kernel, .pdf .pdf-orig-build) { box-shadow: none; background: var(--k) linear-gradient(90deg, var(--kl) 50%, transparent 0) 0 100% / 4px 2px repeat-x; }
 /* a band per origin run, one underline: no rounded ends between words */
 .ts-orig, .pdf .pdf-orig { border-radius: 1px; }
 canvas.pdf-echo { display: block; }
@@ -1861,7 +1862,7 @@ canvas.pdf-echo { display: block; }
 .layer-sub-list:has(> .pdf-grid-set) { max-height: none; overflow: visible; }
 .sw-near { background: radial-gradient(circle, var(--accent) 0 35%, transparent 70%); }
 .sw-grid { background: linear-gradient(to right, var(--c4) 1px, transparent 1px) 0 0 / 4px 100%, linear-gradient(to bottom, var(--c4) 1px, transparent 1px) 0 0 / 100% 4px; }
-.sw-orig-macro { background: var(--orig-macro); box-shadow: inset 0 -2px var(--orig-macro-line); } .sw-orig-generated { background: var(--orig-gen); box-shadow: inset 0 -2px var(--orig-gen-line); } :is(.sw-orig-class, .sw-orig-package, .sw-orig-kernel), .sw-orig-made { background: var(--k) linear-gradient(90deg, var(--kl) 50%, transparent 0) 0 100% / 4px 2px repeat-x; } .sw-orig-arg { background: var(--orig-arg); box-shadow: inset 0 -2px var(--orig-arg-line); } .sw-orig-moved { background: var(--orig-moved); box-shadow: inset 0 -2px var(--orig-moved-line); }
+.sw-orig-macro { background: var(--orig-macro); box-shadow: inset 0 -2px var(--orig-macro-line); } .sw-orig-generated { background: var(--orig-gen); box-shadow: inset 0 -2px var(--orig-gen-line); } :is(.sw-orig-class, .sw-orig-package, .sw-orig-kernel, .sw-orig-build), .sw-orig-made { background: var(--k) linear-gradient(90deg, var(--kl) 50%, transparent 0) 0 100% / 4px 2px repeat-x; } .sw-orig-arg { background: var(--orig-arg); box-shadow: inset 0 -2px var(--orig-arg-line); } .sw-orig-moved { background: var(--orig-moved); box-shadow: inset 0 -2px var(--orig-moved-line); }
 .sw-origins { background: linear-gradient(90deg, var(--orig-macro-line) 33%, var(--orig-arg-line) 33% 66%, var(--orig-moved-line) 66%); }
 .pdf .pdf-bad { z-index: 1; border-radius: 2px; }
 .pdf .pdf-bad.b-over { outline: 1px solid var(--ly-bad); background: color-mix(in srgb, var(--ly-bad) 8%, transparent); } .pdf .pdf-bad.b-under { outline: 1px dashed var(--ly-under); background: color-mix(in srgb, var(--ly-under) 8%, transparent); }

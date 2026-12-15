@@ -1606,12 +1606,16 @@ const ORIGIN: &str = "origin";
 /// empty where the text leaves math.
 const MATH_MODE: &str = "math";
 
-/// What wrote `file`: `document` (the project), `class`, `package` or `kernel` (the format's files).
+/// What wrote `file`: `document` (the project), `build` (a file the run wrote and reads back: `.toc`, `.aux`),
+/// `class`, `package` or `kernel` (the format's files).
 fn source_kind(analysis: &Analysis, file: FileId) -> &'static str {
     if analysis.project_file(file) {
         return "document";
     }
     let name = analysis.file_name(file);
+    if analysis.build_file(Path::new(name)) {
+        return "build";
+    }
     let base = Path::new(name).file_name().map_or(name.into(), |f| f.to_string_lossy());
     match Path::new(&*base).extension().and_then(|e| e.to_str()) {
         Some("cls" | "clo") => "class",

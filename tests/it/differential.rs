@@ -2143,6 +2143,29 @@ fn macro_text_knows_its_definition() {
     assert!(origin_of("Alpha").is_none_or(|o| o["def"].is_null()), "{rows:?}");
 }
 
+/// Contents lines are read back from the `.toc` the run wrote: their origin names that file as `build`, not
+/// `package` or the document, so the origins layer marks them as read from build files. Pins the screenshot
+/// where the contents and list-of-figures lines carried no such mark.
+#[test]
+fn contents_lines_name_the_build_file_they_are_read_from() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source =
+        "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{Alpha beta}\n\\end{document}\n";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-toc-origins");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.toc"), "\\contentsline {section}{\\numberline {1}Alpha beta}{1}{section.1}%\n").unwrap();
+    let rows = typeset_doc("toc-origins", source, &[]);
+    let row = rows
+        .iter()
+        .find(|r| r["detail"].as_str().is_some_and(|d| d.contains("Alpha beta")) && r["origins"].is_array())
+        .expect("a contents row");
+    let at = row["detail"].as_str().and_then(|d| d.find("Alpha")).unwrap() as u64;
+    let o = row["origins"].as_array().unwrap().iter().rfind(|o| o["at"].as_u64() <= Some(at)).unwrap();
+    assert_eq!(o["source"], "build", "{row}");
+}
+
 /// A paragraph names every environment of the user's it is set in, outermost first, with the lines
 /// it begins and ends on: a view marks where each begins and ends.
 #[test]
