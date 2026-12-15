@@ -419,6 +419,10 @@ pub fn dialog(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Opt
         }
     };
     let mut ctx = context(analysis);
+    if t.kind == Kind::Table {
+        // a math alignment: the dialog is titled like its lens
+        ctx["math"] = json!(t.math);
+    }
     if t.kind == Kind::Image {
         ctx["path"] = json!(t.detail);
         // the graphics driver the run loaded, and whether it reads `decodearray` (it sets `\Gin@decode`)

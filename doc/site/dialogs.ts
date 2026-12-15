@@ -1166,7 +1166,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const main = h('div', { class: 'sd-tab' });
     const side = h('div');
     let anchor: number[] = [0, 0], focus: number[] = [0, 0], editing: { input: HTMLInputElement; done: boolean } | null = null;
-    const f = frame(view, host, 'Edit table', {
+    const f = frame(view, host, ctx.math ? 'Edit alignment' : 'Edit table', {
       main, side, sub: `${t().env} · ${t().rows.length} × ${t().cols.length}`, redraw: () => draw(),
       foot: 'Drag or Shift+arrows to select. Type to edit a cell.',
       // a cell's text that breaks the table (`50%`, `R&D`); what a group holds is the cell's own
