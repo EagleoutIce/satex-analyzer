@@ -230,7 +230,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         ["compile.system=satex", "compile.explain=false"].iter().chain(&sets).flat_map(|s| ["--set", s]).collect();
     // the last build of this lineage seeds this one, as latexmk's directory would
     let lineage = request_key(&json!({ "main": main, "at": request["at"], "sets": sets }));
-    seed(root, &dir, &lineage, base);
+    seed(root, &dir, &lineage, base, main);
     // A slice is a project of its own: the main file cut down, the local files it needs.
     let work = match request["at"].as_str() {
         Some(at) => {
@@ -276,8 +276,8 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
             r["path"] = json!(p.strip_prefix(&ran).unwrap_or(p).to_string_lossy().trim_start_matches("./"));
         }
     }
-    let stem = Path::new(main).with_extension("");
-    let pdf = work.join(stem.with_extension("pdf"));
+    let wrote = Wrote::of(&work, main);
+    let pdf = work.join(wrote.file("pdf"));
     let (labels, keys) = if pdf.is_file() {
         // A page with pdf.js draws the pages itself, as they come into view (`pages: false`)
         if request["pages"].as_bool() != Some(false) {
@@ -336,7 +336,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     // `page-2` before `page-10`: pdftocairo pads to the widest number, so length first.
     pages.sort_by_key(|n| (n.len(), n.clone()));
     let base = work.strip_prefix(root).unwrap_or(&work).to_string_lossy().into_owned();
-    let log = std::fs::read_to_string(work.join(stem.with_extension("log"))).unwrap_or_default();
+    let log = std::fs::read_to_string(work.join(wrote.file("log"))).unwrap_or_default();
     // What the build wrote beside the sources: the page shows each, the logs (BibTeX's too) as text.
     let sent: std::collections::HashSet<&str> = request["files"]
         .as_object()
@@ -362,8 +362,8 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         "error": error,
         "key": key,
         "base": format!("{base}/"),
-        "pdf": pdf.is_file().then(|| stem.with_extension("pdf")),
-        "synctex": work.join(stem.with_extension("synctex.gz")).is_file().then(|| stem.with_extension("synctex.gz")),
+        "pdf": pdf.is_file().then(|| wrote.file("pdf")),
+        "synctex": Some(wrote.file("synctex.gz")).filter(|f| work.join(f).is_file()),
         "pages": pages,
         "pagelabels": labels,
         "pagekeys": keys,
@@ -392,6 +392,34 @@ fn no_pdf_why(pdf: bool, records: &[Value], out: &std::process::Output) -> Optio
         true => format!("the build wrote no PDF: {last}"),
         false => format!("satex compile ended with {}: {last}", out.status),
     })
+}
+
+/// Where a build of a main file writes, from the project's root: beside the main file, or where
+/// the project's build files say (`$out_dir = 'build'` in a latexmkrc).
+struct Wrote {
+    job: String,
+    pdf: PathBuf,
+    rest: PathBuf,
+}
+
+impl Wrote {
+    fn of(project: &Path, main: &str) -> Wrote {
+        let main = Path::new(main);
+        let dir = main.parent().unwrap_or(Path::new(""));
+        let files = crate::project::build_files::Project::discover(&project.join(dir));
+        let at = |out: Option<String>| out.map_or(dir.to_path_buf(), |out| dir.join(out));
+        Wrote {
+            job: main.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            pdf: at(files.pdf_dir()),
+            rest: at(files.output_dir().map(|(d, _)| d)),
+        }
+    }
+
+    /// The file of the job with `extension`: latexmk keeps SyncTeX's beside the PDF.
+    fn file(&self, extension: &str) -> PathBuf {
+        let dir = if matches!(extension, "pdf" | "synctex.gz") { &self.pdf } else { &self.rest };
+        dir.join(format!("{}.{extension}", self.job))
+    }
 }
 
 /// Where a lineage's builds run, beside the builds: `w-` and the lineage.
@@ -448,7 +476,7 @@ fn mirror(w: &Path, dir: &Path) -> std::io::Result<()> {
 }
 
 /// Copies the build files and satex's build state of the newest build of `lineage` into `dir`.
-fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>) {
+fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str) {
     let mut builds: Vec<PathBuf> =
         std::fs::read_dir(root).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).collect();
     builds.sort();
@@ -461,15 +489,19 @@ fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>) {
     // gets from its directory. Not its build state: that names the project's files, not this copy's.
     let Some(last) = last else {
         let Some(base) = base else { return };
-        let out = crate::project::build_files::Project::discover(base)
-            .output_dir()
-            .map_or(base.to_path_buf(), |(d, _)| base.join(d));
-        for e in std::fs::read_dir(&out).into_iter().flatten().flatten() {
+        // into the directory this build writes to as well: elsewhere TeX does not look
+        let rest = Wrote::of(base, main).rest;
+        // an absolute one is the project's own: the build there finds its files already
+        if rest.is_absolute() {
+            return;
+        }
+        let to = dir.join(&rest);
+        let _ = std::fs::create_dir_all(&to);
+        for e in std::fs::read_dir(base.join(&rest)).into_iter().flatten().flatten() {
             let (from, name) = (e.path(), e.file_name());
             let ext = from.extension().and_then(|e| e.to_str()).unwrap_or_default();
-            if e.file_type().is_ok_and(|t| t.is_file()) && crate::cli::compile::rests(ext) && !dir.join(&name).exists()
-            {
-                let _ = std::fs::copy(&from, dir.join(&name));
+            if e.file_type().is_ok_and(|t| t.is_file()) && crate::cli::compile::rests(ext) && !to.join(&name).exists() {
+                let _ = std::fs::copy(&from, to.join(&name));
             }
         }
         return;
@@ -890,6 +922,32 @@ mod tests {
     /// A `satex compile` killed by a signal has no exit code: the answer names the signal, so the page
     /// never prints "exit undefined". A finished build, or one a TeX error explains, needs no extra error.
     #[cfg(unix)]
+    /// `$out_dir = 'build'` in a latexmkrc: the PDF and its log are read there, a first build
+    /// starts from the project's own `.aux` there, and a PDF of that name beside the main file
+    /// is not taken for the build's. Pins "the build wrote no PDF" after a build that wrote one.
+    #[test]
+    fn the_build_is_read_where_the_latexmkrc_puts_it() {
+        let dir = std::env::temp_dir().join(format!("satex-out-dir-{}", std::process::id()));
+        let (base, work) = (dir.join("base"), dir.join("work"));
+        for d in [&base.join("build"), &work] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(base.join(".latexmkrc"), "$out_dir = 'build';\n").unwrap();
+        std::fs::write(base.join("build/main.aux"), "\\relax").unwrap();
+        let wrote = super::Wrote::of(&base, "main.tex");
+        assert_eq!(wrote.file("pdf"), std::path::Path::new("build/main.pdf"));
+        assert_eq!(wrote.file("log"), std::path::Path::new("build/main.log"));
+        super::seed(&dir, &work, "l", Some(&base), "main.tex");
+        assert!(work.join("build/main.aux").is_file(), "the first build starts from the project's .aux");
+        std::fs::write(base.join(".latexmkrc"), "$out_dir = 'out';\n$aux_dir = 'aux';\n").unwrap();
+        let wrote = super::Wrote::of(&base, "sub/main.tex");
+        assert_eq!(wrote.file("log").file_name().unwrap(), "main.log");
+        let wrote = super::Wrote::of(&base, "main.tex");
+        assert_eq!(wrote.file("synctex.gz"), std::path::Path::new("out/main.synctex.gz"));
+        assert_eq!(wrote.file("log"), std::path::Path::new("aux/main.log"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_build_without_pdf_says_how_it_ended() {
         use std::os::unix::process::ExitStatusExt;

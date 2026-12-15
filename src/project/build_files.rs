@@ -119,7 +119,18 @@ impl Project {
     /// `-output-directory=` flag in a latexmkrc or Makefile.  `$aux_dir` is first
     /// because TeX Live's latexmk passes it as `-output-directory` when set.
     pub fn output_dir(&self) -> Option<(String, crate::project::paths::Source)> {
-        ["aux_dir", "out_dir", OUTPUT_FLAG].iter().find_map(|key| {
+        self.directory(&["aux_dir", "out_dir", OUTPUT_FLAG])
+    }
+
+    /// The directory the build leaves its PDF in, as the build files spell it: latexmk moves the
+    /// PDF from `$aux_dir` to `$out_dir`.
+    pub fn pdf_dir(&self) -> Option<String> {
+        self.directory(&["out_dir", OUTPUT_FLAG]).map(|(dir, _)| dir)
+    }
+
+    /// The first of the settings `keys` that names a directory, and where it was read.
+    fn directory(&self, keys: &[&str]) -> Option<(String, crate::project::paths::Source)> {
+        keys.iter().find_map(|key| {
             self.files.iter().find_map(|file| {
                 let (_, value) = file.settings.iter().find(|(name, _)| name == key)?;
                 let source = if file.tool == "latexmk" {
