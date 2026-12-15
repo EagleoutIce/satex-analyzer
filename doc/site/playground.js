@@ -1193,7 +1193,9 @@
     /** Tab takes the completion list's item; right after `\\name` before the list shows (typed fast) it asks for the list
      * and takes its first item once it comes, the focus kept in the editor (Tab moved it away, the keys after it lost). */
     const tabCompletes = (v, indent) => {
-      if (ac.completionStatus(v.state) === 'active') return ac.acceptCompletion(v);
+      // (a list refuses in its first moments, `interactionDelay`: the wait below takes its item then)
+      const open = ac.completionStatus(v.state) === 'active';
+      if (open && ac.acceptCompletion(v)) return true;
       const { head, empty } = v.state.selection.main, line = v.state.doc.lineAt(head), before = line.text.slice(0, head - line.from);
       if (!empty) return false;
       // the word at the caret in its kind of place (a command's name, an argument's item: `\\ref{eq:jo`): the kept
@@ -1210,11 +1212,11 @@
         ac.closeCompletion(v);
         return true;
       }
-      if (!cmd) return false;
+      if (!cmd && !open) return false;
       if (!ac.completionStatus(v.state)) ac.startCompletion(v);
       // a key typed meanwhile cancels: the list would take a name the person typed on
       // no list came: the tab typed
-      const t0 = performance.now(), doc = v.state.doc, tick = () => { const s = ac.completionStatus(v.state); if (v.state.doc !== doc || v.state.selection.main.head !== head) return; if (s === 'active') ac.acceptCompletion(v); else if (s === 'pending' || performance.now() - t0 < (retryCompletion ? 4000 : 300)) setTimeout(tick, 30); else if (!retryCompletion) indent(); };
+      const t0 = performance.now(), doc = v.state.doc, tick = () => { const s = ac.completionStatus(v.state); if (v.state.doc !== doc || v.state.selection.main.head !== head) return; if (s === 'active') { if (!ac.acceptCompletion(v) && performance.now() - t0 < 4000) setTimeout(tick, 30); } else if (s === 'pending' || performance.now() - t0 < (retryCompletion ? 4000 : 300)) setTimeout(tick, 30); else if (!retryCompletion) indent(); };
       tick();
       return true;
     };
