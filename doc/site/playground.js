@@ -12173,6 +12173,18 @@
     const used = new Set([...pdfBody.querySelectorAll('.pdf-page img')].flatMap((i) => (i.__runs ?? []).map((r) => r.face)));
     for (const f of pdfFaces) if (!used.has(f)) { document.fonts.delete(f); pdfFaces.delete(f); }
   }
+  /** Where the text of the empty `\\item` before offset `p` of build `b`'s text `B` starts: `at`, a word of no width at
+   * the start of its line box, as tall as `like`, a word of the text before it. SyncTeX names that box by the line where
+   * the paragraph ended, the `\\end` or `\\item` after it. */
+  function pdfItemStart(b, B, p, like) {
+    if (!like || !/\\item(\[[^\]]*\])?\s*$/.test(B.slice(0, p))) return null;
+    const line = pdfPos(B, p).line + 1, rows = [0, 1, 2, 3].map((d) => pdfBoxesAt(state.file, line + d, b).filter((x) => x.kind === '(' && x.w > 0)).find((r) => r.length);
+    const top = rows && Math.min(...rows.map((r) => r.y)), box = rows?.filter((r) => r.y - top < 1).sort((l, r) => r.w - l.w)[0];
+    const body = (pdfImg(like[0])?.__runs ?? []).find((r) => r.y > like[2] && r.y < like[4] + 1 && r.x <= like[1] + 1 && r.x + r.w >= like[1]);
+    if (!box || !body) return null;
+    const dy = box.y - body.y;
+    return { like, box, at: [box.page, box.x, like[2] + dy, box.x, like[4] + dy, ''] };
+  }
   /** The caret by source offset on the pages: the build each page image shows is matched to the text word by word
    * (pdfParaWords), so a rebuilt page that moved the caret's line (to the next page too) puts it after the same
    * character. While the text runs ahead of the build, the caret's row is set again from the last word the build
@@ -12213,6 +12225,9 @@
     // the change starts at the caret at the latest, the text after it alike in both stays out of it (a build that
     // holds the text has no change: never the rest of the file, echoed as prose)
     if (open) { para = words(back); [P, S] = PE.changed(B, g.text, g.at); }
+    // an empty `\\item`: no word to go on from, its label stands for one (without it what was typed showed at the next build only)
+    const face = !para.length && pdfItemStart(b, B, p, words(B.slice(0, B.lastIndexOf('\n\n', p) + 1).trimEnd().length).at(-1)?.w);
+    if (face) para = [{ s: p, e: p, w: face.at }];
     // a display alone in its paragraph pairs no word: right after its closer the caret still takes its box (below)
     if (!para.length && !(B === g.text && PE.displayEnd(g.text, g.at))) return false;
     const edit = B.length - S;
@@ -12303,7 +12318,8 @@
       const exited = inner.length < outer.length || outer.some((c, i) => inner[i] !== c);
       pdfAskRunFont(g.text, g.at, inner.at(-1));
       const plain = exited && outer.some(Boolean) && para.find((t) => t.w && !pdfOuterCtx(B, Math.max(0, B.lastIndexOf('\n\n', t.s)), t.s).some(Boolean));
-      const f = pdfFontOf(img, plain ? plain.w : w[5] ? w : para[0].w), ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
+      // (an empty item: the font of the text before it, on the item's own baseline)
+      const like = face?.like, f = like ? { ...pdfFontOf(pdfImg(like[0]), like), base: face.box.y } : pdfFontOf(img, plain ? plain.w : w[5] ? w : para[0].w), ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
       ctx.font = `${f.size * k}px ${f.family}`;
       // the row's word space as the page set it, else a third of an em (TeX's text fonts)
       const line = pdfImgWords(img).filter((v) => pdfOnRow(v, w)).sort((x, y) => x[1] - y[1]);
@@ -12333,7 +12349,7 @@
       // 1.2 em), from the paragraph's left edge, painted over what the page set there
       // the edges: the line box of A's row (its left the margin an indent starts from, its right as wide as the line
       // may get), else the paragraph's widest row
-      const hb = pdfLineBox(b.boxes, pdfImgWords(img).filter((v) => Math.abs(v[4] - w[4]) < 1).sort((x, y) => x[1] - y[1]));
+      const hb = face ? face.box : pdfLineBox(b.boxes, pdfImgWords(img).filter((v) => Math.abs(v[4] - w[4]) < 1).sort((x, y) => x[1] - y[1]));
       const onPage = para.filter((t) => t.w[0] === w[0]), right = Math.max(hb ? hb.x + hb.w : 0, ...onPage.map((t) => t.w[3])), left = Math.min(hb ? hb.x : Infinity, ...onPage.map((t) => t.w[1]));
       const bases = [...new Set(onPage.map((t) => Math.round(t.w[4] * 4) / 4))].sort((p, q) => p - q), steps = bases.slice(1).map((v, i) => v - bases[i]).filter((d) => d > f.size * 0.8 && d < f.size * 2.5).sort((p, q) => p - q);
       const skip = steps.length ? steps[steps.length >> 1] : f.size * 1.2;
@@ -12470,8 +12486,9 @@
       }
       // a row the echo adds (Enter, a wrap past the paragraph) takes the paper and ink of the paragraph's own row: under
       // it the page has what the push moves down (a picture's accent frames), not the text's colours
-      let hue0;
-      for (const r of rows) { const h = pdfEchoPaint(r.extra && hue0 ? { ...r, hue: hue0 } : r); hue0 ??= h; }
+      // (an empty item has no colours of its own yet: those of the text before it)
+      let hue0 = like && pdfColours(pdfImg(like[0]), like[1] - 12, like[2], like[3] + 12, like[4]);
+      for (const r of rows) { const h = pdfEchoPaint((r.extra || like) && hue0 ? { ...r, hue: hue0 } : r); hue0 ??= h; }
       pdfRelay();
     }
     const img = page(w[0]), [pw, ph] = pageSize(img);
@@ -12839,12 +12856,13 @@
   }
   /** The run's metrics of math symbols (`satex/mathwidths`: their math codes, family fonts and TFM boxes, in em), by
    * face and glyph as mathlayout draws them, per run: each symbol a formula types asked once, the echo drawn again when
-   * they come. Until then (and where the run knows none) the canvas measures the fallback font. */
-  let pdfMathRun = { key: null, by: new Map(), asked: new Set() };
+   * they come. Until then (and where the run knows none) the canvas measures the fallback font. A symbol asked again
+   * after a key keeps its last metrics until the answer: without them the gap after ∑ changed twice at every key. */
+  let pdfMathRun = { key: null, root: null, by: new Map(), asked: new Set() };
   function pdfMathWidths(src) {
     if (!texReady) return;
-    const key = runKey();
-    if (pdfMathRun.key !== key) pdfMathRun = { key, by: new Map(), asked: new Set() };
+    const key = runKey(), root = state.root ?? state.file;
+    if (pdfMathRun.key !== key) pdfMathRun = { key, root, by: pdfMathRun.root === root ? new Map(pdfMathRun.by) : new Map(), asked: new Set() };
     const at = pdfMathRun, want = [];
     for (const tok of src.match(/\\[A-Za-z]+|[^\s{}^_\\$&#%~]/g) ?? []) {
       if (at.asked.has(tok)) continue;
@@ -12855,8 +12873,9 @@
     if (!want.length) return;
     lsp('satex/mathwidths', { textDocument: { uri: uri(state.root ?? state.file) }, symbols: want.map(([t]) => t), size: 0 }).then((r) => {
       if (at !== pdfMathRun || !Array.isArray(r)) return;
+      const news = want.filter(([, k], i) => Array.isArray(r[i]) && String(at.by.get(k)) !== String(r[i]));
       want.forEach(([, k], i) => { if (Array.isArray(r[i])) at.by.set(k, r[i]); });
-      if (r.some(Array.isArray) && pdfCaret) { pdfCaretDrawNow(); pdfCaretGhost(); }
+      if (news.length && pdfCaret) { pdfCaretDrawNow(); pdfCaretGhost(); }
     }).catch(() => {});
   }
   /** The fonts typed math is previewed in over page image `img`, its text in font `f` (pdfFontOf): per glyph the page's

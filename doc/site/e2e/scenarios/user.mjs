@@ -326,6 +326,18 @@ export default [
       { js: "(() => { const k = JSON.parse(localStorage.getItem('satex-panes')); return k.back === k.split && typeof k.open === 'object' ? 'kept apart' : JSON.stringify(k); })()" }],
     expect: [{ js: /^kept apart$/ }],
     steps: 'the divider moved by a key: its place and the open sections are stored apart' },
+  // user 2026-12-15 (the typing video): text typed into a list just inserted showed at the next build only
+  { kind: 'user', name: 'u-empty-item-echo', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nIt converges.\n\n\\begin{itemize}\n  \\item \n\\end{itemize}\n\nThe end.\n\\end{document}\n', word: { word: 'converges.' },
+    do: [{ settle: true }, { js: "(() => { const V = document.querySelector('.cm-content').cmTile.view, at = V.state.doc.toString().indexOf('item ') + 5; V.dispatch({ selection: { anchor: at } }); V.focus(); })()" }, { wait: 300 },
+      { type: 'Fast' }, { until: { echoed: 'Fast' }, ms: 1500 }],
+    steps: 'an empty \\item, built; type "Fast" after it: the word on the page at once, after the bullet' },
+  // user 2026-12-15 (the typing video): each key dropped the symbols' widths until the run answered, the gap after the sum flickered
+  { kind: 'user', name: 'u-sum-keeps-its-gap', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nIt drops by $\\sum_{i} x$ and\n\nfalls by now.\n\\end{document}\n', word: { word: 'now.', fx: 1 },
+    do: [{ click: { word: 'now.', fx: 1 } }, { type: ' $\\sum_i x' }, { wait: 2500 },
+      { js: "(() => { window.__back = 0; let last = null; const look = () => { const c = document.querySelector('.pdf-caret'); if (c) { const b = c.getBoundingClientRect(); if (last && Math.abs(b.top - last.top) < 4) window.__back = Math.max(window.__back, last.left - b.left); last = b; } if (window.__back != null) requestAnimationFrame(look); }; look(); })()" },
+      { type: 'x' }, { wait: 250 }, { type: 'x' }, { wait: 250 }, { type: 'x' }, { wait: 250 }, { type: 'x' }, { wait: 250 }, { js: "window.__back < 3 ? 'steady' : `the caret went back ${window.__back} px`" }],
+    expect: [{ js: /^steady$/ }],
+    steps: '"$\\sum_i x" typed on the page, then x four times: the caret only goes forward (was: back and forth by the gap after the sum)' },
   // user 2026-12-15: the PDF in a tab of its own, which follows the builds while the pane shows another panel
   { kind: 'user', name: 'u-pdf-own-tab', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\end{document}\n',
     do: [{ settle: true }, { js: "(() => { const open = window.open; window.open = (...a) => (window.__pop = open.apply(window, a)); document.getElementById('pdf-pop').click(); return !!window.__pop; })()" },
