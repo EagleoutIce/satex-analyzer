@@ -41,10 +41,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A beamer frame in Typeset shows its items from the left and its title first.** A covered item no longer pushes its text to the right edge, the frame's title heads the card, and the diff switch is a pill like the slide steps.
 - `fix` **Key chips no longer cover words.** A chip over a tight line moves up past other chips and words.
 - `fix` **Contents and list lines are marked as read back from build files.** The origins layer tints text read from the `.toc`, `.lof` or `.aux` the run wrote, with its own kind.
-- `fix` **A `satex.yaml` setting of the wrong type is named and dropped alone.** `limits.memory: abc` warns with the key and the rest of the file applies, instead of the whole file being ignored.
-- `fix` **A memory limit too small to run is a sentence.** `--set limits.memory=1MiB` aborted with "memory allocation failed"; it now says the least it needs. Memory limits in messages read as `64.0 MiB`.
-- `fix` **`satex compile` without TeX on the PATH says so.** Before: "cannot run pdflatex: No such file or directory (os error 2)".
-- `fix` **`satex cache show NAME` of an uncached package names only that package.**
 - `feat` **The Typeset view shows text that only some paths typeset by default** (`playground.typeset_layers: [maybe]`).
 
 #### Site and landing page
@@ -152,6 +148,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Small build fixes.** A warm pdfTeX whose build folder was removed ends after its minute, a `.latexmkrc` value ends before its `#` comment, and the release benchmark measures a whole build and shows each entry's scenario.
 - `fix` **Smaller analysis fixes.** Served runs list every file, each package counts once in the progress line, a stop ends a LaTeX pass that ignores interrupts, pgfmath's `int` and `round` of an interval keep their bound, and a line whose unread input grows with every command stops at its budget at once.
 - `fix` **Release steps are repeatable and honest.** Every release's benchmark numbers are published, also when they got worse, and the job still fails. A failed release step is rerun from main for the same tag, and `scripts/release-tag.sh --dry-run` builds every target before the tag is pushed.
+- `fix` **A `satex.yaml` setting of the wrong type is named and dropped alone.** `limits.memory: abc` warns with the key and the rest of the file applies, instead of the whole file being ignored.
+- `fix` **A memory limit too small to run is a sentence.** `--set limits.memory=1MiB` aborted with "memory allocation failed". It now says the least it needs. Memory limits in messages read as `64.0 MiB`.
+- `fix` **`satex compile` without TeX on the PATH says so.** Before: "cannot run pdflatex: No such file or directory (os error 2)".
+- `fix` **`satex cache show NAME` of an uncached package names only that package.**
 - `feat` **Smaller changes.** `missing-dependency` and `unused-dependency` say when the dependency file is not satex's to edit.
 - `docs` **The compile benchmarks are linked, not quoted.**
 
