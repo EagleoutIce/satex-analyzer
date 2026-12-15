@@ -33,6 +33,27 @@ fn the_build_log_is_explained_where_it_arose() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: with no TeX on the PATH the build says so, not "No such file or directory (os error
+/// 2)". Bug pinned: `satex compile` printed `cannot run pdflatex: No such file or directory`.
+#[test]
+fn a_build_without_tex_on_the_path_says_so() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-compile-nopath-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("doc.tex"), "\\documentclass{article}\n\\begin{document}\nA\n\\end{document}\n").unwrap();
+    let out = crate::support::satex()
+        .args(["compile", "-f", "doc.tex", "--set", "limits.seconds=0"])
+        .current_dir(&dir)
+        .env("PATH", dir.join("none"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("pdflatex not found: is a TeX distribution on the PATH?"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A plain TeX file (`% !TeX program = tex`) is built with the plain format by pdfTeX, not
 /// with latexmk's LaTeX: the playground's leapyear example and its slices.
 #[test]

@@ -2056,7 +2056,10 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
             (false, false) => std::process::Stdio::inherit(),
         })
         .spawn()
-        .map_err(|e| format!("cannot run {program}: {e}"))?;
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("{program} not found: is a TeX distribution on the PATH?"),
+            _ => format!("cannot run {program}: {e}"),
+        })?;
     super::board::ENGINE.store(child.id(), std::sync::atomic::Ordering::SeqCst);
     let errors = child.stderr.take().map(|mut piped| {
         std::thread::spawn(move || {
