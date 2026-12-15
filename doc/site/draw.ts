@@ -24,6 +24,8 @@ interface Ranked { s: Sym; i: number; head: number; score: number }
 interface Current {
   id: number; table: SymTable; wanted: Sym[]; ranked: Map<Sym, number>; source: Map<string, string>; force: Set<string>; words: string[]; f: Feat | null;
   byCh?: Map<string, Sym[]>; shown?: boolean;
+  /** What the matcher adds to a symbol's distance, and the distance from the drawing to each letter written by hand. */
+  cost?: (s: Sym) => [number, number]; hands?: Map<string, number>;
 }
 interface Answer { id: number; idx: Int32Array; score: Float32Array; head: Int32Array; pending: boolean }
 /** A listed row for grouping look-alikes. */
@@ -86,6 +88,8 @@ self.satexDraw = (
     typed: 0.35,
     alias: 0.03,
     known: 0.2,
+    // a command of LaTeX itself (`\\alpha`, `\\sum`) is what one draws most: its score's factor
+    everyday: 0.7,
     plain: 0.1,
     call: 0.2,
     shown: 14,
@@ -112,6 +116,30 @@ self.satexDraw = (
     pad: [96, 16],
   };
   type Tune = typeof DRAW;
+  // Letters a hand writes unlike any font prints them: strokes through points of a 20 × 20 square, two
+  // characters `a`..`t` a point (x, then y). A drawing matches its letter by the glyph or by one of these.
+  const HANDS: Record<string, string[]> = {
+    α: ['tbohjngpcnajcdgbjeojtr', 'qbohkogqcncigehdljoote', 'ncgbbgaldqhqlnpbpbonts'],
+    β: ['btbjcedbiamcmghimkonlqgrcp', 'dtcibecahaldkghioloqjscq'],
+    γ: ['acebhgjlkqjtgtgpjlnetb', 'abjltb jljt'],
+    δ: ['pckaecheklmpjthtdrdmhimi', 'obhafdlinnkshtcqcldgjg'],
+    ζ: ['eaoaieelcpipnpoqlt'],
+    θ: ['jaeccjergtkrpjnejc ckpj'],
+    κ: ['dabt qccjgkqt'],
+    μ: ['caaoat cjdnhoknma mamnpnsl'],
+    ξ: ['pbfafehhnifjcncqkpoqlt'],
+    π: ['dasb gbft nboqrt'],
+    ρ: ['btdhgbmaqelkfmdk'],
+    τ: ['adfbtb kbjmlsqr', 'abtb kbkt'],
+    ι: ['gagkhqlton'],
+    φ: ['ebagcmjprmsfoakdit'],
+    ψ: ['acdckkiolnrhsa kajt'],
+    ω: ['dbagbohojiolqmtgpa'],
+    ℓ: ['bnklpdmaheisor'],
+    '∂': ['ebkaqgqnkthsbnejkiqm'],
+    '∏': ['aata cbct qbqt'],
+    '√': ['ajdihtmata'],
+  };
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
   const pad = $<HTMLCanvasElement>('draw-pad'), pen = pad.getContext('2d', { willReadFrequently: true })!;
   let drawTable: Promise<SymTable> | null = null, drawn = false;
@@ -760,6 +788,8 @@ self.satexDraw = (
     : s.bitmap
     ? DRAW.plain + (s.name.includes('{') ? DRAW.call : 0)
     : 0);
+  /** Whether `s` is a command of LaTeX itself. */
+  const everyday = (s: Sym) => s.pkg === 'kernel' && /^\\[a-z]+$/i.test(s.name);
   const drawKind = (s: Sym) => (s.cls === 'alpha' ? 'letter' : 'symbol');
   /** Whether `s` is of the kind the filter asks: a letter, a symbol, or one of the symbol list's categories. */
   const kindMatches = (s: Sym, kind: string) => {
@@ -970,7 +1000,15 @@ self.satexDraw = (
       (table.setters ??= table.rows.reduce((m, x) => m.set(x.ch, (m.get(x.ch) ?? 0) + 1), new Map<string, number>()));
     const trust = (s: Sym) =>
       (1 - DRAW.known * (table.weight?.[s.pkg] ?? 0)) *
+      (everyday(s) ? DRAW.everyday : 1) *
       (1 - DRAW.alias * Math.min(5, (setters.get(s.ch) ?? 1) - 1));
+    // a picture scores half again worse: a font's glyph of the shape wins
+    const cost = (s: Sym): [number, number] => [
+      (force.has(s.name) ? 1 : DRAW.foreign) * (s.bitmap ? DRAW.pixel : 1) * trust(s),
+      (ranked.get(s)! * 0.05 + prior(s)) * trust(s),
+    ];
+    current.cost = cost;
+    current.hands = new Map(handsMeasured().map(([ch, hands]) => [ch, Math.min(...hands.map((h) => apart(f, h)))]));
     // the established packages' symbols are measured first, so they show at once
     const first = wanted.map((s, k): [Sym, number, number] => [s, -(table.weight?.[s.pkg] ?? 0), k]).sort((a, b) =>
       a[1] - b[1] || a[2] - b[2]
@@ -982,12 +1020,8 @@ self.satexDraw = (
       f,
       flips,
       want: Int32Array.from(first, (s) => s.i),
-      // a picture scores half again worse: a font's glyph of the shape wins
-      mul: Float32Array.from(
-        first,
-        (s) => (force.has(s.name) ? 1 : DRAW.foreign) * (s.bitmap ? DRAW.pixel : 1) * trust(s),
-      ),
-      add: Float32Array.from(first, (s) => (ranked.get(s)! * 0.05 + prior(s)) * trust(s)),
+      mul: Float32Array.from(first, (s) => cost(s)[0]),
+      add: Float32Array.from(first, (s) => cost(s)[1]),
     });
   }
   /** The features of `canvas` mirrored: `sx` -1 left to right, `sy` -1 top to bottom. */
@@ -997,6 +1031,33 @@ self.satexDraw = (
     g.drawImage(canvas, 0, 0);
     return features(m);
   }
+  /** HANDS drawn and measured, once. */
+  let measuredHands: [string, Feat[]][] | null = null;
+  const handsMeasured = () =>
+    measuredHands ??= Object.entries(HANDS).map(([ch, forms]): [string, Feat[]] => [ch, forms.map((form) => {
+      const c = mkDoc(DRAW.glyph, DRAW.glyph), g = c.getContext('2d', { willReadFrequently: true })!;
+      const at = (k: number, text: string) => 10 + (text.charCodeAt(k) - 97) * (DRAW.glyph - 20) / 19;
+      Object.assign(g, { lineWidth: 5, lineCap: 'round', lineJoin: 'round' }).beginPath();
+      for (const stroke of form.split(' ')) {
+        // through the points' midpoints, each point the bend between two
+        g.moveTo(at(0, stroke), at(1, stroke));
+        for (let k = 2; k + 3 < stroke.length; k += 2) {
+          const x = at(k, stroke), y = at(k + 1, stroke);
+          g.quadraticCurveTo(x, y, (x + at(k + 2, stroke)) / 2, (y + at(k + 3, stroke)) / 2);
+        }
+        g.lineTo(at(stroke.length - 2, stroke), at(stroke.length - 1, stroke));
+      }
+      g.stroke();
+      return features(c)!;
+    })]);
+  /** Row `i`'s score, or that of its letter written by hand where the drawing is nearer to it. */
+  const byHand = (i: number, score: number) => {
+    const { table, hands, cost } = current!, s = table.rows[i]!;
+    const d = everyday(s) ? hands?.get(s.ch) ?? hands?.get(s.ch.normalize('NFKC')) : undefined;
+    if (d === undefined) return score;
+    const [mul, add] = cost!(s);
+    return Math.min(score, d * mul + add);
+  };
   /** The matcher's answer for the latest request: shown unless it is older. */
   const shares = new Map<string | number, any>();
   function arrive(m: Rec) {
@@ -1008,9 +1069,12 @@ self.satexDraw = (
     shares.set(m.part ?? 0, m);
     // the workers' shares as one ranking, best first
     const all = [...shares.values()].filter((x) => typeof x === 'object');
-    const order = all.flatMap((x) => Array.from<number, number[]>(x.idx, (i, k) => [i, x.score[k], x.head[k]])).sort((a, b) =>
+    const order = all.flatMap((x) => Array.from<number, number[]>(x.idx, (i, k) => [i, byHand(i, x.score[k]), x.head[k]])).sort((a, b) =>
       a[1] - b[1]
     );
+    // the first row of a picture leads it, also where the hand moved a later one up
+    const lead = new Map<number, number>();
+    for (const o of order) o[2] = lead.get(o[2]!) ?? lead.set(o[2]!, o[0]!).get(o[2]!)!;
     result = {
       id: m.id,
       idx: Int32Array.from(order, (o) => o[0]),

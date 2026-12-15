@@ -107,6 +107,8 @@ const shapes = [
       -0.5,
     ]]),
   ]),
+  // an alpha as drawn in one stroke: from the top right down through the middle, round the loop, out to the bottom right
+  G('alpha one stroke', 'alpha', [spline([[.43, -.74], [.46, -.37], [.21, .02], [-.12, .25], [-.69, .42], [-.97, -.03], [-1, -.37], [-.91, -.48], [-.63, -.43], [-.24, -.03], [.21, .3], [.66, .53], [.98, .75]])]),
   // an alpha as a fish: a closed loop on the left, the tail strokes crossing on the right
   G('alpha fish', 'alpha', [ell(-.45, 0, .45, .45), line([-.1, -.45], [.9, .5]), line([-.1, .45], [.9, -.5])]),
   G('alpha loop+tail', 'alpha', [ell(-.45, 0, .45, .45), path([[-.1, .4], [.4, -.2], [.9, -.5]])]),

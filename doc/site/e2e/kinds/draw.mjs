@@ -1,5 +1,6 @@
 // The Draw dialog (draw.ts) driven as a person draws: strokes and taps on the pad, its keys and buttons, per view
 // size and theme. Scenario fields: `check` (what is drawn and asserted), `size` ([w, h], default the suite's), `theme`.
+import { readFileSync } from 'node:fs';
 import { sleep } from '../lib.mjs';
 
 const J = JSON.stringify;
@@ -64,6 +65,19 @@ export async function draw(p, sc) {
     if (fit.over) fail('the page scrolls sideways');
     if (fit.out.length) fail(`outside the dialog: ${fit.out.join(', ')}`);
     if (fit.contrast < 0.5) fail(`the ink hardly shows on the pad (contrast ${fit.contrast.toFixed(2)})`);
+  } else if (sc.check === 'rank') {
+    // each symbol drawn plainly (fixtures/draw-strokes.json, strokes in [-1, 1]) is among the first `sc.top` rows
+    const shapes = JSON.parse(readFileSync(new URL('../fixtures/draw-strokes.json', import.meta.url), 'utf8'));
+    for (const [name, { re, strokes }] of Object.entries(shapes)) {
+      await p.click('#draw-clear');
+      for (const st of strokes) await stroke(p, st.map(([x, y]) => [0.5 + 0.4 * x, 0.5 + 0.4 * y]));
+      await sleep(400);
+      if (!await p.until(`!document.querySelector('#draw-list.refining') && document.querySelectorAll('#draw-list .draw-glyph').length > 0`, 240000)) { fail(`${name}: no list`); continue; }
+      await sleep(400);
+      const rows = await p.eval(`[...document.querySelectorAll('#draw-list > li.draw-row')].map((li) => [...li.querySelectorAll('code')].map((c) => c.textContent).join(' '))`), k = rows.findIndex((t) => new RegExp(re).test(t));
+      (r.info.ranks ??= {})[name] = k < 0 ? null : k + 1;
+      if (k < 0 || k >= sc.top) fail(`${name}: want a place in the first ${sc.top}, got ${k < 0 ? `none of ${rows.length}` : k + 1} (top: ${rows.slice(0, 3).join(' | ').slice(0, 120)})`);
+    }
   } else if (sc.check === 'formula') {
     // the formula bar: a fraction's slots filled by typing and Tab, a superscript, then Insert
     await p.click('#draw-formula');

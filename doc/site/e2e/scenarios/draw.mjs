@@ -10,4 +10,6 @@ export default [
     steps: 'hello.tex; Draw a symbol, the ∑ formula bar; Fraction, type a, Tab, type b, Superscript, type 2: the bar reads \\frac{a}{b^{2}} and draws it without empty boxes; Insert: \\(\\frac{a}{b^2}\\) at the cursor, nothing else changed, the dialog closes' },
   { kind: 'draw', name: 'draw-formula-phone', check: 'formula', size: [360, 740], theme: 'dark',
     steps: 'as draw-formula at phone width in the dark theme: the bar fits the dialog, no sideways scroll' },
+  { kind: 'draw', name: 'draw-rank', check: 'rank', top: 3,
+    steps: 'hello.tex; Draw a symbol, draw α (in one stroke and in two), β, ∑, ∫, →, ∞, ∈, ⊂ plainly, one after another: each one\'s command is among the first three rows (was: α came after \faAndroid and \propto, β beyond 19)' },
 ];
