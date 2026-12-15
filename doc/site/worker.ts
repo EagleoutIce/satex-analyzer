@@ -421,6 +421,8 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
   const post = (path: string, body: unknown, query: Record<string, string> = {}) => call(path, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }, query);
   const nothing = { lines: [], status: 0, ms: 0 };
   let dir = '', held: unknown = null;
+  /** The message before the next one, done: the server answers one at a time. */
+  let turn: Promise<unknown> = Promise.resolve();
   return {
     async init() {
       const local = await (await call('local')).json();
@@ -431,17 +433,23 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
       for (const [path, text] of Object.entries(edits)) await call('file', { method: 'PUT', body: text }, { path }).catch(() => {});
       return (await post('run', { args, cwd })).json();
     },
-    /** One message: the server streams its status lines, then the replies. A newer text stops the run, as in the wasm. */
+    /** One message: the server streams its status lines, then the replies. A newer text stops the run, as in the wasm.
+     * A message waits here for the one before it: waiting at the server, each held one of the browser's six
+     * connections, and a finished build's files waited for the analysis. */
     async lsp(message: Rec, cancelled: () => boolean = () => false) {
       // the server ends the session, and its language server, once this connection closes
       held ??= hold(url('session', { s: session }));
       const watch = setInterval(() => { if (cancelled()) { clearInterval(watch); post('lsp/cancel', '', { s: session }).catch(() => {}); } }, 50);
+      const before = turn;
+      let done = () => {};
+      turn = new Promise<void>((ok) => { done = ok; });
       try {
+        await before;
         const r = await post('lsp', message, { s: session });
         const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
         for (let rest = ''; ;) {
-          const { done, value } = await reader.read();
-          if (done) break;
+          const { done: ended, value } = await reader.read();
+          if (ended) break;
           const lines = (rest + value).split('\n');
           rest = lines.pop()!;
           for (const line of lines.filter(Boolean)) {
@@ -452,7 +460,7 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
           }
         }
         throw new Error('the language server stopped');
-      } finally { clearInterval(watch); }
+      } finally { clearInterval(watch); done(); }
     },
     reset: (args: string[] = [], cwd = dir) => post('lsp/reset', { args, cwd }, { s: session }),
     bundle: async () => nothing,

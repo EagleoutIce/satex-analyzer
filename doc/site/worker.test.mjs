@@ -150,6 +150,19 @@ console.log('worker.test.mjs: bundles ok');
   assert.ok(cancelled, 'a stale run is cancelled');
   globalThis.fetch = async () => new Response('{"error":"the language server stopped"}\n');
   await assert.rejects(local.lsp({ id: 2 }), /stopped/);
+  // a browser opens six connections to a host: messages sent at once hold one of them, in turn and after a failure too,
+  // so a build's files never wait for an analysis
+  let open = 0, most = 0;
+  const order = [];
+  globalThis.fetch = async (url, init) => {
+    most = Math.max(most, ++open); order.push(JSON.parse(init.body).id);
+    await new Promise((r) => setTimeout(r, 5));
+    open--;
+    return new Response(order.length === 2 ? '{"error":"the language server stopped"}\n' : '[]\n');
+  };
+  const all = await Promise.allSettled([1, 2, 3, 4, 5, 6, 7].map((id) => local.lsp({ id })));
+  assert.deepEqual([most, order], [1, [1, 2, 3, 4, 5, 6, 7]]);
+  assert.deepEqual(all.map((r) => r.status === 'fulfilled'), [true, false, true, true, true, true, true]);
 }
 console.log('worker.js: LocalEngine ok');
 
