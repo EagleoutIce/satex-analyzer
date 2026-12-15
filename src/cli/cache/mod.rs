@@ -172,7 +172,7 @@ pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write)
         })
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.2));
-    if files.is_empty() && !json {
+    if files.is_empty() && packages.is_empty() && !json {
         let _ = writeln!(out, "no package cached in {}", directory.display());
     }
     let mut rows = Vec::new();

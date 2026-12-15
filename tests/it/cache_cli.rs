@@ -90,6 +90,22 @@ fn cache_status_lists_the_kernel_caches_of_this_build_by_file_name() {
     assert_eq!(json["key"], key);
 }
 
+/// Intuition: asking for a package that has no cache says so once, about that package. Bug pinned:
+/// `satex cache show nopkg` first said "no package cached" while other packages were cached.
+#[test]
+fn cache_show_of_a_missing_package_names_only_it() {
+    let dir = project("show-missing");
+    let out = crate::support::satex()
+        .args(["cache", "show", "nopkg-here"])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("no cache file for nopkg-here"), "{stdout}");
+    assert!(!stdout.contains("no package cached"), "{stdout}");
+}
+
 /// `satex cache show` without a package lists every package cache, never an
 /// empty "no cache file for" line.
 #[test]
