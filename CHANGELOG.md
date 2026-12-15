@@ -7,8 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **Math symbols show as their characters.** `\sqcup`, `\sqcap` and most AMS symbols were drawn as a box in the formula hover and the Typeset view. Every glyph of the standard math fonts has a character now.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -44,6 +42,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Key chips no longer cover words.** A chip over a tight line moves up past other chips and words.
 - `fix` **Contents and list lines are marked as read back from build files.** The origins layer tints text read from the `.toc`, `.lof` or `.aux` the run wrote, with its own kind.
 - `fix` **The + on a hovered TikZ line stays under the pointer.** A fast mouse sends several moves a frame and the + was put where the first one was, a few pixels behind, so a click on it hit the page and did nothing. Hovers of nodes and bend points use the last move too.
+- `fix` **Math symbols show as their characters.** `\sqcup`, `\sqcap` and most AMS symbols were drawn as a box in the formula hover and the Typeset view. Every glyph of the standard math fonts has a character now.
 - `feat` **The Typeset view shows text that only some paths typeset by default** (`playground.typeset_layers: [maybe]`).
 
 #### Site and landing page
