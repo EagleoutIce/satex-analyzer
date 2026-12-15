@@ -735,7 +735,9 @@ impl<'a> Machine<'a> {
             return;
         }
         let value = self.cfg.limits.value(key).unwrap_or_default();
-        self.out.limits.push(LimitHit { key, value, at, count: 1 });
+        let hit = LimitHit { key, value, at, count: 1 };
+        let value = hit.shown();
+        self.out.limits.push(hit);
         self.diagnose(
             Severity::Unsupported,
             "limit-reached",

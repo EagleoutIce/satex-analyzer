@@ -2547,7 +2547,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                         a.file_name(id)
                     )
                 });
-                let limits = a.limits.iter().map(|l| format!("limit {} {} ({}×)", l.key, l.value, l.count));
+                let limits = a.limits.iter().map(|l| format!("limit {} {} ({}×)", l.key, l.shown(), l.count));
                 // the main file's tokens per line, and each lint rule's time (µs) and findings
                 let heat = std::iter::once(format!("heat {}", a.file_name(a.main_file)))
                     .chain(a.timings.main_heat().map(|(line, n)| format!("line {line} {n}")));

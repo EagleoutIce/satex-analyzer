@@ -940,7 +940,7 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
         .limits
         .iter()
         .filter(|h| !matches!(h.key, "seconds" | "memory"))
-        .map(|h| format!("limits.{} = {}{}", h.key, h.value, place(h)))
+        .map(|h| format!("limits.{} = {}{}", h.key, h.shown(), place(h)))
         .collect();
     // What the run could not follow or gave up on, one entry per code, first place.
     let mut gaps: Vec<(&str, &crate::analysis::facts::Diagnostic)> = Vec::new();
@@ -965,7 +965,7 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
     };
     if on_terminal() {
         let (style, verdict) = match (stop, analysis.exhausted, unread, cut.is_empty()) {
-            (Some(hit), ..) => (WARNING, format!("incomplete: limits.{} = {}{}", hit.key, hit.value, place(hit))),
+            (Some(hit), ..) => (WARNING, format!("incomplete: limits.{} = {}{}", hit.key, hit.shown(), place(hit))),
             (None, true, ..) => (WARNING, "incomplete: budget ran out".to_string()),
             (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {} not read", plural(n, "file"))),
             (None, false, _, _) if !gaps.is_empty() => {
@@ -980,7 +980,7 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
     }
     let (style, verdict) = match (stop, analysis.exhausted, unread, cut.is_empty()) {
         (Some(hit), ..) => {
-            (WARNING, format!("incomplete: limits.{} = {} stopped the run{}", hit.key, hit.value, place(hit)))
+            (WARNING, format!("incomplete: limits.{} = {} stopped the run{}", hit.key, hit.shown(), place(hit)))
         }
         (None, true, ..) if !cut.is_empty() => (WARNING, format!("incomplete: {} stopped the run", cut[cut.len() - 1])),
         (None, true, ..) => (WARNING, "incomplete: the run's budget ran out".to_string()),

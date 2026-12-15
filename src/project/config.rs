@@ -4268,7 +4268,10 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
     // A layer that does not read is left out, but never silently.
     let mut incoming = match read_config_value(path) {
         Ok(incoming) => incoming,
-        Err(e) => return warn(format!("satex: {}: ignored: {e}", shown.display())),
+        Err(e) => {
+            let e = e.strip_prefix(&format!("{}: ", path.display())).unwrap_or(&e).to_string();
+            return warn(format!("satex: {}: ignored: {e}", shown.display()));
+        }
     };
     if layer != Layer::User {
         for key in part_user_keys(&mut incoming, base, layer) {
@@ -4304,8 +4307,23 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
                     .then(|| (without, [at, vec![name.clone()]].concat().join(".")))
             })
         });
-        let Some((without, key)) = dropped else { return warn(format!("satex: {}: ignored: {e}", shown.display())) };
-        warn(format!("satex: {}: warning: unknown key `{key}` ignored, the rest of the file applies", shown.display()));
+        if let Some((without, key)) = dropped {
+            warn(format!(
+                "satex: {}: warning: unknown key `{key}` ignored, the rest of the file applies",
+                shown.display()
+            ));
+            incoming = without;
+            continue;
+        }
+        // a value of the wrong type: the setting whose removal changes the error is the one
+        let culprit = leaf_paths(&incoming, &mut Vec::new()).into_iter().find_map(|at| {
+            let mut without = incoming.clone();
+            let (name, parent) = at.split_last()?;
+            remove_key(&mut without, parent, name);
+            (fits(&without).err().as_ref() != Some(&e)).then_some((without, at.join(".")))
+        });
+        let Some((without, key)) = culprit else { return warn(format!("satex: {}: ignored: {e}", shown.display())) };
+        warn(format!("satex: {}: warning: `{key}` ignored: {e}, the rest of the file applies", shown.display()));
         incoming = without;
     }
 }
@@ -4321,6 +4339,19 @@ fn key_paths(value: &serde_yaml_ng::Value, name: &str, at: &mut Vec<String>) -> 
         }
         at.push(k.to_string());
         found.extend(key_paths(v, name, at));
+        at.pop();
+    }
+    found
+}
+
+/// The paths of the settings in `value`: every value that is not itself a mapping.
+fn leaf_paths(value: &serde_yaml_ng::Value, at: &mut Vec<String>) -> Vec<Vec<String>> {
+    let serde_yaml_ng::Value::Mapping(map) = value else { return vec![at.clone()] };
+    let mut found = Vec::new();
+    for (k, v) in map {
+        let Some(k) = k.as_str() else { continue };
+        at.push(k.to_string());
+        found.extend(leaf_paths(v, at));
         at.pop();
     }
     found

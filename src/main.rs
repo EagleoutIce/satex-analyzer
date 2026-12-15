@@ -1069,6 +1069,15 @@ fn configure(cli: &Cli, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), 
     if let Some(command) = &cli.command {
         cfg.opaque_conditionals.extend(command.opaque_conditionals());
     }
+    // below what the kernel needs, an allocation fails and Rust aborts: ask for more instead
+    let least = bytesize::ByteSize::mib(48);
+    if cfg.limits.memory.as_u64() > 0 && cfg.limits.memory < least {
+        return Err(format!(
+            "limits.memory = {} is too small to run: at least {}, or 0 for no limit",
+            cfg.limits.memory.display().iec(),
+            least.display().iec()
+        ));
+    }
     satex::analysis::budget::set_limit(cfg.limits.memory.as_u64());
     satex::analysis::budget::whole_process(true);
     Ok((cfg, layers))

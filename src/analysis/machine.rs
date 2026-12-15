@@ -282,6 +282,16 @@ pub struct LimitHit {
     pub count: u32,
 }
 
+impl LimitHit {
+    /// The limit's value as a user writes it: bytes for `memory`, else the number.
+    pub fn shown(&self) -> String {
+        match self.key == "memory" {
+            true => bytesize::ByteSize::b(self.value).display().iec().to_string(),
+            false => self.value.to_string(),
+        }
+    }
+}
+
 /// Where the LaTeX2e kernel came from for this run: the `latex.ltx` path,
 /// whether it was read from a [`Format`] cache, and how far interpretation of
 /// it got.
@@ -975,7 +985,10 @@ impl Analysis {
                 };
                 format!(
                     "limits.{} = {} was reached {}× ({at}). Raise it with --set limits.{}=<larger>{kept}",
-                    hit.key, hit.value, hit.count, hit.key
+                    hit.key,
+                    hit.shown(),
+                    hit.count,
+                    hit.key
                 )
             })
             .collect()

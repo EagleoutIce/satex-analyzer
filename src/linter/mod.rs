@@ -633,7 +633,7 @@ impl<'a> Report<'a> {
         Some(format!(
             " (it may be {later} later: limits.{} = {} stopped the run at {})",
             hit.key,
-            hit.value,
+            hit.shown(),
             self.place(hit.at)
         ))
     }

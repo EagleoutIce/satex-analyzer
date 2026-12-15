@@ -225,6 +225,43 @@ fn a_broken_config_warns_once() {
     assert_eq!(stderr.matches("ignored: invalid type").count(), 1, "{stderr}");
 }
 
+/// Intuition: a setting of the wrong type names itself and is dropped alone, as an unknown key is;
+/// the rest of the file still applies. Bug pinned: `limits: {memory: abc, steps: 5}` said only
+/// `invalid value: string "abc"` and threw the whole file away, `steps` with it.
+#[test]
+fn a_setting_of_the_wrong_type_is_named_and_the_rest_applies() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("wrong-type-config");
+    std::fs::write(dir.join("satex.yaml"), "limits:\n  memory: abc\n  steps: 7\n").unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "main.tex"])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("`limits.memory` ignored: invalid value"), "{stderr}");
+    assert!(stderr.contains("limits.steps = 7"), "the rest of the file applies: {stderr}");
+}
+
+/// Intuition: a memory limit under what the kernel needs cannot be kept, and Rust aborts with
+/// "memory allocation of 6 bytes failed". The run says so in a sentence instead.
+#[test]
+fn a_memory_limit_too_small_to_run_is_a_sentence() {
+    let dir = project("tiny-memory");
+    let out = crate::support::satex()
+        .args(["lint", "-f", "main.tex", "--set", "limits.memory=1MiB"])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("limits.memory = 1.0 MiB is too small to run"), "{stderr}");
+}
+
 /// A language client that closes stdin before `initialize` gets a sentence,
 /// not the channel library's "disconnected channel".
 #[test]
