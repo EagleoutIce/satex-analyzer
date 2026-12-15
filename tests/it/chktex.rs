@@ -925,6 +925,17 @@ fn a_reference_without_a_name_is_not_a_cleveref_candidate() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// A lemma that shares the theorem counter (`\newtheorem{lemma}[theorem]{Lemma}`) is labelled
+/// `theorem`, so `Lemma~\ref{l}` has a name the label's counter does not give. The rule took it
+/// for a bare number and its `\cref` fix printed `Lemma theorem 1.1`. The environment the label
+/// sits in names it, so no finding; a bare `\ref` to the same lemma is still reported.
+#[test]
+fn a_lemma_sharing_the_theorem_counter_is_named_by_its_environment() {
+    let body = "\\usepackage{amsthm}\n\\usepackage{cleveref}\n\\newtheorem{theorem}{Theorem}\n\\newtheorem{lemma}[theorem]{Lemma}\n\\begin{document}\n\\begin{lemma}\\label{l}x\\end{lemma}\nBy Lemma~\\ref{l}.\n\\end{document}\n";
+    let Some(doc) = on_disk("lemma-name", &format!("\\documentclass{{article}}\n{body}"), true) else { return };
+    assert!(findings(&doc.analysis, "bare-reference").is_empty());
+}
+
 // chktex warnings 24 and 42: `Delete this space to maintain correct
 // pagereferences.` and `You should remove spaces in front of '%s'`.
 #[test]

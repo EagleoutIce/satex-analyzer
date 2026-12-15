@@ -554,11 +554,28 @@ fn sentence_starts(lines: (&[char], Option<&str>), at: usize) -> bool {
     last.is_none_or(|c| matches!(c, '.' | '!' | '?'))
 }
 
+/// The names of the environments each label sits in: `\newtheorem{lemma}[theorem]{Lemma}` counts
+/// with `theorem`, so the label's counter does not say `Lemma`, the environment does.
+fn label_environments(analysis: &Analysis) -> HashMap<&str, Vec<String>> {
+    let envs = crate::linter::shared::environments(analysis, |_| true);
+    let mut out: HashMap<&str, Vec<String>> = HashMap::default();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label) {
+        let inside = envs.iter().filter(|(b, e, _)| {
+            b.file == o.span.file
+                && (b.line, b.col) < (o.span.line, o.span.col)
+                && (o.span.line, o.span.col) < (e.line, e.col)
+        });
+        out.entry(o.key.as_str()).or_default().extend(inside.map(|(.., k)| k.trim_end_matches('*').to_lowercase()));
+    }
+    out
+}
+
 fn bare_reference(report: &mut Report) {
     use crate::linter::shared::{loaded, macro_text};
     let analysis = report.analysis();
     let edits = report.edits();
     let counters = label_counters(analysis);
+    let label_envs = label_environments(analysis);
     if counters.is_empty() {
         return;
     }
@@ -584,10 +601,12 @@ fn bare_reference(report: &mut Report) {
         if before.ends_with('(') || before.ends_with("\\S") || before.ends_with('§') {
             continue;
         }
-        // A name before it, right or wrong, is the other rules' business.
-        if name_before(&site.line, site.at)
-            .is_some_and(|(_, w)| kinds.iter().any(|c| names_counter(analysis, cleveref, c, &w)))
-        {
+        // A name before it, right or wrong, is the other rules' business. So is the name of the
+        // environment the label sits in (`Lemma~\ref` of a lemma that counts as a theorem).
+        if name_before(&site.line, site.at).is_some_and(|(_, w)| {
+            kinds.iter().any(|c| names_counter(analysis, cleveref, c, &w))
+                || label_envs.get(site.label.as_str()).is_some_and(|e| e.contains(&w.to_lowercase()))
+        }) {
             continue;
         }
         // The next `\ref` of a list: `Sections~\ref{a} and~\ref{b}`, `\ref{a}--\ref{b}`.
