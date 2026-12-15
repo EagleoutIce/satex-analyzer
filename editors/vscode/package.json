@@ -265,7 +265,13 @@
     "vscode-languageclient": "^9.0.1"
   },
   "overrides": {
-    "@azure/msal-node": "^7.1.0"
+    "@azure/msal-node": "^7.1.0",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.8"
+    },
+    "@vscode/vsce": {
+      "minimatch": "^11.0.8"
+    }
   },
   "icon": "icon.png"
 }
