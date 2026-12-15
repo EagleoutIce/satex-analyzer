@@ -9560,3 +9560,30 @@ fn an_unknown_method_is_method_not_found_and_odd_paths_open() {
     assert!(text.contains("greet"), "no hover for a path with a space and a umlaut: {text}");
     server.shutdown();
 }
+
+/// A macro the document defines with a comment after its body: hover shows that comment. A name
+/// only a written file holds (`\indexentry`) gets satex's line, and a macro no source documents says
+/// which sources were asked.
+#[test]
+fn hover_shows_the_comment_of_the_documents_own_macro() {
+    let catcodes = "\\catcode`\\{=1 \\catcode`\\}=2 ";
+    let text = format!(
+        "{catcodes}\\def\\tleapy{{}}% Special leap year.\n\\tleapy\n\\indexentry\n\\def\\bare#1{{#1}}\n\\bare{{x}}\n"
+    );
+    let (mut server, uri, _, dir) = open_unsaved("owncomment", &text);
+    let mut card = |line: u32, character: u32| {
+        let id = server.request(
+            "textDocument/hover",
+            json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } }),
+        );
+        server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string()
+    };
+    let leap = card(1, 3);
+    assert!(leap.contains("Special leap year."), "{leap}\n---\n{}\n---\n{}", card(2, 4), card(4, 3));
+    let entry = card(2, 4);
+    assert!(entry.contains("raw index file"), "{entry}");
+    let bare = card(4, 3);
+    assert!(bare.contains("No documentation found (tried"), "{bare}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}

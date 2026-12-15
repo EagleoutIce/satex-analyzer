@@ -589,7 +589,9 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let path = analysis.file_name(analysis.main_file).to_string();
         let sites = super::unreached::sites(analysis, &path, name);
         if sites.is_empty() {
-            return None;
+            // a name only a file the run writes holds (`\indexentry`): satex's own line
+            let does = query::describe(name)?;
+            return Some(format!("### {}\n\n{does}\n\n", code(&format!("\\{name}"))));
         }
         markdown.push_str(&format!("### {}: not reached by the analysis\n\n", code(&format!("\\{name}"))));
         for site in &sites {
@@ -610,7 +612,8 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             None => markdown.push_str(&format!("### {}\n\n", code(&format!("\\{name}")))),
         }
         let via = found.via.as_ref().map(|v| format!(" (as {})", code(v))).unwrap_or_default();
-        match (text("does"), &found.text) {
+        // satex's own line first; the chain of sources follows with its origin
+        match (text("does").filter(|_| text("does_from").is_none()), &found.text) {
             (Some(does), _) => markdown.push_str(&format!("{}\n\n", prose(does))),
             (None, Some((does, Source::Satex))) => markdown.push_str(&format!("{does}\n\n")),
             (None, Some((does, Source::Manual))) => {

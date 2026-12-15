@@ -758,7 +758,9 @@ interface Stream {
     const primitive = r.kind === 'primitive';
     // what it does and where its documentation is, in one row
     const link = r.reference ? `<a href="${esc(r.reference)}" target="_blank" rel="noopener">${esc(r.documentation ?? 'documentation')} ↗</a>` : '';
-    if (r.does || link) rows.push(['docs', [r.does && esc(r.does), link].filter(Boolean).join(' · ')]);
+    const from = r.does_from && r.does_from !== 'satex' ? ` <span class="muted">(from ${esc(r.does_from)}${r.via ? `, as ${esc(r.via)}` : ''})</span>` : '';
+    const none = !r.does && r.tried?.length ? `<span class="muted">No documentation found (tried ${esc(r.tried.join(', '))}).</span>` : '';
+    if (r.does || link || none) rows.push(['docs', [r.does && esc(r.does) + from, none, link].filter(Boolean).join(' · ')]);
     if (r.signature) {
       const counted = (r.signature.match(/⟨[^⟩]*⟩|[mrRvbluoOdDgGste]/g) ?? []).length;
       const more = r.takes && !r.signature.endsWith('…') && !(r.takes.min <= counted && (r.takes.max ?? Infinity) <= counted);
@@ -817,7 +819,7 @@ interface Stream {
     const docs = r.reference ? `<a href="${esc(r.reference)}" target="_blank" rel="noopener">${esc(r.documentation ?? 'docs')} ↗</a>` : '';
     return `<div class="xcard brief"><div class="x-head"><code class="x-name">${csName(r.name)}</code>${tags.map((t) => ` <span class="x-kind">${esc(t)}</span>`).join('')}` +
       `${where ? ` <span class="x-where">${where}</span>` : ''}${traceButton(r)}</div>` +
-      (r.does ? `<div class="x-does">${esc(r.does)}</div>` : '') + (use ? `<div class="x-use">${use}</div>` : '') +
+      (r.does ? `<div class="x-does">${esc(r.does)}</div>` : r.tried?.length ? `<div class="x-does muted">No documentation found (tried ${esc(r.tried.join(', '))}).</div>` : '') + (use ? `<div class="x-use">${use}</div>` : '') +
       (chainRow(r) ? `<div class="x-chain"><span class="muted">redefined by</span> ${chainRow(r)}</div>` : '') + (r.together?.length ? `<div class="x-with muted">defined together with ${chipList(r.together, csChip)}</div>` : '') + (r.error ? `<div class="x-err">${esc(r.error)}</div>` : '') +
       (docs ? `<div class="x-docs">${docs}</div>` : '') + '</div>';
   }

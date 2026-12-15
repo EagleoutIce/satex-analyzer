@@ -1256,3 +1256,30 @@ fn an_empty_name_is_refused() {
         assert!(e.contains("give a name"), "{e}");
     }
 }
+
+/// Intuition: the record of a name says what documents it, the way the hover does, so the site's
+/// card shows it too: the comment after a definition as `does`, and for a macro no source documents
+/// the sources asked as `tried`. Bug pinned: a card of the leap year example's `\tleapy` showed no
+/// documentation though `comment` held it, and a name nothing documents said nothing of why.
+#[test]
+fn explain_gives_the_comment_or_the_sources_asked() {
+    let dir = crate::support::scratch_dir(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/explain-said"),
+    );
+    let file = dir.join("a.tex");
+    std::fs::write(&file, "\\def\\tleapy{}% Special leap year.\n\\def\\bare#1{#1}\n\\tleapy\\bare{x}\n").unwrap();
+    let explain = |name: &str| {
+        let out = crate::support::satex()
+            .args(["explain", "-f", file.to_str().unwrap(), name, "--no-packages", "--no-classes", "--format", "json"])
+            .output()
+            .expect("satex runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        serde_json::from_str::<Json>(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+    let leap = explain("\\tleapy");
+    assert_eq!(leap[0]["does"], "Special leap year.", "{leap}");
+    assert_eq!(leap[0]["does_from"], "the source comment");
+    let bare = explain("\\bare");
+    assert!(bare[0].get("does").is_none());
+    assert!(bare[0]["tried"].as_array().is_some_and(|t| !t.is_empty()), "{bare}");
+}

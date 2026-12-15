@@ -529,6 +529,7 @@ glet	Makes a global copy of a meaning.
 global	Makes the next assignment global.
 globaldefs	Forces all assignments to be local or global.
 glossary	Adds a glossary entry.
+glossaryentry	One entry of the raw glossary file: `\glossaryentry{term|encap}{page}`, read by makeindex.
 glueexpr	Evaluates an arithmetic expression for glue.
 glueshrink	Shrink component of a glue.
 glueshrinkorder	Order of infinity of a glue's shrink component.
@@ -608,6 +609,7 @@ include	Reads another file on a new page.
 includeonly	Restricts which included files are read.
 indent	Starts a paragraph with an indentation box.
 index	Adds an index entry.
+indexentry	One entry of the raw index file: `\indexentry{term|encap}{page}`, read by makeindex.
 initcatcodetable	Sets a category code table to its initial state.
 input	Reads another file.
 inputlineno	Current line number of the input file.

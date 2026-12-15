@@ -6009,7 +6009,28 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
     let package_name = def.package.map(|p| analysis.interner.name(p));
     let kernel = is_kernel_file(analysis, def.span.file);
     document(&mut record, analysis, def.name, package_name, kind == "class", &analysis.env.meaning(def.name), kernel);
+    insert_said(&mut record, analysis, def);
     record
+}
+
+/// What documents the name, from the chain of sources ([`super::said`]): its description and where it
+/// comes from (a manual, the comment above the definition), else the sources asked. A text the record
+/// has stays.
+fn insert_said(record: &mut Record, analysis: &Analysis, def: &crate::analysis::facts::Definition) {
+    let at = analysis.files.get(usize::from(def.span.file)).map(|f| (f.path.as_str(), def.span.line as usize));
+    let said = super::said::said(analysis, analysis.interner.name(def.name), at, false);
+    let mut fresh = Record::default();
+    super::said::insert(&mut fresh, &said);
+    let bare = !record.contains_key("does");
+    for key in ["does", "does_from", "tried", "via"].into_iter().filter(|_| bare) {
+        if let Some(v) = fresh.remove(key) {
+            record.insert(key.into(), v);
+        }
+    }
+    if let (Some(m), false) = (fresh.remove("manual"), record.contains_key("reference")) {
+        record.insert("documentation".into(), json!(m[0]));
+        record.insert("reference".into(), json!(m[1]));
+    }
 }
 
 /// The numbered arguments of a signature, by their place in the usage line
