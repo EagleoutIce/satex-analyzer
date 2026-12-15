@@ -7,10 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **`bare-reference` leaves `Lemma~\ref{l}` alone.** A lemma that counts with the theorem has the theorem's counter, so the typed name looked missing and the `\cref` fix printed `Lemma theorem 1.1`. The environment the label sits in names it.
-- `fix` **`graphic-without-alt` says what it covers.** It follows LaTeX's warning: an `\includegraphics` under tagging, not a `tikzpicture` (an artifact without `alt`) and not an untagged document.
-- `fix` **The wiki no longer links an ISO clause into tex.web.** `ISO 14289-1 § 7.3` linked `§§ 7` and `3` into `tex.web`.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -77,6 +73,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Text that never reaches the page gets no contrast finding.** A box title typeset on a path that was later dropped was checked against the white page.
 - `fix` **An undefined name offers every installed package that defines it, the most general first.** xcolor comes before color for `\textcolor`. A package that loads the other one is not offered.
 - `fix` **`lint --fix` adds a missing package to the dependency file once.** With depp loaded it added the same lines again in every round of fixes.
+- `fix` **`bare-reference` leaves `Lemma~\ref{l}` alone.** A lemma that counts with the theorem has the theorem's counter, so the typed name looked missing and the `\cref` fix printed `Lemma theorem 1.1`. The environment the label sits in names it.
+- `fix` **`graphic-without-alt` says what it covers.** It follows LaTeX's warning: an `\includegraphics` under tagging, not a `tikzpicture` (an artifact without `alt`) and not an untagged document.
+- `fix` **The wiki no longer links an ISO clause into tex.web.** `ISO 14289-1 § 7.3` linked `§§ 7` and `3` into `tex.web`.
 - `feat` **New rule `tagging-testphase`.** It reports `phase-I`, `phase-II`, `phase-III` and `latest` in `\DocumentMetadata{testphase=…}` where the LaTeX in use loads nothing for them any more, and writes `tagging=on` instead.
 - `feat` **acmart's `\Description` becomes alternative text.** Under tagging the description never reaches the PDF: `graphic-without-alt` says so and copies its text into `alt={…}`, and the accessibility widget offers it with one click. The new rule `figure-without-description` reports acmart's warning for a figure without one.
 - `feat` **Link rules check URLs and DOIs.** `dead-link` and `moved-link` check the document's and the cited entries' URLs and DOIs, off unless `lints.links.network` is on in your own config, with a fix for a moved link. `malformed-doi` and `malformed-url` check links as written and fix a DOI in any spelling to the bare DOI. `redundant-url`, `unprinted-link` and `doi-in-url-field` read what the bibliography style prints.
