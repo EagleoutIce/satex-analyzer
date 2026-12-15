@@ -7,9 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **Arrow tips on the drawing canvas stand at the end of their edge.** They stood 0.3 cm short, in the middle of a short edge or at the top of a bent one.
-- `fix` **Turned TikZ nodes show their turn.** The drawing canvas and the Typeset view turn a `rotate=` node's frame and text, and edges meet its turned border.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -37,6 +34,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Smaller widget fixes.** Ctrl+B or Ctrl+I over bold or italic words in the PDF takes the style off, the TikZ grid button works on a turned or scaled origin node, `align` says "Edit alignment…", and the bibliography date check refuses months such as `2020-13`. "Add entry" in the glossary, index and bibliography managers is a button that opens the empty form.
 - `fix` **Findings appear for a document of another repository.** The server sent none for a document opened without a folder, or in a workspace's second folder, when its git repository was not the first one.
 - `fix` **The page looks right.** Every font row shows its sample the same way, the prompt no longer covers the page's last lines, and a macro's argument is tinted again.
+- `fix` **Arrow tips on the drawing canvas stand at the end of their edge.** They stood 0.3 cm short, in the middle of a short edge or at the top of a bent one.
+- `fix` **Turned TikZ nodes show their turn.** The drawing canvas and the Typeset view turn a `rotate=` node's frame and text, and edges meet its turned border.
 
 #### Site and landing page
 
