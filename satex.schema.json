@@ -1458,8 +1458,136 @@
               "default": "Ω",
               "type": "string"
             },
+            "11": {
+              "default": "ﬀ",
+              "type": "string"
+            },
+            "12": {
+              "default": "ﬁ",
+              "type": "string"
+            },
+            "123": {
+              "default": "–",
+              "type": "string"
+            },
+            "124": {
+              "default": "—",
+              "type": "string"
+            },
+            "125": {
+              "default": "˝",
+              "type": "string"
+            },
+            "126": {
+              "default": "˜",
+              "type": "string"
+            },
+            "127": {
+              "default": "¨",
+              "type": "string"
+            },
+            "13": {
+              "default": "ﬂ",
+              "type": "string"
+            },
+            "14": {
+              "default": "ﬃ",
+              "type": "string"
+            },
+            "15": {
+              "default": "ﬄ",
+              "type": "string"
+            },
+            "16": {
+              "default": "ı",
+              "type": "string"
+            },
+            "17": {
+              "default": "ȷ",
+              "type": "string"
+            },
+            "18": {
+              "default": "`",
+              "type": "string"
+            },
+            "19": {
+              "default": "´",
+              "type": "string"
+            },
             "2": {
               "default": "Θ",
+              "type": "string"
+            },
+            "20": {
+              "default": "ˇ",
+              "type": "string"
+            },
+            "21": {
+              "default": "˘",
+              "type": "string"
+            },
+            "22": {
+              "default": "¯",
+              "type": "string"
+            },
+            "23": {
+              "default": "˚",
+              "type": "string"
+            },
+            "24": {
+              "default": "¸",
+              "type": "string"
+            },
+            "25": {
+              "default": "ß",
+              "type": "string"
+            },
+            "256": {
+              "default": "Γ",
+              "type": "string"
+            },
+            "257": {
+              "default": "Δ",
+              "type": "string"
+            },
+            "258": {
+              "default": "Θ",
+              "type": "string"
+            },
+            "259": {
+              "default": "Λ",
+              "type": "string"
+            },
+            "26": {
+              "default": "æ",
+              "type": "string"
+            },
+            "260": {
+              "default": "Ξ",
+              "type": "string"
+            },
+            "261": {
+              "default": "Π",
+              "type": "string"
+            },
+            "262": {
+              "default": "Σ",
+              "type": "string"
+            },
+            "263": {
+              "default": "Υ",
+              "type": "string"
+            },
+            "264": {
+              "default": "Φ",
+              "type": "string"
+            },
+            "265": {
+              "default": "Ψ",
+              "type": "string"
+            },
+            "266": {
+              "default": "Ω",
               "type": "string"
             },
             "267": {
@@ -1472,6 +1600,10 @@
             },
             "269": {
               "default": "γ",
+              "type": "string"
+            },
+            "27": {
+              "default": "œ",
               "type": "string"
             },
             "270": {
@@ -1514,6 +1646,10 @@
               "default": "ν",
               "type": "string"
             },
+            "28": {
+              "default": "ø",
+              "type": "string"
+            },
             "280": {
               "default": "ξ",
               "type": "string"
@@ -1554,6 +1690,10 @@
               "default": "ω",
               "type": "string"
             },
+            "29": {
+              "default": "Æ",
+              "type": "string"
+            },
             "290": {
               "default": "ε",
               "type": "string"
@@ -1578,8 +1718,1124 @@
               "default": "φ",
               "type": "string"
             },
+            "296": {
+              "default": "↼",
+              "type": "string"
+            },
+            "297": {
+              "default": "↽",
+              "type": "string"
+            },
+            "298": {
+              "default": "⇀",
+              "type": "string"
+            },
+            "299": {
+              "default": "⇁",
+              "type": "string"
+            },
             "3": {
               "default": "Λ",
+              "type": "string"
+            },
+            "30": {
+              "default": "Œ",
+              "type": "string"
+            },
+            "300": {
+              "default": "↩",
+              "type": "string"
+            },
+            "301": {
+              "default": "↪",
+              "type": "string"
+            },
+            "302": {
+              "default": "▷",
+              "type": "string"
+            },
+            "303": {
+              "default": "◁",
+              "type": "string"
+            },
+            "31": {
+              "default": "Ø",
+              "type": "string"
+            },
+            "314": {
+              "default": ".",
+              "type": "string"
+            },
+            "317": {
+              "default": "/",
+              "type": "string"
+            },
+            "319": {
+              "default": "⋆",
+              "type": "string"
+            },
+            "32": {
+              "default": "␣",
+              "type": "string"
+            },
+            "320": {
+              "default": "∂",
+              "type": "string"
+            },
+            "34": {
+              "default": "”",
+              "type": "string"
+            },
+            "347": {
+              "default": "♭",
+              "type": "string"
+            },
+            "348": {
+              "default": "♮",
+              "type": "string"
+            },
+            "349": {
+              "default": "♯",
+              "type": "string"
+            },
+            "350": {
+              "default": "⌣",
+              "type": "string"
+            },
+            "351": {
+              "default": "⌢",
+              "type": "string"
+            },
+            "352": {
+              "default": "ℓ",
+              "type": "string"
+            },
+            "3584": {
+              "default": "⊡",
+              "type": "string"
+            },
+            "3585": {
+              "default": "⊞",
+              "type": "string"
+            },
+            "3586": {
+              "default": "⊠",
+              "type": "string"
+            },
+            "3587": {
+              "default": "□",
+              "type": "string"
+            },
+            "3588": {
+              "default": "■",
+              "type": "string"
+            },
+            "3589": {
+              "default": "⬝",
+              "type": "string"
+            },
+            "3590": {
+              "default": "◊",
+              "type": "string"
+            },
+            "3591": {
+              "default": "⧫",
+              "type": "string"
+            },
+            "3592": {
+              "default": "↻",
+              "type": "string"
+            },
+            "3593": {
+              "default": "↺",
+              "type": "string"
+            },
+            "3594": {
+              "default": "⇌",
+              "type": "string"
+            },
+            "3595": {
+              "default": "⇋",
+              "type": "string"
+            },
+            "3596": {
+              "default": "⊟",
+              "type": "string"
+            },
+            "3597": {
+              "default": "⊩",
+              "type": "string"
+            },
+            "3598": {
+              "default": "⊪",
+              "type": "string"
+            },
+            "3599": {
+              "default": "⊨",
+              "type": "string"
+            },
+            "3600": {
+              "default": "↠",
+              "type": "string"
+            },
+            "3601": {
+              "default": "↞",
+              "type": "string"
+            },
+            "3602": {
+              "default": "⇇",
+              "type": "string"
+            },
+            "3603": {
+              "default": "⇉",
+              "type": "string"
+            },
+            "3604": {
+              "default": "⇈",
+              "type": "string"
+            },
+            "3605": {
+              "default": "⇊",
+              "type": "string"
+            },
+            "3606": {
+              "default": "↾",
+              "type": "string"
+            },
+            "3607": {
+              "default": "⇂",
+              "type": "string"
+            },
+            "3608": {
+              "default": "↿",
+              "type": "string"
+            },
+            "3609": {
+              "default": "⇃",
+              "type": "string"
+            },
+            "3610": {
+              "default": "↣",
+              "type": "string"
+            },
+            "3611": {
+              "default": "↢",
+              "type": "string"
+            },
+            "3612": {
+              "default": "⇆",
+              "type": "string"
+            },
+            "3613": {
+              "default": "⇄",
+              "type": "string"
+            },
+            "3614": {
+              "default": "↰",
+              "type": "string"
+            },
+            "3615": {
+              "default": "↱",
+              "type": "string"
+            },
+            "3616": {
+              "default": "⇝",
+              "type": "string"
+            },
+            "3617": {
+              "default": "↭",
+              "type": "string"
+            },
+            "3618": {
+              "default": "↫",
+              "type": "string"
+            },
+            "3619": {
+              "default": "↬",
+              "type": "string"
+            },
+            "3620": {
+              "default": "≗",
+              "type": "string"
+            },
+            "3621": {
+              "default": "≿",
+              "type": "string"
+            },
+            "3622": {
+              "default": "≳",
+              "type": "string"
+            },
+            "3623": {
+              "default": "⪆",
+              "type": "string"
+            },
+            "3624": {
+              "default": "⊸",
+              "type": "string"
+            },
+            "3625": {
+              "default": "∴",
+              "type": "string"
+            },
+            "3626": {
+              "default": "∵",
+              "type": "string"
+            },
+            "3627": {
+              "default": "≑",
+              "type": "string"
+            },
+            "3628": {
+              "default": "≜",
+              "type": "string"
+            },
+            "3629": {
+              "default": "≾",
+              "type": "string"
+            },
+            "3630": {
+              "default": "≲",
+              "type": "string"
+            },
+            "3631": {
+              "default": "⪅",
+              "type": "string"
+            },
+            "3632": {
+              "default": "⪕",
+              "type": "string"
+            },
+            "3633": {
+              "default": "⪖",
+              "type": "string"
+            },
+            "3634": {
+              "default": "⋞",
+              "type": "string"
+            },
+            "3635": {
+              "default": "⋟",
+              "type": "string"
+            },
+            "3636": {
+              "default": "≼",
+              "type": "string"
+            },
+            "3637": {
+              "default": "≦",
+              "type": "string"
+            },
+            "3638": {
+              "default": "⩽",
+              "type": "string"
+            },
+            "3639": {
+              "default": "≶",
+              "type": "string"
+            },
+            "3640": {
+              "default": "‵",
+              "type": "string"
+            },
+            "3641": {
+              "default": "─",
+              "type": "string"
+            },
+            "3642": {
+              "default": "≓",
+              "type": "string"
+            },
+            "3643": {
+              "default": "≒",
+              "type": "string"
+            },
+            "3644": {
+              "default": "≽",
+              "type": "string"
+            },
+            "3645": {
+              "default": "≧",
+              "type": "string"
+            },
+            "3646": {
+              "default": "⩾",
+              "type": "string"
+            },
+            "3647": {
+              "default": "≷",
+              "type": "string"
+            },
+            "3648": {
+              "default": "⊏",
+              "type": "string"
+            },
+            "3649": {
+              "default": "⊐",
+              "type": "string"
+            },
+            "3650": {
+              "default": "⊳",
+              "type": "string"
+            },
+            "3651": {
+              "default": "⊲",
+              "type": "string"
+            },
+            "3652": {
+              "default": "⊵",
+              "type": "string"
+            },
+            "3653": {
+              "default": "⊴",
+              "type": "string"
+            },
+            "3654": {
+              "default": "★",
+              "type": "string"
+            },
+            "3655": {
+              "default": "≬",
+              "type": "string"
+            },
+            "3656": {
+              "default": "▾",
+              "type": "string"
+            },
+            "3657": {
+              "default": "▶",
+              "type": "string"
+            },
+            "3658": {
+              "default": "◀",
+              "type": "string"
+            },
+            "3659": {
+              "default": "─",
+              "type": "string"
+            },
+            "3660": {
+              "default": "─",
+              "type": "string"
+            },
+            "3661": {
+              "default": "▵",
+              "type": "string"
+            },
+            "3662": {
+              "default": "▴",
+              "type": "string"
+            },
+            "3663": {
+              "default": "▿",
+              "type": "string"
+            },
+            "3664": {
+              "default": "≖",
+              "type": "string"
+            },
+            "3665": {
+              "default": "⋚",
+              "type": "string"
+            },
+            "3666": {
+              "default": "⋛",
+              "type": "string"
+            },
+            "3667": {
+              "default": "⪋",
+              "type": "string"
+            },
+            "3668": {
+              "default": "⪌",
+              "type": "string"
+            },
+            "3669": {
+              "default": "¥",
+              "type": "string"
+            },
+            "3670": {
+              "default": "⇛",
+              "type": "string"
+            },
+            "3671": {
+              "default": "⇚",
+              "type": "string"
+            },
+            "3672": {
+              "default": "✓",
+              "type": "string"
+            },
+            "3673": {
+              "default": "⊻",
+              "type": "string"
+            },
+            "3674": {
+              "default": "⊼",
+              "type": "string"
+            },
+            "3675": {
+              "default": "⩞",
+              "type": "string"
+            },
+            "3676": {
+              "default": "∠",
+              "type": "string"
+            },
+            "3677": {
+              "default": "∡",
+              "type": "string"
+            },
+            "3678": {
+              "default": "∢",
+              "type": "string"
+            },
+            "3679": {
+              "default": "∝",
+              "type": "string"
+            },
+            "3680": {
+              "default": "⌣",
+              "type": "string"
+            },
+            "3681": {
+              "default": "⌢",
+              "type": "string"
+            },
+            "3682": {
+              "default": "⋐",
+              "type": "string"
+            },
+            "3683": {
+              "default": "⋑",
+              "type": "string"
+            },
+            "3684": {
+              "default": "⋓",
+              "type": "string"
+            },
+            "3685": {
+              "default": "⋒",
+              "type": "string"
+            },
+            "3686": {
+              "default": "⋏",
+              "type": "string"
+            },
+            "3687": {
+              "default": "⋎",
+              "type": "string"
+            },
+            "3688": {
+              "default": "⋋",
+              "type": "string"
+            },
+            "3689": {
+              "default": "⋌",
+              "type": "string"
+            },
+            "3690": {
+              "default": "⫅",
+              "type": "string"
+            },
+            "3691": {
+              "default": "⫆",
+              "type": "string"
+            },
+            "3692": {
+              "default": "≏",
+              "type": "string"
+            },
+            "3693": {
+              "default": "≎",
+              "type": "string"
+            },
+            "3694": {
+              "default": "⋘",
+              "type": "string"
+            },
+            "3695": {
+              "default": "⋙",
+              "type": "string"
+            },
+            "3696": {
+              "default": "⌜",
+              "type": "string"
+            },
+            "3697": {
+              "default": "⌝",
+              "type": "string"
+            },
+            "3698": {
+              "default": "®",
+              "type": "string"
+            },
+            "3699": {
+              "default": "Ⓢ",
+              "type": "string"
+            },
+            "3700": {
+              "default": "⋔",
+              "type": "string"
+            },
+            "3701": {
+              "default": "∔",
+              "type": "string"
+            },
+            "3702": {
+              "default": "∽",
+              "type": "string"
+            },
+            "3703": {
+              "default": "⋍",
+              "type": "string"
+            },
+            "3704": {
+              "default": "⌞",
+              "type": "string"
+            },
+            "3705": {
+              "default": "⌟",
+              "type": "string"
+            },
+            "3706": {
+              "default": "✠",
+              "type": "string"
+            },
+            "3707": {
+              "default": "∁",
+              "type": "string"
+            },
+            "3708": {
+              "default": "⊺",
+              "type": "string"
+            },
+            "3709": {
+              "default": "⊚",
+              "type": "string"
+            },
+            "3710": {
+              "default": "⊛",
+              "type": "string"
+            },
+            "3711": {
+              "default": "⊝",
+              "type": "string"
+            },
+            "379": {
+              "default": "𝚤",
+              "type": "string"
+            },
+            "380": {
+              "default": "𝚥",
+              "type": "string"
+            },
+            "381": {
+              "default": "℘",
+              "type": "string"
+            },
+            "382": {
+              "default": "→",
+              "type": "string"
+            },
+            "383": {
+              "default": "⁀",
+              "type": "string"
+            },
+            "3840": {
+              "default": "≨",
+              "type": "string"
+            },
+            "3841": {
+              "default": "≩",
+              "type": "string"
+            },
+            "3842": {
+              "default": "≰",
+              "type": "string"
+            },
+            "3843": {
+              "default": "≱",
+              "type": "string"
+            },
+            "3844": {
+              "default": "≮",
+              "type": "string"
+            },
+            "3845": {
+              "default": "≯",
+              "type": "string"
+            },
+            "3846": {
+              "default": "⊀",
+              "type": "string"
+            },
+            "3847": {
+              "default": "⊁",
+              "type": "string"
+            },
+            "3848": {
+              "default": "≨",
+              "type": "string"
+            },
+            "3849": {
+              "default": "≩",
+              "type": "string"
+            },
+            "3850": {
+              "default": "≰",
+              "type": "string"
+            },
+            "3851": {
+              "default": "≱",
+              "type": "string"
+            },
+            "3852": {
+              "default": "⪇",
+              "type": "string"
+            },
+            "3853": {
+              "default": "⪈",
+              "type": "string"
+            },
+            "3854": {
+              "default": "⋠",
+              "type": "string"
+            },
+            "3855": {
+              "default": "⋡",
+              "type": "string"
+            },
+            "3856": {
+              "default": "⋨",
+              "type": "string"
+            },
+            "3857": {
+              "default": "⋩",
+              "type": "string"
+            },
+            "3858": {
+              "default": "⋦",
+              "type": "string"
+            },
+            "3859": {
+              "default": "⋧",
+              "type": "string"
+            },
+            "3860": {
+              "default": "≰",
+              "type": "string"
+            },
+            "3861": {
+              "default": "≱",
+              "type": "string"
+            },
+            "3862": {
+              "default": "⪵",
+              "type": "string"
+            },
+            "3863": {
+              "default": "⪶",
+              "type": "string"
+            },
+            "3864": {
+              "default": "⪹",
+              "type": "string"
+            },
+            "3865": {
+              "default": "⪺",
+              "type": "string"
+            },
+            "3866": {
+              "default": "⪉",
+              "type": "string"
+            },
+            "3867": {
+              "default": "⪊",
+              "type": "string"
+            },
+            "3868": {
+              "default": "≁",
+              "type": "string"
+            },
+            "3869": {
+              "default": "≇",
+              "type": "string"
+            },
+            "3870": {
+              "default": "⟋",
+              "type": "string"
+            },
+            "3871": {
+              "default": "⟍",
+              "type": "string"
+            },
+            "3872": {
+              "default": "⊊",
+              "type": "string"
+            },
+            "3873": {
+              "default": "⊋",
+              "type": "string"
+            },
+            "3874": {
+              "default": "⊈",
+              "type": "string"
+            },
+            "3875": {
+              "default": "⊉",
+              "type": "string"
+            },
+            "3876": {
+              "default": "⫋",
+              "type": "string"
+            },
+            "3877": {
+              "default": "⫌",
+              "type": "string"
+            },
+            "3878": {
+              "default": "⫋",
+              "type": "string"
+            },
+            "3879": {
+              "default": "⫌",
+              "type": "string"
+            },
+            "3880": {
+              "default": "⊊",
+              "type": "string"
+            },
+            "3881": {
+              "default": "⊋",
+              "type": "string"
+            },
+            "3882": {
+              "default": "⊈",
+              "type": "string"
+            },
+            "3883": {
+              "default": "⊉",
+              "type": "string"
+            },
+            "3884": {
+              "default": "∦",
+              "type": "string"
+            },
+            "3885": {
+              "default": "∤",
+              "type": "string"
+            },
+            "3886": {
+              "default": "∤",
+              "type": "string"
+            },
+            "3887": {
+              "default": "∦",
+              "type": "string"
+            },
+            "3888": {
+              "default": "⊬",
+              "type": "string"
+            },
+            "3889": {
+              "default": "⊮",
+              "type": "string"
+            },
+            "3890": {
+              "default": "⊭",
+              "type": "string"
+            },
+            "3891": {
+              "default": "⊯",
+              "type": "string"
+            },
+            "3892": {
+              "default": "⋭",
+              "type": "string"
+            },
+            "3893": {
+              "default": "⋬",
+              "type": "string"
+            },
+            "3894": {
+              "default": "⋪",
+              "type": "string"
+            },
+            "3895": {
+              "default": "⋫",
+              "type": "string"
+            },
+            "3896": {
+              "default": "↚",
+              "type": "string"
+            },
+            "3897": {
+              "default": "↛",
+              "type": "string"
+            },
+            "3898": {
+              "default": "⇍",
+              "type": "string"
+            },
+            "3899": {
+              "default": "⇏",
+              "type": "string"
+            },
+            "39": {
+              "default": "’",
+              "type": "string"
+            },
+            "3900": {
+              "default": "⇎",
+              "type": "string"
+            },
+            "3901": {
+              "default": "↮",
+              "type": "string"
+            },
+            "3902": {
+              "default": "⋇",
+              "type": "string"
+            },
+            "3903": {
+              "default": "∅",
+              "type": "string"
+            },
+            "3904": {
+              "default": "∄",
+              "type": "string"
+            },
+            "3905": {
+              "default": "𝔸",
+              "type": "string"
+            },
+            "3906": {
+              "default": "𝔹",
+              "type": "string"
+            },
+            "3907": {
+              "default": "ℂ",
+              "type": "string"
+            },
+            "3908": {
+              "default": "𝔻",
+              "type": "string"
+            },
+            "3909": {
+              "default": "𝔼",
+              "type": "string"
+            },
+            "3910": {
+              "default": "𝔽",
+              "type": "string"
+            },
+            "3911": {
+              "default": "𝔾",
+              "type": "string"
+            },
+            "3912": {
+              "default": "ℍ",
+              "type": "string"
+            },
+            "3913": {
+              "default": "𝕀",
+              "type": "string"
+            },
+            "3914": {
+              "default": "𝕁",
+              "type": "string"
+            },
+            "3915": {
+              "default": "𝕂",
+              "type": "string"
+            },
+            "3916": {
+              "default": "𝕃",
+              "type": "string"
+            },
+            "3917": {
+              "default": "𝕄",
+              "type": "string"
+            },
+            "3918": {
+              "default": "ℕ",
+              "type": "string"
+            },
+            "3919": {
+              "default": "𝕆",
+              "type": "string"
+            },
+            "3920": {
+              "default": "ℙ",
+              "type": "string"
+            },
+            "3921": {
+              "default": "ℚ",
+              "type": "string"
+            },
+            "3922": {
+              "default": "ℝ",
+              "type": "string"
+            },
+            "3923": {
+              "default": "𝕊",
+              "type": "string"
+            },
+            "3924": {
+              "default": "𝕋",
+              "type": "string"
+            },
+            "3925": {
+              "default": "𝕌",
+              "type": "string"
+            },
+            "3926": {
+              "default": "𝕍",
+              "type": "string"
+            },
+            "3927": {
+              "default": "𝕎",
+              "type": "string"
+            },
+            "3928": {
+              "default": "𝕏",
+              "type": "string"
+            },
+            "3929": {
+              "default": "𝕐",
+              "type": "string"
+            },
+            "3930": {
+              "default": "ℤ",
+              "type": "string"
+            },
+            "3931": {
+              "default": "ˆ",
+              "type": "string"
+            },
+            "3932": {
+              "default": "ˆ",
+              "type": "string"
+            },
+            "3933": {
+              "default": "˜",
+              "type": "string"
+            },
+            "3934": {
+              "default": "˜",
+              "type": "string"
+            },
+            "3936": {
+              "default": "Ⅎ",
+              "type": "string"
+            },
+            "3937": {
+              "default": "⅁",
+              "type": "string"
+            },
+            "3942": {
+              "default": "℧",
+              "type": "string"
+            },
+            "3943": {
+              "default": "ð",
+              "type": "string"
+            },
+            "3944": {
+              "default": "≂",
+              "type": "string"
+            },
+            "3945": {
+              "default": "ℶ",
+              "type": "string"
+            },
+            "3946": {
+              "default": "ℷ",
+              "type": "string"
+            },
+            "3947": {
+              "default": "ℸ",
+              "type": "string"
+            },
+            "3948": {
+              "default": "⋖",
+              "type": "string"
+            },
+            "3949": {
+              "default": "⋗",
+              "type": "string"
+            },
+            "3950": {
+              "default": "⋉",
+              "type": "string"
+            },
+            "3951": {
+              "default": "⋊",
+              "type": "string"
+            },
+            "3952": {
+              "default": "∣",
+              "type": "string"
+            },
+            "3953": {
+              "default": "∥",
+              "type": "string"
+            },
+            "3954": {
+              "default": "∖",
+              "type": "string"
+            },
+            "3955": {
+              "default": "∼",
+              "type": "string"
+            },
+            "3956": {
+              "default": "≈",
+              "type": "string"
+            },
+            "3957": {
+              "default": "≊",
+              "type": "string"
+            },
+            "3958": {
+              "default": "⪸",
+              "type": "string"
+            },
+            "3959": {
+              "default": "⪷",
+              "type": "string"
+            },
+            "3960": {
+              "default": "↶",
+              "type": "string"
+            },
+            "3961": {
+              "default": "↷",
+              "type": "string"
+            },
+            "3962": {
+              "default": "ϝ",
+              "type": "string"
+            },
+            "3963": {
+              "default": "ϰ",
+              "type": "string"
+            },
+            "3964": {
+              "default": "𝕜",
+              "type": "string"
+            },
+            "3965": {
+              "default": "ℏ",
+              "type": "string"
+            },
+            "3966": {
+              "default": "ℏ",
+              "type": "string"
+            },
+            "3967": {
+              "default": "϶",
               "type": "string"
             },
             "4": {
@@ -1595,7 +2851,7 @@
               "type": "string"
             },
             "513": {
-              "default": "·",
+              "default": "⋅",
               "type": "string"
             },
             "514": {
@@ -1608,6 +2864,10 @@
             },
             "516": {
               "default": "÷",
+              "type": "string"
+            },
+            "517": {
+              "default": "⋄",
               "type": "string"
             },
             "518": {
@@ -1638,12 +2898,20 @@
               "default": "⊙",
               "type": "string"
             },
+            "525": {
+              "default": "◯",
+              "type": "string"
+            },
             "526": {
               "default": "∘",
               "type": "string"
             },
             "527": {
               "default": "•",
+              "type": "string"
+            },
+            "528": {
+              "default": "≍",
               "type": "string"
             },
             "529": {
@@ -1664,6 +2932,14 @@
             },
             "533": {
               "default": "≥",
+              "type": "string"
+            },
+            "534": {
+              "default": "⪯",
+              "type": "string"
+            },
+            "535": {
+              "default": "⪰",
               "type": "string"
             },
             "536": {
@@ -1690,6 +2966,14 @@
               "default": "≫",
               "type": "string"
             },
+            "542": {
+              "default": "≺",
+              "type": "string"
+            },
+            "543": {
+              "default": "≻",
+              "type": "string"
+            },
             "544": {
               "default": "←",
               "type": "string"
@@ -1708,6 +2992,50 @@
             },
             "548": {
               "default": "↔",
+              "type": "string"
+            },
+            "549": {
+              "default": "↗",
+              "type": "string"
+            },
+            "550": {
+              "default": "↘",
+              "type": "string"
+            },
+            "551": {
+              "default": "≃",
+              "type": "string"
+            },
+            "552": {
+              "default": "⇐",
+              "type": "string"
+            },
+            "553": {
+              "default": "⇒",
+              "type": "string"
+            },
+            "554": {
+              "default": "⇑",
+              "type": "string"
+            },
+            "555": {
+              "default": "⇓",
+              "type": "string"
+            },
+            "556": {
+              "default": "⇔",
+              "type": "string"
+            },
+            "557": {
+              "default": "↖",
+              "type": "string"
+            },
+            "558": {
+              "default": "↙",
+              "type": "string"
+            },
+            "559": {
+              "default": "∝",
               "type": "string"
             },
             "560": {
@@ -1730,6 +3058,18 @@
               "default": "△",
               "type": "string"
             },
+            "565": {
+              "default": "▽",
+              "type": "string"
+            },
+            "566": {
+              "default": "̸",
+              "type": "string"
+            },
+            "567": {
+              "default": "↦",
+              "type": "string"
+            },
             "568": {
               "default": "∀",
               "type": "string"
@@ -1744,6 +3084,22 @@
             },
             "571": {
               "default": "∅",
+              "type": "string"
+            },
+            "572": {
+              "default": "ℜ",
+              "type": "string"
+            },
+            "573": {
+              "default": "ℑ",
+              "type": "string"
+            },
+            "574": {
+              "default": "⊤",
+              "type": "string"
+            },
+            "575": {
+              "default": "⊥",
               "type": "string"
             },
             "576": {
@@ -1846,6 +3202,10 @@
               "default": "Σ",
               "type": "string"
             },
+            "60": {
+              "default": "¡",
+              "type": "string"
+            },
             "600": {
               "default": "𝒳",
               "type": "string"
@@ -1866,12 +3226,40 @@
               "default": "∩",
               "type": "string"
             },
+            "605": {
+              "default": "⊎",
+              "type": "string"
+            },
             "606": {
               "default": "∧",
               "type": "string"
             },
             "607": {
               "default": "∨",
+              "type": "string"
+            },
+            "608": {
+              "default": "⊢",
+              "type": "string"
+            },
+            "609": {
+              "default": "⊣",
+              "type": "string"
+            },
+            "610": {
+              "default": "⌊",
+              "type": "string"
+            },
+            "611": {
+              "default": "⌋",
+              "type": "string"
+            },
+            "612": {
+              "default": "⌈",
+              "type": "string"
+            },
+            "613": {
+              "default": "⌉",
               "type": "string"
             },
             "614": {
@@ -1898,16 +3286,384 @@
               "default": "‖",
               "type": "string"
             },
+            "62": {
+              "default": "¿",
+              "type": "string"
+            },
+            "620": {
+              "default": "↕",
+              "type": "string"
+            },
+            "621": {
+              "default": "⇕",
+              "type": "string"
+            },
+            "622": {
+              "default": "∖",
+              "type": "string"
+            },
+            "623": {
+              "default": "≀",
+              "type": "string"
+            },
+            "624": {
+              "default": "√",
+              "type": "string"
+            },
+            "625": {
+              "default": "⨿",
+              "type": "string"
+            },
             "626": {
               "default": "∇",
+              "type": "string"
+            },
+            "627": {
+              "default": "∫",
+              "type": "string"
+            },
+            "628": {
+              "default": "⊔",
+              "type": "string"
+            },
+            "629": {
+              "default": "⊓",
+              "type": "string"
+            },
+            "630": {
+              "default": "⊑",
+              "type": "string"
+            },
+            "631": {
+              "default": "⊒",
+              "type": "string"
+            },
+            "632": {
+              "default": "§",
+              "type": "string"
+            },
+            "633": {
+              "default": "†",
+              "type": "string"
+            },
+            "634": {
+              "default": "‡",
+              "type": "string"
+            },
+            "635": {
+              "default": "¶",
+              "type": "string"
+            },
+            "636": {
+              "default": "♣",
+              "type": "string"
+            },
+            "637": {
+              "default": "♢",
+              "type": "string"
+            },
+            "638": {
+              "default": "♡",
+              "type": "string"
+            },
+            "639": {
+              "default": "♠",
               "type": "string"
             },
             "7": {
               "default": "Υ",
               "type": "string"
             },
+            "768": {
+              "default": "(",
+              "type": "string"
+            },
+            "769": {
+              "default": ")",
+              "type": "string"
+            },
+            "770": {
+              "default": "[",
+              "type": "string"
+            },
+            "771": {
+              "default": "]",
+              "type": "string"
+            },
+            "772": {
+              "default": "⌊",
+              "type": "string"
+            },
+            "773": {
+              "default": "⌋",
+              "type": "string"
+            },
+            "774": {
+              "default": "⌈",
+              "type": "string"
+            },
+            "775": {
+              "default": "⌉",
+              "type": "string"
+            },
+            "776": {
+              "default": "{",
+              "type": "string"
+            },
+            "777": {
+              "default": "}",
+              "type": "string"
+            },
+            "778": {
+              "default": "⟨",
+              "type": "string"
+            },
+            "779": {
+              "default": "⟩",
+              "type": "string"
+            },
+            "780": {
+              "default": "|",
+              "type": "string"
+            },
+            "781": {
+              "default": "‖",
+              "type": "string"
+            },
+            "782": {
+              "default": "/",
+              "type": "string"
+            },
+            "783": {
+              "default": "\\",
+              "type": "string"
+            },
+            "784": {
+              "default": "(",
+              "type": "string"
+            },
+            "785": {
+              "default": ")",
+              "type": "string"
+            },
+            "786": {
+              "default": "(",
+              "type": "string"
+            },
+            "787": {
+              "default": ")",
+              "type": "string"
+            },
+            "788": {
+              "default": "[",
+              "type": "string"
+            },
+            "789": {
+              "default": "]",
+              "type": "string"
+            },
+            "790": {
+              "default": "⌊",
+              "type": "string"
+            },
+            "791": {
+              "default": "⌋",
+              "type": "string"
+            },
+            "792": {
+              "default": "⌈",
+              "type": "string"
+            },
+            "793": {
+              "default": "⌉",
+              "type": "string"
+            },
+            "794": {
+              "default": "{",
+              "type": "string"
+            },
+            "795": {
+              "default": "}",
+              "type": "string"
+            },
+            "796": {
+              "default": "⟨",
+              "type": "string"
+            },
+            "797": {
+              "default": "⟩",
+              "type": "string"
+            },
+            "798": {
+              "default": "/",
+              "type": "string"
+            },
+            "799": {
+              "default": "\\",
+              "type": "string"
+            },
             "8": {
               "default": "Φ",
+              "type": "string"
+            },
+            "800": {
+              "default": "(",
+              "type": "string"
+            },
+            "801": {
+              "default": ")",
+              "type": "string"
+            },
+            "802": {
+              "default": "[",
+              "type": "string"
+            },
+            "803": {
+              "default": "]",
+              "type": "string"
+            },
+            "804": {
+              "default": "⌊",
+              "type": "string"
+            },
+            "805": {
+              "default": "⌋",
+              "type": "string"
+            },
+            "806": {
+              "default": "⌈",
+              "type": "string"
+            },
+            "807": {
+              "default": "⌉",
+              "type": "string"
+            },
+            "808": {
+              "default": "{",
+              "type": "string"
+            },
+            "809": {
+              "default": "}",
+              "type": "string"
+            },
+            "810": {
+              "default": "⟨",
+              "type": "string"
+            },
+            "811": {
+              "default": "⟩",
+              "type": "string"
+            },
+            "812": {
+              "default": "/",
+              "type": "string"
+            },
+            "813": {
+              "default": "\\",
+              "type": "string"
+            },
+            "814": {
+              "default": "/",
+              "type": "string"
+            },
+            "815": {
+              "default": "\\",
+              "type": "string"
+            },
+            "816": {
+              "default": "(",
+              "type": "string"
+            },
+            "817": {
+              "default": ")",
+              "type": "string"
+            },
+            "818": {
+              "default": "[",
+              "type": "string"
+            },
+            "819": {
+              "default": "]",
+              "type": "string"
+            },
+            "820": {
+              "default": "[",
+              "type": "string"
+            },
+            "821": {
+              "default": "]",
+              "type": "string"
+            },
+            "822": {
+              "default": "[",
+              "type": "string"
+            },
+            "823": {
+              "default": "]",
+              "type": "string"
+            },
+            "824": {
+              "default": "(",
+              "type": "string"
+            },
+            "825": {
+              "default": "(",
+              "type": "string"
+            },
+            "826": {
+              "default": "(",
+              "type": "string"
+            },
+            "827": {
+              "default": "(",
+              "type": "string"
+            },
+            "828": {
+              "default": "(",
+              "type": "string"
+            },
+            "829": {
+              "default": "(",
+              "type": "string"
+            },
+            "830": {
+              "default": "(",
+              "type": "string"
+            },
+            "831": {
+              "default": "(",
+              "type": "string"
+            },
+            "832": {
+              "default": "(",
+              "type": "string"
+            },
+            "833": {
+              "default": ")",
+              "type": "string"
+            },
+            "834": {
+              "default": "(",
+              "type": "string"
+            },
+            "835": {
+              "default": ")",
+              "type": "string"
+            },
+            "836": {
+              "default": "⟨",
+              "type": "string"
+            },
+            "837": {
+              "default": "⟩",
+              "type": "string"
+            },
+            "838": {
+              "default": "⨆",
+              "type": "string"
+            },
+            "839": {
+              "default": "⨆",
               "type": "string"
             },
             "840": {
@@ -2014,8 +3770,144 @@
               "default": "∐",
               "type": "string"
             },
+            "866": {
+              "default": "ˆ",
+              "type": "string"
+            },
+            "867": {
+              "default": "ˆ",
+              "type": "string"
+            },
+            "868": {
+              "default": "ˆ",
+              "type": "string"
+            },
+            "869": {
+              "default": "˜",
+              "type": "string"
+            },
+            "870": {
+              "default": "˜",
+              "type": "string"
+            },
+            "871": {
+              "default": "˜",
+              "type": "string"
+            },
+            "872": {
+              "default": "[",
+              "type": "string"
+            },
+            "873": {
+              "default": "]",
+              "type": "string"
+            },
+            "874": {
+              "default": "⌊",
+              "type": "string"
+            },
+            "875": {
+              "default": "⌋",
+              "type": "string"
+            },
+            "876": {
+              "default": "⌈",
+              "type": "string"
+            },
+            "877": {
+              "default": "⌉",
+              "type": "string"
+            },
+            "878": {
+              "default": "{",
+              "type": "string"
+            },
+            "879": {
+              "default": "}",
+              "type": "string"
+            },
+            "880": {
+              "default": "√",
+              "type": "string"
+            },
+            "881": {
+              "default": "√",
+              "type": "string"
+            },
+            "882": {
+              "default": "√",
+              "type": "string"
+            },
+            "883": {
+              "default": "√",
+              "type": "string"
+            },
+            "884": {
+              "default": "√",
+              "type": "string"
+            },
+            "885": {
+              "default": "√",
+              "type": "string"
+            },
+            "886": {
+              "default": "√",
+              "type": "string"
+            },
+            "887": {
+              "default": "(",
+              "type": "string"
+            },
+            "888": {
+              "default": "(",
+              "type": "string"
+            },
+            "889": {
+              "default": "(",
+              "type": "string"
+            },
+            "890": {
+              "default": "⏟",
+              "type": "string"
+            },
+            "891": {
+              "default": "⏟",
+              "type": "string"
+            },
+            "892": {
+              "default": "⏞",
+              "type": "string"
+            },
+            "893": {
+              "default": "⏞",
+              "type": "string"
+            },
+            "894": {
+              "default": "(",
+              "type": "string"
+            },
+            "895": {
+              "default": "(",
+              "type": "string"
+            },
             "9": {
               "default": "Ψ",
+              "type": "string"
+            },
+            "92": {
+              "default": "“",
+              "type": "string"
+            },
+            "94": {
+              "default": "ˆ",
+              "type": "string"
+            },
+            "95": {
+              "default": "˙",
+              "type": "string"
+            },
+            "96": {
+              "default": "‘",
               "type": "string"
             }
           },
@@ -4784,28 +6676,101 @@
               "default": [
                 {
                   "changes": "`wrapfigure` and `wraptable` keep their arguments. A final `*` makes the line count a correction, and `wraptext` wraps framed text. wrapfig2 needs a LaTeX kernel from 2019 on, loads xparse, xfp, etoolbox, float, xcolor, pict2e and xkeyval, and redefines `\\setfontsize`",
+                  "lost": [],
+                  "options": "",
                   "package": "wrapfig",
                   "successor": "wrapfig2"
                 },
                 {
                   "changes": "`[H]` keeps its meaning, as here.sty only loads float. float also adds `\\newfloat` and the `plain`, `plaintop` and `boxed` styles",
+                  "lost": [],
+                  "options": "",
                   "package": "here",
                   "successor": "float"
                 },
                 {
                   "changes": "fancyheadings only calls fancyhdr with the same options, so the document runs on it already. The one difference: `\\headrulewidth`, `\\footrulewidth` and their `\\plain...` versions are macros, not lengths, so `\\setlength` on them has to become `\\renewcommand`",
+                  "lost": [],
+                  "options": "",
                   "package": "fancyheadings",
                   "successor": "fancyhdr"
                 },
                 {
                   "changes": "replacing the name is usually enough, as caption emulates most options and commands of caption2. The option `ignoreLTcapwidth` is not emulated, and caption warns about the other obsolete ones. See § C.2 of the caption manual",
+                  "lost": [],
+                  "options": "",
                   "package": "caption2",
                   "successor": "caption"
                 },
                 {
                   "changes": "a drop-in replacement as long as no internal command of scrpage2 is called. scrlayer-scrpage enters horizontal mode only when it outputs horizontal material, unless the option `hmode` is set, which can change the white space and vertical alignment of headers and footers. See § 17.5 of the KOMA-Script guide",
+                  "lost": [],
+                  "options": "",
                   "package": "scrpage2",
                   "successor": "scrlayer-scrpage"
+                },
+                {
+                  "changes": "the LaTeX team recommends enumitem and only keeps enumerate for old documents. With the option `shortlabels`, `\\begin{enumerate}[(a)]` works as before. enumitem also sets spacing, indents and labels for every list",
+                  "lost": [],
+                  "options": "shortlabels",
+                  "package": "enumerate",
+                  "successor": "enumitem"
+                },
+                {
+                  "changes": "the LaTeX team recommends amsthm and only keeps theorem for old documents. `\\newtheorem` and `\\theoremstyle{plain}` stay. `\\newtheoremstyle` replaces `\\theorembodyfont`, `\\theoremheaderfont` and the styles `break`, `change` and `margin`. amsthm also adds `proof`",
+                  "lost": [
+                    "theorembodyfont",
+                    "theoremheaderfont",
+                    "th@break",
+                    "th@marginbreak",
+                    "th@changebreak",
+                    "th@change",
+                    "th@margin"
+                  ],
+                  "options": "",
+                  "package": "theorem",
+                  "successor": "amsthm"
+                },
+                {
+                  "changes": "the LaTeX team recommends fancyvrb and only keeps verbatim for old documents. The `verbatim` environment stays. `\\VerbatimInput` replaces `\\verbatiminput`, and the package comment has the `comment` environment. fancyvrb also adds `Verbatim` with frames, line numbers and font sizes",
+                  "lost": [
+                    "verbatiminput",
+                    "comment"
+                  ],
+                  "options": "",
+                  "package": "verbatim",
+                  "successor": "fancyvrb"
+                },
+                {
+                  "changes": "epsfig only wraps graphicx for old documents. `\\includegraphics` replaces `\\epsfig` and `\\psfig`",
+                  "lost": [
+                    "epsfig",
+                    "psfig"
+                  ],
+                  "options": "",
+                  "package": "epsfig",
+                  "successor": "graphicx"
+                },
+                {
+                  "changes": "setspace replaced it, and also spaces footnotes and lists well",
+                  "lost": [],
+                  "options": "",
+                  "package": "doublespace",
+                  "successor": "setspace"
+                },
+                {
+                  "changes": "t1enc only selects the T1 font encoding, which fontenc does with its option `T1`",
+                  "lost": [],
+                  "options": "T1",
+                  "package": "t1enc",
+                  "successor": "fontenc"
+                },
+                {
+                  "changes": "mathptm calls itself obsolete. mathptmx sets Times with its math fonts",
+                  "lost": [],
+                  "options": "",
+                  "package": "mathptm",
+                  "successor": "mathptmx"
                 }
               ],
               "items": {
@@ -4813,6 +6778,12 @@
                 "minProperties": 1,
                 "properties": {
                   "changes": {
+                    "type": "string"
+                  },
+                  "lost": {
+                    "type": "string"
+                  },
+                  "options": {
                     "type": "string"
                   },
                   "package": {

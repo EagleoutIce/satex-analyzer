@@ -202,3 +202,41 @@ fn a_misspelled_package_names_the_installed_one() {
     let far = lint("far", &codes, "\\usepackage{qzqzqzqzqzq}\n", "x", &[]);
     assert_eq!(far.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["unresolved-file"], "{far:?}");
 }
+
+/// The LaTeX team's advice (LaTeX News 42): enumitem for enumerate, amsthm for theorem and
+/// fancyvrb for verbatim. enumitem reads `[(a)]` only with `shortlabels`, which the fix adds.
+#[test]
+fn the_latex_teams_advice_is_followed() {
+    if !installed() {
+        return;
+    }
+    for (old, new) in [("enumerate", "[shortlabels]{enumitem}"), ("theorem", "amsthm"), ("verbatim", "fancyvrb")] {
+        let found = found(&format!("news-{old}"), &format!("\\usepackage{{{old}}}\n"), &[]);
+        assert_eq!(found.len(), 1, "{old}: {found:?}");
+        assert!(found[0].0.contains("the LaTeX team recommends"), "{found:?}");
+        assert_eq!(found[0].1, [new], "{old}");
+    }
+}
+
+/// A command the successor lacks keeps the finding but drops the fix, which would leave it
+/// undefined. So does a list of packages, which has no place for the successor's option.
+#[test]
+fn a_successor_that_lacks_a_used_command_gets_no_fix() {
+    if !installed() {
+        return;
+    }
+    let used = |name: &str, preamble: &str, body: &str| {
+        let found = lint(name, &["package-successor"], preamble, body, &[("t.txt", "x\n")]);
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert!(found[0].2.is_empty(), "{name}: {found:?}");
+    };
+    used("lost-input", "\\usepackage{verbatim}\n", "\\verbatiminput{t.txt}");
+    used("lost-comment", "\\usepackage{verbatim}\n", "x\\begin{comment}\ny\n\\end{comment}\n");
+    used("lost-font", "\\usepackage{theorem}\n\\theorembodyfont{\\rmfamily}\n\\newtheorem{thm}{T}\n", "x");
+    used(
+        "lost-style",
+        "\\usepackage{theorem}\n\\theoremstyle{break}\n\\newtheorem{thm}{T}\n",
+        "\\begin{thm}x\\end{thm}",
+    );
+    used("lost-option", "\\usepackage{enumerate,xcolor}\n", "x");
+}

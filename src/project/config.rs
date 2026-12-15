@@ -3261,6 +3261,12 @@ pub struct Successor {
     pub package: String,
     pub successor: String,
     pub changes: String,
+    /// Options the successor needs to read what the old package read.
+    #[serde(default)]
+    pub options: String,
+    /// Commands and environments the successor lacks: a document that uses one gets no fix.
+    #[serde(default)]
+    pub lost: Vec<String>,
 }
 
 impl Default for PackageSuccessor {
@@ -3270,11 +3276,15 @@ impl Default for PackageSuccessor {
             package: "wrapfig".into(),
             successor: "wrapfig2".into(),
             changes: "`wrapfigure` and `wraptable` keep their arguments. A final `*` makes the line count a correction, and `wraptext` wraps framed text. wrapfig2 needs a LaTeX kernel from 2019 on, loads xparse, xfp, etoolbox, float, xcolor, pict2e and xkeyval, and redefines `\\setfontsize`".into(),
+            options: String::new(),
+            lost: Vec::new(),
         };
         let pair = |package: &str, successor: &str, changes: &str| Successor {
             package: package.into(),
             successor: successor.into(),
             changes: changes.into(),
+            options: String::new(),
+            lost: Vec::new(),
         };
         // here.sty (Karl Berry, 2009): `[H]` lives in float.sty, which here.sty only reads.
         let here = pair(
@@ -3300,7 +3310,69 @@ impl Default for PackageSuccessor {
             "scrlayer-scrpage",
             "a drop-in replacement as long as no internal command of scrpage2 is called. scrlayer-scrpage enters horizontal mode only when it outputs horizontal material, unless the option `hmode` is set, which can change the white space and vertical alignment of headers and footers. See § 17.5 of the KOMA-Script guide",
         );
-        PackageSuccessor { successors: vec![wrapfig, here, fancyheadings, caption2, scrpage2] }
+        let lost = |names: &str| names.split(' ').map(String::from).collect();
+        // LaTeX News 42 (November 2025), "Updating the status of some components": the LaTeX team's own advice.
+        let enumerate = Successor {
+            options: "shortlabels".into(),
+            ..pair(
+                "enumerate",
+                "enumitem",
+                "the LaTeX team recommends enumitem and only keeps enumerate for old documents. With the option `shortlabels`, `\\begin{enumerate}[(a)]` works as before. enumitem also sets spacing, indents and labels for every list",
+            )
+        };
+        let theorem = Successor {
+            lost: lost("theorembodyfont theoremheaderfont th@break th@marginbreak th@changebreak th@change th@margin"),
+            ..pair(
+                "theorem",
+                "amsthm",
+                "the LaTeX team recommends amsthm and only keeps theorem for old documents. `\\newtheorem` and `\\theoremstyle{plain}` stay. `\\newtheoremstyle` replaces `\\theorembodyfont`, `\\theoremheaderfont` and the styles `break`, `change` and `margin`. amsthm also adds `proof`",
+            )
+        };
+        let verbatim = Successor {
+            lost: lost("verbatiminput comment"),
+            ..pair(
+                "verbatim",
+                "fancyvrb",
+                "the LaTeX team recommends fancyvrb and only keeps verbatim for old documents. The `verbatim` environment stays. `\\VerbatimInput` replaces `\\verbatiminput`, and the package comment has the `comment` environment. fancyvrb also adds `Verbatim` with frames, line numbers and font sizes",
+            )
+        };
+        // l2tabu (v2.4), §§ 2.2.2, 2.2.3, 2.2.7 and 2.3.2.
+        let epsfig = Successor {
+            lost: lost("epsfig psfig"),
+            ..pair(
+                "epsfig",
+                "graphicx",
+                "epsfig only wraps graphicx for old documents. `\\includegraphics` replaces `\\epsfig` and `\\psfig`",
+            )
+        };
+        let doublespace =
+            pair("doublespace", "setspace", "setspace replaced it, and also spaces footnotes and lists well");
+        let t1enc = Successor {
+            options: "T1".into(),
+            ..pair(
+                "t1enc",
+                "fontenc",
+                "t1enc only selects the T1 font encoding, which fontenc does with its option `T1`",
+            )
+        };
+        let mathptm =
+            pair("mathptm", "mathptmx", "mathptm calls itself obsolete. mathptmx sets Times with its math fonts");
+        PackageSuccessor {
+            successors: vec![
+                wrapfig,
+                here,
+                fancyheadings,
+                caption2,
+                scrpage2,
+                enumerate,
+                theorem,
+                verbatim,
+                epsfig,
+                doublespace,
+                t1enc,
+                mathptm,
+            ],
+        }
     }
 }
 
@@ -4765,17 +4837,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A value of the wrong type drops that setting alone: the rest of its file and the outer file apply.
     #[test]
-    fn a_layer_that_does_not_fit_config_is_skipped_without_blanking_the_outer_one() {
+    fn a_setting_that_does_not_fit_is_dropped_and_the_rest_applies() {
         let dir = std::env::temp_dir().join("satex-config-merge-invalid-test");
         let inner = dir.join("project");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&inner).unwrap();
         write(&dir, "satex.yaml", "load_packages: false\n");
-        write(&inner, "satex.yaml", "load: {classes: [1]}\n");
+        write(&inner, "satex.yaml", "load: {classes: [1]}\nat_letter: true\n");
         let (cfg, files) = Config::discover_layers(&inner);
-        assert!(!cfg.load.packages);
-        assert!(files.ends_with(&[dir.join("satex.yaml")]));
+        assert!(!cfg.load.packages && cfg.at_letter);
+        assert_eq!(cfg.load.classes, Load::default().classes);
+        assert!(files.ends_with(&[dir.join("satex.yaml"), inner.join("satex.yaml")]), "{files:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

@@ -170,4 +170,5 @@ S073 unprinted-link
 C075 dead-link
 S074 moved-link
 S075 tagging-testphase
-# released v0.2.8: the 161 numbered lines above never change (fnv a701de62105c518d)
+S076 long-without-arguments
+# released v0.2.8: the 162 numbered lines above never change (fnv 0cd6c1036442eaa7)

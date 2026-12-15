@@ -358,6 +358,7 @@ info      style        S033    inconsistent-precision            different decim
 info      style        S068    indistinct-colors                 colors alike with color blindness                      
 info      style        S057    itemize-described                 labelled items in an itemize                           
 info      style        S056    itemize-numbered                  numbered items in an itemize                           
+info      style        S076    long-without-arguments            \long macro with no arguments                          
 info      style        S034    math-punctuation                  punctuation on the wrong side of a formula             
 info      style        S035    math-shift-dollars                $$ instead of \[                                       
 info      style        S036    microtype-available               microtype not loaded                                   

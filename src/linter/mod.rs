@@ -158,7 +158,7 @@ impl Ref {
     pub fn cite(&self) -> String {
         match self.source.numbered() {
             _ if self.at.starts_with('§') => format!("{} {}", self.source.as_str(), self.at),
-            _ if self.at.starts_with("chapter ") || self.at.starts_with("appendix ") => {
+            _ if ["chapter ", "appendix ", "issue "].iter().any(|s| self.at.starts_with(s)) => {
                 format!("{}, {}", self.source.as_str(), self.at)
             }
             true => format!("{} {}", self.source.as_str(), self.at),
@@ -225,6 +225,7 @@ pub enum Source {
     Clsguide,
     Interface3,
     L2tabu,
+    LatexNews,
     Companion,
     Siunitx,
     Microtype,
@@ -270,6 +271,7 @@ impl Source {
             Source::Usrguide => ("usrguide", "https://ctan.org/pkg/usrguide"),
             Source::Clsguide => ("clsguide", "https://ctan.org/pkg/clsguide"),
             Source::Interface3 => ("interface3", "https://ctan.org/pkg/l3kernel"),
+            Source::LatexNews => ("LaTeX News", "https://www.latex-project.org/news/latex2e-news/"),
             Source::L2tabu => ("l2tabu", "https://ctan.org/pkg/l2tabu"),
             Source::Companion => ("The LaTeX Companion", "https://ctan.org/pkg/tlc3-examples"),
             Source::Siunitx => ("siunitx", "https://ctan.org/pkg/siunitx"),

@@ -54,8 +54,10 @@ the package repository: turn on `plugins.packages` in `satex.yaml`.",
         summary: "package has a successor",
         explanation: "\
 Some packages have a successor with the same commands and more.  For
-example, `wrapfig2` continues `wrapfig`.  The rule names the successor and
-what changes.  Its fix loads the successor instead.  It stays quiet where the
+example, the LaTeX team recommends `enumitem` over `enumerate`, `amsthm` over
+`theorem` and `fancyvrb` over `verbatim`.  The rule names the successor and
+what changes.  Its fix loads the successor instead, unless the document uses
+a command that the successor lacks.  It stays quiet where the
 switch would break something: when another package also loads the old one
 (wrapfig2 refuses to load next to wrapfig), when the successor is loaded
 already, or when it is not installed.
@@ -63,7 +65,10 @@ already, or when it is not installed.
 The pairs are data, not code: `lints.package-successor.successors` lists
 each package, its successor and what changes, and a project adds its own or
 clears the list.",
-        references: &[],
+        references: &[
+            Ref { source: Source::LatexNews, at: "issue 42, “Updating the status of some components”" },
+            Ref { source: Source::L2tabu, at: "§ 2.2" },
+        ],
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: package_successors,
@@ -148,21 +153,36 @@ fn package_successors(report: &mut Report) {
         if own.any(|l| by_package(&l)) || loaded(to) || !installed(to) {
             continue;
         }
-        let edits = rename_load(report, load.span, from, to);
+        let lost =
+            |e: &crate::analysis::facts::Expansion| entry.lost.iter().any(|l| l == analysis.interner.name(e.name));
+        let keeps = entry.lost.is_empty() || !analysis.facts.expansions.iter().any(lost);
+        let edits = keeps.then(|| rename_load(report, load.span, from, to, &entry.options)).flatten();
         let message = format!("`{from}` is continued by `{to}`: {}", entry.changes);
         let fix = Fix::new(format!("load `{to}` instead of `{from}`"), Applicability::Unsafe, edits);
         report.add_fix(load.span, from, message, fix);
     }
 }
 
-/// The edit that names `to` for `from` in the `\usepackage{…}` list at `span`.
-fn rename_load(report: &Report, span: crate::engine::tex::Span, from: &str, to: &str) -> Option<Vec<Edit>> {
+/// The edit that names `to` for `from` in the `\usepackage{…}` list at `span`, with `options`
+/// where the list names nothing else and has none.
+fn rename_load(
+    report: &Report,
+    span: crate::engine::tex::Span,
+    from: &str,
+    to: &str,
+    options: &str,
+) -> Option<Vec<Edit>> {
     let (path, text) = report.edits().text(span.file)?;
     let mut scan = Scan::at(&text, Pos::new(span.line, span.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
     matches!(scan.name(&head)?, "usepackage" | "RequirePackage").then_some(())?;
-    scan.optional();
+    let optional = scan.optional();
     let list = scan.group()?;
+    if !options.is_empty() {
+        let alone = optional.is_none() && text.slice(list.inner_start, list.inner_end)?.trim() == from;
+        let edit = Edit { path, start: list.start, end: list.end, replacement: format!("[{options}]{{{to}}}") };
+        return alone.then(|| vec![edit]);
+    }
     let (base, inner) = (text.offset(list.inner_start)?, text.slice(list.inner_start, list.inner_end)?);
     let mut at = 0;
     for item in inner.split(',') {
@@ -210,7 +230,7 @@ fn unknown_package_names(report: &mut Report) {
     let analysis = report.analysis();
     for missing in unresolved(analysis) {
         let Some(near) = respelled(analysis, &missing.file) else { continue };
-        let edits = rename_load(report, missing.span, &missing.name, &near);
+        let edits = rename_load(report, missing.span, &missing.name, &near, "");
         let message = format!("`{}` is not installed, but `{near}` is", missing.name);
         report.add_fix(
             missing.span,

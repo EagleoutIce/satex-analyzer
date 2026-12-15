@@ -551,6 +551,22 @@ impl<'a> Edits<'a> {
         Some(vec![Edit { path, start: cs.start, end: cs.end, replacement: format!("\\{renamed}") }])
     }
 
+    /// The definition at `span` without `\long`: `*` after `\newcommand` and its kin, whose definition
+    /// stands at the new name, else the `\long` just before a `\def` taken out. `None` where another
+    /// prefix stands between.
+    pub fn unlong(&self, span: Span) -> Option<Vec<Edit>> {
+        let (path, text, _, cs) = self.command(span)?;
+        let before: String = text.line(cs.start.line).chars().take(cs.start.col as usize - 1).collect();
+        let at = |kept: &str| Pos::new(cs.start.line, kept.chars().count() as u32 + 1);
+        let edit = |start, end, new: &str| Some(vec![Edit { path, start, end, replacement: new.to_string() }]);
+        let maker = before.trim_end_matches([' ', '{']);
+        if maker.ends_with("command") {
+            return edit(at(maker), at(maker), "*");
+        }
+        let kept = before.trim_end().strip_suffix("\\long")?;
+        edit(at(kept), cs.start, "")
+    }
+
     /// The same command with its `new` turned into `renew` or back, when
     /// the document has a command of that name: LaTeX pairs its defining
     /// commands this way (`\newcommand`, `\NewDocumentCommand`, …).

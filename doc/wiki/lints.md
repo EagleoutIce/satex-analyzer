@@ -141,6 +141,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | S068 | [`indistinct-colors`](#indistinct-colors) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | colors alike with color blindness | 0.2.5 | — |
 | S057 | [`itemize-described`](#itemize-described) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | labelled items in an itemize | 0.2.1 | — |
 | S056 | [`itemize-numbered`](#itemize-numbered) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | numbered items in an itemize | 0.2.1 | — |
+| S076 | [`long-without-arguments`](#long-without-arguments) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | \long macro with no arguments | 0.2.8 | — |
 | S034 | [`math-punctuation`](#math-punctuation) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | punctuation on the wrong side of a formula | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 40">chktex 40</a> |
 | S035 | [`math-shift-dollars`](#math-shift-dollars) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | $$ instead of \[ | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 45, 46">chktex 45, 46</a> |
 | S036 | [`microtype-available`](#microtype-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | microtype not loaded | 0.1.0 | — |
@@ -1214,7 +1215,7 @@ See [pdftex § -shell-escape](https://ctan.org/pkg/pdftex).
 </div>
 
 <div class="fold" id="category-style">
-<h3 class="fold-head"><b>style</b> (75 rules)</h3>
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
 ### accent-on-dotted-letter
 
@@ -1866,6 +1867,20 @@ An `itemize` whose every `\item[…]` names its item in words is a `description`
 
 `\item[1.]`, `\item[2.]`, … in an `itemize` count by hand what `enumerate` counts itself: an item added or moved leaves the numbers wrong, and `\label` cannot refer to them. The fix turns the list into an `enumerate` and drops the labels. Labels of another shape (`(a)`, `iii)`) or a count that does not start at 1 keep their look with [enumitem](https://ctan.org/pkg/enumitem)'s `label` and `start` keys, and a count that goes on from the list before with its `resume`. A list of fewer items than `lints.itemize-numbered.items` (2) is left alone.
 
+### long-without-arguments
+
+<p class="badges"><code class="num" title="rule number">S076</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**\long macro with no arguments**
+
+A macro that takes no arguments gets nothing from `\long`: it only marks the macro, and `\ifx` then finds it unequal to a macro with the same text. `\long\def\a{x}` and `\def\a{x}` differ this way. Before the LaTeX release of November 2025, so do `\newcommand{\a}{x}` and `\newcommand*{\a}{x}`. Newer releases never make such a command `\long`, and then the rule has nothing to report.
+
+The finding reads the definition the run made, in the document's own files. Macros of packages and classes, `\let` copies and commands with an argument specification are not reported.
+
+The fix drops the `\long` before `\def`, or writes `*` after `\newcommand`, `\renewcommand` or `\providecommand`.
+
+See [tex.web § 1211](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web#L22720), [LaTeX News, issue 42, “Ensure that commands without arguments are not \long”](https://www.latex-project.org/news/latex2e-news/).
+
 ### math-punctuation
 
 <p class="badges"><code class="num" title="rule number">S034</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 40">chktex 40</a> <span class="since" title="first release">since 0.2.0</span></p>
@@ -1948,9 +1963,11 @@ See [source2e § ot1enc.def](https://ctan.org/pkg/source2e), [fntguide § 5](htt
 
 **package has a successor**
 
-Some packages have a successor with the same commands and more. For example, `wrapfig2` continues `wrapfig`. The rule names the successor and what changes. Its fix loads the successor instead. It stays quiet where the switch would break something: when another package also loads the old one (wrapfig2 refuses to load next to wrapfig), when the successor is loaded already, or when it is not installed.
+Some packages have a successor with the same commands and more. For example, the LaTeX team recommends `enumitem` over `enumerate`, `amsthm` over `theorem` and `fancyvrb` over `verbatim`. The rule names the successor and what changes. Its fix loads the successor instead, unless the document uses a command that the successor lacks. It stays quiet where the switch would break something: when another package also loads the old one (wrapfig2 refuses to load next to wrapfig), when the successor is loaded already, or when it is not installed.
 
 The pairs are data, not code: `lints.package-successor.successors` lists each package, its successor and what changes, and a project adds its own or clears the list.
+
+See [LaTeX News, issue 42, “Updating the status of some components”](https://www.latex-project.org/news/latex2e-news/), [l2tabu § 2.2](https://ctan.org/pkg/l2tabu).
 
 ### prefer-cleveref
 

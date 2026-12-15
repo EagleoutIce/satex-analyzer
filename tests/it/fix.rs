@@ -973,3 +973,25 @@ fn an_undefined_name_offers_the_wider_package_first() {
     assert!(record.get("alternatives").is_none(), "{record:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// A macro without arguments gets nothing from `\long` but a meaning `\ifx` tells from the same text
+// without it. Pins both ways to write one and the fix of each: `\long\def`, and `\newcommand` as the
+// kernels before November 2025 define it (`\@yargd@f` here), which made it `\long`.
+fix_cases! {
+    long_newcommand_without_arguments_gets_a_star("long-new", "\\documentclass{article}\n\\makeatletter\\long\\def\\@yargd@f#1#2{\\def\\reserved@a##1#1##2##{\\expandafter\\def\\expandafter#2\\reserved@b##1#1}\\l@ngrel@x\\reserved@a0##1##2##3##4##5##6##7##8##9###1}\\makeatother\n\\newcommand{\\ta}{x}\n\\begin{document}\n\\ta\n\\end{document}\n", "long-without-arguments", false, "\\documentclass{article}\n\\makeatletter\\long\\def\\@yargd@f#1#2{\\def\\reserved@a##1#1##2##{\\expandafter\\def\\expandafter#2\\reserved@b##1#1}\\l@ngrel@x\\reserved@a0##1##2##3##4##5##6##7##8##9###1}\\makeatother\n\\newcommand*{\\ta}{x}\n\\begin{document}\n\\ta\n\\end{document}\n");
+    long_def_without_arguments_loses_its_prefix("long-def", "\\documentclass{article}\n\\long\\def\\tb{x}\n\\begin{document}\n\\tb\n\\end{document}\n", "long-without-arguments", false, "\\documentclass{article}\n\\def\\tb{x}\n\\begin{document}\n\\tb\n\\end{document}\n");
+}
+
+/// Macros that are not `\long`, take arguments, or are no document definition stay quiet: `\newcommand`
+/// and `\newcommand*` (LaTeX News 42: never `\long` without arguments), `\newcommand` with `[1]`, a plain `\def`, a `\let` copy of a long macro, and the packages' own commands.
+#[test]
+fn long_without_arguments_flags_only_long_argumentless_macros_of_the_document() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{amsmath,hyperref}\n\\newcommand{\\ta}{x}\n\\long\\def\\tb{x}\n\\newcommand*{\\tc}{x}\n\\newcommand{\\td}[1]{#1}\n\\def\\te{x}\n\\let\\tf\\ta\n\\begin{document}\n\\ta\\tb\\tc\\td{x}\\te\\tf\n\\end{document}\n";
+    let (records, dir) = lint_codes("long-quiet", source, "long-without-arguments");
+    let lines: Vec<_> = records.iter().map(|r| r["line"].as_u64().unwrap()).collect();
+    assert_eq!(lines, [4], "{records:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -130,6 +130,35 @@ Fix by writing `%` at the end of that line.",
         engines: &[],
         run: stray_space,
     },
+    Rule {
+        code: "long-without-arguments",
+        since: "0.2.8",
+        category: Category::Style,
+        severity: Severity::Info,
+        summary: "\\long macro with no arguments",
+        explanation: "\
+A macro that takes no arguments gets nothing from `\\long`: it only marks the macro,
+and `\\ifx` then finds it unequal to a macro with the same text.  `\\long\\def\\a{x}`
+and `\\def\\a{x}` differ this way.  Before the LaTeX release of November 2025, so do
+`\\newcommand{\\a}{x}` and `\\newcommand*{\\a}{x}`.  Newer releases never make such a
+command `\\long`, and then the rule has nothing to report.
+
+The finding reads the definition the run made, in the document's own files.
+Macros of packages and classes, `\\let` copies and commands with an argument
+specification are not reported.
+
+The fix drops the `\\long` before `\\def`, or writes `*` after `\\newcommand`,
+`\\renewcommand` or `\\providecommand`.",
+        references: &[
+            Ref { source: Source::TeXWeb, at: "1211" },
+            Ref {
+                source: Source::LatexNews, at: "issue 42, “Ensure that commands without arguments are not \\long”"
+            },
+        ],
+        fixes: &[Applicability::Safe],
+        engines: &[],
+        run: long_without_arguments,
+    },
 ];
 
 fn bsphacked(body: &[Token], bsphack: Option<Sym>, esphack: Option<Sym>) -> bool {
@@ -163,6 +192,29 @@ fn harmless_space(
     let next = body.get(i + 1);
     let ends_par = next.and_then(|t| t.cs()).is_some_and(|c| Some(c) == par || starts_par.contains(&c));
     (word(i.checked_sub(1).and_then(|j| body.get(j))) && word(next)) || ends_par
+}
+
+fn long_without_arguments(report: &mut Report) {
+    let analysis = report.analysis();
+    let index = report.index();
+    let mut seen = BTreeSet::new();
+    let made: Vec<_> = (analysis.facts.defs.iter())
+        .filter(|d| d.package.is_none() && d.spelled && d.stated && d.certain && index.written_definition(d))
+        .filter(|d| d.mac.as_ref().is_some_and(|m| m.long && !m.protected && m.plain()))
+        .filter(|d| seen.insert(d.span))
+        .collect();
+    for def in made {
+        let name = report.cs(def.name);
+        let message = format!(
+            "`{name}` takes no arguments but is `\\long`: `\\ifx` finds it unequal to the same text without it"
+        );
+        let fix = Fix::new(
+            "drop `\\long`, or write `*` after the command",
+            Applicability::Safe,
+            report.edits().unlong(def.span),
+        );
+        report.add_fix(def.span, &name, message, fix);
+    }
 }
 
 fn stray_space(report: &mut Report) {
