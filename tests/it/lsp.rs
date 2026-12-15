@@ -2920,6 +2920,33 @@ fn show_first_opens_the_first_finding_and_asks_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a project's style is its root document's. Bug pinned: `satex gui` ran another document of the folder
+/// beside the chosen root, and asked whether that document's pale colors were the project's style.
+#[test]
+fn another_document_of_the_folder_is_not_asked_about() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("target/scratch/lsp-style-other-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("other.tex"), crate::style_prompt::hskips(12)).unwrap();
+    std::fs::write(dir.join("main.tex"), crate::style_prompt::hskips(0)).unwrap();
+    let args = ["--set", "limits.seconds=0", "-f", "main.tex"];
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &args);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    open_file(&mut server, &dir, "other.tex");
+    let id = server.request("workspace/symbol", json!({ "query": "" }));
+    loop {
+        let msg = server.read();
+        assert_ne!(msg["method"], "window/showMessageRequest", "{msg}");
+        if msg["id"] == id {
+            break;
+        }
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// With `style_prompt.enabled` off, nothing is asked.
 #[test]
 fn no_style_prompt_when_it_is_off() {

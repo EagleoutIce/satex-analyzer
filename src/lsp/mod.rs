@@ -1431,7 +1431,7 @@ impl Engine {
             if engine.cfg.verbose >= 2 {
                 crate::util::progress::note!("satex: findings kept from the last run: {}", kept.stood.join(", "));
             }
-            engine.lints.insert(root, (analysis.clone(), kept));
+            engine.lints.insert(root.clone(), (analysis.clone(), kept));
             let records = unsilenced(&engine.silenced, records);
             laps.lap("rules");
             let candidates = crate::linter::style_candidates(&records, &analysis.settings.lints.style_prompt);
@@ -1464,7 +1464,9 @@ impl Engine {
             self.published.insert(p.uri.clone(), (Rc::downgrade(analysis), p.clone()));
         }
         self.send_diagnostics(published);
-        if !analysis.stopped() {
+        // the project's style is asked of its root's run, not of another document in the folder
+        let named = self.main.clone().or_else(|| self.cfg.project.root.as_ref().map(|r| self.root.join(r)));
+        if !analysis.stopped() && named.is_none_or(|main| canonical(&main) == root) {
             self.ask_style(candidates);
         }
     }
