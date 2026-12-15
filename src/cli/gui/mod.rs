@@ -137,7 +137,13 @@ impl Gui {
         let site = find_site(site)?.canonicalize().map_err(|e| e.to_string())?;
         let src = dev.then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/site"));
         // beside the builds, which are pruned
-        let log = (!verbose).then(|| cache().with_extension("log"));
+        let log = (!verbose).then(|| {
+            let cfg = crate::project::config::Config::discover(&dir);
+            log_file(
+                &cfg.cache.dir.or_else(crate::caches::format::default_cache_dir).unwrap_or_else(std::env::temp_dir),
+                port,
+            )
+        });
         if let Some(log) = &log {
             let _ = std::fs::create_dir_all(log.parent().unwrap_or(&dir)).and_then(|()| std::fs::write(log, ""));
         }
@@ -443,6 +449,35 @@ fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+/// How many instances' logs stay: the newest, and every one whose instance still runs.
+const KEPT_LOGS: usize = 8;
+
+/// This instance's log: `gui/PORT-PID.log` in the cache directory `cache`, its own file, never
+/// another instance's. The logs of instances that ended are pruned down to [`KEPT_LOGS`].
+fn log_file(cache: &Path, port: u16) -> PathBuf {
+    let dir = cache.join("gui");
+    let pid = std::process::id();
+    let mut old: Vec<_> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|(_, p)| {
+            let live = |n: &str| {
+                n.split('-')
+                    .nth(1)
+                    .and_then(|p| p.strip_suffix(".log"))
+                    .is_some_and(|p| Path::new("/proc").join(p).exists())
+            };
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".log") && !live(n))
+        })
+        .collect();
+    old.sort();
+    let drop = old.len().saturating_sub(KEPT_LOGS - 1);
+    old.into_iter().take(drop).for_each(|(_, p)| _ = std::fs::remove_file(p));
+    dir.join(format!("{port}-{pid}.log"))
+}
+
 /// The server's own directory in the cache: the builds, the log.
 fn cache() -> PathBuf {
     crate::project::paths::cache_dir().unwrap_or_else(std::env::temp_dir).join("satex-gui")
@@ -498,4 +533,30 @@ fn browse(url: &str) {
         &["xdg-open"]
     };
     let _ = Command::new(opener[0]).args(&opener[1..]).arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two `satex gui` instances shared `satex-gui.log` (one truncated what the other wrote), and
+    /// ignored `SATEX_CACHE`. Each now has `gui/PORT-PID.log` under the cache directory it is given,
+    /// and the logs of ended instances are pruned to [`KEPT_LOGS`].
+    #[test]
+    fn each_instance_has_its_own_log_under_the_cache() {
+        let cache = std::env::temp_dir().join(format!("satex-gui-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let (a, b) = (log_file(&cache, 8800), log_file(&cache, 8801));
+        assert_ne!(a, b);
+        assert!(a.starts_with(&cache) && b.starts_with(&cache));
+        let dir = cache.join("gui");
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..KEPT_LOGS + 4 {
+            std::fs::write(dir.join(format!("{i}-4000000{i}.log")), "").unwrap();
+        }
+        log_file(&cache, 8802);
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(left, KEPT_LOGS - 1, "the newest ended instances stay, with room for the new log");
+        let _ = std::fs::remove_dir_all(&cache);
+    }
 }

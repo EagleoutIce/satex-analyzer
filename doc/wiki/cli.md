@@ -103,7 +103,7 @@ It differs from the web playground in four ways:
 - Compile builds the PDF with your TeX, in a copy of the project under the cache directory. The web playground's Compile runs pdfTeX in the browser, with TeX Live files fetched on demand.
 
 `satex gui` prints the address and opens it in the default browser. `--no-open` only prints it. `--port N` picks the port, 8800 by default, or the next free one above it.
-The terminal names the document each run analyzes. The language server's messages go to `satex-gui.log` in the cache directory. `-v` prints them in the terminal instead.
+The terminal names the document each run analyzes. The language server's messages go to `gui/PORT-PID.log` in the cache directory (`SATEX_CACHE`, `cache.dir`), one file per instance, the last few kept. `-v` prints them in the terminal instead.
 A build runs what the project's files say (a `latexmkrc` is a program). So the first build of a folder waits for your click on Compile, automatic builds too. The folder is remembered.
 The server listens on 127.0.0.1 only. The address carries a random token, and the server answers only a browser that has it. Other users and other web sites cannot reach the project.
 A file that is not UTF-8 is never overwritten, and a file with `\r\n` line ends keeps them.
