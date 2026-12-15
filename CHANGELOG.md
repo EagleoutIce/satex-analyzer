@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **A graphic in a figure stays in the figure.** Its Typeset row names the environment instead of standing above the float.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

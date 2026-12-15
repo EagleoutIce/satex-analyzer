@@ -909,6 +909,29 @@ fn math_symbols_are_typeset() {
     }
 }
 
+/// A graphic set at the start of a float is a row of the float: it names the figure (`env`,
+/// `envs`), not a row with no environment above the float (the figure example's
+/// `\\includegraphics` above the FIGURE chip).
+#[test]
+fn a_graphic_stays_in_its_float() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-graphic-float");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("g.tex"),
+        "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\begin{figure}\n\\includegraphics{example-image}\n\\caption{Cap.}\n\\end{figure}\n\\end{document}\n",
+    )
+    .unwrap();
+    let out = crate::support::satex()
+        .current_dir(&dir)
+        .args(["query", "typeset", "-f", "g.tex", "--format", "json", "--set", "limits.seconds=0"])
+        .output()
+        .expect("satex runs");
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
+    let row = rows.iter().find(|r| r["detail"].as_str().is_some_and(|d| d.contains("▢"))).expect("a graphic row");
+    assert_eq!(row["env"], "figure", "{row}");
+    assert_eq!(row["envs"][0]["env"], "figure", "{row}");
+}
+
 /// Capability: typesetting feedback. A table's `|` and `\\hline` and a
 /// `\\rule` bar are drawn between the text (tex.web § 463). Struts, rules
 /// of no width (`\\strut`, array's `\\@arstrut`), are not. Its cells

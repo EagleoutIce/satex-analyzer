@@ -887,13 +887,6 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             }
             false => 0..0,
         };
-        // A picture or graphic the document set before this character.
-        while let Some((_, label, sketch)) =
-            boxes.next_if(|(at, ..)| (at.file, at.line, at.col) < (site.file, site.line, site.col))
-        {
-            line.push_str(&note(&format!("▢ {label}")));
-            sketches.push(sketch);
-        }
         let mut taken_by: Vec<bool> = Vec::new();
         let mut arm = None;
         while let Some(a) = arms.next_if(|a| a.0 as usize <= i) {
@@ -1005,6 +998,13 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             began = end as usize;
         }
         env = here;
+        // A picture or graphic the document set before this character, in the environment it enters.
+        while let Some((_, label, sketch)) =
+            boxes.next_if(|(at, ..)| (at.file, at.line, at.col) < (site.file, site.line, site.col))
+        {
+            line.push_str(&note(&format!("▢ {label}")));
+            sketches.push(sketch);
+        }
         let fresh = first.is_none();
         if !piece.trim().is_empty() {
             first.get_or_insert(site);
