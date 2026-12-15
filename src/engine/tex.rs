@@ -1375,17 +1375,19 @@ impl Interner {
     pub fn cs(&self, s: Sym) -> String {
         let name = self.name(s);
         // An active character prints as itself, not as a control sequence.
-        if let Some(rest) = name.strip_prefix(ACTIVE) {
-            return rest.to_string();
-        }
-        let mut out = String::from("\\");
-        for ch in self.name(s).chars() {
+        let (mut out, name) = match name.strip_prefix(ACTIVE) {
+            Some(rest) => (String::new(), rest),
+            None => (String::from("\\"), name),
+        };
+        for ch in name.chars() {
             match ch {
                 '\u{0}'..='\u{1f}' => {
                     out.push_str("^^");
                     out.push(char::from(ch as u8 + 64));
                 }
                 '\u{7f}' => out.push_str("^^?"),
+                // the character a byte that is no UTF-8 is read as: no glyph to show
+                '\u{FFFD}' => out.push_str("^^^^fffd"),
                 _ => out.push(ch),
             }
         }
@@ -3628,6 +3630,18 @@ mod register_names {
         for broken in [full, foreign] {
             assert!(postcard::from_bytes::<Kept>(&postcard::to_allocvec(&Kept(broken)).unwrap()).is_err());
         }
+    }
+
+    /// Intuition: `explain` lists the names a call creates. A byte that is no UTF-8 is read as
+    /// U+FFFD, which prints as a broken box; a name shows it as TeX writes a character, `^^^^fffd`.
+    /// Bug pinned: `explain '\\pause'` listed a bare replacement character.
+    #[test]
+    fn a_name_with_the_replacement_character_shows_it_escaped() {
+        let mut interner = Interner::default();
+        let plain = interner.intern("a\u{FFFD}");
+        let active = interner.intern(&format!("{ACTIVE}\u{FFFD}"));
+        assert_eq!(interner.cs(plain), "\\a^^^^fffd");
+        assert_eq!(interner.cs(active), "^^^^fffd");
     }
 
     /// A register's name is formatted and interned once, then found by its key: the kind tells
