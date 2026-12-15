@@ -256,18 +256,22 @@
     {"do": {"keydown": {"key": "F10", "keyCode": 121, "shift": true}}, "until": [{"not": {"hidden": "#play-ctx"}}, {"sel": "#play-ctx", "match": "scratch document"}], "ms": 90000},
     {"hover": {"sel": "#play-ctx > li", "match": "scratch document"}},
     {"click": {"sel": "#play-ctx > li", "match": "scratch document"}},
-    {"until": {"src": "%\\satex@scratch{begin"}, "ms": 120000, "wait": 1500},
-    {"do": {"insert": {"at": "\\bottomrule", "text": "c & d \\\\\n"}}, "wait": 1500},
-    {"click": {"sel": "#scratch-merge"}},
-    {"until": {"open": "#play-scratch-merge"}, "ms": 30000, "wait": 800, "snap": "diff"},
-    {"click": {"sel": "#scratch-mine"}},
-    {"until": [{"not": {"open": "#play-scratch-merge"}}, {"hidden": "#play-scratch"}, {"src": "c & d"}], "ms": 30000, "wait": 2500},
-    {"do": {"caret": {"src": "\\documentclass"}}, "wait": 2500}
+    {"until": {"src": "%\\satex@scratch{begin"}, "ms": 120000, "wait": 1500}
    ],
-   "crop": {"lines": ["\\documentclass", "\\end{document}"]},
+   "crop": ["#play-scratch", ".cm-editor"],
    "pad": 8,
    "keepMouse": true,
-   "beforeCrop": "#play-scratch-merge"
+   "video": [
+    {"wait": 900},
+    {"do": {"insert": {"at": "\\bottomrule", "text": "c & d \\\\\n"}}, "wait": 1500},
+    {"hover": {"sel": "#scratch-merge"}},
+    {"click": {"sel": "#scratch-merge"}},
+    {"until": {"open": "#play-scratch-merge"}, "ms": 30000, "wait": 2000},
+    {"hover": {"sel": "#scratch-mine"}},
+    {"click": {"sel": "#scratch-mine"}},
+    {"until": [{"not": {"open": "#play-scratch-merge"}}, {"hidden": "#play-scratch"}, {"src": "c & d"}], "ms": 30000, "wait": 1500},
+    {"do": {"caret": {"src": "c & d"}}, "wait": 1800}
+   ]
   },
   {
    "name": "page",
