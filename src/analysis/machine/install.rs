@@ -103,7 +103,7 @@ impl<'a> Machine<'a> {
             }
             None => self.unknown_pdf_date(span),
         };
-        let job = self.job_name();
+        let job = self.job_name_text();
         let job = self.text_tokens(&job, span);
         for (name, text) in [(CREATION_DATE, date), (JOB_NAME, job)] {
             let meaning = self.make_macro(Default::default(), text);

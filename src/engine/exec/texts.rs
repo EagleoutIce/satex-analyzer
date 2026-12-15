@@ -86,7 +86,7 @@ impl Machine<'_> {
             // Its characters as the engine input holds them, tagged in a recorded load.
             TextOf::JobName => match self.ambient_text(crate::analysis::machine::JOB_NAME, span) {
                 Some(text) => return self.unread_all(&text),
-                None => self.job_name(),
+                None => self.job_name_text(),
             },
             // Arms of a test inside the scan join at its end.
             TextOf::Number | TextOf::Roman => match self.scan_number_joined() {
@@ -745,6 +745,12 @@ impl Machine<'_> {
             return "texput".into();
         }
         std::path::Path::new(&path).file_stem().and_then(|stem| stem.to_str()).unwrap_or("texput").to_string()
+    }
+
+    /// `\jobname`: web2c quotes a name with a space, so `\input{\jobname.aux}` reads one file.
+    pub(crate) fn job_name_text(&self) -> String {
+        let job = self.job_name();
+        if job.contains(' ') { format!("\"{job}\"") } else { job }
     }
 
     /// Characters produced by the gullet are `other`, except the space.

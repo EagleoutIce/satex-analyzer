@@ -303,3 +303,25 @@ fn hyph_utf8_gives_xetex_the_unicode_greek_patterns() {
     assert!(files.iter().any(|f| f == "hyph-grc.tex"), "{files:?}");
     assert!(!files.iter().any(|f| f == "grahyph5.tex"), "{files:?}");
 }
+
+/// A document named `a b.tex` has the job name `"a b"`, quoted as web2c does (`\jobname` is
+/// tokens a file name scan reads whole): `\input{\jobname.aux}` then names one file. Unquoted, the
+/// scan stopped at the space and `b.aux` was typeset, which raised "Missing \begin{document}" on
+/// every document with a space in its file name.
+#[test]
+fn a_job_name_with_a_space_is_quoted() {
+    let dir = crate::support::tmp_root().join(format!("satex-jobname-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a b.tex");
+    let text = format!(
+        "{PRELUDE}\\edef\\x{{\\jobname}}\\edef\\y{{\\detokenize{{\"a b\"}}}}\\ifx\\x\\y\\else\\wrongjobname\\fi\n\\end\n"
+    );
+    std::fs::write(&file, text).unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "--no-config", "--no-packages", "--no-classes", "--set", "load.format=false", "-f"])
+        .arg(&file)
+        .output()
+        .expect("satex runs");
+    let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains("wrongjobname") && !said.contains("Undefined"), "{said}");
+}
