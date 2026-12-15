@@ -112,6 +112,9 @@ fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
     let dir = root.join("project");
     std::fs::create_dir_all(&dir).unwrap();
     let outside = root.join("outside.txt");
+    // where depp is not installed its options would stay unread
+    std::fs::write(dir.join("depp.sty"), "\\ProvidesPackage{depp}\n\\DeclareOption*{}\n\\ProcessOptions\\relax\n")
+        .unwrap();
     let fixed = |name: &str| {
         std::fs::write(&outside, "hard latex\n").unwrap();
         let text = format!(
@@ -130,7 +133,7 @@ fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
     let links = cfg!(unix).then(|| "link.txt".to_string());
     for name in ["../outside.txt".to_string(), crate::support::tex_path(&outside)].into_iter().chain(links) {
         let said = fixed(&name);
-        assert!(said.contains("satex leaves it alone"), "{name}: {said}");
+        assert!(said.contains("it is not in the document's folder"), "{name}: {said}");
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "hard latex\n", "{name}");
     }
     std::fs::write(dir.join("inside.txt"), "hard latex\n").unwrap();

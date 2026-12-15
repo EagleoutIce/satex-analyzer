@@ -2464,17 +2464,15 @@ fn stored_kernels(dir: &std::path::Path) -> usize {
         .count()
 }
 
-/// Intuition: a kernel is read exactly or not at all, and the line it is stuck on ends it.
-/// With Lua off, expl3 loads on unknown results and one constant of its float code forks on
-/// and on.
+/// Intuition: a kernel is read exactly or not at all, and a line of it past its own budget ends it.
+/// Every kernel has lines of hundreds of thousands of steps (the Unicode data), so a budget below
+/// them is met in each release.
 /// Pins a guard that slept while a kernel was read: only `limits.format_steps`, a quarter of
-/// an hour of work, ended such a build.
+/// an hour of work, ended a build stuck on a line (LuaTeX with Lua off, on one constant of expl3).
 #[test]
 fn a_kernel_line_past_its_budget_ends_the_kernel() {
-    /// More than any line of the LuaTeX kernel takes (3M).
-    const LINE: u64 = 5_000_000;
-    /// Many lines of that: the bound that ended the build before, and never does now.
-    const STEPS: u64 = 20 * LINE;
+    /// Less than the longest lines of a LuaTeX kernel take (3M).
+    const LINE: u64 = 200_000;
     if !crate::support::installed() {
         return;
     }
@@ -2482,7 +2480,7 @@ fn a_kernel_line_past_its_budget_ends_the_kernel() {
     let mut cfg = crate::support::config();
     cfg.engine = Some(satex::project::config::Engine::LuaTeX);
     (cfg.cache.dir, cfg.lua.run) = (Some(dir.clone()), false);
-    (cfg.limits.format_line_steps, cfg.limits.format_steps) = (LINE, STEPS);
+    cfg.limits.format_line_steps = LINE;
     let a = Machine::analyze("\\documentclass{article}\\begin{document}x\\end{document}\n", None, &cfg);
     let hit: Vec<&str> = a.limits.iter().map(|l| l.key).collect();
     assert_eq!(hit, ["format_line_steps"]);
