@@ -157,6 +157,23 @@ test("The typeset view's notation (site.js, loaded on a page with nothing on it"
   assert.match(view, /\\begin\{figure\}<\/span><code class="ts-block-place"[^>]*>\[ht\]<\/code><code class="ts-block-label"[^>]*>f<\/code>/);
 });
 
+/** A beamer frame's card, as the run sets it: the item's label box opens a covered stretch that the run never closes
+ * inside the line, and the frame's title (set when the frame ends, from its begin line) lands after the items.
+ * Pins two bugs: the box's `</span>` closed the covered span instead (the text after the label then sat inside the
+ * box, flush right), and the title came after the items. */
+test("a frame's card: nested covered label box and the title first", async () => {
+  const { typesetView } = self.satexCards, M = (m) => `\uE000\u0003${m}\uE001`;
+  const item = (line, hide) => ({ kind: 'paragraph', line: 13, detail: 'x item', marked: `${M('fill 0.0pt plus 1.0fil minus 1.0fil')}${M('box 0.00')}${hide ? M('hide') : ''}x${M('boxend')} item`, outer: { env: 'frame', line: 5, labels: [] }, origins: [{ at: 0, source: 'document', line: 7, col: 1 }] });
+  const title = { kind: 'paragraph', line: 13, detail: 'Steps', marked: 'Steps', outer: { env: 'frame', line: 5, labels: [] }, origins: [{ at: 0, source: 'document', line: 5, col: 15 }] };
+  const page = (n) => [{ ...item(0, n > 1), placed: 0 }, { ...title, placed: 5 }];
+  const view = typesetView([...page(1), { kind: 'page', line: 13, detail: 'page 1' }, ...page(2), { kind: 'page', line: 13, detail: 'page 2' }]);
+  // the title heads the card, not a body row
+  assert.match(view, /<span class="ts-card-title">Steps<\/span>/);
+  assert.ok(!/<p [^>]*data-plain="Steps"/.test(view), 'the title is the header only');
+  // the covered stretch nests inside the box, and goes on after it: the item's text is covered, outside the box
+  assert.match(view, /<span class="ts-boxto"[^>]*><span class="ts-hidden"[^>]*>x<\/span><\/span><span class="ts-hidden"[^>]*> item<\/span>/);
+});
+
 // the color band: groups by who defined the color (the document first), alike colors side by side, greys last
 test("the color band", async () => {
   const { colorBand } = self.satexViews;
@@ -451,4 +468,16 @@ test('escaped text and code of any fence hold no markup', () => {
   for (const code of ['`` a`' + link + ' ``', '```` `` ' + link + ' ````']) assert.doesNotMatch(inline(code), /cmd-edit/);
   assert.doesNotMatch(markdown('````tex\n```\n' + link + '\n````\n'), /cmd-edit/);
   assert.match(markdown('```tex\n\\foo\n```\n\nafter'), /<pre><code>\\foo\n<\/code><\/pre><p>after<\/p>/);
+});
+
+/** A row set right after a page's footer carries that footer's glue and leaders in front of its own text (the
+ * run's rows are cut at the text, not the line). The fill before the row's first vertical glue is the line above's:
+ * left in, it pushed a frame's first item to the right end of a dotted line. Unbalanced boxes are kept. */
+test("glue before a row's first vertical glue belongs to the line above", async () => {
+  const { notation } = self.satexCards, M = (m) => `\uE000\u0003${m}\uE001`;
+  const row = (...marks) => notation(marks.map(M).join('') + 'item');
+  assert.ok(!/ts-fill|ts-leaders|ts-boxto/.test(row('fill 0.0pt plus 1.0fil', 'leaders', 'box 307.29', 'boxend', 'vskip 3.0pt')), 'the line above is left out');
+  assert.match(row('fill 0.0pt plus 1.0fil', 'vskip 3.0pt', 'fill 0.0pt plus 1.0fil'), /^<i class="ts-glue ts-glue-vskip[^]*<i class="ts-fill ts-fill-l"/, 'glue after it stays');
+  assert.match(row('box 5.0', 'vskip 3.0pt'), /ts-boxto/, 'an unclosed box is kept');
+  assert.match(row('fill 0.0pt plus 1.0fil'), /ts-fill/, 'no vertical glue: nothing is the line above');
 });

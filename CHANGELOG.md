@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **A beamer frame in Typeset shows its items from the left and its title first.** A covered item no longer pushes its text to the right edge, the frame's title heads the card, and the diff switch is a pill like the slide steps.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

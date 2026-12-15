@@ -1995,7 +1995,11 @@ canvas.pdf-echo { display: block; }
 .ts-view .ts-stepper button { min-width: 1.6rem; padding: 0 .35rem; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--fg); font: 600 .66rem ui-monospace, Menlo, monospace; cursor: pointer; }
 .ts-view .ts-stepper button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .ts-view .ts-stepper button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ts-view .ts-diff-toggle { margin-left: .6rem; font-weight: 400; cursor: pointer; display: inline-flex; align-items: center; gap: .2rem; }
+/* the diff switch is a pill like the steps: the checkbox stays for keys and readers, only the pill shows */
+.ts-view .ts-diff-toggle { position: relative; margin-left: .4rem; padding: 0 .5rem; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--fg); font: 600 .66rem ui-monospace, Menlo, monospace; text-transform: none; letter-spacing: 0; cursor: pointer; display: inline-flex; align-items: center; user-select: none; }
+.ts-view .ts-diff-toggle input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.ts-view .ts-diff-toggle:has(input:checked) { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.ts-view .ts-diff-toggle:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ts-view .ts-diff ins { text-decoration: none; background: color-mix(in srgb, var(--safe) 22%, transparent); border-radius: 3px; padding: 0 .15rem; }
 .ts-view .ts-diff del { background: color-mix(in srgb, var(--error) 18%, transparent); border-radius: 3px; padding: 0 .15rem; }
 @media (prefers-reduced-motion: no-preference) { .ts-view .ts-step:not([hidden]) { animation: ts-step-in .15s ease-out; } }

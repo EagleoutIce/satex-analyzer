@@ -926,7 +926,19 @@ interface Stream {
     for (const [i, t] of cuts.sort((a, b) => b[0] - a[0])) html = html.slice(0, i) + t + html.slice(i);
     return html;
   }
+  /** The glue and boxes before a row's first vertical glue belong to the line above (a footline's leaders, a title's
+   * trailing fill), not to this row: left out, when their boxes and covers close among themselves. */
+  function leadingLine(marked: string) {
+    const lead = /^(?:\uE000[^\uE001]*\uE001)*/.exec(marked)![0], notes = lead.match(/\uE000[^\uE001]*\uE001/g) ?? [];
+    const grid = (n: string) => n[1] === '\u0003' ? n.slice(2, -1) : '';
+    const cut = notes.findLastIndex((n) => /^vskip /.test(grid(n)));
+    if (cut < 0) return marked;
+    const left = notes.slice(0, cut).filter((n) => grid(n)), count = (re: RegExp) => left.filter((n) => re.test(grid(n))).length;
+    if (count(/^box /) !== count(/^boxend$/) || count(/^hide$/) !== count(/^show$/) || count(/^frame$/) !== count(/^frameend$/)) return marked;
+    return notes.slice(0, cut).filter((n) => !grid(n)).join('') + marked.slice(notes.slice(0, cut).join('').length);
+  }
   function notation(marked: string, sketches: Rec[] = [], picture: Rec | null = null) {
+    marked = leadingLine(marked);
     let drawn = 0;
     // row: false while a row waits for its first character, true if an \hline rules it, null when one is open
     let open = 0, font = '', ink = '', table = 0, row: boolean | null = null, lig: string[] | null = null, math = '';
@@ -962,6 +974,17 @@ interface Stream {
     let inked = false, hidden = 0, framed = 0, bar: number[] | null = null, scripts = 0, eqno = 0, choices = 0, pick: string | null = null;
     // glue that may stretch or shrink, with its spec (`.show-glue` marks it): infinite glue in a line also sets where the text sits
     const GLUE: Record<string, string> = { fill: 'infinite glue in the line', hskip: 'glue in the line', vskip: 'glue between lines', parskip: '\\parskip before the paragraph' };
+    // the spans open now, innermost last: a box that ends inside a covered stretch (or the other way round) closes
+    // its own span, and the ones opened after it are reopened, so the text after it keeps its marks and nests right
+    const spans: [string, string][] = [];
+    const opens = (kind: string, tag: string) => (spans.push([kind, tag]), tag);
+    const closes = (kind: string) => {
+      const at = spans.findLastIndex((x) => x[0] === kind);
+      if (at < 0) return '';
+      const above = spans.splice(at).slice(1);
+      spans.push(...above);
+      return '</span>'.repeat(above.length + 1) + (kind === 'box' ? '\u0000' : '') + above.map((x) => x[1]).join('');
+    };
     const grid = (mark: string) => {
       const glue = /^(fill|hskip|vskip|parskip) (.+)$/.exec(mark);
       if (glue) {
@@ -976,16 +999,16 @@ interface Stream {
       // an equation's number, at the right margin (`\eqno`) or the left (`\leqno`)
       if (mark === 'eqno' || mark === 'leqno') { eqno++; return `<span class="ts-${mark}" title="the equation's number, set at the ${mark === 'eqno' ? 'right' : 'left'} margin">`; }
       // a box with rules on its sides around boxes used in it (`\fbox`): one framed box
-      if (mark === 'frame') { framed++; return '<span class="ts-frame" title="a framed box: its rules drawn around it">'; }
-      if (mark === 'frameend') { if (!framed) return ''; framed--; return '</span>'; }
+      if (mark === 'frame') { framed++; return opens('frame', '<span class="ts-frame" title="a framed box: its rules drawn around it">'); }
+      if (mark === 'frameend') { if (!framed) return ''; framed--; return closes('frame'); }
       // the next bar's size, in pt
       if (mark.startsWith('bar ')) { bar = mark.slice(4).split(' ').map(parseFloat); return ''; }
       // text set while the drawing stood off the page: it keeps its space, not its ink (beamer's covered text)
-      if (mark === 'hide') { hidden++; return '<span class="ts-hidden" title="covered on this slide: set and its space kept, but not visible">'; }
-      if (mark === 'show') { if (!hidden) return ''; hidden--; return '</span>'; }
+      if (mark === 'hide') { hidden++; return opens('hide', '<span class="ts-hidden" title="covered on this slide: set and its space kept, but not visible">'); }
+      if (mark === 'show') { if (!hidden) return ''; hidden--; return closes('hide'); }
       if (mark !== 'boxend') inked = false;
-      if (mark.startsWith('box ')) { boxes++; return `<span class="ts-boxto" style="min-width: ${parseFloat(mark.slice(4))}pt">`; }
-      if (mark === 'boxend') { if (!boxes) return ''; boxes--; return '</span>\u0000'; }
+      if (mark.startsWith('box ')) { boxes++; return opens('box', `<span class="ts-boxto" style="min-width: ${parseFloat(mark.slice(4))}pt">`); }
+      if (mark === 'boxend') { if (!boxes) return ''; boxes--; return closes('box'); }
       if (mark === 'leaders') return '<span class="ts-leaders" aria-hidden="true"></span>';
       if (mark === 'break') return '<br>';
       if (mark === 'begin') { table++; row = false; return '<span class="ts-table">'; }
@@ -1200,8 +1223,11 @@ interface Stream {
     // rows placed above text set before them are its head (a frame's title)
     const heads = steps.map((rs) => {
       const order = rs.map((x, k): [Rec, number] => [x, k]).sort((a, b) => (a[0].placed ?? Infinity) - (b[0].placed ?? Infinity) || a[1] - b[1]);
+      // text that came from the environment's opening line but was set later (a frame's title argument) heads it
+      const fromBegin = ([x]: [Rec, number]) => x.line > o.line && x.origins?.length && x.origins.every((g: Rec) => g.source === 'document' && g.line === o.line);
+      order.sort((a, b) => +!fromBegin(a) - +!fromBegin(b));
       rs.splice(0, rs.length, ...order.map(([x]) => x));
-      let n = 0;
+      let n = order.filter(fromBegin).length;
       while (n < order.length - 1 && order.slice(n + 1).some(([, k]) => k < order[n]![1])) n++;
       return rs.splice(0, n);
     });
