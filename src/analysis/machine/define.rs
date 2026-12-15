@@ -610,7 +610,6 @@ impl<'a> Machine<'a> {
         m.env = env;
         *m.catcodes = catcodes;
         m.dont_expand = m.out.interner.intern("\u{2}notexpanded:");
-        m.par = m.out.interner.intern("par");
         m.end_template = m.out.interner.intern(END_TEMPLATE);
         m.unknown = m.out.interner.intern(crate::engine::tex::UNKNOWN_CS);
         m.unknown_digits = m.out.interner.intern("\u{2}unknown digits:");
@@ -620,6 +619,7 @@ impl<'a> Machine<'a> {
         m.kind_constants = Default::default();
         m.pseudo_file = m.out.interner.intern("\u{2}pseudo file:");
         m.output_sym = m.out.interner.intern("output");
+        m.sync_par();
         m.halted = false;
         m.out.steps = 0;
         // Nobody is there to answer, but a read from the terminal (a file

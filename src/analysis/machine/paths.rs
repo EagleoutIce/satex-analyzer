@@ -11,6 +11,7 @@ impl<'a> Machine<'a> {
         trail input: input;
         table catcodes: catcodes;
         copy end_line: end_line;
+        copy par: par;
         copy prefixes: prefixes;
         copy after_assignment: after_assignment;
         copy long_argument: long_argument;

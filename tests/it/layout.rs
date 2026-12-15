@@ -91,8 +91,8 @@ fn a_rule_wider_than_the_line_is_reported_once() {
 /// packs to its one length (12.0pt), and so does the line breaker here.
 /// `\hangindent` and a `\parshape` of differing lines (5.0pt, 50.0pt in
 /// the log) are not followed, so quiet. A final `\hss` goes before the
-/// break (§ 816): 5.0pt. One mid-line is infinite shrink, an error TeX
-/// repairs (§ 826): quiet.
+/// break (§ 816): 5.0pt. One mid-line is infinite shrink, an error after
+/// which TeX takes it as finite (§ 826): 9.2778pt.
 #[test]
 fn shaped_paragraphs_report_only_what_is_followed() {
     if !installed() {
@@ -103,7 +103,7 @@ fn shaped_paragraphs_report_only_what_is_followed() {
         ("\\hangindent 30pt \\hangafter 1 \\noindent\\kern 350pt\\par", None),
         ("\\parshape 2 0pt 100pt 0pt 200pt \\noindent\\kern 150pt\\par", None),
         ("\\noindent\\kern 350pt\\hss\\par", Some("5.0pt too wide for its 345.0pt line")),
-        ("\\noindent\\kern 350pt\\hss x\\par", None),
+        ("\\noindent\\kern 350pt\\hss x\\par", Some("9.2778pt too wide for its 345.0pt line")),
     ];
     for (body, want) in shaped {
         let found = found("shape", body);

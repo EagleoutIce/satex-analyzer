@@ -728,6 +728,21 @@ impl Machine<'_> {
         true
     }
 
+    /// Whether a paragraph open at the end `token` of `nest` ends by its `\par` token, read
+    /// before `token` is read again: `\partokencontext` 1 asks for it in vertical boxes, 2 also
+    /// in insertions, `\vadjust`, `\noalign` and the output routine (pdfTeX manual, § 4.21.5).
+    pub(crate) fn par_ends_group(&mut self, nest: Nest, token: Token) -> bool {
+        let context = match nest.code {
+            Some(group::VBOX | group::VTOP | group::VCENTER) => 1,
+            Some(group::INSERT | group::NO_ALIGN | group::OUTPUT) => 2,
+            _ => return false,
+        };
+        self.mode.meets(Modes::HORIZONTAL)
+            && self.env.meaning(self.par) != Meaning::Primitive(Primitive::Mode(ModeCmd::Par))
+            && self.int_parameter("partokencontext").is_none_or(|v| v >= context)
+            && self.vertical_material(token)
+    }
+
     /// What was set so far ends a block of the page: a paragraph, or an
     /// alignment's rows. One inside a box or alignment that goes into an
     /// outer paragraph is part of that one; a `\setbox` box is set apart.

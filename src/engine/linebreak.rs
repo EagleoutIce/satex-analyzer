@@ -260,13 +260,26 @@ impl Machine<'_> {
         }
         let width = self.line_width().known()?;
         let emergency = self.dimen_parameter("emergencystretch").known();
-        let params = Params::read(width, emergency, self, |m, n| m.int_parameter(n), |m, n| m.glue_parameter(n))?;
+        let mut params = Params::read(width, emergency, self, |m, n| m.int_parameter(n), |m, n| m.glue_parameter(n))?;
+        let skips = [&mut params.left, &mut params.right, &mut params.fill].map(|g| {
+            let infinite = g.shrink.order > 0 && g.shrink.amount != 0;
+            g.shrink.order *= u8::from(!infinite);
+            infinite
+        });
         let breaks = &mut self.out.facts.text.breaks;
         let at = self.out.facts.text.at.len() as u32;
         if breaks.last() != Some(&(at, params)) {
             breaks.push((at, params));
         }
-        let items = self.kp_list(p.items?);
+        let mut items = self.kp_list(p.items?);
+        // § 826: said once a paragraph, and the break goes on with the shrinkage finite.
+        let infinite = items.iter_mut().filter_map(|k| finite_shrink(k).then_some(())).count();
+        if (infinite > 0 || skips[0] || skips[1] || last && skips[2])
+            && let Some((_, at)) = self.file_call
+        {
+            let message = "Infinite glue shrinkage found in a paragraph";
+            self.diagnose(crate::analysis::facts::Severity::Warning, "infinite-shrinkage", at, message.into());
+        }
         let first = p.lines == (0, 0);
         let start = if first { 0 } else { skip_discardable(&items, 0) };
         // The summary must agree with the recorded list.
@@ -720,9 +733,18 @@ pub(crate) fn vpack(items: &[Kp], max: Scaled) -> [Scaled; 3] {
     if d > max { [w, x + d - max, max] } else { [w, x, d] }
 }
 
-/// §§ 970-974 `vert_break`: the index of the best break of a vertical list
-/// for height `h` and depth `dmax` (its length: the end).
-fn vert_break(items: &[Kp], h: Scaled, dmax: Scaled) -> Option<usize> {
+/// §§ 826, 976: makes infinite shrinkage finite; whether `k` had any, which is an error.
+fn finite_shrink(k: &mut Kp) -> bool {
+    match k {
+        Kp::Glue { sho, sh, .. } if *sho > 0 && *sh != 0 => std::mem::take(sho) > 0,
+        _ => false,
+    }
+}
+
+/// §§ 970-974 `vert_break`: the index of the best break of a vertical list for height `h` and
+/// depth `dmax` (its length: the end), and how many glues it met shrank infinitely.
+fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
+    let mut infinite = 0;
     let (mut cur, mut prev_dp, mut st, mut sh, mut best, mut least) = (0, 0, [0; 4], 0, 0, AWFUL);
     for i in 0..=items.len() {
         let pi = match items.get(i) {
@@ -753,10 +775,9 @@ fn vert_break(items: &[Kp], h: Scaled, dmax: Scaled) -> Option<usize> {
                 break;
             }
         }
+        infinite += items.get_mut(i).is_some_and(finite_shrink) as usize;
         match items.get(i) {
             Some(&Kp::Box { h, d, .. }) => (cur, prev_dp) = (cur + prev_dp + h, d),
-            // § 976: infinite shrink is an error.
-            Some(&Kp::Glue { sho, sh: k, .. }) if sho > 0 && k != 0 => return None,
             Some(&Kp::Glue { w, st: s, sto, sh: k, .. }) => {
                 st[usize::from(sto.min(3))] += s;
                 sh += k;
@@ -769,7 +790,7 @@ fn vert_break(items: &[Kp], h: Scaled, dmax: Scaled) -> Option<usize> {
             (cur, prev_dp) = (cur + prev_dp - dmax, dmax);
         }
     }
-    Some(best)
+    (best, infinite)
 }
 
 /// A recorded vertical list kept in the environment ([`Value::List`]).
@@ -798,9 +819,10 @@ pub(crate) fn list_value(list: Option<VList>) -> Value {
 
 /// §§ 977-979 `vsplit` to `h`: the part split off, and the rest as
 /// `prune_page_top` (§ 968) leaves it below `\splittopskip` `top`, with
-/// the items it discards (etex.ch `\splitdiscards`).
-pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) -> Option<[Vec<Kp>; 3]> {
-    let at = vert_break(items, h, dmax)?;
+/// the items it discards (etex.ch `\splitdiscards`), and how many of its glues were in error.
+pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) -> ([Vec<Kp>; 3], usize) {
+    let mut items = items.to_vec();
+    let (at, infinite) = vert_break(&mut items, h, dmax);
     let (mut kept, mut disc) = (Vec::new(), Vec::new());
     for (i, &k) in items[at..].iter().enumerate() {
         match k {
@@ -814,7 +836,8 @@ pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) 
             _ => kept.push(k),
         }
     }
-    Some([items[..at].to_vec(), kept, disc])
+    items.truncate(at);
+    ([items, kept, disc], infinite)
 }
 
 /// § 108.

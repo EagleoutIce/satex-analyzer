@@ -600,7 +600,7 @@ ifvmode	Tests for vertical mode.
 ifvoid	Tests whether a box register is empty.
 ifx	Tests whether two tokens have the same meaning.
 ignoreligaturesinfont	Disables ligatures of a font.
-ignoreprimitiveerror	Silences errors from redefining primitives.
+ignoreprimitiveerror	At 1, infinite shrinkage in a split box is only a warning.
 ignorespaces	Skips following space tokens.
 immediate	Performs the next write, open or close at once.
 immediateassigned	Performs the following assignments at once.
@@ -877,8 +877,8 @@ parshapeindent	Reads an indentation from the paragraph shape.
 parshapelength	Reads a line length from the paragraph shape.
 parskip	Glue added between paragraphs.
 part	Starts a part with a heading.
-partokencontext	Context of the token that started the paragraph.
-partokenname	Name of the token that starts a paragraph.
+partokencontext	Where a paragraph that a group ends is ended by a paragraph token.
+partokenname	Names the paragraph token, which is par by default.
 partopsep	Extra space around a list that starts a paragraph.
 patterns	Adds hyphenation patterns.
 pausing	Pauses after each input line for editing.

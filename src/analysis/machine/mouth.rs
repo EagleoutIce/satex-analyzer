@@ -448,7 +448,7 @@ impl<'a> Machine<'a> {
             {
                 self.choose_line(&choices);
             }
-            let Self { input, catcodes, end_line, out, own_files, .. } = self;
+            let Self { input, catcodes, end_line, par, out, own_files, .. } = self;
             match input.last_mut() {
                 None => return None,
                 Some(Frame::Boundary) => return None,
@@ -477,7 +477,7 @@ impl<'a> Machine<'a> {
                     let mouth = Rc::make_mut(mouth);
                     let next = match mouth.next_with(catcodes, &mut out.interner, *end_line) {
                         Some(t) => Some((
-                            Token::new(t.tok, *at),
+                            Token::new(mouth.named_par(t, *par, &mut out.interner).tok, *at),
                             mouth.written.take(),
                             (mouth.digit.take(), mouth.number.take()),
                         )),
@@ -519,6 +519,7 @@ impl<'a> Machine<'a> {
                     let mouth = Rc::make_mut(rc);
                     mouth.choices = true;
                     let next = mouth.next_with(catcodes, &mut out.interner, *end_line);
+                    let next = next.map(|t| mouth.named_par(t, *par, &mut out.interner));
                     note_lines(out, own_files, mouth);
                     // A line of choices this read ran into: taken apart at the loop's top.
                     if !mouth.choices {
@@ -1371,6 +1372,9 @@ impl<'a> Machine<'a> {
         }
         let inner = crate::analysis::observe::current_environment(self);
         let nest = self.env.nest();
+        if nest.is_some_and(|n| n.level && self.par_ends_group(n, token)) {
+            return;
+        }
         if let Some(n) = nest.filter(|n| n.code == Some(crate::engine::mode::group::OUTPUT)) {
             self.end_output(n, span);
         }

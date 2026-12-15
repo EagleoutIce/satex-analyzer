@@ -2363,7 +2363,13 @@ impl Machine<'_> {
                 self.scan_font_ident();
             }
             Syntax::Token => {
-                self.next_token();
+                let token = self.next_token();
+                if let Some(par) = token.filter(|_| self.name(self.env.identity(by)) == "partokenname")
+                    && par.cs().is_some()
+                {
+                    self.set_engine("par", Value::Toks([par].into()), true);
+                    self.sync_par();
+                }
             }
             Syntax::Internal => {
                 self.the_tokens(span);

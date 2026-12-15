@@ -2600,6 +2600,15 @@ impl Mouth {
         self.force_eof = mark.force_eof;
     }
 
+    /// `t` as just read, with `par` for the `\par` of an empty line: `\partokenname` named it.
+    pub(crate) fn named_par(&self, t: Token, par: Sym, it: &mut Interner) -> Token {
+        // Only an empty line leaves state N behind with a control sequence.
+        match self.state == LineState::New && t.tok == Tok::Cs(it.intern("par")) {
+            true => Token::new(Tok::Cs(par), t.span),
+            false => t,
+        }
+    }
+
     /// Where a lookahead that gave back `toks` (in reading order) left this
     /// mouth as if it stood at the start of their line: read from there
     /// under `cats`, it reads them and stands as it stands now.

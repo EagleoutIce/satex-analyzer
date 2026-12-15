@@ -1829,6 +1829,7 @@ impl Machine<'_> {
             CatcodeTable::latex().diff(&self.catcodes),
             self.catcodes.diff(&CatcodeTable::latex()),
             self.end_line.0,
+            self.name(self.par),
         ));
         parts.push(("category codes".into(), hash.0));
         // A replay writes each name once, at this level: its locals, the save
@@ -3899,6 +3900,7 @@ impl Machine<'_> {
             self.out.package_caches.push((name.clone(), cache.clone(), "cached".into()));
         }
 
+        self.sync_par();
         // Restore checkpoint state.
         if let Some(lists) = &st.lists {
             let mut catcodes = CatcodeTable::latex();

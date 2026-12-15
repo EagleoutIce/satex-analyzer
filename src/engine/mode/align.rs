@@ -1130,7 +1130,13 @@ impl Machine<'_> {
                         // A page that stands for several of TeX's holds a column's worth on each:
                         // what is split off for it is all there is.
                         let reach = if self.page_holds_several() { crate::engine::value::MAX_DIMEN } else { h };
-                        crate::engine::linebreak::vsplit_list(items, reach, m, top).map(|p| (p, h, m))
+                        let (parts, infinite) = crate::engine::linebreak::vsplit_list(items, reach, m, top);
+                        // pdfTeX manual, "\\ignoreprimitiveerror": 1 makes a warning of this error alone.
+                        if infinite > 0 && self.int_parameter("ignoreprimitiveerror").is_none_or(|v| v & 1 == 0) {
+                            let message = "Infinite glue shrinkage found in box being split";
+                            self.diagnose(Severity::Warning, "infinite-shrinkage", span, message.into());
+                        }
+                        Some((parts, h, m))
                     }
                     _ => None,
                 };

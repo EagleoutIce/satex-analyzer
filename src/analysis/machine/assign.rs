@@ -262,6 +262,17 @@ impl<'a> Machine<'a> {
         self.end_line = EndLineChar(value);
     }
 
+    /// The `\par` token follows what `\partokenname` last named, kept as a value so that a
+    /// cache or a format brings it back.
+    pub(crate) fn sync_par(&mut self) {
+        // Looked up only: a new name here would number the document's names differently.
+        let named = self.out.interner.lookup(&format!("{}par", crate::engine::commands::ENGINE));
+        self.par = match named.map(|sym| self.env.value(sym)) {
+            Some(crate::engine::value::Value::Toks(t)) if let [Token { tok: Tok::Cs(par), .. }] = t[..] => par,
+            _ => self.intern_static("par"),
+        };
+    }
+
     /// `\endlinechar` is an integer parameter like any other, so the end of
     /// a group restores it (tex.web § 236). The mouth follows the table.
     pub(crate) fn sync_end_line(&mut self) {

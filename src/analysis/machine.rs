@@ -3678,6 +3678,7 @@ struct PathState {
     input: Input,
     catcodes: CatcodeTable,
     end_line: EndLineChar,
+    par: Sym,
     prefixes: Prefixes,
     after_assignment: Option<Token>,
     long_argument: bool,
@@ -4210,7 +4211,7 @@ const ENGINE_WARNINGS: [&str; 8] = [
 /// raised like [`TEX_ERRORS`] where the path is TeX's, a note otherwise.
 /// The arithmetic ones (tex.web §§ 445, 448, 1236, 1240 and e-TeX's
 /// expressions) leave the limit, or the register as it was.
-const ENGINE_ERRORS: [&str; 15] = [
+const ENGINE_ERRORS: [&str; 16] = [
     // tex.web § 484: "*** (cannot \read from terminal in nonstop modes)"
     "terminal-read-fatal",
     // tex.web § 336: "Incomplete \if...", "Forbidden control sequence found"
@@ -4231,6 +4232,8 @@ const ENGINE_ERRORS: [&str; 15] = [
     "illegal-in-mode",
     "invalid-code",
     "misnumbered-parameter",
+    // tex.web §§ 826, 976: "Infinite glue shrinkage found in ..."
+    "infinite-shrinkage",
 ];
 
 /// The key of [`Machine::outputs`] that stands for every file a shell

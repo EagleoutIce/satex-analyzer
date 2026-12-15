@@ -6,7 +6,7 @@
 //! Unobservable primitives (tracing, `\show...`, math spacing) are pinned by
 //! their parameter value or by the group structure they leave.
 
-use crate::support::assert_r;
+use crate::support::{analyze_plain, assert_r};
 
 /// One test per row: `name: snippet => expected \R;`.
 macro_rules! pin {
@@ -872,4 +872,49 @@ pin! {
     mo_delim_partial: r#"\def\f#1.;{\def\R{#1}}\def\g{\f a.b.;}\g"# => "a.b";
     /// A conditional in a delimited argument is read, not run.
     mo_delim_cond: r#"\def\f#1.{\def\R{#1}}\def\g{\f\iftrue x\fi.}\g"# => r#"\iftrue x\fi "#;
+}
+
+/// What runs before each `\partokencontext` row: a `\par` that notes the group it ran in,
+/// and `\h`, which starts a paragraph without a font.
+const NOTED_PAR: &str = r"\let\e\par \def\R{} \def\par{\xdef\R{\R p\the\currentgrouptype.}\e}\def\h{\noindent\hbox{}}";
+
+/// `\partokencontext` (pdfTeX manual, § 4.21.5) says which groups end an open paragraph by the
+/// `\par` token, so that a redefined `\par` runs: 0 none, 1 vertical boxes, 2 also insertions
+/// and `\noalign`. A group restores it. LaTeX's kernel sets 2, and satex ran no `\par` at all.
+#[test]
+fn partokencontext_runs_par_where_a_group_ends_a_paragraph() {
+    let groups = r"\setbox0\vbox{\h}\setbox0\vtop{\h}\insert100{\h}\setbox0\vbox{\halign{#\cr\noalign{\h}\cr}}\setbox0\vbox{}\setbox0\vbox{\h\par}";
+    for (context, expected) in [(0, "p4."), (1, "p4.p5.p4."), (2, "p4.p5.p11.p7.p4.")] {
+        assert_r(&format!("{NOTED_PAR}\\partokencontext{context} {groups}"), expected);
+    }
+    let local = r"\partokencontext2 {\partokencontext0 \setbox0\vbox{\h}}\setbox0\vbox{\h}";
+    assert_r(&format!("{NOTED_PAR}{local}"), "p4.");
+}
+
+/// `\partokenname` (pdfTeX manual, § 4.21.6) names the token an empty line and a vertical
+/// command put in, for the whole run. The old `\par` is then an ordinary macro, which an
+/// argument that is not `\long` may hold. satex read the name and did nothing with it.
+#[test]
+fn partokenname_names_the_token_of_an_empty_line() {
+    let source = r"\let\e\par \def\R{}\def\par{\xdef\R{\R p}\e}\def\mine{\xdef\R{\R m}\e}{\partokenname\mine}\noindent\hbox{}
+
+\noindent\hbox{}\vskip1pt\par \def\x#1{\xdef\R{\R x}}\x{\par}";
+    assert_r(source, "mmpx");
+}
+
+/// Infinite shrinkage (tex.web §§ 826, 976) is an error, and TeX goes on with it made finite:
+/// the split is known. `\ignoreprimitiveerror=1` silences it for a split box, not for a
+/// paragraph. satex gave up on the list and said nothing.
+#[test]
+fn infinite_shrinkage_is_an_error_that_a_split_may_ignore() {
+    let split = r"\setbox0\vbox{\hrule height10pt\vskip0pt minus 1fil\hrule height10pt\vskip0pt minus1fil\hrule height10pt}\setbox1\vsplit0 to25pt \edef\R{\the\badness,\the\ht1,\the\ht0}";
+    assert_r(split, "10000,25.0pt,10.0pt");
+    let paragraph = r"\hsize10pt \noindent\hbox{}\hskip0pt minus1fil\hbox{}\par";
+    let said = |source: &str| {
+        let analysis = analyze_plain(source);
+        analysis.facts.diagnostics.iter().filter(|d| d.code == "infinite-shrinkage").count()
+    };
+    assert_eq!(said(split), 1, "a split box");
+    assert_eq!(said(&format!("\\ignoreprimitiveerror1 {split}")), 0, "a split box, ignored");
+    assert_eq!(said(&format!("\\ignoreprimitiveerror1 {paragraph}")), 1, "a paragraph");
 }
