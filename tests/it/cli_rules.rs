@@ -184,7 +184,12 @@ fn the_cache_commands_work_before_the_first_run() {
         let run = run.unwrap();
         let said = String::from_utf8_lossy(&run.stdout).into_owned();
         assert!(run.status.success(), "{args:?}: {}", String::from_utf8_lossy(&run.stderr));
-        assert!(args[1] != "show" || said.contains("no package cached"), "{args:?}: {said}");
+        let says = match args {
+            ["cache", "show"] => "no package cached",
+            ["cache", "show", _] => "no cache file for tikz",
+            _ => "",
+        };
+        assert!(said.contains(says), "{args:?}: {said}");
     }
 }
 
