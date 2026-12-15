@@ -1088,6 +1088,7 @@ fn own(
     if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
         args.extend(named.iter().map(|p| p.to_string()).chain([format!("-fmt={}", d.linked(&keep).display())]));
     }
+    #[cfg(unix)]
     let read_fmt = dump.as_ref().filter(|_| formatted).map(|d| d.fmt.clone());
     let dumped = dump.filter(|_| formatted).map(|d| d.said()).unwrap_or_default();
     // waited for also when unused: a long-lived `satex gui` keeps no zombies

@@ -74,6 +74,7 @@ pub fn wait(
 /// Set by Ctrl+C: the watch ends with the last round's exit code.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(unix)]
 extern "C" fn on_interrupt(_: libc::c_int) {
     INTERRUPTED.store(true, SeqCst);
     QUIT.store(true, SeqCst);

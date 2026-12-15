@@ -125,13 +125,10 @@ fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
     };
-    let mut names = vec!["../outside.txt".to_string(), crate::support::tex_path(&outside)];
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&outside, dir.join("link.txt")).unwrap();
-        names.push("link.txt".into());
-    }
-    for name in names {
+    std::os::unix::fs::symlink(&outside, dir.join("link.txt")).unwrap();
+    let links = cfg!(unix).then(|| "link.txt".to_string());
+    for name in ["../outside.txt".to_string(), crate::support::tex_path(&outside)].into_iter().chain(links) {
         let said = fixed(&name);
         assert!(said.contains("satex leaves it alone"), "{name}: {said}");
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "hard latex\n", "{name}");

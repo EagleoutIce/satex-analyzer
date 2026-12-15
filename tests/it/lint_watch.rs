@@ -72,10 +72,18 @@ impl Watch {
     }
 
     /// Ends the watch as Ctrl+C does, and gives its exit code.
+    #[cfg(unix)]
     fn interrupt(&mut self) -> Option<i32> {
         // SAFETY: `kill` only sends a signal to a child of this process.
         unsafe { libc::kill(self.child.id() as i32, libc::SIGINT) };
         self.child.wait().ok()?.code()
+    }
+
+    /// Windows has no signal to send, and satex sets no handler there: the watch only ends.
+    #[cfg(not(unix))]
+    fn interrupt(&mut self) -> Option<i32> {
+        self.child.kill().ok()?;
+        self.child.wait().ok().map(|_| 0)
     }
 }
 

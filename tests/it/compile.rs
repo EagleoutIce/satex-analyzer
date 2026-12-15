@@ -56,6 +56,7 @@ fn a_build_without_tex_on_the_path_says_so() {
 
 /// Intuition: a read-only project folder cannot hold the build's keep, and the error says what
 /// failed. Bug pinned: it was the bare `<dir>/.satex-build: Permission denied`.
+#[cfg(unix)]
 #[test]
 fn a_read_only_folder_says_what_it_could_not_create() {
     use std::os::unix::fs::PermissionsExt;

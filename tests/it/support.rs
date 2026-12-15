@@ -438,7 +438,11 @@ pub fn seed_kernel_in(cfg: &Config, project: &Path) {
     });
     for from in file.iter().cloned().chain(others) {
         let to = dir.join(from.file_name().expect("a cache file's name"));
-        if !to.exists() && std::fs::hard_link(&from, &to).is_err() && std::os::unix::fs::symlink(&from, &to).is_err() {
+        #[cfg(unix)]
+        let linked = |from: &Path, to: &Path| std::os::unix::fs::symlink(from, to).is_ok();
+        #[cfg(not(unix))]
+        let linked = |_: &Path, _: &Path| false;
+        if !to.exists() && std::fs::hard_link(&from, &to).is_err() && !linked(&from, &to) {
             let _ = std::fs::copy(&from, &to);
         }
     }

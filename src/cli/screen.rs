@@ -733,6 +733,7 @@ fn overlay(backend: &mut CrosstermBackend<std::io::Stderr>, buf: &Buffer, links:
 }
 
 /// The terminal's modes the screen sets, and gives back.
+#[cfg(unix)]
 const LEAVE: &str = "\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l";
 
 /// Serializes drawing and the restore: nothing is drawn once the terminal is given back.
