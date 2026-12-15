@@ -245,7 +245,7 @@ fn visible_at(analysis: &Analysis, span: Span) -> Span {
 /// `\_@@_depp_append_dependencies:n`).
 pub fn parse(text: &str) -> Vec<Declared> {
     let mut out = Vec::new();
-    for (index, line) in text.lines().enumerate() {
+    for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let line = line.split('#').next().unwrap_or_default();
         let mut words = line.split_whitespace().peekable();
         let directive = match words.peek() {
@@ -285,5 +285,15 @@ mod tests {
         assert_eq!(names, ["amsmath", "graphics", "xcolor"]);
         assert_eq!(declared[0].directive.as_deref(), Some("hard"));
         assert_eq!(declared[2].line, 3);
+    }
+
+    /// Intuition: editors on Windows save a byte order mark, and it sits before the first word.
+    /// Bug pinned: `\u{feff}hard amsmath` was no `hard` line, its directive became a package name.
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_directive() {
+        let declared = parse("\u{feff}hard amsmath\r\nsoft xcolor\r\n");
+        let seen: Vec<(&str, Option<&str>)> =
+            declared.iter().map(|d| (d.package.as_str(), d.directive.as_deref())).collect();
+        assert_eq!(seen, [("amsmath", Some("hard")), ("xcolor", Some("soft"))]);
     }
 }
