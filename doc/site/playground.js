@@ -10560,8 +10560,8 @@
     if (img && pdfCols?.file !== state.file) pdfColsAsk();
     if (img?.naturalWidth && pdfCols?.file === state.file && pdf?.boxes) {
       const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
-      // the label row above the table counts as the table
-      hit = pdfCols.tables.findIndex((t) => { const b = PE.extent(pdf.boxes, state.file, t); return b && b.page === page && x >= b.x && x <= b.x + b.w && y >= b.y - b.h - 14 && y <= b.y + b.d; });
+      // the label row above the table, the gutter left of it and the band under it (the controls' places) count as the table
+      hit = pdfCols.tables.findIndex((t) => { const b = PE.extent(pdf.boxes, state.file, t); return b && b.page === page && pdfTabReach(b, x, y); });
     }
     if (hit !== pdfHoverTable) { pdfHoverTable = hit; pdfOverlay(); }
   }
@@ -10672,8 +10672,9 @@
    * `k` is the line before column or row `k`), null away from the tables. */
   let pdfTabOn = null;
   const pdfTabBtn = (i, what, act, at, label, title) => `<button type="button" class="pdf-tab-op" data-t="${i}" data-what="${what}" data-act="${act}" data-at="${at}" title="${escape(title)}" aria-label="${escape(title)}">${label}</button>`;
-  /** Below the table: the band the column controls stand in, part of the table for the pointer (pt). */
-  const TAB_BELOW = 30, TAB_LEFT = 62;
+  /** The gutter the row controls stand in, left of the table (pt); PE.tabReach counts it, and the 30 pt band under the table, as the table. */
+  const TAB_LEFT = 62;
+  const pdfTabReach = PE.tabReach;
   /** The lines between the columns of `placed` (and both outer edges), x in pt; between the rows of `rows`, y in pt. */
   const pdfColLines = (placed) => { const cs = [...placed].sort((p, q) => p.k - q.k); return cs.length ? [cs[0].x, ...cs.slice(1).map((c, j) => (cs[j].x + cs[j].w + c.x) / 2), cs.at(-1).x + cs.at(-1).w] : []; };
   const pdfTabRowLines = (rows) => rows.length ? [rows[0].y0, ...rows.slice(1).map((w, j) => (rows[j].y1 + w.y0) / 2), rows.at(-1).y1] : [];
@@ -10699,7 +10700,7 @@
     const [page, x, y] = pt;
     for (const [i, t] of pdfCols.tables.entries()) {
       const b = PE.extent(pdf.boxes, state.file, t);
-      if (!b || b.page !== page || x < b.x - TAB_LEFT || x > b.x + b.w + 10 || y < b.y - b.h - 14 || y > b.y + b.d + TAB_BELOW) continue;
+      if (!b || b.page !== page || !pdfTabReach(b, x, y)) continue;
       const placed = PE.columns(pdf.boxes, state.file, t, pdfCols.tables, pdf.wordList ?? []).filter((c) => c.page === page), rows = pdfTableRows(t);
       const xs = pdfColLines(placed), ys = pdfTabRowLines(rows), near = (vs, v, d) => { const k = vs.findIndex((u) => Math.abs(u - v) <= d); return k < 0 ? null : k; };
       const left = x < (placed.length ? Math.min(...placed.map((c) => c.x)) : b.x) - 1, below = y > Math.max(b.y + b.d, ...placed.map((c) => c.d));
@@ -10730,14 +10731,14 @@
   let pdfTabRest = 0;
   function pdfTabShow(e) {
     if (pdfTabBusy(e)) { clearTimeout(pdfTabRest); return pdfTabSet(null); }
-    if (e.target.closest?.('.pdf-tabbar')) { clearTimeout(pdfTabGrace); pdfTabGrace = 0; return; }
+    // on a control: those shown stay, and no pending change of them fires
+    if (e.target.closest?.('.pdf-tabbar')) { clearTimeout(pdfTabGrace); clearTimeout(pdfTabRest); pdfTabGrace = 0; return; }
     const at = pdfTabAt(tikzPoint(e));
     clearTimeout(pdfTabRest);
     if (!at && pdfTabOn) { pdfTabGrace ||= setTimeout(() => { pdfTabGrace = 0; pdfTabSet(null); }, 600); return; }
     clearTimeout(pdfTabGrace); pdfTabGrace = 0;
-    // what the pointer is still at stays; what is new shows once it rests there
-    const same = (w) => pdfTabOn?.t === at?.t && pdfTabOn?.[w] === at?.[w] ? at[w] : null;
-    pdfTabSet(at && { t: at.t, col: same('col'), row: same('row'), cgap: same('cgap'), rgap: same('rgap') });
+    // what is shown stays while the pointer moves; what is new shows once it rests there
+    pdfTabSet(PE.tabMove(pdfTabOn, at));
     pdfTabRest = setTimeout(() => { if (!pdfTabBusy()) pdfTabSet(at); }, 250);
   }
   function pdfTabSet(at) {

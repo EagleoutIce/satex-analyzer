@@ -23,6 +23,8 @@ type Edit = { from: number; to: number; now: string };
 /** A table's own column padding (`padding`) or one gap's space (`gap`): as written, and the edits setting it. */
 type Spacing = { now: string | null; edits(v: string | null): Edit[] };
 type Respec = { body: string; pre: string; letter: string; array: boolean };
+/** The table controls shown: table `t`, its column `col`, row `row`, column line `cgap`, row line `rgap` (null: none). */
+type TabOn = { t: number; col: number | null; row: number | null; cgap: number | null; rgap: number | null };
 /** A row or column inserted before `at`, deleted at `at`, or moved from `at` to `to` (pdfedit.ts tableOp). */
 type TableOp = { what: 'row' | 'col'; act: 'insert' | 'delete' | 'move'; at: number; to?: number };
 type Form = { kind: 'len'; num: number; unit: string } | { kind: 'share'; num: number; name: string; lead: boolean };
@@ -96,6 +98,8 @@ declare global {
       cellStep(text: string, at: number, dir: number): number | null;
       rowAfter(text: string, at: number): [number, number, string, number] | null;
       tableOp(T: any, s: any, op: TableOp): boolean;
+      tabMove(on: TabOn | null, at: TabOn | null): TabOn | null;
+      tabReach(b: { x: number; y: number; w: number; h: number; d: number }, x: number, y: number): boolean;
       verbatimAt(text: string, at: number): Verb | null;
       columns(boxes: Box[], file: string, table: Table, tables: Table[], words?: Word[]): (Placed & { approx?: boolean; measured?: boolean })[];
       measure(words: Word[], box: Box, n: number, aligns?: string): ([number, number] | null)[];
@@ -582,6 +586,18 @@ declare global {
     if (a + 2 < s.cols.length) [s.seps[a + 1], s.seps[a + 2]] = [s.seps[a + 2], s.seps[a + 1]];
     partial(s, (x, y) => x === y && x === a + 1 ? [a + 2, a + 2] : x === y && x === a + 2 ? [a + 1, a + 1] : [x, y]);
     return true;
+  }
+  /** Whether page point (x, y) is within the reach of the table whose extent is `b`: its label row above, the gutter
+   * left of it (the rows' controls, 62 pt) and the band under it (the columns', 30 pt). The pointer in reach keeps the
+   * controls drawn: the hover that draws them and the one that shows them use this one test. */
+  function tabReach(b: { x: number; y: number; w: number; h: number; d: number }, x: number, y: number): boolean {
+    return x >= b.x - 62 && x <= b.x + b.w + 10 && y >= b.y - b.h - 14 && y <= b.y + b.d + 30;
+  }
+  /** The controls to show while the pointer moves at `at` and `on` shows: the table's own stay whatever the pointer is
+   * at now, as it may be on its way to one (a × stands off the cells: diagonal paths leave the row and column they
+   * started in); another table's start with none, until the pointer rests (the caller shows `at` then). */
+  function tabMove(on: TabOn | null, at: TabOn | null): TabOn | null {
+    return at && (on?.t === at.t ? on : { t: at.t, col: null, row: null, cgap: null, rgap: null });
   }
   /** One structural edit of a table on the dialog's model `T` (dialogs.ts `table`), state `s` changed in place: a row or
    * column inserted before `at`, the one at `at` deleted, or moved to `to` one step at a time. A new column takes its
@@ -2099,7 +2115,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { tableOp, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
+  self.satexPdfEdit = { tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

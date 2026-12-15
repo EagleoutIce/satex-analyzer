@@ -119,3 +119,27 @@ test('partial rules follow inserted and deleted columns', () => {
   assert.ok(op(T, s, { what: 'col', act: 'delete', at: 0 }));
   assert.deepEqual(s.rows[1].before, ['\\cline{2-3}']);
 });
+
+// Intuition: the × of a row stands left of the table, off the cells, and the one of a column under it. A pointer on
+// its way there from a word leaves the row and column it started in (diagonal paths). The controls shown must stay
+// while it moves inside the table's own reach, else they vanish before the pointer arrives (the user's report: "the
+// × disappears while I move toward it"). Another table's controls start empty until the pointer rests.
+test('table controls stay while the pointer moves toward them', () => {
+  const mv = self.satexPdfEdit.tabMove, on = { t: 0, col: 1, row: 2, cgap: null, rgap: null };
+  assert.deepEqual(mv(on, { t: 0, col: null, row: null, cgap: null, rgap: 3 }), on);
+  assert.deepEqual(mv(on, { t: 0, col: 2, row: 0, cgap: null, rgap: null }), on);
+  assert.deepEqual(mv(on, { t: 1, col: 0, row: 0, cgap: null, rgap: null }), { t: 1, col: null, row: null, cgap: null, rgap: null });
+  assert.deepEqual(mv(null, { t: 0, col: 0, row: 0, cgap: null, rgap: null }), { t: 0, col: null, row: null, cgap: null, rgap: null });
+  assert.equal(mv(on, null), null);
+});
+
+// Intuition: the table's controls are drawn only while the hover names the table. The hover once ended at the table's
+// left edge and its bottom, so the row × (left of the table) and the column × (under it) were removed from the page
+// the moment the pointer left the cells for them: they could never be clicked. Pins the reach to the controls' places.
+test('the hover reach of a table includes the gutter and band of its controls', () => {
+  const reach = self.satexPdfEdit.tabReach, b = { x: 200, y: 500, w: 100, h: 10, d: 5 };
+  assert.ok(reach(b, 220, 500));
+  assert.ok(reach(b, 200 - 40, 500), 'row ×: left of the table');
+  assert.ok(reach(b, 250, 505 + 25), 'column ×: under the table');
+  assert.ok(!reach(b, 200 - 70, 500) && !reach(b, 250, 505 + 40) && !reach(b, 250, 500 - 30));
+});

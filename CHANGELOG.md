@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **A table's × buttons stay reachable.** The row × left of a table and the column × under it were removed from the page as the pointer left the cells for them.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
