@@ -6442,6 +6442,7 @@
           "type": "object"
         },
         "foreign-read": {
+          "description": "what a document may read outside its project unreported",
           "properties": {
             "kinds": {
               "default": [
@@ -6484,10 +6485,14 @@
                 "map",
                 "fmt"
               ],
+              "description": "endings of files that projects share. Only your own config sets them, so a document cannot turn the finding off",
               "items": {
                 "type": "string"
               },
-              "type": "array"
+              "type": "array",
+              "x-affects": [
+                "output"
+              ]
             }
           },
           "type": "object"
@@ -6879,6 +6884,7 @@
           "type": "object"
         },
         "runnable-write": {
+          "description": "the files some program runs as code, reported where a document writes one",
           "properties": {
             "endings": {
               "default": [
@@ -6893,10 +6899,14 @@
                 "exe",
                 "desktop"
               ],
+              "description": "file endings without the dot. Only your own config sets them",
               "items": {
                 "type": "string"
               },
-              "type": "array"
+              "type": "array",
+              "x-affects": [
+                "output"
+              ]
             },
             "names": {
               "default": [
@@ -6917,10 +6927,14 @@
                 ".exrc",
                 ".envrc"
               ],
+              "description": "whole file names. Only your own config sets them",
               "items": {
                 "type": "string"
               },
-              "type": "array"
+              "type": "array",
+              "x-affects": [
+                "output"
+              ]
             }
           },
           "type": "object"

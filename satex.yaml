@@ -372,6 +372,14 @@ lints:  # what a single rule reads, under its code
       #! affects: output
     graphic-extensions: [pdf, png, jpg, jpeg, mps, eps]  # extensions it tries for a graphic named without one
       #! affects: output
+  foreign-read:  # what a document may read outside its project unreported
+    kinds: [tex, ltx, sty, cls, clo, def, cfg, ldf, fd, code, lua, bib, bbx, cbx, lbx, bst, ist, tikz, pgf, pdf, png, jpg, jpeg, eps, ps, svg, mps, csv, tsv, dat, tfm, vf, pfb, otf, ttf, enc, map, fmt]  # endings of files that projects share. Only your own config sets them, so a document cannot turn the finding off
+      #! affects: output
+  runnable-write:  # the files some program runs as code, reported where a document writes one
+    names: [latexmkrc, .latexmkrc, arararc.yaml, .arararc.yaml, build.lua, Makefile, makefile, GNUmakefile, .bashrc, .bash_profile, .profile, .zshrc, .zshenv, .vimrc, .exrc, .envrc]  # whole file names. Only your own config sets them
+      #! affects: output
+    endings: [sh, bash, zsh, fish, bat, cmd, ps1, vbs, exe, desktop]  # file endings without the dot. Only your own config sets them
+      #! affects: output
   links:  # how the link rules read URLs and DOIs and ask whether they still lead somewhere
     network: false  # ask the hosts for dead-link and moved-link. Only your own config or --set turns it on, never a project's
       #! affects: output, speed

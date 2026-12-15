@@ -3092,7 +3092,9 @@ impl Default for QuietArguments {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ForeignRead {
-    /// Endings of files that projects share: TeX files, bibliographies, images and data tables.
+    /// Endings of files that projects share: TeX files, bibliographies, images and data tables. Only your own
+    /// config sets it, so a document cannot turn the finding off.
+    #[serde(serialize_with = "user_only")]
     pub kinds: Vec<String>,
 }
 
@@ -3108,9 +3110,11 @@ impl Default for ForeignRead {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RunnableWrite {
-    /// Whole file names.
+    /// Whole file names. Only your own config sets it.
+    #[serde(serialize_with = "user_only")]
     pub names: Vec<String>,
-    /// File endings without the dot.
+    /// File endings without the dot. Only your own config sets it.
+    #[serde(serialize_with = "user_only")]
     pub endings: Vec<String>,
 }
 
