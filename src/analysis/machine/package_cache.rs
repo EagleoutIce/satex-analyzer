@@ -122,6 +122,15 @@ const REWRITTEN: &str = "not stored: another instance rewrote it first";
 /// A root part no segment of a tree depended on: the tree serves any value of it.
 /// Hashes are never 0 in practice (FNV of the part's bytes).
 const ANY: u64 = 0;
+/// A text an `\openin` stream may read, and where in it the stream may stand ([`super::At`]).
+type StreamText = (Vec<String>, usize, usize);
+
+/// `lines` with the path of a file not read yet ([`super::deferred_line`]) written as `path` gives it.
+fn relocated(lines: &[String], path: impl Fn(&str) -> String) -> Vec<String> {
+    let moved = |line: &String| line.strip_prefix('\n').map_or_else(|| line.clone(), |p| format!("\n{}", path(p)));
+    lines.iter().map(moved).collect()
+}
+
 /// The root part of the `\read` streams. Most packages never touch a stream,
 /// yet one left open by the document keys every package loaded after it.
 pub(super) const STREAMS: &str = "open read streams";
@@ -633,7 +642,7 @@ struct Lists {
     section: Option<String>,
     lua: Vec<PathBuf>,
     counter_namespace: Option<String>,
-    streams: Keyed<i64, Vec<(Vec<String>, usize, usize)>>,
+    streams: Keyed<i64, Vec<StreamText>>,
     outputs: Keyed<String, Option<String>>,
     pending: Vec<Vec<super::Whatsit>>,
     aliases: Keyed<Sym, Sym>,
@@ -1759,9 +1768,7 @@ impl Machine<'_> {
             parts.push(("prefixes and flags".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&self.section.as_deref());
             parts.push(("section".into(), std::mem::replace(&mut hash, Digest::new()).0));
-            let mut streams: Vec<_> = self.streams.iter().collect();
-            streams.sort_by_key(|(n, _)| **n);
-            hash.put(&streams);
+            hash.put(&self.stream_texts());
             parts.push((STREAMS.into(), std::mem::replace(&mut hash, Digest::new()).0));
             // by name past the job's own (`\jobname.aux`): a package loaded once the aux is open
             // replays in any document
@@ -1858,6 +1865,13 @@ impl Machine<'_> {
         parts
     }
 
+    /// The `\openin` streams as a checkpoint stores them, the file of an unread one against the roots.
+    fn stream_texts(&self) -> Keyed<i64, Vec<StreamText>> {
+        let roots = self.cache_roots();
+        let text = |a: &super::At| (relocated(&a.lines, |path| roots.encode(path)), a.lo, a.hi);
+        keyed(self.streams.iter().map(|(n, texts)| (*n, texts.iter().map(text).collect())))
+    }
+
     /// The run's lists as a checkpoint stores them, every entry set.
     fn lists(&self) -> Lists {
         let roots = self.cache_roots();
@@ -1871,9 +1885,7 @@ impl Machine<'_> {
             section: self.section.as_deref().map(str::to_string),
             lua: self.lua.files().iter().map(|f| PathBuf::from(roots.encode(&f.display().to_string()))).collect(),
             counter_namespace: self.counter_namespace.clone(),
-            streams: keyed(
-                self.streams.iter().map(|(n, t)| (*n, t.iter().map(|a| (a.lines.to_vec(), a.lo, a.hi)).collect())),
-            ),
+            streams: self.stream_texts(),
             outputs: keyed(self.outputs.iter().map(|(n, t)| (n.clone(), t.clone()))),
             pending: super::plain_pending(&self.pending),
             aliases: keyed(self.env.aliases.iter().map(|(k, v)| (*k, *v))),
@@ -3920,8 +3932,8 @@ impl Machine<'_> {
             self.lua
                 .set_files(lists.lua.iter().map(|f| PathBuf::from(roots.decode(&f.display().to_string()))).collect());
             self.counter_namespace = lists.counter_namespace.clone();
-            let at = |(lines, lo, hi): &(Vec<String>, usize, usize)| super::At {
-                lines: Rc::new(lines.clone()),
+            let at = |(lines, lo, hi): &StreamText| super::At {
+                lines: Rc::new(relocated(lines, |path| roots.decode(path))),
                 lo: *lo,
                 hi: *hi,
             };

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Machine};
+use satex::engine::builtins::OccKind;
 use satex::project::config::{Cache, Config, Stub, StubKind, StubResult};
 
 /// A named change to the configuration.
@@ -270,6 +271,39 @@ fn a_package_and_a_document_in_one_project_share_the_kernel_cache() {
     let orphans: Vec<&String> =
         names.iter().filter(|n| stem(n).is_some_and(|s| !caches.contains(&s.as_str()))).collect();
     assert!(orphans.is_empty(), "locks of no cache: {orphans:?}");
+}
+
+/// A package opens a file beside the document and leaves it unread, as note packages do with
+/// `\jobname.…`. Two projects hold the same package and file. The second is served what the first
+/// stored, and its `\read` must take its own file. Pins a stream stored with the first one's
+/// absolute path: the second project read a file of another.
+#[test]
+fn an_unread_stream_served_from_a_cache_reads_this_projects_file() {
+    if !installed() {
+        return;
+    }
+    let dir = seeded("unread-stream");
+    let package = "\\ProvidesPackage{opens}[2020/01/01 v1]\n\\newread\\notes\n\\openin\\notes=notes.tex\n\\relax\n";
+    let document = "\\documentclass{article}\n\\usepackage{opens}\n\\begin{document}\n\\read\\notes to\\note\\note\n\\end{document}\n";
+    for project in ["first", "second"] {
+        std::fs::create_dir_all(dir.join(project)).expect("project");
+        std::fs::write(dir.join(project).join("opens.sty"), package).expect("opens.sty");
+        std::fs::write(dir.join(project).join("notes.tex"), "\\label{same}\n").expect("notes.tex");
+    }
+    let labels = |project: &str| -> (Vec<String>, Vec<String>) {
+        let path = dir.join(project).join("doc.tex");
+        std::fs::write(&path, document).expect("doc.tex");
+        let run = Machine::analyze(document, Some(&path), &config(&dir));
+        let occurrences = run.facts.occurrences.iter();
+        let keys = occurrences.filter(|o| o.kind == OccKind::Label).map(|o| o.key.to_string()).collect();
+        let states = run.package_caches.iter().filter(|c| c.0 == "opens").map(|c| c.2.clone()).collect();
+        (keys, states)
+    };
+    assert_eq!(labels("first").0, ["same"]);
+    std::fs::write(dir.join("first/notes.tex"), "\\label{other}\n").expect("notes.tex");
+    let (keys, states) = labels("second");
+    assert_eq!(states, ["cached"], "the second project is served the first one's cache");
+    assert_eq!(keys, ["same"]);
 }
 
 /// Reads what the main vertical list holds after the class: whether the
