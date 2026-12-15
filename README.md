@@ -593,7 +593,7 @@ macro        \WeirdMore                     \WeirdM…            paper.tex     
 
 ## Performance
 
-Shows what a build costs: which packages and files dominate, and what to do about it.
+The lints of category `performance` report the packages and files that take most of a build.
 
 ```text
 $ satex lint -f samples/paper.tex --filter 'category=performance'
@@ -753,7 +753,7 @@ The [challenges page](doc/wiki/challenges.md#direction) states the direction of 
 
 ## Gaps
 
-Use `satex query gaps -f <document>` to get details on noted issues SaTeX has with analyzing the document (and its dependencies). The [challenges page](doc/wiki/challenges.md) shows what makes TeX hard to analyze.
+Use `satex query gaps -f <document>` to get details on noted issues SaTeX has with analyzing the document (and its dependencies). The [challenges page](doc/wiki/challenges.md) describes what makes TeX hard to analyze.
 
 ## Related Work
 
