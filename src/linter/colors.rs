@@ -121,7 +121,8 @@ Large text needs 3:1: from 18pt, or 14pt in bold.  The rule reads the color
 each character was set in, as the run computed it.  The background is the
 page, `\\pagecolor`, or the `\\colorbox` the character sits in.  Text over
 something satex does not read, such as a TikZ fill or a page background
-drawn at shipout, is left alone.
+drawn at shipout, is left alone.  A color is reported once per background,
+at its first place, with the number of the others.
 
 The fix darkens or lightens the color in its hue until it reaches the
 ratio.  It rewrites the document's own `\\definecolor` where there is one.
@@ -460,6 +461,20 @@ fn reaching(c: Rgb, on: Rgb, need: f64) -> Option<Rgb> {
     })
 }
 
+/// Text of one color on one background, below the contrast it needs.
+struct Pale {
+    fg: Rgb,
+    bg: Rgb,
+    /// The background is the white page.
+    page: bool,
+    /// Every place is large text.
+    large: bool,
+    certain: bool,
+    /// The first place, and how many more there are.
+    span: Span,
+    more: usize,
+}
+
 fn low_contrast_color(report: &mut Report) {
     let analysis = report.analysis();
     let limits = &analysis.settings.lints.low_contrast_color;
@@ -504,6 +519,8 @@ fn low_contrast_color(report: &mut Report) {
     let need = |large: bool| if large { limits.large_ratio } else { limits.ratio };
     let readable = |(fg, bg, large): (Rgb, Rgb, bool)| contrast(fg, bg) >= need(large);
     let mut last = None;
+    // One finding per text color and background, at its first place: one definition mends them all.
+    let mut pairs: Vec<Pale> = Vec::new();
     for run in text.runs() {
         let plain = under.get(run.at.clone()).is_none_or(|fills| fills.iter().all(Option::is_none));
         if plain && colors(run.font_state, None).is_none_or(readable) {
@@ -527,28 +544,44 @@ fn low_contrast_color(report: &mut Report) {
             if last.replace(key) == Some(key) || !report.wanted(spot.span) || readable((fg, bg, large)) {
                 continue;
             }
-            let (need, ratio) = (need(large), contrast(fg, bg));
-            // a name the author knows: one they chose, else the value (never pgf's `pgffillcolor`)
-            let known = |c: Rgb| {
-                (chosen.iter().find(|(_, n)| (0..3).all(|i| (n[i] - c[i]).abs() <= SAME)))
-                    .map_or_else(|| hex(c), |(name, _)| format!("`{name}`"))
-            };
-            let name = known(fg);
-            let on = if fill.is_none() && bg == WHITE { "the page".to_string() } else { known(bg) };
-            let message = format!("text in {name} on {on} has a contrast of {ratio:.1}:1, below {need}:1");
-            let severity = if spot.certain { Severity::Warning } else { Severity::Info };
-            let shown = name.trim_matches('`').to_string();
-            match reaching(fg, bg, need) {
-                Some(better) => {
-                    let description = format!("change {name} to {} ({:.1}:1)", hex(better), contrast(better, bg));
-                    let fix = match definition(analysis, fg) {
-                        Some(def) => respec(report, def, better, description),
-                        None => Fix::new(description, Applicability::Unsafe, None),
-                    };
-                    report.add_fix_as(severity, spot.span, &shown, message, fix);
+            match pairs.iter_mut().find(|p| (bytes(p.fg), bytes(p.bg)) == (key.0, key.1)) {
+                Some(p) => {
+                    (p.more, p.large, p.certain) = (p.more + 1, p.large && large, p.certain || spot.certain);
                 }
-                None => report.add_as(severity, spot.span, &shown, message, None),
+                None => {
+                    let page = fill.is_none() && bg == WHITE;
+                    pairs.push(Pale { fg, bg, page, large, certain: spot.certain, span: spot.span, more: 0 });
+                }
             }
+        }
+    }
+    for Pale { fg, bg, page, large, certain, span, more } in pairs {
+        let (need, ratio) = (need(large), contrast(fg, bg));
+        // a name the author knows: one they chose, else the value (never pgf's `pgffillcolor`)
+        let known = |c: Rgb| {
+            (chosen.iter().find(|(_, n)| (0..3).all(|i| (n[i] - c[i]).abs() <= SAME)))
+                .map_or_else(|| hex(c), |(name, _)| format!("`{name}`"))
+        };
+        let name = known(fg);
+        let on = if page { "the page".to_string() } else { known(bg) };
+        let places = match more {
+            0 => String::new(),
+            1 => ", here and in 1 more place".to_string(),
+            n => format!(", here and in {n} more places"),
+        };
+        let message = format!("text in {name} on {on} has a contrast of {ratio:.1}:1, below {need}:1{places}");
+        let severity = if certain { Severity::Warning } else { Severity::Info };
+        let shown = name.trim_matches('`').to_string();
+        match reaching(fg, bg, need) {
+            Some(better) => {
+                let description = format!("change {name} to {} ({:.1}:1)", hex(better), contrast(better, bg));
+                let fix = match definition(analysis, fg) {
+                    Some(def) => respec(report, def, better, description),
+                    None => Fix::new(description, Applicability::Unsafe, None),
+                };
+                report.add_fix_as(severity, span, &shown, message, fix);
+            }
+            None => report.add_as(severity, span, &shown, message, None),
         }
     }
 }

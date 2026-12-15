@@ -1379,7 +1379,7 @@ See [The TeXbook, chapter 5](https://ctan.org/pkg/texbook).
 
 **text color with too little contrast**
 
-Text needs a contrast ratio of at least 4.5:1 against its background to be readable for people with low vision (WCAG 2, success criterion 1.4.3). Large text needs 3:1: from 18pt, or 14pt in bold. The rule reads the color each character was set in, as the run computed it. The background is the page, `\pagecolor`, or the `\colorbox` the character sits in. Text over something satex does not read, such as a TikZ fill or a page background drawn at shipout, is left alone.
+Text needs a contrast ratio of at least 4.5:1 against its background to be readable for people with low vision (WCAG 2, success criterion 1.4.3). Large text needs 3:1: from 18pt, or 14pt in bold. The rule reads the color each character was set in, as the run computed it. The background is the page, `\pagecolor`, or the `\colorbox` the character sits in. Text over something satex does not read, such as a TikZ fill or a page background drawn at shipout, is left alone. A color is reported once per background, at its first place, with the number of the others.
 
 The fix darkens or lightens the color in its hue until it reaches the ratio. It rewrites the document's own `\definecolor` where there is one. The limits are `lints.low-contrast-color`.
 

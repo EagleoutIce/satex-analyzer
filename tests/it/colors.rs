@@ -454,23 +454,30 @@ fn one_odd_word_in_a_page_of_prose_is_found() {
     let pages = 3;
     let body = format!("{plain}{odd}{plain}\n\n").repeat(pages);
     let preamble = format!("{XCOLOR}\n\\definecolor{{pale}}{{gray}}{{0.8}}");
-    for code in ["low-contrast-color", "missing-italic-correction", "wrong-quote-character"] {
+    // a color is told once, with the number of its other places
+    let pale = records("odd", "low-contrast-color", &preamble, &body);
+    assert!(matches!(&pale[..], [one] if one["message"].as_str().unwrap().ends_with("in 2 more places")), "{pale:?}");
+    for code in ["missing-italic-correction", "wrong-quote-character"] {
         let found = records("odd", code, &preamble, &body);
         assert_eq!(found.len(), pages, "{code}: {found:?}");
     }
 }
 
-/// Intuition: a pale phrase is one finding, as long as nothing but space parts it. Pins what ends it: a word the
-/// reader can read does, a space set in black does not.
+/// Intuition: the author mends a pale color once, where it is defined, so it is one finding however often it
+/// is used, and a second color is a second one. Bug pinned: a paper with one orange macro had 53 findings, and
+/// the editor asked whether pale text was its style. What ends a place: a word the reader can read, no space.
 #[test]
-fn a_pale_phrase_is_told_once() {
+fn a_pale_color_is_told_once() {
     if !installed() {
         return;
     }
     let preamble = format!("{XCOLOR}\n\\definecolor{{pale}}{{gray}}{{0.8}}");
-    for (between, count) in [(" ", 1), (" and ", 2)] {
+    for (between, more) in [(" ", 0), (" and ", 1)] {
         let body = format!("\\textcolor{{pale}}{{One}}{between}\\textcolor{{pale}}{{two}}");
         let found = records("phrase", "low-contrast-color", &preamble, &body);
-        assert_eq!(found.len(), count, "{between:?}: {found:?}");
+        let told = found[0]["message"].as_str().unwrap();
+        assert_eq!((found.len(), told.contains("more place")), (1, more > 0), "{between:?}: {found:?}");
     }
+    let two = "\\textcolor{pale}{One} and \\textcolor{yellow}{two} and \\textcolor{pale}{three}";
+    assert_eq!(records("phrase", "low-contrast-color", &preamble, two).len(), 2);
 }
