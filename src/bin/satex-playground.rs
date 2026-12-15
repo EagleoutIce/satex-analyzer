@@ -94,6 +94,7 @@ fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) {
     match site_build(root, site, profile, false).and_then(|()| swap(site)) {
         Ok(()) => {
             compile::warm(&compile::root(site), &examples);
+            satex::cli::gui::built(site);
             say("built whole. Reload the page to load this build");
         }
         Err(message) => eprintln!("playground: {message}. The fast build stays"),

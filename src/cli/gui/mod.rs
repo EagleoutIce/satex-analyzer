@@ -506,15 +506,31 @@ fn token() -> String {
     format!("{:016x}{:016x}", half(), half())
 }
 
-/// The built site: `--site`, else `share/satex/site` beside the installed
-/// binary, else the checkout's `target/site` that `cargo playground` builds.
+/// Where the last `cargo playground` built its site, in whichever checkout.
+fn built_file() -> PathBuf {
+    cache().with_extension("site")
+}
+
+/// `cargo playground` built the pages in `site`: an installed `satex gui` finds them there.
+pub fn built(site: &Path) {
+    if let (Ok(site), Some(dir)) = (site.canonicalize(), built_file().parent()) {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(built_file(), site.display().to_string());
+    }
+}
+
+/// The built site: `--site`, else `share/satex/site` beside the installed binary, else the
+/// `target/site` of the checkout this binary is from, else the last one `cargo playground` built.
 fn find_site(given: Option<&Path>) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().ok();
     let beside = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("share/satex/site"));
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/site");
     let found = match given {
         Some(site) => Some(site.to_path_buf()),
-        None => beside.into_iter().chain([checkout]).find(|s| s.join("play/index.html").is_file()),
+        None => {
+            let last = std::fs::read_to_string(built_file()).ok().map(PathBuf::from);
+            beside.into_iter().chain([checkout]).chain(last).find(|s| s.join("play/index.html").is_file())
+        }
     };
     found.filter(|s| s.join("play/index.html").is_file()).ok_or_else(|| {
         "satex gui needs the playground's pages and found none. Pass `--site DIR` with a built site, \

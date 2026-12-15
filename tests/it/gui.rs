@@ -466,3 +466,40 @@ fn a_page_server_refuses_other_pages_and_oversized_requests() {
     assert!(ask("/quit", &format!("{host}Content-Length: 2\r\n"), "ab").contains("200 OK"));
     server.join().unwrap();
 }
+
+/// Intuition: `satex gui` says one `cargo playground` in a checkout is enough, so it finds the
+/// pages that build left, wherever its own binary was built.
+/// Pins: an installed satex built in another folder that looked for the pages only there.
+#[test]
+fn gui_finds_the_site_the_last_playground_build_left() {
+    // the checkout's own site goes first
+    if Path::new(env!("CARGO_MANIFEST_DIR")).join("target/site/play/index.html").is_file() {
+        return;
+    }
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-gui-last-site"));
+    let (cache, site) = (root.join("cache"), root.join("elsewhere/site"));
+    for dir in [&cache, &site.join("play"), &root.join("project")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(site.join("play/index.html"), "<main></main>").unwrap();
+    std::fs::write(root.join("project/main.tex"), "hello\\bye\n").unwrap();
+    let start = || {
+        let mut child = crate::support::satex()
+            .env("XDG_CACHE_HOME", &cache)
+            .arg("gui")
+            .arg(root.join("project"))
+            .args(["--no-open", "--port", "0"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("satex gui starts");
+        let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let served = lines.map_while(Result::ok).any(|l| l.contains("token="));
+        let _ = child.kill();
+        let _ = child.wait();
+        served
+    };
+    assert!(!start(), "no site is there yet");
+    std::fs::write(cache.join("satex-gui.site"), site.display().to_string()).unwrap();
+    assert!(start(), "the site of the last build is not found");
+}
