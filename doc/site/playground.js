@@ -6657,9 +6657,29 @@
     else if (!z) pdfZoom.fit = PDF_FIT[play.pdf_zoom] ?? '';
     else pdfZoom.value = Math.min(4, Math.max(0.3, Number(z) || 1));
   }
+  /** What stands at point `x`, `y` of the pages' view (its middle): the page and the part of it there. */
+  function pdfViewAt(x = NaN, y = NaN) {
+    const view = pdfBody.querySelector('.pdf-pages'), v = view?.getBoundingClientRect(), pages = view?.querySelectorAll('.pdf-page') ?? [];
+    if (!v?.height || !pages.length) return null;
+    if (Number.isNaN(x)) { x = v.left + v.width / 2; y = v.top + v.height / 2; }
+    // the first page that ends below the point: pages stand in order
+    let lo = 0, hi = pages.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (pages[mid].getBoundingClientRect().bottom < y) lo = mid + 1; else hi = mid; }
+    const r = pages[lo].getBoundingClientRect();
+    return r.width && r.height ? { page: pages[lo], fx: (x - r.left) / r.width, fy: (y - r.top) / r.height, x: x - v.left, y: y - v.top } : null;
+  }
+  /** Scrolls so that `at` stands where it stood: the pages above grow and shrink with the zoom and the pane. */
+  function pdfViewKeep(at) {
+    const view = at?.page.closest('.pdf-pages');
+    if (!view?.clientHeight) return;
+    const v = view.getBoundingClientRect(), r = at.page.getBoundingClientRect();
+    view.scrollTop += r.top + at.fy * r.height - v.top - at.y;
+    view.scrollLeft += r.left + at.fx * r.width - v.left - at.x;
+    if (pdfKeep) pdfKeep = [view.scrollLeft, view.scrollTop];
+  }
   /** `fit` keeps the zoom at the pane (width: the page as wide as the pane; page: the whole first page in view); a number zoom ends it. */
   /** @param {'' | 'width' | 'page'} [fit] */
-  function pdfZoomTo(z, fit = '') {
+  function pdfZoomTo(z, fit = '', at = pdfViewAt()) {
     pdfZoom.fit = fit;
     if (fit) {
       const img = pdfBody.querySelector('.pdf-page img'), w = pdfBody.clientWidth - 2, h = pdfBody.clientHeight - 8;
@@ -6668,6 +6688,7 @@
     pdfZoom.value = Math.min(4, Math.max(0.3, Math.round(z * 100) / 100));
     self.satexStore.set('pdf-zoom', { value: pdfZoom.value, fit });
     pdfBody.style.setProperty('--pdf-zoom', String(pdfZoom.value));
+    pdfViewKeep(at);
     $('pdf-zoom-level').textContent = `${Math.round(pdfZoom.value * 100)}%`;
     const f = $('pdf-zoom-fit');
     f.setAttribute('aria-pressed', String(!!fit));
@@ -6681,8 +6702,15 @@
   $('pdf-zoom-out').onclick = (e) => { e.preventDefault(); pdfZoomTo(pdfZoom.value / 1.25); };
   $('pdf-zoom-in').onclick = (e) => { e.preventDefault(); pdfZoomTo(pdfZoom.value * 1.25); };
   $('pdf-zoom-fit').onclick = (e) => { e.preventDefault(); pdfZoomTo(0, pdfZoom.fit === 'width' ? 'page' : 'width'); };
-  new ResizeObserver(() => { if (pdfZoom.fit) pdfZoomTo(0, pdfZoom.fit); }).observe(pdfBody);
-  pdfBody.addEventListener('wheel', (e) => { if (e.ctrlKey && e.target.closest('.pdf-pages')) { e.preventDefault(); pdfZoomTo(pdfZoom.value * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } }, { passive: false });
+  // the pages are as wide as the pane: a drag of its edge keeps the place too, the one of the last scroll
+  let pdfHere = null, pdfPane = 0;
+  pdfBody.addEventListener('scroll', (e) => { if (e.target.matches?.('.pdf-pages')) pdfHere = pdfViewAt(); }, { capture: true, passive: true });
+  new ResizeObserver(() => {
+    const w = pdfBody.clientWidth, at = w && w !== pdfPane ? pdfHere : pdfViewAt();
+    if (w) pdfPane = w;
+    if (pdfZoom.fit) pdfZoomTo(0, pdfZoom.fit, at); else pdfViewKeep(at);
+  }).observe(pdfBody);
+  pdfBody.addEventListener('wheel', (e) => { if (e.ctrlKey && e.target.closest('.pdf-pages')) { e.preventDefault(); pdfZoomTo(pdfZoom.value * (e.deltaY < 0 ? 1.1 : 1 / 1.1), '', pdfViewAt(e.clientX, e.clientY)); } }, { passive: false });
   /** A binary file (an image) as base64 text for the request, once per file. */
   const b64s = new WeakMap();
   const base64 = (bytes) => {
@@ -8777,18 +8805,12 @@
     }
     return out;
   }
-  /** The text block of each page, from the lines SyncTeX places: the most common left edge and width of its line boxes, from the first to the last. */
+  /** The text area of each page (pdfedit.ts textBlock). */
   function pdfBlocks() {
-    const mode = (xs) => { const n = new Map(); for (const x of xs) n.set(x, (n.get(x) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0]; };
     // found once per build: every overlay pass, hover and key asks for it
     return pdfKept(pdf?.boxes, 'blocks', () => {
       const out = new Map();
-      for (const page of pdfBy(pdf.boxes, 'page', (x) => x.page).keys()) {
-        const lines = pdfBoxesOn(page).filter((b) => b.kind === '(' && b.w > 0), left = mode(lines.map((b) => Math.round(b.x)));
-        const width = mode(lines.filter((b) => Math.round(b.x) === left).map((b) => Math.round(b.w)));
-        if (left === undefined || !width) continue;
-        out.set(page, { l: left, r: left + width, t: Math.min(...lines.map((b) => b.y - b.h)), d: Math.max(...lines.map((b) => b.y + b.d)) });
-      }
+      for (const page of pdfBy(pdf.boxes, 'page', (x) => x.page).keys()) { const b = PE.textBlock(pdfBoxesOn(page)); if (b) out.set(page, b); }
       return out;
     }) ?? new Map();
   }
@@ -9032,7 +9054,7 @@
         if (!wh) continue;
         const pt = (bp) => (bp * 72.27 / 72).toFixed(0);
         for (const [l, t, r, d] of [[0, 0, wh[0], g.t], [0, g.d, wh[0], wh[1]], [0, g.t, g.l, g.d], [g.r, g.t, wh[0], g.d]]) box(page, 'pdf-margin', l, t, r, d, 'margin');
-        box(page, 'pdf-block', g.l, g.t, g.r, g.d, `text block: ${lengths((g.r - g.l) * 72.27 / 72)} wide, its lines from ${pt(g.t)}pt to ${pt(g.d)}pt from the top`, `<b data-pt="${(g.r - g.l) * 72.27 / 72}">${pt(g.r - g.l)}pt</b>`);
+        box(page, 'pdf-block', g.l, g.t, g.r, g.d, `text block: ${lengths((g.r - g.l) * 72.27 / 72)} wide, from ${pt(g.t)}pt to ${pt(g.d)}pt from the top`, `<b data-pt="${(g.r - g.l) * 72.27 / 72}">${pt(g.r - g.l)}pt</b>`);
       }
     }
     if (pdfOverlayOn.math) {

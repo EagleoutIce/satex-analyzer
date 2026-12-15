@@ -55,6 +55,7 @@ declare global {
     satexPdfEdit: {
       place(boxes: Box[], file: string, table: Table, tables: Table[]): Placed[];
       extent(boxes: Box[], file: string, table: Table): Box | null;
+      textBlock(boxes: Box[]): { l: number; r: number; t: number; d: number } | null;
       failNote(now: Rec[], before: Rec[] | null): string | null;
       form(text: string): Form | null;
       resized(text: string, was: number, now: number, fine: boolean): string | null;
@@ -418,6 +419,22 @@ declare global {
   }
   /** The box of the whole table: the widest SyncTeX records on its `\end` line. */
   const extent = (boxes: Box[], file: string, table: Table) => boxes.filter((r) => r.file === file && r.line === table.lines[1] && '[('.includes(r.kind) && r.w > 0 && r.h + r.d > 0).sort((p, q) => q.w - p.w)[0] ?? null;
+  /** The text area of a page from its SyncTeX records `boxes`. `\@outputpage` ships a box as wide as the text that holds
+   * the header's and the body's: these say it exactly, also where every line is an item's or a quote's. A page built
+   * otherwise: the most common left edge and width of its lines, from the first to the last. */
+  function textBlock(boxes: Box[]): { l: number; r: number; t: number; d: number } | null {
+    const near = (a: number, b: number) => Math.abs(a - b) < 0.5, set = boxes.filter((b) => b.kind === '[');
+    for (let i = 0; i + 2 < set.length; i++) {
+      const page = set[i]!, head = set[i + 1]!, top = page.y - page.h;
+      if (!(head.w > 0) || head.h > page.h / 4 || !near(head.x, page.x) || head.w > page.w + 0.5 || head.y - head.h < top - 0.5) continue;
+      const body = set.slice(i + 2).find((b) => near(b.x, page.x) && b.h > page.h / 2 && b.y - b.h >= head.y - 0.5 && b.y <= page.y + page.d + 0.5);
+      if (body) return { l: page.x, r: page.x + head.w, t: body.y - body.h, d: body.y };
+    }
+    const mode = (xs: number[]) => { const n = new Map<number, number>(); for (const x of xs) n.set(x, (n.get(x) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0]; };
+    const lines = boxes.filter((b) => b.kind === '(' && b.w > 0), l = mode(lines.map((b) => Math.round(b.x)));
+    const w = mode(lines.filter((b) => Math.round(b.x) === l).map((b) => Math.round(b.w)));
+    return l === undefined || !w ? null : { l, r: l + w, t: Math.min(...lines.map((b) => b.y - b.h)), d: Math.max(...lines.map((b) => b.y + b.d)) };
+  }
   /** A width a drag may rewrite: `3.26cm`, `0.3\linewidth`, `\linewidth`; null for anything else (`\dimexpr`…). */
   function form(text: string): Form | null {
     const len = /^\s*(\d*\.?\d+)\s*(pt|pc|in|bp|cm|mm|dd|cc|em|ex)\s*$/i.exec(text ?? '');
@@ -2115,7 +2132,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
+  self.satexPdfEdit = { tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

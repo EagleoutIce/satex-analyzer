@@ -80,6 +80,21 @@ export async function big(p, sc) {
     res.info.seen = seen;
     n = await count();
     if (n.layered > sc.near) res.fails.push(`after the scroll ${n.layered} pages hold layers, at most ${sc.near} are near the view`);
+    // a zoom, by the button and by the wheel, keeps what stands in the middle: the page number must not move
+    const mid = `(() => { const v = document.querySelector('.pdf-pages').getBoundingClientRect(), y = (v.top + v.bottom) / 2;
+      const e = [...document.querySelectorAll('.pdf-page')].find((q) => q.getBoundingClientRect().bottom >= y), r = e.getBoundingClientRect();
+      return +e.dataset.page + Math.max(0, (y - r.top) / r.height); })()`;
+    await p.eval(`(() => { const v = document.querySelector('.pdf-pages'); v.scrollTop = v.scrollHeight * 0.9; })()`);
+    await sleep(300);
+    const before = await p.eval(mid);
+    for (const [how, act] of [['in', `document.querySelector('#pdf-zoom-in').click()`], ['out', `document.querySelector('#pdf-zoom-out').click()`],
+      ['wheel', `(() => { const v = document.querySelector('.pdf-pages'), r = v.getBoundingClientRect(); for (let i = 0; i < 5; i++) v.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); })()`]]) {
+      await p.eval(act);
+      await sleep(400);
+      const at = await p.eval(mid);
+      if (Math.abs(at - before) > 0.05) res.fails.push(`zoom (${how}) moved the view from page ${before.toFixed(2)} to ${at.toFixed(2)}`);
+    }
+    res.info.zoomAt = before;
     // a build dropped (its request ended, as a reload or a closed tab ends it) stops on the server: the next build,
     // of a small document, does not wait for it. The dropped one would run for minutes (a long loop).
     const drop = await p.eval(`(async () => {

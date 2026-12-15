@@ -665,3 +665,19 @@ test("Spans in a table laid out again (pdfedit.ts tableShift)", async () => {
   assert.deepEqual([H.k, H.delta, H.left, H.dx.get(words[4]), H.dx.get(words[9])], [1, 30, 106, 30, 15], 'a typed span widens its last column');
   assert.equal(E.tableShift(words, box, cols, 'lcr', head, 50, false).delta, 0, 'a span within its columns changes none');
 });
+
+// The frame of the text block on a page of nested lists was the lists' (262pt of 345pt), so it jumped from page to page.
+test('the text area is the page\'s, whatever its lines are', () => {
+  const E = self.satexPdfEdit, at = (kind, x, y, w, h) => ({ page: 1, file: 'a.tex', line: 4, kind, x, y, w, h, d: 0 });
+  // the boxes article ships (bp): the page, the part the margin moves, the header, the body
+  const shipped = [at('[', 72, 702.6, 405.5, 630.6), at('[', 133.8, 702.6, 343.7, 614.7), at('[', 133.8, 99.9, 343.7, 12), at('(', 133.8, 99.9, 343.7, 0), at('[', 133.8, 672.7, 343.7, 547.9)];
+  const items = Array.from({ length: 40 }, (_, i) => at('(', 216.5, 135 + 12 * i, 261, 8)), foot = at('(', 133.8, 702.6, 343.7, 7);
+  const area = { l: 133.8, r: 477.5, t: 124.8, d: 672.7 }, round = (b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Math.round(v * 10) / 10]));
+  assert.deepEqual(round(E.textBlock([...shipped, ...items, foot])), area);
+  // a body wider than the text (an overfull box) does not widen it, nor do two columns split it
+  const wide = shipped.map((b, i) => (i === 1 || i === 4 ? { ...b, w: 420 } : b));
+  assert.deepEqual(round(E.textBlock([...wide, at('[', 133.8, 672.7, 167, 547.9), at('[', 310, 672.7, 167, 547.9), ...items])), area);
+  // no such boxes: the lines say it
+  assert.deepEqual(round(E.textBlock([...items, foot])), { l: 217, r: 478, t: 127, d: 702.6 });
+  assert.equal(E.textBlock([]), null);
+});
