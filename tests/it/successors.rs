@@ -218,6 +218,17 @@ fn the_latex_teams_advice_is_followed() {
     }
 }
 
+/// xcolor has all of color and more, so a document loads it instead. One that loads both is left alone.
+#[test]
+fn xcolor_takes_the_place_of_color() {
+    if !installed() {
+        return;
+    }
+    let old = found("color", "\\usepackage{color}\n", &[]);
+    assert_eq!(old.iter().map(|f| f.1.clone()).collect::<Vec<_>>(), [["xcolor"]], "{old:?}");
+    assert!(found("xcolor", "\\usepackage{xcolor}\n", &[]).is_empty());
+}
+
 /// A command the successor lacks keeps the finding but drops the fix, which would leave it
 /// undefined. So does a list of packages, which has no place for the successor's option.
 #[test]

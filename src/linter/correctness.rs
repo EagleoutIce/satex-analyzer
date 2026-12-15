@@ -673,13 +673,14 @@ fn undefined_control_sequences(report: &mut Report) {
 /// How sure [`load_fixes`] is: the rules that offer it declare it.
 const LOAD_FIX: Applicability = Applicability::Unsafe;
 
-/// Loading the installed package that defines `name`, offered, never applied on its own. A
-/// package that defines it and all the first one defines fits too and comes first: xcolor before
-/// color for `\textcolor`.
+/// Loading the installed package that defines `name`, offered, never applied on its own: the
+/// packages that define all it does and more take its place (xcolor, not color, for `\textcolor`).
 fn load_fixes(report: &Report, name: &str) -> Vec<Fix> {
     let Some(package) = super::shared::providing_package(report.analysis, name) else { return Vec::new() };
     let mut packages = super::shared::wider_packages(report.analysis, &package, name);
-    packages.push(package);
+    if packages.is_empty() {
+        packages.push(package);
+    }
     let fix = |p: String| {
         let edits = report.edits().ensure_package(&p)?;
         Some(Fix::new(format!("load `{p}`, which defines it"), LOAD_FIX, Some(edits)))

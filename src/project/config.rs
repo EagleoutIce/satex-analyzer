@@ -3336,6 +3336,11 @@ impl Default for PackageSuccessor {
                 "the LaTeX team recommends fancyvrb and only keeps verbatim for old documents. The `verbatim` environment stays. `\\VerbatimInput` replaces `\\verbatiminput`, and the package comment has the `comment` environment. fancyvrb also adds `Verbatim` with frames, line numbers and font sizes",
             )
         };
+        let color = pair(
+            "color",
+            "xcolor",
+            "xcolor has every command of color, and also mixes (`red!50`), more color models, named color sets and table rows",
+        );
         // l2tabu (v2.4), §§ 2.2.2, 2.2.3, 2.2.7 and 2.3.2.
         let epsfig = Successor {
             lost: lost("epsfig psfig"),
@@ -3367,6 +3372,7 @@ impl Default for PackageSuccessor {
                 enumerate,
                 theorem,
                 verbatim,
+                color,
                 epsfig,
                 doublespace,
                 t1enc,

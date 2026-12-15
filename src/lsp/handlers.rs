@@ -3287,6 +3287,11 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, typed: &str, env: bool) -> Ve
     let mut found: Vec<(String, String)> =
         crate::linter::shared::offered(analysis, |n| spelled(n) && undefined(n), env, rank, cfg.unloaded)
             .into_iter()
+            // the same choice as `undefined-control-sequence`'s fix: xcolor, not color, for `\textcolor`
+            .map(|(n, p)| {
+                let wider = crate::linter::shared::wider_packages(analysis, &p, &n).into_iter().next();
+                (n, wider.unwrap_or(p))
+            })
             .filter(|(_, p)| !crate::linter::shared::loaded(analysis, p))
             .collect();
     // a package the text loads but the run has not read yet (an edit since): it, or one loading or

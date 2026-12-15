@@ -8363,8 +8363,8 @@ fn names_of_packages_not_loaded_are_offered_with_their_load() {
 }
 
 /// A package the preamble loads that the last run has not read (an edit since, its run under way) brings its names:
-/// completion offers `\textcolor` without loading `color` beside the `xcolor` just added. Pins `\usepackage{color}`
-/// written under a fresh `\usepackage{xcolor}` (user 2026-12-05).
+/// completion offers `\textcolor` without loading a package beside the `xcolor` just added. Where none is loaded it
+/// loads xcolor, which has all of color. Pins `\usepackage{color}` written, also under a fresh `\usepackage{xcolor}`.
 #[test]
 fn a_package_the_text_loads_already_is_not_added_again() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\textcol\n\\end{document}\n";
@@ -8380,7 +8380,7 @@ fn a_package_the_text_loads_already_is_not_added_again() {
             .collect()
     };
     let before = complete(&mut server, &uri, 2, 8);
-    assert!(!loads(&before).is_empty(), "offered with its load at first: {:?}", labels(&before));
+    assert_eq!(loads(&before), ["\\usepackage{xcolor}"], "{:?}", labels(&before));
     let edited = text.replace("\\begin{document}", "\\usepackage{xcolor}\n\\begin{document}");
     server.notify(
         "textDocument/didChange",
