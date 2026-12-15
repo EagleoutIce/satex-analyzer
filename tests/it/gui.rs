@@ -503,3 +503,29 @@ fn gui_finds_the_site_the_last_playground_build_left() {
     std::fs::write(cache.join("satex-gui.site"), site.display().to_string()).unwrap();
     assert!(start(), "the site of the last build is not found");
 }
+
+/// "Set as root" in the page is kept in the project's `satex.yaml`, its comments left alone, and the next
+/// load of the page starts there. Only a file of the project can be one. Pins a root the page forgot on
+/// reload and the command line never heard of.
+#[test]
+fn gui_keeps_the_chosen_root_in_the_projects_config() {
+    let document = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
+    let gui = Gui::start("root", &[("main.tex", document), ("other.tex", document)]);
+    let root = |gui: &Gui| {
+        serde_json::from_str::<serde_json::Value>(&gui.page("GET", "/__satex/local", "").1).unwrap()["root"].clone()
+    };
+    assert_eq!(root(&gui), "main.tex");
+    let yaml = gui.dir.join("satex.yaml");
+    let set = |name: &str| gui.page("POST", "/__satex/root", &serde_json::json!({ "root": name }).to_string()).1;
+    assert!(set("other.tex").contains("satex.yaml"));
+    assert_eq!(root(&gui), "other.tex");
+    let named = satex::project::config::Config::discover(&gui.dir).project.root;
+    assert_eq!(named.as_deref(), Some(std::path::Path::new("other.tex")));
+    std::fs::write(&yaml, "# mine\nproject:\n  root: other.tex  # old\nlint_off: [S026]\n").unwrap();
+    set("main.tex");
+    assert_eq!(std::fs::read_to_string(&yaml).unwrap(), "# mine\nproject:\n  root: main.tex\nlint_off: [S026]\n");
+    for outside in ["../elsewhere.tex", "none.tex", ""] {
+        assert!(set(outside).contains("error"), "{outside}");
+    }
+    assert_eq!(root(&gui), "main.tex");
+}

@@ -11,6 +11,8 @@
 //!   the file given, else the document discovery starts from (`root_document`).
 //! - `GET|PUT|DELETE /__satex/file?path=P`: a file. Reads reach the project
 //!   and the files kpathsea finds, writes the project only.
+//! - `POST /__satex/root`: `{root}`, the project's root from now on, kept in its `satex.yaml`
+//!   (`project.root`). The answer is that file's new text.
 //! - `POST /__satex/run`: `{args, cwd}`, one `satex` run, `{lines, status, ms}`.
 //! - `POST /__satex/lsp?s=S`: one message to session `S`'s server. The
 //!   answer streams its status lines and the findings of each run that ended, then the replies (`batch.rs`).
@@ -44,7 +46,7 @@ pub struct Gui {
     /// The project, canonical.
     pub dir: PathBuf,
     /// The root document, when `satex gui` was given a file.
-    root: Option<String>,
+    root: Mutex<Option<String>>,
     site: PathBuf,
     /// `doc/site` with `--dev`: the page's sources instead of the built ones.
     src: Option<PathBuf>,
@@ -102,7 +104,7 @@ pub fn run(dir: &Path, port: u16, site: Option<&Path>, options: Options) -> Resu
     let (open, port) = (options.open, listener.local_addr().map_err(|e| e.to_string())?.port());
     let gui = Gui::new(dir, site, options, port)?;
     let url = format!("http://127.0.0.1:{}/play/?token={}", gui.port, gui.token);
-    let root = gui.root.as_deref().map(|r| format!(", root {r}")).unwrap_or_default();
+    let root = lock(&gui.root).as_deref().map(|r| format!(", root {r}")).unwrap_or_default();
     // stdout may close (a closed terminal, `| head`): the server keeps serving
     let _ = writeln!(std::io::stdout(), "satex gui: {}{root} at\n  {url}\nCtrl+C stops", gui.dir.display());
     if let Some(log) = &gui.log {
@@ -149,7 +151,7 @@ impl Gui {
         }
         Ok(Arc::new(Gui {
             dir,
-            root,
+            root: Mutex::new(root),
             site,
             src,
             token: token(),
@@ -201,8 +203,7 @@ impl Gui {
                 let frozen = crate::linter::Frozen::new(&config.project, std::slice::from_ref(&self.dir));
                 let frozen: Vec<&String> = listed.iter().filter(|(p, _)| frozen.holds(p)).map(|(_, n)| n).collect();
                 let name = self.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let local =
-                    json!({ "dir": self.dir, "name": name, "root": self.root, "files": files, "frozen": frozen });
+                let local = json!({ "dir": self.dir, "name": name, "root": *lock(&self.root), "files": files, "frozen": frozen });
                 json(&mut stream, local)
             }
             (_, "/__satex/file") => {
@@ -217,6 +218,13 @@ impl Gui {
                     Some(bytes) => http::send(&mut stream, method, "file", "no-cache", false, bytes),
                     None => http::status(&mut stream, "404 Not Found", ""),
                 }
+            }
+            ("POST", "/__satex/root") => {
+                let ask: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+                json(
+                    &mut stream,
+                    self.keep_root(ask["root"].as_str().unwrap_or_default()).unwrap_or_else(|e| json!({ "error": e })),
+                )
             }
             ("POST", "/__satex/run") => {
                 let ask: Value = serde_json::from_slice(&req.body).unwrap_or_default();
@@ -350,6 +358,21 @@ impl Gui {
         out.take();
         s.stop();
         stream.write_all(b"{\"error\":\"the language server stopped\"}\n")
+    }
+
+    /// `root`, a file of the project, its root document from now on: for this page's next load,
+    /// and in the project's `satex.yaml` for every other run.
+    fn keep_root(&self, root: &str) -> Result<Value, String> {
+        if !self.inside(&self.dir.join(root)).is_some_and(|p| p.is_file()) {
+            return Err(format!("{root}: no file of the project"));
+        }
+        let file = self.dir.join(crate::project::config::FILE_NAME);
+        let value = serde_yaml_ng::to_string(root).map_err(|e| e.to_string())?;
+        crate::project::config::record_scalar(&file, &["project"], "root", value.trim_end())?;
+        *lock(&self.root) = Some(root.to_string());
+        Ok(
+            json!({ "name": crate::project::config::FILE_NAME, "text": std::fs::read_to_string(&file).map_err(|e| e.to_string())? }),
+        )
     }
 
     /// The terminal's status: the document a run reads, once per document.

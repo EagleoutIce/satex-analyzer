@@ -112,6 +112,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 #### Builds
 
 - `fix` **`satex gui` shows the PDF of a project with its own output folder.** With `$out_dir = 'build'` in a `.latexmkrc`, Compile said "the build wrote no PDF" although it had written one. After a failed build, the next good one shows its pages again.
+- `feat` **"Set as root" in `satex gui` stays.** The root is written to `project.root` in the project's `satex.yaml`, made if missing with its comments kept, so a reload and the command line use it too.
 - `fix` **`satex gui` shows a finished PDF at once.** While satex built its kernel cache, questions to the language server took all of the browser's connections, and a PDF built in 3 s came up to a minute later.
 - `fix` **A build on the preamble's format gives the PDF LaTeX gives.** After a preamble that ends with `\makeatletter`, `\@title` in the text came out as the word "title". An `[h]` figure could slide to the foot of the first page, and a package's own color stack was lost. The format now keeps all of this or is not used: satex compares characters, registers and parameters with a plain run first. The next build replaces a PDF made with an old format.
 - `fix` **`satex gui` finds the pages of the last `cargo playground`.** It looked only in the checkout its own binary was built in.

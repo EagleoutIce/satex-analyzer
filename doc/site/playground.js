@@ -6005,7 +6005,7 @@
     if (!plainLint()) start();
   }
   /** The menu entry that makes a TeX file the root. */
-  const rootItem = (name) => /\.(tex|ltx)$/.test(name) && name !== state.root && !(name in state.ro) ? [['Set as root', '', () => makeRoot(name)]] : [];
+  const rootItem = (name) => /\.(tex|ltx)$/.test(name) && name !== state.root && !(name in state.ro) ? [['Set as root', '', () => chooseRoot(name)]] : [];
   /** The root a file names in its head (`% !TeX root = ../main.tex`), relative to its folder, if it is a project file. */
   function magicRoot(name) {
     const m = (state.texts[name] ?? '').slice(0, 4000).match(/^%\s*!T[eE]X\s+root\s*=\s*(.+?)\s*$/m);
@@ -6023,6 +6023,22 @@
     redraw();
     await restart();
     toast(`${name} is the root`);
+  }
+  /** The root the viewer chose: under `satex gui` the project keeps it, in its satex.yaml. */
+  async function chooseRoot(name) {
+    let said = '';
+    if (manifest.local && state.files.includes(name)) {
+      const kept = await fetch(`${location.origin}/__satex/root`, { method: 'POST', body: JSON.stringify({ root: name }) }).then((r) => r.json()).catch((e) => ({ error: e.message }));
+      if (kept.error) toast(`Not saved as the root: ${kept.error}`);
+      else {
+        state.texts[kept.name] = kept.text;
+        if (!state.files.includes(kept.name)) state.files.push(kept.name);
+        if (state.file === kept.name) open(kept.name, false);
+        said = `, saved in ${kept.name}`;
+      }
+    }
+    await makeRoot(name);
+    if (said) toast(`${name} is the root${said}`);
   }
   /** The open project's files that differ from how they were loaded. */
   const changedFiles = () => { sync(); return state.files.filter((n) => n in state.texts && !(n in state.ro) && (state.upload || state.texts[n] !== sampleTexts[n])); };
@@ -6050,7 +6066,7 @@
     const row = e.target.closest('[data-name]');
     if (!row || e.target.closest('.renaming')) return;
     const name = row.dataset.name, act = e.target.closest('.tact')?.dataset.act;
-    if (act === 'root') makeRoot(name);
+    if (act === 'root') chooseRoot(name);
     else if (act === 'rename') renameFile(name);
     else if (act === 'delete') deleteFile(name, e.target.closest('.tact'));
     else if (row.dataset.other) toast(`${name} is on disk: the build reads it there`);

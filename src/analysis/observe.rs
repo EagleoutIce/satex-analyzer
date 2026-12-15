@@ -917,7 +917,8 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         return;
     };
     let mut args = Vec::new();
-    let (mut keys, mut carried): (Vec<(String, Span)>, Vec<(String, Option<Span>)>) = (Vec::new(), Vec::new());
+    let mut keys: Vec<(String, Span)> = Vec::new();
+    let mut carried: Vec<(String, Option<Span>)> = Vec::new();
     let extent = m.call_extent(span);
     let here = extent.as_ref().map(|(here, _)| *here);
     let own = extent.as_ref().map(|(_, text)| own_text(span, text));
@@ -1182,8 +1183,7 @@ fn trace_back(m: &Machine, lines: &mut [WrittenLine], reads: &crate::fixed::Chun
     for read in reads {
         read_at.entry(read.span).or_default().push(read.name);
     }
-    for i in 0..lines.len() {
-        let line = &lines[i];
+    for line in lines {
         let read = read_at.get(&line.span).into_iter().flatten().map(|&name| m.name(name));
         let names: Vec<&str> = match line.defined.is_empty() {
             true => read.collect(),
@@ -1198,7 +1198,6 @@ fn trace_back(m: &Machine, lines: &mut [WrittenLine], reads: &crate::fixed::Chun
         }
         let Some((at, call, context)) = carried.get(&key).cloned() else { continue };
         let Some(span) = at.or((!line.defined.is_empty()).then_some(call)) else { continue };
-        let line = &mut lines[i];
         line.keys.push((key, span));
         line.context = context;
         // a citation is told by the names read at its own call
