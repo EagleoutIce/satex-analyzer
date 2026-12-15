@@ -7,6 +7,13 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **A misspelled rule in `lint_off` is named.** It said nothing and silenced nothing. Now it warns and offers the nearest rule.
+- `fix` **A read-only project folder says what it could not create.** `satex compile` printed only the path and `Permission denied`.
+- `fix` **`DEPENDS.txt` with a byte order mark is read right.** Its first `hard` or `soft` was taken for a package.
+- `fix` **`lint --fix` adds a missing dependency before another package's lines.** It appended under the last `package` line of `DEPENDS.txt`.
+- `fix` **A failing `build.lua` is named.** Its later settings were dropped without a word.
+- `fix` **A warm pdfTeX engine ends with its reaper.** One killed by SIGKILL left its engine waiting for days.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
