@@ -197,6 +197,27 @@ export async function tikz(p, sc) {
       await p.eval(`document.querySelectorAll('.pa-menu').forEach((e) => e.remove())`);
       results.push(r);
     }
+    // the + of a hovered line stands under the pointer, also when the mouse sent several moves in one frame (a click on a
+    // + that lagged a few px behind the pointer hit the page and did nothing)
+    {
+      const r = { name: 'plus-follows-pointer', fails: [], info: {} };
+      try {
+        const [x, y] = await between('source', 'run')();
+        await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 40, y: y + 40 });
+        await sleep(100);
+        const got = await p.eval(`(async () => {
+          const at = (x, y) => document.elementFromPoint(x, y), fire = (x, y) => at(x, y).dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
+          fire(${x - 8}, ${y}); fire(${x + 8}, ${y});
+          await new Promise((r) => setTimeout(r, 300));
+          const e = document.querySelector('.pdf-tikz-add'), q = e?.getBoundingClientRect();
+          return q && { dx: q.x + q.width / 2 - ${x + 8}, dy: q.y + q.height / 2 - ${y} };
+        })()`);
+        r.info = got;
+        if (!got) r.fails.push('no + on the hovered line');
+        else if (Math.abs(got.dx) > 4 || Math.abs(got.dy) > 6) r.fails.push(`the + lags the pointer: ${J(got)}`);
+      } catch (e) { r.fails.push(String(e.message)); }
+      results.push(r);
+    }
     // bend points: a drag on the path adds one (its glow and grip on hover), a right click on it removes it or makes a curve
     {
       const r = { name: 'bend-drag', fails: [], info: {} };

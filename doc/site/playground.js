@@ -9443,10 +9443,14 @@
   /** Whether a press at `hit` drags: outside Type mode always, in it on the frame or with Alt. */
   const tikzDrags = (hit, e) => !!hit && (!pdfTyping || hit.frame || e.altKey);
   let tikzFrame = 0;
-  pdfBody.addEventListener('pointermove', (e) => {
+  // the frame works on the LAST move: a fast mouse sends several per frame, and the first one's point is behind the pointer
+  let tikzLastMove = null;
+  pdfBody.addEventListener('pointermove', (m) => {
+    tikzLastMove = m;
     if (tikzFrame || tikzMoving || pdfDrag) return;
     tikzFrame = requestAnimationFrame(() => {
       tikzFrame = 0;
+      const e = tikzLastMove;
       if (e.target.closest?.('.pdf-tikz, .pa-menu, .tikz-input')) return;
       if (e.target.closest?.('.pdf-tikz-bend, .pdf-tikz-add, .pdf-size, .pdf-forest-add, .pdf-crop-btn, .pdf-crop-on')) return;
       // between a forest node and its toolbar the toolbar stays

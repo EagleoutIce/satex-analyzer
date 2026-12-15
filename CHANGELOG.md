@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **The + on a hovered TikZ line stays under the pointer.** A fast mouse sends several moves a frame and the + was put where the first one was, a few pixels behind, so a click on it hit the page and did nothing. Hovers of nodes and bend points use the last move too.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
