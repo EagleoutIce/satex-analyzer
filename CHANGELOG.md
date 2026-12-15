@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **Site cards say what a primitive does.** The card of `\par` shows its description and each reference once as a short link, not raw URLs.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

@@ -623,10 +623,21 @@ def mark_cards(body, extra=()):
 
 
 def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins, defs=None, fallback=None):
-    """name -> card: kind (primitive / kernel macro / package macro), engines, the semantics row with links to its
+    r"""name -> card: kind (primitive / kernel macro / package macro), engines, the semantics row with links to its
     Lean rule and Rust site, signature, documentation, a preview picture. `scope` is `satex scope --all`'s records by name,
     `engines` the primitives of each engine (label -> names), `rows` primitives.tsv's, `defs` example_defs'.
-    Every name gets a card: an environment's from its start macro, an example's own from its definition, else a minimal one."""
+    Every name gets a card: an environment's from its start macro, an example's own from its definition, else a minimal one.
+
+    A primitive's card says what it does (describe.tsv) and shows each reference once, as a short link:
+
+    >>> class R: used = set()
+    >>> row = ["\\par", "-", "tex.web §§ 1094–1096 https://x/tex.web#L1; SaTeX `end_graf` https://x/mode.rs", "over"]
+    >>> c = cards(["\\par"], [row], None, R(), {}, {}, [], {}, {})["\\par"]
+    >>> c["doc"], c["sem"]["refs"]
+    ('Ends a paragraph.', [['tex.web §1094', 'https://x/tex.web#L1'], ['mode.rs', 'https://x/mode.rs']])
+    >>> "src" in c["sem"]
+    False
+    """
     defs = defs or {}
     by_row = {cs_of(r[0]): r for r in rows}
     every = set.intersection(*engines.values()) if engines else set()
@@ -695,11 +706,11 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
                 url, full = refs.rust("src/engine/builtins.rs", str(line))
                 sem["rust"] = [f"builtins.rs:{line}", url]
             if source:
-                sem["src"] = source
+                sem["refs"] = source_refs(source)
             card["sem"] = sem
             refs.used.add(("wiki/formal-semantics.html", prim_id(row[0])))
             if not card.get("doc"):
-                card["doc"] = primitive_doc(rule, source, card.get("e"))
+                card["doc"] = DESCRIBE.get(name.lstrip("\\")) or primitive_doc(rule, source, card.get("e"))
         if not card and name in defs:
             card.update(defs[name])
             if card["k"] == "prefix":
@@ -762,11 +773,36 @@ RULE_SAYS = {"intPar": "An integer parameter", "dimPar": "A dimension parameter"
              "lua": "Runs Lua code", "operands": "A typesetting or output command", "illegal": "An internal quantity"}
 
 
+DESCRIBE = dict(l.split("\t", 1) for l in (Path(__file__).resolve().parents[2] / "src" / "data" / "describe.tsv").read_text().splitlines() if "\t" in l)
+
+
+def source_refs(source):
+    """[label, url] of each reference in a primitives.tsv source cell (`text URL; text URL`): short labels, a satex
+    source named by its file, never a bare URL.
+
+    >>> source_refs("tex.web §§ 1094–1096 https://x/tex.web#L1; SaTeX `end_graf` https://x/src/engine/mode.rs")
+    [['tex.web §1094', 'https://x/tex.web#L1'], ['mode.rs', 'https://x/src/engine/mode.rs']]
+    >>> source_refs("the TeXbook ch. 24")
+    [['the TeXbook ch. 24', '']]
+    """
+    out = []
+    for part in filter(None, (x.strip() for x in source.split(";"))):
+        m = re.match(r"(.*?)\s*(https?://\S+)$", part)
+        text, url = (m.group(1), m.group(2)) if m else (part, "")
+        if text.startswith("SaTeX") and url:
+            label = url.rsplit("/", 1)[-1].split("#")[0]
+        else:
+            label = re.sub(r"§§?\s*(\d+)\S*", r"§\1", text).replace("`", "")
+        out.append([label, url])
+    return out
+
+
 def primitive_doc(rule, source, engines):
     """A primitive's line from its semantics row: what its rule makes it and where it is documented."""
     said = next((RULE_SAYS[r.split(".")[-1]] for r in rule.split(",") if r.split(".")[-1] in RULE_SAYS), None)
     whose = f" of {engines}" if engines and engines != "all engines" else ""
-    where = f", documented in the {source}" if source else ""
+    refs = [l for l, _ in source_refs(source)] if source else []
+    where = f", documented in {', '.join(refs)}" if refs else ""
     return f"{said or 'A primitive'}{whose}{where}."
 
 

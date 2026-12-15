@@ -517,7 +517,7 @@ interface Stream {
         (c.doc ? `<p>${esc(c.doc).replace(/`([^`]+)`/g, '<code>$1</code>')}</p>` : '') +
         (sem ? `<div class="cs-sem"><a href="${go(sem.row)}">${esc(sem.kind)}</a>` +
           (sem.rules?.length ? ` · rule ${sem.rules.map(([n, h]: string[]) => `<a href="${go(h)}">${esc(n)}</a>`).join(', ')}` : '') +
-          (sem.rust ? ` · <a href="${esc(sem.rust[1])}">${esc(sem.rust[0])}</a>` : '') + (sem.src ? `<div class="cs-src">${esc(sem.src)}</div>` : '') + '</div>' : '') +
+          (sem.rust ? ` · <a href="${esc(sem.rust[1])}">${esc(sem.rust[0])}</a>` : '') + (sem.refs?.length ? ` · ${sem.refs.map(([t, u]: string[]) => u ? `<a href="${esc(u)}">${esc(t)}</a>` : esc(t)).join(', ')}` : '') + '</div>' : '') +
         (c.at ? `<div class="cs-src">defined at ${esc(c.at)}</div>` : '') + '</div>';
     };
     const leanCard = (name: string, d: Rec) => `<div class="cs-card"><div class="cs-head"><b>${esc(name.replace(/^Satex\./, ''))}</b><span class="cs-chip cs-k">${esc(d.k)}</span></div>` +
