@@ -3571,7 +3571,10 @@
   /** The editor menu's rows at word `w`, position `p`: `answers` the worker's `[renamable, rows]`, null while it has none. `late`: the
    * menu opened without them, so they stand at its end: no row moves away from the pointer. */
   function menuItems(x, y, w, p, answers, late) {
-    const [renamable, rows] = late || !answers ? [false, []] : answers;
+    // each widget the line offers (the gutter mark's choices): the worker names the same dialogs, said once
+    const widgets = editor.lineWidgets(p.line).map((x) => [`${x.title}…`, '', x.open]);
+    const told = (answers?.[1] ?? []).filter((r) => !widgets.some((x) => x[0] === r[0]));
+    const [renamable, rows] = late || !answers ? [false, []] : [answers[0], told];
     const found = findingsAt(p.line, p.character).map(([d]) => d);
     const fixes = found.flatMap((d) => d.fixes);
     const rules = [...new Set(found.filter((d) => d.fixes.length).map((d) => d.code))];
@@ -3580,6 +3583,8 @@
     // where a name is defined, used and was defined before: one group
     const history = (r) => /^Definition history/.test(r[0]);
     const pa = editable ? paRows(x, y) : () => [];
+    // rewrites that come late join the submenu where it stands, else they open one at the end
+    const own = pa('Refactor'), rewrites = told.filter((r) => !r[3]).map(run);
     return [
       ...pa('Format bar'),
       ...rows.filter((r) => r[3] && !history(r)).map(run),
@@ -3598,14 +3603,13 @@
       ]),
       ...group('Fix', editable ? [...fixes.map((f) => [`Fix: ${f.title}`, f.safety, () => fix(f)]),
         ...rules.map((c) => [`Fix all ${c}`, `${fixAllOf('rule', c, true)?.data.count ?? 0}×`, () => fixAll(c, true)])] : []),
-      ...group('Refactor', [...rows.filter((r) => !r[3]).map(run), ...pa('Refactor')]),
-      // each widget the line offers (the gutter mark's choices)
-      ...editor.lineWidgets(p.line).map((x) => [`${x.title}…`, '', x.open]),
+      ...group('Refactor', late && !own.length ? [] : [...rewrites, ...own]),
+      ...widgets,
       ...(scratchable() ? [['Work on this in a scratch document', '', scratchHere]] : []),
       ['Slice', '', sliceItems()],
       ['Copy link to this line', '', lineLink],
       ...!late ? [] : !answers ? [['Widgets, rewrites and Rename after the analysis…', '', null]] : [
-        ...answers[1].filter((r) => r[3]).map(run), ...(answers[0] ? [['Rename symbol', 'F2', renameBox]] : []), ...group('Rewrite', answers[1].filter((r) => !r[3]).map(run))],
+        ...told.filter((r) => r[3]).map(run), ...(answers[0] ? [['Rename symbol', 'F2', renameBox]] : []), ...(own.length ? [] : group('Refactor', rewrites))],
     ];
   }
   /** The page's one context menu at (x, y): rows `[label, hint, action]`, a row `[label, hint, rows]` a submenu.

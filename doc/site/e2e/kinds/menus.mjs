@@ -54,8 +54,12 @@ async function barAndColors(p, rowSel, subSel) {
   const rowAt = `(() => { const r = [...document.querySelectorAll(${JSON.stringify(rowSel)})].find((x) => x.textContent.trim().replace('▸', '') === 'Color')?.getBoundingClientRect(); return r && [r.left + 20, r.top + r.height / 2]; })()`, before = await p.eval(rowAt);
   // the worker's rows come late: no row moves away from the hand
   if (await p.eval(`!!document.querySelector('#play-ctx:not([hidden]) > .ctx-wait')`)) await p.until(`!document.querySelector('#play-ctx > .ctx-wait')`, 30000);
+  // a widget the line and the worker both name is one row
+  const rows = await p.eval(`[...document.querySelectorAll('#play-ctx:not([hidden]) > li:not(.ctx-head)')].map((l) => l.firstChild?.textContent ?? '').filter(Boolean)`);
+  const twice = rows.filter((r, i) => rows.indexOf(r) < i);
   const bar = await p.eval(`(() => { const s = [...document.querySelectorAll('.pa-bar .pa-dd')].map((x) => x.dataset.labels.split('\\n')); return { size: s[0], family: s[1], color: !!document.querySelector('.pa-bar .pa-col') }; })()`);
   const at = await p.eval(rowAt);
+  bar.twice = twice;
   bar.moved = before && at ? at[1] - before[1] : null;
   if (at) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] }); await sleep(300); }
   bar.swatches = await p.eval(`document.querySelectorAll(${JSON.stringify(subSel)}).length`);
@@ -154,6 +158,7 @@ export async function menus(p, sc) {
   info.colors = { editor: ec, page: pc };
   // one color picker: the editor's Color ▸ draws the same swatches as the page's
   if (!(ec.swatches > 5) || ec.swatches !== pc.swatches) fails.push(`Color ▸ swatches: editor ${ec.swatches}, page ${pc.swatches}`);
+  if (ec.twice.length) fails.push(`the editor menu names ${ec.twice.join(', ')} twice`);
   for (const [n, c] of [['editor', ec], ['page', pc]]) if (c.moved) fails.push(`the ${n} menu's rows moved by ${c.moved} px when the worker answered`);
   // the bar: sizes in pt with Custom…, families with their face and Custom…, a color button; both menus alike
   for (const [n, c] of [['editor', ec], ['page', pc]]) {
