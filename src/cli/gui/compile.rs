@@ -766,50 +766,74 @@ fn prune(root: &Path) {
 /// alike, so the page keeps its image across builds. A font's new subset changes the key of every
 /// page using it, which only redraws. Empty where qpdf cannot read the PDF.
 pub fn pagekeys(pdf: &Path) -> Vec<String> {
-    use std::collections::{HashSet, hash_map::DefaultHasher};
-    use std::hash::{Hash, Hasher};
     let out = Command::new("qpdf")
         .args(["--json=2", "--json-key=qpdf", "--json-key=pages", "--json-stream-data=inline"])
         .arg(pdf)
         .arg("-")
         .output();
-    let Some(json) = out.ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()) else { return Vec::new() };
-    let objects = &json["qpdf"][1];
+    out.ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).map_or(Vec::new(), |json| keys_of(&json))
+}
+
+/// The page keys of qpdf's JSON. Every object is read once, however many pages reach it: a book's fonts read again
+/// for each of its pages took a minute.
+fn keys_of(json: &Value) -> Vec<String> {
+    use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
+    use std::hash::{Hash, Hasher};
     /// `N G R`: an indirect object's reference, as qpdf's JSON writes it.
     fn reference(v: &Value) -> Option<&str> {
         let s = v.as_str()?.strip_suffix(" R")?;
         s.split(' ').all(|n| n.parse::<u64>().is_ok()).then_some(v.as_str()?)
     }
-    fn walk<'a>(v: &'a Value, objects: &'a Value, seen: &mut HashSet<&'a str>, h: &mut DefaultHasher) {
-        if let Some(r) = reference(v) {
-            r.hash(h);
-            if seen.insert(r) {
-                walk(&objects[format!("obj:{r}")], objects, seen, h);
-            }
-            return;
-        }
+    /// Hashes `v` itself and collects the objects it names.
+    fn read<'a>(v: &'a Value, refs: &mut Vec<&'a str>, h: &mut DefaultHasher) {
         match v {
             Value::Object(map) => map.iter().filter(|(k, _)| *k != "/Parent").for_each(|(k, v)| {
                 k.hash(h);
-                walk(v, objects, seen, h);
+                read(v, refs, h);
             }),
-            Value::Array(items) => items.iter().for_each(|v| walk(v, objects, seen, h)),
+            Value::Array(items) => {
+                items.len().hash(h);
+                items.iter().for_each(|v| read(v, refs, h));
+            }
+            Value::String(s) => {
+                s.hash(h);
+                refs.extend(reference(v));
+            }
             other => other.to_string().hash(h),
         }
     }
+    let objects = &json["qpdf"][1];
+    let object = |r: &str| &objects[format!("obj:{r}")];
+    let is_page = |r: &str| object(r)["value"]["/Type"] == "/Page";
+    let mut known: HashMap<&str, (u64, Vec<&str>)> = HashMap::new();
     let pages = json["pages"].as_array().into_iter().flatten();
     pages
         .map(|page| {
-            let (mut h, mut seen) = (DefaultHasher::new(), HashSet::new());
-            walk(&page["object"], objects, &mut seen, &mut h);
+            let (mut h, mut todo) = (DefaultHasher::new(), Vec::new());
+            let own = reference(&page["object"]);
+            todo.extend(own);
             // what the page inherits: the nearest ancestor's, as a reader takes it
             for key in ["/Resources", "/MediaBox", "/CropBox", "/Rotate"] {
-                let mut node = reference(&page["object"]).map(|r| &objects[format!("obj:{r}")]["value"]);
+                let mut node = own.map(|r| &object(r)["value"]);
                 while let Some(n) = node.filter(|n| n.get(key).is_none()) {
-                    node = n.get("/Parent").and_then(reference).map(|r| &objects[format!("obj:{r}")]["value"]);
+                    node = n.get("/Parent").and_then(reference).map(|r| &object(r)["value"]);
                 }
                 key.hash(&mut h);
-                walk(node.and_then(|n| n.get(key)).unwrap_or(&Value::Null), objects, &mut seen, &mut h);
+                read(node.and_then(|n| n.get(key)).unwrap_or(&Value::Null), &mut todo, &mut h);
+            }
+            let mut seen = HashSet::new();
+            while let Some(r) = todo.pop() {
+                // a link's target page is not drawn here
+                if !seen.insert(r) || own != Some(r) && is_page(r) {
+                    continue;
+                }
+                let (hash, refs) = known.entry(r).or_insert_with(|| {
+                    let (mut h, mut refs) = (DefaultHasher::new(), Vec::new());
+                    read(object(r), &mut refs, &mut h);
+                    (h.finish(), refs)
+                });
+                (r, *hash).hash(&mut h);
+                todo.extend(refs.iter());
             }
             format!("{:016x}", h.finish())
         })
@@ -829,6 +853,40 @@ fn pagelabels(pdf: &Path) -> Value {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    /// A page's key follows what it draws: its own text, a font, an inherited size, never a page it links to. Every page
+    /// of a book read all its fonts again, so a build of 448 pages stood for a minute after its PDF was done. The
+    /// bound on the time is far above what one read of each object takes and far below one per page.
+    #[test]
+    fn page_keys_read_each_object_once() {
+        let font = "QUJD".repeat(50_000);
+        let pdf = |text: &str, font: &str, size: u32, pages: usize| {
+            let mut objects = serde_json::Map::new();
+            objects.insert("obj:1 0 R".into(), json!({ "value": { "/Type": "/Pages", "/MediaBox": [0, 0, size, 9] } }));
+            objects.insert("obj:2 0 R".into(), json!({ "stream": { "data": font } }));
+            for i in 0..pages {
+                let next = format!("{} 0 R", 10 + 2 * ((i + 1) % pages));
+                let body = if i == 1 { text.to_string() } else { format!("page {i}") };
+                let page = json!({ "/Type": "/Page", "/Parent": "1 0 R", "/Contents": format!("{} 0 R", 11 + 2 * i),
+                    "/Resources": { "/Font": "2 0 R" }, "/Annots": [{ "/Dest": [next, "/Fit"] }] });
+                objects.insert(format!("obj:{} 0 R", 10 + 2 * i), json!({ "value": page }));
+                objects.insert(format!("obj:{} 0 R", 11 + 2 * i), json!({ "stream": { "data": body } }));
+            }
+            let pages: Vec<Value> = (0..pages).map(|i| json!({ "object": format!("{} 0 R", 10 + 2 * i) })).collect();
+            json!({ "pages": pages, "qpdf": [{}, objects] })
+        };
+        let old = keys_of(&pdf("a", &font, 9, 3));
+        assert_eq!(old, keys_of(&pdf("a", &font, 9, 3)));
+        assert_eq!(old.iter().collect::<std::collections::HashSet<_>>().len(), old.len());
+        let changed = |new: Vec<String>| old.iter().zip(&new).map(|(a, b)| a != b).collect::<Vec<_>>();
+        assert_eq!(changed(keys_of(&pdf("b", &font, 9, 3))), [false, true, false]);
+        assert_eq!(changed(keys_of(&pdf("a", "QUJE", 9, 3))), [true; 3]);
+        assert_eq!(changed(keys_of(&pdf("a", &font, 8, 3))), [true; 3]);
+        let book = pdf("a", &font, 9, 2000);
+        let started = std::time::Instant::now();
+        assert_eq!(keys_of(&book).len(), 2000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
     /// A `satex compile` killed by a signal has no exit code: the answer names the signal, so the page
     /// never prints "exit undefined". A finished build, or one a TeX error explains, needs no extra error.
     #[cfg(unix)]

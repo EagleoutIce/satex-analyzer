@@ -717,40 +717,58 @@ fn a_run_by_hand_never_waits_on_the_warm_engines_pipe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a warm engine no build took is ended after its minute, even when its build
-/// directory is gone. Pins the reaper giving up once the engine's record vanished with a removed
-/// `.satex-build` (bug 2026-11-26: test builds left pdflatex waiting on its pipe for days). The
-/// engine here is `cat` waiting in the open of the pipe, as pdfTeX does.
+/// Intuition: a warm engine no build took is ended after its minute, even when its build directory is gone, and
+/// takes the recorder's file with it. Pins the reaper giving up once the engine's record vanished with a removed
+/// `.satex-build` (test builds left pdflatex waiting on its pipe for days), and a thousand `hello⟨pid⟩.fls` of ended
+/// engines copied with every build of `satex gui`. `cat` waits in the open of the pipe, as pdfTeX does.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_warm_engine_whose_build_directory_is_removed_still_ends() {
-    if satex::project::paths::which("mkfifo").is_err() || satex::project::paths::which("cat").is_err() {
+    if !crate::support::installed() {
         return;
     }
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-warm-orphan"));
-    let keep = dir.join(".satex-build");
+    let (keep, out) = (dir.join("keep"), dir.join("out"));
     let warm = keep.join("warm");
     std::fs::create_dir_all(&warm).unwrap();
-    let pipe = warm.join("main.tex");
+    std::fs::create_dir_all(&out).unwrap();
+    let pipe = warm.join("pipe");
     assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-    let mut engine = std::process::Command::new("cat").arg(&pipe).current_dir(&dir).spawn().unwrap();
-    let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60;
-    let record = format!("{}\n{minute}\n\ncat\n{}\n", engine.id(), pipe.display());
-    std::fs::write(warm.join("engine"), record).unwrap();
+    let command = format!("cat\n--\n{}\n-output-directory={}", pipe.display(), out.display());
+    std::fs::write(warm.join("spec"), format!("{}\n0\n{command}", dir.display())).unwrap();
     let mut reaper = crate::support::satex().arg("--warm-reap").arg(&keep).spawn().unwrap();
+    let engine = warm_engine(&warm);
+    // the recorder's first file, and a document's own, which ends in the same digits
+    let (left, own) = (out.join(format!("hello{engine}.fls")), out.join(format!("notes1{engine}.fls")));
+    std::fs::write(&left, "PWD x\n").unwrap();
+    std::fs::write(&own, "PWD x\n").unwrap();
     // the reaper has read the record before its keep goes
     std::thread::sleep(std::time::Duration::from_millis(500));
-    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&keep).unwrap();
     let deadline = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(70));
-    while engine.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    let ended = engine.try_wait().unwrap().is_some();
-    if !ended {
-        let _ = engine.kill();
-    }
+    let ended = loop {
+        match reaper.try_wait().unwrap() {
+            Some(_) => break true,
+            None if std::time::Instant::now() > deadline => break false,
+            None => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    };
+    // the engine dies with its reaper
+    let _ = reaper.kill();
     let _ = reaper.wait();
-    assert!(ended, "the engine outlived its minute");
+    assert!(ended, "the engine {engine} outlived its minute");
+    assert!(!left.exists() && own.exists(), "the recorder's file of the ended engine stays, or a document's went");
+}
+
+/// The process the reaper of `warm` started.
+#[cfg(target_os = "linux")]
+fn warm_engine(warm: &std::path::Path) -> u32 {
+    loop {
+        match std::fs::read_to_string(warm.join("engine")).ok().and_then(|t| t.lines().next()?.parse().ok()) {
+            Some(pid) => break pid,
+            None => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    }
 }
 
 /// memoize in satex's own build: memoize extracts nothing (`extract=no` before the document),
@@ -1389,12 +1407,7 @@ fn a_warm_engine_dies_with_its_reaper() {
     // `cat` blocks in the open of the pipe, as the engine does
     std::fs::write(warm.join("spec"), format!("{}\n0\ncat\n{}", dir.display(), pipe.display())).unwrap();
     let mut reaper = crate::support::satex().arg("--warm-reap").arg(dir.join("keep")).spawn().unwrap();
-    let engine = loop {
-        match std::fs::read_to_string(warm.join("engine")).ok().and_then(|t| t.lines().next()?.parse::<u32>().ok()) {
-            Some(pid) => break pid,
-            None => std::thread::sleep(std::time::Duration::from_millis(10)),
-        }
-    };
+    let engine = warm_engine(&warm);
     let alive = || std::fs::read_to_string(format!("/proc/{engine}/stat")).is_ok_and(|s| !s.contains(") Z "));
     assert!(alive(), "the engine runs while its reaper does");
     reaper.kill().unwrap();

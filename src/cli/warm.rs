@@ -132,6 +132,20 @@ pub fn reap(keep: &Path) {
     }
     // a taken engine runs on: this process stays its parent until it ends
     let _ = child.wait();
+    unrecorded(&r);
+}
+
+/// Removes the recorder's first file (`⟨program⟩⟨pid⟩.fls`) of the ended engine `r`. An engine that reads its document
+/// renames it, one stopped while it waits leaves it: a thousand piled up, copied with every build.
+fn unrecorded(r: &Record) {
+    let out = r.command.iter().find_map(|a| a.strip_prefix("-output-directory="));
+    let tail = format!("{}.fls", r.pid);
+    for entry in out.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.strip_suffix(&tail).is_some_and(|program| !program.ends_with(|c: char| c.is_ascii_digit())) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The engine of `keep`'s spec, started here: its record written, its parent this process.
