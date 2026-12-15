@@ -168,3 +168,28 @@ fn a_missing_package_is_added_once() {
     lines.dedup();
     assert_eq!(lines.len(), all, "{text}");
 }
+
+/// Intuition: in a dependency file, the lines from `package NAME` on belong to another package.
+/// Pins: `--fix` appended the document's missing package at the end of the file, under that one.
+#[test]
+fn a_missing_package_is_added_before_another_packages_lines() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-depp-sections"));
+    std::fs::write(dir.join("DEPENDS.txt"), "hard latex\npackage other\nhard foo\n").unwrap();
+    std::fs::write(
+        dir.join("doc.tex"),
+        "\\documentclass{article}\n\\usepackage{depp}\n\\usepackage{graphicx}\n\\begin{document}x\\end{document}\n",
+    )
+    .unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "doc.tex", "--fix", "--filter", "code=missing-dependency"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let text = std::fs::read_to_string(dir.join("DEPENDS.txt")).unwrap();
+    let (own, other) = text.split_once("package other").unwrap();
+    assert!(own.contains("hard graphics\n"), "{text}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(other, "\nhard foo\n", "{text}");
+}

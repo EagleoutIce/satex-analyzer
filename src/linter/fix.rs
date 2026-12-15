@@ -950,6 +950,13 @@ impl<'a> Edits<'a> {
             Some(directive) => format!("{directive} {package}\n"),
             None => format!("{package}\n"),
         };
+        // the project's own entries end where a `package` line starts another package's
+        let other =
+            (1..=text.line_count() as u32).find(|&n| words(text.line(n)).first().is_some_and(|(_, w)| *w == "package"));
+        if let Some(n) = other {
+            let at = Pos::new(n, 1);
+            return Some(vec![Edit { path, start: at, end: at, replacement: line }]);
+        }
         let at = text.end();
         let replacement = match text.body().is_empty() || text.body().ends_with('\n') {
             true => line,
