@@ -54,6 +54,25 @@ fn a_build_without_tex_on_the_path_says_so() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a read-only project folder cannot hold the build's keep, and the error says what
+/// failed. Bug pinned: it was the bare `<dir>/.satex-build: Permission denied`.
+#[test]
+fn a_read_only_folder_says_what_it_could_not_create() {
+    use std::os::unix::fs::PermissionsExt;
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-compile-readonly-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("doc.tex"), "\\documentclass{article}\n\\begin{document}\nA\n\\end{document}\n").unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let out = crate::support::satex().args(["compile", "-f", "doc.tex"]).current_dir(&dir).output().unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("cannot create ") && stderr.contains(".satex-build: Permission denied"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A plain TeX file (`% !TeX program = tex`) is built with the plain format by pdfTeX, not
 /// with latexmk's LaTeX: the playground's leapyear example and its slices.
 #[test]
@@ -1351,4 +1370,38 @@ fn a_build_resumed_from_a_snapshot_writes_what_a_fresh_build_writes() {
             "a holder keeps the caller's descriptor"
         );
     }
+}
+
+/// Intuition: a warm engine waits in the open of a named pipe, and only its reaper ends it. The
+/// engine is the reaper's child and dies with it. Bug pinned: the reaper killed by SIGKILL (a test
+/// run's cleanup) left its engine in the open for days.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_warm_engine_dies_with_its_reaper() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-warm-owner"));
+    let warm = dir.join("keep").join("warm");
+    std::fs::create_dir_all(&warm).unwrap();
+    let pipe = warm.join("pipe");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    // `cat` blocks in the open of the pipe, as the engine does
+    std::fs::write(warm.join("spec"), format!("{}\n0\ncat\n{}", dir.display(), pipe.display())).unwrap();
+    let mut reaper = crate::support::satex().arg("--warm-reap").arg(dir.join("keep")).spawn().unwrap();
+    let engine = loop {
+        match std::fs::read_to_string(warm.join("engine")).ok().and_then(|t| t.lines().next()?.parse::<u32>().ok()) {
+            Some(pid) => break pid,
+            None => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    };
+    let alive = || std::fs::read_to_string(format!("/proc/{engine}/stat")).is_ok_and(|s| !s.contains(") Z "));
+    assert!(alive(), "the engine runs while its reaper does");
+    reaper.kill().unwrap();
+    reaper.wait().unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while alive() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!alive(), "the engine {engine} outlived its reaper");
 }

@@ -811,7 +811,7 @@ fn own(
     let (passes, clock, memoize) = (c.passes, c.clock.as_str(), c.memoize);
     let started = std::time::Instant::now();
     let keep = at.join(KEEP);
-    std::fs::create_dir_all(&keep).map_err(|e| format!("{}: {e}", keep.display()))?;
+    std::fs::create_dir_all(&keep).map_err(|e| format!("cannot create {}: {e}", keep.display()))?;
     let mut args = vec!["-interaction=nonstopmode".to_string(), "-file-line-error".into(), SYNCTEX.into()];
     // the .fls names every file a pass reads and writes, for `current`
     args.push("-recorder".into());
@@ -2018,7 +2018,7 @@ fn open_viewer(viewer: &str, pdf: &Path) {
 /// directory run one after the other, as two engines writing the same `.aux` and `.synctex` would
 /// break each other's. The lock goes with the process, so a killed build never leaves one behind.
 fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
-    std::fs::create_dir_all(keep).map_err(|e| format!("{}: {e}", keep.display()))?;
+    std::fs::create_dir_all(keep).map_err(|e| format!("cannot create {}: {e}", keep.display()))?;
     let path = keep.join(format!("{job}.lock"));
     let file = std::fs::File::options()
         .create(true)
