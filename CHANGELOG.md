@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **Math symbols show as their characters.** `\sqcup`, `\sqcap` and most AMS symbols were drawn as a box in the formula hover and the Typeset view. Every glyph of the standard math fonts has a character now.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects

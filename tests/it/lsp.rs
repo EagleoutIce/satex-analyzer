@@ -4624,6 +4624,20 @@ fn hovering_inline_math_shows_the_formula_set() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// A symbol of the kernel's math fonts and of the AMS ones shows as its character in the formula the
+/// run set, never as the missing-glyph box. Pins `\sqcup` and `\sqcap` (cmsy slots 0x74, 0x75, missing
+/// from the default symbol table) drawn as a box in the hover and the Typeset view, and an AMS symbol
+/// (`\lessdot`, msbm) whose family number the document decides.
+#[test]
+fn hovering_a_formula_shows_every_font_symbol() {
+    let text = "\\documentclass{article}\n\\usepackage{amssymb}\n\\begin{document}\n$p \\sqcup q \\sqcap r \\lessdot s \\circlearrowleft t \\mathbb{R}$\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("math-symbols", text, &[]);
+    let md = hover_md(&at(&mut server, &uri, "textDocument/hover", 3, col(text, 3, "sqcup", 1)));
+    assert!(md.contains("`p⊔q⊓r⋖s↺tℝ`"), "{md}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// Keys of a keyval family (graphicx's `Gin`) show their docs on hover, with or without a value.
 #[test]
 fn hovering_a_graphics_key_shows_it() {

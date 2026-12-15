@@ -1703,7 +1703,8 @@ pub struct Conventions {
     /// "Function and variable names"): offered when such a name is typed.
     pub signatures: std::collections::BTreeMap<String, String>,
     /// The character the typeset view shows for a math font slot, keyed `family * 256 + slot`
-    /// (0 OT1, 1 OML, 2 OMS, 3 OMX): what `fontmath.ltx`'s `\DeclareMathSymbol`s draw there, as Unicode.
+    /// (0 OT1, 1 OML, 2 OMS, 3 OMX, 14 msam, 15 msbm: the AMS fonts take whatever family is free, the
+    /// run renames theirs): what `fontmath.ltx`'s and the AMS packages' `\DeclareMathSymbol`s draw there.
     pub math_symbols: std::collections::BTreeMap<u32, char>,
     pub ties: Ties,
     pub quotes: Quotes,
@@ -1968,6 +1969,19 @@ impl Conventions {
     }
 }
 
+/// [`Conventions::math_symbols`]'s default: every slot of cmr, cmmi, cmsy, cmex, msam and msbm
+/// (`scripts/gen-math-symbols.py` writes the file from the kernel's `\DeclareMathSymbol`s and
+/// unicode-math's table).
+pub fn default_math_symbols() -> std::collections::BTreeMap<u32, char> {
+    include_str!("math_symbols.txt")
+        .lines()
+        .filter_map(|l| {
+            let (key, c) = l.split_once(' ')?;
+            Some((u32::from_str_radix(key, 16).ok()?, char::from_u32(u32::from_str_radix(c, 16).ok()?)?))
+        })
+        .collect()
+}
+
 impl Default for Conventions {
     fn default() -> Conventions {
         let signatures = [
@@ -1999,129 +2013,7 @@ impl Default for Conventions {
             .into_iter()
             .flat_map(|d| [d.to_string(), format!("{d} end")])
             .collect(),
-            math_symbols: [
-                (0x000, 'Γ'),
-                (0x001, 'Δ'),
-                (0x002, 'Θ'),
-                (0x003, 'Λ'),
-                (0x004, 'Ξ'),
-                (0x005, 'Π'),
-                (0x006, 'Σ'),
-                (0x007, 'Υ'),
-                (0x008, 'Φ'),
-                (0x009, 'Ψ'),
-                (0x00a, 'Ω'),
-                (0x10b, 'α'),
-                (0x10c, 'β'),
-                (0x10d, 'γ'),
-                (0x10e, 'δ'),
-                (0x10f, 'ϵ'),
-                (0x110, 'ζ'),
-                (0x111, 'η'),
-                (0x112, 'θ'),
-                (0x113, 'ι'),
-                (0x114, 'κ'),
-                (0x115, 'λ'),
-                (0x116, 'μ'),
-                (0x117, 'ν'),
-                (0x118, 'ξ'),
-                (0x119, 'π'),
-                (0x11a, 'ρ'),
-                (0x11b, 'σ'),
-                (0x11c, 'τ'),
-                (0x11d, 'υ'),
-                (0x11e, 'ϕ'),
-                (0x11f, 'χ'),
-                (0x120, 'ψ'),
-                (0x121, 'ω'),
-                (0x122, 'ε'),
-                (0x123, 'ϑ'),
-                (0x124, 'ϖ'),
-                (0x125, 'ϱ'),
-                (0x126, 'ς'),
-                (0x127, 'φ'),
-                (0x200, '−'),
-                (0x201, '·'),
-                (0x202, '×'),
-                (0x203, '∗'),
-                (0x204, '÷'),
-                (0x206, '±'),
-                (0x207, '∓'),
-                (0x208, '⊕'),
-                (0x209, '⊖'),
-                (0x20a, '⊗'),
-                (0x20b, '⊘'),
-                (0x20c, '⊙'),
-                (0x20e, '∘'),
-                (0x20f, '•'),
-                (0x211, '≡'),
-                (0x212, '⊆'),
-                (0x213, '⊇'),
-                (0x214, '≤'),
-                (0x215, '≥'),
-                (0x218, '∼'),
-                (0x219, '≈'),
-                (0x21a, '⊂'),
-                (0x21b, '⊃'),
-                (0x21c, '≪'),
-                (0x21d, '≫'),
-                (0x220, '←'),
-                (0x221, '→'),
-                (0x222, '↑'),
-                (0x223, '↓'),
-                (0x224, '↔'),
-                (0x230, '′'),
-                (0x231, '∞'),
-                (0x232, '∈'),
-                (0x233, '∋'),
-                (0x234, '△'),
-                (0x238, '∀'),
-                (0x239, '∃'),
-                (0x23a, '¬'),
-                (0x23b, '∅'),
-                (0x240, 'ℵ'),
-                (0x25b, '∪'),
-                (0x25c, '∩'),
-                (0x25e, '∧'),
-                (0x25f, '∨'),
-                (0x266, '{'),
-                (0x267, '}'),
-                (0x268, '⟨'),
-                (0x269, '⟩'),
-                (0x26a, '|'),
-                (0x26b, '‖'),
-                (0x272, '∇'),
-                (0x348, '∮'),
-                (0x349, '∮'),
-                (0x34a, '⨀'),
-                (0x34b, '⨀'),
-                (0x34c, '⨁'),
-                (0x34d, '⨁'),
-                (0x34e, '⨂'),
-                (0x34f, '⨂'),
-                (0x350, '∑'),
-                (0x351, '∏'),
-                (0x352, '∫'),
-                (0x353, '⋃'),
-                (0x354, '⋂'),
-                (0x355, '⨄'),
-                (0x356, '⋀'),
-                (0x357, '⋁'),
-                (0x358, '∑'),
-                (0x359, '∏'),
-                (0x35a, '∫'),
-                (0x35b, '⋃'),
-                (0x35c, '⋂'),
-                (0x35d, '⨄'),
-                (0x35e, '⋀'),
-                (0x35f, '⋁'),
-                (0x360, '∐'),
-                (0x361, '∐'),
-            ]
-            .into_iter()
-            // OMS's capitals are calligraphic (`\mathcal`)
-            .chain(('A'..='Z').zip("𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵".chars()).map(|(l, c)| (0x200 + l as u32, c)))
-            .collect(),
+            math_symbols: default_math_symbols(),
             signatures: signatures.into_iter().map(|(k, v)| (k.into(), v.into())).collect(),
             ties: Ties::default(),
             quotes: Quotes::default(),

@@ -536,3 +536,31 @@ fn luatex_font_parameters_and_name_are_known() {
     );
     assert_eq!(out, "[lmroman10-regular]:+tlig; at 10.0pt,3.33pt,10.0pt,x,neg");
 }
+
+/// Every glyph of the math fonts the kernel and the AMS packages load (cmr, cmmi, cmsy, cmex, msam, msbm)
+/// has a character in the default symbol table the typeset view and the formula hover draw by. A text
+/// font's ASCII slot may stand for itself. Pins `\sqcup` (cmsy slot 0x74) drawn as a missing-glyph box:
+/// the table had 130 of the fonts' 600 glyphs.
+#[test]
+fn every_glyph_of_the_math_fonts_has_a_character() {
+    if !installed() {
+        return;
+    }
+    let table = satex::project::config::default_math_symbols();
+    let mut missing = Vec::new();
+    for (font, family) in [("cmr10", 0u32), ("cmmi10", 1), ("cmsy10", 2), ("cmex10", 3), ("msam10", 14), ("msbm10", 15)]
+    {
+        let out = std::process::Command::new("kpsewhich").arg(format!("{font}.tfm")).output().unwrap();
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let metrics = satex::engine::tfm::load(std::path::Path::new(&path)).unwrap_or_else(|| panic!("{font}.tfm"));
+        let (first, last) = metrics.char_range();
+        for slot in first..=last {
+            let slot = slot as u32;
+            let ascii = family < 2 && (33..127).contains(&slot);
+            if metrics.has_char(slot) && !ascii && !table.contains_key(&(family * 256 + slot)) {
+                missing.push(format!("{font}:{slot:#x}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "no character for {missing:?}");
+}

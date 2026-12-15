@@ -1859,7 +1859,7 @@ pub fn page(m: &mut Machine, span: Span) {
 
 /// A math atom of math code `code` (`\\mathchar`, a `\\mathchardef` constant, `\\delimiter`'s
 /// small variant): its slot as the character when the family is a text font's (0, 1), else a
-/// placeholder the typeset view replaces by the glyph it knows for the code.
+/// placeholder the symbol table replaces by the glyph it knows for the code.
 pub fn math_atom(m: &mut Machine, code: i64, span: Span) {
     if m.package().is_some() || m.reading_format() || m.in_nullfont() {
         return;
@@ -2011,6 +2011,23 @@ fn flush(m: &mut Machine, run: Option<Run>) {
     });
 }
 
+/// The AMS symbol fonts have no fixed family (amssymb takes the next free one): a math code in
+/// the family `\textfont` gives msam or msbm becomes family 14 or 15, where the symbol table
+/// ([`crate::project::config::Conventions::math_symbols`]) keeps them.
+fn ams_family(m: &mut Machine, code: i64) -> i64 {
+    let fam = (code >> 8) & 0xf;
+    if fam < 4 {
+        return code;
+    }
+    let textfont = m.intern("textfont");
+    let name = m.family_font(textfont, fam).and_then(|f| m.font_name(f)).unwrap_or_default();
+    match name.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        "msam" => (code & !0xf00) | (14 << 8),
+        "msbm" => (code & !0xf00) | (15 << 8),
+        _ => code,
+    }
+}
+
 /// Add `c` to [`crate::analysis::facts::Text`], the characters the document set in
 /// order. A character is `broken` from the one before it when something
 /// that is not a character came between them, or the two don't stand side
@@ -2062,6 +2079,7 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
             _ => v,
         }
     });
+    let code = code.map(|v| ams_family(m, v));
     let starts = {
         let text = &m.out.facts.text;
         let at = text.at.len() as u32;
