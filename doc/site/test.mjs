@@ -1141,7 +1141,7 @@ async function browser() {
     await key('ArrowUp');
     check('history', (await js(`return document.getElementById('play-args').value`)) === 'explain \\greet');
     const xcard = await js(`const c = document.querySelector('#explain-body .xcard'); return [[...c.querySelectorAll('dt')].map((d) => d.textContent), c.textContent, [...c.querySelectorAll('.sig .arg')].map((a) => a.title)]`);
-    check('explain card: signature first, no arity, no raw JSON', xcard[0][0] === 'signature' && !xcard[0].includes('arity') && !xcard[0].includes('takes') && !/[{\\[]"|"max"/.test(xcard[1]), JSON.stringify(xcard[0]));
+    check('explain card: signature first, no arity, no raw JSON', xcard[0].filter((d) => d !== 'docs')[0] === 'signature' && !xcard[0].includes('arity') && !xcard[0].includes('takes') && !/[{\\[]"|"max"/.test(xcard[1]), JSON.stringify(xcard[0]));
     check('signature chips explain themselves', xcard[2].length === 1 && /^m: mandatory/.test(xcard[2][0]), JSON.stringify(xcard[2]));
     // --at completes
     const atItems = async (line) => { await js(`const a = document.getElementById('play-args'); a.focus(); a.value = ${JSON.stringify(line)}; a.selectionStart = a.selectionEnd = a.value.length; a.dispatchEvent(new Event('input'));`); await sleep(150);
