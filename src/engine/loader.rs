@@ -376,11 +376,16 @@ fn candidates(name: &str, kind: LoadKind) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::with_capacity(4);
     // `.tex`, LaTeX's empty file for a Return at a missing file's prompt, has no extension to `Path`.
     let dotted = Path::new(name).file_name().is_some_and(|f| f.as_encoded_bytes().first() == Some(&b'.'));
-    if dotted || Path::new(name).extension().is_some() {
+    let whole = dotted || Path::new(name).extension().is_some();
+    if whole {
         candidates.push(name.to_string());
     }
     for extension in extensions(kind) {
         candidates.push(format!("{name}.{extension}"));
+    }
+    // `\input{notes}` reads `notes` where no `notes.tex` is (kpathsea, `try_std_extension_first`)
+    if !whole && kind == LoadKind::Input && !name.is_empty() {
+        candidates.insert(1, name.to_string());
     }
     candidates
 }
@@ -394,6 +399,15 @@ mod tests {
     #[test]
     fn a_name_that_is_only_an_extension_is_itself_a_candidate() {
         assert_eq!(candidates(".tex", LoadKind::Input)[0], ".tex");
+    }
+
+    /// A file without an extension is read as TeX reads it, after the one with `.tex`. Pins `\\input{/etc/hosts}`
+    /// and `\\input{notes}` reported as not installed, so what the file holds stayed unread. A package has its `.sty`.
+    #[test]
+    fn a_name_without_an_extension_is_read_after_its_tex_file() {
+        assert_eq!(candidates("notes", LoadKind::Input)[..2], ["notes.tex", "notes"]);
+        assert_eq!(candidates("notes.txt", LoadKind::Input)[0], "notes.txt");
+        assert!(!candidates("notes", LoadKind::Package).contains(&"notes".to_string()));
     }
 
     fn scratch(name: &str) -> PathBuf {
