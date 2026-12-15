@@ -19,18 +19,27 @@ declare global {
 }
 (() => {
   // TeX's units in pt (TeXbook p. 57); `opts.per` (sp per unit, the server's table) wins
-  const PT: Record<string, number> = { pt: 1, pc: 12, in: 72.27, bp: 72.27 / 72, cm: 72.27 / 2.54, mm: 7.227 / 2.54, dd: 1238 / 1157, cc: 12 * 1238 / 1157, sp: 1 / 65536 };
+  const PT: Record<string, number> = { pt: 1, pc: 12, in: 72.27, bp: 72.27 / 72, cm: 72.27 / 2.54, mm: 7.227 / 2.54, dd: 1238 / 1157, cc: 12 * 1238 / 1157, sp: 1 / 65536, px: 72.27 / 72 };
+  // TeX's largest dimension, 2^30 - 1 sp
+  const MAX = (2 ** 30 - 1) / 65536;
   const SP = 65536;
-  const RE = /^\s*([-+]?)\s*(\d+\.?\d*|\.\d+)?\s*(pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu|px|\\[A-Za-z@]+)?\s*$/;
+  // signs stack (`--2cm`), a comma is a decimal point, units ignore case and `true` (`1,5TRUEcm`), as TeX reads them
+  const RE = /^\s*([-+\s]*)(\d+[.,]?\d*|[.,]\d+)?\s*((?:true)?(?:pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu|px)|\\[A-Za-z@]+)?\s*$/i;
   const MESSAGE = 'a length: a number and a unit (2cm, 0.5\\linewidth)';
   /** A length as typed: `{n, unit}` (`1.5in`, `0.5\linewidth`, `-\textwidth` is -1), a bare number has unit ''; else null. */
   const parts = (text: unknown) => {
     const m = RE.exec(String(text));
     if (!m || (m[2] == null && !m[3]?.startsWith('\\'))) return null;
-    return { n: (m[1] === '-' ? -1 : 1) * (m[2] == null ? 1 : Number(m[2])), unit: m[3] ?? '' };
+    const neg = (m[1]!.match(/-/g)?.length ?? 0) % 2 === 1, u = m[3] ?? '';
+    return { n: (neg ? -1 : 1) * (m[2] == null ? 1 : Number(m[2].replace(',', '.'))), unit: u.startsWith('\\') ? u : u.toLowerCase().replace(/^true/, '') };
   };
   /** What is wrong with `text` as a length, else ''. Empty is none yet. */
-  const check = (text: unknown) => !String(text).trim() || parts(text)?.unit ? '' : MESSAGE;
+  const check = (text: unknown) => {
+    const p = parts(text);
+    if (!String(text).trim()) return '';
+    if (!p?.unit) return MESSAGE;
+    return PT[p.unit] && Math.abs(p.n) * PT[p.unit]! > MAX ? 'too large: TeX stops at 16383.99998pt' : '';
+  };
   const factor = (unit: string, per?: Record<string, number>): number | null => per?.[unit] ?? (PT[unit] ? PT[unit] * SP : null);
   /**
    * The length in sp, else null: `opts.dflt` is the unit of a bare number, `opts.per` the sp of each unit,

@@ -250,6 +250,19 @@ test("TeX lengths (lengths.js)", async () => {
   assert.ok(Math.abs(L.to('1in', 'cm') - 2.54) < 1e-9);
 });
 
+// Lengths as TeX reads them. Intuition: `12PT`, `1,5cm`, `1truecm` and `--2cm` are all valid input to TeX, and a dimension above
+// 16383.99998pt is an error there. The widgets rejected the first four and let a huge number through to the document.
+test("TeX lengths as TeX reads them (case, comma, true, signs, maximum, px)", async () => {
+  const L = self.satexLengths;
+  assert.deepEqual([L.parts('12PT'), L.parts('1,5cm'), L.parts('1truecm'), L.parts('--2cm'), L.parts('+-2cm'), L.parts('\\LineWidth')],
+    [{ n: 12, unit: 'pt' }, { n: 1.5, unit: 'cm' }, { n: 1, unit: 'cm' }, { n: 2, unit: 'cm' }, { n: -2, unit: 'cm' }, { n: 1, unit: '\\LineWidth' }]);
+  assert.equal(L.parts('1true'), null, 'true needs its unit');
+  assert.equal(L.check('16383pt'), '');
+  assert.match(L.check('99999999999999999999pt'), /too large/);
+  assert.match(L.check('600cm'), /too large/);
+  assert.equal(L.sp('1px'), Math.round(72.27 / 72 * 65536), 'px is 1bp');
+});
+
 // The filters every manager shares (views.js `passes`): chips of one group are alternatives, groups narrow, words narrow.
 // Intuition: the glossary's "acronym" and "entry" chips are two answers to one question, so picking both shows both; "used" is another
 // question and narrows. Before, the bibliography alone had this rule inline and the glossary and index had no chips at all.

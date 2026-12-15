@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **Length fields read units as TeX does.** `12PT`, `1,5cm`, `1truecm` and `--2cm` were refused, `px` had no size and a length past TeX's 16383.99998pt passed.
+
 ## v0.2.8 (2026-12-14)
 
 ### Documents of others
