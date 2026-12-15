@@ -850,13 +850,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let (deep, other) = (dir.join("tex/latex/a/b/x.sty"), dir.join("tex/generic/c/x.sty"));
         [&deep, &other].iter().for_each(|f| std::fs::create_dir_all(f.parent().unwrap()).unwrap());
+        // a folder's time moves with the system's clock, whose ticks are up to 16 ms apart
+        let tick = || std::thread::sleep(std::time::Duration::from_millis(50));
         let look = || discover(&Request { roots: vec![dir.clone()], ..Request::default() });
         let first = look();
         assert!(first.get("x.sty").is_none() && Arc::ptr_eq(&first.index, &look().index));
+        tick();
         std::fs::write(&other, "").unwrap();
         assert_eq!(look().get("x.sty").as_ref(), Some(&other));
+        tick();
         std::fs::write(&deep, "").unwrap();
         assert_eq!(look().get("x.sty").as_ref(), Some(&deep));
+        tick();
         std::fs::remove_file(&deep).unwrap();
         assert_eq!(look().get("x.sty").as_ref(), Some(&other));
         let _ = std::fs::remove_dir_all(&dir);

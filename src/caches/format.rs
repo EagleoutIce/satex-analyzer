@@ -782,12 +782,12 @@ static IN_USE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::fs::Fil
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Mark a cache as just used, for [`prune_caches`]' least-recently-used order,
-/// and as in use by this process ([`IN_USE`]). A cache stored anew is another
-/// file under the same name: the mark moves to it.
+/// and as in use by this process ([`IN_USE`], [`in_use_mark`]). A cache stored anew is
+/// another file under the same name: the mark moves to it.
 pub(crate) fn touch(path: &Path) {
-    // (read too: Windows locks no file opened to append only)
-    let Ok(file) = std::fs::File::options().read(true).append(true).open(path) else { return };
-    let _ = file.set_modified(std::time::SystemTime::now());
+    let Ok(cache) = std::fs::File::options().append(true).open(path) else { return };
+    let _ = cache.set_modified(std::time::SystemTime::now());
+    let Some(file) = in_use_mark(path, true, cache) else { return };
     // Where the file system has no locks (the browser's) no other process prunes.
     let _ = file.try_lock_shared();
     IN_USE.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), file);
@@ -795,8 +795,20 @@ pub(crate) fn touch(path: &Path) {
 
 /// Whether some process runs on the cache at `path` ([`touch`]): its file is locked.
 fn in_use(path: &Path) -> bool {
-    let Ok(file) = std::fs::File::options().read(true).append(true).open(path) else { return false };
-    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    let Ok(cache) = std::fs::File::options().append(true).open(path) else { return false };
+    in_use_mark(path, false, cache)
+        .is_some_and(|mark| matches!(mark.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+/// The file whose lock says that `cache`, open from `path`, is in use: the cache itself, and a file
+/// beside it on Windows, where nothing writes to a locked file. [`prune_caches`] drops that one
+/// with the locks nothing holds. `None`: there is none, and `create` does not ask for one.
+fn in_use_mark(path: &Path, create: bool, cache: std::fs::File) -> Option<std::fs::File> {
+    if !cfg!(windows) {
+        return Some(cache);
+    }
+    let beside = path.with_extension("used.lock");
+    std::fs::File::options().read(true).write(true).create(create).truncate(false).open(beside).ok()
 }
 
 /// The release a kernel file belongs to: the year of its own `\fmtversion`,
