@@ -263,6 +263,13 @@ test("TeX lengths as TeX reads them (case, comma, true, signs, maximum, px)", as
   assert.equal(L.sp('1px'), Math.round(72.27 / 72 * 65536), 'px is 1bp');
 });
 
+// Bibliography dates. Intuition: `2020-13` passed as a date because only full days were checked for existing.
+test("bibliography dates check months too", async () => {
+  const { check } = self.satexDialogs;
+  for (const ok of ['2020', '2020-05', '2020-12-31', '2020-05/2021-01']) assert.equal(check(ok, ['bibdate']), '', ok);
+  for (const bad of ['2020-13', '2020-00', '2020-02-30']) assert.match(check(bad, ['bibdate']), /no (month|day)/, bad);
+});
+
 // The filters every manager shares (views.js `passes`): chips of one group are alternatives, groups narrow, words narrow.
 // Intuition: the glossary's "acronym" and "entry" chips are two answers to one question, so picking both shows both; "used" is another
 // question and narrows. Before, the bibliography alone had this rule inline and the glossary and index had no chips at all.
