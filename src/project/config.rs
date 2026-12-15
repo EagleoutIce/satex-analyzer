@@ -1376,7 +1376,7 @@ impl Default for PlaygroundConfig {
             .into_iter()
             .map(|(k, c)| (k.into(), c.into()))
             .collect(),
-            typeset_layers: Vec::new(),
+            typeset_layers: vec!["maybe".into()],
             pdf_zoom: "actual".into(),
             tips: true,
             math_inline: "\\(".into(),

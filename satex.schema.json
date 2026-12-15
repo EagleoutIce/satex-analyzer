@@ -5824,7 +5824,9 @@
           ]
         },
         "typeset_layers": {
-          "default": [],
+          "default": [
+            "maybe"
+          ],
           "description": "the Typeset view's layers on at the start. A layer switched in the view stays as switched",
           "items": {
             "enum": [
