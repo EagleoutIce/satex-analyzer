@@ -7,9 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **A right click on a gutter mark only opens the context menu.** The line's widgets are listed in it, and a line using a glossary key offers the glossary next to the index.
-- `fix` **An align environment's dialog is titled "Edit alignment".** It matches its code lens.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -39,6 +36,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **The page looks right.** Every font row shows its sample the same way, the prompt no longer covers the page's last lines, and a macro's argument is tinted again.
 - `fix` **Arrow tips on the drawing canvas stand at the end of their edge.** They stood 0.3 cm short, in the middle of a short edge or at the top of a bent one.
 - `fix` **Turned TikZ nodes show their turn.** The drawing canvas and the Typeset view turn a `rotate=` node's frame and text, and edges meet its turned border.
+- `fix` **A right click on a gutter mark only opens the context menu.** The line's widgets are listed in it, and a line using a glossary key offers the glossary next to the index.
+- `fix` **An align environment's dialog is titled "Edit alignment".** It matches its code lens.
 
 #### Site and landing page
 
