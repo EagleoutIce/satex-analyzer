@@ -67,6 +67,11 @@ fn a_read_only_folder_says_what_it_could_not_create() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("doc.tex"), "\\documentclass{article}\n\\begin{document}\nA\n\\end{document}\n").unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root (a CI container) writes there all the same
+    if std::fs::write(dir.join("probe"), "").is_ok() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
     let out = crate::support::satex().args(["compile", "-f", "doc.tex"]).current_dir(&dir).output().unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1187,6 +1192,8 @@ fn the_full_screen_gives_the_terminal_back_at_q() {
     let mut child = std::process::Command::new("script")
         .args(["-qfec", &command, "/dev/null"])
         .env("SATEX_CACHE", crate::support::test_cache())
+        // a container sets none, and without one no terminal takes a full screen
+        .env("TERM", "xterm-256color")
         .env("SATEX_NO_SETUP", "1")
         .env("XDG_CONFIG_HOME", crate::support::user_config())
         .current_dir(&dir)

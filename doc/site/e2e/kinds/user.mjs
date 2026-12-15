@@ -144,7 +144,7 @@ export async function user(p, sc) {
         if (a.click) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
         await sleep(a.ms ?? 600);
       }
-      else if (a.right) {
+      else if (a.right && !a.click) {
         // a right click into the editor at `right` (its first occurrence, `k` on), the selection kept (a src target moves the caret)
         const [x, y] = typeof a.right === 'object' ? await d.target(a.right) : await p.eval(`(() => { const v = document.querySelector('#play-editor .cm-editor').satexView, c = v.coordsAtPos(v.state.doc.toString().indexOf(${J(a.right)}) + ${a.k ?? 0}); return [c.left + 1, (c.top + c.bottom) / 2]; })()`);
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
