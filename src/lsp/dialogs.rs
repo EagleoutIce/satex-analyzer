@@ -117,15 +117,18 @@ fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
     out
 }
 
-/// Whether `\begin{name}` at the start of `env` is followed by a braced argument (a column spec), after an
-/// optional `[…]` position.
+/// Whether `\begin{name}` at the start of `env` is followed on its line by a braced column spec, after an
+/// optional `[…]` position. A line break ends the head (`align`'s first cell may open with a group), and a
+/// count (`alignat{2}`) is no spec.
 fn spec_follows(env: &str, name: &str) -> bool {
-    let rest = env.get(format!("\\begin{{{name}}}").len()..).unwrap_or_default().trim_start();
+    let blank = |s: &str| s.trim_start_matches([' ', '\t']).to_owned();
+    let rest = blank(env.get(format!("\\begin{{{name}}}").len()..).unwrap_or_default());
     let rest = match rest.strip_prefix('[') {
-        Some(r) => r.split_once(']').map_or("", |(_, r)| r).trim_start(),
+        Some(r) => blank(r.split_once(']').map_or("", |(_, r)| r)),
         None => rest,
     };
-    rest.starts_with('{')
+    let arg = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+    arg.is_some_and(|(a, _)| a.is_empty() || !a.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Whether environment text `env` (`\begin{…}` to its `\end{…}`) holds `&` or `\\` of its own: outside the
@@ -744,4 +747,25 @@ pub fn actions(analysis: &Analysis, doc: &Text, path: &str, uri: &str, range: Ra
     }
     out.extend(refused);
     out
+}
+
+#[cfg(test)]
+mod spec_tests {
+    use super::spec_follows;
+
+    /// Intuition: a column spec stands on the `\begin` line and is no count. Pins `\begin{alignat}{2}` and an
+    /// `align` whose next line opens with a group being offered as tables ("Edit table" on a math alignment).
+    #[test]
+    fn a_spec_is_a_braced_argument_on_the_begin_line() {
+        for (env, name, want) in [
+            ("\\begin{tabular}{lc}\nx\\end{tabular}", "tabular", true),
+            ("\\begin{tabular}[t] {lc}", "tabular", true),
+            ("\\begin{tabularx}{\\linewidth}{lX}", "tabularx", true),
+            ("\\begin{alignat}{2}\na&b", "alignat", false),
+            ("\\begin{align}\n  {a} &= b", "align", false),
+            ("\\begin{align}\na &= b", "align", false),
+        ] {
+            assert_eq!(spec_follows(env, name), want, "{env}");
+        }
+    }
 }
