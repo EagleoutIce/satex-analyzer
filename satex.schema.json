@@ -186,7 +186,7 @@
         },
         "early": {
           "default": true,
-          "description": "a build run makes the .bbl itself when it first looks for it, from what it cited so far: a bibliography after its citations settles a run sooner. Off, the bibliography tool runs between two runs only",
+          "description": "make the .bbl in a build run from what it cited so far, so a bibliography after its citations settles sooner. Off, the tool runs between runs only",
           "type": "boolean",
           "x-affects": [
             "speed"
@@ -347,7 +347,7 @@
         },
         "rejoin": {
           "default": true,
-          "description": "a build's rerun goes on from a later state of the last run once its own state equals the last run's, apart from names and streams the stretch between leaves alone",
+          "description": "a build's rerun goes on from a later state of the last run once its own state equals the last run's",
           "type": "boolean",
           "x-affects": [
             "speed"
@@ -367,7 +367,7 @@
         },
         "rejoin_steps": {
           "default": 524288,
-          "description": "the fewest steps left of the last run for which a run looks for a state to go on from. Comparing states costs more than a shorter rest. 0: always look, as the language server and `--watch` do",
+          "description": "the fewest steps left of the last run for which a run looks for a state to go on from. 0: always look, as the language server and `--watch` do",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -391,7 +391,7 @@
     },
     "call_rows": {
       "default": true,
-      "description": "answer a macro call met again at a site, in the state of its last time, from one row of the dependency graph. Off, every call looks its vertex and edges up",
+      "description": "answer a macro call met again at a site from one row of the dependency graph. Off, every call looks its vertex and edges up",
       "type": "boolean"
     },
     "clock": {
@@ -522,7 +522,7 @@
         },
         "min_variety": {
           "default": 0.3,
-          "description": "a stretch of 256 tokens is a table of data, and no block, when fewer than this share of its windows differ in more than their values, or fewer than half of it in more than names and values",
+          "description": "a stretch of 256 tokens is a table of data, no block, when fewer than this share of its windows differ in more than their values",
           "minimum": 0,
           "type": "number",
           "x-affects": [
@@ -599,7 +599,7 @@
       "properties": {
         "clock": {
           "default": "minute",
-          "description": "the clock a document may read: a satex build whose read files, searched directories and clock are as the last rested build left them runs no pass. minute (TeX's \\time, sound) or day (assumes only \\today reads it). A fixed clock (SOURCE_DATE_EPOCH with FORCE_SOURCE_DATE=1) never parts builds",
+          "description": "the clock a document may read for the build's skip: minute (TeX's \\time, sound) or day (assumes only \\today reads it). SOURCE_DATE_EPOCH never parts builds",
           "type": "string",
           "x-affects": [
             "speed"
@@ -615,7 +615,7 @@
         },
         "formats": {
           "default": 10,
-          "description": "preamble formats the satex build keeps in satex's cache (cache.dir, else .satex-build), the last used. A project keeps its last two, so a preamble switched back to finds its format. Only your own config sets it",
+          "description": "preamble formats the satex build keeps in the cache (cache.dir, else .satex-build), the last used. A project keeps two. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -632,7 +632,7 @@
         },
         "memoize": {
           "default": true,
-          "description": "the satex build extracts memoize's externs itself between passes (memoize's TeX method, no shell escape, no Perl or Python module) and tells memoize not to. false: memoize extracts as the document says",
+          "description": "extract memoize's externs between passes with its TeX method (no shell escape, Perl or Python) and tell memoize not to. false: memoize extracts as the document says",
           "type": "boolean",
           "x-affects": [
             "speed"
@@ -641,7 +641,7 @@
         },
         "memoize_pictures": {
           "default": 5,
-          "description": "with memoize on, the satex build loads memoize itself for a pdfLaTeX document with at least this many TikZ pictures, none with a reference, a page position or overlays. Its memos go to JOB.memo.dir. 0: never",
+          "description": "with memoize on, load memoize for a pdfLaTeX document with at least this many TikZ pictures and none memoize would set otherwise. 0: never",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -659,7 +659,7 @@
         },
         "preview_timeout": {
           "default": 120,
-          "description": "seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped: what it would have drawn has no picture. 0: no limit",
+          "description": "seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -668,7 +668,7 @@
         },
         "skip": {
           "default": true,
-          "description": "a watch skips a rebuild where the analysis proves pdfTeX reads no changed byte: an edit inside a comment or a run of skipped spaces of the main file. Without an analysis of the built text the watch makes one, while that is cheaper than a build",
+          "description": "a watch skips a rebuild when pdfTeX provably reads no changed byte, as for an edit inside a comment of the main file",
           "type": "boolean",
           "x-affects": [
             "speed"
@@ -685,7 +685,7 @@
         },
         "snapshots": {
           "default": "day",
-          "description": "engine snapshots at each .aux the engine opens to write (\\begin{document}, each \\include, Linux on x86-64 only): a build after an edit resumes the engine at the last snapshot whose past reads the same, also under latexmk. day: a resumed pass keeps the snapshot's clock within the day (\\today exact, \\time and PDF dates the snapshot's). minute: within the minute. off",
+          "description": "engine snapshots at each .aux the engine writes (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off",
           "type": "string",
           "x-affects": [
             "speed"
@@ -693,7 +693,7 @@
         },
         "system": {
           "default": "auto",
-          "description": "the build system: auto (arara directives, then Tectonic.toml, then a latexmkrc's latexmk, then satex's own build for LaTeX, the engine for plain TeX), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)",
+          "description": "the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build",
           "type": "string",
           "x-affects": [
             "output"
@@ -702,7 +702,7 @@
         },
         "timeout": {
           "default": 600,
-          "description": "seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it with every process it started. 0: no limit",
+          "description": "seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -719,7 +719,7 @@
         },
         "wait": {
           "default": false,
-          "description": "wait for the analysis that explains the build's messages. false: the build returns with the PDF, explained by rules and by what the last analysis said of the same messages, and a detached satex analyzes for the next call",
+          "description": "wait for the analysis that explains the build's messages. false: the build returns with the PDF, explained by rules and the last analysis",
           "type": "boolean",
           "x-affects": [
             "speed"
@@ -727,7 +727,7 @@
         },
         "warm": {
           "default": true,
-          "description": "keep pdfTeX started on the next build's format (Linux), waiting on a named pipe under .satex-build that it reads in the main file's stead: the next build within the same clock minute feeds it and saves the engine's start. The engine ends with its minute. false starts none",
+          "description": "keep pdfTeX waiting on a named pipe under .satex-build (Linux), so the next build in the same clock minute saves the engine's start. false starts none",
           "type": "boolean",
           "x-affects": [
             "speed"
@@ -879,7 +879,7 @@
                 "left",
                 "right"
               ],
-              "description": "commands authors type most, most first: among names as close to what is typed and used as often in the document, these lead (\\textb takes \\textbf before \\textbackslash)",
+              "description": "commands authors type most, most first: among equally close names these lead (\\textb takes \\textbf before \\textbackslash)",
               "items": {
                 "type": "string"
               },
@@ -1084,7 +1084,7 @@
             },
             "unloaded": {
               "default": 20,
-              "description": "names of packages not loaded yet one completion offers (\\begin{tikzpic} offers tikzpicture), below those in scope, labelled with the package they add. Taking one loads the package",
+              "description": "names of packages not loaded yet that one completion offers (\\begin{tikzpic} offers tikzpicture), below those in scope. Taking one loads it",
               "minimum": 0,
               "type": "integer",
               "x-affects": [
@@ -1105,7 +1105,7 @@
               "x-example": "`unloaded_min: 1`"
             },
             "unloaded_seed": {
-              "description": "names whose package the installation's index cannot tell (pgf defines with \\def in a .code.tex file), commands with their backslash. Used only where the package is installed",
+              "description": "names whose package the index cannot tell (pgf defines with \\def in a .code.tex file), commands with their backslash. Used where installed",
               "properties": {
                 "\\tikz": {
                   "default": "tikz",
@@ -1270,7 +1270,7 @@
             "DeclareDocumentEnvironment",
             "DeclareDocumentEnvironment end"
           ],
-          "description": "commands that define the name written after them, like \\newcommand does, besides those the runs show (`X end`: also `end` + the name). Add your own",
+          "description": "commands that define the name written after them, like \\newcommand, besides those the runs show (`X end`: also `end` + the name)",
           "items": {
             "type": "string"
           },
@@ -1396,7 +1396,7 @@
             },
             "inline": {
               "default": "auto",
-              "description": "the inline math delimiters satex writes (a quick fix, a completion): \\(, $, or auto, which takes $ without a LaTeX kernel or in a file that sets formulas with $ and never \\(, else \\(",
+              "description": "the inline math delimiters satex writes: \\(, $, or auto, which takes $ in a file that sets formulas with $ and never \\(, else \\(",
               "type": "string",
               "x-affects": [
                 "output"
@@ -2685,7 +2685,7 @@
           "properties": {
             "macros": {
               "default": false,
-              "description": "inserted text that is the whole body of your command without arguments is written as that command (\\model for TinyNet) where the run typeset prose beside it: never in verbatim, math, a comment, a URL or an argument the run did not typeset. Assumes a call typesetting its argument's characters typesets the command the same",
+              "description": "write inserted text that is the whole body of a command without arguments as that command (\\model for TinyNet), where prose stands beside it",
               "type": "boolean",
               "x-affects": [
                 "output"
@@ -3028,7 +3028,7 @@
     },
     "fast": {
       "default": true,
-      "description": "expand a macro whose arguments lie whole and concrete in a token list by TeX's own rules alone, without the full machine's records and termination checks (the kernel's build only, for now). Off, every call goes through the full machine",
+      "description": "expand a macro whose arguments lie whole in a token list by TeX's rules alone, without the full machine's records. Off, every call uses it",
       "type": "boolean",
       "x-affects": [
         "speed"
@@ -3228,7 +3228,7 @@
         },
         "build_widen_after": {
           "default": 3,
-          "description": "the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens what the second run changed: one run fewer, page numbers that moved are unknown digits",
+          "description": "the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens at the second run",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3280,7 +3280,7 @@
         },
         "call_memo_carry": {
           "default": 0,
-          "description": "experimental: a build's reruns take the kept effects and the calls met once of its first run, one set for every rerun. 2: the first run also keeps calls met once. 0 = off",
+          "description": "experimental: a build's reruns take the kept effects and calls met once of its first run. 2: the first run also keeps calls met once. 0 = off",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3291,7 +3291,7 @@
         },
         "call_memo_dry": {
           "default": 16,
-          "description": "lookups of a definition's kept effects that may find none in a row before its calls are no longer recorded or looked up. Probed again as for call_memo_probes. 0 = never stop",
+          "description": "lookups of a definition's kept effects that may find none in a row before its calls are no longer recorded. 0 = never stop",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3317,7 +3317,7 @@
         },
         "call_memo_probes": {
           "default": 8,
-          "description": "runs of a definition that may stay short or unclean before its calls are no longer recorded for call_memo_steps. Probed again after probes << n such calls (n: times it ran out)",
+          "description": "runs of a definition that may stay short or unclean before its calls are no longer recorded for call_memo_steps. Probed again after probes << n calls",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3337,7 +3337,7 @@
         },
         "call_memo_uses": {
           "default": 65536,
-          "description": "sites a recorded run may meet, a site met again right away counted once, before it keeps no effect and stops being recorded: an open recording costs at most this much",
+          "description": "sites a recorded run may meet before it keeps no effect and stops being recorded. A site met again right away counts once",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3400,7 +3400,7 @@
         },
         "checkpoint_disk": {
           "default": "4.0 GiB",
-          "description": "most the saved states kept on disk for the next run from the command line may take together, in the cache directory. The least recently used document's go first. 0 = none on disk. Only your own config sets it",
+          "description": "most disk the saved states for the next run from the command line may take, least recently used first. 0 = none. Only your own config sets it",
           "type": "string",
           "x-affects": [
             "speed"
@@ -3409,7 +3409,7 @@
         },
         "checkpoint_disk_steps": {
           "default": 2097152,
-          "description": "a run's saved states are kept on disk from this many steps on, those served from caches counted. A shorter run takes less time than writing them and reading them back",
+          "description": "a run's saved states are kept on disk from this many steps on, those served from caches counted. A shorter run is faster without them",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3419,7 +3419,7 @@
         },
         "checkpoint_meet_steps": {
           "default": 4194304,
-          "description": "after an edit far from every saved state the text before the edit is run again to save states around it. At most this many steps past the edit's line",
+          "description": "after an edit far from every saved state, how many steps past the edit's line the old text is run again to save states around it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3656,7 +3656,7 @@
         },
         "line_choices": {
           "default": 4,
-          "description": "most lines one written line of a joined build file (.aux, .toc) may be one of, each for the paths that wrote it. Past it the line is unknown. Also the most numbers a joined written number spans (40..43) before it is any number",
+          "description": "most lines one written line of a joined build file (.aux, .toc) may be one of. Past it the line is unknown. Also the most numbers a joined number spans",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3689,7 +3689,7 @@
         },
         "list_items": {
           "default": 8388608,
-          "description": "most items of the lists the run records to break lines and set boxes (a paragraph's characters, glue and boxes). Equal lists share theirs. Past it a list is not recorded. Past half of it a run after an edit keeps its own numbering, so it cannot take the last run's rest and runs to the document's end",
+          "description": "most items of the lists the run records to break lines and set boxes. Equal lists share theirs. Past it a list is not recorded",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3707,7 +3707,7 @@
         },
         "loop_copies": {
           "default": 2,
-          "description": "how often a call met in a copy of its caller's text (a beamer slide, a `\\foreach` pass) counts as another call before copies are passes of the loop",
+          "description": "how often a call met in a copy of its caller's text (a beamer slide, a `\\foreach` pass) counts as another call before copies are loop passes",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3740,7 +3740,7 @@
         },
         "loop_watch_after": {
           "default": 1000,
-          "description": "how many steps a lone path on known values may run while no source is read before the loop checks watch it, then in windows of a share of the stretch. TeX runs such a path as satex does, so the checks only end a loop TeX never leaves, later. 0 = always",
+          "description": "how many steps a lone path on known values may run while no source is read before the loop checks watch it. 0 = always",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3792,7 +3792,7 @@
         },
         "nesting": {
           "default": 300,
-          "description": "how deeply steps nest inside scans, quantities inside quantities (`\\numexpr(\\numexpr(…`) and argument reads inside argument reads (text that may be empty takes the next argument), before the nesting is widened. It decides alone, on every machine: limits.stack holds it",
+          "description": "how deeply steps, quantities (`\\numexpr(\\numexpr(…`) and argument reads nest before the nesting is widened. limits.stack holds it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3813,7 +3813,7 @@
         },
         "paragraph_items": {
           "default": 4000,
-          "description": "most items of one recorded list (a paragraph's characters, glue and boxes, a box, the page's marks). Past it that list is not recorded and its lines and size stay unknown",
+          "description": "most items of one recorded list (a paragraph, a box, the page's marks). Past it the list is not recorded and its lines and size stay unknown",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3847,7 +3847,7 @@
         },
         "probe_contexts": {
           "default": 4,
-          "description": "environments a completion's probe tries a command in when alone it raises an error before reading its arguments (`\\caption` outside a float). Editor only",
+          "description": "environments a completion's probe tries a command in when it errors alone (`\\caption` outside a float). Editor only",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3858,7 +3858,7 @@
         },
         "probe_seconds": {
           "default": 20,
-          "description": "most seconds one probe document may take (a package tried for a command the run lacks), a backstop past provider_steps. One it stops counts as untried and is tried again later. 0 = no limit",
+          "description": "most seconds one probe document may take (a package tried for a command the run lacks). One it stops counts as untried. 0 = no limit",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3878,7 +3878,7 @@
         },
         "provider_probes": {
           "default": 4,
-          "description": "packages a write may try, most loaded first, for a name it adds that the run lacks: each a small run of the call. 0 loads the most loaded untried",
+          "description": "packages a write may try, most loaded first, for a name it adds that the run lacks. 0 loads the most loaded untried",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -3953,7 +3953,7 @@
         },
         "scan_forks": {
           "default": 64,
-          "description": "how many undecided choices one number scan may meet, replays and the scans inside it counted, before the expansion around it is cut. 0 = never",
+          "description": "how many undecided choices one number scan may meet before the expansion around it is cut. 0 = never",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -4007,7 +4007,7 @@
         },
         "stack": {
           "default": "256.0 MiB",
-          "description": "the stack of a run. The threads satex starts have it, and a run on a thread with less than half of it free moves to a fresh one. A run that used a quarter of it is cut there, which limits.nesting is meant to do first. Only touched pages cost memory",
+          "description": "the stack of a run's thread. A run on a thread with less than half of it free moves to a fresh one. A run past a quarter of it is cut",
           "type": "string",
           "x-affects": [
             "memory",
@@ -4037,7 +4037,7 @@
         },
         "text_line_steps": {
           "default": 128000000,
-          "description": "the same once the document's body has begun, where a line typesets rather than loads: a loop in a figure stops here, long before line_steps. 0 = as line_steps",
+          "description": "the same once the document's body has begun, where a line typesets rather than loads. 0 = as line_steps",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -4112,7 +4112,7 @@
         },
         "walk_per_step": {
           "default": 1,
-          "description": "map entries a join, compare or resume of waiting paths walks, and tokens a loop of groups hulls, per step charged to the line, so line_steps also bounds that work",
+          "description": "map entries a join, compare or resume of waiting paths walks, and tokens a loop of groups hulls, per step charged to the line",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -4144,7 +4144,7 @@
         },
         "write_log": {
           "default": 1048576,
-          "description": "writes logged since the last token read from a file before the log keeps one entry per name and group depth. A call or loop that began before reads as one that wrote any of them",
+          "description": "writes logged since the last token read from a file before the log keeps one entry per name and group depth",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -4554,7 +4554,7 @@
           "properties": {
             "apart": {
               "default": 30.0,
-              "description": "CIELAB distance from which two colors are meant to differ for normal vision",
+              "description": "CIELAB distance from which two colors differ for normal vision",
               "minimum": 0,
               "type": "number",
               "x-affects": [
@@ -5191,7 +5191,7 @@
             "xdy",
             "log"
           ],
-          "description": "endings of files an earlier build left on disk. satex reads them only with build_files on. It tracks every file its own run writes, whatever the ending",
+          "description": "endings of files an earlier build left on disk. Read only with build_files on",
           "items": {
             "type": "string"
           },
@@ -5293,7 +5293,7 @@
       "properties": {
         "client_check_ms": {
           "default": 2000,
-          "description": "how often the server checks that the editor that started it still runs: a server whose editor is gone exits instead of holding its memory. 0 never checks",
+          "description": "how often the server checks that its editor still runs, and exits when it is gone. 0 never checks",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -5321,7 +5321,7 @@
         },
         "pause_ms": {
           "default": 10,
-          "description": "how long a run goes on at most before it answers hover, completion and widgets from the last run. Lower answers sooner, the run takes a little longer",
+          "description": "how long a run goes on at most before it answers hover, completion and widgets from the last run. Lower answers sooner",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -5337,7 +5337,7 @@
         },
         "provisional": {
           "default": true,
-          "description": "a build run that another run follows publishes its findings at once, those a later run may change marked provisional (dimmed, \"build run k\"). The build's last run replaces them",
+          "description": "a build run that another run follows publishes its findings at once, marked provisional (dimmed). The build's last run replaces them",
           "type": "boolean",
           "x-affects": [
             "speed"
@@ -5356,7 +5356,7 @@
         },
         "rows_per_message": {
           "default": 256,
-          "description": "the Typeset view's rows go out in messages of at most this many, each built, sent and dropped before the next: the server never holds a whole document's rows. 0 sends them in one message",
+          "description": "most rows of the Typeset view in one message, each built, sent and dropped before the next. 0 sends them in one message",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -5616,7 +5616,7 @@
         },
         "compile_rest": {
           "default": 0,
-          "description": "with automatic compile on: how long the edits rest before a build on this machine's TeX (satex gui), in ms, waiting for neither the analysis nor compile_after. 0 waits for the analysis",
+          "description": "with automatic compile on: how long the edits rest before a build on this machine's TeX (satex gui), in ms. 0 waits for the analysis",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -5699,7 +5699,7 @@
           ]
         },
         "shortcuts": {
-          "description": "keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references, files (go to a file), search (the project's texts)",
+          "description": "keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a toggled command, math, env:NAME, a template with #1, or a named action",
           "properties": {
             "F2": {
               "default": "rename",
@@ -5759,7 +5759,7 @@
         },
         "smart_wrap": {
           "default": true,
-          "description": "a line typed past conventions.lines.length breaks at its best space: a sentence's end, after a closing brace, after a comma, else the last space",
+          "description": "a line typed past conventions.lines.length breaks at its best space: a sentence's end, a closing brace, a comma, else the last space",
           "type": "boolean",
           "x-affects": [
             "output"
@@ -6343,7 +6343,7 @@
       "properties": {
         "standalone": {
           "default": true,
-          "description": "make the slice one file that compiles in an empty directory. Local files it reads go in as filecontents, graphics as example-image of the same size",
+          "description": "make the slice one file that compiles in an empty directory, local files as filecontents and graphics as example-image",
           "type": "boolean",
           "x-affects": [
             "output"
@@ -6363,7 +6363,7 @@
       "type": "object"
     },
     "stream": {
-      "description": "a run's findings while it goes on: the editor and the playground show what the lines read so far gave, marked provisional, and the run's end replaces them",
+      "description": "findings while a run goes on, marked provisional in the editor and playground. The run's end replaces them",
       "properties": {
         "after_ms": {
           "default": 1000,
@@ -6377,7 +6377,7 @@
         },
         "command_line": {
           "default": false,
-          "description": "whether satex lint on the command line shows them too. Off, its rules run once, when the last run of the build has ended, and the runs lose no time to them",
+          "description": "whether satex lint on the command line shows them too. Off, its rules run once, after the last run of the build",
           "type": "boolean",
           "x-affects": [
             "speed"
@@ -6425,7 +6425,7 @@
       "properties": {
         "fetch": {
           "default": true,
-          "description": "fetch a template's files from its provider and an archive from its URL, over HTTPS. Off, only the cache and the TeX installation serve. Only your own config sets it",
+          "description": "fetch a template's files from its provider and an archive from its URL over HTTPS. Off, only the cache and installation serve. Only your own config sets it",
           "type": "boolean",
           "x-affects": [
             "output"
@@ -7296,7 +7296,7 @@
             "https://mirrors.ctan.org/install{install}",
             "https://mirrors.ctan.org{path}.zip"
           ],
-          "description": "where a release's files come from, tried in order. {install} and {path} are the record's install and ctan.path. A zip, or a file:// folder. Only your own config sets it",
+          "description": "where a release's files come from, tried in order: a zip or a file:// folder, with {install} and {path} from the record. Only your own config sets it",
           "items": {
             "type": "string"
           },
@@ -7317,7 +7317,7 @@
         },
         "fetch": {
           "default": false,
-          "description": "ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve, and a package without a record is unknown. Only your own config sets it",
+          "description": "ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve. Only your own config sets it",
           "type": "boolean",
           "x-affects": [
             "output"
@@ -7395,7 +7395,7 @@
         },
         "settle_ms": {
           "default": 120,
-          "description": "how long the files must hold still after a change before a run starts: a save in parts, or an editor that deletes a file and writes it again, is one change",
+          "description": "how long the files must hold still after a change before a run starts, so a save in parts is one change",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

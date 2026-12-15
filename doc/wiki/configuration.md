@@ -59,7 +59,7 @@ load:  # which files the run follows from the document
     #! affects: soundness, precision
     #! example: on: `\ref{x}` reads the number a stale `.aux` holds
     #! example: off: it reads what this run's own pass computes
-  build_extensions: [aux, toc, lof, lot, loa, lol, out, bbl, bcf, run.xml, blg, glo, gls, glg, acn, acr, alg, ist, idx, ind, ilg, nlo, nls, slnc, brf, nav, snm, vrb, fls, fdb_latexmk, xdy, log]  # endings of files an earlier build left on disk. satex reads them only with build_files on. It tracks every file its own run writes, whatever the ending
+  build_extensions: [aux, toc, lof, lot, loa, lol, out, bbl, bcf, run.xml, blg, glo, gls, glg, acn, acr, alg, ist, idx, ind, ilg, nlo, nls, slnc, brf, nav, snm, vrb, fls, fdb_latexmk, xdy, log]  # endings of files an earlier build left on disk. Read only with build_files on
     #! affects: soundness
     #! example: add mtc to treat minitoc's files as build output
 search_paths: []  # folders searched for files before the installation
@@ -112,7 +112,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
   internal: ['@', '^__', '_.*:']  # names matching these patterns count as internal: hidden in completion, private to lints
     #! affects: output
     #! example: add `'^my@'` to hide your package's helper macros
-  definers: ['NewDocumentEnvironment', 'NewDocumentEnvironment end', 'RenewDocumentEnvironment', 'RenewDocumentEnvironment end', 'ProvideDocumentEnvironment', 'ProvideDocumentEnvironment end', 'DeclareDocumentEnvironment', 'DeclareDocumentEnvironment end']  # commands that define the name written after them, like \newcommand does, besides those the runs show (`X end`: also `end` + the name). Add your own
+  definers: ['NewDocumentEnvironment', 'NewDocumentEnvironment end', 'RenewDocumentEnvironment', 'RenewDocumentEnvironment end', 'ProvideDocumentEnvironment', 'ProvideDocumentEnvironment end', 'DeclareDocumentEnvironment', 'DeclareDocumentEnvironment end']  # commands that define the name written after them, like \newcommand, besides those the runs show (`X end`: also `end` + the name)
     #! affects: precision
     #! example: `definers: ['\defmacro']`
     #! example: `\defmacro\foo{...}` then counts as a definition of `\foo`
@@ -226,7 +226,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
     after: 24  # characters past a display its sentence's punctuation is looked for
       #! affects: output
       #! example: `after: 8`
-    inline: auto  # the inline math delimiters satex writes (a quick fix, a completion): \(, $, or auto, which takes $ without a LaTeX kernel or in a file that sets formulas with $ and never \(, else \(
+    inline: auto  # the inline math delimiters satex writes: \(, $, or auto, which takes $ in a file that sets formulas with $ and never \(, else \(
       #! affects: output
       #! example: `inline: $`
   csname:  # commands that do a \csname's job, the first one defined is advised
@@ -262,7 +262,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
       #! affects: output
       #! example: `slanted+: [scdefault]`
   writing:  # how the LaTeX a widget writes reads the document's own
-    macros: false  # inserted text that is the whole body of your command without arguments is written as that command (\model for TinyNet) where the run typeset prose beside it: never in verbatim, math, a comment, a URL or an argument the run did not typeset. Assumes a call typesetting its argument's characters typesets the command the same
+    macros: false  # write inserted text that is the whole body of a command without arguments as that command (\model for TinyNet), where prose stands beside it
       #! affects: output
       #! example: `macros: true`: a sentence typed `we use TinyNet here` is written `we use \model{} here`
     repeat_min: 16  # characters a written call needs for a note when it then stands twice, offering to extract it
@@ -284,13 +284,13 @@ conventions:  # how TeX is usually written, where the text alone does not say
     identified: 400  # installed files whose identification line is read for the list
       #! affects: output, speed
       #! example: `identified: 0` lists names only
-    unloaded: 20  # names of packages not loaded yet one completion offers (\begin{tikzpic} offers tikzpicture), below those in scope, labelled with the package they add. Taking one loads the package
+    unloaded: 20  # names of packages not loaded yet that one completion offers (\begin{tikzpic} offers tikzpicture), below those in scope. Taking one loads it
       #! affects: output, speed
       #! example: `unloaded: 0`: only names in scope
     unloaded_min: 3  # letters typed before names of packages not loaded are offered
       #! affects: output, speed
       #! example: `unloaded_min: 1`
-    unloaded_seed: {tikzpicture: tikz, \tikz: tikz, \usetikzlibrary: tikz}  # names whose package the installation's index cannot tell (pgf defines with \def in a .code.tex file), commands with their backslash. Used only where the package is installed
+    unloaded_seed: {tikzpicture: tikz, \tikz: tikz, \usetikzlibrary: tikz}  # names whose package the index cannot tell (pgf defines with \def in a .code.tex file), commands with their backslash. Used where installed
       #! affects: output
       #! example: `unloaded_seed+: {\pgfplotsset: pgfplots}`
     math_depth: 2  # expansions a command's body is followed to find math-only material (\over, a \mathchardef), which ranks it first in math
@@ -308,7 +308,7 @@ conventions:  # how TeX is usually written, where the text alone does not say
     body: 80  # characters of an undocumented body its hover shows as what the command expands to
       #! affects: output
       #! example: `body: 0` hides it
-    common: [textbf, emph, textit, section, subsection, label, ref, cite, begin, end, item, includegraphics, caption, centering, usepackage, footnote, url, href, frac, sqrt, sum, int, alpha, beta, mathbf, mathrm, texttt, textsc, newcommand, hline, vspace, hspace, noindent, paragraph, chapter, subsubsection, eqref, cref, left, right]  # commands authors type most, most first: among names as close to what is typed and used as often in the document, these lead (\textb takes \textbf before \textbackslash)
+    common: [textbf, emph, textit, section, subsection, label, ref, cite, begin, end, item, includegraphics, caption, centering, usepackage, footnote, url, href, frac, sqrt, sum, int, alpha, beta, mathbf, mathrm, texttt, textsc, newcommand, hline, vspace, hspace, noindent, paragraph, chapter, subsubsection, eqref, cref, left, right]  # commands authors type most, most first: among equally close names these lead (\textb takes \textbf before \textbackslash)
       #! affects: output
       #! example: `common+: [SI]`
     pick: [begin, end, usepackage, documentclass, ref, cref, cite]  # commands whose argument is picked from a list, so completion opens again inside the braces
@@ -452,7 +452,7 @@ lints:  # what a single rule reads, under its code
     below: 15.0  # CIELAB distance under which two simulated colors look alike
       #! affects: output
       #! example: `20` also reports pairs that are only hard to tell apart
-    apart: 30.0  # CIELAB distance from which two colors are meant to differ for normal vision
+    apart: 30.0  # CIELAB distance from which two colors differ for normal vision
       #! affects: output
   spelled-out-macro:  # a word a command of the document sets, typed out by hand
     equivalence: glyphs  # when a typed word is the command's: exact, glyphs, case or letters
@@ -603,13 +603,13 @@ cache:  # the interpreted kernel and packages kept between runs
   document: true  # keep each document's whole analysis: an unchanged rerun executes nothing
     #! affects: speed
     #! example: off: every run reads the document again, its packages from their caches
-  rejoin: true  # a build's rerun goes on from a later state of the last run once its own state equals the last run's, apart from names and streams the stretch between leaves alone
+  rejoin: true  # a build's rerun goes on from a later state of the last run once its own state equals the last run's
     #! affects: speed
     #! example: off: every rerun runs its whole body again, and a build file read in the preamble (a note column's `.slnc`) the rest of the preamble
   rejoin_apart: 50000  # the most vertices a rerun's state may hold to rejoin a last run that numbered them otherwise. 0: never
     #! affects: speed, memory
     #! example: higher: big documents rejoin past a build file that grew, at the cost of writing both states anew
-  rejoin_steps: 524288  # the fewest steps left of the last run for which a run looks for a state to go on from. Comparing states costs more than a shorter rest. 0: always look, as the language server and `--watch` do
+  rejoin_steps: 524288  # the fewest steps left of the last run for which a run looks for a state to go on from. 0: always look, as the language server and `--watch` do
     #! affects: speed
     #! example: higher: a document runs to its end after an edit where less than that is left of it
   index:  # packages `satex cache build` prepares, or, when
@@ -798,7 +798,7 @@ bib:  # the bibliography as the build makes it
     #! example: `backend: bibtex`
     #! example: `\usepackage{biblatex}` then runs bibtex in the build, not biber
     #! plugin: bib
-  early: true  # a build run makes the .bbl itself when it first looks for it, from what it cited so far: a bibliography after its citations settles a run sooner. Off, the bibliography tool runs between two runs only
+  early: true  # make the .bbl in a build run from what it cited so far, so a bibliography after its citations settles sooner. Off, the tool runs between runs only
     #! affects: speed
     #! example: off: `\cite{k}` before `\bibliography{refs}` finds its label in run 3, not run 2
     #! plugin: bib
@@ -833,43 +833,43 @@ watch:  # how satex lint --watch and satex compile --watch wait for an edit
   poll_ms: 100  # how often the files the last run read are looked at for a change. Lower answers sooner but reads the files more often
     #! affects: speed
     #! example: `500`: a slow disk or a big project is looked at twice a second
-  settle_ms: 120  # how long the files must hold still after a change before a run starts: a save in parts, or an editor that deletes a file and writes it again, is one change
+  settle_ms: 120  # how long the files must hold still after a change before a run starts, so a save in parts is one change
     #! affects: speed
     #! example: `0`: the first change starts a run, a save in parts may start two
 
 compile:  # what satex compile runs and shows
-  system: auto  # the build system: auto (arara directives, then Tectonic.toml, then a latexmkrc's latexmk, then satex's own build for LaTeX, the engine for plain TeX), latexmk, arara, tectonic, make, l3build, engine or satex (its own incremental build: a preamble format, reruns only while the build files move)
+  system: auto  # the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build
     #! affects: output
     #! example: `system: arara`: the `% arara:` directives of the main file build it
     #! example: `system: satex`: a body edit is one pdfTeX pass from the dumped preamble, an unchanged build none
   explain: true  # explain the build's messages by a full analysis. false explains by rule only
     #! affects: speed
-  wait: false  # wait for the analysis that explains the build's messages. false: the build returns with the PDF, explained by rules and by what the last analysis said of the same messages, and a detached satex analyzes for the next call
+  wait: false  # wait for the analysis that explains the build's messages. false: the build returns with the PDF, explained by rules and the last analysis
     #! affects: speed
   passes: 4  # engine passes at most of the satex build, until the build files rest
     #! affects: output
-  warm: true  # keep pdfTeX started on the next build's format (Linux), waiting on a named pipe under .satex-build that it reads in the main file's stead: the next build within the same clock minute feeds it and saves the engine's start. The engine ends with its minute. false starts none
+  warm: true  # keep pdfTeX waiting on a named pipe under .satex-build (Linux), so the next build in the same clock minute saves the engine's start. false starts none
     #! affects: speed
-  snapshots: day  # engine snapshots at each .aux the engine opens to write (\begin{document}, each \include, Linux on x86-64 only): a build after an edit resumes the engine at the last snapshot whose past reads the same, also under latexmk. day: a resumed pass keeps the snapshot's clock within the day (\today exact, \time and PDF dates the snapshot's). minute: within the minute. off
+  snapshots: day  # engine snapshots at each .aux the engine writes (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off
     #! affects: speed
   snapshot_hours: 8  # hours a snapshot waits for a build before it ends
     #! affects: speed
-  timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it with every process it started. 0: no limit
+  timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit
     #! affects: speed
-  preview_timeout: 120  # seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped: what it would have drawn has no picture. 0: no limit
+  preview_timeout: 120  # seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit
     #! affects: speed
   max_request: 256MiB  # the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included
     #! affects: output
-  clock: minute  # the clock a document may read: a satex build whose read files, searched directories and clock are as the last rested build left them runs no pass. minute (TeX's \time, sound) or day (assumes only \today reads it). A fixed clock (SOURCE_DATE_EPOCH with FORCE_SOURCE_DATE=1) never parts builds
+  clock: minute  # the clock a document may read for the build's skip: minute (TeX's \time, sound) or day (assumes only \today reads it). SOURCE_DATE_EPOCH never parts builds
     #! affects: speed
-  memoize: true  # the satex build extracts memoize's externs itself between passes (memoize's TeX method, no shell escape, no Perl or Python module) and tells memoize not to. false: memoize extracts as the document says
+  memoize: true  # extract memoize's externs between passes with its TeX method (no shell escape, Perl or Python) and tell memoize not to. false: memoize extracts as the document says
     #! affects: speed
     #! example: an unchanged picture is included from its extern, its code not run again
-  memoize_pictures: 5  # with memoize on, the satex build loads memoize itself for a pdfLaTeX document with at least this many TikZ pictures, none with a reference, a page position or overlays. Its memos go to JOB.memo.dir. 0: never
+  memoize_pictures: 5  # with memoize on, load memoize for a pdfLaTeX document with at least this many TikZ pictures and none memoize would set otherwise. 0: never
     #! affects: speed
-  formats: 10  # preamble formats the satex build keeps in satex's cache (cache.dir, else .satex-build), the last used. A project keeps its last two, so a preamble switched back to finds its format. Only your own config sets it
+  formats: 10  # preamble formats the satex build keeps in the cache (cache.dir, else .satex-build), the last used. A project keeps two. Only your own config sets it
     #! affects: speed
-  skip: true  # a watch skips a rebuild where the analysis proves pdfTeX reads no changed byte: an edit inside a comment or a run of skipped spaces of the main file. Without an analysis of the built text the watch makes one, while that is cheaper than a build
+  skip: true  # a watch skips a rebuild when pdfTeX provably reads no changed byte, as for an edit inside a comment of the main file
     #! affects: speed
   # viewer: none  # a PDF viewer `satex compile --view` opens: none or auto (the system's opener) or a program. Only your own config sets it
     #! affects: output
@@ -880,19 +880,19 @@ lsp:  # how satex lsp serves an editor
   debounce_ms: 100  # how long to wait after an edit before analyzing again. Lower answers sooner but runs more often
     #! affects: speed
     #! example: `1000`: fast typing triggers one run per pause, not per keystroke
-  pause_ms: 10  # how long a run goes on at most before it answers hover, completion and widgets from the last run. Lower answers sooner, the run takes a little longer
+  pause_ms: 10  # how long a run goes on at most before it answers hover, completion and widgets from the last run. Lower answers sooner
     #! affects: speed
     #! example: `50`: requests during a run wait up to 50 ms
-  provisional: true  # a build run that another run follows publishes its findings at once, those a later run may change marked provisional (dimmed, "build run k"). The build's last run replaces them
+  provisional: true  # a build run that another run follows publishes its findings at once, marked provisional (dimmed). The build's last run replaces them
     #! affects: speed
     #! example: `false`: a big document shows its findings only once the build's files are at rest
   provisional_after_ms: 2000  # only a run that took at least this long publishes provisional findings: a short build's final ones come soon anyway
     #! affects: speed
     #! example: `0`: every run of a build publishes its findings
-  rows_per_message: 256  # the Typeset view's rows go out in messages of at most this many, each built, sent and dropped before the next: the server never holds a whole document's rows. 0 sends them in one message
+  rows_per_message: 256  # most rows of the Typeset view in one message, each built, sent and dropped before the next. 0 sends them in one message
     #! affects: memory, speed
     #! example: `64`: smaller messages, a big document's rows come in more steps
-  client_check_ms: 2000  # how often the server checks that the editor that started it still runs: a server whose editor is gone exits instead of holding its memory. 0 never checks
+  client_check_ms: 2000  # how often the server checks that its editor still runs, and exits when it is gone. 0 never checks
     #! affects: memory
     #! example: `0`: the server only ends when its input closes
   # port: 2087  # a TCP port to serve on instead of stdio. Only your own config sets it
@@ -929,7 +929,7 @@ l3build:  # how an l3build bundle's configuration is read (satex query type-plug
     #! affects: precision, speed
     #! plugin: l3build
 
-stream:  # a run's findings while it goes on: the editor and the playground show what the lines read so far gave, marked provisional, and the run's end replaces them
+stream:  # findings while a run goes on, marked provisional in the editor and playground. The run's end replaces them
   enabled: true  # hand on what a run found so far
     #! affects: speed
     #! example: `false`: findings show only once a run ended
@@ -942,7 +942,7 @@ stream:  # a run's findings while it goes on: the editor and the playground show
   share_percent: 5  # the share of a run's time the updates may take at most: after an update that took t, the next waits t * (100 - share) / share
     #! affects: speed
     #! example: `2`: a big document updates rarely, its run takes 2 % longer at most
-  command_line: false  # whether satex lint on the command line shows them too. Off, its rules run once, when the last run of the build has ended, and the runs lose no time to them
+  command_line: false  # whether satex lint on the command line shows them too. Off, its rules run once, after the last run of the build
     #! affects: speed
     #! example: `true`: a long lint lists the findings of the lines read so far
 
@@ -1137,7 +1137,7 @@ playground:  # what only the web playground reads
   compile_after: 0  # how long the edits rest before a PDF build, in ms. 0 builds only on request. The Compile menu sets it too
     #! affects: output
     #! example: `compile_after: 1000`: the PDF follows a second after the edits rest
-  compile_rest: 0  # with automatic compile on: how long the edits rest before a build on this machine's TeX (satex gui), in ms, waiting for neither the analysis nor compile_after. 0 waits for the analysis
+  compile_rest: 0  # with automatic compile on: how long the edits rest before a build on this machine's TeX (satex gui), in ms. 0 waits for the analysis
     #! affects: speed
     #! example: `compile_rest: 60`: the PDF follows the keys, comment edits build too
   type_mode: true  # Type mode on in the Typeset view from the start: a click on a word puts the caret at its place in the source
@@ -1153,7 +1153,7 @@ playground:  # what only the web playground reads
     #! affects: output
   live_editor: true  # editor edits build the PDF at once, as typing in the PDF does, while builds are fast. Off, the editor builds as compile_after says
     #! affects: output
-  shortcuts: {F2: rename, Mod-Shift-f: search, Mod-b: textbf, Mod-e: emph, Mod-i: textit, Mod-m: math, Mod-p: files, Mod-s: compile, Mod-u: underline, Shift-F10: menu}  # keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a command toggled around the selection (textbf: Ctrl+B again inside bold takes the bold off), math (math in and out), env:NAME (an environment around the lines), a template whose #1 the selection takes, or rename, menu, compile, references, files (go to a file), search (the project's texts)
+  shortcuts: {F2: rename, Mod-Shift-f: search, Mod-b: textbf, Mod-e: emph, Mod-i: textit, Mod-m: math, Mod-p: files, Mod-s: compile, Mod-u: underline, Shift-F10: menu}  # keys and their actions in the editor and the PDF. Mod is Ctrl, Cmd on a Mac. An action is a toggled command, math, env:NAME, a template with #1, or a named action
     #! affects: output
     #! example: `shortcuts: {Mod-Shift-c: textsc, Alt-r: "\\textcolor{red}{#1}", Mod-Shift-q: "env:quote"}`
   typeset_layers: [maybe]  # the Typeset view's layers on at the start. A layer switched in the view stays as switched
@@ -1179,19 +1179,19 @@ playground:  # what only the web playground reads
   smart_scripts: true  # typing `_` or `^` into math in the PDF or Typeset view opens a group a space or operator closes
     #! affects: output
     #! example: `x_42` types `x_{42}`
-  smart_wrap: true  # a line typed past conventions.lines.length breaks at its best space: a sentence's end, after a closing brace, after a comma, else the last space
+  smart_wrap: true  # a line typed past conventions.lines.length breaks at its best space: a sentence's end, a closing brace, a comma, else the last space
     #! affects: output
 
 slice:  # what satex slice leaves out
   trim: true  # leave out the packages, libraries, labels and headings the criterion uses nothing of. Off also keeps what \begin{document} reads
     #! affects: output
     #! example: `trim: false`: the slice also keeps every package and what `\begin{document}` reads
-  standalone: true  # make the slice one file that compiles in an empty directory. Local files it reads go in as filecontents, graphics as example-image of the same size
+  standalone: true  # make the slice one file that compiles in an empty directory, local files as filecontents and graphics as example-image
     #! affects: output
     #! example: `standalone: false`: `satex slice --out` also copies the local files the slice names
 
 templates:  # where satex new and the New document dialog get the provider files the TeX installation lacks
-  fetch: true  # fetch a template's files from its provider and an archive from its URL, over HTTPS. Off, only the cache and the TeX installation serve. Only your own config sets it
+  fetch: true  # fetch a template's files from its provider and an archive from its URL over HTTPS. Off, only the cache and installation serve. Only your own config sets it
     #! affects: output
     #! example: `fetch: false`: satex new uses the cached NeurIPS style and never goes online
   refresh_days: 7  # days a fetched template is used before it is fetched again. Offline the cached copy serves
@@ -1208,13 +1208,13 @@ templates:  # where satex new and the New document dialog get the provider files
     #! example: `max_files: 10000` imports a large repository
 
 updates:  # how satex updates learns the newest release of each package the document loads, and what changed in it
-  fetch: false  # ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve, and a package without a record is unknown. Only your own config sets it
+  fetch: false  # ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve. Only your own config sets it
     #! affects: output
     #! example: `fetch: true`: satex updates asks CTAN for each package
   index: https://ctan.org/json/2.0/pkg/{name}  # the release record of package {name}, with its version number and date. A file:// path serves a local copy. Only your own config sets it
     #! affects: output
     #! example: `index: file:///srv/ctan/json/{name}.json` reads a local mirror
-  archives: ['https://mirrors.ctan.org/install{install}', 'https://mirrors.ctan.org{path}.zip']  # where a release's files come from, tried in order. {install} and {path} are the record's install and ctan.path. A zip, or a file:// folder. Only your own config sets it
+  archives: ['https://mirrors.ctan.org/install{install}', 'https://mirrors.ctan.org{path}.zip']  # where a release's files come from, tried in order: a zip or a file:// folder, with {install} and {path} from the record. Only your own config sets it
     #! affects: output
     #! example: `archives: ['file:///srv/ctan{path}']` reads releases from a local mirror
   changes: false  # run the newest release of each outdated package and list what it defines differently: commands, environments, options
@@ -1252,7 +1252,7 @@ clones:  # what satex clones reads and reports of the code packages share. A com
   max_changed: 0.3  # the share of a copy's commands and values that may be changed
     #! affects: output
     #! example: `max_changed: 0` finds exact copies only
-  min_variety: 0.3  # a stretch of 256 tokens is a table of data, and no block, when fewer than this share of its windows differ in more than their values, or fewer than half of it in more than names and values
+  min_variety: 0.3  # a stretch of 256 tokens is a table of data, no block, when fewer than this share of its windows differ in more than their values
     #! affects: output
     #! example: `min_variety: 0` compares font shapes and character lists too
   seed: 12  # tokens of a window whose hash finds candidates
@@ -1361,8 +1361,8 @@ arm_joins: true  # inside an \edef or \csname, merge both branches of an undecid
   #! affects: speed
   #! example: `\edef\x{\ifdraft a\else b\fi c}`: on, one run with a or b, off, two runs
   #! affects: speed
-call_rows: true  # answer a macro call met again at a site, in the state of its last time, from one row of the dependency graph. Off, every call looks its vertex and edges up
-fast: true  # expand a macro whose arguments lie whole and concrete in a token list by TeX's own rules alone, without the full machine's records and termination checks (the kernel's build only, for now). Off, every call goes through the full machine
+call_rows: true  # answer a macro call met again at a site from one row of the dependency graph. Off, every call looks its vertex and edges up
+fast: true  # expand a macro whose arguments lie whole in a token list by TeX's rules alone, without the full machine's records. Off, every call uses it
   #! affects: speed
 
 # Limits: the termination argument. Reaching one stops that part of the run
@@ -1375,10 +1375,10 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   checkpoint_memory: 1GiB  # most memory the saved states for reruns may copy together. Past it every other one goes. 0 = only their number bounds them
     #! affects: memory, speed
     #! example: `checkpoint_memory: 256MiB` for a long document on a small machine, reruns then resume further back
-  checkpoint_disk: 4GiB  # most the saved states kept on disk for the next run from the command line may take together, in the cache directory. The least recently used document's go first. 0 = none on disk. Only your own config sets it
+  checkpoint_disk: 4GiB  # most disk the saved states for the next run from the command line may take, least recently used first. 0 = none. Only your own config sets it
     #! affects: speed
     #! example: `checkpoint_disk: 0` keeps no states on disk, a command-line run after an edit then runs the whole document
-  checkpoint_disk_steps: 2097152  # a run's saved states are kept on disk from this many steps on, those served from caches counted. A shorter run takes less time than writing them and reading them back
+  checkpoint_disk_steps: 2097152  # a run's saved states are kept on disk from this many steps on, those served from caches counted. A shorter run is faster without them
     #! affects: speed
     #! example: `checkpoint_disk_steps: 0` keeps those of every run
   checkpoint_steps: 8388608  # steps between two saved states at first. Past `checkpoints` of them every other one goes and the spacing doubles
@@ -1393,7 +1393,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   checkpoints_after_edit: 2  # after an edit's line one state is kept past each of this many pages shipped, where the next edit's run may meet this one
     #! affects: memory, speed
     #! example: `checkpoints_after_edit: 4` lets the run after a longer edit still meet the last one a few pages on
-  checkpoint_meet_steps: 4194304  # after an edit far from every saved state the text before the edit is run again to save states around it. At most this many steps past the edit's line
+  checkpoint_meet_steps: 4194304  # after an edit far from every saved state, how many steps past the edit's line the old text is run again to save states around it
     #! affects: speed
     #! example: `checkpoint_meet_steps: 0` never runs the old text again, the run after an edit then goes on to the document's end
   threads: 0  # threads for walking the project's files, 0 lets satex choose. The analysis itself uses one
@@ -1408,7 +1408,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   probe_steps: 2000000  # tokens one trial run may read when a hover learns what a command does. Eight runs answer one question
     #! affects: speed, precision
     #! example: lower in a single-threaded host, where a trial blocks the next request
-  provider_probes: 4  # packages a write may try, most loaded first, for a name it adds that the run lacks: each a small run of the call. 0 loads the most loaded untried
+  provider_probes: 4  # packages a write may try, most loaded first, for a name it adds that the run lacks. 0 loads the most loaded untried
     #! affects: speed, precision
     #! example: `\includegraphics[width=5cm]` loads graphicx, whose definition takes the key, not graphics
   provider_steps: 100000000  # tokens one such run may read. Past them the package does not take the call. The same on every machine
@@ -1431,7 +1431,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   line_steps: 500000000  # how long one source line may run before what it does is approximated and reading goes on. 0 = no limit
     #! affects: precision, speed
     #! example: a line whose `\foreach` runs forever is cut, and the next line is read
-  text_line_steps: 128000000  # the same once the document's body has begun, where a line typesets rather than loads: a loop in a figure stops here, long before line_steps. 0 = as line_steps
+  text_line_steps: 128000000  # the same once the document's body has begun, where a line typesets rather than loads. 0 = as line_steps
     #! affects: precision, speed
     #! example: a `\clearpage` whose output routine forks without end is cut, and the next line is read
   output_forks: 0  # how many choices in output routines may part paths in a run before analysis.assume_page_one_arm applies
@@ -1443,7 +1443,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   line_overruns: 16  # overruns of one line's budget before the run stops
     #! affects: precision, speed
     #! example: a line that stays stuck after this many cuts ends the run
-  walk_per_step: 1  # map entries a join, compare or resume of waiting paths walks, and tokens a loop of groups hulls, per step charged to the line, so line_steps also bounds that work
+  walk_per_step: 1  # map entries a join, compare or resume of waiting paths walks, and tokens a loop of groups hulls, per step charged to the line
     #! affects: speed
     #! example: 100 paths waiting at one line are joined at a cost the line's budget sees
   walk_texts: 100000  # texts the walks inside one step may open (macro bodies, one-of members). Past them a walk reads the rest as unknown
@@ -1459,7 +1459,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
     #! affects: speed
     #! example: `seconds: 30` for an editor that should never wait long
   lock_seconds: 60  # how long a run waits for another one building the same cache before it builds it itself
-  probe_seconds: 20  # most seconds one probe document may take (a package tried for a command the run lacks), a backstop past provider_steps. One it stops counts as untried and is tried again later. 0 = no limit
+  probe_seconds: 20  # most seconds one probe document may take (a package tried for a command the run lacks). One it stops counts as untried. 0 = no limit
     #! affects: speed
   repeat_failures: 8  # how often satex may meet the same thing it cannot follow at one place before skipping that expansion
     #! affects: precision, speed
@@ -1494,14 +1494,14 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   loop_entries: 256  # how often calls at one place may enter a loop afresh before it is summarized
     #! affects: precision, speed
     #! example: seven `\int_to_Hex:n` calls in one `\edef` stay exact
-  loop_copies: 2  # how often a call met in a copy of its caller's text (a beamer slide, a `\foreach` pass) counts as another call before copies are passes of the loop
+  loop_copies: 2  # how often a call met in a copy of its caller's text (a beamer slide, a `\foreach` pass) counts as another call before copies are loop passes
     #! affects: precision, speed
     #! example: a `\foreach` over 30 items summarizes its body after 2 copies
   build_runs: 5  # how many LaTeX runs satex simulates to settle .aux, .toc and the rest. 1 runs once with no earlier files
     #! affects: precision, speed
     #! example: `1`: `\ref` and `\tableofcontents` read nothing from an earlier run
     #! plugin: build
-  build_widen_after: 3  # the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens what the second run changed: one run fewer, page numbers that moved are unknown digits
+  build_widen_after: 3  # the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens at the second run
     #! affects: precision, speed
     #! example: `1`: a page number that run 2 moved is read as any digit in run 3, and the build ends there if run 3 writes one it covers
     #! plugin: build
@@ -1517,7 +1517,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   rest_splits: 8  # how often a macro peeling unknown text may split a rest it put back, before that rest holds no more delimiters
     #! affects: precision, speed
     #! example: kvsetkeys walking a key list of unknown text
-  scan_forks: 64  # how many undecided choices one number scan may meet, replays and the scans inside it counted, before the expansion around it is cut. 0 = never
+  scan_forks: 64  # how many undecided choices one number scan may meet before the expansion around it is cut. 0 = never
     #! affects: precision, speed
     #! example: `\fp_eval:n` of a random number runs in one `\romannumeral`
   call_learn_after: 2  # after this many runs on different arguments, what a macro leaves is known to its calls that fork on unknown values. 0 = never
@@ -1532,16 +1532,16 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   call_memo_longest: 200000  # a run longer than this keeps no effect and stops being recorded, so its log costs nothing
     #! affects: speed
     #! example: a whole `tikzpicture` is not recorded, the point computations in it are
-  call_memo_uses: 65536  # sites a recorded run may meet, a site met again right away counted once, before it keeps no effect and stops being recorded: an open recording costs at most this much
+  call_memo_uses: 65536  # sites a recorded run may meet before it keeps no effect and stops being recorded. A site met again right away counts once
     #! affects: speed
     #! example: a tail recursion over thousands of rounds stops growing the log of the call around it
-  write_log: 1048576  # writes logged since the last token read from a file before the log keeps one entry per name and group depth. A call or loop that began before reads as one that wrote any of them
+  write_log: 1048576  # writes logged since the last token read from a file before the log keeps one entry per name and group depth
     #! affects: memory, precision
     #! example: a `\foreach` that assigns for minutes holds a few MiB of log, not GiBs
-  call_memo_probes: 8  # runs of a definition that may stay short or unclean before its calls are no longer recorded for call_memo_steps. Probed again after probes << n such calls (n: times it ran out)
+  call_memo_probes: 8  # runs of a definition that may stay short or unclean before its calls are no longer recorded for call_memo_steps. Probed again after probes << n calls
     #! affects: speed
     #! example: 0 records every call, which costs on every call
-  call_memo_dry: 16  # lookups of a definition's kept effects that may find none in a row before its calls are no longer recorded or looked up. Probed again as for call_memo_probes. 0 = never stop
+  call_memo_dry: 16  # lookups of a definition's kept effects that may find none in a row before its calls are no longer recorded. 0 = never stop
     #! affects: speed
     #! example: `\lst@GFM@` met per character with a new state each time: no record costs after 16 misses
   call_memo_variants: 128  # kept effects per code and arguments. Effects alike but for one read merge, past it the least replayed gives way
@@ -1554,10 +1554,10 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   call_memo_bytes: 1GiB  # what the kept effects may hold in all. Past it the least recently used give way
     #! affects: speed
     #! example: bounds the memory a long tikz document spends on them
-  call_memo_carry: 0  # experimental: a build's reruns take the kept effects and the calls met once of its first run, one set for every rerun. 2: the first run also keeps calls met once. 0 = off
+  call_memo_carry: 0  # experimental: a build's reruns take the kept effects and calls met once of its first run. 2: the first run also keeps calls met once. 0 = off
     #! affects: speed, memory
     #! example: 1 replays a thesis' pure calls its first run kept in the second
-  line_choices: 4  # most lines one written line of a joined build file (.aux, .toc) may be one of, each for the paths that wrote it. Past it the line is unknown. Also the most numbers a joined written number spans (40..43) before it is any number
+  line_choices: 4  # most lines one written line of a joined build file (.aux, .toc) may be one of. Past it the line is unknown. Also the most numbers a joined number spans
     #! affects: precision, speed
     #! example: 8 keeps more \@input choices of a chapter aux apart
   may_run_depth: 3  # how many macro levels deep satex follows code a join made unknown to find what it may assign
@@ -1566,7 +1566,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   cycle_after: 2  # how often one call may repeat exactly the same state before satex ends that endless loop. 0 = never
     #! affects: speed
     #! example: `\def\a{\a}\a` ends after 2 identical rounds
-  loop_watch_after: 1000  # how many steps a lone path on known values may run while no source is read before the loop checks watch it, then in windows of a share of the stretch. TeX runs such a path as satex does, so the checks only end a loop TeX never leaves, later. 0 = always
+  loop_watch_after: 1000  # how many steps a lone path on known values may run while no source is read before the loop checks watch it. 0 = always
     #! affects: speed
     #! example: a `\loop` over known counters runs unwatched, and `\def\a{\a}\a` is ended after 1000 steps
   meaning_set: 8  # how many possible meanings a name keeps after branches merge before it becomes unknown
@@ -1613,19 +1613,19 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   hyph_words: 50000  # most words whose hyphenation points a language's patterns keep once found (a paragraph is hyphenated twice, words recur)
     #! affects: memory
     #! example: `hyph_words: 0` finds every word's points anew
-  list_items: 8388608  # most items of the lists the run records to break lines and set boxes (a paragraph's characters, glue and boxes). Equal lists share theirs. Past it a list is not recorded. Past half of it a run after an edit keeps its own numbering, so it cannot take the last run's rest and runs to the document's end
+  list_items: 8388608  # most items of the lists the run records to break lines and set boxes. Equal lists share theirs. Past it a list is not recorded
     #! affects: memory, speed, output
     #! example: a book of 1000 pages of prose records about 2 million items: with `list_items: 2097152` every edit in it runs to the end
-  paragraph_items: 4000  # most items of one recorded list (a paragraph's characters, glue and boxes, a box, the page's marks). Past it that list is not recorded and its lines and size stay unknown
+  paragraph_items: 4000  # most items of one recorded list (a paragraph, a box, the page's marks). Past it the list is not recorded and its lines and size stay unknown
     #! affects: speed, output
     #! example: a paragraph of 800 words is about 5000 items: with the default its line breaks stay unknown
-  nesting: 300  # how deeply steps nest inside scans, quantities inside quantities (`\numexpr(\numexpr(…`) and argument reads inside argument reads (text that may be empty takes the next argument), before the nesting is widened. It decides alone, on every machine: limits.stack holds it
+  nesting: 300  # how deeply steps, quantities (`\numexpr(\numexpr(…`) and argument reads nest before the nesting is widened. limits.stack holds it
     #! affects: output
     #! example: `nesting: 1000` follows deeper nesting
-  stack: 256MiB  # the stack of a run. The threads satex starts have it, and a run on a thread with less than half of it free moves to a fresh one. A run that used a quarter of it is cut there, which limits.nesting is meant to do first. Only touched pages cost memory
+  stack: 256MiB  # the stack of a run's thread. A run on a thread with less than half of it free moves to a fresh one. A run past a quarter of it is cut
     #! affects: memory, output
     #! example: `stack: 1GiB` with `nesting: 1200`
-  probe_contexts: 4  # environments a completion's probe tries a command in when alone it raises an error before reading its arguments (`\caption` outside a float). Editor only
+  probe_contexts: 4  # environments a completion's probe tries a command in when it errors alone (`\caption` outside a float). Editor only
     #! affects: output, speed
     #! example: `probe_contexts: 0` leaves `\caption` without a completion shape
   table_reach: 4000  # most macros the table widget follows through the run's calls from an environment to the code that splits its body at `&` (tabularray)
