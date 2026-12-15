@@ -110,9 +110,11 @@ fn end(r: &Record) {
     }
 }
 
-/// `satex --warm-reap KEEP`: waits until the minute of `keep`'s engine is over, then stops that
-/// engine unless a build took it. Started beside each engine ([`start`]), it outlives the build.
+/// `satex --warm-reap KEEP`: starts the engine the spec in `keep` names, as its child, and ends it
+/// a second after its minute unless a build took it. It outlives the build, and the engine dies
+/// with it (`PR_SET_PDEATHSIG`): killed by whatever signal, no engine waits in its open for ever.
 pub fn reap(keep: &Path) {
+    let Some(mut child) = spawn(keep) else { return };
     let Some(r) = read(keep) else { return };
     let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // a second past the minute: a build that found it usable has claimed it by then
@@ -128,6 +130,35 @@ pub fn reap(keep: &Path) {
     } else if in_open(r.pid) {
         end(&r);
     }
+    // a taken engine runs on: this process stays its parent until it ends
+    let _ = child.wait();
+}
+
+/// The engine of `keep`'s spec, started here: its record written, its parent this process.
+fn spawn(keep: &Path) -> Option<std::process::Child> {
+    let spec = std::fs::read_to_string(keep.join(DIR).join(SPEC)).ok()?;
+    let mut lines = spec.lines();
+    let dir = lines.next()?;
+    let count: usize = lines.next()?.parse().ok()?;
+    let env: Vec<(&str, &str)> = lines.by_ref().take(count).filter_map(|l| l.split_once('=')).collect();
+    let command: Vec<String> = lines.map(str::to_string).collect();
+    let out = std::fs::File::create(keep.join(DIR).join("out")).ok()?;
+    let mut engine = Command::new(command.first()?);
+    engine.args(&command[1..]).current_dir(dir).envs(env);
+    engine.stdin(std::process::Stdio::null()).stderr(out.try_clone().ok()?).stdout(out);
+    // it outlives the build: nothing the build was handed stays open with it
+    super::group::alone(&mut engine);
+    // SAFETY: runs between fork and exec; `prctl` is async-signal-safe and touches no memory.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut engine, || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+    let child = engine.spawn().ok()?;
+    let text = format!("{}\n{}\n{}\n{}\n", child.id(), minute(), format_stamp(&command), command.join("\n"));
+    std::fs::write(record_path(keep), text).ok()?;
+    Some(child)
 }
 
 /// Whether process `pid` runs `command`.
@@ -156,6 +187,9 @@ const LOADING: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// `satex`'s first argument for [`reap`], then the keep.
 pub const REAP: &str = "--warm-reap";
+
+/// What the reaper starts: the engine's directory, its environment, its command.
+const SPEC: &str = "spec";
 
 /// The main file's text while an older satex's pipe took its place.
 const SOURCE: &str = "source";
@@ -290,25 +324,29 @@ pub fn start(keep: &Path, dir: &Path, command: &[String], file: &str, env: &[(&s
     if !Command::new("mkfifo").arg(&pipe).status().is_ok_and(|s| s.success()) {
         return None;
     }
-    let Ok(out) = std::fs::File::create(at.join("out")) else { return None };
-    let (Some(program), Ok(err)) = (command.first(), out.try_clone()) else { return None };
-    let mut engine = Command::new(program);
-    engine.args(&command[1..]).current_dir(dir).envs(env.iter().copied());
-    engine.stdin(std::process::Stdio::null()).stdout(out).stderr(err);
-    // it outlives the build: nothing the build was handed stays open with it
-    super::group::alone(&mut engine);
-    let spawned = engine.spawn();
-    let child = spawned.ok()?;
-    let text = format!("{}\n{}\n{}\n{}\n", child.id(), minute(), format_stamp(command), command.join("\n"));
-    let _ = std::fs::write(record_path(keep), text);
-    // its reaper, in a group of its own: it outlives this build and who ends the build's group
-    if let Ok(satex) = std::env::current_exe() {
-        let mut reaper = Command::new(satex);
-        reaper.arg(REAP).arg(keep).stdin(std::process::Stdio::null());
-        reaper.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        std::os::unix::process::CommandExt::process_group(&mut reaper, 0);
-        super::group::alone(&mut reaper);
-        let _ = reaper.spawn();
+    command.first()?;
+    let mut spec = format!("{}\n{}\n", dir.display(), env.len());
+    for (k, v) in env {
+        spec.push_str(&format!("{k}={v}\n"));
+    }
+    spec.push_str(&command.join("\n"));
+    std::fs::write(at.join(SPEC), spec).ok()?;
+    // its reaper, in a group of its own: it starts the engine, outlives this build and who ends
+    // the build's group
+    let satex = std::env::current_exe().ok()?;
+    let mut reaper = Command::new(satex);
+    reaper.arg(REAP).arg(keep).stdin(std::process::Stdio::null());
+    reaper.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    std::os::unix::process::CommandExt::process_group(&mut reaper, 0);
+    super::group::alone(&mut reaper);
+    reaper.spawn().ok()?;
+    // the engine is the reaper's: its record says when it is there
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while read(keep).is_none() {
+        if std::time::Instant::now() > deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     // the reaper ends it a second after its minute
     Some(61 - std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() % 60))
