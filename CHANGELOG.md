@@ -7,13 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **A misspelled rule in `lint_off` is named.** It said nothing and silenced nothing. Now it warns and offers the nearest rule.
-- `fix` **A read-only project folder says what it could not create.** `satex compile` printed only the path and `Permission denied`.
-- `fix` **`DEPENDS.txt` with a byte order mark is read right.** Its first `hard` or `soft` was taken for a package.
-- `fix` **`lint --fix` adds a missing dependency before another package's lines.** It appended under the last `package` line of `DEPENDS.txt`.
-- `fix` **A failing `build.lua` is named.** Its later settings were dropped without a word.
-- `fix` **A warm pdfTeX engine ends with its reaper.** One killed by SIGKILL left its engine waiting for days.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -59,6 +52,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A + click on a TikZ line shows the new bend point.** Its grip stands there until the build shows it.
 - `fix` **Arrows meet turned nodes.** Anchors of a rotated node turn with it, and a concave tip (Stealth) no longer shows the line through its notch.
 - `fix` **A graphic in a figure stays in the figure.** Its Typeset row names the environment instead of standing above the float.
+- `fix` **A read-only project folder says what it could not create.** `satex compile` printed only the path and `Permission denied`.
 - `feat` **The Typeset view shows text that only some paths typeset by default** (`playground.typeset_layers: [maybe]`).
 
 #### Site and landing page
@@ -182,6 +176,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **A missing file is reported without `(os error 2)`.** The message ends at the reason, as in other tools.
 - `fix` **`satex compile --tui` shows its board on terminals that never answer the cursor query.** It stalled 2 s per screen clear, so the board never appeared.
 - `fix` **Each `satex gui` has its own log.** It is `gui/PORT-PID.log` in the cache directory (`SATEX_CACHE`, `cache.dir`), not one shared `satex-gui.log`. The newest logs of ended instances stay.
+- `fix` **A misspelled rule in `lint_off` is named.** It said nothing and silenced nothing. Now it warns and offers the nearest rule.
+- `fix` **`DEPENDS.txt` with a byte order mark is read right.** Its first `hard` or `soft` was taken for a package.
+- `fix` **`lint --fix` adds a missing dependency before another package's lines.** It appended under the last `package` line of `DEPENDS.txt`.
+- `fix` **A failing `build.lua` is named.** Its later settings were dropped without a word.
+- `fix` **A warm pdfTeX engine ends with its reaper.** One killed by SIGKILL left its engine waiting for days.
 - `feat` **Smaller changes.** `missing-dependency` and `unused-dependency` say when the dependency file is not satex's to edit.
 - `docs` **The compile benchmarks are linked, not quoted.**
 

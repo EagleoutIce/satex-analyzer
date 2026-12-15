@@ -157,7 +157,10 @@ fn spawn(keep: &Path) -> Option<std::process::Child> {
     }
     let child = engine.spawn().ok()?;
     let text = format!("{}\n{}\n{}\n{}\n", child.id(), minute(), format_stamp(&command), command.join("\n"));
-    std::fs::write(record_path(keep), text).ok()?;
+    // whole or not at all: the build polls for it while it is written
+    let (record, part) = (record_path(keep), record_path(keep).with_extension("part"));
+    std::fs::write(&part, text).ok()?;
+    std::fs::rename(&part, &record).ok()?;
     Some(child)
 }
 
