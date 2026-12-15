@@ -318,8 +318,6 @@ impl Judge {
         // the analysis' depth needs the stack a run gets (`limits.stack`)
         let stack = cfg.limits.stack.as_u64() as usize;
         let _ = std::thread::Builder::new().stack_size(stack).spawn(move || {
-            // aside: its progress bars would cut into the board's lines
-            crate::util::progress::disable();
             let started = std::time::Instant::now();
             let run = crate::analyze(&read, Some(&main), &cfg);
             if !whole(&run) {
@@ -564,8 +562,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     };
     // a first line at once: what builds, before any check or tool runs
     Board::new().say("build", &format!("{chosen} {file}"));
-    // only satex's own build has a line per step: the others keep the engine's output
-    QUIET.set(chosen == "satex");
+    // these two have a line per step: the others keep the engine's output, and `-v` latexmk's
+    QUIET.set(chosen == "satex" || (chosen == "latexmk" && analysis.settings.verbose == 0));
     super::board::set(|v| {
         (v.doc, v.engine, v.system) = (file.to_string(), program.to_string(), chosen.to_string());
         if chosen != "satex" {
@@ -655,6 +653,12 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             }
             // a line only the aux's next reader reads: `\@writefile` of a list the pass writes itself
             args.extend(["-e", HASH_IGNORE]);
+            // latexmk would keep a PDF an older satex built from a format made another way
+            let (way, made) = (keep.join(format!("{job}.way")), format!("{:016x}", format_way()));
+            if dump.is_some() && std::fs::read_to_string(&way).ok().as_ref() != Some(&made) {
+                args.push("-g");
+                let _ = std::fs::write(&way, made);
+            }
             let counted = keep.join(format!("{job}.latexmk-stats"));
             let last = super::board::Stats::load(&counted);
             let runs = match last.len() {
@@ -663,9 +667,15 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             };
             super::board::last_stats(last);
             super::board::set(|v| (v.format, v.plan) = (state, format!("latexmk, {runs}")));
+            let started = std::time::Instant::now();
             let status = build("latexmk", &args, file, &dir)?;
             super::board::close_step();
-            super::board::Stats::store(&counted, &super::board::stats());
+            let ran = super::board::stats();
+            if Board::new().tty && status.success() {
+                let secs = started.elapsed().as_secs_f64();
+                Board::new().say("done", &format!("{} in {secs:.2} s", super::board::count(ran.len(), "run")));
+            }
+            super::board::Stats::store(&counted, &ran);
             if let Some(d) = dump.filter(|_| rule.is_some()) {
                 let log = std::fs::read_to_string(&log_path).unwrap_or_default();
                 // the format broke a pass where the preamble does not: never again, the next build reads the preamble
@@ -714,6 +724,9 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let mut logged = parse_log(&preamble, &dir);
     logged.extend(parse_log(&String::from_utf8_lossy(&log), &dir));
     let failed = (!status.success() && !logged.iter().any(|l| l.error)).then(|| status.to_string());
+    if failed.is_some() && Board::new().tty && QUIET.get() {
+        super::board::last_output(5).iter().for_each(|l| Board::new().say("failed", l));
+    }
     let head = head(&logged, &failed, &main, context);
     let keep = place.keep();
     let stored = stored(&keep, &job, &head).filter(|_| !logged.is_empty());
@@ -906,7 +919,8 @@ fn own(
     let mut tooled = tools(job, dir, at, &keep)?;
     let done = keep.join(format!("{job}.done"));
     // a pass reads the same from the format as from the preamble: the format is no part of the key
-    let head = format!("{}\n", [program, &args.join(" "), file, &clock_key(clock)].join("\t"));
+    let way = format!("{:016x}", format_way());
+    let head = format!("{}\n", [program, &args.join(" "), file, &clock_key(clock), &way].join("\t"));
     #[cfg(unix)]
     if let Some(raw) = current(&done, &head) {
         let secs = started.elapsed().as_secs_f64();
@@ -1430,7 +1444,12 @@ pub struct Dump {
     shell: bool,
     /// The environment the dump runs in: latexmk's, where its rc sets `TEXINPUTS` (`ensure_path`).
     env: Vec<(String, String)>,
+    /// What a pass that reads the preamble itself leaves ([`Dump::proven`]), run once per dump.
+    plain: std::cell::OnceCell<Option<Pass>>,
 }
+
+/// What a proof's pass left: its errors, and the characters and parameters as [`STATE`] lists them.
+type Pass = (Vec<String>, Vec<String>);
 
 /// `satex`'s first argument for [`Dump::aside`], then the directory, the main file, the job and the keep.
 pub const DUMP: &str = "--compile-dump";
@@ -1453,13 +1472,24 @@ impl Dump {
         if source.starts_with("%&") {
             return None;
         }
-        let head = format!("{:016x}{}\n", hash(preamble.as_bytes()), if shell { " shell" } else { "" });
+        let head = format!("{:016x}{}\n", hash(preamble.as_bytes()) ^ format_way(), if shell { " shell" } else { "" });
         let main = dir.join(file).canonicalize().ok();
         let project = format!("{}/{job}", dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).display());
         let at = root.join(format!("{:016x}-{:016x}", hash(project.as_bytes()), hash(head.as_bytes())));
         std::fs::create_dir_all(&at).ok()?;
         let (preamble, dir, file, root) = (preamble.to_string(), dir.to_path_buf(), file.to_string(), root.into());
-        let own = Dump { fmt: at.join(job), head, preamble, main, dir, file, root, shell, env: Vec::new() };
+        let own = Dump {
+            fmt: at.join(job),
+            head,
+            preamble,
+            main,
+            dir,
+            file,
+            root,
+            shell,
+            env: Vec::new(),
+            plain: Default::default(),
+        };
         // Another project's format of this preamble whose files are as here (a copy of this project,
         // the gui's build directory) serves as well: its key names the files in the project by
         // their place in it.
@@ -1668,8 +1698,11 @@ impl Dump {
         let name = format!("-jobname={job}");
         let ini = ["-ini", "-interaction=nonstopmode", "-file-line-error", "-recorder"];
         let shell: &[&str] = if self.shell { &["-shell-escape"] } else { &[] };
+        let keep = self.at("keep.tex");
+        std::fs::write(&keep, KEEP_AT).ok()?;
+        let keep = format!("\"{}\"", keep.display());
         let dumped =
-            run("pdftex", &[&ini[..], shell, &[&out, &name, "&pdflatex", "mylatexformat.ltx", &input]].concat());
+            run("pdftex", &[&ini[..], shell, &[&out, &name, "&pdflatex", "mylatexformat.ltx", &keep, &input]].concat());
         let first = parse_log(&self.said(), &self.dir).into_iter().find(|l| l.error).map(|l| {
             let place = l.path.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().into_owned());
             let place = place.zip(l.line).map(|(f, n)| format!("{f}:{n}: ")).unwrap_or_default();
@@ -1679,8 +1712,7 @@ impl Dump {
         match first {
             Some(why) => Some(why),
             None if !dumped || !self.at("fmt").is_file() => Some("dump failed, its log names no error".into()),
-            None if !self.proven(cut.is_some(), run) => Some("breaks at \\begin{document}".into()),
-            None => None,
+            None => self.proven(cut.is_some(), run).err(),
         }
     }
 
@@ -1694,13 +1726,15 @@ impl Dump {
     /// at `\begin{document}` and can break there (an `\openout` under `\if`, glossaries'
     /// `\makeglossaries`), which a pass on the preamble does not. The proof is a draft pass of the
     /// preamble with an empty body on the format, in a directory of its own with an `.aux` of its own.
-    fn proven(&self, cut: bool, run: &dyn Fn(&str, &[&str]) -> bool) -> bool {
+    /// The body lists what the preamble set ([`STATE`]), which a pass on the preamble itself must
+    /// list alike: a format that reads the text differently typesets another document.
+    fn proven(&self, cut: bool, run: &dyn Fn(&str, &[&str]) -> bool) -> Result<(), String> {
         let at = self.at("proof");
         let probe = at.join(&self.file);
-        let text = format!("{}\\begin{{document}}\\end{{document}}\n", self.preamble);
+        let text = format!("{}\\begin{{document}}\n{STATE}\\end{{document}}\n", self.preamble);
         let job = self.fmt.file_name().map(|j| j.to_string_lossy().into_owned()).unwrap_or_default();
-        // the errors of a pass on the probe, with the format or without; None where the replay broke
-        let errors = |format: bool| -> Option<Vec<String>> {
+        // a pass on the probe, with the format or without; None where the replay broke
+        let pass = |format: bool| -> Option<Pass> {
             // its own `.aux`, found before the build's: a pass may be writing that one
             let written = std::fs::create_dir_all(probe.parent().unwrap_or(&at)).is_ok()
                 && std::fs::write(&probe, &text).is_ok()
@@ -1722,13 +1756,19 @@ impl Dump {
             let _ = std::fs::remove_dir_all(&at);
             let errors: Vec<String> =
                 parse_log(&log, &self.dir).into_iter().filter(|l| l.error).map(|l| l.message).collect();
-            (written && !log.contains(BROKEN) && (ran || !errors.is_empty())).then_some(errors)
+            let state = log.lines().filter(|l| l.starts_with("satex state")).map(str::to_string).collect();
+            (written && !log.contains(BROKEN) && (ran || !errors.is_empty())).then_some((errors, state))
         };
-        match errors(true) {
-            Some(e) if e.is_empty() => true,
-            // a prefix's passes read the rest of the preamble: its errors are the plain pass's own
-            Some(e) if cut => errors(false).is_some_and(|plain| e.iter().all(|m| plain.contains(m))),
-            _ => false,
+        let breaks = || "breaks at \\begin{document}".to_string();
+        let (errors, state) = pass(true).ok_or_else(breaks)?;
+        let plain = self.plain.get_or_init(|| pass(false)).as_ref().ok_or_else(breaks)?;
+        // a prefix's passes read the rest of the preamble: its errors are the plain pass's own
+        if !errors.is_empty() && !(cut && errors.iter().all(|m| plain.0.contains(m))) {
+            return Err(breaks());
+        }
+        match state == plain.1 {
+            true => Ok(()),
+            false => Err("reads the text differently".into()),
         }
     }
 
@@ -1808,7 +1848,7 @@ const CUT: &str = "cut";
 /// reading that many lines of the main file as characters of their own (no brace or `%` makes two
 /// lines one), then reads on from the next line as TeX does, where mylatexformat would look for
 /// an `\endofdump` the main file does not have.
-const SKIP: &str = r"\catcode`\@=11 %
+const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 \begingroup\catcode`\^^M=13 %
 \gdef\MYLATEX@scanpreamble{\begingroup\count@=0 %
 \loop\catcode\count@=12 \ifnum\count@<255 \advance\count@ by 1 \repeat%
@@ -1817,7 +1857,32 @@ const SKIP: &str = r"\catcode`\@=11 %
 \long\gdef\SATEX@line#1^^M{\SATEX@skip}%
 \endgroup
 \gdef\SATEX@start{\MYLATEX@start0{}}%
+\catcode`\@=\SATEXat\relax
 \endofdump
+";
+
+/// How formats are made: another way makes the old ones, and what was built from them, stale.
+fn format_way() -> u64 {
+    hash([KEEP_AT, SKIP, STATE].concat().as_bytes())
+}
+
+/// Read between mylatexformat and the preamble. Its `\endofdump` ends with `\makeatother`, so a
+/// text that uses `\@title` after a preamble's `\makeatletter` would read `\@` and `title`: the
+/// `@` is put back as the preamble left it. The last line reads the file named next, as mylatexformat's does.
+const KEEP_AT: &str = r"\makeatletter
+\let\SATEX@endofdump\endofdump
+\let\SATEX@dump\dump
+\def\endofdump{\edef\dump{\catcode`\noexpand\@=\the\catcode`\@\relax\let\noexpand\dump\noexpand\SATEX@dump\noexpand\dump}%
+  \SATEX@endofdump}
+\makeatother
+\expandafter\input\endinput%
+";
+
+/// Lists into the log how each character reads and the parameters a line is read with.
+const STATE: &str = r"{\count255=0 \loop\immediate\write-1{satex state \the\count255:
+\the\catcode\count255 \space\the\lccode\count255 \space\the\uccode\count255 \space\the\mathcode\count255 \space\the\sfcode\count255}%
+\ifnum\count255<255 \advance\count255 by 1 \repeat
+\immediate\write-1{satex state \the\endlinechar,\the\escapechar,\the\newlinechar,\the\language,\the\parindent,\the\parskip,\the\textwidth}}
 ";
 
 /// The lines (from 1) of a preamble a prefix may end before: after the `\documentclass` line,
@@ -2034,8 +2099,8 @@ fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
 }
 
 /// One run of `program` on `file` in `dir`. Its output feeds the board's progress. It goes on
-/// to stderr off a terminal and, on one, for the systems without a line per step (latexmk, arara):
-/// only satex's own build and the full screen hide it.
+/// to stderr off a terminal and, on one, for the systems without a line per step (arara, make):
+/// satex's own build, latexmk and the full screen hide it.
 fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
     let board = Board::new();
     let quiet = board.tty && (QUIET.get() || super::board::screen());
@@ -2049,11 +2114,11 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
         .env(PRINT_LINE.0, PRINT_LINE.1)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        // under the screen its stderr (latexmk's notes) goes to the log pane, not across the screen
-        .stderr(match (quiet, super::board::SCREEN.load(std::sync::atomic::Ordering::SeqCst)) {
-            (true, _) => std::process::Stdio::null(),
-            (false, true) => std::process::Stdio::piped(),
-            (false, false) => std::process::Stdio::inherit(),
+        // hidden, latexmk's notes still say its steps and what it failed on
+        .stderr(match quiet {
+            true if program == "latexmk" => std::process::Stdio::piped(),
+            true => std::process::Stdio::null(),
+            false => std::process::Stdio::inherit(),
         })
         .spawn()
         .map_err(|e| match e.kind() {
@@ -2075,8 +2140,7 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
         while let Ok(n @ 1..) = std::io::Read::read(&mut piped, &mut chunk) {
             super::board::feed(&chunk[..n]);
             if !quiet {
-                super::board::clear_line();
-                let _ = std::io::Write::write_all(&mut std::io::stderr(), &chunk[..n]);
+                super::board::echo(&chunk[..n]);
             }
         }
     }

@@ -742,6 +742,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let system = if *incremental { Some("satex") } else { system.as_deref() };
         let sketch = Analysis::sketch(&source, &cli.file.iter().cloned().collect::<Vec<_>>(), &cfg, Vec::new());
         let context = Context { analysis: &sketch, source: &source, format: cli.format, links };
+        let held = satex::util::progress::hold(satex::cli::board::aside);
         // the full screen: asked for, a watch's, or the default on a capable terminal. A one-shot
         // build closes it with the build; `--tui` and `--watch` keep it until q.
         let screen = !*no_tui && cli.format.is_text() && std::env::var_os(satex::cli::compile::ASIDE).is_none();
@@ -777,6 +778,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             anstream::eprintln!("{}", render::report(note));
         }
         compiled = Some((build, analyzed));
+        drop(held);
         match analyzed {
             true => Machine::analyze(&source, cli.file.as_deref(), &cfg),
             false => sketch,
@@ -969,6 +971,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             let _ = write!(out, "{}", safe(&body));
             let _ = out.flush();
         };
+        let _held = satex::util::progress::hold(satex::cli::board::aside);
         satex::cli::compile::watch(&context, system, &mut show, false, true)?;
     }
     Ok(())

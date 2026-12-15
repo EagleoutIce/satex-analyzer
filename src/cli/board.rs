@@ -210,6 +210,8 @@ struct Live {
     reading: bool,
     /// The tool latexmk runs now: its row, when it started, why.
     tool: Option<(String, Instant, String)>,
+    /// Why latexmk runs the pass it runs now.
+    ran_for: String,
     /// The passes of this build and of the last one, for a build whose passes another tool runs.
     stats: Vec<Stats>,
     prev: Vec<Stats>,
@@ -249,6 +251,7 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
     reasons: Vec::new(),
     reading: false,
     tool: None,
+    ran_for: String::new(),
     stats: Vec::new(),
     prev: Vec::new(),
     heard: None,
@@ -504,17 +507,33 @@ fn latexmk_line(live: &mut Live, line: &str) -> Option<Step> {
     None
 }
 
+/// `why` behind a step's time, where one is known.
+fn reason(why: &str) -> String {
+    if why.is_empty() { String::new() } else { format!(", for {why}") }
+}
+
 /// Ends what latexmk ran last: the pass, or the tool with its time.
 pub fn close_step() {
     let running = live().view.now.is_some();
     if running {
         let stats = pass_ended(false);
-        live().stats.push(stats);
+        let (n, why) = {
+            let mut live = live();
+            live.stats.push(stats);
+            (live.stats.len(), std::mem::take(&mut live.ran_for))
+        };
+        if Board::new().tty {
+            Board::new().say(&format!("pass {n}"), &format!("{:.2} s{}", stats.millis as f64 / 1000.0, reason(&why)));
+        }
     }
-    let mut live = live();
-    if let Some((row, at, why)) = live.tool.take() {
-        let why = if why.is_empty() { String::new() } else { format!("  {why}") };
-        live.view.tools.push(format!("{row}  {:.2} s{why}", at.elapsed().as_secs_f64()));
+    let tool = live().tool.take();
+    if let Some((row, at, why)) = tool {
+        let text = format!("{row}  {:.2} s{}", at.elapsed().as_secs_f64(), reason(&why));
+        // off a terminal the tool's own output says it
+        match Board::new().tty {
+            true => Board::new().say("tools", &text),
+            false => live().view.tools.push(text),
+        }
     }
 }
 
@@ -526,8 +545,9 @@ fn apply(step: Step) {
         let (n, last) = {
             let mut live = live();
             if let Some(p) = live.view.passes.last_mut() {
-                p.why = why;
+                p.why = why.clone();
             }
+            live.ran_for = why;
             let n = live.view.passes.len() + 1;
             (n, Stats::like(&live.prev, n, false))
         };
@@ -595,6 +615,13 @@ pub fn feed(bytes: &[u8]) {
         live.view.output.drain(..over);
     }
     steps.into_iter().for_each(apply);
+}
+
+/// The last `n` lines a tool printed that say something.
+pub fn last_output(n: usize) -> Vec<String> {
+    let live = live();
+    let said: Vec<&String> = live.view.output.iter().filter(|l| !l.trim().is_empty()).collect();
+    said[said.len().saturating_sub(n)..].iter().map(|l| l.to_string()).collect()
 }
 
 /// `Output written on x.pdf (3 pages, 12345 bytes).`: the file, its pages and bytes.
@@ -785,12 +812,20 @@ fn draw_line() {
     }
 }
 
-/// Clears the progress line (lines mode), before something else writes to the terminal.
-pub fn clear_line() {
+/// What a tool printed, as it is, in the place of the progress line (lines mode).
+pub fn echo(bytes: &[u8]) {
     let mut live = live();
     if live.drawn {
         eprint!("\r\x1b[2K");
         live.drawn = false;
+    }
+    let _ = std::io::stderr().write_all(bytes);
+}
+
+/// A message of the analysis while the build has the terminal (`progress::hold`), as a line of the board's.
+pub fn aside(text: &str) {
+    for line in anstream::adapter::strip_str(text).to_string().lines() {
+        Board::new().say("analysis", line.trim().trim_start_matches("satex: "));
     }
 }
 

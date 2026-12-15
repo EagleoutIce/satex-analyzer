@@ -536,6 +536,38 @@ fn a_preamble_the_format_breaks_is_read_by_the_run() {
     assert!(dir.join("m.glo").is_file());
 }
 
+/// A preamble may end with `@` as a letter, also from a file it reads, so that the text can say
+/// `\\@title`. The format reads such a text as the preamble left it, whole or cut. Pins: mylatexformat's
+/// `\\makeatother` before its dump, after which the PDF said "title" in math where its title belongs.
+#[test]
+fn a_format_keeps_the_at_sign_as_the_preamble_left_it() {
+    let tools = ["pdflatex", "pdftotext", "kpsewhich"];
+    if !crate::support::installed()
+        || tools.iter().any(|t| satex::project::paths::which(t).is_err())
+        || !found(&["mylatexformat.ltx", "glossaries.sty", "cleveref.sty"])
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-at-letter"));
+    std::fs::write(dir.join("p.tex"), "\\title{My Own}\\makeatletter\n").unwrap();
+    let cut = "\\usepackage{glossaries}\\makeglossaries\\usepackage{cleveref}\n";
+    for (job, more) in [("whole", ""), ("cut", cut)] {
+        let doc = format!(
+            "\\documentclass{{article}}\n\\input{{p}}\n{more}\\begin{{document}}\\@title\\ Hi.\n\\end{{document}}\n"
+        );
+        for build in 0..2 {
+            let name = format!("{job}.tex");
+            std::fs::write(dir.join(&name), doc.replace("Hi.", ["Hi.", "Ho."][build])).unwrap();
+            let (rows, said) = satex_build(&dir, &name);
+            assert!(rows.iter().all(|r| r["severity"] != "error"), "{job} {build}: {rows:?}\n{said}");
+            assert_eq!(said.contains("-fmt="), build == 1, "{job} {build}: {said}");
+            let text = pdf_text(&dir.join(format!("{job}.pdf")));
+            assert!(text.contains(["My Own Hi.", "My Own Ho."][build]), "{job} {build}: {text}\n{said}");
+            dumped(&dir, job);
+        }
+    }
+}
+
 /// An error and a warning in the preamble are reported though the preamble comes from a
 /// format: the error keeps the format from being used, the warning is read from the dump's
 /// log, also in a later build that reuses the format. Pins: messages lost to the format.
@@ -1068,6 +1100,40 @@ fn a_watch_skips_only_edits_pdftex_cannot_read() {
         let what = if live { "satex: changed: doc.tex" } else { "unchanged output, skipped (comment_edit)" };
         let at = watch.wait(at, what);
         assert!(!watch.said()[..at].contains(if live { "skipped" } else { "satex: changed:" }), "{}", watch.said());
+    }
+}
+
+/// On a terminal one writer draws at a time: while a build runs, the analysis' progress rows stay
+/// away, and latexmk's build says its passes as satex's own does. Pins "reading the project" drawn
+/// into latexmk's output, over the build's lines and over the full screen.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_build_has_the_terminal_to_itself() {
+    let tools = ["pdflatex", "latexmk", "script"];
+    if !crate::support::installed() || tools.iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-one-writer"));
+    std::fs::write(dir.join("doc.tex"), "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n").unwrap();
+    for system in ["latexmk", "satex"] {
+        let set = "--set compile.explain=false";
+        let command = format!("{} compile -f doc.tex --no-tui --system {system} {set}", env!("CARGO_BIN_EXE_satex"));
+        let out = std::process::Command::new("script")
+            .args(["-qfec", &command, "/dev/null"])
+            .env("SATEX_CACHE", crate::support::test_cache())
+            .env("SATEX_NO_SETUP", "1")
+            .env("XDG_CONFIG_HOME", crate::support::user_config())
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        let build = said.find("build").and_then(|at| Some(&said[at..at + said[at..].find("done")?]));
+        let build = build.unwrap_or_else(|| panic!("{system}: no build from start to end: {said}"));
+        assert!(build.contains("pass 1") || build.contains("up to date"), "{system}: {build}");
+        for other in ["reading the project", "\x1b[?2026h", "This is pdfTeX", "Latexmk:"] {
+            assert!(!build.contains(other), "{system}: {other:?} in {build}");
+        }
     }
 }
 

@@ -28,6 +28,8 @@ struct Bars {
     shown: Vec<String>,
     /// Whether the ticker may draw: from the first phase or bar to [`finish`].
     live: bool,
+    /// Who has the terminal instead ([`hold`]): nothing is drawn, messages go there.
+    held: Option<fn(&str)>,
 }
 
 static BARS: Mutex<Bars> = Mutex::new(Bars {
@@ -38,6 +40,7 @@ static BARS: Mutex<Bars> = Mutex::new(Bars {
     keep: None,
     shown: Vec::new(),
     live: false,
+    held: None,
 });
 
 /// A row of what a thread does: the text on the screen since when (ms), and the one to follow it.
@@ -227,6 +230,27 @@ fn now_ms() -> u64 {
 /// Off when the output is meant for a program (`--format json` and the like).
 static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// The terminal is another writer's, a build's lines or the full screen's, until this drops.
+pub struct Held(());
+
+/// Takes the rows off the terminal and hands it to the caller: one writer at a time. Messages go
+/// to `sink` meanwhile. The rows come back when the guard drops and the work goes on.
+pub fn hold(sink: fn(&str)) -> Held {
+    let mut bars = lock();
+    if active() && !bars.shown.is_empty() {
+        let _ = std::io::stderr().lock().write_all(frame(bars.shown.len(), "", &[]).as_bytes());
+    }
+    bars.shown.clear();
+    bars.held = Some(sink);
+    Held(())
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        lock().held = None;
+    }
+}
+
 /// Shows no progress for the rest of the process.
 pub fn disable() {
     ENABLED.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -364,6 +388,9 @@ impl Bars {
     /// cut to the terminal's width: one that wrapped would leave the next
     /// frame one row short.
     fn draw(&mut self, now: u64, out: &mut impl Write, above: &str) {
+        if self.held.is_some() {
+            return;
+        }
         let rows = self.rows(size(), now);
         if above.is_empty() && rows == self.shown {
             return;
@@ -537,10 +564,7 @@ impl Bars {
             let _ = std::thread::Builder::new().name("progress".into()).spawn(|| {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(THROTTLE_MS));
-                    // a full screen took the terminal: the rows would be painted over its board
-                    if ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
-                        lock().tick(now_ms(), &mut std::io::stderr().lock());
-                    }
+                    lock().tick(now_ms(), &mut std::io::stderr().lock());
                 }
             });
         });
@@ -853,6 +877,11 @@ pub fn why() -> String {
 
 /// Print a message above the bars, which are drawn again below it.
 pub fn message(args: std::fmt::Arguments) {
+    // the lock is free again before the sink writes
+    let held = lock().held;
+    if let Some(sink) = held {
+        return sink(&args.to_string());
+    }
     if !active() {
         eprintln!("{args}");
         return;
@@ -976,7 +1005,7 @@ pub fn finish() {
 /// elsewhere a line: `satex:` dimmed, `what` bold yellow, `why` plain and `hint` dimmed, colored
 /// only where stderr takes it.
 pub fn step(what: &str, why: &str, hint: &str) {
-    if active() {
+    if active() && lock().held.is_none() {
         return phase(&format!("{what} · {hint} · {why}"));
     }
     let (dim, bold) = (Style::new().dimmed(), Style::new().bold().fg_color(Some(AnsiColor::Yellow.into())));
@@ -1031,7 +1060,7 @@ mod tests {
         let me = std::thread::current().id();
         let now = rows.iter().map(|r| (me, Detail { text: r.to_string(), ..Detail::default() })).collect();
         let title = "main.tex".to_string();
-        Bars { now, head: None, title, total: Total::NEW, keep: None, shown: Vec::new(), live: true }
+        Bars { now, head: None, title, total: Total::NEW, keep: None, shown: Vec::new(), live: true, held: None }
     }
 
     /// The bar of a command as its stages go on: (stage, share, tokens) at each second.

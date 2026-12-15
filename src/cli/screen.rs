@@ -822,7 +822,6 @@ impl Screen {
             Terminal::with_options(CrosstermBackend::new(std::io::stderr()), TerminalOptions { viewport }).ok()?;
         enter().ok()?;
         SCREEN.store(true, std::sync::atomic::Ordering::SeqCst);
-        crate::util::progress::disable();
         let hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             restore();
