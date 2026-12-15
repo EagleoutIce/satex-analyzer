@@ -678,3 +678,21 @@ fn a_description_of_the_document_is_not_acmarts() {
     assert!(!msgs[0].contains("Description"), "{msgs:?}");
     assert_eq!(fixes(&a, "graphic-without-alt"), Vec::<String>::new());
 }
+
+/// LaTeX (pdfLaTeX and LuaLaTeX, TeX Live 2026) warns `Alternative text for graphic is missing` for
+/// `\includegraphics` only, and only under tagging: an untagged document has no structure tree
+/// to hold alt text, and a `tikzpicture` without `alt` is silently an artifact (its text nodes
+/// stay tagged), with no warning. The rule follows the run, so it reports the tagged graphic
+/// and neither of the others. Pins the decision that C057 is no TikZ lint.
+#[test]
+fn only_a_tagged_graphic_needs_alt_a_tikz_picture_and_untagged_graphic_do_not() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let pre = "\\usepackage{graphicx,tikz}\n";
+    let pic = "\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}";
+    let tagged = analyze(&metadata("lang=en,tagging=on", pre, &format!("{pic}\n\\includegraphics{{a}}")));
+    assert_eq!(found(&tagged, "graphic-without-alt").len(), 1, "{:?}", found(&tagged, "graphic-without-alt"));
+    let plain = analyze(&metadata("lang=en", pre, &format!("{pic}\n\\includegraphics{{a}}")));
+    assert_eq!(found(&plain, "graphic-without-alt"), Vec::<String>::new());
+}

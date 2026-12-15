@@ -774,9 +774,9 @@ Fix by adding `\Description{…}` after the graphic, saying what it shows. Under
 
 **graphic without alternative text**
 
-With tagging on, every `\includegraphics` becomes a `Figure` structure element, which needs alternative text (PDF/UA, ISO 14289-1 [§§ 7](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web#L290), [3](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web#L195)). Without `alt=`, latex-lab warns and uses the file name instead, which a screen reader then reads out. A purely decorative graphic is marked `artifact` instead, and `actualtext=` stands for a graphic that shows text.
+With tagging on, every `\includegraphics` becomes a `Figure` structure element, which needs alternative text (PDF/UA, ISO 14289-1 § 7.3). Without `alt=`, tagpdf warns and uses the file name instead, which a screen reader then reads out. A purely decorative graphic is marked `artifact` instead, and `actualtext=` stands for a graphic that shows text.
 
-The rule reports where the run itself raised that warning. A graphic set while tagging is suspended (`\SuspendTagging`, `\tag_stop:`) raises none. There is no automatic fix: only the author knows what the graphic shows. The image dialog has a field for it.
+The rule reports where the run itself raised that warning. Without tagging LaTeX raises none, and neither for a graphic set while tagging is suspended (`\SuspendTagging`, `\tag_stop:`). A `tikzpicture` raises none either: by default latex-lab marks it as an artifact, which a screen reader skips (its text nodes stay tagged). Whether it carries meaning is for the author to say, with `[alt={…}]` or `[actualtext={…}]`. There is no automatic fix: only the author knows what the graphic shows. The image dialog has a field for it.
 
 acmart's `\Description{…}` takes the text and drops it, so it never reaches the tagged PDF. In a figure with a `\Description`, the fix copies its text into `alt={…}`.
 
@@ -956,7 +956,7 @@ See [LaTeX tagging project § usage-instructions](https://latex3.github.io/taggi
 
 **tagging without a language**
 
-A tagged PDF names its natural language in the catalog's `/Lang`, which screen readers use to pick a voice (PDF/UA, ISO 14289-1 [§§ 7](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web#L290), [2](https://github.com/TeX-Live/texlive-source/blob/72bafa8a7b285aa5abc22a3c51a33746e7f8998c/texk/web2c/tex.web#L131)). `\DocumentMetadata{lang=…}` sets it. Without the key, LaTeX guesses at `\begin{document}` from babel's main language, or `en` without babel, and warns (`lang-missing`). The guess is wrong for a document in another language that does not load babel.
+A tagged PDF names its natural language in the catalog's `/Lang`, which screen readers use to pick a voice (PDF/UA, ISO 14289-1 § 7.2). `\DocumentMetadata{lang=…}` sets it. Without the key, LaTeX guesses at `\begin{document}` from babel's main language, or `en` without babel, and warns (`lang-missing`). The guess is wrong for a document in another language that does not load babel.
 
 The fix writes the language LaTeX guessed, which changes nothing in the PDF and silences the warning: check that it is the right one.
 

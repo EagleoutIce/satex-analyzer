@@ -61,12 +61,16 @@ switching tagging off until it is supported.",
         explanation: "\
 With tagging on, every `\\includegraphics` becomes a `Figure` structure
 element, which needs alternative text (PDF/UA, ISO 14289-1 § 7.3).  Without
-`alt=`, latex-lab warns and uses the file name instead, which a screen reader
+`alt=`, tagpdf warns and uses the file name instead, which a screen reader
 then reads out.  A purely decorative graphic is marked `artifact` instead,
 and `actualtext=` stands for a graphic that shows text.
 
-The rule reports where the run itself raised that warning. A graphic set
-while tagging is suspended (`\\SuspendTagging`, `\\tag_stop:`) raises none.  There
+The rule reports where the run itself raised that warning. Without tagging
+LaTeX raises none, and neither for a graphic set while tagging is suspended
+(`\\SuspendTagging`, `\\tag_stop:`).  A `tikzpicture` raises none either: by
+default latex-lab marks it as an artifact, which a screen reader skips (its
+text nodes stay tagged).  Whether it carries meaning is for the author to say,
+with `[alt={…}]` or `[actualtext={…}]`.  There
 is no automatic fix: only the author knows what the graphic shows. The image
 dialog has a field for it.
 

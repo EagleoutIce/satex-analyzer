@@ -7,6 +7,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+- `fix` **`bare-reference` leaves `Lemma~\ref{l}` alone.** A lemma that counts with the theorem has the theorem's counter, so the typed name looked missing and the `\cref` fix printed `Lemma theorem 1.1`. The environment the label sits in names it.
+- `fix` **`graphic-without-alt` says what it covers.** It follows LaTeX's warning: an `\includegraphics` under tagging, not a `tikzpicture` (an artifact without `alt`) and not an untagged document.
+- `fix` **The wiki no longer links an ISO clause into tex.web.** `ISO 14289-1 § 7.3` linked `§§ 7` and `3` into `tex.web`.
+
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
