@@ -830,6 +830,18 @@ impl Kept {
     }
 }
 
+/// Warns once for each `lint_off` entry that names no rule (a misspelling would silence nothing).
+fn warn_unknown_off(off: &[String]) {
+    let codes: Vec<String> = all().map(|r| r.code.to_string()).collect();
+    for name in off.iter().filter(|n| !codes.contains(n) && !numbers().iter().any(|(num, c)| num == n || c == n)) {
+        let hint = match correctness::closest(name, &codes) {
+            Some(near) => format!("did you mean `{near}`?"),
+            None => "see `satex lint --rules`".into(),
+        };
+        crate::project::config::warn(format!("satex: warning: `lint_off` names no rule: `{name}`, {hint}"));
+    }
+}
+
 pub(crate) fn lint_run(analysis: &Analysis, document: bool, wanted: impl Fn(&Rule) -> bool) -> Vec<Record> {
     lint_kept(analysis, document, wanted, None, &mut Kept::of(analysis))
 }
@@ -851,6 +863,7 @@ fn lint_kept(
     let index = Index::of(analysis);
     laps.lap("index");
     let mut raised: crate::fixed::HashSet<usize> = crate::fixed::HashSet::default();
+    warn_unknown_off(&analysis.settings.lint_off);
     let rules: Vec<&Rule> = all()
         .filter(|rule| wanted(rule) && !analysis.settings.lint_off.iter().any(|c| c == rule.code || c == rule.number()))
         .collect();

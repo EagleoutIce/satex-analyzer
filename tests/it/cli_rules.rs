@@ -246,6 +246,26 @@ fn a_setting_of_the_wrong_type_is_named_and_the_rest_applies() {
     assert!(stderr.contains("limits.steps = 7"), "the rest of the file applies: {stderr}");
 }
 
+/// Intuition: `lint_off` naming no rule silences nothing, so a misspelling says so and offers the
+/// nearest code. Bug pinned: `lint_off: [unused-labl]` was accepted silently.
+#[test]
+fn a_misspelled_lint_off_rule_is_warned() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("lint-off-typo");
+    std::fs::write(dir.join("satex.yaml"), "lint_off: [unused-labl, unused-label]\n").unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "main.tex"])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("`lint_off` names no rule: `unused-labl`, did you mean `unused-label`?"), "{stderr}");
+    assert!(!stderr.contains("names no rule: `unused-label`"), "{stderr}");
+}
+
 /// Intuition: a memory limit under what the kernel needs cannot be kept, and Rust aborts with
 /// "memory allocation of 6 bytes failed". The run says so in a sentence instead.
 #[test]
