@@ -1716,6 +1716,15 @@ p.ts.ts-foot::before { content: ""; position: absolute; top: 0; left: 0; width: 
 .pdf .pdf-text > p { font-size: .78rem; margin: .2rem 0 .5rem; }
 .pdf .pdf-cmds { margin: 0; padding-left: 1.4rem; font-size: .76rem; } .pdf .pdf-cmds li { margin: .2rem 0; overflow-wrap: anywhere; }
 .pdf .pdf-cmds code { white-space: pre-wrap; } .pdf .pdf-cmds .muted { white-space: nowrap; }
+/* the structure tree: folded and unfolded by its arrows, a role goes to the page */
+.pdf .pdf-tags { font-size: .76rem; line-height: 1.5; }
+.pdf .pdf-tags details > :is(details, .pdf-tag-leaf) { margin-left: .7rem; }
+.pdf .pdf-tags summary, .pdf .pdf-tag-leaf { overflow-wrap: anywhere; color: var(--fg); font-size: inherit; font-weight: 400; text-transform: none; letter-spacing: 0; }
+.pdf .pdf-tags summary { cursor: pointer; } .pdf .pdf-tag-leaf { padding-left: .9rem; }
+.pdf .pdf-tag { font: inherit; padding: 0 .3rem; border: 1px solid var(--border); border-radius: 4px; background: var(--sunk); color: inherit; }
+.pdf .pdf-tag b { font-weight: 600; } .pdf button.pdf-tag { cursor: pointer; } .pdf button.pdf-tag:is(:hover, :focus-visible) { border-color: var(--accent); color: var(--accent); }
+.pdf .pdf-tag-text { color: var(--muted); } .pdf details[open] > summary > .of-kids { display: none; }
+.pdf .pdf-tags .x-err { color: var(--error); }
 /* the overlay: keys where they are set, findings on their lines */
 .pdf .pdf-keys { position: absolute; z-index: 2; display: flex; gap: 2px; transform: translateY(-100%); white-space: nowrap; pointer-events: none; }
 .pdf .pdf-key { pointer-events: auto; font: 600 .6rem/1.3 ui-monospace, Menlo, monospace; padding: 0 .25rem; border-radius: 3px; text-decoration: none; color: #fff; background: var(--k, var(--accent)); opacity: .9; }
@@ -1749,6 +1758,8 @@ p.ts.ts-foot::before { content: ""; position: absolute; top: 0; left: 0; width: 
 .pdf .pdf-link { position: absolute; z-index: 3; display: block; border-radius: 2px; }
 .pdf .pdf-link:hover, .pdf .pdf-link:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); outline: 1px solid var(--accent); }
 .pdf .pdf-target { position: absolute; pointer-events: none; width: 30%; height: 1.4%; border-left: 3px solid var(--accent); background: linear-gradient(to right, color-mix(in srgb, var(--accent) 30%, transparent), transparent); animation: pdf-flash 1.8s ease-out forwards; }
+/* the flash waits for the page's image */
+.pdf .pdf-page:not(:has(> img.pdf-drawn)) > .pdf-target { animation-play-state: paused; }
 @keyframes pdf-flash { 60% { opacity: 1; } to { opacity: 0; } }
 /* the PDF's title line: build buttons, auto-compile, status, views, then zoom, layers and the zip, wrapping on narrow panes */
 .pdf-bar { gap: .3rem .4rem; row-gap: .25rem; }

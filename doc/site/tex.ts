@@ -15,7 +15,7 @@ interface TexRun {
 /** The pdf.js objects used here. */
 interface PdfPage {
   view: number[]; pageNumber: number; getViewport(o: { scale: number }): { width: number; height: number };
-  render(o: Rec): { promise: Promise<void> }; getTextContent(): Promise<{ items: Rec[] }>; getAnnotations(o: Rec): Promise<Rec[]>; cleanup(): void;
+  render(o: Rec): { promise: Promise<void> }; getTextContent(o?: Rec): Promise<{ items: Rec[] }>; getStructTree(): Promise<Rec | null>; getAnnotations(o: Rec): Promise<Rec[]>; cleanup(): void;
   getOperatorList(): Promise<{ fnArray: number[]; argsArray: any[] }>;
   commonObjs: { has(id: string): boolean; get(id: string): Rec | undefined };
 }
@@ -24,6 +24,9 @@ interface PdfDoc {
   getPageLabels(): Promise<string[] | null>;
 }
 interface PdfLib { GlobalWorkerOptions: { workerSrc: string }; OPS: Record<string, number>; getDocument(o: Rec): { promise: Promise<PdfDoc>; destroy(): void }; PDFWorker: new () => unknown }
+/** A structure element on a page: its text (the first `TAG_TEXT` characters), its place in bp from the top left.
+ * `own`: it holds content itself, not only through its children. */
+interface Tag { role: string; text: string; own: boolean; alt?: string; lang?: string; rect: number[] | null; kids: Tag[] }
 declare global { interface Window { satexTex: typeof satexTex } }
 const satexTex = (() => {
   const DPI = 144, BP_PER_INCH = 72;
@@ -140,6 +143,41 @@ const satexTex = (() => {
     }
     return out;
   }
+  const TAG_TEXT = 120;
+  const around = (a: number[] | null, b: number[] | null) => a && b ? [Math.min(a[0]!, b[0]!), Math.min(a[1]!, b[1]!), Math.max(a[2]!, b[2]!), Math.max(a[3]!, b[3]!)] : a ?? b;
+  /** A page's part of the structure tree, null where the page has none. The tree names marked content by id, the
+   * text content says what stands in it. */
+  async function tagsOf(page: PdfPage): Promise<Tag[] | null> {
+    const root = await page.getStructTree();
+    if (!root) return null;
+    const [x0, , , y1] = page.view as [number, number, number, number], marked = new Map<string, { text: string; rect: number[] | null }>(), open: (string | undefined)[] = [];
+    for (const i of (await page.getTextContent({ includeMarkedContent: true })).items) {
+      if (i.type === 'endMarkedContent') open.pop();
+      else if (i.type) { open.push(i.id); if (i.id && !marked.has(i.id)) marked.set(i.id, { text: '', rect: null }); }
+      else {
+        // marked content without an id (a span in a paragraph) belongs to the one around it
+        const m = marked.get(open.findLast(Boolean) ?? '');
+        if (!m) continue;
+        m.text += i.str + (i.hasEOL ? ' ' : '');
+        const x = i.transform[4] - x0, y = y1 - i.transform[5];
+        if (i.str.trim()) m.rect = around(m.rect, [x, y - i.height * 0.8, x + i.width, y + i.height * 0.2]);
+      }
+    }
+    const tag = (n: Rec): Tag => {
+      const t: Tag = { role: String(n.role ?? ''), text: '', own: false, alt: n.alt, lang: n.lang, rect: null, kids: [] };
+      for (const c of n.children ?? []) {
+        const part = c.type ? marked.get(c.id) : tag(c);
+        if (c.type) t.own = true; else t.kids.push(part as Tag);
+        if (part && t.text.length < TAG_TEXT) t.text += part.text;
+        t.rect = around(t.rect, part?.rect ?? null);
+      }
+      t.text = t.text.replace(/\s+/g, ' ').slice(0, TAG_TEXT);
+      // a picture has no text: the file gives its box
+      if (n.bbox) t.rect = [n.bbox[0] - x0, y1 - n.bbox[3], n.bbox[2] - x0, y1 - n.bbox[1]];
+      return t;
+    };
+    return tag(root).kids;
+  }
   /** A page's links: `{page, rect, uri}` or `{page, rect, to}`, in fractions of their page from the top left. */
   async function linksOf(doc: PdfDoc, page: PdfPage, number: number) {
     const [x0, y0, x1, y1] = page.view as [number, number, number, number], w = x1 - x0, h = y1 - y0, out: Rec[] = [];
@@ -200,6 +238,8 @@ const satexTex = (() => {
         }
         return { wordList, linkList };
       },
+      /** Page `n`'s structure elements (tagsOf). */
+      tags: async (n: number) => tagsOf(await page(n)),
       close: () => { closed = true; return task.destroy(); },
     };
   }

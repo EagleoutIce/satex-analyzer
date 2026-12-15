@@ -7381,7 +7381,7 @@
     zip.hidden = !pdf.base;
     if (pdf.base) { zip.href = `${COMPILE}/${pdf.base.replace(/\/$/, '')}.zip`; zip.download = `${pdf.root.replace(/\.tex$/, '')}${pdf.slice ? '-slice' : ''}-build.zip`; }
     // one view at a time: the pages, the messages, the log, the commands run
-    const views = [['pages', 'Pages', pages.length || ''], ['messages', 'Messages', records.length || ''], ['log', 'Logs', ''], ['files', 'Files', (pdf.outputs ?? []).length || ''], ['commands', 'Commands', runs.length || '']];
+    const views = [['pages', 'Pages', pages.length || ''], ['messages', 'Messages', records.length || ''], ['log', 'Logs', ''], ['files', 'Files', (pdf.outputs ?? []).length || ''], ['commands', 'Commands', runs.length || ''], ['tags', 'Tags', '']];
     // (never away from pages that stay shown)
     if (pdf.error && pdfView === 'pages' && !pdf.kept) pdfView = 'commands';
     // a PDF after a build that gave none: the pages again, whatever was read of the failure
@@ -7418,7 +7418,8 @@
       + `<div class="pdf-text" data-view="files"><p class="muted">What the build wrote beside the sources. Each opens in a new tab, ↓ saves it.${pdf.base ? ` <a href="${escape(zip.href)}" download="${escape(zip.download)}">All of them with the sources as compiled, as one zip</a>.` : ''}</p><ul class="pdf-cmds">${(pdf.outputs ?? []).map((o) => `<li><a href="${file(o.name)}" target="_blank" rel="noopener">${escape(o.name)}</a> <a href="${file(o.name)}" download="${escape(o.name.split('/').pop())}" title="save ${escape(o.name)}" aria-label="save ${escape(o.name)}">↓</a> <span class="muted">${size(o.size)}</span></li>`).join('')}</ul></div>`
       + `<div class="pdf-text" data-view="commands"><p class="muted">${pdf.browser ? `Run in this browser by pdfTeX, with TeX Live 2026. No latexmkrc, no programs through shell escape. ${pdf.asked?.length ? `Asked in order: ${escape(pdf.asked.join(', '))}.` : 'Downloads are off.'} ${(pdf.from ?? []).map(([h, n]) => `${plural(n, 'file')} newly fetched from ${escape(h)}.`).join(' ')} ${pdf.dead?.length ? `No answer from ${escape(pdf.dead.join(', '))}.` : ''} ${GUI} builds with your own TeX and packages.` : `Run in a fresh directory on this machine${pdfSetsShown()}. <code>satex compile</code> runs latexmk where it is installed, else the engine, and reads the project's latexmkrc and satex.yaml.`}</p>`
       + `<ol class="pdf-cmds">${runs.map(pdfCommand).join('')}</ol>`
-      + (shows.length ? `<details class="pdf-shows"><summary class="muted">How the playground shows the build (${shows.length})</summary><ol class="pdf-cmds">${shows.map(pdfCommand).join('')}</ol></details>` : '') + '</div>';
+      + (shows.length ? `<details class="pdf-shows"><summary class="muted">How the playground shows the build (${shows.length})</summary><ol class="pdf-cmds">${shows.map(pdfCommand).join('')}</ol></details>` : '') + '</div>'
+      + '<div data-view="tags"></div>';
     // each page in or near the view (the wanted ones: a page out of sight holds no image or layer, a book has
     // hundreds) keeps its element: its image and layers stay, what else stood on it (links, marks, the caret and
     // echo: drawn again below) goes; whether it is drawn again is asked per page below
@@ -7447,6 +7448,7 @@
       list.after(...around.slice(at + 1));
       [list.scrollLeft, list.scrollTop] = scroll;
     } else pdfBody.replaceChildren(content);
+    pdfTagsPut();
     // the pages near the view stay the ones wanted: their layers are there at once
     for (const el of [...pdfWant]) if (!el.isConnected) pdfWant.delete(el);
     pdfViewShow();
@@ -7570,7 +7572,7 @@
   /** The build's own commands (`satex compile` and what it ran) apart from the tools the playground shows the PDF with. */
   const pdfBuilds = (r) => r.inner || pdf.browser || / compile( |$)/.test(r.command);
   const pdfSetsShown = () => { const sets = pdfSets(); return sets.length ? `, with the playground's settings: ${sets.map((x) => `<code>--set ${escape(x)}</code>`).join(' ')}` : ''; };
-  /** The view of the build shown: `pages`, `messages`, `log` or `commands`. */
+  /** The view of the build shown: `pages`, `messages`, `log`, `files`, `commands` or `tags`. */
   let pdfView = 'pages';
   /** Whether the last build shown gave no PDF. */
   let pdfNone = false;
@@ -7580,7 +7582,89 @@
     pdfViewsSel.value = pdfView;
     pdfViewsLabel();
     for (const v of pdfBody.querySelectorAll(':scope > [data-view]')) v.hidden = v.dataset.view !== pdfView;
+    if (pdfView === 'tags') pdfTagsRead();
   }
+  /** The Tags view: the PDF's structure tree as pdf.js gives it, page by page. Read when the view is opened, and for
+   * each new PDF while it is open. The element outlives the builds: the last tree stays until the new one is read. */
+  const pdfTagsEl = Object.assign(document.createElement('div'), { className: 'pdf-text pdf-tags' });
+  pdfTagsEl.dataset.view = 'tags';
+  /** The PDF read (or being read), its project, the tree of each page by its `<details>`. */
+  var pdfTagsView = undefined, pdfTagsKey = '';
+  const pdfTagsTree = new WeakMap();
+  function pdfTagsPut() {
+    const top = pdfTagsEl.scrollTop;
+    pdfBody.querySelector(':scope > [data-view=tags]').replaceWith(pdfTagsEl);
+    pdfTagsEl.hidden = pdfView !== 'tags';
+    pdfTagsEl.scrollTop = top;
+  }
+  /** LaTeX writes a picture's file name as its alt text when the document gives none. */
+  const pdfTagNoAlt = (t) => t.role === 'Figure' && (!t.alt?.trim() || /^\S+\.(pdf|png|jpe?g|jp2|eps|ps|svg|mps)$/i.test(t.alt));
+  const pdfTagsNoAlt = (tags) => tags.reduce((n, t) => n + +pdfTagNoAlt(t) + pdfTagsNoAlt(t.kids), 0);
+  /** A structure element: its role goes to its place on the page. A text that only its children hold shows while they are folded. */
+  function pdfTagHtml(t) {
+    const role = `<b>${escape(t.role)}</b>`, text = t.text.trim();
+    const row = (t.rect ? `<button type="button" class="pdf-tag" title="Show on the page" data-rect="${t.rect.join(' ')}">${role}</button>` : `<span class="pdf-tag">${role}</span>`)
+      + (pdfTagNoAlt(t) ? ` <span class="x-err">no alt text${t.alt?.trim() ? `, only the file name ${escape(t.alt)}` : ''}</span>` : t.alt ? ` <span class="muted">alt</span> ${escape(t.alt)}` : '')
+      + (t.lang ? ` <span class="muted">lang ${escape(t.lang)}</span>` : '') + (text ? ` <span class="pdf-tag-text${t.own ? '' : ' of-kids'}">${escape(text)}</span>` : '');
+    return t.kids.length ? `<details open><summary>${row}</summary>${t.kids.map(pdfTagHtml).join('')}</details>` : `<div class="pdf-tag-leaf">${row}</div>`;
+  }
+  /** Whether the built document asks for tags. */
+  const pdfTagsAsked = () => /\\DocumentMetadata[^]*tagging\s*=\s*on/.test((pdf.texts?.[pdf.root] ?? '').split(/\\documentclass/)[0].replace(/(?<!\\)%.*/g, ''));
+  async function pdfTagsRead() {
+    const view = pdfViewer, key = pdfSpotKey(pdf);
+    if (view && pdfTagsView === view) return;
+    const again = pdfTagsKey === key && !!pdfTagsEl.querySelector('details');
+    pdfTagsView = view;
+    pdfTagsKey = key;
+    const say = (html) => { pdfTagsEl.innerHTML = `<p class="muted">${html}</p>`; };
+    if (!view) return say(!pdf.pdf ? 'The build gave no PDF, so there are no tags.' : `Tags need the PDF open in pdf.js, ${pdfOpening?.error ? `which failed: ${escape(pdfOpening.error)}` : 'which this page does not have'}.`);
+    // after a build the new tree replaces the old one at once, with the same pages unfolded
+    const all = document.createElement('div'), open = new Set([...again ? pdfTagsEl.querySelectorAll('details[data-page][open]') : []].map((d) => d.dataset.page));
+    const head = Object.assign(document.createElement('p'), { className: 'muted' }), count = view.sizes.length;
+    if (!again) pdfTagsEl.replaceChildren(head, all);
+    let tagged = 0, bare = 0;
+    try {
+      for (let n = 1; n <= count; n++) {
+        head.textContent = `Reading page ${n} of ${count}`;
+        const tags = await view.tags(n);
+        // a newer build's PDF is read instead
+        if (pdfTagsView !== view || pdfViewer !== view) return;
+        if (!tags) { all.insertAdjacentHTML('beforeend', `<div class="pdf-tag-leaf">Page ${n} <span class="muted">no tags</span></div>`); continue; }
+        const none = pdfTagsNoAlt(tags), d = document.createElement('details');
+        d.dataset.page = String(n);
+        d.innerHTML = `<summary>Page ${n}${none ? ` <span class="x-err">${plural(none, 'figure')} without alt text</span>` : ''}</summary>`;
+        pdfTagsTree.set(d, tags);
+        if (again ? open.has(String(n)) : !tagged) { pdfTagsFill(d); d.open = true; }
+        all.append(d);
+        tagged++;
+        bare += none;
+      }
+    } catch (e) {
+      if (pdfTagsView === view && pdfViewer === view) { pdfTagsView = undefined; say(`The tags could not be read: ${escape(e?.message ?? e)}.`); }
+      return;
+    }
+    if (!tagged) return say(pdfTagsAsked() ? '<code>\\DocumentMetadata</code> asks for tagging, but the PDF has no tags. Logs may say why.' : 'This PDF is not tagged. Put <code>\\DocumentMetadata{tagging=on}</code> before <code>\\documentclass</code>.');
+    head.innerHTML = `The PDF's tags, page by page. A role shows its place on the page.${bare ? ` <span class="x-err">${plural(bare, 'figure')} without alt text.</span>` : ''}`;
+    if (again) { const top = pdfTagsEl.scrollTop; pdfTagsEl.replaceChildren(head, all); pdfTagsEl.scrollTop = top; }
+  }
+  /** A page's elements are made when it is unfolded: a book has tens of thousands. */
+  const pdfTagsFill = (d) => { if (d.childElementCount < 2) d.insertAdjacentHTML('beforeend', pdfTagsTree.get(d).map(pdfTagHtml).join('')); };
+  pdfTagsEl.addEventListener('toggle', (e) => { const d = /** @type {HTMLDetailsElement} */ (e.target); if (d.open && pdfTagsTree.has(d)) pdfTagsFill(d); }, true);
+  pdfTagsEl.addEventListener('click', (e) => {
+    const b = /** @type {HTMLElement} */ (e.target).closest('button.pdf-tag');
+    if (!b) return;
+    const page = +b.closest('details[data-page]').dataset.page, [l, t, r, d] = b.dataset.rect.split(' ').map(Number), el = pdfBody.querySelector(`.pdf-page[data-page="${page}"]`);
+    pdfView = 'pages';
+    pdfViewShow();
+    if (!el) return;
+    // no older place waits to be scrolled back to
+    pdfKeep = pdfSpotWant = null;
+    const [w, h] = pageSize(el.querySelector('img')), pad = 2;
+    pdfFlash(el, pdfPlace((l - pad) / w, (t - pad) / h, (r - l + 2 * pad) / w, (d - t + 2 * pad) / h));
+    pdfScroll(page, Math.max(0, t / h - 0.1), l / w);
+    // the keyboard stays in the pane, one key from the tags
+    if (!e.detail) pdfViewsSel.focus({ preventScroll: true });
+  });
   /** A page's size in bp, from its image. */
   const pageSize = (img) => [img.naturalWidth * 72 / pdf.dpi, img.naturalHeight * 72 / pdf.dpi];
   /** A mouse event's whole pixel (`clientX`) stands for the pixel it is in: its centre is half a pixel further. Read as
@@ -8248,6 +8332,11 @@
     pdfFindInput.select();
     pdfFind(0);
   }, true); // before the editor's own Ctrl+F
+  /** Flashes a place on the page `el`, the only one. */
+  function pdfFlash(el, style) {
+    pdfBody.querySelectorAll('.pdf-target').forEach((m) => m.remove());
+    el.insertAdjacentHTML('beforeend', `<div class="pdf-target" style="${style}"></div>`);
+  }
   /** Follows an internal link: the pages scroll to its target, marked a moment, the editor to its source. Back returns. */
   async function pdfJump(to) {
     pdfBack.push(pdfSpot());
@@ -8261,8 +8350,7 @@
       const word = below.find((v) => v[2] <= below[0][4]);
       if (word) await pdfGo(to.page, word[1] + 1, word[4] - 1, word, false);
     }
-    pdfBody.querySelectorAll('.pdf-target').forEach((m) => m.remove());
-    el.insertAdjacentHTML('beforeend', `<div class="pdf-target" style="left:${to.x * 100}%;top:${to.y * 100}%"></div>`);
+    pdfFlash(el, `left:${to.x * 100}%;top:${to.y * 100}%`);
     pdfScroll(to.page, Math.max(0, to.y - 0.02), to.x);
   }
   /** Back to the place before the last link followed. */
@@ -13832,8 +13920,7 @@
     const r = occRect(target ?? o), img = r && /** @type {HTMLImageElement | null} */ (pdfBody.querySelector(`.pdf-page[data-page="${r.page}"] img`));
     if (!img?.naturalWidth) return;
     const [w, h] = pageSize(img);
-    pdfBody.querySelectorAll('.pdf-target').forEach((m) => m.remove());
-    img.parentElement.insertAdjacentHTML('beforeend', `<div class="pdf-target" style="left:${r.l / w * 100}%;top:${r.t / h * 100}%"></div>`);
+    pdfFlash(img.parentElement, `left:${r.l / w * 100}%;top:${r.t / h * 100}%`);
     pdfScroll(r.page, Math.max(0, r.t / h - 0.05), r.l / w);
   }
   pdfBody.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.pdf-records li')) e.target.click(); });
