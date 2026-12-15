@@ -12,6 +12,8 @@ interface Item {
   coordinate: boolean; opts: string[]; name: string; label: string; at: boolean | string; x: number; y: number; place: Place | null;
   matrix?: boolean; cells: Item[]; cell?: boolean; row: number; col: number; named?: boolean; parent?: Item; orig?: string;
   geometry?: string; lost?: boolean; fixed?: boolean; path?: number[][];
+  /** a fixed node's turn in degrees, from the run */
+  rot?: number;
   arrow: string; from: string; fromAt: string; to: string; toAt: string; via?: string;
 }
 /** A flowchart's node (Mermaid, or a picture's node), edge and graph. */
