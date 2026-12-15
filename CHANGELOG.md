@@ -7,10 +7,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
-- `fix` **Typing in a displayed formula no longer refuses.** A letter in an align or gather row, read from the run, was "not plain text" though math takes keys.
-
-- `fix` **A rebuild no longer moves the pages you scrolled.** Typing, then scrolling away from the caret, kept the view where it was only while the caret stayed in sight.
-
 ## v0.2.8 (2026-12-14)
 
 ### Security and projects
@@ -51,6 +47,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Cards say which sources were asked.** A name with a comment after its definition shows it, one no source documents lists the sources tried, and `\indexentry` has a description.
 - `fix` **A name with a byte that is no UTF-8 prints escaped.** `explain` showed a bare replacement character.
 - `fix` **Site cards say what a primitive does.** The card of `\par` shows its description and each reference once as a short link, not raw URLs.
+- `fix` **Typing in a displayed formula no longer refuses.** A letter in an align or gather row, read from the run, was "not plain text" though math takes keys.
+- `fix` **A rebuild no longer moves the pages you scrolled.** Typing, then scrolling away from the caret, kept the view where it was only while the caret stayed in sight.
 - `feat` **The Typeset view shows text that only some paths typeset by default** (`playground.typeset_layers: [maybe]`).
 
 #### Site and landing page
