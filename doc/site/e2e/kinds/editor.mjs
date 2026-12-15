@@ -224,6 +224,28 @@ export async function gutterkey(p, sc) {
   return res;
 }
 
+/** `namebox`: the new-file name box is open while the first findings arrive (they redraw the tree): the box and
+ * the typed half name stay, and Enter adds the whole name, not the half that was typed when the redraw came. */
+export async function namebox(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} };
+  await started(p);
+  await p.eval(`document.querySelector('[data-example="hello.tex"]').click()`);
+  await p.eval(`document.getElementById('play-upload').click(); document.querySelector('#play-upmenu [data-pick=new]').click()`);
+  await p.until(`!!document.querySelector('.tnamebox')`, 5000);
+  await p.eval(`(() => { const b = document.querySelector('.tnamebox'); b.value = 'half'; b.dispatchEvent(new Event('input')); })()`);
+  res.info.markerEarly = await p.eval(`!!document.querySelector('.cm-gutter-lint .cm-lint-marker')`);
+  if (!await p.until(`!!document.querySelector('.cm-gutter-lint .cm-lint-marker')`, 120000)) { res.fails.push('no finding marker'); return res; }
+  await sleep(500);
+  const box = await p.eval(`document.querySelector('.tnamebox')?.value ?? null`);
+  if (box !== 'half') res.fails.push(`the name box after the findings: ${J(box)}`);
+  await p.eval(`(() => { const b = document.querySelector('.tnamebox'); if (b) b.value = 'whole.tex'; })()`);
+  await p.key('Enter');
+  await sleep(500);
+  const names = await p.eval(`[...document.querySelectorAll('#play-files-tree .file')].map((e) => e.dataset.name).join(' ')`);
+  if (!/(^| )whole\.tex( |$)/.test(names)) res.fails.push(`whole.tex not added: ${J(names)}`);
+  return res;
+}
+
 /** `typeundo`: in the Typeset view a click on `word` of hello.tex and a key types it; Ctrl+Z there undoes it in the
  * source, Ctrl+Shift+Z redoes it, and the next key still types (the caret follows the undo). */
 export async function typeundo(p, sc) {

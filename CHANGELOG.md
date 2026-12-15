@@ -8,6 +8,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ## Unreleased
 
 - `fix` **`\input{` offers the project's files.** After an `\input` the run had seen, the list held only installed files.
+- `fix` **A file name typed in the tree survives the findings.** Findings arriving redrew the tree and added the half-typed name as a file.
 
 ## v0.2.8 (2026-12-14)
 

@@ -29,6 +29,8 @@ export default [
     steps: 'hello.tex, auto compile off; a build of an undefined align fails; the text becomes a tabular: the banner and bar say "of an older text"; Compile: no banner' },
   // sweep 2026-11-19: Ctrl+Z at the Type caret did nothing, a key after an undo in the editor was refused
   { kind: 'typeundo', name: 'type-undo-redo', word: 'world', steps: 'hello.tex, Typeset; click "world", K; Ctrl+Z: gone; Ctrl+Shift+Z: back; Ctrl+Z, J: J types' },
+  // sweep 2026-12-15: findings arriving while a file name was typed redrew the tree and committed half the name
+  { kind: 'namebox', name: 'name-box-survives-findings', steps: 'hello.tex; New file…, type half a name before the first findings arrive: the box keeps it, Enter adds the whole name' },
   // sweep 2026-11-19: a click on a line number left the focus on the scroller, the next keys went nowhere
   { kind: 'gutterkey', name: 'gutter-click-keys', line: 3, steps: 'hello.tex; click line number 3, press W: W starts line 3' },
   // sweep 2026-11-19: a fix of chapter.tex from thesis.tex left the caret at the top, the note did not say where

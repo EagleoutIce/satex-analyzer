@@ -5846,6 +5846,8 @@
   let localOthers = new Map();
   const FROZEN = 'frozen: read and analyzed, but no findings and no fixes (project.frozen in satex.yaml)';
   function drawTree() {
+    // a name being typed stays: findings arriving redraw the tree, which would blur the box and take half a name
+    if (treeBox.querySelector('.renaming')) return;
     // uploaded images and the like are listed too: they can be seen and deleted, not edited
     const names = [...new Set([...state.files, ...Object.keys(state.bins), ...localOthers.keys()])].sort((a, b) => a.localeCompare(b));
     const rows = [], seen = new Set();
@@ -6161,7 +6163,7 @@
     let finished = false;
     // the stem is selected: a typed `x.tex` before the kept `.tex` is `x.tex`, not `x.tex.tex`
     const ext = value.match(/\.[^./]+$/)?.[0];
-    const finish = (name) => { if (finished) return; finished = true; drawTree(); if (name != null) done(ext && name.trim().endsWith(ext + ext) ? name.trim().slice(0, -ext.length) : name.trim()); };
+    const finish = (name) => { if (finished) return; finished = true; holder.remove(); drawTree(); if (name != null) done(ext && name.trim().endsWith(ext + ext) ? name.trim().slice(0, -ext.length) : name.trim()); };
     box.onkeydown = (e) => {
       if (e.key === 'Enter') { e.preventDefault(); finish(box.value); } else if (e.key === 'Escape') { e.preventDefault(); finish(null); }
     };
