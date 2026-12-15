@@ -733,10 +733,13 @@ impl Machine<'_> {
             self.prefixes = Default::default();
             return;
         };
+        // Where the held token came from: a macro's body, while the one looked at is the file's.
+        let mut held_from = None;
         let (source, held) = if future {
             // tex.web § 1221: `\futurelet` reads with plain `get_token`, no
             // `scan_optional_equals`. An `=` after the name is the first lookahead.
             let a = self.next_token();
+            held_from = self.last_file;
             let b = self.next_token();
             // A rest of unknown text, perhaps none: a path where it is empty
             // and one where it is not, both re-reading `\futurelet`.
@@ -800,6 +803,7 @@ impl Machine<'_> {
         if future {
             self.unread(source);
             if let Some(h) = held {
+                self.last_file = held_from;
                 self.unread(h);
             }
         }

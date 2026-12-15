@@ -2874,8 +2874,10 @@ declare global {
     }
     return score + (b.includes(a) ? 10 : 0);
   }
-  /** Where `key` stands in the key list of the command at column `col` (from 1) of `line`: past its name and `[…]` options. */
+  /** Where `key` stands in the key list of the command at column `col` (from 1) of `line`: past its name and `[…]` options.
+   * A command that looks past its call before it cites (`\futurelet`) reports the key's own column. */
   function keyAt(line: string, col: number, key: string): [number, number] | null {
+    if (line.startsWith(key, col - 1) && /[{,\s]$/.test(line.slice(0, col - 1)) && /^\s*(?:[,}]|$)/.test(line.slice(col - 1 + key.length))) return [col - 1, col - 1 + key.length];
     const m = /^\\[A-Za-z@]+\*?\s*(?:\[[^\]]*\]\s*)*\{/.exec(line.slice(col - 1));
     if (!m) return null;
     const open = col - 1 + m[0].length, end = line.indexOf('}', open);

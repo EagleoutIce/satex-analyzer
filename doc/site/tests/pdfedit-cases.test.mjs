@@ -505,6 +505,9 @@ test("References switched from the pages (pdfedit.ts)", async () => {
   assert.deepEqual(at('lamport94', col('\\cite')), [line.indexOf('lamport94'), line.indexOf('lamport94') + 9]);
   assert.deepEqual(at('knuth84', col('\\cite')), [line.indexOf('knuth84'), line.indexOf('knuth84') + 7]);
   assert.equal(at('sec:intro', col('\\cite')), null, 'a key of another command');
+  // the key's own place, from a command that looks ahead (user 2026-12-15: "is no longer where the last run read it")
+  assert.deepEqual(at('lamport94', col('lamport94')), [line.indexOf('lamport94'), line.indexOf('lamport94') + 9]);
+  assert.equal(at('lamport9', col('lamport94')), null, 'a part of a key');
   assert.equal(R.unspelled(line, '[1,'), true);
   assert.equal(R.unspelled(line, '1.2.'), true);
   assert.equal(R.unspelled(line, 'Section'), false, 'written in the line');

@@ -358,3 +358,29 @@ fn a_label_used_only_by_cleveref_is_not_unused() {
         assert!(found.is_empty(), "{hyperref}: {found:?}");
     }
 }
+
+/// Intuition: a command that looks at the character after it (`\\futurelet`) before it cites is one call per
+/// place in the text, so each place is a citation, and renaming the key changes every one. Bug pinned: the
+/// command run after the look was taken for one read from the file, two calls looked like one, and the
+/// second citation was missing (user 2026-12-15, a footnote-citation command).
+#[test]
+fn a_command_that_looks_ahead_cites_at_each_call() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\makeatletter\n\
+                  \\newcommand\\cf[1]{\\def\\cf@keys{#1}\\futurelet\\cf@next\\cf@peek}\n\
+                  \\def\\cf@peek{\\ifx\\cf@next,\\expandafter\\cf@over\\else\\expandafter\\cf@marks\\fi}\n\
+                  \\def\\cf@over#1{#1\\cf@marks}\n\
+                  \\def\\cf@marks{\\expandafter\\cite\\expandafter{\\cf@keys}}\n\\makeatother\n\
+                  \\begin{document}\nOne\\cf{k84}, two\\cf{k84} three\\cf{k84}.\n\
+                  \\begin{thebibliography}{9}\\bibitem{k84} K.\\end{thebibliography}\n\\end{document}\n";
+    let line = source.lines().nth(8).unwrap();
+    let calls: Vec<usize> = line.match_indices("\\cf").map(|(i, _)| i + 1).collect();
+    let analysis = Machine::analyze(source, None, &crate::support::config());
+    let cites: Vec<usize> = satex::queries::query::occurrences_of(&analysis, |k| k.as_str() == "cite")
+        .iter()
+        .map(|r| r["col"].as_u64().unwrap() as usize)
+        .collect();
+    assert_eq!(cites, calls, "{line}");
+}
