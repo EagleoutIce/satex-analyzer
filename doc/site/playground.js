@@ -673,7 +673,8 @@
     };
     for (const msg of mirrored) send(msg);
     send({ type: 'project', dir: runnerFiles.dir, files: runnerFiles.files, replace: true });
-    return { send };
+    const stop = () => { w.terminate(); runner = null; for (const r of Object.values(replies)) r.reject(new Error('stopped')); };
+    return { send, stop };
   }
   /** A console command: in the second worker where it can be, else in line with the first one's work. */
   function runCommand(msg) {
@@ -5353,9 +5354,11 @@
   /** `?debug`: the server says what it does (`-vv`) in the console. */
   const DEBUG = new URLSearchParams(location.search).has('debug');
   const flags = () => [...(DEBUG ? ['-vv'] : []), ...manifest.kernels[state.kernel].args, ...(state.dir !== '/work' && !manifest.local ? ['--config', '/work/satex.yaml'] : []), ...configFlags()];
-  const command = () => words(args.value).filter((x) => x !== 'satex' && !x.startsWith('-'))[0];
+  // (of the run whose output is shown, not of what the line holds by now)
+  let ranLine = '';
+  const command = () => words(ranLine).filter((x) => x !== 'satex' && !x.startsWith('-'))[0];
   /** Plain `lint` repeats what the language server shows: it runs only when asked to. */
-  const plainLint = () => words(args.value).filter((x) => x !== 'satex').join(' ') === 'lint';
+  const plainLint = () => words(ranLine).filter((x) => x !== 'satex').join(' ') === 'lint';
   /** Records a run printed as JSON: one table per record shape (the keys a record has),
    * a single record as a card, each place a chip that opens it. The text output stays
    * behind a collapsed "raw" toggle. */
@@ -5543,11 +5546,19 @@
       scratchBubbleEl.style.top = `${y > x ? c.bottom + 6 : Math.max(8, c.top - scratchBubbleEl.offsetHeight - 6)}px`;
     }, 350);
   }
+  /** The command entered while one runs: it goes next. The clock of the one under way, shown on the button, which stops it. */
+  let nextLine = null, runTick = 0;
   $('play-editor').addEventListener('scroll', () => { scratchBubbleEl.hidden = true; }, true);
   async function start() {
     sync();
-    const a = argv(), ex = state.example;
-    button.disabled = true;
+    const a = argv(), ex = state.example, began = performance.now();
+    ranLine = args.value;
+    button.disabled = !mirrorable;
+    const label = button.textContent, hint = button.title;
+    const tick = () => { const s = Math.floor((performance.now() - began) / 1000); button.textContent = `${mirrorable ? 'Stop' : 'Running'}${s ? ` ${s} s` : ''}`; button.title = `${ranLine} is running${nextLine != null ? `, then ${nextLine}` : ''}`; };
+    tick();
+    clearInterval(runTick);
+    runTick = setInterval(tick, 500);
     status.textContent = 'running…';
     delete status.dataset.done;
     cmd.textContent = `satex ${words(args.value).filter((x) => x !== 'satex').join(' ')}`;
@@ -5589,11 +5600,13 @@
       if (!outBox.hidden) foldConsole(false, false);
       status.dataset.done = data.status;
     } catch (e) {
-      status.textContent = `the run failed: ${e.message}`;
+      status.textContent = e.message === 'stopped' ? 'stopped' : `the run failed: ${e.message}`;
       status.dataset.done = 'error';
       outBox.hidden = false;
       foldConsole(false, false);
-    }
+    } finally { clearInterval(runTick); runTick = 0; Object.assign(button, { textContent: label, title: hint }); }
+    // the command entered while this one ran
+    if (nextLine != null) { const line = nextLine, typed = args.value; nextLine = null; execute(line); if (typed !== line) args.value = typed; }
     button.disabled = false;
   }
 
@@ -5632,6 +5645,7 @@
   }
   /** Runs `line` (or the command line): a playground command, or satex. */
   function execute(line = args.value) {
+    if (runTick) { nextLine = line; menu.hidden = true; toast(`Next: ${line}`); return; }
     if (!editor) return;
     args.value = line;
     menu.hidden = true;
@@ -5745,9 +5759,9 @@
       e.preventDefault();
       back = Math.max(0, Math.min(past.length, back + (e.key === 'ArrowUp' ? -1 : 1)));
       args.value = past[back] ?? '';
-    } else if (e.key === 'Enter' && !button.disabled) { e.preventDefault(); execute(); }
+    } else if (e.key === 'Enter' && (runTick || !button.disabled)) { e.preventDefault(); execute(); }
   };
-  button.onclick = () => execute();
+  button.onclick = () => { if (!runTick) return execute(); nextLine = null; runner?.stop(); };
   $('play-editor').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !button.disabled) execute(); });
 
   // ---------------------------------------------------------------- files, projects, kernels
