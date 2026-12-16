@@ -100,6 +100,9 @@ declare global {
   /** WorkspaceEdits as one. */
   const joined = (edits: (Rec | undefined)[]): WorkEdit => ({ changes: edits.reduce((all: Record<string, Edit[]>, e) => { for (const [u, es] of Object.entries(e?.changes ?? {}) as [string, Edit[]][]) (all[u] ??= []).push(...es); return all; }, {}) });
 
+  /** Wikipedia's citation service: the BibTeX record of any page, DOI or arXiv id, for requests from any site. */
+  const CITOID = 'https://en.wikipedia.org/api/rest_v1/data/citation/bibtex/';
+
   // ---- the view
   const STYLE = `
 .tv-refs { display: grid; gap: .6rem; min-width: 0; }
@@ -406,12 +409,17 @@ declare global {
       const id = identify(text);
       if (!id) throw new Error('give a DOI, an arXiv id or a URL');
       say(`fetching ${id.what}…`);
-      let res = await net(id.doi ? `https://doi.org/${id.doi}` : id.url!, id.doi ? 'application/x-bibtex' : 'application/x-bibtex, application/x-research-info-systems, application/vnd.citationstyles.csl+json;q=0.9, text/html;q=0.5')
-        .catch((e) => { throw new Error(`the request failed (${e.message ?? e}): the site may allow no browser requests`); });
+      // (the record of the one before is not this one's)
+      out.replaceChildren();
+      const ask = (url: string, accept: string) => net(url, accept).catch((e) => ({ status: 0, type: '', text: String(e?.message ?? e) }));
+      let res = await ask(id.doi ? `https://doi.org/${encodeURI(id.doi)}` : id.url!, id.doi ? 'application/x-bibtex' : 'application/x-bibtex, application/x-research-info-systems, application/vnd.citationstyles.csl+json;q=0.9, text/html;q=0.5');
       // a page that names its DOI (`citation_doi`, a doi.org link): its record
       const inPage = !id.doi && res.text.match(/citation_doi"\s+content="([^"]+)"|doi\.org\/(10\.\d{4,9}\/[^\s"'<>]+)/);
-      if (inPage) res = await net(`https://doi.org/${inPage[1] ?? inPage[2]}`, 'application/x-bibtex');
-      if (res.status !== 200) throw new Error(`${id.what}: HTTP ${res.status}`);
+      if (inPage) res = await ask(`https://doi.org/${inPage[1] ?? inPage[2]}`, 'application/x-bibtex');
+      // a web page may not read another site's: Wikipedia's citation service reads any page and answers every site
+      const record = res.status === 200 && !/^\s*<(!doctype html|html)/i.test(res.text);
+      if (!record) res = await ask(CITOID + encodeURIComponent(id.doi ?? id.url!), 'application/x-bibtex');
+      if (res.status !== 200) throw new Error(`${id.what}: ${res.status ? 'no record found' : 'no connection'}. Copy the entry from the page (often "Cite" or "BibTeX") and paste it below`);
       return res.text;
     };
     const target = el('input', 'tv-input');
@@ -445,7 +453,7 @@ declare global {
     const opts = el('div', 'tv-refs-head');
     opts.append(el('span', 'tv-muted', 'into'), from, el('span', 'tv-muted', 'keys:'), policy, zotero, all);
     panes.import.append(el('div', 'tv-refs-left'));
-    (panes.import.firstChild as Element).append(line, drop, opts, el('p', 'tv-muted', 'Nothing is sent anywhere until you click. A record that matches an entry (by key, DOI or title) updates it: new fields are checked, changed values are not, so no local edit is lost unasked.'), out);
+    (panes.import.firstChild as Element).append(line, drop, opts, el('p', 'tv-muted', 'Nothing is sent anywhere until you click. A URL whose site allows no other page to read it is looked up by Wikipedia\'s citation service. A record that matches an entry (by key, DOI or title) updates it: new fields are checked, changed values are not, so no local edit is lost unasked.'), out);
 
     md.start();
     drawConstants();
