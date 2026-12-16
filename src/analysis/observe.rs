@@ -321,31 +321,46 @@ pub(crate) fn color_set(m: &mut Machine, text: std::rc::Rc<str>, span: Span) {
     if m.out.facts.literals.len() >= m.cfg.limits.facts {
         return;
     }
-    let (at, chars) = (m.file_call.map_or(span, |(_, at)| at), m.out.facts.text.at.len() as u32);
-    m.out.facts.literals.push(crate::analysis::facts::Literal { at, text: text.to_string(), chars });
+    literal(m, m.file_call.map_or(span, |(_, at)| at), text.to_string());
     if m.env.memo_recording() {
         m.memo_did(crate::analysis::machine::Deed::Color(text, span), 0..0, Default::default());
     }
+}
+
+/// Records the literal `text` written by the call at `at`, room left for it or not.
+fn literal(m: &mut Machine, at: Span, text: String) {
+    let (chars, page) = (m.out.facts.text.at.len() as u32, m.output_active());
+    m.out.facts.literals.push(crate::analysis::facts::Literal { at, text, chars, page });
 }
 
 /// The literal a `\pdfcolorstack … pop` stands as, and the mark a push's
 /// operators follow: no PDF operator spells them.
 pub const POP_COLOR: &str = "%pop-color";
 pub const PUSH_COLOR: &str = "%push-color";
-/// The literal a box placed in a drawing stands as: `%place x y a:b …`, see [`placed`].
+/// The literal a box placed in a drawing stands as: `%place x y n a:b …`, see [`placed`].
 pub const PLACE: &str = "%place";
 
-/// Whether the call running now drew the last literal, room left for more.
+/// Whether the call running now drew the last literal but for colors, room left for more.
 pub fn drawing(m: &Machine) -> bool {
-    let at = m.file_call.map(|(_, at)| at);
-    m.out.facts.literals.last().is_some_and(|l| Some(l.at) == at) && m.out.facts.literals.len() < m.cfg.limits.facts
+    let (at, lits) = (m.file_call.map(|(_, at)| at), &m.out.facts.literals);
+    lits.len() < m.cfg.limits.facts && lits.iter().rev().take_while(|l| Some(l.at) == at).any(|l| !only_colors(&l.text))
+}
+
+/// Whether a literal changes the color and draws nothing. A text in color is no drawing: its box needs no
+/// note, and a call that sets one stays one a replay can stand for.
+fn only_colors(text: &str) -> bool {
+    text.starts_with(PUSH_COLOR)
+        || text == POP_COLOR
+        || matches!(text.split_whitespace().last(), Some("g" | "G" | "rg" | "RG" | "k" | "K"))
 }
 
 /// A box with text put on a horizontal list while the same call draws (pgf puts a node's
 /// text by `\hskip x \raise y \hbox{…}`): where its origin lands, `?` where not known,
-/// and the characters it holds. The picture's reader moves that text there.
-pub fn placed(m: &mut Machine, ranges: &[(u32, u32)], shift: crate::engine::mode::Dim) {
-    if ranges.is_empty() || m.list_kind() != Some(true) {
+/// the literals written in it (from literal `from` on) and the characters it holds. The
+/// picture's reader moves them there.
+pub fn placed(m: &mut Machine, from: u32, ranges: &[(u32, u32)], shift: crate::engine::mode::Dim) {
+    let n = (m.out.facts.literals.len() as u32).saturating_sub(from);
+    if (ranges.is_empty() && n == 0) || m.list_kind() != Some(true) {
         return;
     }
     let at = m.file_call.map(|(_, at)| at);
@@ -353,30 +368,62 @@ pub fn placed(m: &mut Machine, ranges: &[(u32, u32)], shift: crate::engine::mode
     let along = m.natural.and_then(|n| n.along.known());
     let (at, chars) = (at.expect("drawing"), m.out.facts.text.at.len() as u32);
     // the ranges count back from `chars`, so they move with it when a rerun shifts the text
-    let mut text = format!("{PLACE} {} {}", pt(along), pt(shift.known().map(|s| -s)));
+    let mut text = format!("{PLACE} {} {} {n}", pt(along), pt(shift.known().map(|s| -s)));
     for (a, b) in ranges {
         text.push_str(&format!(" {}:{}", chars.saturating_sub(*a), chars.saturating_sub(*b)));
     }
-    m.out.facts.literals.push(crate::analysis::facts::Literal { at, text, chars });
+    literal(m, at, text);
 }
 
-/// The literals a box going into a register holds, with its text: `%boxed n a:b …`, the `n`
-/// literals before this one and the ranges counted back as [`placed`] counts them.
+/// The literals a box going into register `r` (`?` unknown) holds, with its text: `%boxed n r a:b …`,
+/// the `n` literals before this one and the ranges counted back as [`placed`] counts them.
 /// Where the box is placed later, they are drawn (pgf's nodes positioned later, forest's).
 pub const BOXED: &str = "%boxed";
 
-pub fn boxed(m: &mut Machine, from: u32, ranges: &[(u32, u32)]) {
+/// The literal a register's box used while the same call draws stands as: `%used r`, `%used r copy`
+/// where the register keeps it.
+pub const USED: &str = "%used";
+
+pub fn used(m: &mut Machine, register: i64, take: bool) {
+    if let Some(at) = m.file_call.map(|(_, at)| at).filter(|_| drawing(m)) {
+        literal(m, at, format!("{USED} {register}{}", if take { "" } else { " copy" }));
+    }
+}
+
+/// The literal that says the running call [`used`] a register's box just now.
+fn just_used(m: &Machine) -> Option<u32> {
+    let lits = &m.out.facts.literals;
+    (lits.last().is_some_and(|l| l.text.starts_with(USED)) && drawing(m)).then(|| lits.len() as u32 - 1)
+}
+
+/// That box went on the list, moved by `shift`.
+pub fn used_at(m: &mut Machine, shift: crate::engine::mode::Dim) {
+    if let Some(from) = just_used(m) {
+        let ranges = m.fetched.clone();
+        placed(m, from, &ranges, shift);
+    }
+}
+
+/// That box went into `register` (`\setbox1=\box2`).
+pub fn reboxed(m: &mut Machine, register: Option<i64>, ranges: &[(u32, u32)]) {
+    if let Some(from) = just_used(m) {
+        boxed(m, register, from, ranges);
+    }
+}
+
+pub fn boxed(m: &mut Machine, register: Option<i64>, from: u32, ranges: &[(u32, u32)]) {
     let lits = &m.out.facts.literals;
     let n = (lits.len() as u32).saturating_sub(from);
-    let Some(last) = lits.last().filter(|_| n > 0 && !ranges.is_empty() && lits.len() < m.cfg.limits.facts) else {
+    let drew = || lits.iter_from(from as usize).any(|l| !only_colors(&l.text));
+    let Some(last) = lits.last().filter(|_| lits.len() < m.cfg.limits.facts && (drawing(m) || drew())) else {
         return;
     };
     let (at, chars) = (last.at, m.out.facts.text.at.len() as u32);
-    let mut text = format!("{BOXED} {n}");
+    let mut text = format!("{BOXED} {n} {}", register.map_or("?".to_string(), |r| r.to_string()));
     for (a, b) in ranges {
         text.push_str(&format!(" {}:{}", chars.saturating_sub(*a), chars.saturating_sub(*b)));
     }
-    m.out.facts.literals.push(crate::analysis::facts::Literal { at, text, chars });
+    literal(m, at, text);
 }
 
 /// A `\pdfcolorstack` the run executed (pdfTeX manual § 8.9.8): `stack` is
@@ -1631,7 +1678,10 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
             if let Some(&(_, syntax)) = COMMANDS.iter().find(|(k, _)| m.scan_keyword(k)) {
                 return m.obey_command(syntax, by, span);
             }
-            if BARE.iter().any(|k| m.scan_keyword(k)) {
+            if let Some(&bare) = BARE.iter().find(|k| m.scan_keyword(k)) {
+                if bare == "restore" {
+                    m.text_pose = None;
+                }
                 return;
             }
             const TEXTS: [(&str, usize); 7] = [
@@ -1643,8 +1693,13 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
                 ("mapfile", 1),
                 ("mapline", 1),
             ];
-            if let Some(&(_, n)) = TEXTS.iter().find(|(k, _)| m.scan_keyword(k)) {
-                (0..n).for_each(|_| drop(m.read_general_text()));
+            if let Some(&(name, n)) = TEXTS.iter().find(|(k, _)| m.scan_keyword(k)) {
+                for _ in 0..n {
+                    let text = m.read_general_text();
+                    if name == "setmatrix" {
+                        set_matrix(m, &text);
+                    }
+                }
             }
             return;
         }
@@ -1697,8 +1752,7 @@ fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) {
         }
     }
     if detail == "literal" && m.out.facts.literals.len() < m.cfg.limits.facts {
-        let chars = m.out.facts.text.at.len() as u32;
-        m.out.facts.literals.push(crate::analysis::facts::Literal { at, text: text.clone(), chars });
+        literal(m, at, text.clone());
     }
     m.occurrence(OccKind::Pdf, text, Some(detail.to_string()), at);
 }
@@ -1831,6 +1885,25 @@ pub fn background(m: &mut Machine, ranges: &[(u32, u32)], width: crate::engine::
     let backgrounds = &mut m.out.facts.text.backgrounds;
     if backgrounds.len() < m.cfg.limits.facts {
         backgrounds.extend(ranges.iter().filter(|r| r.0 < r.1).map(|r| (r.0, r.1, under)));
+    }
+}
+
+/// `\pdfsetmatrix{a b c d}`: the box placed next stands under it. Anything but four numbers is none.
+pub fn set_matrix(m: &mut Machine, text: &[Token]) {
+    let text = crate::engine::tex::text_with_groups(&m.expand_tokens(text.into()), &m.out.interner);
+    let numbers: Option<Vec<i32>> =
+        text.split_whitespace().map(|w| Some((w.parse::<f64>().ok()? * 1000.0).round() as i32)).collect();
+    m.text_pose = numbers.and_then(|v| v.try_into().ok());
+}
+
+/// The box with the characters `ranges` is placed under the matrix set before it.
+pub fn posed(m: &mut Machine, ranges: &[(u32, u32)]) {
+    let set = ranges.iter().filter(|r| r.0 < r.1);
+    if let Some((from, to)) = set.clone().map(|r| r.0).min().zip(set.map(|r| r.1).max())
+        && let Some(pose) = m.text_pose.take()
+        && m.out.facts.text.poses.len() < m.cfg.limits.facts
+    {
+        m.out.facts.text.poses.push((from, to, pose));
     }
 }
 

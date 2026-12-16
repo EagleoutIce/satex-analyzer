@@ -2603,6 +2603,9 @@ pub struct Machine<'a> {
     /// What was drawn since the last character: the next box placed with characters stands
     /// on it ([`crate::analysis::facts::Text::backgrounds`]).
     pub(crate) text_fill: Option<crate::analysis::observe::Fill>,
+    /// The matrix `\pdfsetmatrix` set: the next box placed with characters stands under it
+    /// ([`crate::analysis::facts::Text::poses`]).
+    pub(crate) text_pose: Option<[i32; 4]>,
     /// Package context: the name and the options it was given.
     packages: Rc<Vec<(Sym, Vec<String>)>>,
     /// `out.steps` when the outermost package load began.

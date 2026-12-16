@@ -2253,6 +2253,9 @@ impl Machine<'_> {
             Syntax::Nothing if matches!(self.name(self.env.identity(by)), "underline" | "overline") => {
                 self.await_math_operand(span);
             }
+            Syntax::Whatsit if self.text_pose.is_some() && self.name(self.env.identity(by)) == "pdfrestore" => {
+                self.text_pose = None;
+            }
             Syntax::Nothing | Syntax::Whatsit | Syntax::NonScript => {}
             // `\displaylimits` is what an operator has unless told
             Syntax::Limits => {
@@ -2343,6 +2346,9 @@ impl Machine<'_> {
                 let patterns = name == "patterns";
                 if patterns || name == "hyphenation" {
                     self.store_hyphenation(patterns, &text);
+                }
+                if self.name(self.env.identity(by)) == "pdfsetmatrix" {
+                    crate::analysis::observe::set_matrix(self, &text);
                 }
             }
             // `\marks`, the only command of this syntax.

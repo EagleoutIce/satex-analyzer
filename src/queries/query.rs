@@ -543,7 +543,8 @@ pub fn compact_trace(rows: &[Record], file: &str, source: &str) -> Vec<String> {
 /// (infinite in a line), `hskip`, `vskip` (between lines) and `parskip`, as
 /// `fill 0.0pt plus 1.0fill`. It marks `sub`/`sup` … `scriptend`,
 /// `hide` … `show` (text set off the page), `frame` … `frameend` (rules
-/// drawn around boxes) and `bar W H` (a `\rule`'s size in pt).
+/// drawn around boxes), `pose A B C D N` … `poseend` (a box of `N` characters under a matrix,
+/// `\rotatebox`, `\scalebox`) and `bar W H` (a `\rule`'s size in pt).
 /// `keys` lists the labels, references and citations of the user's files
 /// with the place in `detail` where each stands. `fonts` lists where the
 /// font changes, as [`font_styles`] names it.
@@ -640,9 +641,18 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let pictures: Vec<(Span, Span, Json)> =
         set.into_iter().map(|(from, _, sketch, to, _)| (from, to, sketch)).collect();
     let mut sketches: Vec<Json> = Vec::new();
+    let pictures_at: Vec<(Span, Span)> = pictures.iter().map(|p| (p.0, p.1)).collect();
     // the environment of the user's text each character was set in (a figure, a listing): a paragraph
     // ends where it changes, and says which one it was set in
-    let envs = environments(analysis);
+    // a picture is one whatever environments it holds (a scope)
+    let inner = |e: &(Span, Span, String)| {
+        pictures_at.iter().any(|(from, to)| {
+            from.file == e.0.file
+                && (from.line, from.col) < (e.0.line, e.0.col)
+                && (e.0.line, e.0.col) < (to.line, to.col)
+        })
+    };
+    let envs: Vec<_> = environments(analysis).into_iter().filter(|e| !inner(e)).collect();
     // looked up once per source line: the characters of a line share it
     let mut by_line: HashMap<(FileId, u32), Option<usize>> = HashMap::default();
     let mut env_at = |s: Span| {
@@ -777,14 +787,22 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             break;
         }
     };
+    // the framed boxes and those turned or scaled, each a mark at its ends: nested, a frame around a pose
+    let pose = |&(from, to, m): &(u32, u32, [i32; 4])| {
+        let [a, b, c, d] = m.map(|v| f64::from(v) / 1000.0);
+        (from, to, format!("pose {a} {b} {c} {d} {}", to - from), "poseend")
+    };
+    let spans: Vec<_> = (text.frames.iter().map(|f| (f.0, f.1, "frame".to_string(), "frameend")))
+        .chain(text.poses.iter().map(pose))
+        .collect();
     let mut frame_ends = {
-        let mut v: Vec<&(u32, u32)> = text.frames.iter().collect();
-        v.sort_by_key(|f| f.1);
+        let mut v: Vec<_> = spans.iter().rev().map(|s| (s.1, s.3, std::cmp::Reverse(s.0))).collect();
+        v.sort_by_key(|f| (f.0, f.2));
         v.into_iter().peekable()
     };
     let mut frame_starts = {
-        let mut v: Vec<u32> = text.frames.iter().map(|f| f.0).collect();
-        v.sort_unstable();
+        let mut v: Vec<_> = spans.iter().map(|s| (s.0, std::cmp::Reverse(s.1), s.2.as_str())).collect();
+        v.sort_by_key(|f| (f.0, f.1));
         v.into_iter().peekable()
     };
     // closing an environment for `next`: an alignment beginning here belongs to it, so do its rules
@@ -803,11 +821,10 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             }
             // a framed box ends: the rules that drew its frame are the frame
             let mut framed = None;
-            while let Some(&&(_, end)) = frame_ends.peek().filter(|e| e.1 as usize <= i) {
-                frame_ends.next();
+            while let Some((end, mark, _)) = frame_ends.next_if(|e| e.0 as usize <= i) {
                 line.push(KEY);
-                keys.push_back((ALIGN, "frameend".into()));
-                framed = Some(end);
+                keys.push_back((ALIGN, mark.into()));
+                framed = if mark == "frameend" { Some(end) } else { framed };
             }
             // the rules at its place (a `\toprule`) and the marks set before them, in the order they were set
             loop {
@@ -1061,9 +1078,9 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                     line.push(KEY);
                     keys.push_back((LIG, lig.as_str().into()));
                 }
-                while frame_starts.next_if(|&a| a as usize <= i).is_some() {
+                while let Some((.., mark)) = frame_starts.next_if(|s| s.0 as usize <= i) {
                     line.push(KEY);
-                    keys.push_back((ALIGN, "frame".into()));
+                    keys.push_back((ALIGN, mark.into()));
                 }
                 let off = hidden.iter().any(|r| r.contains(&(i as u32)));
                 if off != ink_off {
@@ -1090,9 +1107,9 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         line.push(KEY);
         keys.push_back((ALIGN, mark.as_str().into()));
     }
-    for _ in frame_ends {
+    for (_, mark, _) in frame_ends {
         line.push(KEY);
-        keys.push_back((ALIGN, "frameend".into()));
+        keys.push_back((ALIGN, mark.into()));
     }
     for (&(_, rule, ..), _) in rules {
         rule_note(&mut line, &mut keys, rule);
@@ -1313,6 +1330,10 @@ type Drawn = (Span, String, Json, Span, bool);
 fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
     let text = &analysis.facts.text;
     let mut sites: Vec<(FileId, u32, u32)> = text.site.iter().map(|s| (s.file, s.line, s.col)).collect();
+    // the characters of calls: a picture's own spaces are no text
+    let mut inked: Vec<_> =
+        text.chars.chars().zip(&sites).filter(|(c, _)| !c.is_whitespace()).map(|(_, s)| *s).collect();
+    inked.sort_unstable();
     sites.sort_unstable();
     let key = |s: Span| (s.file, s.line, s.col);
     let empty = |from: Span, to: Span| {
@@ -1359,9 +1380,34 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
             _ => {}
         }
     }
+    // the pictures of calls in the text (`\tikz`, a macro drawing one): an environment's frame stands
+    // at its `\begin` or `\end`, one whose call sets text (a heading, a `\tcbox`) goes with it
+    let mut source = Sources::default();
+    let held = out.iter().map(|d| (d.0, d.3)).chain(tikzpictures(analysis));
+    let mut held: Vec<_> = held.map(|(from, to)| (key(from), key(to))).collect();
+    held.sort_unstable();
+    // each with the furthest end of those begun so far
+    for k in 1..held.len() {
+        held[k].1 = held[k].1.max(held[k - 1].1);
+    }
+    let covered = |s: Span| held[..held.partition_point(|h| h.0 <= key(s))].last().is_some_and(|h| key(s) <= h.1);
+    for (at, sketch) in crate::queries::picture::inline(analysis, covered) {
+        let ours = origin(analysis, at.file) == "document" && analysis.project_file(at.file);
+        let frames = ["\\begin", "\\end"].iter().any(|c| source.from(analysis, at).is_some_and(|t| t.starts_with(c)));
+        let to = source.call_end(analysis, at).unwrap_or(at);
+        let i = inked.partition_point(|s| *s < key(at));
+        if ours && !frames && inked.get(i).is_none_or(|s| *s > key(to)) {
+            out.push((at, "tikz".into(), sketch, to, true));
+        }
+    }
     out.sort_by_key(|d| key(d.0));
     out.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     out
+}
+
+/// The `tikzpicture`s the user's files begin, as the places they begin and end.
+fn tikzpictures(analysis: &Analysis) -> impl Iterator<Item = (Span, Span)> {
+    environments(analysis).into_iter().filter(|e| e.2 == "tikzpicture").map(|(from, to, _)| (from, to))
 }
 
 /// The sketches of the pictures a paragraph's `▢` notes stand for, in order, `null` for one without.
@@ -1390,17 +1436,46 @@ fn attach_picture(analysis: &Analysis, record: &mut Record, pictures: &[(Span, S
 /// Whether the source begins environment `name` itself at `at`: beamer's own
 /// (a `pgfpicture` run inside `\begin{frame}`) are reported at the frame's place.
 fn written_by(analysis: &Analysis) -> impl FnMut(&str, Span) -> bool + '_ {
-    let mut texts: HashMap<FileId, Option<String>> = HashMap::default();
-    move |name: &str, at: Span| {
-        // an open buffer's text, else the file's: the editor's newest begins its environments
-        let text = texts.entry(at.file).or_insert_with(|| {
+    let mut source = Sources::default();
+    // a text read from no file (an unsaved buffer) cannot tell: kept
+    move |name, at| {
+        source.from(analysis, at).is_none_or(|rest| {
+            rest.strip_prefix("\\begin").is_some_and(|r| r.trim_start().starts_with(&format!("{{{name}}}")))
+        })
+    }
+}
+
+/// The texts of the run's files, each read once: an open buffer's, else the file's (the editor's
+/// newest begins its environments).
+#[derive(Default)]
+struct Sources(HashMap<FileId, Option<String>>);
+
+impl Sources {
+    /// The source from a place on, `None` where no file holds it.
+    fn from(&mut self, analysis: &Analysis, at: Span) -> Option<&str> {
+        let text = self.0.entry(at.file).or_insert_with(|| {
             crate::project::overlay::read_to_string(std::path::Path::new(analysis.file_name(at.file))).ok()
         });
-        // a text read from no file (an unsaved buffer) cannot tell: kept
-        let Some(text) = text.as_deref() else { return true };
-        let line = text.lines().nth((at.line as usize).saturating_sub(1)).unwrap_or_default();
-        let rest: String = line.chars().skip((at.col as usize).saturating_sub(1)).collect();
-        rest.strip_prefix("\\begin").is_some_and(|r| r.trim_start().starts_with(&format!("{{{name}}}")))
+        let line = (at.line as usize).saturating_sub(1);
+        let rest = text.as_deref()?.splitn(line + 1, '\n').nth(line).unwrap_or_default();
+        Some(rest.char_indices().nth((at.col as usize).saturating_sub(1)).map_or("", |(i, _)| &rest[i..]))
+    }
+
+    /// Where the call at a place ends, the `[…]` and `{…}` written after it included.
+    fn call_end(&mut self, analysis: &Analysis, at: Span) -> Option<Span> {
+        let rest = self.from(analysis, at)?;
+        let mut left = rest.strip_prefix('\\')?.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '@');
+        while let Some((_, after)) = ['{', '[']
+            .iter()
+            .zip(['}', ']'])
+            .find_map(|(&open, close)| crate::plugins::docs::markup::group(left.trim_start(), open, close))
+        {
+            left = after;
+        }
+        let call = &rest[..rest.len() - left.len()];
+        let lines = call.matches('\n').count() as u32;
+        let last = call.rsplit('\n').next().unwrap_or_default().chars().count() as u32;
+        Some(Span { line: at.line + lines, col: last + if lines == 0 { at.col } else { 1 }, ..at })
     }
 }
 
@@ -2225,7 +2300,13 @@ pub fn typeset_verdict(computed: &str, typeset: &str) -> &'static str {
             .filter(|c| !c.is_whitespace() && !matches!(c, '│' | '―' | '▬'))
             .collect::<String>()
     };
-    let (computed, typeset) = (squeeze(computed), squeeze(typeset));
+    // a picture's note names what was drawn there, no text of it
+    let mut parts = computed.split("▢ ");
+    let mut text = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        text.push_str(part.trim_start_matches(|c: char| c.is_alphanumeric() || matches!(c, '@' | '*' | '-')));
+    }
+    let (computed, typeset) = (squeeze(&text), squeeze(typeset));
     if computed == typeset {
         return "equal";
     }

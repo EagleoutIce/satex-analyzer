@@ -1944,6 +1944,9 @@ impl Machine<'_> {
         };
         self.note_box_use(Some(n));
         let state = self.box_state(n);
+        if state != BoxState::Void {
+            crate::analysis::observe::used(self, n, take);
+        }
         self.fetched = if take {
             self.box_chars.remove(&n).unwrap_or_default()
         } else {

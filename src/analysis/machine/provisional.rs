@@ -385,8 +385,8 @@ impl Offsets for (u32, u32) {
     }
 }
 
-/// A character range and what lies under it.
-impl Offsets for (u32, u32, Option<u16>) {
+/// A character range and what lies under it or how it is posed.
+impl<T: Copy + PartialEq> Offsets for (u32, u32, T) {
     fn first(&self) -> u32 {
         self.0
     }
@@ -492,6 +492,7 @@ fn splice_text(
         fills,
         open_pages: _,
         frames,
+        poses,
         backgrounds,
         page_drawn,
         breaks,
@@ -522,6 +523,7 @@ fn splice_text(
         (offsets(&new.math, &at.math, math, lens), "text math"), (offsets(&new.skips, &at.skips, skips, lens), "text skips"),
         (offsets(&new.just, &at.just, just, lens), "text just"), (offsets(&new.pages, &at.pages, pages, lens), "text pages"),
         (offsets(&new.fills, &at.fills, fills, lens), "text fills"), (offsets(&new.frames, &at.frames, frames, lens), "text frames"),
+        (offsets(&new.poses, &at.poses, poses, lens), "text poses"),
         (offsets(&new.backgrounds, &at.backgrounds, backgrounds, lens), "text backgrounds"),
         (offsets(&new.breaks, &at.breaks, breaks, lens), "text breaks"),
         (offsets(&new.lines, &at.lines, lines, lens), "text lines"),

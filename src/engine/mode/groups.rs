@@ -395,7 +395,7 @@ impl Machine<'_> {
         }
         if let Some((register, global, within)) = nest.target {
             let ranges = self.gather_chars(&nest, now);
-            crate::analysis::observe::boxed(self, nest.literals, &ranges);
+            crate::analysis::observe::boxed(self, register, nest.literals, &ranges);
             self.set_aside(nest.from, now);
             self.set_box_chars(register, ranges, global);
             self.box_stage_open(register);
@@ -467,7 +467,7 @@ impl Machine<'_> {
         } else if nest.placed {
             let own = self.gather_chars(&nest, now);
             if crate::analysis::observe::drawing(self) {
-                crate::analysis::observe::placed(self, &own, nest.shift);
+                crate::analysis::observe::placed(self, nest.literals, &own, nest.shift);
             }
             self.place_chars(own, inside);
             let dims = self.shifted(dims, nest.shift);

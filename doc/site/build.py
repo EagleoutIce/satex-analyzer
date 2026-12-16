@@ -2082,6 +2082,7 @@ def main():
     assets = {name: emit(out, "favicon.png" if name == "favpng" else f"logo-{name}.svg", data) for name, data in svgs.items()}
     assets |= {
         "css": emit(out, "style.css", (SITE / "style.css").read_bytes()),
+        "sketchjs": emit(out, "sketch.js", script("sketch.js")),
         "sitejs": emit(out, "site.js", script("site.js")),
         "clijs": emit(out, "cli.js", script("cli.js")),
         "cmjs": emit(out, "codemirror.js", script("codemirror.js")),
@@ -2370,7 +2371,7 @@ def showcase(out, live):
 
 
 # what a showcase capture shows: the playground's code and style, besides its example and its entry
-SHOT_SOURCES = ("tex.js", "playground.js", "lengths.js", "snapshot.js", "views.js", "bib.js", "dialogs.js", "layers.js", "pdfedit.js", "mathlayout.js", "actions.js", "refactor.js", "draw.js", "site.js", "style.css", "play.html", "quiet.mjs", "showcase/capture.mjs")
+SHOT_SOURCES = ("tex.js", "playground.js", "lengths.js", "snapshot.js", "sketch.js", "views.js", "bib.js", "dialogs.js", "layers.js", "pdfedit.js", "mathlayout.js", "actions.js", "refactor.js", "draw.js", "site.js", "style.css", "play.html", "quiet.mjs", "showcase/capture.mjs")
 
 
 def recapture(out):

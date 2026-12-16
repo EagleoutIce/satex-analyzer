@@ -8,9 +8,14 @@ impl Machine<'_> {
     /// follow.
     pub(super) fn box_end(&mut self, context: BoxContext, state: BoxState, dims: [Dim; 3]) {
         crate::analysis::observe::box_break(self);
+        if let BoxContext::Direct | BoxContext::Shift(_) = context {
+            let shift = if let BoxContext::Shift(shift) = context { shift } else { Dim::exact(0) };
+            crate::analysis::observe::used_at(self, shift);
+        }
         match context {
             BoxContext::Set { register, global, within } => {
                 let ranges = std::mem::take(&mut self.fetched);
+                crate::analysis::observe::reboxed(self, register, &ranges);
                 self.set_box_chars(register, ranges, global);
                 self.box_staged(register, |m| {
                     m.set_box(register, state, global, within);
@@ -88,6 +93,7 @@ impl Machine<'_> {
     pub(crate) fn append_box(&mut self, state: BoxState, dims: [Dim; 3]) {
         let ranges = std::mem::take(&mut self.fetched);
         crate::analysis::observe::background(self, &ranges, dims[0]);
+        crate::analysis::observe::posed(self, &ranges);
         self.place_chars(ranges, self.mode.within(Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL)));
         crate::analysis::observe::box_break(self);
         // An hbox of known size, none of it above or below what an empty

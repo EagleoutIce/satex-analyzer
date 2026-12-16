@@ -65,9 +65,15 @@ impl TypePlugin for Tikz {
                 let body = doc.offset(to_pos(doc, p.range.start))?..doc.offset(to_pos(doc, p.range.end))?;
                 let at = doc.body()[..body.start].rfind(&format!("\\begin{{{ENV}}}"))?;
                 let node = snapshot::env(doc, at, body.clone(), true);
+                // what the run drew, behind what the canvas does not edit, each thing with the call that drew it
+                let (from, to) = (to_pos(doc, p.range.start), to_pos(doc, p.range.end));
+                let sketch = super::super::type_at::file_of(cx.analysis, cx.path).and_then(|file| {
+                    let span = |p: crate::text::Pos| crate::engine::tex::Span { file, line: p.line, col: p.col };
+                    crate::queries::picture::draw(cx.analysis, span(doc.pos(at)), span(to))
+                });
                 (
                     "Edit drawing",
-                    json!({ "body": super::slice(doc, p.range), "nodes": nodes(cx, &p), "node": node }),
+                    json!({ "body": super::slice(doc, p.range), "nodes": nodes(cx, &p), "node": node, "sketch": sketch, "body_at": [from.line, from.col] }),
                     at..body.end,
                 )
             }
@@ -330,8 +336,8 @@ fn nodes(cx: &Cx, p: &super::Body) -> Vec<Json> {
 }
 
 /// A node's center and size in pt: the shift of its transformation (`nt`) plus its center
-/// anchor, else the middle of its `southwest` and `northeast` (`np`), turned as `nt` turns. The fifth value is
-/// its rotation in degrees.
+/// anchor, else the middle of its `southwest` and `northeast` (`np`), turned and scaled as `nt` does. The fifth
+/// value is its rotation in degrees.
 fn place(np: &str, nt: &str) -> Option<[f64; 5]> {
     let pt = |s: &str| s.trim().strip_suffix("pt")?.trim().parse::<f64>().ok();
     let shift = braced_groups(nt);
@@ -353,7 +359,7 @@ fn place(np: &str, nt: &str) -> Option<[f64; 5]> {
     let (a, b, c, d) = (num(0), num(1), num(2), num(3));
     // the anchors lie in the node's own frame: the transformation turns them with the node
     let (tx, ty) = (a * cx + c * cy, b * cx + d * cy);
-    Some([sx + tx, sy + ty, w, h, b.atan2(a).to_degrees()])
+    Some([sx + tx, sy + ty, w * a.hypot(b), h * c.hypot(d), b.atan2(a).to_degrees()])
 }
 
 #[cfg(test)]
@@ -369,5 +375,7 @@ mod place_tests {
         assert_eq!(up, [100.0, 50.0, 20.0, 10.0, 0.0]);
         let turned = place(np, "{0.0}{1.0}{-1.0}{0.0}{100.0pt}{50.0pt}").unwrap();
         assert_eq!(&turned[2..], &[20.0, 10.0, 90.0], "size before the turn");
+        let scaled = place(np, "{2.0}{0.0}{0.0}{3.0}{100.0pt}{50.0pt}").unwrap();
+        assert_eq!(&scaled[2..], &[40.0, 30.0, 0.0], "as `scale=` draws it");
     }
 }

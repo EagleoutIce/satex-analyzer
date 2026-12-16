@@ -2075,7 +2075,12 @@ impl Machine<'_> {
         if kept && f.text.pars.last() == Some(&chars) {
             once(&mut f.text.kept);
         }
-        f.literals.extend(added.literals.iter().map(|(s, text)| Literal { at: at(*s), text: text.clone(), chars }));
+        f.literals.extend(added.literals.iter().map(|(s, text)| Literal {
+            at: at(*s),
+            text: text.clone(),
+            chars,
+            page: false,
+        }));
         let item = |i: &ListItem| ListItem { span: at(i.span), certain: i.certain && exact, ..i.clone() };
         f.items.extend(added.items.iter().map(item));
         f.label_counters.extend(added.label_counters.iter().cloned());
@@ -2405,6 +2410,7 @@ impl Machine<'_> {
             text_apart: _,
             text_breaks: _,
             text_fill: _,
+            text_pose: _,
             // Scratch of one widened conditional.
             skip_log: _,
             missing_prompt: _,

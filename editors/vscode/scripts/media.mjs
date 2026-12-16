@@ -5,7 +5,7 @@ import { basename } from 'node:path';
 
 const site = new URL('../../../doc/site/', import.meta.url), media = new URL('../media/', import.meta.url);
 mkdirSync(media, { recursive: true });
-for (const name of ['lengths', 'snapshot', 'views', 'bib', 'dialogs']) {
+for (const name of ['lengths', 'snapshot', 'sketch', 'views', 'bib', 'dialogs']) {
   const ts = new URL(`${name}.ts`, site), out = new URL(`${name}.js`, media);
   // esbuild's API, not its binary: on Windows the binary is a `.cmd` that execFileSync cannot start.
   if (existsSync(ts)) writeFileSync(out, transformSync(readFileSync(ts, 'utf8'), { loader: 'ts', format: 'iife', logLevel: 'error' }).code);

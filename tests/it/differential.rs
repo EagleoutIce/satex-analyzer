@@ -1724,24 +1724,141 @@ fn a_picture_is_drawn_from_the_literals_the_run_wrote() {
     assert_eq!(picture["approximate"], false);
 }
 
-/// Intuition: a node turned by `rotate=90` is drawn turned in the PDF, its frame and its text. The run's
-/// picture names the text's turn, so the Typeset view can turn it about its centre; an upright node names none.
-/// Pins a rotated node shown with its text upright (the frame was turned, the text was not).
+/// The numbers of SVG path data as `x, y` pairs.
+fn path_points(p: &serde_json::Value) -> Vec<[f64; 2]> {
+    let v: Vec<f64> = p["d"].as_str().unwrap().split(' ').filter_map(|w| w.parse().ok()).collect();
+    v.chunks(2).map(|c| [c[0], c[1]]).collect()
+}
+
+/// The middle of a path's bounds and how far it reaches from there.
+fn middle(p: &serde_json::Value) -> ([f64; 2], f64) {
+    let points = path_points(p);
+    let [x, y] = [0, 1].map(|i| {
+        let v = points.iter().map(|p| p[i]);
+        (v.clone().fold(f64::INFINITY, f64::min) + v.fold(f64::NEG_INFINITY, f64::max)) / 2.0
+    });
+    ([x, y], points.iter().map(|p| (p[0] - x).hypot(p[1] - y)).fold(0.0, f64::max))
+}
+
+/// Intuition: a node turned, scaled, or both by a scope is drawn so in the PDF, its frame and its text. The
+/// run's picture puts each text in its own frame and names its matrix (`a b c d` of PDF's `cm`), so the Typeset
+/// view can draw it there; an upright node names none. A scope does not split its picture into two rows.
+/// Pins every turned or scaled label drawn at the picture's origin (pgf writes 30° as `0.86603 0.5 …`, no exact
+/// rotation), and the whole picture drawn again for each scope in it.
 #[test]
-fn a_turned_nodes_text_names_its_turn() {
+fn a_posed_nodes_text_stands_in_its_frame() {
     if !crate::support::installed() {
         return;
     }
-    let body = "\\begin{tikzpicture}\n\\node[draw, rotate=90] (a) {TeX file};\n\\node[draw] (b) at (3,0) {B};\n\\end{tikzpicture}";
-    let rows = typeset_rows("turned", "\\usepackage{tikz}", body);
-    let picture = rows.iter().flat_map(|r| [r["sketch"].clone()]).find(|p| p.is_object());
-    let picture = picture.unwrap_or_else(|| panic!("a drawn picture: {rows:?}"));
-    let turn = |name: &str| {
-        let t = picture["texts"].as_array().unwrap().iter().find(|t| t["text"] == name).expect("a text");
-        t["turn"].as_f64().unwrap_or(0.0)
-    };
-    assert!((turn("TeX file") - 90.0).abs() < 0.5, "{picture}");
-    assert_eq!(turn("B"), 0.0, "{picture}");
+    let body = "\\begin{tikzpicture}\n\\node[draw, rotate=30] at (3,0) {Turned};\n\\node[draw] at (0,0) {Plain};\n\
+                \\node[draw, scale=2] at (7,0) {Scaled};\n\
+                \\begin{scope}[rotate=90, shift={(0,-3)}]\\node[draw, transform shape] {Scoped};\\end{scope}\n\\end{tikzpicture}";
+    let rows = typeset_rows("posed", "\\usepackage{tikz}", body);
+    let pictures: Vec<_> = rows.iter().map(|r| &r["sketch"]).filter(|p| p.is_object()).collect();
+    let [picture] = pictures[..] else { panic!("one row draws the picture: {rows:?}") };
+    let (texts, paths) = (picture["texts"].as_array().unwrap(), picture["paths"].as_array().unwrap());
+    let half = 3f64.sqrt() / 2.0;
+    let want = [
+        ("Turned", [half, 0.5, -0.5, half]),
+        ("Plain", [1.0, 0.0, 0.0, 1.0]),
+        ("Scaled", [2.0, 0.0, 0.0, 2.0]),
+        ("Scoped", [0.0, 1.0, -1.0, 0.0]),
+    ];
+    for (k, (name, matrix)) in want.into_iter().enumerate() {
+        let t = texts.iter().find(|t| t["text"] == name).unwrap_or_else(|| panic!("{name}: {picture}"));
+        let got: Vec<f64> = match t["matrix"].as_array() {
+            Some(m) => m.iter().map(|v| v.as_f64().unwrap()).collect(),
+            None => vec![1.0, 0.0, 0.0, 1.0],
+        };
+        assert!(got.iter().zip(matrix).all(|(a, b)| (a - b).abs() < 0.01), "{name}: {got:?}");
+        // its baseline begins inside its node's frame, the nodes drawn in their order, and off its middle
+        let ([x, y], reach) = middle(&paths[k]);
+        let off = (t["x"].as_f64().unwrap() - x).hypot(t["y"].as_f64().unwrap() - y);
+        assert!(off < reach && off > reach / 3.0, "{name} {off} pt off a frame reaching {reach}: {picture}");
+    }
+    assert_eq!(picture["approximate"], false);
+}
+
+/// Intuition: a picture's note names what was drawn there. The engine's log lists no text for it, so the
+/// comparison leaves it out, and only it. Pins a paragraph with an inline `\tikz` counted as wrong.
+#[test]
+fn a_picture_note_is_no_text_to_compare() {
+    let verdict = satex::queries::query::typeset_verdict;
+    assert_eq!(verdict("a ▢ tikz, b▢ tikzpicture", "a , b"), "equal");
+    assert_eq!(verdict("a ▢ tikz, c", "a , b"), "DIFFERS");
+}
+
+/// Intuition: `\rotatebox` and `\scalebox` place a box under the matrix `\pdfsetmatrix` sets, so the row
+/// marks the box's text with that matrix, within a frame drawn around it. Text after it is upright again, also
+/// after a turned box without text. Pins rotated words shown as plain ones in the Typeset view.
+#[test]
+fn turned_and_scaled_text_names_its_matrix() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "a \\rotatebox{90}{bc} \\fbox{\\scalebox{2}{d}} \\rotatebox{30}{\\rule{1cm}{1cm}} \\mbox{e}.";
+    let rows = typeset_rows("turned-text", "\\usepackage{graphicx}", body);
+    let row = rows.iter().find(|r| r["detail"].as_str().is_some_and(|d| d.starts_with("a bc"))).expect("the paragraph");
+    let marks = row["align"].as_array().unwrap().iter().map(|a| a["mark"].as_str().unwrap());
+    let marks: Vec<_> = marks.filter(|m| m.contains("pose") || m.contains("frame")).collect();
+    assert_eq!(marks, ["pose 0 1 -1 0 2", "poseend", "frame", "pose 2 0 0 2 1", "poseend", "frameend"], "{row}");
+}
+
+/// Intuition: `\node {\tikz\pingu;}` puts a picture without any text into a node. pgf makes it in a box
+/// register, uses that register in others and places the last one, so the drawing lands in the node's frame only
+/// when the register is followed, turned with the node. Pins the inner picture drawn off its node.
+#[test]
+fn a_picture_in_a_turned_node_is_drawn_in_its_frame() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "\\begin{tikzpicture}\n\\node[draw] at (0,0) {A};\n\\node[draw, rotate=45] at (4,1) {\\tikz\\fill[red] (1,1) circle (9pt);};\n\\end{tikzpicture}";
+    let rows = typeset_rows("nested-picture", "\\usepackage{tikz}", body);
+    let picture = rows.iter().map(|r| &r["sketch"]).find(|p| p.is_object()).expect("a drawn picture");
+    let paths = picture["paths"].as_array().unwrap();
+    let dot = paths.iter().find(|p| p["fillColor"] == "#ff0000").unwrap_or_else(|| panic!("the dot: {picture}"));
+    let ([x, y], _) = middle(dot);
+    let off = |p: &&serde_json::Value| (middle(p).0[0] - x).hypot(middle(p).0[1] - y);
+    let nearest = paths.iter().filter(|p| p["stroke"] == true).map(|p| off(&p)).fold(f64::INFINITY, f64::min);
+    assert!(nearest < 0.5 && x > 100.0, "the dot {nearest} pt off its frame's middle: {picture}");
+}
+
+/// Intuition: a picture a command draws in a line (`\tikz`, a macro of it) is part of the paragraph, so the
+/// paragraph names its sketch where it stands. A picture the output routine draws for a header belongs to no
+/// paragraph, though it runs at the document's `\clearpage`, and a box's frame goes with the text in it.
+/// Pins an inline `\tikz` missing from the Typeset view.
+#[test]
+fn an_inline_picture_is_drawn_in_its_paragraph() {
+    if !crate::support::installed() {
+        return;
+    }
+    let preamble = "\\usepackage{tikz,fancyhdr}\\pagestyle{fancy}\\fancyhf{}\\lhead{\\tikz\\fill[blue] (0,0) circle (3pt);}\n\
+                    \\newcommand\\reddot{\\tikz\\fill[red] (0,0) circle (3pt);}\n\
+                    \\newcommand\\framed[1]{#1\\tikz\\draw[green] (0,0) rectangle (1,1);}";
+    let rows = typeset_rows("inline-picture", preamble, "One \\reddot{} two \\framed{three} four.\n\\clearpage\nFive.");
+    let drawn: Vec<_> = rows.iter().flat_map(|r| r["sketches"].as_array().cloned().unwrap_or_default()).collect();
+    let [dot] = &drawn[..] else { panic!("the dot alone: {drawn:?}") };
+    assert_eq!(dot["paths"][0]["fillColor"], "#ff0000", "{dot}");
+}
+
+/// Intuition: what a viewer draws differently is named with the path: a dash pattern, an opacity, the clip.
+/// Pins dashed lines drawn solid and a clipped shape drawn whole.
+#[test]
+fn a_path_names_its_dash_opacity_and_clip() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "\\begin{tikzpicture}\n\\draw[dash pattern=on 3pt off 2pt, opacity=.5] (0,0) -- (2,0);\n\
+                \\clip (0,0) rectangle (1,1);\n\\fill (0,0) circle (2);\n\\end{tikzpicture}";
+    let rows = typeset_rows("path-looks", "\\usepackage{tikz}", body);
+    let picture =
+        rows.iter().flat_map(|r| r["sketches"].as_array().cloned().unwrap_or_default()).next().expect("drawn");
+    let [line, disc] = &picture["paths"].as_array().unwrap()[..] else { panic!("two paths: {picture}") };
+    let dash: Vec<f64> = line["dash"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!((dash[0] - 3.0).abs() < 0.1 && (dash[1] - 2.0).abs() < 0.1 && line["strokeOpacity"] == 0.5, "{line}");
+    assert!(line["clips"].is_null() && disc["dash"].is_null() && disc["fillOpacity"].is_null(), "{picture}");
+    let (_, reach) = middle(&disc["clips"][0]);
+    assert!((reach - 28.35 / 2f64.sqrt()).abs() < 1.0, "a square of 1 cm: {disc}");
 }
 
 /// Intuition: a `forest` tree is a picture its package's code draws, so it is drawn like a

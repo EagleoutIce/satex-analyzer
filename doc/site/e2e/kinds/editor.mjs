@@ -1,6 +1,7 @@
 // The editor's gutter and the widgets' close, as a person uses them.
 // `gutter`: hover a finding's marker (its card shows the finding and its fixes), click it (the Findings panel opens on it).
 // `close`: open widget `widget` at `at` (+`k` characters) of example `example`, close it untouched (no discard question);
+// `text` replaces the example's, and `shows` selects what the open widget must hold;
 // with `edit` (page fields: a key and a value) Close asks and Close again (`how`: the X or Esc) discards.
 import { sleep } from '../lib.mjs';
 
@@ -42,12 +43,14 @@ export async function close(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const fail = (m) => res.fails.push(m);
   if (!await started(p) || !await example(p, sc.example)) { fail('the playground did not start'); return res; }
+  if (sc.text) await (await import('../engine.mjs')).setText(p, sc.text);
   const open = `self.satexOpen(${J({ widget: sc.widget, at: sc.at, k: sc.k ?? 0 })})`;
   if (!await p.until(`(self.__e2eOpen ??= ${open}.then((v) => (self.__e2eOpen = null, v))) && document.querySelector('#play-view[open], dialog.sd-dialog[open]')`, 120000)) { fail('the widget did not open'); return res; }
   await sleep(1500);
   const state = `(() => ({ open: !!document.querySelector('#play-view[open], dialog.sd-dialog[open]'), ask: !!document.querySelector('dialog .sd-discard') }))()`;
   const x = `(() => { const d = [...document.querySelectorAll('dialog[open]')].pop(); (d.querySelector('#view-close') ?? d.querySelector('header [aria-label=close]')).click(); })()`;
   const act = async () => { if (sc.how === 'escape') await p.key('Escape'); else await p.eval(x); await sleep(400); };
+  if (sc.shows && !await p.until(`!!document.querySelector(${J(sc.shows)})`, 30000)) { await p.shot(`${sc.name}.png`); fail(`the widget does not show ${sc.shows}`); }
   if (sc.edit) {
     const [key, value] = sc.edit;
     await p.eval(`(() => { const i = document.querySelector('#play-view input[data-key=${key}]'); i.focus(); i.value = ${J(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);

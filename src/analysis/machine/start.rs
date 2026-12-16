@@ -193,6 +193,7 @@ impl<'a> Machine<'a> {
             text_apart: false,
             text_breaks: [0; 3],
             text_fill: None,
+            text_pose: None,
             packages: Rc::default(),
             load_start: None,
             expanding: Vec::new(),

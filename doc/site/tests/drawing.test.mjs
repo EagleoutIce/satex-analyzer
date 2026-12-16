@@ -368,3 +368,14 @@ test('a label naming a document macro shows its text', () => {
   // a command named as an Object.prototype member (`\\constructor`, `\\toString`) crashed the canvas: LOGO[cs] was a function
   assert.equal(plain('\\constructor x \\toString', m), 'x ', 'a name only the object prototype has is no macro and no logo');
 });
+
+// Intuition: a macro call needs no `;` in a picture (`\pingu[hat]` draws at once), so the `\node` after it is a statement
+// of its own. A loop's body, a path's operations and a definition stay with what they belong to. Pins a canvas that
+// kept `\pingu[hat]` and every node after it as one piece of code.
+test('a statement after a macro call without `;` is its own', () => {
+  const { parse, emit } = self.satexViews.drawing, kinds = (body) => parse(body).items.map((i) => `${i.type}:${i.code}`);
+  const body = '\n  \\pingu[hat, body={blue!40}]\n  % its label\n  \\node (a) at (0,0) {x};\\hat{b} \\draw (a) -- (c);\n';
+  assert.deepEqual(kinds(body), ['code:\\pingu[hat, body={blue!40}]', 'node:\\node (a) at (0,0) {x};', 'code:\\hat{b}', 'edge:\\draw (a) -- (c);']);
+  assert.equal(emit(parse(body)), body, 'untouched: as written');
+  for (const one of ['\\foreach \\x in {1,2} \\node (n) at (\\x,0) {x};', '\\draw[red] \\pic {x};', '\\def\\x{1} \\node (n) at (0,0) {x};']) assert.deepEqual(kinds(one), [`code:${one}`]);
+});

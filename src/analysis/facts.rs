@@ -537,6 +537,10 @@ pub struct Text {
     /// Character ranges of boxes used in a box that has rules on its sides
     /// and no text of its own (`\fbox`): one framed box around them.
     pub frames: Vec<(u32, u32)>,
+    /// Character ranges of boxes placed under a matrix `\pdfsetmatrix` set (`\rotatebox`, `\scalebox`):
+    /// its `a b c d` in thousandths (pdfTeX manual § 8.9.9).
+    #[serde(default)]
+    pub poses: Vec<(u32, u32, [i32; 4])>,
     /// Where a paragraph's lines broke with all known (tex.web § 815): the
     /// characters set before and the parameters the breaker read there.
     #[serde(default)]
@@ -717,6 +721,7 @@ impl Text {
             + self.fills.len()
             + self.open_pages.len()
             + self.frames.len()
+            + self.poses.len()
             + self.breaks.len()
             + self.lines.len()
     }
@@ -1129,4 +1134,7 @@ pub struct Literal {
     pub at: Span,
     pub text: String,
     pub chars: u32,
+    /// Written by the output routine (a header's picture): where it ran is not where the document drew it.
+    #[serde(default)]
+    pub page: bool,
 }

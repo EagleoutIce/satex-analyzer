@@ -2042,7 +2042,9 @@ canvas.pdf-echo { display: block; }
 @keyframes ts-step-in { from { opacity: .3; } to { opacity: 1; } }
 .typeset .ts[data-just=center] .ts-table { margin-inline: auto; } .typeset .ts[data-just=right] .ts-table { margin-left: auto; }
 .typeset .ts-fillrow { display: flex; flex-wrap: wrap; align-items: baseline; } .typeset .ts-fillrow > .ts-fill { flex: 1; }
-.typeset .ts-frame { display: inline-block; padding: 0 .25em; border: 1px solid currentColor; line-height: 1.2; }
+/* turned about its baseline's left end: the box is one line high, its baseline .25em up */
+.typeset .ts-pose { display: inline-block; text-indent: 0; line-height: 1; white-space: nowrap; transform-origin: 0 .8em; }
+.typeset .ts-frame { display: inline-block; text-indent: 0; padding: 0 .25em; border: 1px solid currentColor; line-height: 1.2; }
 .typeset .ts-bar[style*="width"] { max-width: 100%; vertical-align: baseline; }
 .typeset .ts-sup, .typeset .ts-sub { font-size: calc(var(--m-script, .7) * 1em); line-height: 0; } .typeset .ts-sup { vertical-align: var(--m-sup, .518em); } .typeset .ts-sub { vertical-align: var(--m-sub, -.214em); }
 /* no medium or thick space in a script (tex.web § 764); a subscript and superscript stacked, the column's baseline the superscript's, its rows TeX's sup2 + sub2 apart */

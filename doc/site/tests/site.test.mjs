@@ -351,7 +351,7 @@ test("the console's hover (cli.js)", async () => {
 // Intuition: a sketch's view holds everything it draws: a node text centred at x=0 reaches left of the run's box and
 // one at the right edge past it. Pins `\node at (0,0) {Henlo}; \node[right=2cm] at (x.east) {Walter};` shown as "nlo", "Walt".
 test('sketchSvg: the view holds every text, the run\'s box smaller', async () => {
-  const { sketchSvg, sketchBounds } = self.satexCards;
+  const { svg: sketchSvg, bounds: sketchBounds } = self.satexSketch;
   assert.deepEqual(sketchBounds([0, 0, 10, 10], [[-5, 2, 3, 4], [8, -1, 20, 5]], 1), [-6, -2, 27, 12]);
   assert.deepEqual(sketchBounds([0, 0, 10, 10], [[2, 2, 3, 3]], 1), [0, 0, 10, 10], 'inside: the box stays');
   const pic = { box: [0, -4, 80, 8], paths: [], texts: [{ x: 0, y: 0, text: 'Henlo' }, { x: 80, y: 0, text: 'Walter' }] };
@@ -368,7 +368,7 @@ test('sketchSvg: the view holds every text, the run\'s box smaller', async () =>
 // build's picture at the page's scale: pt as they are, no padding, the drawn area's origin and size named so the page
 // can place the run's box where the build's stood. Pins preview wish 2 (TikZ drawn roughly while typing).
 test('sketchSvg: a fixed scale for the PDF', async () => {
-  const { sketchSvg } = self.satexCards;
+  const { svg: sketchSvg } = self.satexSketch;
   const pic = { box: [-13, -7, 103, 28], approximate: true, paths: [{ d: 'M -13 7 L 13 7 L 13 -7 L -13 -7 Z', stroke: true, width: 0.4 }], texts: [{ base: true, x: -10, y: 3.5, text: 'data' }] };
   const svg = sketchSvg(pic, 1), num = (a) => +new RegExp(`${a}="(-?[\\d.]+)"`).exec(svg)[1];
   assert.match(svg, /class="ts-sketch approximate"/, 'approximate where the run did not know a number');
@@ -380,21 +380,49 @@ test('sketchSvg: a fixed scale for the PDF', async () => {
 // records the turn, the sketch turns the text about its centre and sets it along the frame's height (a tall frame holds
 // the text's length, not its width). Pins a rotated node drawn with its text upright, squeezed into the frame's width.
 test('sketchSvg: a turned node\'s text turns with its frame', async () => {
-  const { sketchSvg } = self.satexCards;
-  const frame = 'M 0 -20 L 12 -20 L 12 20 L 0 20 Z', pic = (turn) => ({ box: [-5, -25, 30, 50], paths: [{ d: frame, stroke: true, width: 0.4 }], texts: [{ text: 'TeX file', x: 6, y: 0, ...(turn ? { turn } : {}) }] });
+  const { svg: sketchSvg } = self.satexSketch;
+  const frame = 'M 0 -20 L 12 -20 L 12 20 L 0 20 Z', pic = (turn) => ({ box: [-5, -25, 30, 50], paths: [{ d: frame, stroke: true, width: 0.4 }], texts: [{ text: 'TeX file', x: 6, y: 0, ...(turn ? { matrix: [0, 1, -1, 0] } : {}) }] });
   const turned = sketchSvg(pic(90)), flat = sketchSvg(pic(0));
-  assert.match(turned, /<text data-k="0"[^>]*transform="rotate\(-90 6 0\)"/, turned);
+  assert.match(turned, /<text data-k="0"[^>]*transform="matrix\(0 -1 1 0 6 6\)"/, turned);
   assert.ok(!/textLength/.test(turned), 'along the 40pt height the text fits unsqueezed');
   // a text the run put by its box turns about its baseline's left end, the point it was put at
-  const based = sketchSvg({ box: [0, -4, 40, 8], paths: [], texts: [{ base: true, text: 'TeX file', x: 6, y: -2, turn: 90 }] });
-  assert.match(based, /<text class="ts-base"[^>]*transform="rotate\(-90 6 -2\)"/, based);
-  assert.ok(/textLength/.test(flat) && !/transform="rotate/.test(flat.replace(/<g transform[^>]*>/, '')), 'upright, it is squeezed into the 12pt width');
+  const based = sketchSvg({ box: [0, -4, 40, 8], paths: [], texts: [{ base: true, text: 'TeX file', x: 6, y: -2, matrix: [0, 1, -1, 0] }] });
+  assert.match(based, /<text class="ts-base"[^>]*transform="matrix\(0 -1 1 0 8 4\)"/, based);
+  assert.ok(/textLength/.test(flat) && !/transform="matrix/.test(flat.replace(/<g transform[^>]*>/, '')), 'upright, it is squeezed into the 12pt width');
+});
+// Intuition: `\rotatebox{90}{up}` stands upright and takes the height of its width, a `\scalebox{2}{Big}` is a larger font,
+// and the span each opens is closed where its text ends. An end without its begin marks nothing. Pins turned words shown flat.
+test('the Typeset view turns and scales posed text', () => {
+  const { notation, withKeys } = self.satexCards, html = (marks) => notation(withKeys('a up Big', [], [], marks));
+  const out = html([{ at: 2, mark: 'pose 0 1 -1 0 2' }, { at: 4, mark: 'poseend' }, { at: 5, mark: 'pose 2 0 0 2 3' }, { at: 8, mark: 'poseend' }]);
+  assert.match(out, /a <span class="ts-pose" style="transform: matrix\(0, -1, 1, 0, 0, 0\); margin: -0.16em -0.84em 0em 1em">up<\/span> <span class="ts-pose" style="font-size: 2em">Big<\/span>/, out);
+  assert.ok(!/ts-pose/.test(html([{ at: 4, mark: 'poseend' }])));
+});
+// Intuition: a label's font here is wider than TeX's, so a text put in a turned and scaled frame is squeezed to the room
+// seen from its own frame, not from the page's. Pins `\node[draw, rotate=30] {Turned label}` running out of its frame.
+test('sketchSvg: a text stays inside its turned frame', () => {
+  const svg = (t) => self.satexSketch.svg({ box: [0, -50, 100, 60], paths: [{ d, stroke: true, width: 0.4 }], texts: [t] });
+  // a 60 x 20 frame turned by 90° about (10, 0), the text 5 pt in from its end and 7 pt up from its long side
+  const d = 'M 10 0 L 10 -60 L -10 -60 L -10 0 Z', t = { base: true, x: 3, y: -5, matrix: [0, 1, -1, 0], text: 'Turned label' };
+  assert.equal(+/textLength="([\d.]+)"/.exec(svg(t))[1], 50, svg(t));
+  assert.ok(!/textLength/.test(svg({ ...t, text: 'Turn' })), 'a short one as it is');
+});
+// Intuition: a clip is set once for all it clips, one inside another is clipped by it, and no two pictures share an id
+// (the second one's shapes would be cut by the first one's). Pins what `\clip` hides being drawn.
+test('sketchSvg: clips, dashes and opacity', () => {
+  const clip = [{ d: 'M 0 0 L 9 9 Z', evenodd: false }], inner = [...clip, { d: 'M 1 1 L 5 5 Z', evenodd: true }], p = { d: 'M 0 0 L 9 0', stroke: true, width: 1 };
+  const pic = { box: [0, 0, 9, 9], texts: [], paths: [{ ...p, clips: clip }, { ...p, clips: clip, dash: [3, 2], strokeOpacity: 0.5 }, { ...p, clips: inner }] };
+  const one = self.satexSketch.svg(pic), two = self.satexSketch.svg(pic), ids = (svg) => [...svg.matchAll(/<clipPath id="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(ids(one).length, 2, one);
+  assert.ok(new RegExp(`<clipPath id="${ids(one)[1]}" clip-path="url\\(#${ids(one)[0]}\\)"><path [^>]*clip-rule="evenodd"`).test(one), one);
+  assert.ok(!ids(two).some((i) => ids(one).includes(i)), 'ids of their own');
+  assert.match(one, /stroke-dasharray="3 2"[^>]*stroke-opacity="0\.5"/);
 });
 // Intuition: `\node (a) {\TeX{} file}; \node (b) [right=of a] {findings}; \draw[->] (a) -- (b);` has no frames: each text
 // stands at its node's centre, the edge starts at a's east border. The sketch's font is wider than TeX's, so a text
 // laid out by its own estimate ran into the edge ("TEX file" struck through by the arrow); it is squeezed to the gap.
 test('sketchSvg: an unframed node text stays clear of the edge beside it', async () => {
-  const { sketchSvg } = self.satexCards;
+  const { svg: sketchSvg } = self.satexSketch;
   const svg = sketchSvg({ box: [-20, -6, 110, 12], paths: [{ d: 'M 18.5 0 L 58 0', fill: false, stroke: true, width: 0.4 }],
     texts: [{ text: 'TEX file', x: 0, y: 0 }, { text: 'findings', x: 80, y: 0 }] });
   const [, len] = /<text data-k="0"[^>]*textLength="([\d.]+)"/.exec(svg) ?? [];
@@ -411,7 +439,7 @@ test('sketchSvg: an unframed node text stays clear of the edge beside it', async
 // the tip as a filled and stroked closed path; the tip is solid ink, only a frame around a text is tinted, and the
 // line's ends stay between the texts. Pins the tip drawn as a faint tint (invisible) on row 19 of the user's screenshot.
 test('sketchSvg: an arrow tip is solid, a node frame tinted, rectangles and circles', async () => {
-  const { sketchSvg } = self.satexCards;
+  const { svg: sketchSvg } = self.satexSketch;
   // the run's record of the user's picture (satex query typeset), rounded
   const kite = { box: [-12.64, -3.53, 89.25, 7], paths: [
     { d: 'M 16.11 -0.00 L 67.35 -0.00', fill: false, stroke: true, width: 0.4 },

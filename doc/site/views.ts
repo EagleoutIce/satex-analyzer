@@ -836,6 +836,13 @@ const satexViews = (() => {
   }
   const LAYER_OPEN = /^\\(?:begin\s*\{pgfonlayer\}|pgfonlayer)\s*\{([^{}]*)\}/;
   const LAYER_CLOSE = /^\\(?:end\s*\{pgfonlayer\}|endpgfonlayer\b)/;
+  const STATEMENT = /^\\(node|coordinate|matrix|pic|draw|path|fill|filldraw|shade|clip)(?![A-Za-z@])/;
+  /** Whether `code` is one macro call and its arguments, a statement without `;` (`\pingu[hat]`). */
+  const callOnly = (code: string) => {
+    let s = code, was = '';
+    while (s !== was) { was = s; s = s.replace(/\{[^{}]*\}|\[[^[\]{}]*\]/g, ''); }
+    return /^\\[A-Za-z@]+\*?\s*$/.test(s) && !STATEMENT.test(s);
+  };
   /** The leading blank lines and comments of a statement's text, and its code. */
   const piece = (text: string) => { const code = text.replace(/^(\s|%[^\n]*\n?)*/, ''); return { text, lead: text.slice(0, text.length - code.length), code }; };
   /**
@@ -899,7 +906,12 @@ const satexViews = (() => {
         } else if ((m = rest.match(/^\\end\s*\{scope\}/)) && blocks.at(-1)?.scope) {
           blocks.pop()!.open.closeCode = mark(i, m[0].length, { close: true }).code;
           i += m[0].length - 1;
-        } else i++;
+        } else {
+          // a macro call before it ends before the spaces and comments between them
+          const before = STATEMENT.test(rest) ? body.slice(from, i).replace(/(?:\s|%[^\n]*\n)*$/, '') : '';
+          if (before && callOnly(piece(before).code)) cut(from + before.length, false);
+          i++;
+        }
         continue;
       }
       if (c === '%') { while (i < body.length && body[i] !== '\n') i++; continue; }
@@ -1639,6 +1651,7 @@ const satexViews = (() => {
       if (refit || !box) {
         const xs = all.flatMap((n) => [n.x - size(n)[0] / 2, n.x + size(n)[0] / 2]), ys = all.flatMap((n) => [n.y - size(n)[1] / 2, n.y + size(n)[1] / 2]);
         for (const it of live()) for (const [x, y] of it.path ?? []) { xs.push(x * k); ys.push(y * k); }
+        if (ink) { xs.push(ink.box[0]!, ink.box[2]!); ys.push(ink.box[1]!, ink.box[3]!); }
         const lo = [Math.min(0, ...xs) - 1, Math.min(0, ...ys) - 1], hi = [Math.max(4, ...xs) + 1, Math.max(2, ...ys) + 1];
         let b = [Math.floor(lo[0]), Math.floor(lo[1]), Math.ceil(hi[0]) - Math.floor(lo[0]), Math.ceil(hi[1]) - Math.floor(lo[1])];
         // a refit only grows the view: what stays inside does not move under the pointer
@@ -1655,8 +1668,9 @@ const satexViews = (() => {
       }
       const defs = svgEl('defs'), out = [svgEl('path', { class: 'tv-grid', d: lines.join('') || 'M0 0' }), defs];
       const base = stroke(pathStyle), lw = cm(pic.get('line width'));
-      // the plain paths kept as code
-      for (const it of live()) if (it.path) out.push(svgEl('polyline', { class: 'tv-path', points: it.path.map(([x, y]) => `${x * k},${-y * k}`).join(' ') }));
+      // what the run drew of the statements kept as code, else (no run yet) their plain paths
+      if (ink) out.push(ink.el);
+      for (const it of live()) if (it.path && !ink?.of.has(it)) out.push(svgEl('polyline', { class: 'tv-path', points: it.path.map(([x, y]) => `${x * k},${-y * k}`).join(' ') }));
       const shown = (i: Item) => !hidden.has(layerOf(i));
       // in layer order, each layer in the text's order
       const items = [...live().filter((i) => i.type === 'edge'), ...all].map((i, n): [Item, number] => [i, n]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([i]) => i);
@@ -1712,7 +1726,11 @@ const satexViews = (() => {
       const hit = svgEl('path', { d: path, class: 'tv-hit' });
       hit.style.strokeWidth = String(HIT_PX / (svg.getScreenCTM()?.a || 60));
       g.append(hit, line);
-      if (e.label) g.append(Object.assign(svgEl('text', { x: mid[0], y: -mid[1] - 0.15 }), { textContent: plain(e.label) }));
+      if (e.label) {
+        // `sloped`: along the line, never upside down
+        const deg = chord * 180 / Math.PI, slope = /\bsloped\b/.test(String(e.at)) ? deg > 90 ? deg - 180 : deg <= -90 ? deg + 180 : deg : 0;
+        g.append(Object.assign(svgEl('text', { x: mid[0], y: -mid[1] + (slope && /\bbelow\b/.test(String(e.at)) ? 0.2 : -0.15), ...(slope ? { transform: `rotate(${-slope} ${mid[0]} ${-mid[1]})` } : {}) }), { textContent: plain(e.label) }));
+      }
       g.onpointerdown = (ev) => { ev.stopPropagation(); ev.preventDefault(); svg.focus({ preventScroll: true }); sel = e; draw(); fields(); };
       if (sel === e) for (const [which, [x, y]] of [['from', p], ['to', q]] as ['from' | 'to', number[]][]) {
         const h = svgEl('circle', { class: 'tv-handle', cx: x, cy: -y, r: 0.09 });
@@ -1741,9 +1759,11 @@ const satexViews = (() => {
       ink.append(body);
       if (ink !== g) g.append(ink);
       const t = setLabel(svgEl('text', { x: n.x, y: -n.y }), n.coordinate ? '' : n.label);
+      const grown = Math.abs(+(o.get('scale') ?? 1)) || 1;
+      if (grown !== 1) t.style.fontSize = `${0.32 * grown}px`;
       const f = (o.get('font') ?? font).match(/\\(\w+)/g) ?? [];
       for (const cs of f.map((x) => x.slice(1))) {
-        if (FONT[cs]) t.style.fontSize = `${0.32 * FONT[cs]}px`;
+        if (FONT[cs]) t.style.fontSize = `${0.32 * grown * FONT[cs]}px`;
         if (cs === 'bfseries') t.style.fontWeight = 'bold';
         if (cs === 'itshape') t.style.fontStyle = 'italic';
         if (cs === 'ttfamily') t.style.fontFamily = 'ui-monospace, monospace';
@@ -1902,6 +1922,26 @@ const satexViews = (() => {
       side.querySelector('input')?.select();
       done();
     };
+    /** The run's drawing (`s.sketch`) of what the canvas does not draw itself: the statements kept as code, the arrows
+     * between nodes it does not know. Each path and text names the place of its call; `box` in cm, y up. */
+    const ink = ((): { el: SVGElement; box: number[]; of: Set<Item> } | null => {
+      if (!s.sketch || !s.body_at) return null;
+      const starts = [0, ...[...s.body.matchAll(/\n/g)].map((m) => m.index! + 1)], [line, col] = s.body_at, of = new Set<Item>();
+      let end = 0;
+      const ends = state.items.map((i) => (end += i.text?.length ?? 0)), known = new Set(nodes().map((n) => n.name));
+      const own = ({ at }: Rec) => {
+        const from = !at ? -1 : at[0] === line ? at[1] - col : (starts[at[0] - line] ?? NaN) + at[1] - 1, it = from >= 0 ? state.items[ends.findIndex((e) => from < e)] : undefined;
+        if (it && (it.type === 'node' || it.type === 'matrix' || it.type === 'edge' && known.has(it.from) && known.has(it.to))) return false;
+        if (it) of.add(it);
+        return true;
+      };
+      const paths = s.sketch.paths.filter(own), texts = s.sketch.texts.filter(own);
+      if (!paths.length && !texts.length) return null;
+      const host = el('div', '', self.satexSketch.svg({ ...s.sketch, box: null, paths, texts }, 1)).firstElementChild as SVGElement;
+      const [x, y, w, h] = ['x', 'y', 'w', 'h'].map((a) => +host.dataset[a]! * PT) as [number, number, number, number];
+      for (const [a, v] of Object.entries({ x, y, width: w, height: h, overflow: 'visible' })) host.setAttribute(a, String(v));
+      return { el: host, box: [x, -y - h, x + w, -y], of };
+    })();
     // what stays code: listed read-only, never dropped
     const code = state.items.filter((i) => i.type === 'code' && i.code.trim());
     for (const it of code) { const m = it.code.match(PATH); if (m) { const pts = [...m[1]!.matchAll(/\(\s*(-?[\d.]+)\s*(?:cm)?\s*,\s*(-?[\d.]+)\s*(?:cm)?\s*\)/g)].map((p): number[] => [+p[1]!, +p[2]!]); if (pts.length === m[1]!.split('--').length) it.path = pts; } }
@@ -3765,7 +3805,8 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
 .tv-canvas { width: 100%; max-height: 55vh; background: var(--tv-sunk); border: 1px solid var(--tv-border); border-radius: 8px; overflow: hidden; clip-path: inset(0 round 8px); touch-action: none; color: var(--tv-fg); font-family: ui-sans-serif, system-ui, sans-serif; }
 .tv-grid { stroke: var(--tv-border); stroke-width: .01; fill: none; }
 .tv-cpart circle { fill: none; stroke: currentColor; stroke-width: .03; } .tv-cpart.on circle { stroke: var(--tv-accent); } .tv-cpart circle.tv-cend { fill: var(--tv-accent); cursor: move; }
-.tv-canvas text { font-size: .32px; text-anchor: middle; dominant-baseline: central; fill: currentColor; pointer-events: none; }
+.tv-canvas .ts-sketch { pointer-events: none; } .tv-canvas .ts-sketch text { font-family: ui-monospace, monospace; }
+.tv-canvas text:not(.ts-sketch *) { font-size: .32px; text-anchor: middle; dominant-baseline: central; fill: currentColor; pointer-events: none; }
 .tv-node { cursor: grab; } .tv-node text { font: .32px var(--serif, Georgia, serif); } .tv-node rect, .tv-node circle { fill: var(--tv-bg); stroke: currentColor; stroke-width: .03; }
 .tv-node.bare rect, .tv-node.bare circle { stroke-dasharray: .04 .06; stroke-width: .015; }
 .tv-node.fixed { cursor: not-allowed; color: var(--tv-muted); } .tv-node.fixed rect, .tv-node.fixed circle { stroke-dasharray: .1 .07; }
