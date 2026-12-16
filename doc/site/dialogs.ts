@@ -1402,7 +1402,10 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       // the cells' bar: focus on a cell or the bar, or nothing of the grid focused and the pointer over it; a column's
       // fields (type, width, `>{…}`) select no cell
       const act = document.activeElement, mine = !!act?.closest('td.sd-cell') || bar.contains(act);
-      if (!first || !last || editing || !(mine || !wrap.contains(act) && wrap.matches(':hover'))) { bar.hidden = true; return; }
+      const shown = !!first && !!last && !editing && (mine || !wrap.contains(act) && wrap.matches(':hover'));
+      bar.hidden = !shown;
+      // hidden it keeps its buttons and so its height: shown at a first press, it moved the grid under the pointer
+      if (!shown && bar.childElementCount || !s.rows.length) return;
       const map = T.layout(s);
       let merged = false;
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const o = map[r][c]; if (o && (o.span > 1 || o.rows > 1 || T.rowsOf(s.rows[o.r].cells[o.i]) > 1)) merged = true; }
@@ -1419,7 +1422,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         b(SVG('<path d="M5 3v10M11 3v10"/><path d="M8 6v4" stroke-width="2"/>'), `Delete ${cols > 1 ? `columns ${c0 + 1}–${c1 + 1}` : `column ${c0 + 1}`}`, () => { change((s) => T.deleteCols(s, c0, c1)) || note('A table needs at least one column'); select([r0, Math.min(c0, t().cols.length - 1)]); }, cols === s.cols.length),
         b(SVG('<path d="M4 4l8 8M12 4l-8 8"/>'), 'Clear the cells (Delete)', () => change((s) => T.clear(s, [r0, c0, r1, c1]))),
       );
-      bar.hidden = false;
     }
     wrap.addEventListener('focusout', () => setTimeout(placeBar, 0));
     wrap.addEventListener('focusin', () => placeBar());
@@ -1504,6 +1506,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (editing) return;
       e.preventDefault();
       e.clipboardData!.setData('text/plain', T.toCSV(t(), '\t', rect()));
+        // the grid's own keys would act on the next cell: Tab skipped one, Enter opened it again
+        if (['Enter', 'Tab'].includes(e.key)) e.stopPropagation();
       e.clipboardData!.setData('text/x-satex-cells', T.toCSV(t(), '\t', rect(), true));
     });
     grid.addEventListener('cut', (e) => { if (editing) return; grid.dispatchEvent(new ClipboardEvent('copy', { clipboardData: e.clipboardData })); e.preventDefault(); e.clipboardData!.setData('text/plain', T.toCSV(t(), '\t', rect())); change((s) => T.clear(s, rect())); });
