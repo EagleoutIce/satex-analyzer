@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 const REFS = String.raw`\documentclass{article}
 \usepackage{hyperref}
 \begin{document}
@@ -59,10 +61,10 @@ export default [
     do: [{ pdf: 'bold', at: 'mid', clicks: 2 }, { wait: 400 }],
     expect: [{ selected: 'bold' }],
     steps: 'a paper, built, Type mode; double-click the word "bold" on the page: no word is selected (the caret sits inside it), so Ctrl+B or typing has nothing to act on' },
-  { kind: 'user', name: 'u-tikz-drag-node-text', pdf: true, example: 'drawing.tex', word: { word: 'findings' },
+  { kind: 'user', name: 'u-tikz-drag-node-text', pdf: true, source: readFileSync(new URL('../fixtures/drawing.tex', import.meta.url), 'utf8'), word: { word: 'findings' },
     do: [{ drag: 'findings', dx: 48, dy: 36 }, { wait: 1500 }],
     expect: [{ not: /\\node\[box, hot, right=of run\] \(out\) \{findings\};/ }],
-    steps: 'drawing.tex, built, Type mode on (the default); press on the node text "findings" and drag it 48 px right, 36 down: nothing moves, no ghost, no selection, the source is unchanged' },
+    steps: 'fixtures/drawing.tex, built, Type mode on (the default); press on the node text "findings" and drag it 48 px right, 36 down: nothing moves, no ghost, no selection, the source is unchanged' },
   { kind: 'user', name: 'u-tilde-typeset', do: [{ ts: 'world!' }, { type: ' see~\\ref{x}' }, { wait: 800 }],
     expect: [{ has: /see~\\ref\{x\}/ }],
     steps: 'hello.tex; Typeset view, Type on; click after "world!" and type ` see~\\ref{x}` as a LaTeX user writes a tie: the source gets `see\\textasciitilde{}\\ref{x}` (the command passes through, the tie is escaped)' },

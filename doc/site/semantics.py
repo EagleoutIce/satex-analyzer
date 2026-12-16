@@ -622,11 +622,28 @@ def mark_cards(body, extra=()):
     return "".join(p if i % 2 else re.sub(r"<code>([^<]*)</code>", one, p) for i, p in enumerate(parts)), names
 
 
+def unmark(body, known):
+    r"""`body` without the marks of names that have no card: plain code, no empty hover.
+
+    >>> unmark('<code class="cs" data-cs="\\a">\\a</code> <code class="cs" data-cs="\\b">\\b</code>', {"\\a"})
+    '<code class="cs" data-cs="\\a">\\a</code> <code>\\b</code>'
+    """
+    has = lambda m: html.unescape(m.group(1)) in known
+
+    def code(m):
+        inner = re.sub(r'<span data-cs="([^"]*)">([^<]*)</span>', lambda n: n.group(0) if has(n) else n.group(2), m.group(2))
+        first = re.search(r'<span data-cs="([^"]*)">', inner)
+        if has(m) or first:
+            return f'<code class="cs" data-cs="{m.group(1) if has(m) else first.group(1)}">{inner}</code>'
+        return f"<code>{inner}</code>"
+    return re.sub(r'<code class="cs" data-cs="([^"]*)">(.*?)</code>', code, body, flags=re.S)
+
+
 def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins, defs=None, fallback=None):
     r"""name -> card: kind (primitive / kernel macro / package macro), engines, the semantics row with links to its
     Lean rule and Rust site, signature, documentation, a preview picture. `scope` is `satex scope --all`'s records by name,
     `engines` the primitives of each engine (label -> names), `rows` primitives.tsv's, `defs` example_defs'.
-    Every name gets a card: an environment's from its start macro, an example's own from its definition, else a minimal one.
+    An environment's card is from its start macro, an example's own from its definition. A name nothing defines gets none (`unmark`).
 
     A primitive's card says what it does (describe.tsv) and shows each reference once, as a short link:
 
@@ -729,8 +746,8 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
                 card.update(k=hit[1].get("tag", "macro"), at="a declaration of the same shape", doc=f"Made by `{hit[2]}`: satex's run of that declaration on a probe defines it.")
         if not card and fallback:
             card = fallback(name) or {}
-        out[name] = card or {"k": "undefined", "doc": "No definition found: the probe document, which loads the pages' packages, "
-                                                      "does not define it at its top level."}
+        if card:
+            out[name] = card
     return out
 
 

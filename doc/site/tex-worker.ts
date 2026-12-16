@@ -11,7 +11,8 @@ interface Mod {
 /** A preamble dumped as a format (mylatexformat): what it was dumped from, its file (none: unusable), the dump's log. */
 interface Dumped { key: string; fmt: string | null; log: string }
 interface Instance { m: Mod; out: { lines: string[] }; keep: Cache | null | undefined; header: Uint8Array; core: Set<string>; asked?: string; last?: { main: string; inputs: string[] }; dumped?: Dumped }
-interface Command { command: string; status: number; ms: number }
+/** `tried`: its failure costs the build nothing, the runs after it do without. */
+interface Command { command: string; status: number; ms: number; tried?: boolean }
 const TEXMF = '/texlive/texmf-dist', PROJECT = '/home/web_user/project_dir';
 const FMT = `${TEXMF}/texmf-var/web2c/pdftex/pdflatex.fmt`;
 /** Where the preamble formats go: beside the project, which a build for another main file mounts anew. */
@@ -41,7 +42,9 @@ const ABSENT = `${ANSWERED}absent/`, ABSENT_MS = 7 * 24 * 3600e3;
 /** What TeX Live lacks, as the site's build saw the examples' builds look it up (`tex.absent`: a font's `.vf`, `lstlocal.cfg`). */
 let lacking = new Set<string>();
 /** Lookups for the document's own files stay here: nothing to find, and their names are the document's. Nor are TeX Live's gaps asked for. */
-const askable = (name: string) => !OWN.test(name) && !stems.has(name.replace(/\.[^.]*$/, '')) && !lacking.has(name);
+const askable = (name: string) => !OWN.test(name) && (!stems.has(name.replace(/\.[^.]*$/, '')) || wanted.has(name)) && !lacking.has(name);
+/** What the build is known to read: asked for though it is named like the document (`context.mkii` beside `context.tex`). */
+let wanted = new Set<string>();
 const hostOf = (pattern: string) => new URL(pattern.split('{')[0]).host;
 /** One file from the sources, in order: a 404 goes on to the next, a host that fails is left out for the rest of the build. */
 function ask(format: string, name: string): [number, ArrayBuffer | null] {
@@ -220,7 +223,7 @@ function run({ m, out, header }: Instance, args: string[], commands: Command[]) 
 }
 
 /** Builds `main` of `files`: pdfTeX until its references rest, BibTeX and makeindex where the run asks for them. */
-async function build(instance: Instance, files: Record<string, Uint8Array | string>, main: string, want: string[]) {
+async function build(instance: Instance, files: Record<string, Uint8Array | string>, main: string, want: string[], engine?: string) {
   const { m } = instance, { FS, PATH } = m;
   // a new list or a host that failed: what the engine remembers as absent is asked for again
   const asked = sources.join('\n');
@@ -228,6 +231,7 @@ async function build(instance: Instance, files: Record<string, Uint8Array | stri
   if (instance.asked !== undefined && asked !== instance.asked) absent.clear();
   instance.asked = asked;
   missed = new Set();
+  wanted = new Set(want);
   got = new Map(); failed = new Set(); dead = new Set();
   stems = new Set(Object.keys(files).map((n) => n.split('/').pop()!.replace(/\.[^.]*$/, '')));
   // the preamble's dump reads mylatexformat.ltx, which the core lacks
@@ -260,12 +264,16 @@ async function build(instance: Instance, files: Record<string, Uint8Array | stri
   });
   const commands: Command[] = [];
   let status = 0;
-  const fmt = preamble(instance, files, main, dir, file, job, commands);
+  const context = engine === 'context' ? contextFormat(instance, dir, commands) : null;
+  const fmt = context ? null : preamble(instance, files, main, dir, file, job, commands);
   // a fresh build's first pass is never its last: it writes no PDF (-draftmode)
-  const tex = (draft: boolean) => status = run(instance, ['pdflatex', ...draft ? ['-draftmode'] : ['-synctex=1'], '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', '--fmt', fmt?.fmt ?? FMT, file], commands);
+  const tex = (draft: boolean) => status = run(instance, context
+    ? ['pdftex', '-synctex=1', '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', `-jobname=${job}`, '--fmt', context, `\\setupoutput[pdftex]\\input ${file} `]
+    : ['pdflatex', ...draft ? ['-draftmode'] : ['-synctex=1'], '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', '--fmt', fmt?.fmt ?? FMT, file], commands);
+  const passes = context ? 1 : PASSES; // MkII's references go through texutil, a program of its own
   let was = seeded ? own().join('\0') : null, biblatex = false;
-  for (let pass = 1; pass <= PASSES; pass++) {
-    post({ phase: `pdfTeX, pass ${pass}${pass === 1 && !seeded ? ' (writes the .aux, no PDF)' : ''}` });
+  for (let pass = 1; pass <= passes; pass++) {
+    post({ phase: context ? 'ConTeXt MkII on pdfTeX' : `pdfTeX, pass ${pass}${pass === 1 && !seeded ? ' (writes the .aux, no PDF)' : ''}` });
     tex(pass === 1 && !seeded);
     if (pass === 1) {
       if (/\\bibdata\{/.test(read(`${job}.aux`))) { post({ phase: 'BibTeX' }); run(instance, ['bibtex8', '--8bit', `${job}.aux`], commands); }
@@ -299,6 +307,18 @@ async function build(instance: Instance, files: Record<string, Uint8Array | stri
   return { job, outputs, commands, biblatex, from, asked: [...new Set(sources.map(hostOf))], dead: [...dead], failed: [...failed] };
 }
 
+/** ConTeXt's MkII, the one for pdfTeX, dumped once as a format. */
+function contextFormat(instance: Instance, dir: string, commands: Command[]) {
+  const { FS, PATH } = instance.m, fmt = PATH.join(DUMPS, 'cont-en.fmt');
+  if (!FS.analyzePath(fmt).exists) {
+    FS.mkdirTree(DUMPS);
+    post({ phase: 'building the ConTeXt format (pdfTeX -ini), once' });
+    run(instance, ['pdftex', '-ini', '-etex', '-interaction=nonstopmode', `-output-directory=${DUMPS}`, '-jobname=cont-en', 'cont-en.mkii'], commands);
+    FS.chdir(dir);
+  }
+  return fmt;
+}
+
 /** The format of `main`'s preamble, dumped again when the preamble or another file of the project changed.
  * None where the dump fails or reports an error: the runs then read the preamble themselves and report it. */
 function preamble(instance: Instance, files: Record<string, Uint8Array | string>, main: string, dir: string, file: string, job: string, commands: Command[]) {
@@ -316,6 +336,7 @@ function preamble(instance: Instance, files: Record<string, Uint8Array | string>
     const status = run(instance, ['pdftex', '-ini', '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', `-output-directory=${DUMPS}`, `-jobname=${job}`, `&${FMT.replace(/\.fmt$/, '')}`, 'mylatexformat.ltx', file], commands);
     const said = FS.analyzePath(log).exists ? FS.readFile(log, { encoding: 'utf8' }) as string : '';
     const fmt = PATH.join(DUMPS, `${job}.fmt`), usable = !status && FS.analyzePath(fmt).exists && !/^(! |\S+:\d+: )/m.test(said);
+    if (!usable) commands.at(-1)!.tried = true;
     instance.dumped = { key, fmt: usable ? fmt : null, log: said };
     FS.chdir(dir);
   }
@@ -323,7 +344,7 @@ function preamble(instance: Instance, files: Record<string, Uint8Array | string>
 }
 
 let booting: Promise<Instance> | null = null;
-self.onmessage = async ({ data: { tex, files, main, from, want = [], boot } }) => {
+self.onmessage = async ({ data: { tex, files, main, from, want = [], engine, boot } }) => {
   // the page gathers what to build meanwhile: a failed start is said by the build that waits for it
   if (boot) { sources = from; timeout = boot.timeoutMs; booting ??= start(boot); booting.catch(() => {}); return; }
   try {
@@ -331,7 +352,7 @@ self.onmessage = async ({ data: { tex, files, main, from, want = [], boot } }) =
     timeout = tex.timeoutMs;
     lacking = new Set(tex.absent ?? []);
     const instance = await (booting ??= start(tex));
-    const answer = await build(instance, files, main, want);
+    const answer = await build(instance, files, main, want, engine);
     post(answer, answer.outputs.map((o) => o.bytes.buffer));
   } catch (e) {
     post({ error: String((e as Error)?.message ?? e) });

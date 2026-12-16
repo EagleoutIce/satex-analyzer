@@ -7,7 +7,7 @@ export default [
     steps: 'as gutter-marker, dark' },
   // the user's 09:59 report: Page layout asked "Your changes are not written yet" on close though the footer said no changes
   ...[['page', 'hello.tex', '\\documentclass', 1], ['image', 'figure.tex', '\\includegraphics', 2], ['float', 'figure.tex', '\\begin{figure}', 2],
-    ['color', 'colors.tex', '\\definecolor', 14], ['tikz', 'drawing.tex', '\\begin{tikzpicture}', 3], ['forest', 'proofs.tex', '\\begin{forest}', 3]].map(([widget, example, at, k]) => (
+    ['color', 'colors.tex', '\\definecolor', 14], ['tikz', 'chapter.tex', '\\begin{tikzpicture}', 3], ['forest', 'proofs.tex', '\\begin{forest}', 3]].map(([widget, example, at, k]) => (
     { kind: 'close', name: `close-untouched-${widget}`, example, widget, at, k, steps: `${example}; open the ${widget} widget, close it untouched: no discard question` })),
   { kind: 'close', name: 'close-edited-x', example: 'hello.tex', widget: 'page', at: '\\documentclass', k: 1, edit: ['top', '3cm'], how: 'close',
     steps: 'hello.tex; Page layout, top margin 3cm, X: the question; X again: closed, nothing written' },

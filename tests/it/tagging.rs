@@ -528,8 +528,7 @@ fn a_tagged_graphic_raises_no_error_at_the_end() {
 /// approximated path an expandable error's `\???` scan runs off (a runaway). Bug pinned: that
 /// path read past `\end{document}`, and the run gave `missing-end` as a certain error, though
 /// pdflatex ends the document. An end the run approximated on the way to is the analysis' end:
-/// `missing-end` may still be noted after the gap, but never as an error or warning, and its fix
-/// (appending `\end{document}`) is never safe to apply.
+/// the document has its `\end{document}`, so nothing is reported and no second one is offered.
 #[test]
 fn an_approximated_tagged_float_is_no_missing_end() {
     if !crate::support::installed() {
@@ -537,14 +536,8 @@ fn an_approximated_tagged_float_is_no_missing_end() {
     }
     let body = "\\begin{figure}[h]\n\\end{figure}\n\\begin{itemize}\\item one \\item two\\end{itemize}";
     let a = analyze(&metadata("lang=en,pdfversion=2.0,pdfstandard=ua-2,testphase={phase-III}", "", body));
-    let bad: Vec<_> = satex::linter::lint(&a)
-        .into_iter()
-        .filter(|f| {
-            f.get("code").is_some_and(|c| c == "missing-end")
-                && (matches!(f.get("severity").and_then(|s| s.as_str()), Some("error" | "warning"))
-                    || f.get("applicability").and_then(|s| s.as_str()) == Some("safe"))
-        })
-        .collect();
+    let bad: Vec<_> =
+        satex::linter::lint(&a).into_iter().filter(|f| f.get("code").is_some_and(|c| c == "missing-end")).collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
 

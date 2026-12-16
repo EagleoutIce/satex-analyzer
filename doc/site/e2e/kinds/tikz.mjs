@@ -4,6 +4,8 @@
 // every row writes text that parses); here one action per menu kind and code path: a shape with and without a
 // library, a submenu parameter, the mixer, an input box, picture options, delete/duplicate/add edge, tips, routes,
 // labels, Type mode in a label, the rotate handle, drags, double click. Scenario field: `session` ('drawing' | 'thesis').
+import { readFileSync } from 'node:fs';
+import { setText } from '../engine.mjs';
 import { sleep } from '../lib.mjs';
 
 const J = JSON.stringify;
@@ -121,7 +123,8 @@ export async function tikz(p, sc) {
   const results = [], log = () => {};
   const act = (...a) => act0(results, ...a);
   if (sc.session === 'drawing') {
-    await open(p, 'drawing.tex');
+    await open(p, 'hello.tex');
+    await setText(p, readFileSync(new URL('../fixtures/drawing.tex', import.meta.url), 'utf8'));
     const first = await build(p, 300000);
     if (!first.ok) throw new Error(`no first build (${first.status.slice(0, 120)})`);
     log('first build', first);

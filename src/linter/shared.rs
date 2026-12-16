@@ -822,7 +822,7 @@ pub fn load_parts(load: &str) -> Option<(&str, &str)> {
 }
 
 /// `text` with every comment blanked (same bytes, a `%` to the line's end as spaces): offsets stay.
-fn uncommented(text: &str) -> String {
+pub(crate) fn uncommented(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let cut = line.match_indices('%').find(|(i, _)| !line[..*i].ends_with('\\')).map_or(line.len(), |(i, _)| i);

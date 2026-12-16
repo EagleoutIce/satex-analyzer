@@ -774,6 +774,16 @@ fn missing_end(report: &mut Report) {
         false => "\\bye",
     };
     for (span, message, exact) in found {
+        // The file has its ending: the approximated run lost it, there is nothing to append.
+        let written = || {
+            report
+                .edits()
+                .text(span.file)
+                .is_some_and(|(_, t)| crate::linter::shared::uncommented(t.body()).contains(ending))
+        };
+        if !exact && written() {
+            continue;
+        }
         let edits = report.edits().text(span.file).map(|(path, text)| {
             let end = text.end();
             let lead = if text.body().ends_with('\n') || text.body().is_empty() { "" } else { "\n" };

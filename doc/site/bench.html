@@ -12,7 +12,7 @@
   </div>
   <p id="b-note" class="muted small"></p>
   <div class="bench-tiles">
-    <details class="bench-tile wide" open><summary>Releases</summary><div class="table-scroll"><table id="b-releases" class="long bench-table"></table></div></details>
+    <details class="bench-tile wide" open><summary>Releases</summary><div class="table-scroll"><table id="b-releases" class="long bench-table"></table></div><p class="muted small">The totals cover every document of a release. Every percentage on this page compares the documents both this release and the one before read to the end.</p></details>
     <details class="bench-tile wide" open><summary>Selected release</summary><div id="b-cards" class="bench-cards"></div></details>
     <details class="bench-tile wide" open><summary>Per engine</summary><div id="b-engines"></div><p class="muted small">The selected release against the one before, over the documents both read to the end.</p></details>
     <details class="bench-tile" open><summary>Time per phase and release</summary><div id="b-phase-chart"></div><p id="b-stage-legend" class="bench-legend"></p><p class="muted small">Discovery finds the TeX tree. The format is the kernel satex reads or builds. The document phase is the mouth and stomach reading and executing every file. Hooks and lint follow. Other is the rest of the wall time. Summed over the documents every release ran.</p></details>
@@ -87,14 +87,15 @@
   const seconds = v => v == null ? "-" : v < 1 ? Math.round(v * 1e3) + " ms" : v.toFixed(2) + " s";
 
   // One row per run with the numbers flattened. Old releases lack `stats`, so those fields stay null.
-  const diag = (r, k) => r.stats ? r.stats.diagnostics[k] : null;
-  const imprecise = r => r.stats ? diag(r, "imprecision") + diag(r, "unsupported") + diag(r, "assumption") : null;
+  // (a run cut off before its end has none of them either)
+  const diag = (r, k) => r.stats?.diagnostics?.[k] ?? null;
+  const imprecise = r => r.stats?.diagnostics ? diag(r, "imprecision") + diag(r, "unsupported") + diag(r, "assumption") : null;
   const METRICS = {
     wall: ["Wall time", r => r.wall, seconds, true],
     peak: ["Peak memory", r => r.peak, v => v == null ? "-" : fmt(v) + " MiB", true],
     steps: ["Steps", r => r.steps, fmt, true],
     expansions: ["Expansions", r => r.stats?.expansions, fmt, true],
-    forks: ["Forks", r => r.stats ? r.stats.forks : r.forks, fmt, true],
+    forks: ["Forks", r => r.stats?.forks ?? r.forks, fmt, true],
     paths: ["Peak paths", r => r.stats?.peak_paths, fmt, true],
     imprecise: ["Imprecision, unsupported, assumptions", imprecise, fmt, true],
     findings: ["Findings", r => r.findings, fmt, false],
@@ -112,22 +113,25 @@
   $("b-version").value = data.length - 1;
   const colorOf = k => `var(${SERIES[k % SERIES.length]})`;
 
-  // Totals over the documents both releases ran, so a new document never reads as a regression.
+  const percent = (now, before) => before ? (now - before) / before * 100 : null;
+  /** What every percentage of the page compares: `get` over the documents of `kernel` both releases read to the end (those
+   * both ran, where there are none), as [this release, the one before]: the sum, or the `largest`. Null: nothing to compare. */
+  function compared(now, before, kernel, get, largest = false) {
+    const both = before ? now.runs.filter(r => r.kernel === kernel).map(r => [r, runOf(before, r.doc, kernel)]).filter(([a, b]) => b && get(a) != null && get(b) != null) : [];
+    const read = both.filter(([a, b]) => a.end && b.end), among = read.length ? read : both;
+    return among.length ? [0, 1].map(k => among.map(p => get(p[k])).reduce((a, b) => largest ? Math.max(a, b) : a + b)) : null;
+  }
+
   function card(title, metric, kernel, now, before) {
     const docsNow = now.runs.filter(r => r.kernel === kernel && value(r, metric) != null);
     const sum = (entry, list) => list.reduce((t, r) => t + (value(runOf(entry, r.doc, kernel), metric) ?? 0), 0);
     const total = METRICS[metric][0] === "Peak memory" ? Math.max(0, ...docsNow.map(r => value(r, metric))) : sum(now, docsNow);
     const box = html("div", "bench-card");
     box.append(html("small", "", title), html("b", "", docsNow.length ? METRICS[metric][2](total) : "-"));
-    const both = before ? docsNow.filter(r => runOf(before, r.doc, kernel) && value(runOf(before, r.doc, kernel), metric) != null) : [];
-    // compared where both releases read to the end, if there are such documents
-    const read = both.filter(r => r.end && runOf(before, r.doc, kernel).end), common = read.length ? read : both;
+    const pair = compared(now, before, kernel, r => value(r, metric), metric === "peak");
     const delta = html("span", "delta", before ? "no earlier value" : "first release");
-    if (common.length) {
-      const peak = metric === "peak";
-      const a = peak ? Math.max(...common.map(r => value(r, metric))) : sum(now, common);
-      const b = peak ? Math.max(...common.map(r => value(runOf(before, r.doc, kernel), metric))) : sum(before, common);
-      const pct = b ? (a - b) / b * 100 : 0;
+    if (pair) {
+      const pct = percent(...pair) ?? 0;
       delta.textContent = Math.abs(pct) < 0.5 ? `unchanged vs ${before.version}` : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}% vs ${before.version}`;
       if (Math.abs(pct) >= 0.5 && METRICS[metric][3]) delta.classList.add(pct < 0 ? "better" : "worse");
     }
@@ -148,20 +152,10 @@
       if (!runs.length) continue;
       const tr = html("tr");
       tr.append(html("td", "", k), html("td", "", String(runs.length)), html("td", "", `${runs.filter(r => r.end).length} of ${runs.length}`));
-      const both = before ? runs.filter(r => r.end && runOf(before, r.doc, k)?.end) : [];
       for (const [, get, f, lower] of cols) {
-        const sum = (e, list) => list.reduce((s, r) => { const v = get(runOf(e, r.doc, k)); return v == null ? s : (s ?? 0) + v; }, null);
-        const all = sum(now, runs), td = html("td", "", f(all));
-        if (both.length) {
-          const a = sum(now, both), b = sum(before, both);
-          if (a != null && b) {
-            const pct = (a - b) / b * 100;
-            if (Math.abs(pct) >= 0.5) {
-              const d = html("small", `delta ${lower ? (pct < 0 ? "better" : "worse") : ""}`, ` ${pct > 0 ? "+" : ""}${pct.toFixed(0)}%`);
-              td.append(d);
-            }
-          }
-        }
+        const all = runs.map(get).filter(v => v != null), td = html("td", "", f(all.length ? all.reduce((a, b) => a + b) : null));
+        const pair = compared(now, before, k, get);
+        if (pair) td.append(deltaTag(percent(...pair), lower));
         tr.append(td);
       }
       t.append(tr);
@@ -247,16 +241,15 @@
 
   const COLUMNS = [["Document", r => short(r.doc), "text"], ["Kernel", r => r.kernel, "text"], ["Time", r => r.wall, seconds],
     ["Memory", r => r.peak, v => v == null ? "-" : fmt(v) + " MiB"], ["Steps", r => r.steps, fmt], ["Expansions", r => r.stats?.expansions, fmt],
-    ["Forks", r => r.stats ? r.stats.forks : r.forks, fmt], ["Paths", r => r.stats?.peak_paths, fmt],
+    ["Forks", r => r.stats?.forks ?? r.forks, fmt], ["Paths", r => r.stats?.peak_paths, fmt],
     ["Imprecise", r => diag(r, "imprecision"), fmt], ["Unsupported", r => diag(r, "unsupported"), fmt], ["Assumed", r => diag(r, "assumption"), fmt],
     ["Findings", r => r.findings, fmt], ["Rules", r => r.stats?.rules, fmt],
-    ["Cache", r => r.stats ? (r.stats.cache.kernel ? 1 : 0) + (r.stats.cache.discovery ? 1 : 0) : null, v => `${v} of 2`],
+    ["Cache", r => r.stats?.cache ? (r.stats.cache.kernel ? 1 : 0) + (r.stats.cache.discovery ? 1 : 0) : null, v => `${v} of 2`],
     ["End", r => r.timeout ? "timeout" : r.end ? "yes" : "no", (v) => v, "text"]];
 
   const legendOf = (items, names = {}) => items.map(([name, color]) => { const s = html("span"); const sw = html("i"); sw.style.background = `var(${color})`; s.append(sw, names[name] ?? name); return s; });
   const sumOver = (entry, kernel, get) => entry.runs.filter(r => r.kernel === kernel && common(kernel).has(r.doc)).reduce((t, r) => { const v = get(r); return v == null ? t : (t ?? 0) + v; }, null);
   const phaseOf = (name) => r => name === "other" ? (r.stats?.phases_ms ? Math.max(0, r.wall * 1e3 - Object.values(r.stats.phases_ms).reduce((a, b) => a + b, 0)) : null) : r.stats?.phases_ms?.[name];
-  const percent = (now, before) => before ? (now - before) / before * 100 : null;
   const deltaTag = (pct, lowerBetter = true) => {
     const e = html("span", "delta", pct == null || Math.abs(pct) < 0.5 ? "" : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`);
     if (e.textContent && lowerBetter) e.classList.add(pct < 0 ? "better" : "worse");
@@ -313,9 +306,8 @@
       tr.append(html("td", "", e.version), html("td", "", e.date), html("td", "", e.commit));
       for (const [, m, lower] of ROWS) {
         const v = total(e, kernel, m);
-        // Against the documents both ran.
-        const both = before && new Set(runs.filter(r => runOf(before, r.doc, kernel)).map(r => r.doc));
-        const [now, b] = before ? [total(e, kernel, m, both), total(before, kernel, m, both)] : [v, null];
+        const pair = compared(e, before, kernel, r => m === "rules" ? r.stats?.rules : value(r, m), m === "peak" || m === "rules");
+        const [now, b] = pair ?? [v, null];
         const td = html("td", v == null ? "no" : "");
         if (v == null) td.textContent = "-";
         else if (view === "delta") { const d = deltaTag(percent(now, b), lower); td.append(b == null || !d.textContent ? html("span", "delta", b == null ? "first" : "same") : d); }
@@ -360,7 +352,7 @@
         const v = cell(col, r);
         const td = html("td", v == null ? "no" : "", v == null ? "-" : col[2] === "text" ? v : col[2](v));
         if (col[0] === "End" && v !== "yes") td.classList.add("bad");
-        if (col[0] === "Cache" && r.stats) td.title = `kernel ${r.stats.cache.kernel ? "reused" : "rebuilt"}, discovery ${r.stats.cache.discovery ? "cached" : "indexed"}, packages ${r.stats.cache.packages_reused} reused and ${r.stats.cache.packages_rebuilt} rebuilt`;
+        if (col[0] === "Cache" && r.stats?.cache) td.title = `kernel ${r.stats.cache.kernel ? "reused" : "rebuilt"}, discovery ${r.stats.cache.discovery ? "cached" : "indexed"}, packages ${r.stats.cache.packages_reused} reused and ${r.stats.cache.packages_rebuilt} rebuilt`;
         tr.append(td);
       });
       return tr;

@@ -4344,7 +4344,7 @@
     on.checked = !kept.off;
     if (document.activeElement !== hosts) hosts.value = texList().join('\n');
     hosts.disabled = !on.checked;
-    $('cfg-tex-say').textContent = on.checked ? (kept.hosts ? 'Your own list, in this browser only.' : "This site's list.") : 'Compile uses only the core tree and the browser\'s cache.';
+    $('cfg-tex-say').textContent = on.checked ? (kept.hosts ? 'Your own list, in this browser only.' : "This site's list.") : 'Compile asks this site only, no other host.';
   }
   function texSave() {
     const lines = $('cfg-tex-hosts').value.split('\n').map((l) => l.trim()).filter(Boolean), bad = lines.find((l) => !l.includes('{name}') || !/^(https?:\/\/[^\s/{]+\/|[\w.-]+\/)\S*$/.test(l));
@@ -6672,8 +6672,8 @@
   const texKept = () => self.satexStore.get('tex-sources') ?? {};
   // an empty list kept is no list: the site's then, so switching downloads back on finds files again
   const texList = () => (texKept().hosts?.length ? texKept().hosts : TEX?.sources) ?? [];
-  /** The addresses asked, in order. A relative one is this site's. */
-  const texSources = () => texKept().off ? [] : texList().map((t) => /^https?:/.test(t) ? t : base + t);
+  /** The addresses asked, in order. A relative one is this site's: asked with downloads off too, it names no file to another host. */
+  const texSources = () => texList().filter((t) => !texKept().off || !/^https?:/.test(t)).map((t) => /^https?:/.test(t) ? t : base + t);
   const browserTex = () => {
     const hosts = [...new Set(texSources().map((t) => self.satexTex.hostName(new URL(t.split('{')[0]).host)))];
     return `Compile runs pdfTeX in this browser: about ${Math.round((TEX.wasmSize / 2.5 + TEX.coreSize) / 1048576)} MiB the first time, kept by the browser after that. ${hosts.length ? `A TeX Live file beyond that comes from ${escape(hosts.join(', then '))}, which sees the file's name.` : 'Downloads are off in Settings, so it has only that core.'} <a href="${TEX.notice}" target="_blank" rel="noopener">Licences</a>. ${GUI} builds with your own TeX and packages.`;
@@ -7431,7 +7431,10 @@
     pdfIO?.disconnect();
     pdfIO = null;
     const made = document.createElement('template');
-    made.innerHTML = pdfFailed(records, runs) + (pdf.note ? `<p class="pdf-head pdf-note">${pdf.note}</p>` : '')
+    // a failure says the note too: two texts over each other read as none
+    const fail = pdfFailed(records, runs);
+    pdfBody.classList.toggle('pdf-none', !!fail && !pages.length);
+    made.innerHTML = fail + (pdf.note && !fail ? `<p class="pdf-head pdf-note">${pdf.note}</p>` : '')
       + `<div class="pdf-pages" data-view="pages">${pdf.slice ? '<div class="pdf-sep" role="separator"><b class="pdf-badge">slice</b><span>not the full build</span></div>' : ''}${pdfFrames(pages).map((g, frame) => { frame += 1; const html = g.map((i) => `<div class="pdf-page" data-page="${i + 1}"><img src="${pdfViewer ? pdfBlank(pages[i]) : file(pages[i])}"${pdfViewer ? ` width="${pages[i][0]}" height="${pages[i][1]}"` : ''} alt="page ${i + 1}" draggable="false">${pdfLinks(i + 1)}</div>`).join(''); return g.length < 2 ? html : `<div class="pdf-frame" data-step="${g.length - 1}"><div class="pdf-frame-bar" role="group" aria-label="overlay steps"><span><b>frame ${frame}</b> · step <b class="pdf-step">${g.length}/${g.length}</b></span><button type="button" class="small ghost icon" data-step="-1" title="Previous step" aria-label="previous step">&#x2039;</button><button type="button" class="small ghost icon" data-step="1" title="Next step" aria-label="next step">&#x203A;</button></div>${html}</div>`; }).join('') || '<p class="muted">No pages.</p>'}</div>`
       + `<div class="pdf-text" data-view="messages">${records.length ? `<ul class="diagnostics pdf-records">${records.map(pdfRecord).join('')}</ul>` : '<p class="muted">The log has no error or warning.</p>'}</div>`
       + `<div class="pdf-text pdf-log" data-view="log">${(pdf.logs ? Object.entries(pdf.logs).map(([n, t]) => log(escape(n), t)).join('') : log('TeX log', pdf.log)) + log('Console: what satex compile and latexmk printed', pdf.stderr) || '<p class="muted">The build wrote no log.</p>'}</div>`
@@ -7519,7 +7522,8 @@
   }
   /** The commands of the build: the server's, the engine runs `satex compile` names on its console (`$ …`) after it. */
   const pdfRuns = () => (pdf.commands ?? []).flatMap((r) => [r, ...(/ compile( |$)/.test(r.command) ? String(pdf.stderr ?? '').split('\n').filter((l) => l.startsWith('$ ')).map((l) => ({ command: l.slice(2), inner: true })) : [])]);
-  const pdfUndoWire = () => { const undo = pdfBody.querySelector('.pdf-fail [data-do="undo"]'); if (undo) { undo.onmousedown = (e) => e.preventDefault(); undo.onclick = () => pdfTypeUndo(); } };
+  const pdfUndoWire = () => { const undo = pdfBody.querySelector('.pdf-fail [data-do="undo"]'); if (undo) { undo.onmousedown = (e) => e.preventDefault(); undo.onclick = () => pdfTypeUndo(); }
+    const down = pdfBody.querySelector('.pdf-fail [data-do="download"]'); if (down) down.onclick = () => { const { off, ...kept } = texKept(); self.satexStore.set('tex-sources', Object.keys(kept).length ? kept : null); texSettings(); $('pdf-compile').click(); }; };
   /** Whether the build shown is of an older text of the open file than the editor's, and no newer one is on its way: its
    * failure and counts are then the old text's (an align at a line that is a tabular now), and say so. */
   const pdfDated = () => { const built = pdf && !pdf.slice && (pdf.of ?? pdf.texts)?.[state.file]; return typeof built === 'string' && built !== editor.text() && !pdfAuto?.want && !pdfBusy; };
@@ -7538,7 +7542,7 @@
   /** A failed build's head: its error, else the first TeX error (`! …` and its `l.N`) of the log, with Undo of the
    * last Type edit while one is the newest change: never a bare "exit 1". */
   function pdfFailed(records, runs) {
-    const status = runs.find((r) => r.status)?.status, rec = records.find((r) => r.severity === 'error');
+    const status = runs.find((r) => r.status && !r.tried)?.status, rec = records.find((r) => r.severity === 'error');
     // a TeX error after a Type edit counts though pages came out: TeX went on past it
     const gave = pdf.pdf && !pdf.kept;
     if (!pdf.error && !status && gave && !(rec && pdfLastType)) { if (!rec) pdfLastType = null; return ''; }
@@ -7547,10 +7551,10 @@
     const text = `${pdf.log ?? Object.values(pdf.logs ?? {}).join('\n')}\n${pdf.stderr ?? ''}`;
     const bang = /^! (.+)$/m.exec(text), at = bang && /^l\.(\d+)/m.exec(text.slice(bang.index));
     // a file missing while downloads are off: the setting is why, said beside the error
-    const off = pdf.browser && !pdf.asked?.length && /File `[^']+' not found|Emergency stop/.test(text) ? ' Downloading TeX files on demand is off (Settings, Playground).' : '';
+    const off = pdf.browser && texKept().off && /File `[^']+' not found|Emergency stop/.test(text) ? '<button type="button" class="small" data-do="download">Allow downloads and compile</button>' : '';
     const what = rec ? `${rec.message} (${rec.line ? `${rec.path}:${rec.line}` : rec.path})` : bang ? `${bang[1]}${at ? ` (line ${at[1]})` : ''}` : pdf.error ?? `the build stopped${status ? ` (exit ${status})` : ''}`;
     const undo = pdfLastType && state.file === pdfLastType.file && pdfLastType.after === editor.text() ? '<button type="button" class="small" data-do="undo">Undo typing since the last good build</button>' : '';
-    return `<p class="pdf-head pdf-fail x-err" role="alert"><span>${pdfDated() ? '<b>The last build, of an older text:</b> ' : ''}${pdf.error && rec ? `${escape(pdf.error)}: ` : status || !gave ? 'The build failed: ' : 'TeX stopped at an error: '}${escape(what)}${pdf.kept ? '. The pages below are the last build\'s' : ''}${off}</span> ${undo}</p>`;
+    return `<p class="pdf-head pdf-fail x-err" role="alert"><span>${pdfDated() ? '<b>The last build, of an older text:</b> ' : ''}${pdf.error && rec ? `${escape(pdf.error)}: ` : status || !gave ? 'The build failed: ' : 'TeX stopped at an error: '}${escape(what)}${pdf.kept ? '. The pages below are the last build\'s' : ''}</span> ${off}${undo}${pdf.note ? `<span class="pdf-fail-note muted">${pdf.note}</span>` : ''}</p>`;
   }
   /** The builds after a widget wrote a table (pdfWrote): an error they end with shows at the table, saying whether
    * the change broke it or it was there before; without its place on a page, at the head of the pages. Each build's
@@ -7588,7 +7592,7 @@
     pdfRebuild(true);
   }
   /** One command run, with its exit and time; one `satex compile` ran shows as its. */
-  const pdfCommand = (r) => `<li${r.status ? ' class="x-err"' : ''}><code>$ ${escape(r.command)}</code>${r.inner ? ' <span class="muted">(by satex compile)</span>' : ` <span class="muted">${r.error ? escape(r.error) : `exit ${r.status ?? '?'}${r.ms != null ? `, ${secs(r.ms)}` : ''}`}</span>`}</li>`;
+  const pdfCommand = (r) => `<li${r.status && !r.tried ? ' class="x-err"' : ''}><code>$ ${escape(r.command)}</code>${r.inner ? ' <span class="muted">(by satex compile)</span>' : ` <span class="muted">${r.error ? escape(r.error) : `exit ${r.status ?? '?'}${r.ms != null ? `, ${secs(r.ms)}` : ''}`}</span>`}</li>`;
   /** The build's own commands (`satex compile` and what it ran) apart from the tools the playground shows the PDF with. */
   const pdfBuilds = (r) => r.inner || pdf.browser || / compile( |$)/.test(r.command);
   const pdfSetsShown = () => { const sets = pdfSets(); return sets.length ? `, with the playground's settings: ${sets.map((x) => `<code>--set ${escape(x)}</code>`).join(' ')}` : ''; };
@@ -8645,6 +8649,9 @@
   const pdfViewGroup = $('pdf-view-group');
   $('pdf-layer-list').innerHTML = self.satexLayers.html(PDF_LAYERS, pdfOverlayOn, { prefix: 'pdf-layer', facets: PDF_FACETS });
   $('pdf-layer-list').prepend(pdfViewGroup);
+  // the tags are a view of the build, opened where the structure's layers are
+  $('pdf-layer-list').querySelector('[data-group=structure] .layer-seg').insertAdjacentHTML('beforeend', '<button type="button" class="small ghost pdf-tags-open" title="The structure tree of a tagged PDF">Tags view</button>');
+  $('pdf-layer-list').addEventListener('click', (e) => { if (!e.target.closest('.pdf-tags-open')) return; $('pdf-layers').open = false; pdfView = 'tags'; pdfViewShow(); });
   self.satexLayers.wire($('pdf-layer-list'), 'pdf', pdfOverlayOn, self.satexStore, () => pdfOverlay());
   // one menu for both viewers (layers.ts): double-click toggles all, a chevron folds a layer's filters open
   self.satexLayers.menu($('pdf-layers'), $('pdf-layer-list'), pdfOverlayOn, pdfFacetsDraw);

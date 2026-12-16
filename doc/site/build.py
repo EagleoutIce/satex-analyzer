@@ -552,6 +552,11 @@ def roots(samples):
     return sorted(p.name for p in samples.glob("*.tex") if root(p.read_text(errors="replace")))
 
 
+def runs_on(kernel, doc):
+    """Whether the build reads `doc` with `kernel`: one whose magic comment asks for pdfLaTeX has that kernel only."""
+    return kernel == "pdftex" or not re.search(r"^%\s*!T[eE]X\s+program\s*=\s*pdflatex", doc.read_text(errors="replace"), re.M)
+
+
 def sources():
     """The documents the playground offers: the site's examples, then the repository's samples."""
     out = [EXAMPLES / n for n in roots(EXAMPLES)] + [ROOT / "samples" / n for n in roots(ROOT / "samples")]
@@ -705,7 +710,7 @@ def bundle(satex, work):
 
     # The listed packages go beside the examples; the packages an example reads besides go after.
     listed_names = installed(package_names())
-    take([(kernel, flags, doc) for kernel, _, flags in KERNELS for doc in docs] + probe(listed_names), "[4/4] files read by examples and packages")
+    take([(kernel, flags, doc) for kernel, _, flags in KERNELS for doc in docs if runs_on(kernel, doc)] + probe(listed_names), "[4/4] files read by examples and packages")
     more = installed(list(dict.fromkeys(sorted(f"{p.stem}.cls" if p.suffix == ".cls" else p.stem
                                                for (_, it), paths in list(reads.items()) if it in {d.name for d in docs}
                                                for p in paths if p.suffix in (".sty", ".cls")))))
@@ -779,7 +784,7 @@ def bundle(satex, work):
         # all kernels' runs share the JOBS slots (proc), so a kernel done early leaves no core idle
         with concurrent.futures.ThreadPoolExecutor(JOBS) as inner:
             list(inner.map(lambda job: proc([str(satex), *flags, "lint", "-f", job[1].name], cwd=job[0], env=penv,
-                                            capture_output=True, check=False), [(project, d) for d in docs] + [(probes, d) for d in first]))
+                                            capture_output=True, check=False), [(project, d) for d in docs if runs_on(kernel, d)] + [(probes, d) for d in first]))
         out = work / f"export-{kernel}.bin"
         held = set(json.loads(run(str(satex), "--format", "json", "cache", "export", str(out), env=penv))["holds"].values())
         archives = {}
@@ -1396,6 +1401,7 @@ TEX_FILES = {
 # TeX Live 2026 server for the rest. An example's build asks no other host (`compile_reads`).
 TEX_SOURCES = ["play/texfiles/{name}", "https://texlive2026.texlyre.org/{format}/{name}"]
 TEX_TIMEOUT_MS = 8000
+TEX_TAGGING = ["tex/latex/pdfmanagement-testphase", "tex/latex/tagpdf", "tex/latex/latex-lab", "tex/generic/colorprofiles"]
 TEX_NOT_MIRRORED = re.compile(r"\.(bin|satex-docs|lua|otf|ttf|pdf|txt|md|json|html)$|/(README|LICENSE|CHANGES)[^/]*$")
 TEX_MAP = "texmf-var/fonts/map/pdftex/updmap/pdftex.map"
 # What the site does not ship of TeX Live's basic tree: other engines, sources, fonts past Computer Modern.
@@ -1464,6 +1470,11 @@ def tex_mirror(out, tables, packages, core, pdftex_map, compiles):
     # an example's own reads, whatever their kind: its build then asks no other host
     for name, path in sorted({n: p for found, _ in compiles.values() for n, p in found.items()}.items()):
         write(name, Path(path).read_bytes())
+    # a tagged PDF (`\\DocumentMetadata`) reads other files with each of its settings: all of them
+    dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip())
+    for folder in TEX_TAGGING:
+        for path in sorted(p for p in (dist / folder).rglob("*") if p.is_file()):
+            write(path.name, path.read_bytes())
     print(f"playground: site mirror of TeX files: {sum(1 for _ in keep.iterdir())} files, {size / 2**20:.0f} MiB", file=sys.stderr)
     return sorted(set(virtual) - found)
 
@@ -1499,6 +1510,17 @@ def seeds(satex, work, project, packages):
 KPSE_SEARCH = re.compile(r"^kdebug:returning from (?:generic )?search\(\[?([^\])]*)\]?\) =>(.*)$", re.M)
 
 
+def is_context(doc):
+    return bool(re.search(r"^%\s*!T[eE]X\s+program\s*=\s*context", doc.read_text(errors="replace"), re.M))
+
+
+def context_runs(doc):
+    """ConTeXt's MkII on pdfTeX, as tex-worker.ts runs it: its format, then the document."""
+    tex = ["pdftex", "-kpathsea-debug=32", "-no-shell-escape", "-interaction=nonstopmode"]
+    return [[*tex, "-ini", "-etex", "-jobname=cont-en", "cont-en.mkii"],
+            [*tex, "-fmt=cont-en", f"-jobname={doc.stem}", f"\\setupoutput[pdftex]\\input {doc.name} "]]
+
+
 def compile_reads(work, project):
     """Per document the playground offers, what the installation's pdfLaTeX looks up building it (kpathsea's trace,
     two passes with their PDF, so the fonts too; BibTeX's style from the .aux), as `(found, absent)`: the TeX Live files
@@ -1511,8 +1533,9 @@ def compile_reads(work, project):
         shutil.rmtree(build, ignore_errors=True)
         shutil.copytree(project, build, ignore=shutil.ignore_patterns("satex.yaml"))
         read, absent = {run("kpsewhich", "mylatexformat.ltx").strip()}, set()
-        for _ in range(2):
-            trace = proc(["pdflatex", "-kpathsea-debug=32", "-no-shell-escape", "-interaction=nonstopmode", doc.name],
+        latex = ["pdflatex", "-kpathsea-debug=32", "-no-shell-escape", "-interaction=nonstopmode"]
+        for args in context_runs(doc) if is_context(doc) else [[*latex, doc.name]] * 2:
+            trace = proc(args,
                          cwd=build, capture_output=True, text=True, errors="replace", timeout=300, check=False).stderr
             for names, found in KPSE_SEARCH.findall(trace):
                 if found.split():
@@ -1527,7 +1550,7 @@ def compile_reads(work, project):
         paths = {(build / r).resolve() for r in read if r}
         own = {p.name for p in build.iterdir()}
         shutil.rmtree(build, ignore_errors=True)
-        found = {p.name: str(p) for p in sorted(paths) if p.is_file() and any(p.is_relative_to(t) for t in trees) and p.suffix not in (".fmt", ".map", ".cnf") and p.name != "ls-R"}
+        found = {p.name: str(p) for p in sorted(paths) if p.is_file() and any(p.is_relative_to(t) for t in trees) and (p.suffix not in (".fmt", ".map", ".cnf") or is_context(doc) and p.suffix == ".map" and p.name != "pdftex.map") and p.name != "ls-R"}
         # the document's own files and what its runs write are the build's, never TeX Live's
         return missing, found, sorted(n for n in absent - set(found) if n not in own and Path(n).stem.split(".")[0] != doc.stem and "/" not in n and n != "aliases")
     docs = [d for d in sources() if d.suffix == ".tex"]
@@ -1591,6 +1614,8 @@ def browser_tex(out, work, tables, packages, project):
             # per example, what its build reads beyond the core: fetched side by side before its first pass;
             # and what any example's build looks up that TeX Live lacks (a font's `.vf`): asked of nobody
             "reads": {doc: sorted(set(found) - {Path(p).name for p, _ in files}) for doc, (found, _) in compiles.items()},
+            # what any ConTeXt document needs
+            "context": sorted({n for d in sources() if is_context(d) for n in compiles[d.name][0]} - {Path(p).name for p, _ in files}),
             "absent": sorted({n for _, absent in compiles.values() for n in absent} | set(novf))}
 
 
@@ -2174,14 +2199,15 @@ def main():
         fallback = None if "cards-scope-keyed3" in SKIPPED else source_fallback()
         card_data = sem.cards(names, formal.rows, lean, refs, *scoped, {k.split(":", 1)[1]: v for k, v in PREVIEWS.items()}, sem.builtin_lines(ROOT), sem.example_defs(pending), fallback)
     # satex's own comment directives: no package defines them
-    card_data.update((k, v) for k, v in sem.directive_cards(ROOT).items() if k in card_data)
+    card_data.update((k, v) for k, v in sem.directive_cards(ROOT).items() if k in names)
     assets["cards"] = emit(out, "cs-cards.json", json.dumps(card_data, ensure_ascii=False, separators=(",", ":")).encode())
     # the command line's help on every page's `satex …` lines (cli.js), from clap's command tree
     assets["cli"] = emit(out, "cli.json", run(str(args.satex.resolve()), "completions", "json").encode())
     print(f"cards: {len(card_data)} of {len(names)} control sequences named in code spans", file=sys.stderr)
-    left = {k: v.get("k", "") for k, v in card_data.items() if v.get("k") == "undefined" or v.get("at", "").startswith(("the example", "the text", "the pattern"))}
-    print(f"cards: {sum(v == 'undefined' for v in left.values())} names without a definition, {len(left) - sum(v == 'undefined' for v in left.values())} defined by an example: "
-          + " ".join(sorted(k for k, v in left.items() if v == "undefined")), file=sys.stderr)
+    # a name without a card is plain code: a hover never says only that it knows nothing
+    print(f"cards: names without a definition: {' '.join(sorted(set(names) - set(card_data)))}", file=sys.stderr)
+    pending = [(dst, title, sem.unmark(body, card_data)) for dst, title, body in pending]
+    parts = {k: sem.unmark(v, card_data) if isinstance(v, str) else v for k, v in parts.items()}
     for dst, title, body in pending:
         page(dst, title, body)
     for stem, body in lean_pages.items():

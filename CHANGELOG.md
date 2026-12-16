@@ -7,942 +7,974 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+### Playground
+
+- `feat` **Tags button.** View opens the structure tree of a tagged PDF.
+- `feat` **Tagging example.** `tagging.tex` replaces `drawing.tex`.
+- `fix` **Tagged PDFs.** Compile in the browser has the files tagging needs, also with downloads off.
+- `fix` **ConTeXt builds.** Compile in the browser sets ConTeXt documents, with MkII.
+- `fix` **Build errors.** A failed build's message no longer covers menus, and one click allows downloads.
+
+### Lints
+
+- `fix` **Tagged documents.** No false "missing `\end{document}`" where the document has one.
+
+### Site and docs
+
+- `fix` **Benchmark figures.** Every percentage compares the same documents, and the compile times are those of 0.2.8.
+- `fix` **Version on phones.** The header shows it there too.
+- `fix` **Empty hovers.** A name nothing defines gets no card.
+- `docs` **Shorter changelog.** Every entry is a banner and one sentence.
+
 ## v0.2.8 (2026-12-16)
 
-### Security and projects
+### Highlights
 
-- `feat` **New security rules `foreign-read` and `runnable-write`.** The first reports a document that reads a file outside the project and the TeX installation, such as `/etc/passwd` or `~/.ssh/config`, which can end up in the PDF. The second reports one that writes a file programs run, such as `latexmkrc` or `run.sh`. Both follow the files the run opens, whatever macro or package names them. The lists are in `lints.foreign-read` and `lints.runnable-write`, which only your own config sets.
-- `fix` **A project's `satex.yaml` no longer decides what runs or where satex writes.** Programs, files satex writes, the cache folder, network addresses, downloads and the language server's port come only from your own config, `--config` and `--set`, also inside `profiles`. A project that sets one gets a warning that names the place for it.
-- `fix` **A project's `ignore_other_configs` keeps what only you set, and an empty `satex.yaml` sets nothing.** Your cache folder, programs, downloads and cache sizes stay as in your own config. `limits.cache_size`, `limits.checkpoint_disk` and `compile.formats` are such settings now, since they delete caches other projects share. An empty project file used to put every setting back to its default.
-- `fix` **Previews and builds run only what you allowed.** `satex gui` asks for a click before it builds a folder for the first time and remembers the folder. The TeX runs behind previews use no shell escape and end after `compile.preview_timeout` (120 s). A `build.lua` that never ends is stopped after `l3build.seconds` (10 by default) and its plain assignments are read.
-- `fix` **The local page servers answer their own page only.** `cargo playground` checks who asks as `satex gui` does, and both refuse a request over `compile.max_request` (256 MiB).
-- `fix` **Document text cannot act as live content or as terminal control.** Hovers show a link, an image or HTML from a document as text, a card's link in VS Code edits the file it is shown in only, and control characters no longer reach the terminal in early findings and status lines.
+- `feat` **Auto-compile.**
+- `feat` **Movable PDF.**
+- `feat` **Locate in PDF.**
+- `feat` **Tags view.**
+- `feat` **Live findings.**
+- `feat` **Lint watch.**
+- `feat` **Full-screen builds.**
+- `perf` **Resumed reruns.**
+- `perf` **Chapter rebuilds.**
+- `feat` **Link checks.**
+- `feat` **Security rules.**
+- `fix` **Project settings.**
 
 ### Editor and playground
 
 #### Typing in the PDF
 
-- `feat` **The PDF left of the editor, or in a tab of its own.** The button ⇄ in the panels' tab row puts the panels left of the editor, and stays. The button beside it shows the pages in their own tab, which follows every build, marks the cursor's line and goes to the source at a click.
-- `fix` **The preview keeps up in new lists and sums.** Text typed into an empty `\item` shows at once, not at the next build. The gap after a typed `\sum` no longer flickers at each key.
-- `feat` **Tags view.** Beside Pages and Logs, Tags shows the structure tree of a tagged PDF: headings, paragraphs and figures with their text. A click shows the place on the page. Figures without alt text are marked.
-- `fix` **Tab enters a tab.** With nothing to complete, Tab left the editor. Now it enters a tab, and indents the selected lines. Shift+Tab takes the indent back.
-- `feat` **Auto-compile is on by default.** The PDF follows a second after the edits rest. A folder never built before still waits for the first click on Compile.
-- `fix` **Citation commands that look ahead.** A command of your own that checks the next character before it cites (`\futurelet`) now counts at every call. Renaming its key changes each one, and a click on its number in the PDF opens the keys again.
-- `fix` **Completion prefers the name you began.** `\toprul` and Tab writes `\toprule`, not `\topfigrule`. Tab also takes the first name of a list that only just opened.
-- `fix` **The layout survives a reload.** After the divider between editor and panels was moved, the next load failed once and reset the layout.
-- `feat` **Locate in PDF.** Alt+click in the editor, or "Locate in PDF" in its right-click menu, scrolls the PDF to that place and marks it, with Follow off too. Without a PDF it compiles first.
-- `fix` **Clicks and selections in the PDF land on what you meant.** A click is read at its own pixel, a click on a reference chooses its key, a click on an index term opens the index manager on it, and a click on a word the bibliography style adds opens that entry. A selection over the words of an `\input` file can be typed over. A click on text set away from where it was written, such as an abstract `\maketitle` sets or a margin line number (lineno, a review copy), goes to its source without waiting for the analysis, and type mode places its caret the same way.
-- `fix` **The PDF keeps its place and its look while you type.** A reload, a slice and its merge back reopen each root's pages where they were read. Typing in a bold title or after an author with `\thanks` no longer jumps or loses its centering. A page that a section heading fills breaks before the heading, as pdfTeX does.
-- `fix` **The forest toolbar and TikZ grips sit closer to their node.** The forest toolbar sits centred on its node and stays on the page, TikZ grips sit next to the node, and a moved TikZ node keeps its ghost until the build shows it there.
-- `feat` **Editor edits typeset live.** Words typed in the editor show on the page at once, and while builds are fast the PDF rebuilds per key. `playground.live_editor` turns it off.
-- `feat` **`playground.shortcuts` binds keys to actions.** `playground.shortcuts` binds keys to a command toggled around the selection, math, an environment, a template with `#1`, or rename, menu, compile and references. Ctrl+B in bold text takes the bold off.
-- `feat` **Crop an image and bend a TikZ line on the page.** Hover an image, press Crop and drag its edges: Enter writes `trim` and `clip`, and a given width shrinks with the cut. A + on a hovered TikZ line adds a bend point there.
+- `feat` **Movable PDF.** The PDF left of the editor, or in a tab of its own.
+- `fix` **Typing in lists.** The preview keeps up in new lists and sums.
+- `feat` **Tags view.** Shows the structure tree of a tagged PDF and marks figures without alt text.
+- `fix` **Tab indents.** Tab enters a tab.
+- `feat` **Auto-compile.** Auto-compile is on by default.
+- `fix` **Look-ahead citations.** Citation commands that look ahead.
+- `fix` **Completion order.** Completion prefers the name you began.
+- `fix` **Kept layout.** The layout survives a reload.
+- `feat` **Locate in PDF.** Alt+click in the editor scrolls the PDF to that place and marks it.
+- `fix` **Precise PDF clicks.** Clicks and selections in the PDF land on what you meant.
+- `fix` **Steady PDF.** The PDF keeps its place and its look while you type.
+- `fix` **Closer toolbars.** The forest toolbar and TikZ grips sit closer to their node.
+- `feat` **Live typesetting.** Editor edits typeset live.
+- `feat` **Own shortcuts.** `playground.shortcuts` binds keys to actions.
+- `feat` **Crop and bend.** Crop an image and bend a TikZ line on the page.
 
 #### Editor and widgets
 
-- `fix` **Length and size fields read units as TeX does.** `12PT`, `1,5cm`, `1truecm` and `--2cm` are accepted, `px` has a size, a length past 16383.99998pt is refused, and the image dialog flags a size without a unit. The table preview sets a `p{…}` column in any unit.
-- `fix` **Drawing a symbol finds the everyday ones.** A handwritten α, β, γ or π is among the first three. Commands of LaTeX itself come before icons and rare symbols, and letters are also compared with how a hand writes them.
-- `fix` **Zooming in the PDF keeps the place.** The point under the mouse, or the middle of the view for the buttons, stays where it is, also when the pane changes its width. In a document of 400 pages a zoom step landed a hundred pages away.
-- `fix` **The text block layer shows the page's text area.** On a page of nested lists it took the list's width. It now reads the boxes LaTeX ships, so it is the same on every page, and dragged table columns and images measure against it too.
-- `fix` **Smaller widget fixes.** The editor's menu names each widget once and has one "Refactor" group, Ctrl+B or Ctrl+I over bold or italic words takes the style off, in the source too when pressed twice, "Delete" in a file's menu asks first as the row's button does, `\verb|x&y|` stays one table cell, the TikZ grid button works on a turned or scaled origin node, `align` says "Edit alignment…", and the bibliography date check refuses months such as `2020-13`. "Add entry" in the glossary, index and bibliography managers is a button that opens the empty form.
-- `fix` **Findings appear for a document of another repository.** The server sent none for a document opened without a folder, or in a workspace's second folder, when its git repository was not the first one.
-- `fix` **Font rows, the prompt and macro arguments display correctly.** Every font row shows its sample the same way, the prompt no longer covers the page's last lines, and a macro's argument is tinted again.
-- `fix` **Arrow tips on the drawing canvas stand at the end of their edge.** They stood 0.3 cm short, in the middle of a short edge or at the top of a bent one.
-- `fix` **Turned TikZ nodes show their turn.** The drawing canvas and the Typeset view turn a `rotate=` node's frame and text, and edges meet its turned border.
-- `fix` **A right click on a gutter mark only opens the context menu.** The line's widgets are listed in it, and a line using a glossary key offers the glossary next to the index.
-- `fix` **An align environment's dialog is titled "Edit alignment".** It matches its code lens.
-- `fix` **A beamer frame in Typeset shows its items from the left and its title first.** A covered item no longer pushes its text to the right edge, the frame's title heads the card, and the diff switch is a pill like the slide steps.
-- `fix` **Key chips no longer cover words.** A chip over a tight line moves up past other chips and words.
-- `fix` **Contents and list lines are marked as read back from build files.** The origins layer tints text read from the `.toc`, `.lof` or `.aux` the run wrote, with its own kind.
-- `fix` **The + on a hovered TikZ line stays under the pointer.** A fast mouse sends several moves a frame and the + was put where the first one was, a few pixels behind, so a click on it hit the page and did nothing. Hovers of nodes and bend points use the last move too.
-- `fix` **Math symbols show as their characters.** `\sqcup`, `\sqcap` and most AMS symbols were drawn as a box in the formula hover and the Typeset view. Every glyph of the standard math fonts has a character now.
-- `fix` **A table's × buttons stay reachable.** The row × left of a table and the column × under it were removed from the page as the pointer left the cells for them.
-- `fix` **Cards say which sources were asked.** A name with a comment after its definition shows it, one no source documents lists the sources tried, and `\indexentry` has a description.
-- `fix` **A name with a byte that is no UTF-8 prints escaped.** `explain` showed a bare replacement character.
-- `fix` **Site cards say what a primitive does.** The card of `\par` shows its description and each reference once as a short link, not raw URLs.
-- `fix` **Typing in a displayed formula no longer refuses.** A letter in an align or gather row, read from the run, was "not plain text" though math takes keys.
-- `fix` **A rebuild no longer moves the pages you scrolled.** Typing, then scrolling away from the caret, kept the view where it was only while the caret stayed in sight.
-- `fix` **A + click on a TikZ line shows the new bend point.** Its grip stands there until the build shows it.
-- `fix` **Arrows meet turned nodes.** Anchors of a rotated node turn with it, and a concave tip (Stealth) no longer shows the line through its notch.
-- `fix` **A graphic in a figure stays in the figure.** Its Typeset row names the environment instead of standing above the float.
-- `fix` **A read-only project folder says what it could not create.** `satex compile` printed only the path and `Permission denied`.
-- `fix` **The table dialog reads `\tabularnewline` rows and `w{c}{3cm}` columns.** A row ended by `\tabularnewline` was one long row, and a column letter's extra braced arguments (`w{c}{3cm}`, `D{.}{,}{2}`) became columns of their own.
-- `fix` **No "Edit table" on `alignat{2}` or an `align` whose next line opens with a group.** A column spec must stand on the `\begin` line and is no count.
-- `fix` **Two settings changed at once both stay.** The Settings dialog applied one change at a time wrongly: a second change read the settings before the first had applied and dropped it.
-- `fix` **`\input{` offers the project's files.** After an `\input` the run had seen, the list held only installed files.
-- `fix` **A file name typed in the tree survives the findings.** Findings arriving redrew the tree and added the half-typed name as a file.
-- `feat` **The Typeset view shows text that only some paths typeset by default** (`playground.typeset_layers: [maybe]`).
+- `fix` **Length fields.** Length and size fields accept every TeX unit.
+- `fix` **Symbol drawing.** Drawing a symbol finds the everyday ones.
+- `fix` **Steady zoom.** Zooming in the PDF keeps the place.
+- `fix` **Text block layer.** The text block layer shows the page's text area.
+- `fix` **Smaller widget fixes.** Menus, style toggles and the TikZ grid button do what they say.
+- `fix` **Other repositories.** Findings appear for a document of another repository.
+- `fix` **Display fixes.** Font rows, the prompt and macro arguments display correctly.
+- `fix` **Arrow tips.** Arrow tips on the drawing canvas stand at the end of their edge.
+- `fix` **Turned nodes.** Turned TikZ nodes show their turn.
+- `fix` **Gutter right click.** A right click on a gutter mark only opens the context menu.
+- `fix` **Alignment title.** An align environment's dialog is titled "Edit alignment".
+- `fix` **Beamer frames.** A beamer frame in Typeset shows its items from the left and its title first.
+- `fix` **Key chips.** Key chips no longer cover words.
+- `fix` **Contents lines.** Contents and list lines are marked as read back from build files.
+- `fix` **Line handles.** The + on a hovered TikZ line stays under the pointer.
+- `fix` **Math symbols.** Math symbols show as their characters.
+- `fix` **Table buttons.** A table's × buttons stay reachable.
+- `fix` **Card sources.** Cards say which sources were asked.
+- `fix` **Odd names.** A name with a byte that is no UTF-8 prints escaped.
+- `fix` **Primitive cards.** Site cards say what a primitive does.
+- `fix` **Formula typing.** Typing in a displayed formula no longer refuses.
+- `fix` **Steady rebuilds.** A rebuild no longer moves the pages you scrolled.
+- `fix` **Bend points.** A + click on a TikZ line shows the new bend point.
+- `fix` **Arrow ends.** Arrows meet turned nodes.
+- `fix` **Figure graphics.** A graphic in a figure stays in the figure.
+- `fix` **Read-only folders.** A read-only project folder says what it could not create.
+- `fix` **Table syntax.** The table dialog reads `\tabularnewline` rows and `w{c}{3cm}` columns.
+- `fix` **Alignment menus.** No "Edit table" on `alignat{2}` or an `align` whose next line opens with a group.
+- `fix` **Two settings.** Two settings changed at once both stay.
+- `fix` **Input completion.** `\input{` offers the project's files.
+- `fix` **Tree renames.** A file name typed in the tree survives the findings.
+- `feat` **Possible text.** The Typeset view shows text that only some paths typeset by default.
 
 #### Site and landing page
 
-- `fix` **`satex gui` builds and opens projects more completely.** Builds see the project's ignored files such as generated styles and figures a `.gitignore` names, a project opens without writing every file back and counts the files still loading, and the file tree lists files that are not fetched (images, scripts, large data) by size. A Compile asked for meanwhile builds once the files are in.
-- `fix` **The root of a project is the thesis, not a figure beside it.** Of two top-level documents, the one that inputs most of the project's files is taken first, in `satex gui` and `satex lint`.
-- `fix` **The playground starts and runs in the browser.** The first visit uses the shipped kernel cache again (`query files` now lists the files the kernel only looks for), a check no longer stops with "failed to spawn thread", the playground builds again, and it ships the package caches its examples use. The LuaTeX and ConTeXt kernels work when chosen first.
-- `fix` **Number clicks, colour pickers and package completion are fixed.** A click on a number in the text places the caret, a colour's swatch opens its picker at once and the picker fits its dialog, and completion no longer adds a package the preamble already loads.
-- `fix` **The site card of an environment no longer shows its start macro's copy.** `\begin{document}` quoted the error text of `\@notprerr`, now it says no documentation was found.
-- `feat` **Go to a file and search the project.** Ctrl+P jumps to a file and Ctrl+Shift+F searches the project, with hits by file and line. The magnifier in the file tree opens it too. The file tree starts folded and `satex gui` marks the files `project.frozen` and `freeze_other_repositories` take as given, and a folder when all its files are. The + menu adds a `satex.yaml` when the project has none.
+- `fix` **Complete projects.** `satex gui` builds and opens projects more completely.
+- `fix` **Project root.** The root of a project is the thesis, not a figure beside it.
+- `fix` **Playground start.** The playground starts and runs in the browser.
+- `fix` **Picker fixes.** Number clicks, colour pickers and package completion are fixed.
+- `fix` **Environment cards.** The site card of an environment no longer shows its start macro's copy.
+- `feat` **Project search.** Go to a file and search the project.
 
 ### Findings and lints
 
 #### While a run goes on
 
-- `fix` **A package served from a cache keeps all it found.** Errors, drawn literals, messages the document said before the package, keys it declares, colours it sets and the facts of the call graph survive from the second run on, so no error goes unreported. Every kind of recorded fact is kept, or the package is read again.
-- `fix` **Errors are reported where they stand.** Text before the first command is an error, an engine error after an approximation is said as a possible error, and two `\edef`s that hold the same value are no clones.
-- `fix` **LuaTeX documents lint right without a `luatex` on `PATH`, so in the playground too.** `\luatexversion` is LuaTeX 1.24's, as pdfTeX and XeTeX had their version already.
-- `fix` **Completion of math commands and references works while a run is busy.** Taking `\sum` in text writes `\(\sum\)`, inside a formula `\sum`, also from a list kept from the last answer. A reference's list opens when the new labels come, and `explain \` lists the document's own commands first.
-- `fix` **Kernel builds always end and name what is missing.** The budget per source line holds while LaTeX is read, so a build on unknown values (LuaTeX with `lua.run: false`) stops at the stuck line with `limits.format_line_steps`. A TeX installation without a file the kernel reads is named, and a package put into a TeX tree without an `ls-R` counts at the next run.
-- `feat` **`satex lint --watch` lints again at every change of a file the run read.** It resumes from the last run as the editor does, shows what is new and gone on a terminal, and prints one document per round in any `--format`. `--output FORMAT=FILE` writes more formats to files on each round, atomically and only when they changed.
-- `feat` **A command on a terminal shows one bar for all of its work.** It only grows and says about how long is left once the document was run before. Below it each pass stands with its time and file, what is read now and the worst findings so far. Into a pipe or a pager such as `satex lint | less` nothing is drawn.
-- `feat` **A long run shows its findings as it reads.** After a second the editor and the playground show what the lines read so far gave, dimmed until the run ends. `stream` in `satex.yaml` sets the pace or switches it off. `satex lint` runs its rules at the very start and the very end only, and `stream.command_line: true` brings the early rounds back.
-- `perf` **Reruns after an edit are cheaper.** An edit inside a comment is served from the stored run in about 2 % of the time, and findings that read comments (suppressions, `TODO` markers) follow the new text. A word changed in an `\include`d chapter meets the stored run again after the chapter. An edit in a short document looks for no way into the last run (`cache.rejoin_steps`), about 25 % less time for a changed section title in a three-section article. Recording and replaying calls costs about 5 % fewer instructions on a 110-page thesis, and a rerun's findings come out before its checkpoints are written, so a word edit on a small document ends about 0.3 s after its findings.
+- `fix` **Cached packages.** A package served from a cache keeps all it found.
+- `fix` **Error places.** Errors are reported where they stand.
+- `fix` **LuaTeX setup.** LuaTeX documents lint right without a `luatex` on `PATH`, so in the playground too.
+- `fix` **Busy completion.** Completion of math commands and references works while a run is busy.
+- `fix` **Kernel builds.** Kernel builds always end and name what is missing.
+- `feat` **Lint watch.** `satex lint --watch` lints again at every change of a file the run read.
+- `feat` **One progress bar.** A command on a terminal shows one bar for all of its work.
+- `feat` **Live findings.** Findings appear while a long run goes on.
+- `perf` **Cheaper reruns.** Reruns after an edit are cheaper.
 
 #### Rules
 
-- `fix` **`low-contrast-color` names each color once.** One pale color on one background is one finding at its first place, with the number of the others. A paper with one orange macro had a finding per use.
-- `fix` **The question about a project's style is asked of its root document.** `satex gui` ran another document of the folder beside the chosen root and asked about its findings. It now opens only the files the root reads.
-- `fix` **Labels in margin and column notes are found.** `\label` and `\cite` in a KOMA `\makenote` no longer lead to false `undefined-reference`, `unused-label` or `unused-bibitem` findings, and point to the note.
-- `fix` **`tagging-without-language` sees a language set later.** A second `\DocumentMetadata{lang=…}`, as classes call it once babel knows the language, counts.
-- `fix` **`package-load-order` leaves the kernel's tagging code alone.** It advised loading `float` before code that always comes first.
-- `fix` **`malformed-url` leaves a macro's parameter alone.** `\newcommand\x[1]{\emph{\url{#1}}}` was reported as a link with an unescaped `#`. Links written out in a macro are still checked.
-- `fix` **Text that never reaches the page gets no contrast finding.** A box title typeset on a path that was later dropped was checked against the white page.
-- `fix` **An undefined name offers every installed package that defines it, the most general first.** xcolor comes before color for `\textcolor`. A package that loads the other one is not offered.
-- `fix` **`lint --fix` adds a missing package to the dependency file once.** With depp loaded it added the same lines again in every round of fixes.
-- `fix` **`bare-reference` leaves `Lemma~\ref{l}` alone.** A lemma that counts with the theorem has the theorem's counter, so the typed name looked missing and the `\cref` fix printed `Lemma theorem 1.1`. The environment the label sits in names it.
-- `fix` **`graphic-without-alt` says what it covers.** It follows LaTeX's warning: an `\includegraphics` under tagging, not a `tikzpicture` (an artifact without `alt`) and not an untagged document.
-- `fix` **The wiki no longer links an ISO clause into tex.web.** `ISO 14289-1 § 7.3` linked `§§ 7` and `3` into `tex.web`.
-- `feat` **New rule `tagging-testphase`.** It reports `phase-I`, `phase-II`, `phase-III` and `latest` in `\DocumentMetadata{testphase=…}` where the LaTeX in use loads nothing for them any more, and writes `tagging=on` instead.
-- `feat` **`package-successor` follows the LaTeX team's advice.** It names enumitem for enumerate, amsthm for theorem and fancyvrb for verbatim (LaTeX News 42), xcolor for color, and the successors of epsfig, doublespace, t1enc and mathptm. The fix adds the option the successor needs (`shortlabels`), and there is none where the document uses a command the successor lacks.
-- `feat` **New rule `long-without-arguments`.** A `\long\def` without arguments differs from the same `\def` under `\ifx`. `\newcommand` is reported only on LaTeX releases before November 2025, which made such commands `\long`.
-- `feat` **acmart's `\Description` becomes alternative text.** Under tagging the description never reaches the PDF: `graphic-without-alt` says so and copies its text into `alt={…}`, and the accessibility widget offers it with one click. The new rule `figure-without-description` reports acmart's warning for a figure without one.
-- `feat` **Link rules check URLs and DOIs.** `dead-link` and `moved-link` check the document's and the cited entries' URLs and DOIs, off unless `lints.links.network` is on in your own config, with a fix for a moved link. `malformed-doi` and `malformed-url` check links as written and fix a DOI in any spelling to the bare DOI. `redundant-url`, `unprinted-link` and `doi-in-url-field` read what the bibliography style prints.
-- `feat` **`satex clones` finds code copied between TeX packages.** `satex clones --installed` compares a whole TeX tree: files that several packages hold, blocks copied with names, values or comments changed, and how much each two packages share. `satex clones DIR --installed` says what one package copies. `clones` in `satex.yaml` sets the sizes.
+- `fix` **Color names.** `low-contrast-color` names each color once.
+- `fix` **Style question.** The question about a project's style is asked of its root document.
+- `fix` **Note labels.** Labels in margin and column notes are found.
+- `fix` **Document language.** `tagging-without-language` sees a language set later.
+- `fix` **Tagging code.** `package-load-order` leaves the kernel's tagging code alone.
+- `fix` **URL parameters.** `malformed-url` leaves a macro's parameter alone.
+- `fix` **Unprinted text.** Text that never reaches the page gets no contrast finding.
+- `fix` **Package offers.** An undefined name offers every installed package that defines it.
+- `fix` **Dependency file.** `lint --fix` adds a missing package to the dependency file once.
+- `fix` **Lemma references.** `bare-reference` leaves `Lemma~\ref{l}` alone.
+- `fix` **Alt text.** `graphic-without-alt` says what it covers.
+- `fix` **Wiki links.** The wiki no longer links an ISO clause into tex.web.
+- `feat` **Test phases.** `tagging-testphase` reports test phases the LaTeX in use no longer loads.
+- `feat` **Package advice.** `package-successor` follows the LaTeX team's advice.
+- `feat` **Needless long.** `long-without-arguments` reports a `\long\def` that takes no arguments.
+- `feat` **ACM descriptions.** acmart's `\Description` becomes alternative text.
+- `feat` **Link checks.** Link rules check URLs and DOIs.
+- `feat` **Package clones.** `satex clones` finds code copied between TeX packages.
 
 ### Compile
 
 #### Builds
 
-- `fix` **`satex gui` shows the PDF of a project with its own output folder.** With `$out_dir = 'build'` in a `.latexmkrc`, Compile said "the build wrote no PDF" although it had written one. After a failed build, the next good one shows its pages again.
-- `feat` **"Set as root" in `satex gui` stays.** The root is written to `project.root` in the project's `satex.yaml`, made if missing with its comments kept, so a reload and the command line use it too.
-- `fix` **Breakable `tcolorbox`es no longer stall the analysis.** A breakable box after text, or around a wrapped table, a formula or content of unknown height, was followed both as fitting and as broken over pages: thousands of paths, and some documents never ended. It now takes a handful of paths (`page-one-arm` names the assumption). The heights of wrapped table cells and of lines with `$2\times$` are now TeX's.
-- `fix` **`satex gui` shows a finished PDF at once.** While satex built its kernel cache, questions to the language server took all of the browser's connections, and a PDF built in 3 s came up to a minute later.
-- `fix` **A build on the preamble's format gives the PDF LaTeX gives.** After a preamble that ends with `\makeatletter`, `\@title` in the text came out as the word "title". An `[h]` figure could slide to the foot of the first page, and a package's own color stack was lost. The format now keeps all of this or is not used: satex compares characters, registers and parameters with a plain run first. The next build replaces a PDF made with an old format.
-- `fix` **`satex gui` finds the pages of the last `cargo playground`.** It looked only in the checkout its own binary was built in.
-- `fix` **One writer on the terminal at a time.** The analysis drew its progress into the output of the build and over the full-screen view. latexmk's build now has a line per pass and tool as satex's own has, and `-v` shows its whole output.
-- `fix` **A long document no longer stands at "compiling" after its PDF is done.** `satex gui` read every font again for each page to tell which pages changed: 448 pages took over 40 seconds. Each object is read once now, and a link's target page no longer counts as a change.
-- `fix` **Preamble formats dump where pdflatex builds.** The dump runs in latexmk's environment, quotes a main file with a space, and a preamble that does not dump whole (`filecontents`, an error) dumps its lines before the first that fails. A TikZ document keeps its format since only a log that loads memoize counts as memoize. The `.fls` is written when the format lives on another file system, and the content-hash file keeps no hashes of deleted folders. TikZ looks for `memoize.sty`, and only a log that loads memoize counts as memoize.
-- `fix` **Builds of one document and of one user do not collide.** A second `satex compile` waits for the running one, there is one background cache builder per user, and a gui build no longer copies another build's output or files still in the making. A `cache.dir` or `SATEX_CACHE` of its own keeps its background cache builder apart.
-- `fix` **No false errors from cut or widened code.** A cut command leaves its name of unknown meaning, not undefined. `\noexpand\name` is no false "undefined". Digits, colour parts and mixing percentages of unknown value read as numbers, so xcolor raises no false brace or xcolor errors. A loop of groups over long texts cannot hang, and a widened pointer stays one of its names.
-- `fix` **Replays keep the facts a full run records and steps count right.** A carried or replayed call gives definition sites their last text, counts TeX's steps exactly and writes no document text with an earlier call's places. The PDF-balance lint sees every skipped stretch, and labels are no longer lost after preamble writes. Steps count the tokens TeX reads, so the kernel build counts 24 % fewer steps and `limits.steps` and `limits.line_steps` reach further. A package's cached share is right, and a report served whole no longer says "kernel rebuilt".
-- `fix` **`satex explain`, `satex cache status` and latexmkrc are read right.** `explain` names arguments as `{⟨command⟩}[⟨arg1⟩ = 0]`, `cache status` only reads the cache files so an empty cache is said, not built, and packages added with `ensure_path('TEXINPUTS', getcwd() . '/lib/pkg')` are found. A full screen ended by a signal gives the terminal back.
-- `feat` **`satex compile` says what the build does, and `--watch` rebuilds on each change.** One labelled line per step: the plan, the speedups in play, each pass with how it ran and why another follows, BibTeX, Biber and makeindex run or skipped, and the end. `--watch` waits on the files the build read, rebuilds only when their contents change, takes a burst of saves as one change, and says which findings came and went. A latexmk build shows its passes, tools and progress too.
-- `feat` **`satex compile --tui` is a full-screen overview and the default of `--watch` on a terminal.** It shows document, engine, format, passes as a timeline, tools, findings by file, the build history and a log. `l` shows the tools' output, `i` every finding, Esc goes back, `q` quits, `r` rebuilds. `--no-tui` keeps the lines. A progress bar per pass follows the engine's output against the last like pass.
-- `feat` **The board shows the format's state, and `compile.memoize` is applied to TikZ pictures.** The board reads used, being dumped, unusable and why, or none and why. Formats live in satex's cache keyed by project and preamble, and `compile.formats` bounds how many stay. With `compile.memoize`, a pdfLaTeX document with at least `compile.memoize_pictures` TikZ pictures, none with a reference, counter, page position or overlay, gets memoize loaded by the build, timed against a build without it and kept off where it is slower.
-- `feat` **`satex compile` opens a full-screen view on a terminal.** It shows the running pass, the findings and the files written. `d`, `l`, `p` and `f` open the diagnostics, log, passes and files, which scroll with keys and mouse, and `Enter` opens `file:line` in `$EDITOR`. `--no-tui` keeps the lines. After 3 s without output a pass names the lock a `flock` waits for or the tool a shell escape runs.
-- `perf` **A run starts with less of the kernel.** Kernel macros are decoded at first call, the call graph and name index are shared, digests are kept, and rules with nothing to report stop early: about a quarter fewer instructions for a one-line document, 8 % with the name index and digests.
-- `perf` **The expansion loop does less bookkeeping.** Scans re-read tokens without a put-back frame, the reader accounts reads once per run of tokens, loop checks wake only where they can change the result (`limits.loop_watch_after`), hot tables fit the cache, fewer allocations are made, and commands the fast path never runs copy nothing. Together this is about 1.5 to 4 % fewer instructions each on a 110-page thesis, with the same findings.
-- `perf` **Kept call effects cost less to record.** A replayed call logs its uses as one part, a use met again is logged once, and calls that expand the document's own macros inside package code, name a document colour or form a name from document text are replayed. About 1 to 2 % fewer instructions on a thesis.
-- `perf` **Settings that change nothing in a cache no longer rebuild it.** `limits.call_memo_*` and two checkpoint settings were part of the key of the kernel and every package. `limits.build_runs` and `limits.build_widen_after` no longer rebuild a cache either. The debug setting `limits.call_memo_verify` and the unused `cache.reruns` are gone.
-- `perf` **Build reruns resume far more often and from less work.** A rerun is seeded only when it can meet the last run, refuses cheaply when it cannot, numbers its vertices as the last run did, finds the last run's kept effects by file, line and column, and rejoins inside open calls (about 3x fewer steps in the second run of such a document). A run that is not the last is no longer encoded, so each rerun starts sooner and a build holds less memory between runs. `-vv` says why a rerun did or did not rejoin, and `-v` shows per-run steps, replays, memory and CPU.
-- `perf` **Builds skip work that cannot change the output.** A watch skips an edit inside a comment or a run of skipped spaces of the main file (`compile.skip`), a caption or heading edit without its list is one pass, the up-to-date check hashes a file only when its metadata changed, and latexmk reads the format as soon as it is dumped. Under latexmk the preamble also comes from a format that uses the latexmkrc's own engine command.
-- `perf` **An edit in one chapter rebuilds from that chapter on.** The build forks the engine as it opens each `.aux` to write and keeps those snapshots, also for latexmk's passes: an edit in the last of 12 chapters ran in a ninth of a pass's time. `compile.snapshots` (Linux on x86-64) sets how long a resumed pass may keep the snapshot's clock, or switches it off. The gui also starts from the project's own `.aux`, `.bbl`, `.toc` and format.
+- `fix` **Output folders.** `satex gui` shows the PDF of a project with its own output folder.
+- `feat` **Set as root.** "Set as root" in `satex gui` stays.
+- `fix` **Breakable boxes.** Breakable `tcolorbox`es no longer stall the analysis.
+- `fix` **Prompt PDF.** `satex gui` shows a finished PDF at once.
+- `fix` **Same PDF.** A build on the preamble's format gives the PDF LaTeX gives.
+- `fix` **Page lookup.** `satex gui` finds the pages of the last `cargo playground`.
+- `fix` **Terminal output.** One writer on the terminal at a time.
+- `fix` **Build status.** A long document no longer stands at "compiling" after its PDF is done.
+- `fix` **Preamble formats.** Preamble formats dump where pdflatex builds.
+- `fix` **Parallel builds.** Builds of one document and of one user do not collide.
+- `fix` **Cut code.** No false errors from cut or widened code.
+- `fix` **Exact replays.** Replays keep the facts a full run records and steps count right.
+- `fix` **Command fixes.** `satex explain`, `satex cache status` and latexmkrc are read right.
+- `feat` **Build progress.** `satex compile` says what the build does, and `--watch` rebuilds on each change.
+- `feat` **Full-screen builds.** `satex compile --tui` shows a full-screen overview, the default of `--watch`.
+- `feat` **Memoized pictures.** The board shows the format's state, and `compile.memoize` is applied to TikZ pictures.
+- `feat` **Build view.** `satex compile` opens a full-screen view on a terminal.
+- `perf` **Lighter start.** A run starts with less of the kernel.
+- `perf` **Lighter loop.** The expansion loop does less bookkeeping.
+- `perf` **Call effects.** Kept call effects cost less to record.
+- `perf` **Cache settings.** Settings that change nothing in a cache no longer rebuild it.
+- `perf` **Resumed reruns.** Build reruns resume far more often and from less work.
+- `perf` **Skipped work.** Builds skip work that cannot change the output.
+- `perf` **Chapter rebuilds.** An edit in one chapter rebuilds from that chapter on.
 
 #### Reruns
 
-- `fix` **A package's cache no longer leads one project to another's files.** A package that opens a file beside the document and reads it later, as `scrlayer-notecolumn` does with `\jobname.slnc`, was served with the folder it was first seen in. The labels in margin notes then went missing (`undefined-reference`), and `foreign-read` named the other project.
-- `fix` **Reruns end that did not end before.** A file that keeps changing is joined into one text, a value a build changes once stays exact, a widened build file keeps every text the run's paths wrote, lines written in a new order are joined once an order comes back. A large thesis lint now ends in 5 runs, and a thesis with a note column ends in 4 (`analysis.assume_forced_page_breaks`).
-- `fix` **Reruns reuse caches and resumed states only where they hold.** A package that reads a file its build writes (scrlayer-notecolumn's `.slnc`) is cached for every run and counts as a read of the build file it stamped. A segment keeps its own file's facts and a pattern read back keeps its meanings. A run that resumes inside a file reads it as it is now, leaves the definitions a full run leaves, keeps page numbers as numbers and takes a line of choices after a control word or `%` apart.
-- `fix` **A run cut by a budget keeps its states on disk.** The next run goes on from them, also on another `-v` level or time limit. A lint stopped by `limits.seconds` inside a run goes on from there, `--stats` counts the lines before the resume, and a rerun counts earlier caching once so "took" and `limits.seconds` are right.
-- `feat` **Build files are read back more exactly.** A number runs or paths wrote apart (a page 40 or 41) is read back as its interval, so `\alphalph` and `\ifnum` see only those values. `limits.line_choices` (default 4) sets how many lines one joined line of an `.aux` may be, and past it the line is unknown.
-- `feat` **New statistics and tools.** `--stats-json` reports `runs`, `pages` and the limit that stopped a build (`stopped`), `scripts/bench.py` counts such a build as not ended, and `scripts/bench.py --ab OLD NEW` compares two binaries over paired runs and refuses unlike runs. `cache.files` (experimental, off) keeps a file the body inputs like a package.
-- `perf` **Reruns go on from the last run's state in the body, too.** They resume right before a build file the preamble reads and continue from the last state where nothing since depends on it (`cache.rejoin`), also where the build file was missing or linked its reads otherwise. The last run of a thesis build that changed nothing ran 74 % fewer steps, and opening a chapter file after a build no longer reruns the body.
-- `perf` **A rerun that may rejoin is started while time is left.** It is no longer predicted from the last full run's time, so a thesis build reaches its fixpoint within the time limit more often, and checkpoints of a run that can no longer meet are freed early.
-- `perf` **Checkpoints on disk are 4 to 8 times faster to write, 3 to 4 times faster to read and 60 % smaller** on a large thesis. A run from the command line resumes after an edit from the states kept on disk (`limits.checkpoint_disk`, 4 GiB), as a run in the editor does.
+- `fix` **Separate projects.** A package's cache no longer leads one project to another's files.
+- `fix` **Ending reruns.** Reruns end that did not end before.
+- `fix` **Sound reuse.** Reruns reuse caches and resumed states only where they hold.
+- `fix` **Kept states.** A run cut by a budget keeps its states on disk.
+- `feat` **Build files.** Build files are read back more exactly.
+- `feat` **Statistics.** New statistics and tools.
+- `perf` **Body reruns.** Reruns go on from the last run's state in the body, too.
+- `perf` **Timely reruns.** A rerun that may rejoin is started while time is left.
+- `perf` **Smaller checkpoints.** Checkpoints are 4 to 8 times faster to write and 60 % smaller.
 
 ### Analysis
 
 #### Speed
 
-- `perf` **Long runs keep the memory they free.** The next allocation reuses it, so the system no longer takes pages back and hands them out again. The editor server and the playground still give it back, and `keep_freed: false` turns it off.
-- `fix` **Replays keep local, global and group state right.** `\gdef` then `\def` of one name leaves the global value, a replayed call keeps its caller's group so `\pgfmathresult` is not lost, an assignment such as `\parshape` keeps the end of the main list, and a replay keeps the facts it made in the document (a replayed `\item` keeps its list item).
-- `fix` **The graph is complete when calls are reused.** A reused call has the edges to what it ran, and the operand of `\the` belongs to the call that writes it, so a slice or a search for uses misses nothing.
-- `fix` **Caches are used only where they hold.** A kernel cache is used only where the files its build looked up are found as they were, a cached package notices a file that appeared, no cache is written from a file that changed during the run, a kept project file counts by the size it was measured for, and a kernel build that a limit cuts ends there with the limit in its message. A project with its own `fonttext.cfg` or `hyphen.cfg` gets a kernel of its own.
-- `fix` **Results no longer depend on the stack.** A run brings its own (`limits.stack`, 256 MiB), so `ulimit -s`, a library user's thread and frame sizes change nothing. `limits.nesting` alone decides how deep expansion is followed, a cut by the stack is its own `limit-reached`, and a deep expansion on a small stack ends at once. Argument reads count against `limits.nesting`, and a recursion through an expl3 `TF` test is widened after `limits.recursion_depth` levels.
-- `perf` **The lint rules take about an eighth of their former time on running text.** Rules about fonts and colours judge a run of equal text once, rules about marks look for those marks, and the source is read as TeX only where a rule may report it. `satex lint` on long lines and many definitions is no longer quadratic: a line of 1000 commands lints 4x faster and a file of 32000 `\def`s reads 11x faster. Without a terminal `satex lint` makes no early findings, and `stream.piped: true` keeps them.
-- `perf` **Plain text and common commands cost about 3 to 9 % fewer instructions each.** A letter or space in a paragraph runs without saving the state, runs of plain text, arguments and alignments are read in one go (`tabular` gains most), a heading costs 2 % fewer and an `align` or `itemize` 3 to 5 % fewer. A line-break request costs its paragraph, not the document.
-- `perf` **Paragraphs, lists and alignments replay.** The end of a paragraph replays, so a plain paragraph takes less than half the steps and about 9 % fewer instructions, and lists, `center`, `tabular` and `minipage` gain 5 to 10 %. An `align` is measured on one path for about a quarter fewer instructions, and a font size change met before is not run again (a third fewer instructions per rerun in a document that switches sizes often).
-- `perf` **More kinds of calls keep and replay their effects.** Calls that open a group, look ahead, end in text, write a line, leave `\aftergroup` tokens, hand their text to another call, change a category, write a name globally then locally, pass expl3 variables or store their argument are kept. A `\cite` takes 11 % fewer instructions, a `\label` 14 %, a `\ref` 8 %, a seventh `\ref` or `\cref` a quarter fewer steps, and a four-run thesis build about 8 % fewer steps, a TikZ sankey 20 % fewer.
-- `perf` **Replays are cheaper and fewer bad ones are recorded.** After `limits.call_memo_dry` (16) lookups in a row find none, a definition is neither recorded nor looked up until probed again. Kept effects share what they read, are checked with less work and are dropped least-recently-used, and a call keeps up to 64 states. Repeated TikZ pictures replay more: 8 copies of one picture take about 10 % fewer steps, and a picture set again about 5 % fewer. Peak memory of a computation-heavy picture falls about 20 %. A macro call met again finds its graph row (`call_rows`, on by default). A call is replayed after 100 steps instead of 200 (`limits.call_memo_steps`).
-- `perf` **The fast path of the expansion loop runs in more places.** It runs while packages load (7 % fewer instructions for a preamble of large packages) and inside commands (13 % fewer on a picture-heavy thesis), reads `\edef` text, `\csname` names, numbers, `\string` and `\detokenize` in one go, and a macro that never gets a kept effect no longer takes the slow path. A four-run thesis build takes about a fifth less time and memory.
-- `perf` **The kernel cache builds faster and is smaller.** The first run builds the LaTeX kernel cache about 1.7x faster through the fast path (`fast`, on by default) and another 1.4x faster later, byte for byte the same kernel. The cache leaves out names only its build used and is 45 % smaller, and the first run after an update takes about an eighth fewer instructions.
-- `perf` **Caches are reused across documents and settings.** Package caches serve documents of any name (a small document with the usual packages takes about half the instructions), request lines are stored once per context, and packages that read the date are served at every date (datetime2: 100 % reused). One kernel cache serves every setting only a document's run reads, and a changed setting no longer rebuilds the kernel.
-- `perf` **A run starts faster and uses less memory.** The kernel, the packages and the list of installed files are read from packed tables, and a lookup lists no folder, so small documents take about a third fewer instructions and a quarter less memory. A short document keeps no saved states on disk (`limits.checkpoint_disk_steps` sets the bound), which takes about half the instructions for a new one-page document. mimalloc is the allocator (Cargo feature `mimalloc`, on by default, not in the wasm build). `--no-default-features` keeps the system allocator.
-- `perf` **Unknown numbers and project files fork less.** A project file is looked for on one path (`analysis.file_size_digits`), `\fp_eval:n` on a random number ends in a second (over 1000x faster, `limits.scan_forks`), deep `\number` nests in `\edef` no longer fork per level (350 levels: 15x faster), and an `\ifcase` whose arms are letters takes no path per arm.
-- `perf` **Build tools for speed.** `scripts/pgo.sh` builds the release binary with a profile of its own runs (about 15 % fewer instructions), the fast test tier seeds kernels by link and runs 1.7x faster warm, `scripts/bench.py --latency` measures edit latency, and the dependency graph keeps its edges itself since the `edge_worker` thread and its setting are gone.
+- `perf` **Freed memory.** Long runs keep the memory they free.
+- `fix` **Replay state.** Replays keep local, global and group state right.
+- `fix` **Complete graph.** The graph is complete when calls are reused.
+- `fix` **Sound caches.** Caches are used only where they hold.
+- `fix` **Stack independence.** Results no longer depend on the stack.
+- `perf` **Faster rules.** The lint rules take about an eighth of their former time on running text.
+- `perf` **Cheaper commands.** Plain text and common commands cost about 3 to 9 % fewer instructions each.
+- `perf` **Paragraph replays.** Paragraphs, lists and alignments replay.
+- `perf` **More replays.** More kinds of calls keep and replay their effects.
+- `perf` **Better replays.** Replays are cheaper and fewer bad ones are recorded.
+- `perf` **Fast path.** The fast path of the expansion loop runs in more places.
+- `perf` **Kernel cache.** The kernel cache builds faster and is smaller.
+- `perf` **Shared caches.** Caches are reused across documents and settings.
+- `perf` **Faster start.** A run starts faster and uses less memory.
+- `perf` **Fewer forks.** Unknown numbers and project files fork less.
+- `perf` **Build tools.** Build tools for speed.
 
 #### Loops and values
 
-- `fix` `TL ≥ 2022` **A redefined `\par` runs where a box ends a paragraph.** `\partokencontext` and `\partokenname` work as in pdfTeX, XeTeX and LuaTeX. LaTeX's kernel sets the first, so its paragraph hooks now run at the end of a `\vbox`, an insertion, `\noalign` and the output routine.
-- `fix` **Infinite glue shrinkage in a paragraph or a split box is reported.** The run goes on with finite shrinkage as TeX does, and `\ignoreprimitiveerror=1` silences it for `\vsplit`.
-- `fix` **Loops and recursion end where TeX ends them.** A recursion that never returns on TeX's own path ends the run there, a loop around a page clear takes its exit instead of a cut, a saved position is assumed at the page's middle (a note column no longer adds a page per run), and a build whose run writes lines of an unknown file ends at that run. Calls of one macro side by side are no loop.
-- `fix` **Fewer false errors from unknown values.** A macro that writes the name it is handed learns its effect (no false "Missing number" after `\includegraphics[width=..]`), an `\edef` over a joined macro expands each text, a math script waits for its operand on its own path, and a cut inside a library call closes the groups it left open (`unbalanced-path`, an assumption).
-- `fix` **Paragraphs keep a known size.** A paragraph of unknown line breaks is one line as high as its text or more lines a baseline apart, and paragraphs in a font with a boundary character (T1) hyphenate. Inline formulas go to the line breaker as pieces with TeX's penalties and spacing, so such a paragraph forked 415 times before and 0 times now.
-- `fix` **biblatex's list order and formula sizes are right.** The order comes only from a `.bcf` the run wrote whole, since a damaged one gave a `.bbl` sorted by name, title and year. `\vrule` and `\copy\strutbox` in math count as pdflatex counts them, so a tikzmark node on a formula has a known size and a brace between two marks no longer forks 10k times with false "divide by zero" errors.
-- `fix` **Package caches serve only the state they were recorded in, and builds widen their files one run later.** A replay that jumped to a chain no longer leaves names out of a segment's key, and `limits.build_widen_after` is 3, so chains that settle in four runs as with pdflatex are no longer widened to unknown text. A build file latexmk's `$aux_dir` holds from an earlier pdflatex run is hidden like one beside the document. Old caches are dropped, and a shortened thesis ends in less than the time limit.
-- `fix` **LuaTeX values for kerns, font parameters and `tex.*` are set.** Margin kerns, font parameters and `ex`, `tex.<parameter>`, `tex.settoks` and `status.filename` have their values, so `\ifpdf` is true under LuaLaTeX, bookmark loads the pdfTeX driver, and lists, headings and hyperref's catalog no longer fork: 426 forks for three items before, none now, and 3.9k forks on KOMA headings before, 39 now. iftex's `\ifpdf` reads `tex.outputmode`.
-- `fix` **`\ifcsname` over a page number and written lines apart in a group fork less.** A name built from a number known to lie in a small range tests every name on one path (a glossary MWE: 124 forks before, 32 now), and hyperref's bookmark lines written with and without `,srcfile={…}` are a choice of both (247 forks per line before, 4 now).
-- `fix` **Line breaking of unknown paragraphs is known.** A paragraph that cannot break is one line, a word a box follows is not hyphenated, and each line of a broken paragraph is known to `\lastbox`. A thesis part with one underlined word now reaches its end with 0 forks where it hit the time limit with over 100 paths.
-- `fix` **Sizes of math and text match TeX.** A square root and every `\radical` are sized as in tex.web § 737, a letterspaced font is as wide as in pdfTeX, and a typeset number of unknown value has a bounded width so no false overflow follows. Digits read off a padded fraction part take no path each, and an unknown digit in a fraction reads as one of its places.
-- `fix` **`satex slice` ends on any graph and keeps `\begin{document}`, and a LuaTeX format keeps its Lua registers.** A twelve-line document with `hyperref` took over a minute to slice, and a slice of a built document had the `.aux` lines in place of `\begin{document}`. Without the registers a LuaTeX dump filled, l3regex forked on empty arrays and a regex-heavy document took 30 times as long.
-- `perf` **Joins keep paths few.** Texts that differ only in numbers join to one text (a tikz node with rounded corners on text of unknown size forked about 64 % less), a joined token register is read on one path (soul over a formula of unknown size takes about 40 % fewer paths), and a body a loop replays (`\foreach`) is summarized after `limits.loop_copies` copies.
+- `fix` `TL ≥ 2022` **Own paragraph ends.** A redefined `\par` runs where a box ends a paragraph.
+- `fix` **Infinite shrinkage.** Infinite glue shrinkage in a paragraph or a split box is reported.
+- `fix` **Loop ends.** Loops and recursion end where TeX ends them.
+- `fix` **False errors.** Fewer false errors from unknown values.
+- `fix` **Paragraph sizes.** Paragraphs keep a known size.
+- `fix` **Sizes and order.** biblatex's list order and formula sizes are right.
+- `fix` **Cache states.** Package caches serve only the state they were recorded in.
+- `fix` **LuaTeX values.** LuaTeX values for kerns, font parameters and `tex.*` are set.
+- `fix` **Page forks.** `\ifcsname` over a page number and written lines apart in a group fork less.
+- `fix` **Line breaking.** Line breaking of unknown paragraphs is known.
+- `fix` **Text sizes.** Sizes of math and text match TeX.
+- `fix` **Slices.** `satex slice` ends on any graph and keeps `\begin{document}`.
+- `perf` **Fewer paths.** Joins keep paths few.
 
 ### Smaller fixes
 
-- `fix` **`\input{notes}` reads a file named `notes`** where there is no `notes.tex`, as TeX does. It was reported as not installed.
-- `fix` **The file tree and the landing page are tidier.** Row buttons line up, the ligature claim shows its fi again, and the landing page keeps its room while pictures load, marks the thesis example's own findings and fits a phone screen in the Font and size view.
-- `fix` **Small fixes while a run goes on.** `satex cache show` works before the first run, the background cache builder's log no longer grows, documents analyzed at the same time share their package caches, progress is not drawn over a pager, and the shown file's findings no longer wait for other files. Buttons over a forest node stay in place, bold text typed on the page has the page's size, Escape closes a gutter marker's menu, and a hover names every argument after one with a default. The microtype lint's character count after a rerun is right.
-- `fix` **Small build fixes.** A warm pdfTeX whose build folder was removed ends after its minute, a `.latexmkrc` value ends before its `#` comment, and the release benchmark measures a whole build and shows each entry's scenario.
-- `fix` **Smaller analysis fixes.** Served runs list every file, each package counts once in the progress line, a stop ends a LaTeX pass that ignores interrupts, pgfmath's `int` and `round` of an interval keep their bound, and a line whose unread input grows with every command stops at its budget at once.
-- `fix` **Release steps are repeatable and honest.** Every release's benchmark numbers are published, also when they got worse, and the job still fails. A failed release step is rerun from main for the same tag, and `scripts/release-tag.sh --dry-run` builds every target before the tag is pushed.
-- `fix` **A `satex.yaml` setting of the wrong type is named and dropped alone.** `limits.memory: abc` warns with the key and the rest of the file applies, instead of the whole file being ignored.
-- `fix` **A memory limit too small to run is a sentence.** `--set limits.memory=1MiB` aborted with "memory allocation failed". It now says the least it needs. Memory limits in messages read as `64.0 MiB`.
-- `fix` **`satex compile` without TeX on the PATH says so.** Before: "cannot run pdflatex: No such file or directory (os error 2)".
-- `fix` **`satex cache show NAME` of an uncached package names only that package.**
-- `fix` **The inspection commands print what they mean.** `query exports` listed control characters and U+FFFD as names, `query trace` named a file step `\article` or `\`, `query letters` hid its `char` column, and `summary --no-config` still read and warned about satex.yaml. Tables keep 24 columns for a name, a filter's `name` matches with or without the backslash, a `(` in a filter value says to quote it, an empty `explain` name and a `controls` name that governs nothing are answered. `satex explain '~'` explains the active character, not the control symbol `\~`.
-- `fix` **A document with a space in its file name no longer raises "Missing \begin{document}".** `\jobname` is quoted as TeX Live does, so `\input{\jobname.aux}` reads one file.
-- `fix` **An unknown request to the language server gets `MethodNotFound`.** It was answered as an internal error.
-- `fix` **The playground's failed build says how `satex compile` ended.** A build killed by a signal showed "exit undefined".
-- `fix` **`--format compact` prints one whole line per finding.** `file:line:col: severity code message`, not a table that cut the message to 24 characters.
-- `fix` **A missing file is reported without `(os error 2)`.** The message ends at the reason, as in other tools.
-- `fix` **`satex compile --tui` shows its board on terminals that never answer the cursor query.** It stalled 2 s per screen clear, so the board never appeared.
-- `fix` **Each `satex gui` has its own log.** It is `gui/PORT-PID.log` in the cache directory (`SATEX_CACHE`, `cache.dir`), not one shared `satex-gui.log`. The newest logs of ended instances stay.
-- `fix` **A misspelled rule in `lint_off` is named.** It said nothing and silenced nothing. Now it warns and offers the nearest rule.
-- `fix` **`DEPENDS.txt` with a byte order mark is read right.** Its first `hard` or `soft` was taken for a package.
-- `fix` **`lint --fix` adds a missing dependency before another package's lines.** It appended under the last `package` line of `DEPENDS.txt`.
-- `fix` **A failing `build.lua` is named.** Its later settings were dropped without a word.
-- `fix` **A warm pdfTeX engine ends with its reaper.** One killed by SIGKILL left its engine waiting for days.
-- `feat` **Smaller changes.** `missing-dependency` and `unused-dependency` say when the dependency file is not satex's to edit.
-- `docs` **The compile benchmarks are linked, not quoted.**
+- `fix` **Files without extension.** `\input{notes}` reads a file named `notes` where there is no `notes.tex`.
+- `fix` **Tidier pages.** The file tree and the landing page are tidier.
+- `fix` **Run fixes.** Small fixes while a run goes on.
+- `fix` **Small build fixes.** Warm engines end in time, and `.latexmkrc` comments are no values.
+- `fix` **Smaller analysis fixes.** Progress counts, stops and pgfmath bounds are right.
+- `fix` **Release steps.** Release steps are repeatable and honest.
+- `fix` **Wrong settings.** A `satex.yaml` setting of the wrong type is named and dropped alone.
+- `fix` **Small memory limits.** A memory limit too small to run is a sentence.
+- `fix` **Missing TeX.** `satex compile` without TeX on the PATH says so.
+- `fix` **Cache details.** `satex cache show NAME` of an uncached package names only that package.
+- `fix` **Clear output.** The inspection commands print what they mean.
+- `fix` **Spaces in names.** A document with a space in its file name no longer raises "Missing \begin{document}".
+- `fix` **Unknown requests.** An unknown request to the language server gets `MethodNotFound`.
+- `fix` **Failed builds.** The playground's failed build says how `satex compile` ended.
+- `fix` **Compact format.** `--format compact` prints one whole line per finding.
+- `fix` **Missing files.** A missing file is reported without `(os error 2)`.
+- `fix` **Quiet terminals.** `satex compile --tui` shows its board on terminals that never answer the cursor query.
+- `fix` **Own logs.** Each `satex gui` has its own log.
+- `fix` **Misspelled rules.** A misspelled rule in `lint_off` is named.
+- `fix` **Byte order marks.** `DEPENDS.txt` with a byte order mark is read right.
+- `fix` **Dependency order.** `lint --fix` adds a missing dependency before another package's lines.
+- `fix` **Failing scripts.** A failing `build.lua` is named.
+- `fix` **Warm engines.** A warm pdfTeX engine ends with its reaper.
+- `feat` **Smaller changes.** Dependency rules say when the file is not satex's to edit.
+- `docs` **Linked benchmarks.** The compile benchmarks are linked, not quoted.
+
+### Security and projects
+
+- `feat` **Security rules.** New security rules `foreign-read` and `runnable-write`.
+- `fix` **Project settings.** A project's `satex.yaml` no longer decides what runs or where satex writes.
+- `fix` **Own settings.** `ignore_other_configs` keeps what only you set.
+- `fix` **Build permission.** Previews and builds run only what you allowed.
+- `fix` **Local servers.** The local page servers answer their own page only.
+- `fix` **Safe text.** Document text cannot act as live content or as terminal control.
 
 ## v0.2.7 (2026-11-25)
 
 ### CLI
 
-- `feat` **`satex compile DOCUMENT` and `--incremental`.** The document goes without `-f`. `-i` builds with satex's own incremental build.
-- `fix` **The Linux ARM binary builds again.** v0.2.6 linked against glibc's `close_range` wrapper, which older glibc lacks, so the release had no binaries. The system call is now made directly.
+- `feat` **Incremental builds.** `satex compile DOCUMENT` and `--incremental`.
+- `fix` **ARM binary.** The Linux ARM binary builds again.
 
 ## v0.2.6 (2026-11-25)
 
 ### Site
 
-- `feat` **The playground's examples compile without a download.** The site build runs each example with pdfLaTeX and ships every TeX Live file the build reads, fonts too, beside the playground. Compile in the browser now asks the site first and the package server only for the rest. What TeX Live lacks (a font's `.vf`) is asked of nobody, and an example whose build looks for a missing file is reported by the build.
-- `feat` **The font picker offers what the engine can set, each with a sample.** pdfLaTeX offers the font packages installed (EB Garamond, Fira Sans, Kp Fonts, STIX Two, XCharter and more), fontspec the OpenType fonts, plus the machine's own fonts as a list to filter. Each offer shows "Aa Bb 123" as TeX sets it, drawn into the preview sheet with the TikZ pictures (`font:` sprites), which the site ships.
-- `fix` **The showcase videos are recorded on an idle machine only, one compiling take at a time, at low priority.** Taken during a busy build they showed a compile five times as slow as it is and loaded the machine further (`SATEX_SHOTS=force` records anyway).
-- `fix` **A command typed into the PDF echoes what it typesets.** `\TeX`, `\LaTeX` or a logo of your own showed nothing until the build. The echo now sets what the run sets for the command alone, with its kerns and its raised and lowered letters (`satex/commandText`).
-- `fix` **A click on the date of a title page puts the caret into `\date`.** Text that `\maketitle` sets from a stored argument after another one (the date after the author) was refused as "code satex cannot place".
-- `fix` **A finding's hover card no longer flickers while runs come and go.** The card is written again only when its text changes.
-- `fix` **Controls that show on hover keep their place.** The PDF bar's fold button and the file tree's row actions no longer push their neighbours aside.
-- `fix` **The PDF bar's page selection looks like the bar's other buttons.**
-- `perf` **The benchmark page shows the results for 0.2.5.** [`0a6f260`] [`247e3fb`]
-- `fix` **A click into an empty table cell in the PDF puts the caret there.** A cell with no text, only spaces or a `~` has no word to click, so Type mode placed no caret. The caret now goes to the cell's place in the source, between its `&`s, drawn where the column's alignment sets the first letter, and typing fills the cell.
-- `feat` **Rows and columns of a table are inserted, deleted and reordered from the PDF and the Typeset view.** A + stands on the line between two columns (under the table) or two rows (left of it) the pointer is near, a × under the pointer's column and left of its row; the controls stay while the pointer is on its way to them. They show once the pointer rests, muted until aimed at, and never during a drag (a column edge, a gap, a node) or with a menu open. The chip's name and the row's grip drag to reorder. A right click on a cell, in the PDF or the Typeset view, has Row and Column submenus. The table is rewritten as the table dialog writes it: the column spec, every row's cells, `\multicolumn` spans grown or shrunk, a rule moved with its row or column, `\cline` and `\cmidrule` renumbered. One undo takes it back.
-- `feat` **The landing page's compile numbers: a 184-page thesis with figures, one measure throughout.** A one-edit rebuild of a generated thesis (TikZ and pgfplots figures every fifth page, hyperref) is 1.3× faster than latexmk. Every ratio is latexmk's time over satex's, the number on top of each tile. That the output matches latexmk is said once, as a fact.
-- `feat` **Typing in a table also wraps paragraph cells and moves `\multicolumn` spans and the column chips.** A `p`, `m`, `b` or `X` cell rewraps to its width and the rows below move down. A span keeps its place in its columns, and a span typed wider widens its last column. The column chips follow the echo.
-- `feat` **Typing in a table cell moves the whole table at once.** The column widens or narrows for every row, the columns after it and the rules follow, and a centered table stays centered, so nothing jumps when the build lands. [`40766a3`](https://github.com/EagleoutIce/satex-analyzer/commit/40766a3)
-- `feat` **Compile benchmarks: `satex compile` against latexmk and plain engine runs.** The benchmark page compares cold builds, rebuilds with nothing changed and rebuilds after one edit per document and toolchain (pdfTeX, LuaTeX, XeTeX), with whether the output is the same; the landing page shows the main numbers.
+- `feat` **Offline examples.** The playground's examples compile without a download.
+- `feat` **Font samples.** The font picker offers what the engine can set, each with a sample.
+- `fix` **Showcase recording.** The showcase videos are recorded on an idle machine only.
+- `fix` **Command echo.** A command typed into the PDF echoes what it typesets.
+- `fix` **Date clicks.** A click on the date of a title page puts the caret into `\date`.
+- `fix` **Steady cards.** A finding's hover card no longer flickers while runs come and go.
+- `fix` **Hover controls.** Controls that show on hover keep their place.
+- `fix` **Page selection.** The PDF bar's page selection looks like the bar's other buttons.
+- `perf` **Benchmark results.** The benchmark page shows the results for 0.2.5.
+- `fix` **Empty cells.** A click into an empty table cell in the PDF puts the caret there.
+- `feat` **Rows and columns.** Rows and columns change from the PDF and the Typeset view.
+- `feat` **Compile numbers.** The landing page's compile numbers.
+- `feat` **Paragraph cells.** Typing in a table wraps paragraph cells.
+- `feat` **Cell typing.** Typing in a table cell moves the whole table at once. [`40766a3`](https://github.com/EagleoutIce/satex-analyzer/commit/40766a3)
+- `feat` **Compile benchmarks.** Compile benchmarks: `satex compile` against latexmk and plain engine runs.
 ### VS Code
 
-- `fix` **A server restart no longer fails with "command 'satex/query' already exists".** The server's commands are registered once per window and run on the current client.
+- `fix` **Server restart.** A server restart no longer fails with "command 'satex/query' already exists".
 
 ### LSP
 
-- `fix` **The language server exits when its editor is gone.** A server left behind by a closed or crashed editor held its memory until killed. `lsp.client_check_ms` sets how often it checks.
-- `perf` **Math font samples are drawn only when the font view asks for one.** Each costs a TeX run, and they held up every other preview (arrows, shapes, text fonts) until all were drawn.
-- `perf` **Typing into a paragraph between generated text reuses the rest of the last run.** When the text after the paragraph comes from macros or a package (`\Blinddocument`), the last character the document set stayed on the edited line, so the run never met the last one and every keystroke ran the rest of the document again (4.4M steps). A keystroke now meets the last run after the paragraph: 791 steps, 10× faster.
-- `feat` **A math command typed in text is set in math.** Completing `\sum`, `\frac` or a macro of your own that ends in math-only material where the text is text writes `\(\sum\)` with the caret inside, `$\sum$` in plain TeX or in a file that uses `$`, and never inside a formula. TeX's `Missing $ inserted` before such a command gets a safe quick fix that sets the command and its arguments in the same delimiters (`completion.wrap_math`, `conventions.math.inline`).
-- `feat` **Every finding offers "Ignore here" and "Ignore rule".** The first writes `% satex-disable-next-line ⟨rule⟩` above its line, the second turns the rule off in the project's `satex.yaml`. No Fix all applies them.
-- `fix` **TikZ previews are kept per installation**, and a picture that failed to draw is drawn again on the next ask.
-- `fix` `TL 2019` **TikZ previews draw with TeX Live 2019's dvisvgm**, which has no `--exact-bbox`.
-- `fix` **TikZ previews are kept in the run's cache directory** (`cache.dir`, `SATEX_CACHE`), not always in `~/.cache/satex`; a cut-off arrow tip is never kept or shown but drawn again, and two drawings at once no longer clear each other's pages.
-- `perf` **A word typed into a paragraph of a long chapter is analyzed in its paragraph.** A paragraph whose lines are not known (a box or kern of unknown width in it) counts 1 to n lines, n its breakpoints: every typed word raised n, and the page's length with it, so the run after the edit met the last one only past the next forced page break. The bound is now rounded up to a power of two and stays as it was. A 150-page thesis: 12M → 0.84M steps per typed word, 1.6–1.8× faster. A splice that fails at one line no longer keeps every later line from meeting the last run. `-vv` says what each part of serving an edit took and names the slowest rules.
-- `perf` **The first word typed at a place no longer waits for the text before it.** The server places the states an edit resumes from and meets the last run at for the line of the caret (the last code action, highlight or completion request) while it is idle, and stops for any message. The same thesis: the first edit at a place 137M → 0.84M steps, as every later one. `satex/runInfo` says what an edit's run still placed itself (`placedSteps`). The placing run passes states inside a paragraph, where no run can meet: a first edit in a 250-page document 5.8M → 4.0M steps, 4.7× faster. Meeting the last run copies only the fact rows the edit changed.
-- `perf` **A typed character no longer waits for the last one's findings.** The rules of a run stop at the next rule once a newer text came, and what a completion reads of the whole run is built while the server is idle (or by the first request that reads it), not before the findings. Meeting the last run after an edit writes only the rows, graph vertices and table entries the edit changed (a 150-page thesis: 94% less of each edit). `-vv` says what each part of a splice, of concluding a run and of the lint took.
-- `fix` **An alias's hover shows its manual once mined** (`\let\myspace\xspace`): a hover kept before the manual was read is asked again, and a hover that found no documentation is not kept for the next session.
-- `fix` **`\caption` completes with its shape** (`[⟨options⟩]{⟨arg⟩}`): a command that errs alone is probed in the environment the document calls it in, else the one whose code it reads (`limits.probe_contexts`), and an environment entered for a probe gets the token its lookahead needs.
-- `fix` **A chapter whose root stopped at a budget keeps its root.** The editor ran the chapter alone in a made-up document and reported its references as undefined.
-- `perf` **Each build run's findings reach the editor at once, marked provisional** (`lsp.provisional`, on): a 737-page document shows its first findings 2.8× sooner; the final set is unchanged and replaces them.
-- `fix` **Completions show a command's whole shape.** `\section` offers `*[⟨options⟩]{⟨arg⟩}`, ltcmd commands their `(…)` and `<…>` arguments, a `\def` its own delimiters; taking one writes the braces with the caret inside. The PDF page's list shows shapes and descriptions too, also while a run goes on.
-- `fix` **Editors: a name built around unknown digits is the same name after an edit.** It named its number by the token's index, which a resumed run numbers differently than a run from the start, so findings and definitions spelled other names than `satex lint`.
-- `fix` **Editors read the open `.bib` and root, not the files on disk.** An entry removed from an open `.bib` leaves its `\cite` undefined, an `\include` commented out leaves its chapter's labels undefined, and a `.bbl` or `.ind` the tool no longer makes is removed instead of kept stale.
-- `fix` **Editors: an edited `.bib` or a commented-out `\include` gives the findings a fresh lint gives.** The build's bibliography and index files, the bibliography rules and the unread-file check read the editor's texts, not the files on disk. A `.bbl` or `.ind` the tool no longer makes is removed. An entry removed from an open `.bib` leaves its `\cite` undefined, and a reference to a label in an un-`\include`d chapter is undefined.
-- `perf` **Playground edits about a fifth faster again.** A question a newer text made stale stops and answers nothing, the replaced run is freed after the reply, no checkpoint is replanted next to the edit, and the recursion and unused-package lints do less per run with identical findings.
-- `perf` **Edits in the playground show findings twice as fast.** The edited paragraph's preview is the run itself up to the paragraph's end, not a second run; scope rows carried over an edit share their records; the typeset view indexes definition texts per file it needs; file lookups skip resolving directories no open buffer is in. A word typed in the spacing example: findings 2× faster, identical.
-- `fix` **Editors rerun when a file the document reads changes on disk.** A kept run is reused only if the open texts match and every file it read or looked for is unchanged (the document cache's read log), so an edited `.bib` or `\input` file, or a file that now exists, is no longer served from a stale run.
-- `fix` **Editors: findings follow edits, closes and reopens.** Closing an unsaved buffer reads the file from disk again, a reopened document gets its findings back, a file the document stops reading (an un-`\include`d chapter) runs again unless the run was cut short, and a file outside the root no longer overwrites the root's findings.
+- `fix` **Server exit.** The language server exits when its editor is gone.
+- `perf` **Lazy samples.** Math font samples are drawn only when the font view asks for one.
+- `perf` **Paragraph reuse.** Typing into a paragraph between generated text reuses the rest of the last run.
+- `feat` **Math commands.** A math command typed in text is set in math.
+- `feat` **Ignore buttons.** Every finding offers "Ignore here" and "Ignore rule".
+- `fix` **Preview storage.** TikZ previews are kept per installation.
+- `fix` `TL 2019` **Older dvisvgm.** TikZ previews draw with TeX Live 2019's dvisvgm, which has no `--exact-bbox`.
+- `fix` **Preview cache.** TikZ previews are kept in the run's cache directory.
+- `perf` **Local analysis.** A word typed into a paragraph of a long chapter is analyzed in its paragraph.
+- `perf` **First word.** The first word typed at a place no longer waits for the text before it.
+- `perf` **Quick typing.** A typed character no longer waits for the last one's findings.
+- `fix` **Alias hovers.** An alias's hover shows its manual once mined.
+- `fix` **Caption completion.** `\caption` completes with its shape.
+- `fix` **Chapter root.** A chapter whose root stopped at a budget keeps its root.
+- `perf` **Provisional findings.** Each build run's findings reach the editor at once, marked provisional.
+- `fix` **Command shapes.** Completions show a command's whole shape.
+- `fix` **Unknown digits.** Editors: a name built around unknown digits is the same name after an edit.
+- `fix` **Open files.** Editors read the open `.bib` and root, not the files on disk.
+- `fix` **Fresh findings.** Editors: an edited `.bib` or a commented-out `\include` gives the findings a fresh lint gives.
+- `perf` **Faster edits.** Playground edits about a fifth faster again.
+- `perf` **Faster findings.** Edits in the playground show findings twice as fast.
+- `fix` **Changed files.** Editors rerun when a file the document reads changes on disk.
+- `fix` **Current findings.** Editors: findings follow edits, closes and reopens.
 
 ### Compile
 
-- `fix` **Compile in the browser finds packages again after downloads were switched off.** An empty source list now means the site's list, a build with downloads off no longer marks packages as missing for a week, and a missing file says that downloads are off.
-- `fix` `TL 2019` **`satex compile` rests on TeX Live 2019**: the first pass's `.aux` follows the installed kernel, which never writes `\@abspage@last`.
-- `perf` **`compile.warm` is on by default on Linux.** A build whose preamble has a format leaves one pdfTeX waiting for the next build in the same clock minute and says so; it ends a second after that minute. Small edits rebuild in about half the time.
-- `perf` **XeLaTeX builds run their passes without the PDF driver and xdvipdfmx once at the end, as latexmk does; helpers that outlive a build release the locks and descriptors it inherited; a warm engine is taken only when TeX's environment is the build's.**
-- `perf` **`satex compile` returns with the PDF.** Rule-level explanations come at once, the analysis runs detached and its findings show on the next call (`compile.wait` waits for them): a one-word edit of a big book returns in about latexmk's time, not after the analysis.
-- `perf` **`satex compile` runs no draft pass and never waits for the preamble format.** A fresh build starts from latexmk's seed `.aux` and runs as many passes as latexmk; the format is dumped in the background; SyncTeX is compressed beside the pass. Cold builds 1.16× and edits 1.27× latexmk's speed on the benchmark subset, PDFs identical.
-- `fix` **A build is one process group, ended when a newer one replaces it, its client goes away or `compile.timeout` passes.** Warm engines end after their minute, and a stopped server takes its build along: no orphaned pdflatex.
-- `perf` **`satex compile` runs the analysis only for log messages it can explain.** A message with no source line (an underfull box while the output routine is active) no longer starts it: a one-word edit of a 1000-page book returns with its PDF, not after the analysis.
-- `fix` **The progress bar counts packages built into caches, not only those loaded from them.** A first run after an update shows how many packages are done.
-- `perf` **`satex compile`: the PDF first, the analysis only where a message needs it.** The build runs before the analysis, which runs only when the log has a message to explain and no stored explanation of the same messages, source, settings and read files holds: an unchanged 195-page book 34× faster with `compile.explain` on, the PDF of an edit before the analysis instead of after it. `compile.warm` works from the command line: the engine waits on a named pipe under `.satex-build` that it reads in the main file's stead, in the project's own directory, so no file of the project is touched and `\input{../shared}` reads as in a fresh build.
-- `feat` **memoize: `satex compile` extracts memoize's externs itself.** No shell escape and no Perl module needed: the build runs memoize's TeX extraction between passes (`compile.memoize`).
+- `fix` **Downloads return.** Compile in the browser finds packages again after downloads were switched off.
+- `fix` `TL 2019` **Older latexmk.** `satex compile` rests on TeX Live 2019.
+- `perf` **Warm builds.** `compile.warm` is on by default on Linux.
+- `perf` **XeLaTeX builds.** XeLaTeX builds make the PDF once, at the end.
+- `perf` **Prompt return.** `satex compile` returns with the PDF.
+- `perf` **No draft pass.** `satex compile` runs no draft pass and never waits for the preamble format.
+- `fix` **Process group.** A build ends whole when a newer one replaces it.
+- `perf` **Explained logs.** `satex compile` runs the analysis only for log messages it can explain.
+- `fix` **Package count.** The progress bar counts packages built into caches, not only those loaded from them.
+- `perf` **PDF first.** `satex compile`: the PDF first, the analysis only where a message needs it.
+- `feat` **Memoize externs.** memoize: `satex compile` extracts memoize's externs itself.
 
 ### CLI
 
-- `feat` **`satex updates` says which loaded packages have a newer release, and what changed in it.** The installed version is what `\ProvidesPackage` set when it ran, the newest is CTAN's record (`updates.index`). Network access is opt-in (`updates.fetch`), and without a fresh record a package is `unknown`, never `current`. With `updates.changes` both releases run, and the commands, environments and options whose meaning differs are listed.
-- `fix` **`satex explain` places a kernel command at its declaration** (`\textit @ latex.ltx:14219:25`, not inside `\DeclareRobustCommand`), with its column also when read from the kernel cache.
-- `fix` **`satex slice` run from the document's folder embeds each local file once, under its relative name.** It also wrote a copy under the file's absolute path, so compiling an old slice could overwrite the user's own package.
-- `fix` **A position may be a bare line** (`satex slice --at 40`): it names the line from its first column, where it said "expected LINE:COL".
-- `fix` **`satex -f chapter.tex` reads a chapter through the document that `\input`s it**, as the editor does: alone it reported `\section` as undefined on every line. A macro's bare `{#1}` no longer counts as naming a file, which also gave editors a wrong root.
-- `fix` **`--set` before the command and after it both apply.** `satex --set limits.steps=500 lint --set load.inputs=true` kept only the second, so the first limit was lost. [`4cf8bfc`](https://github.com/EagleoutIce/satex-analyzer/commit/4cf8bfc)
+- `feat` **Package updates.** `satex updates` says which loaded packages have a newer release, and what changed in it.
+- `fix` **Kernel declarations.** `satex explain` places a kernel command at its declaration.
+- `fix` **Slice files.** `satex slice` run from the document's folder embeds each local file once, under its relative name.
+- `fix` **Bare lines.** A position may be a bare line.
+- `fix` **Chapter files.** `satex -f chapter.tex` reads a chapter through the document that `\input`s it.
+- `fix` **Set anywhere.** `--set` before the command and after it both apply. [`4cf8bfc`](https://github.com/EagleoutIce/satex-analyzer/commit/4cf8bfc)
 
 ### Analysis
 
-- `perf` **A bibliography after its citations settles a run sooner.** Where `\bibliography` stands after every `\cite`, the first build run makes the `.bbl` itself when it looks for it and reads the entries: citation labels are known in run 2 instead of run 3 (`bib.early`, on). The build still compares it with the file made from the whole run, so a later citation sends it round again.
-- `feat` **`limits.build_widen_after` names the build run after which changing lines are widened** (2, as before). `1` widens what the second run changed: one run fewer, with page numbers that moved read as unknown digits.
-- `fix` **A beamer slide repeats a picture as exactly as the first slide.** Beamer typesets each slide from a copy of the frame's text. A conditional met again in that copy was taken for another pass of the same loop, summarized after three, and a picture's size became unknown on the second slide (false errors in rounded shadow boxes). A copy met at another place is now another call.
-- `fix` **A run served from the package cache reports what a run that reads the packages reports.** Kept call effects were keyed by where a definition sat in memory, which a `\let` copy shares only in a run that reads the package. They are now keyed by the definition's text and shape, so cold and warm runs replay the same calls.
-- `fix` **A run that ran out of Rust stack is not cached.** Where an expansion nests too deep, satex widens it; how deep it gets depends on the thread. Such a kernel, package segment or document result is no longer stored, so a later run never reads the widened state as if it were complete.
-- `perf` **A package that loads other packages replays whole from its cache.** A cached package such as tagpdf now replays the packages it loads itself together with them, instead of reading again from each nested load. The cache fills one nesting level per run, so a package with nested loads replays whole by the third run.
-- `fix` **A line-budget cut inside library code drops the whole call.** Library code that held some of the document's tokens as data (an l3fp expression, the items of a `\clist_map_inline:nn`) was kept as if it called the document's text, so satex read on in the middle of it with its outer calls gone: a second cut, many paths and false errors inside expl3 (an `\fp_set:Nn` loop under TeX Live 2026: 4.0M steps, now 1.9M). A cut inside a smaller library call drops only that call. [`fe0c47f`](https://github.com/EagleoutIce/satex-analyzer/commit/fe0c47f)
-- `fix` **The kernel cache is keyed on the settings that change what it holds.** A kernel built under other limits or assumptions (`choices`, `assume_compiles` …) was loaded by every later run on the same cache directory, so a run's result depended on which run built the kernel first. Tracing and `controls`' own switches do not count [`080cf74`].
-- `fix` `TL ≤ 2021` **`\creationdate` under an older XeTeX may print more than the date.** XeTeX before 0.999994 reads string-pool bytes after it. satex was sure of the date alone.
-- `fix` **The names a file defines are found again for other definers.** A memo kept the first caller's answer for every later one.
-- `fix` **`\parshape` with an unknown count reads its pairs as the shape's lines, and any count stays within the budgets** (`limits.parshape_lines`, default 64 kept). An unknown count left the pairs unread, so wrapfig's `\z@ \hsize` ran as an assignment and set `\z@` to 345pt. The next shape asked for 22 million lines and ran out of memory on TeX Live 2019.
-- `fix` **A lint probe is bounded by steps, not the clock** (`limits.provider_steps`). A probe the clock stopped counted as "does not take the call" and was kept, so a finding could depend on machine load.
-- `fix` **Without a configured year, satex reads the TeX Live whose `tex` is on `PATH`**, not the newest one under `/usr/local/texlive`.
-- `perf` **A call that forked learns its effect even where its runs wrote different names** (`call-learned-effect`). A name only some runs wrote is widened, and a result some run left a number in counts as a number. `\pgfmathparse` in a `\loop` was refused a summary, ran in full each pass and kept forking: a typed-number parse took 45.7M steps on TeX Live 2022, now 708k.
-- `fix` **A widened expl3 variable keeps the form of its kind** (assumption `variable-kind-shape`, `analysis.assume_variable_kind_shape`). An fp widened after a cut lost l3fp's delimiters, so `\fp_use:N` ran away to the end of the file on TeX Live 2019 and 2022. The form comes from the kind's own constants as the run defined them.
-- `fix` **LuaTeX finds a font by its name, as luaotfload does** (`\setmainfont{Libertinus Serif}`). A font given by name was unknown, so fontspec's checks of its bold and italic faces forked without end: over a billion steps on TeX Live 2022, now under a million. `\fontname` of a face requested twice is the first request's, as in LuaTeX.
-- `fix` **A package cache stays served when lines above the load move.** TeX Live 2019's kernel keeps the `\usepackage` tokens in `\@currname`, so every cache key held document positions and an added line made all caches stale. Positions in project files are now keyed as placeholders and replayed where the text stands now.
-- `fix` `TL 2019` **A class whose last line inputs a project file is cached to its end**, and a limit a cached load reached is named once on replay.
-- `fix` `TL 2019` **Options of a repeated load reach the option-clash check on TeX Live 2019**, whose kernel has no `\@onefilewithoptions@clashchk`.
-- `fix` `TL 2019` **`\{` and other symbols read as TeX Live 2019's `tuenc.def` declares them** (`\DeclareTextSymbol` with `\UnicodeEncodingName`).
-- `fix` **`\openin` of the job's log is not at its end**, and a label like `Step\nobreakspace 2` gives the word "Step" (TeX Live 2022).
-- `fix` **`\XeTeXglyphname` on a TFM font leaves the number unread**, as xetex does.
-- `fix` **A digit slice open to the end of a number has no known width.** It overflowed and gave exactly 2147483647 in release builds.
-- `fix` `TL 2019` **Biber's `datatype=date` constraint no longer flags dates.** Only ISBN, ISSN and ISMN values are checked for their check digit.
-- `fix` `TL 2019` **Package completion works on TeX Live 2019**: the kernel's hooks for a missing package no longer decide what the argument is.
-- `fix` **A replayed package load counts its errors toward TeX's hundred.** A cold run that gave up at the hundredth error and a warm run that read on now agree: the replay restores the error count, and a load cut at the hundredth error is not replayed past it.
-- `fix` `TL 2022` **The job's log exists while the job runs.** `\IfFileExists{\jobname.log}` is true and its size and date are unknown, as in TeX, which opens the log before the first line. TeX Live 2022's tagging took its XMP date from the log, got `\q_no_value` and spent 500M steps at `\end{document}`.
-- `fix` `TL 2022` **A kernel cut by `limits.format_steps` no longer leaves its files to the document.** The document read latex.ltx and expl3 on as its own text and ran for minutes on TeX Live 2022.
-- `perf-fix` **A package the document or kernel opens before loading it is cached again.** Older kernels' `\IfFileExists` open each file with `\openin` first, and such a package never got its cache.
-- `fix` **`\openin` only opens a file, and its text is read at the first `\read`.** A file that is only tested for existence no longer ties the run to its content, so an edit there resumes inside it instead of rerunning from the main file.
-- `perf-fix` **A package that opens and closes its own stream is served from its cache while the document holds another stream open.**
-- `fix` **satex asks the installed engine which primitives it has**, so an older LuaTeX or XeTeX is no longer said to define `\partokenname` or `\showstream`.
-- `fix` `TL ≤ 2022` **Older kernels (TeX Live 2019, 2022) report a repeated `\usepackage` and its option clash**, and a label built from a counter is recorded expanded where `\protected@write` writes inside its group.
-- `perf` **A build holds one run at a time, and the call memo is bounded by bytes (`limits.call_memo_bytes`, 256 MiB).** A 100-page thesis's second build run no longer stops at the memory limit (peak memory −36%).
-- `feat-fix` **`limits.seconds` defaults to 600, and a probe of a package for a missing command has its own `limits.probe_seconds` (20).** A probe ran without any time limit and kept a lint of a misspelled `\usepackage` going for minutes.
-- `fix` **A walk through joined texts no longer hangs inside one step.** A text that names the one-of of the pass before many times was followed once per name, 20^8 times for twenty copies eight passes deep. Every walk through one-of texts and macro bodies now pays one budget per step (`limits.walk_texts`, 100000), past which the rest reads as unknown.
-- `fix` **A cut recursion no longer hangs counting what the dropped text would close.** Each macro is counted once; acmart's title with `\maketitle` inside `\affiliation` ran past `limits.seconds` for minutes.
-- `fix` **A citation key or label with non-ASCII letters (`Härer2020`) under pdfTeX matches its `.bib` entry** and is shown as written, not as its bytes (`HÃ¤rer2020`); it was reported as undefined.
-- `fix` **siunitx `S` columns with braced cells (`{B}`) no longer give false errors.** A cell's braces count from where its template's first part ends, as in TeX, not from a count of the template's tokens.
-- `fix` **A label that a macro or a `\foreach` refers to itself is no longer reported as never referenced.**
-- `fix` **A `\csname` name with an unknown character keeps every meaning of the names it may spell, never just `\relax`.** Past the per-line split bound such a name read as undefined although a name of its family was defined.
-- `fix` **An `\outer` name in a macro's argument gives TeX's one error.** It reads "Forbidden control sequence found while scanning use of \\end", the call ends without a second "Paragraph ended" error, `\long` or not, and "Argument of … has an extra }" names the macro reading the argument.
-- `fix` **ACM papers end again, in seconds** (`acmart` with `\email` under `sigconf`: the sample paper reaches its end, where the run stopped at a limit). A command that puts nothing on a list (`\pdfnobuiltintounicode`, `\pdffontattr`, `\pdfcatalog`, `\afterassignment`) adds no atom to a formula, so the first formula of a size keeps its size with `cmap` loaded. The title box has its height and acmart's title loop is decided.
-- `fix` **A test assumed while a page is made teaches no value** (`page-one-arm`): the shipout's comparison of the page count with the last page's number made a widened count exactly 2^30, written to the `.aux` run after run. The count stays an interval.
-- `fix` **No false "loaded after `\begin{document}`" (P001) for a class on a cold cache.** A file that gave back more than 64 of its own tokens while the main file's peeked `\begin` waited (hyperxmp does) made `\begin{document}` stand at the `\documentclass` line. Each file has its own window now.
-- `fix` **Two-column classes ship the page at `\clearpage`.** What the output routine leaves on its list goes back to the page builder item by item, and a forced penalty there fires the routine again (tex.web § 1026): `\documentclass[twocolumn]{article}` with `x\clearpage` is on page 2 with one page shipped, as pdflatex has it, where satex said page 1 and none.
-- `fix` **Tokens TeX ignores (`\relax`) before a command no longer change the findings**; an argument read from unknown text that may be empty keeps both readings and never swallows the text behind it; a path dropped as not compiling no longer keeps the rest of a package out of its cache.
-- `fix` **Building package caches no longer counts toward `limits.seconds`**: a cold start caches every package once, and that one-time work no longer makes a big document's first run stop at the time limit.
-- `fix` **Code that assigns for long without reading source (a `\foreach` over many TikZ nodes) no longer aborts on memory**: the write log keeps one entry per name and group depth past `limits.write_log`.
-- `fix` **The allocation that takes a run past `limits.memory` is granted**, so the run stops with `limit-reached` instead of the process aborting.
-- `feat` **`limits.nesting` (300)**: how deeply steps nest inside scans and quantities inside quantities before the nesting is widened, configurable like every other limit.
-- `fix` **An argument the document begins and never closes is an error** (`\cite[p.~3` before `\end{document}`): pdflatex stops with "File ended while scanning use of …"; satex said nothing, since the end was met inside library code.
-- `fix` **A negative integer's printed digits stay in its own range** when zero is not parted off: pgfmath's signed random counts and a cut inside a library call no longer leave gaps (two precision reds green).
-- `fix` **A long run's logs of raised findings and memo uses stay bounded**: a beamer overlay document no longer aborts with a huge allocation at the end of its run.
-- `feat` **`-vv` names the sites with the most undecided choices** (`satex: choices N at file:line`, the top 20).
-- `fix` **A deeply nested `\numexpr` no longer overflows the stack** (also in the playground), and the language server survives a failed request.
-- `fix` **A graphic named with a folder (`thumbnails/x.jpeg`) is found in the TeX installation**, as kpathsea finds it: no false missing-graphic on Elsevier CAS.
-- `perf` **A thesis with unknown box sizes and marks replays its repeated calls: a third fewer instructions.** A call kept its effect only when every value it read was known. One that read an unknown value without meeting a choice keeps it too (unless it named an unknown number itself), a replay no longer asks for the same number of open conditionals and `\aftergroup` tokens, and a name written locally and then globally replays as the global write. A 60-page thesis runs −33% instructions per build run (1.5× faster), its introduction alone −24%, with the same findings; the build-cost findings count the steps of replays inside a replayed call.
-- `perf` **`\csname` of wholly unknown text no longer walks every known name.**
-- `fix` **A Lua run that stops leaves what its rest would have written unknown.** Globals the stopped rest assigns read as unknown after it; reads such as `pcall(require, …)` or `t.f =` no longer count as writes.
-- `fix` **The package index reads the code files a package inputs, and ltcmd's environments.** `tikzpicture` is tikz's (forest only `\let`s it), `\begin{forest}` is forest's: an inserted TikZ picture no longer loads forest, a forest tree loads forest, and a `conventions.definers` entry written with its backslash counts.
-- `fix` **No "`\` is never used" for a name the run could not decide** (`\csname\romannumeral\count1\endcsname`): that name is built, not written on the line.
-- `fix` **No false errors on ACM (acmart) documents**: text the engine alone knows, read again by `\scantokens`, stays unknown text.
-- `fix` **A build file read back line by line sends the build round again.** counttexruns' `.ctr` line names no macro, so the build stopped after two runs, where latexmk runs on to its limit.
-- `fix` **A paragraph too long to record is reported** (`limits.paragraph_items`, 4000): its lines and size stay unknown, said with the setting to raise; before, the cap was silent and fixed.
-- `fix` **A loop cut at the start of an expansion keeps the braces the scan copied.** The cut read `\expanded{ {…} }`'s whole group as one unknown token without its braces, so `\tl_gset:Ne\y{\fp_eval:n{\x}}` could store a letter where TeX stores digits.
-- `fix` **A Lua run that stops at a test of an unknown value and wrote nothing runs once per outcome** (`lua.outcomes`, 8): the result is one of what the runs print, so expl3's string comparisons under LuaTeX no longer leave gaps.
-- `fix` **The cover of nested one-of texts is bounded.** A one-of already being covered adds nothing and past `limits.meaning_set` nested ones the text is unknown: a beamer overlay document no longer overflows the stack.
-- `fix` **One of several texts counts as its longest text in a loop's pass bound**, so a walk over them runs its exact passes instead of being forced to converge (an l3str hex conversion of unknown digits leaves no gap).
-- `fix` **Reaching `limits.list_items` is reported** (`limit-reached`), and a progress note names the setting once half of it is used.
-- `perf` **Edits in large documents resume at the edit and meet the last run.** A body whose lines end in a control word keeps its checkpoints, and the paragraph lists' size limit is the configurable `limits.list_items` (it was a fixed bound past which no edit of a 500-page book met the last run): a word typed mid-book reruns 2 287 steps instead of 2.6M, 29× faster.
-- `fix` **A printed dimension read back keeps its bound.** The fraction `\the` prints names its print, so a dimension scan of integer, point and that fraction reads the print's own interval, in any unit and either sign, without forking.
-- `fix` **The rest of an argument that ended inside one of several texts keeps their control sequences.** Its cover took the one-of for plain text, so the next delimited argument ran through it: a certain wrong value and a certain false runaway are gone.
-- `fix` **A name built around unknown digits is spelled alike after a resume.** It embedded an internal symbol index, so a resumed run named `\__seq_map_<n>:w` differently from a fresh one.
-- `fix` **Unknown text that lists command names is never taken for one name.** Run through an undecided loop, such a list was turned into `\relax`, so the code its names stand for silently never ran; a `\def` through it may now define each name in it.
-- `fix` **A recursion that never returns is TeX's "capacity exceeded" error, and finding counts match the build.** A half-typed `\begin` or `see \ref` before `\end{document}` reports the error pdflatex gives; a lint finding at the same place hides only the raised error it quotes; `x^'` is a missing-brace error; a blank line in display math is reported on its own line.
-- `fix` **Package caches are parameterized by the clock and the job name.** A value a package only passes on (a count set from `\time`, `\jobname` or `\pdfcreationdate` in an `\edef`) is filled in when the cache is served, and an `\ifnum` on it keeps its outcome, so a cache built at another date or for another job serves without a re-read; `\jobname`, the seconds and zone of `\pdfcreationdate`, file hashes and sizes and the shell escape in effect now key what they did not.
-- `fix` **Missing braces after `^`, `_`, `\sqrt`, `\bar` and `\left` are errors.** satex checks the operand TeX scans: `\(\sum_ \)` reports "Missing { inserted" and "Missing } inserted" as pdflatex does, `\left\hbox` reports "Missing delimiter (. inserted)", and `\left{` keeps its brace.
-- `perf` **Hyphenation finds a word's points once per pattern set.** A paragraph's words are hyphenated for its marks and its line breaks from one memo (`limits.hyph_words`), and a font's fields and character codes sit in a grid: findings identical.
-- `perf` **Macro calls allocate a third less.** Definition-site lists, a command's start state, input frames and arithmetic scratch reuse their memory instead of copying to the heap: cold kernel build 4% fewer instructions; results unchanged.
-- `perf` **Typesetting reads font and code tables without building their names.** A font's fields, `\fontdimen`s and character codes are found by key, recorded lists by their last push, and hyphenation stops where no pattern goes on: a 1000-page article runs 27% fewer instructions, a 200-page scrbook 11%, findings identical.
-- `perf` **Macro calls look up their site in one probe.** The per-call site tables keep recent entries in a plain hash table in front of the shared trie, and a command's start state reuses the last one: cold kernel build 6% fewer instructions, big documents 2–4%; results unchanged.
-- `fix` **A missing `\end{document}` met only on a path the analysis approximated is a note with an unsafe fix, never an error.** The lint honours the run's row as other raised errors do.
-- `fix` **Package caches never replay another date.** A package's reads of `\year`, `\month`, `\day`, `\time` and `\pdfcreationdate` key its cached segment on their value, so a segment built at another date is read again; served segments also count the choices their load made.
-- `fix` **A one-of or a literal whose arms leave the input at different places is followed on each arm past a site's fork budget.** At a call's last parameter a refused one-of split reads on and covers the other end.
-- `perf` **Cold kernel build 5% fewer instructions, big documents 2–3%.** Macro calls skip bookkeeping no exact path reads: one site lookup fewer per call, a loose call hash only on approximated paths, csnames interned once. Results unchanged.
-- `perf` **Typesetting no longer looks up the font file per character.** The file a font's last character registered is checked by its id: a 1000-page article runs 8% fewer instructions, findings identical.
-- `fix` **An argument end the fork limit refuses is still covered.** The call's last argument is read as unknown text and what the other end leaves may still run; before another parameter the fork is always taken; a one-of with an empty text takes the next argument. A split one-of argument is no longer treated as unknown.
-- `fix` **LuaLaTeX: a `\directlua` that stops on an unknown value no longer costs the other paths their Lua state.** Only a run that wrote the state puts other paths out of step. Node, whatsit and mode numbers come from the engine (whatsit subtypes were off by one).
-- `fix` **fp products of unknown integers keep their values.** A delimiter match over typed digits that every value already decides ends the argument there instead of forking, so a refused fork no longer leaves only the impossible arm.
-- `fix` **Package caches are no longer keyed by open `\read` streams through loop bounds.** A loop head counts a stream use only when two compared bounds differ in their stream half.
-- `fix` **An unknown run of digits is no longer one argument.** A number nothing bounds (`\the` of a random count) read by undelimited parameters splits by length, so a macro taking four digits gets four, the real run keeps a path, and no false certain missing `\end{document}` follows. pgfmath's `rand` under an unknown clock reaches the end.
-- `perf` **Numbers satex names stay the same across edits.** Typed digits are named by the line they are made on and the steps since that line began, so an edit no longer renames every later number: an edit to a thesis reruns 11.8M of 1080M steps (was 837M), 24–37× faster per edit.
-- `fix` **After a refuted arm, the later arms of the same choice are still run.** "This run is no run" and "this arm does not exist" were one signal, so a refutation (a runaway under the library-compiles assumption) also skipped every later arm: an unknown digit run's longer lengths, which hold the real run, were never explored.
-- `fix` **Glue arithmetic on ranges.** `\advance` on a skip register holding a range of glue adds per tex.web § 1239 on intervals instead of giving up, so `\addvspace`/`\addpenalty` after a display keep the page length known and float fit tests decide: the sample paper's pages now all break decided, with pdflatex's page count.
-- `fix` **A package read and the same package served from a cache leave the run in the same state.** The places later rows point to and the line guard's check phase are forgotten at every load's end on both paths, so a row after a load stands at the same place and a line is cut at the same step, built or served; the progress bar no longer records a read.
-- `fix` **A cell's `&` given back behind its v part is marked, not recognised by its place.** It stands behind an `\endtemplate` marker token (tex.web § 780), so a `&` that a macro in the v part expands to is no false "`\endtemplate` is `\outer`" error.
-- `fix` **A rerun that ends coarser than the run it repeats keeps every arm.** A rerun of a command per path that ends with fewer paths follows the forced join of all of them instead of dropping the arm as infeasible, so `\fp_eval:n{1/\x}` with `\x` of unknown sign keeps both signs.
-- `fix` **A refuted last rerun of a nested scan no longer drops the command around it.** The refutation flag of a nested drive's last rerun leaked into the enclosing `\xdef` or number scan, so every path was dropped and `\fp_eval:n{\a*\b}` of two unknown integers was the empty text for certain; it now keeps every value.
-- `fix` **Boxes remember what lies under their last item; a `[h]` figure stays where pdflatex puts it.** A box register keeps the glue, kerns and penalties under its last item, `\unvbox`/`\unhbox` put them back and `\lastbox`/`\unskip` restore the list's size (tex.web §§ 668, 1105, 1110); a box on a vertical list adds its interline glue first (§ 679), so `\the\lastskip` after `\lastbox` is no longer a wrong 3pt for TeX's 12pt; `\box255` gets the page's record at a forced break (§§ 970, 1001, 1017).
-- `fix` **A start from scratch, from a cache and from a truncated kernel reach the document alike; the build reads the settings the analysis reads.** Every kernel build installs its captured format and replays calls the same way, and the build sketch reads the same build settings (l3build engine) as the run.
-- `perf` **Findings after an edit in a third of the time.** Post-run passes (redefinitions, unused packages, citation relations) look facts up through one index per pass instead of scanning a whole table per item; findings identical. A word typed into a thesis: the work after the run 2.5–2.7× faster per edit; the definition sources a hover reads are found once per file, not twice per definition.
-- `perf` **Checkpoints share what they did not change.** Record lists and maps a checkpoint or a fork copies are copy-on-write chunks, so a copy shares every chunk it does not write; cache bytes are unchanged. A 40-page document: mean checkpoint −64%, peak memory −15%; a thesis in the editor: −86% per checkpoint; graph indexes, line-break arena and call graph share too.
-- `perf` **Up to a quarter fewer instructions on big documents.** A call's read log is reduced to its distinct names in one pass before sorting, and the walk over the names a `\message` text reaches is no longer quadratic: big_book 425 → 316 G instructions (−26 %), a TikZ sankey 244 → 223 G; steps and findings identical.
-- `fix` **A package loaded in a group says the same cold and from a cache.** The group level is part of a package cache's key, and a replayed write is local or global as the load's own write was (tex.web § 283), so a cache built at top level no longer leaks catcodes or globals into a group.
-- `perf` **Package caches are shared between projects that set `project.frozen`.** Settings only reports read (project, compile, docs, slice) no longer enter a package cache's key, so a new project folder reuses the machine's caches: a thesis in a fresh folder 1.3× faster (instructions −12 %).
-- `fix` **A delimiter that stands for several values matches where it may, not only where it first could.** A delimited argument whose delimiter is unknown text (typed digits from `\the\count`, an unknown character) takes a path for each place it may match (tex.web § 392), so `\pgfmathparse{int(\the\count1/3)}` is no longer 0 for certain.
-- `fix` **An `&` in skipped text ends a `tabular` cell too.** A cell's `&` and `\cr` are matched at the brace level TeX uses after the template's u part (tex.web §324), for `\halign` and LaTeX's tabular alike, so pdflatex's errors there are reported.
-- `fix` **Every `\includegraphics` of a file is seen, not only the first.** graphicx loads a file once and only places it afterwards; the placement now records the graphic too, so `graphic-without-alt`, the image dialog and queries see each include.
-- `fix` **Rules and rename find a `\ref` or accent inside another command's argument (`\footnote`, `\textbf`).**
-- `fix` **Quick fix: a command a package makes with its own definer loads that package.**
-- `perf` **Cold kernel build 3.6% fewer instructions.** The build of the kernel cache keeps only the dependency graph's vertices, which is all it stores; findings and step counts are unchanged.
-- `fix` **Arithmetic on unknown values: certain and possible overflows, l3fp sums.** `\multiply`, `\numexpr` and `\dimexpr` on a range of values that all overflow report "Arithmetic overflow" as pdfTeX does for each, a range where only some do reports a possible one, and `\alph` of a counter past 26 is a certain "Counter too large". `\fp_eval:n{1+\x}` with `\x` a bounded unknown integer is a number again, no longer `\par` with a false "Too many }'s".
-- `fix` **LuaTeX: forked paths no longer share one Lua state.** A path runs Lua only on the state its own runs built; otherwise the result is unknown. Cold and warm runs of a package that runs Lua say the same. A run that writes no Lua state it found, such as expl3's string compare, keeps the paths in step, so their later runs still run.
-- `fix` **`dimension-times` (S003) no longer fires inside names like `w120x5`.**
-- `fix` **TeX errors where TeX has them, none after a gap.** `\meaning` and `\ifx` of an undefined name behind `\noexpand` see `\relax`. An `&` or `\cr` read again after a cell's template ends the cell in skipped text too. A file ending inside a definition is TeX's `File ended while scanning` error. No certain missing `\end{document}` after a part the run could not follow. `\include{k}` is no citation of `k`.
-- `fix` **One rule says when an error is certain.** Every lint rule's error is checked against what the run recorded at its place: on an undecided path it is a warning, after an assumption about lost state it is a warning that names the assumption, after an analysis gap it is a note. `missing-graphic`, `undefined-environment`, `already-defined`, `not-defined`, `option-clash`, `math-still-open`, `undefined-glossary-entry` and `shell-escape` no longer report an error only some runs have. A document's end after unknown text is no certain `missing-end`, and a missing `\end` is reported after an analysis gap too, as a note. A name undefined on one arm of a joined value and an endless loop on one undecided arm are possible findings. A `\read` from the terminal in nonstop mode is reported as the fatal error it is.
-- `fix` **A definition of a name built from unknown text may redefine the names it can spell.** Each such name keeps its old meaning or gets the new one, up to `limits.text_names` names.
-- `fix` **An error on one arm of a choice satex could not decide is a possible error, never a certain one.** False certain `never defined in this run` and library errors on such arms are gone.
-- `feat` **memoize: memoized pictures are read from their memos.** With the memos and externs of the last build present, satex runs memoize's own code on them and skips the picture's code; an edited picture is compiled again, the others stay memoized. A braced file name in `\openout` expands like `\edef`, so memoize's `\jobname.mmz` is found. A primitive behind `\pdfprimitive` runs once.
+- `perf` **Bibliography order.** A bibliography after its citations settles a run sooner.
+- `feat` **Widening limit.** `limits.build_widen_after` names the build run after which changing lines are widened.
+- `fix` **Beamer pictures.** A beamer slide repeats a picture exactly.
+- `fix` **Cached reports.** A run served from the package cache reports what a run that reads the packages reports.
+- `fix` **Stack stops.** A run that ran out of Rust stack is not cached.
+- `perf` **Nested packages.** A package that loads other packages replays whole from its cache.
+- `fix` **Budget cuts.** A line-budget cut inside library code drops the whole call. [`fe0c47f`](https://github.com/EagleoutIce/satex-analyzer/commit/fe0c47f)
+- `fix` **Cache keys.** The kernel cache is keyed on the settings that change what it holds.
+- `fix` `TL ≤ 2021` **Creation date.** `\creationdate` under an older XeTeX may print more than the date.
+- `fix` **Defined names.** The names a file defines are found again for other definers.
+- `fix` **Paragraph shapes.** `\parshape` with an unknown count stays within the budgets.
+- `fix` **Bounded probes.** A lint probe is bounded by steps, not the clock.
+- `fix` **TeX Live choice.** Without a configured year, satex reads the TeX Live on `PATH`.
+- `perf` **Forked calls.** A call that forked learns its effect even where its runs wrote different names.
+- `fix` **Variable kinds.** A widened expl3 variable keeps the form of its kind.
+- `fix` **LuaTeX fonts.** LuaTeX finds a font by its name.
+- `fix` **Moved lines.** A package cache stays served when lines above the load move.
+- `fix` `TL 2019` **Class caches.** A class whose last line inputs a project file is cached to its end.
+- `fix` `TL 2019` **Repeated options.** Options of a repeated load reach the option-clash check on TeX Live 2019.
+- `fix` `TL 2019` **Unicode symbols.** `\{` and other symbols work under TeX Live 2019.
+- `fix` **Log reading.** `\openin` of the job's log is not at its end.
+- `fix` **Glyph names.** `\XeTeXglyphname` on a TFM font leaves the number unread.
+- `fix` **Digit widths.** A digit slice open to the end of a number has no known width.
+- `fix` `TL 2019` **Biber dates.** Biber's `datatype=date` constraint no longer flags dates.
+- `fix` `TL 2019` **Package completion.** Package completion works on TeX Live 2019.
+- `fix` **Error count.** A replayed package load counts its errors toward TeX's hundred.
+- `fix` `TL 2022` **Job log.** The job's log exists while the job runs.
+- `fix` `TL 2022` **Cut kernels.** A kernel cut by `limits.format_steps` no longer leaves its files to the document.
+- `perf-fix` **Opened packages.** A package the document or kernel opens before loading it is cached again.
+- `fix` **File opening.** `\openin` only opens a file, and its text is read at the first `\read`.
+- `perf-fix` **Open streams.** A package that opens its own stream is served from its cache.
+- `fix` **Engine primitives.** satex asks the installed engine which primitives it has.
+- `fix` `TL ≤ 2022` **Repeated packages.** Older kernels report a repeated `\usepackage` and its option clash.
+- `perf` **Bounded memory.** The call memo is bounded by bytes.
+- `feat-fix` **Time limits.** `limits.seconds` defaults to 600.
+- `fix` **Joined texts.** A walk through joined texts no longer hangs inside one step.
+- `fix` **Cut recursion.** A cut recursion no longer hangs counting what the dropped text would close.
+- `fix` **Accented keys.** A key with non-ASCII letters matches its `.bib` entry under pdfTeX.
+- `fix` **Braced cells.** siunitx `S` columns with braced cells (`{B}`) no longer give false errors.
+- `fix` **Own labels.** A label that a macro or a `\foreach` refers to itself is no longer reported as never referenced.
+- `fix` **Unknown names.** A `\csname` name with an unknown character keeps every possible meaning.
+- `fix` **Outer names.** An `\outer` name in a macro's argument gives TeX's one error.
+- `fix` **ACM papers.** ACM papers end again, in seconds.
+- `fix` **Page tests.** A test assumed while a page is made teaches no value.
+- `fix` **Cold classes.** No false "loaded after `\begin{document}`" (P001) for a class on a cold cache.
+- `fix` **Two-column pages.** Two-column classes ship the page at `\clearpage`.
+- `fix` **Ignored tokens.** Tokens TeX ignores before a command no longer change the findings.
+- `fix` **Cache time.** Building package caches no longer counts toward `limits.seconds`.
+- `fix` **Long assignments.** Long assigning code no longer aborts on memory.
+- `fix` **Last allocation.** A run past `limits.memory` stops with a report, not an abort.
+- `feat` **Nesting limit.** `limits.nesting` bounds how deeply steps nest.
+- `fix` **Unclosed arguments.** An argument the document begins and never closes is an error.
+- `fix` **Negative numbers.** A negative integer's printed digits stay in its own range.
+- `fix` **Bounded logs.** A long run's logs of raised findings and memo uses stay bounded.
+- `feat` **Undecided sites.** `-vv` names the sites with the most undecided choices.
+- `fix` **Nested expressions.** A deeply nested `\numexpr` no longer overflows the stack.
+- `fix` **Graphic folders.** A graphic named with a folder is found in the TeX installation.
+- `perf` **Repeated calls.** A thesis with unknown box sizes and marks replays its repeated calls.
+- `perf` **Name lookups.** `\csname` of wholly unknown text no longer walks every known name.
+- `fix` **Stopped Lua.** A Lua run that stops leaves what its rest would have written unknown.
+- `fix` **Package index.** The package index reads the code files a package inputs, and ltcmd's environments.
+- `fix` **Undecided names.** No "`\` is never used" for a name the run could not decide.
+- `fix` **ACM errors.** No false errors on ACM (acmart) documents.
+- `fix` **Build rounds.** A build file read back line by line sends the build round again.
+- `fix` **Long paragraphs.** A paragraph too long to record is reported.
+- `fix` **Kept braces.** A loop cut at the start of an expansion keeps the braces the scan copied.
+- `fix` **Lua outcomes.** A Lua run that stops at a test of an unknown value and wrote nothing runs once per outcome.
+- `fix` **Nested choices.** The cover of nested one-of texts is bounded.
+- `fix` **Loop bound.** One of several texts counts as its longest text in a loop's pass bound.
+- `fix` **List limit.** Reaching `limits.list_items` is reported.
+- `perf` **Resumed edits.** Edits in large documents resume at the edit and meet the last run.
+- `fix` **Dimension bounds.** A printed dimension read back keeps its bound.
+- `fix` **Argument ends.** The rest of an argument that ended inside one of several texts keeps their control sequences.
+- `fix` **Resumed names.** A name built around unknown digits is spelled alike after a resume.
+- `fix` **Listed names.** Unknown text that lists command names is never taken for one name.
+- `fix` **Endless recursion.** Endless recursion is TeX's "capacity exceeded" error.
+- `fix` **Cache parameters.** Package caches are parameterized by the clock and the job name.
+- `fix` **Missing braces.** Missing braces after `^`, `_`, `\sqrt`, `\bar` and `\left` are errors.
+- `perf` **Hyphenation.** Hyphenation finds a word's points once per pattern set.
+- `perf` **Macro calls.** Macro calls allocate a third less.
+- `perf` **Table lookups.** Typesetting reads font and code tables without building their names.
+- `perf` **Call sites.** Macro calls look up their site in one probe.
+- `fix` **Approximated ends.** A doubtful missing `\end{document}` is a note, never an error.
+- `fix` **Cache dates.** Package caches never replay another date.
+- `fix` **Split arms.** Arms that leave the input at different places are followed.
+- `perf` **Kernel build.** Cold kernel build 5% fewer instructions, big documents 2–3%.
+- `perf` **Font lookups.** Typesetting no longer looks up the font file per character.
+- `fix` **Refused forks.** An argument end the fork limit refuses is still covered.
+- `fix` **Lua state.** A stopped `\directlua` keeps the other paths' Lua state.
+- `fix` **Integer products.** fp products of unknown integers keep their values.
+- `fix` **Loop bounds.** Package caches are no longer keyed by open `\read` streams through loop bounds.
+- `fix` **Digit runs.** An unknown run of digits is no longer one argument.
+- `perf` **Stable numbers.** Numbers satex names stay the same across edits.
+- `fix` **Later arms.** After a refuted arm, the later arms of the same choice are still run.
+- `fix` **Glue ranges.** Glue arithmetic on ranges.
+- `fix` **Equal states.** A package read and the same package served from a cache leave the run in the same state.
+- `fix` **Cell ends.** A cell's `&` given back behind its v part is marked, not recognised by its place.
+- `fix` **Coarser reruns.** A rerun that ends coarser than the run it repeats keeps every arm.
+- `fix` **Nested scans.** A refuted last rerun of a nested scan no longer drops the command around it.
+- `fix` **Box contents.** Boxes remember what lies under their last item.
+- `fix` **Equal starts.** A start from scratch, from a cache and from a truncated kernel reach the document alike.
+- `perf` **Faster edits.** Findings after an edit in a third of the time.
+- `perf` **Shared checkpoints.** Checkpoints share what they did not change.
+- `perf` **Fewer instructions.** Up to a quarter fewer instructions on big documents.
+- `fix` **Grouped packages.** A package loaded in a group says the same cold and from a cache.
+- `perf` **Frozen projects.** Package caches are shared between projects that set `project.frozen`.
+- `fix` **Delimiters.** A delimiter that stands for several values matches where it may.
+- `fix` **Skipped cells.** An `&` in skipped text ends a `tabular` cell too.
+- `fix` **Every graphic.** Every `\includegraphics` of a file is seen, not only the first.
+- `fix` **Nested references.** Rules and rename find a `\ref` or accent inside another command's argument.
+- `fix` **Package definers.** Quick fix: a command a package makes with its own definer loads that package.
+- `perf` **Kernel build.** Cold kernel build 3.6% fewer instructions.
+- `fix` **Unknown arithmetic.** Arithmetic on unknown values: certain and possible overflows, l3fp sums.
+- `fix` **Separate Lua states.** LuaTeX: forked paths no longer share one Lua state.
+- `fix` **Times sign.** `dimension-times` (S003) no longer fires inside names like `w120x5`.
+- `fix` **Exact errors.** TeX errors where TeX has them, none after a gap.
+- `fix` **Error certainty.** One rule says when an error is certain.
+- `fix` **Possible redefinitions.** A definition of a name built from unknown text may redefine the names it can spell.
+- `fix` **Possible errors.** An error on an undecided arm is a possible error.
+- `feat` **Memoized pictures.** memoize: memoized pictures are read from their memos.
 
 ### Lints
 
-- `feat` **`satex query tagging` says more.** `running` is the tagging code's own answer, `modules` the tagging files loaded, `marked` the marked content written by tag. A package the status list lacks is `unlisted`. Without `\DocumentMetadata` it lists each package's status, to judge a document before tagging is on.
-- `fix` **`graphic-without-alt` follows the tagging state where the graphic stands.** It reports where the run raised latex-lab's warning. A graphic under `\SuspendTagging` or `\tag_stop:` is no finding, and one whose options come from a macro is checked too.
-- `fix` **Tagging lints ask the tagging code whether it tags** (`\tag_if_active:TF`), not only what `\DocumentMetadata` declared. A document that switches tagging off with `\tagpdfsetup` gets no tagging findings.
-- `fix` `TL ≤ 2020` **The hand-set quantity fix writes `\SI` where the installed siunitx is version 2.** With siunitx not loaded yet, the fix wrote `\qty`, which siunitx 2 does not define.
-- `fix` **Prose rules skip text only an undecided path sets** (TikZ path code a run could not follow read as `(frame.north west)` prose), and a duplicate package load names the class line that made the first load, not the kernel's.
-- `fix` **Values the run did not know read as one `…` in every finding**, never as satex's internal names for them (`\-16384..16383#8970.8059.0`, 32-digit digests, private-use marks).
-- `fix` **A run a time limit stopped no longer reports labels, packages or names as absent from the whole document**: what it did not reach may hold them, so such findings are precision notes naming where the limit stopped the run.
-- `fix` **`preamble-cost` names the class when the document loads no package itself** ("the class beamer reads 375 files"), not "0 packages requested directly".
-- `fix` **A run that did not read everything no longer offers to delete a package as unused**: the part it left may use it, so it is a precision note.
-- `fix` **`primitive-tex-command` no longer reports the project's own packages and classes**, where `\csname` and `\hskip` are the code's tools; its advice is for the document's text.
-- `fix` **Color findings name a color as the author wrote it** (`gray`), else by its value (`#a9a9a9`), never by an internal name a package made (`pgffillcolor`), and never one name for both colors of a pair.
-- `fix` **A file that only defines (statistics a script writes) is one finding, not hundreds.** Its unused names are listed in one finding, and its look-alike lines and equal values are no clones (one thesis: 1914 findings down to 268). `spelled-out-macro` reports only words that look like names (`TinyNet`, `cellR`, `CI`), not everyday words a macro holds.
-- `fix` **`\usepackage[T1]{fontenc}` is no longer reported as unused.** A package that sets a font default the text is set in acts on every character, though no name it defines is called.
-- `fix` **Fewer false style findings.** `(a+b)^2` is a note, not a warning; no missing italic correction where the next character stands in another box (forest and TikZ nodes); `indistinct-colors` reports only pairs that include a color the document itself names.
-- `fix` **No finding or fix names a command the author cannot write.** `spelled-out-macro` no longer offers `\reserved@a{}`, `\@currenvir{}` or an expl3 name like `\my_word:` as the command for a typed word, and `primitive-tex-command` no longer rewrites a `\csname` in the document to the kernel's `\@namedef`, which breaks there because `@` is not a letter. One check decides: a command the document can write has only letters in its name.
-- `feat` **New info `spelled-out-macro` (S070): a word a command of the document sets, typed out by hand.** `TinyNet` written where `\newcommand\model{TinyNet}` exists, or `cellR` where a glossary entry is named so, gets the fix `\model{}` or `\gls{cellr}`, so a renamed name changes everywhere. When a word counts as the same is one setting (`lints.spelled-out-macro.equivalence`: exact, glyphs, case or letters), from the one ladder of text equivalences the bibliography's duplicate-title check and the cross-reference keys now share.
-- `fix` **`bibliography-entry-missing-field` follows each reader's rules.** An entry with `crossref` is checked against what its parent hands down: every field with BibTeX, what biblatex's inheritance rules say with biber (a `@proceedings`' `title` arrives as `booktitle`). `xref` hands down nothing, and a parent that is not there leaves the child as it is. Before, any entry with `crossref` or `xref` went unchecked. biber's `type` of a `@phdthesis` or `@techreport` is no longer asked for, a `@set` is not asked for its members' fields, and with BibTeX `journaltitle` no longer counts as `journal`. Two broken entries cited in one `\cite{a,b}` are both named.
-- `fix` **A `.bib` entry is read by BibTeX's grammar**: fields after `"a" # b` are no longer lost, and an `@` inside a value starts no entry.
-- `fix` **`\nocite{*}` with biblatex cites every entry** for the rules on databases.
-- `feat` **Six rules for broken `.bib` entries, checked against BibTeX and biber.** `malformed-bibliography-entry`: a missing comma, an unclosed brace or quote, and for biber a key without its comma. `duplicate-bibliography-field`: a field given twice, where BibTeX reads the first and biber the last. `invalid-bibliography-field-value`: name lists with a stray `and`, a closing comma or too many commas, and with biber a date, year, month, ISBN, ISSN or number that is none. `conflicting-bibliography-fields`: `author` beside `editor` or `volume` beside `number` where the `.bst` takes one, `journal` beside `journaltitle`, a `year` that disagrees with `date`. `unknown-bibliography-entry-type`: a type the style does not define. `broken-bibliography-crossref`: a `crossref` to no entry, or with BibTeX to a parent that stands before its child and is not cited. Quick fixes add the comma, delete the field that is not read, repair the name list and unbrace a month constant.
-- `feat` **`ignored-bibliography-field`** notes a field the style knows but never reads of the entry's type (`booktitle` of an `@article`), from the `.bst`'s functions or biblatex's data model. With BibTeX it renames `journaltitle` to the `journal` the style reads.
+- `feat` **Tagging query.** `satex query tagging` says more.
+- `fix` **Untagged graphics.** `graphic-without-alt` follows the tagging state where the graphic stands.
+- `fix` **Tagging state.** Tagging lints ask the tagging code whether it tags.
+- `fix` `TL ≤ 2020` **Quantity fix.** The hand-set quantity fix writes `\SI` where the installed siunitx is version 2.
+- `fix` **Undecided text.** Prose rules skip text only an undecided path sets.
+- `fix` **Unknown values.** Values the run did not know read as one `…` in every finding.
+- `fix` **Stopped runs.** A stopped run no longer calls names absent from the document.
+- `fix` **Preamble cost.** `preamble-cost` names the class when the document loads no package itself.
+- `fix` **Partial runs.** A run that did not read everything no longer offers to delete a package as unused.
+- `fix` **Project packages.** `primitive-tex-command` no longer reports the project's own packages and classes.
+- `fix` **Written colors.** Color findings show the color's written name.
+- `fix` **Definition files.** A file that only defines (statistics a script writes) is one finding, not hundreds.
+- `fix` **Font encoding.** `\usepackage[T1]{fontenc}` is no longer reported as unused.
+- `fix` **Style findings.** Fewer false style findings.
+- `fix` **Writable fixes.** No finding or fix names a command the author cannot write.
+- `feat` **Spelled-out macros.** New info `spelled-out-macro` (S070).
+- `fix` **Missing fields.** `bibliography-entry-missing-field` follows each reader's rules.
+- `fix` **BibTeX grammar.** A `.bib` entry is read by BibTeX's grammar.
+- `fix` **Cite everything.** `\nocite{*}` with biblatex cites every entry for the rules on databases.
+- `feat` **Broken entries.** Six rules for broken `.bib` entries, checked against BibTeX and biber.
+- `feat` **Ignored fields.** `ignored-bibliography-field` notes a field the style never reads for that entry.
 
 ### Playground
 
-- `fix` **Caches, library and other lists fill when opened while typing.** A question a newer text overtook was taken for an empty answer, so the caches filter said "No match" until the next run. It is asked again behind that text.
-- `fix` **The editor menu's rows stay where they are.** Opened during a run, its late rows pushed the others down under the pointer. They now come at its end.
-- `fix` **A turned TikZ node's outline and handles turn with it.** After a rotation the hover outline, the move pin and the rotate knob stood upright beside the node; hovering and dragging now act on the node as drawn.
-- `feat` **The theorem manager lists every instance.** Each with its number as typeset, its note and labels, where it stands and where it is referenced, searchable and a click away. A kind shows its counter and the counter that resets it as two pills.
-- `feat` **Feature models are edited with toggles.** When the document defines feature-model styles for forest (named abstract, concrete, mandatory, optional, or, alternative, with or without a prefix such as `fm`), the tree widget and the PDF node toolbar show toggles for them on a tree that uses them. They switch a node abstract or concrete and mandatory or optional, and a parent's children between and, or and alternative, writing the style names into the node's options. The analysis finds the styles by their names, so a document's own feature-model styles work too.
-- `fix` **The playground no longer ships a feature-model example.** The document is kept as a test fixture.
-- `fix` **A forest node's toolbar in the PDF stands above the node.** Beside it, the toolbar hid the next sibling.
-- `fix` **A forest tree's sketch draws each node's frame around the node.** With `for tree={draw}` every frame stood stacked on the root and no other node had one. forest draws a node into a box and places the box later, and what a box drew now moves with it.
-- `fix` **Theorem-like environments have a gutter icon.** Each `\newtheorem` and each `\begin` of a theorem, lemma or definition opens the theorem manager on its kind.
-- `feat` **A reference's completion browses all labels.** "Browse all labels…" opens every label with its kind, number, caption or title and place, and choosing one writes it into the reference.
-- `feat` **`satex/fontAt` gives the font the run set text in at a place**, as its family, series and shape (`plugins.typeset.fonts`).
-- `feat` **The font widget lists the installation's math fonts.** A package that declares the math symbol fonts is one on pdfLaTeX, an OpenType font with a `MATH` table one with unicode-math. Each comes with TeX's sample and the edit that loads it.
-- `fix` **Letters typed in the PDF inside a new `\textbf{…}` or `\textit{…}` echo bold or italic at once.** The echo took the font from another word the build set with that command, and with none it stayed regular until the build landed. Once the language server has run the text, the echo takes the font the run set there, so a command of your own (`\kw{…}`) echoes in its font too.
-- `fix` **A finding on a command's argument marks only its words on the page.** The low-contrast mark of `\textcolor{brown}{\textbf{word}}` covered the whole line: the typeset view placed the argument's letters where reading stood after it, so their sites missed the finding's range. Each letter now stands at its own column.
-- `feat` **In math, Font ▸ Custom… offers the installation's math fonts, each with TeX's sample of big operators and letters in it.** On pdfLaTeX a math font is a package (newtxmath, eulervm, mathpazo …), with unicode-math an OpenType math font (`\setmathfont{STIXTwoMath-Regular.otf}`). Choosing one loads it.
-- `fix` **Type mode: bibliography and contents rows on the PDF go to their source.** A bibliography row types into the `.bib` field it shows, of the entry the build's `.bbl` sets there; a style's own words open the bibliography manager. A contents line's number and page say "Not typed here" instead of typing into `\tableofcontents`.
-- `fix` **Type mode: a click on the footer's page number draws no second number.** The page's own digits stay as set (a click on page 2 showed `23`); a page that prints no footer (`\thispagestyle{empty}`) says so instead of drawing a `1`.
-- `fix` **The typing echo never shows an environment's arguments.** A paragraph followed by a table showed `runs. [ht] l>p3.9cmr` after an edit of the table's columns: an edit past the caret's paragraph leaves its row as built, and `\begin{…}`'s brackets and braces set nothing.
-- `fix` **A forest node's buttons in the PDF stay while the pointer moves to them.** They sat a gap away from the node's text and vanished on the way. They now stand right beside it, and the node, the gap and the buttons keep them, in the Typeset view too.
-- `feat` **A forest node's actions float beside it.** Add child, add sibling, move left or right, draw a line and delete are a small toolbar next to the selected node, in the tree widget and in the PDF, no longer a row below the form.
-- `feat` **A forest tree's edges are edited by a click.** A click on an edge in the tree widget selects it: where it leaves the parent and arrives at the child (the anchors of the nodes' shapes, from the run) and a label on it. The PDF's node menu has the same rows under Edge from parent.
-- `feat` **Lines and arrows between any two nodes of a forest tree.** Draw a line (the toolbar's ⤳, then a click on the other node) names both nodes and writes `\draw[->] (a) -- (b);` after the tree, where forest draws it. The widget shows these lines dashed, and a click selects one to change or delete it.
-- `feat` **Strut every node, and style the nodes of one level.** In a forest tree or a tikzpicture, the code action Strut every node gives each node TikZ's `execute at begin node=\strut`, so all nodes of a row are equally high. The forest widget and the PDF's node menu set `where level=N{…}{}` for the levels forest computed.
-- `fix` **Letters typed in the PDF inside a new `\textbf{…}` or `\textit{…}` echo bold or italic at once.** The echo took the font from another word the build set with that command, and with none it stayed regular until the build landed.
-- `fix` **A finding on a command's argument marks only its words on the page.** The low-contrast mark of `\textcolor{brown}{\textbf{word}}` covered the whole line: the argument's letters are set where reading stood after it, so their sites missed the finding's range.
-- `feat` **The format bar's family dropdown shows each family's sample, and Custom… suggests the fonts the engine can set.** Roman, Sans serif and Typewriter show the selection in their Latin Modern faces. With fontspec a suggested font is set on the selection (`\fontspec`); on pdfLaTeX a font is a package, offered as the main font with its TeX sample.
-- `feat` **An E button for `\emph` beside B, I and T, which sit closer together.**
-- `feat` **In math, Font ▸ lists the math alphabets with the selection set in each** (`\mathrm` to `\mathcal`, `\mathbb` and `\mathfrak` loading amssymb). Math ▸ "word" as text wraps the letters at the caret in `\text{…}`, or `\mbox{…}` without amsmath.
-- `fix` **Clicks and keys in the Typeset view work on every row, at once.** A click on macro text, an undecided arm (`[not]`) or an unknown value (`⟨?⟩`) no longer fails with "can't access property": the caret goes into the definition, the unknown value explains itself and the editor goes to its line. Text typed in the Typeset view can be clicked and deleted before the run lands, and a word selected in the PDF no longer takes keys typed in the Typeset view. A click while a run is under way places the caret at once from the last run's rows and the last build, their lines moved by the edits since, instead of waiting for the analysis.
-- `fix` **Fix and ignore buttons are short pills.** A finding's buttons use a smaller font and fit several to a line; "Ignore here" and "Ignore rule" name the rule only in their tooltip, and `already-defined` offers one action, `\renewcommand`, with the other way out in its message.
-- `feat-fix` **Insert ▸ TikZ picture writes at once; the package load follows** in the same undo step. A new package goes after the preamble's last `\usepackage`, before its definitions.
-- `fix` **Insert ▸ TikZ picture loads only tikz, and writes at once.** The names of one write are resolved together: `\node` inside the picture runs clean under tikz, so it no longer loaded `pgflibraryplotmarks` after seconds of probes.
-- `feat-fix` **Learning command arguments (for completion and hovers) no longer shows as a running step.** The status line reads as ready once the document is analyzed; the learning goes on quietly, named in the status line's tooltip.
-- `feat-fix` **The editor's Color menu is the pages' color picker** (swatches, the document's colors, Mix, Custom). The format bar shows each size in points (`small · 9 pt`) and each family's font (`Roman · Latin Modern`), each with a Custom entry, and the color in effect. A line with a finding offers its table, figure or placement dialog from the finding's marker too.
-- `feat-fix` **Typing in a footnote shows the text at the page foot**, where the build sets it; the caret no longer jumps down when the build lands. **Enter inside an inline formula** does nothing (at its end it steps out) instead of breaking the source line. **Left and Right in math stop in every `_{…}` and `^{…}` slot**, empty ones too.
-- `feat-fix` **The PDF bar's fold button is a small chevron, and it takes no room while hidden.** Clicking an example window on the landing page opens it in the playground. The typing video shows the page number and types into the new list item.
-- `feat-fix` **Enter in a footnote starts a paragraph inside it, and a click below a footnote goes to its end.** Both used to start a body paragraph after `\footnote{…}`.
-- `feat-fix` **The first key typed into a row shows the moved words in the same frame.** They were a page background the browser painted a frame late; they are drawn on a canvas at once. The completion list marks only its chosen entry, so a pointer passing over it marks nothing.
-- `feat-fix` **The sample paper builds without an error.** Its directly recursive example macro was named `\repeat`, which LaTeX defines for `\loop`; it is `\recurse` now.
-- `feat-fix` **Typing beside a formula keeps it whole.** A row redrawn while typing (a `\newcommand` output changed) copied the page's pixels only as tall as the typed word: `\sum_i` turned into a bar and lost its `i`. The whole row's height moves now.
-- `feat-fix` **The page no longer blinks when a build lands while typing.** The page kept on screen stays drawn, so the typed text and whole pages no longer vanish for a frame at each build. A centered title stays centered while it is typed.
-- `feat-fix` **The landing claim shows its typing caret from the first letter on, as tall as the resting caret.**
-- `feat` **Ctrl+Left and Ctrl+Right move the Type caret by words.** The caret stops at word starts and ends, across lines, and never inside a command's name or a key.
-- `feat` **A finding on the PDF offers its quick fix.** Hovering its mark shows the editor's card with a fix button, and the right-click menu lists the fixes under the pointer.
-- `feat-fix` **The Type caret stays at the end of an inline formula when the build lands.** It used to jump past the words after the formula.
-- `feat-fix` **A hover or Explain asked while the analysis runs is answered at once from the last finished run** (about 70× sooner): the playground's server answers every reading question during a run, as the native one does.
-- `feat-fix` **The editor's context menu opens at once again, also while an analysis runs.** It waited for the worker's widget and rename answers behind the run and showed nothing until the run ended. Those rows now follow in place.
-- `feat-fix` **A right click on the pages or the Typeset view always opens the menu.** Where the run has not placed the text yet, it says so in a disabled row instead of showing nothing.
-- `feat` **The editor's and the pages' context menus share one look: header, rows, hints and submenus alike, in light and dark.**
-- `feat` **A selection's menu starts with a format bar: B, I and T toggles pressed where that style is in force, and size and family dropdowns at their current values.** Both the editor and the pages show it.
-- `feat-fix` **The math layer no longer tints a title's author.** `\maketitle` sets the author in a `tabular`, which LaTeX builds in math mode: a math span its box fills is text.
-- `feat-fix` **A click on the page only places the caret.** The preview redrew the clicked word from its source with commands stripped (`sa\TeX` drawn as `sa` and stray glyphs).
-- `feat-fix` **The typing preview shows math symbols.** `\cdot`, `\alpha` and other commands with a symbol draw it at once (`a ⋅ b`), where they vanished until the build.
-- `feat-fix` **A command name half typed on the page no longer flashes "1 error".** Typing `\su` on the way to `\sum` started a build of the unfinished name, and its error showed until the next build. Builds and findings now wait until the name is finished, 1.5 s at most.
-- `perf-fix` **Typing into the PDF: the pages follow each key also with automatic compile on.** A build lands 3–9× sooner after the last key: builds up to the auto-compile delay count as live, and each key no longer restarts the timer.
-- `feat` **tikzpingus comes with the first download**, cached like tikz, so a penguin draws without a fetch.
-- `feat-fix` **The envs layer frames a picture, minipage or float whole**: an environment's extent takes the box it closed, as SyncTeX records it on its `\end` line, beside the rows set inside it.
-- `feat-fix` **`\end{` completes at once** with the environments still open at the caret, innermost first, also while a run is busy.
-- `feat-fix` **Enter in the editor no longer scrolls the PDF away**: following the caret maps editor lines to the built text's lines.
-- `feat-fix` **Keys with spaces complete** in a key list: `pingu[left wi` offers `left wing wave`.
-- `feat-fix` **No table widget on `\begin{equation}`**: an environment gets the table dialog only when its own body splits into cells or rows.
-- `feat-fix` **The math layer tints displayed formulas too** (`equation`, `align`, `\[…\]`): SyncTeX marks only inline math, so a display takes the boxes of its source lines.
-- `feat` **A typing preview stays when the caret moves on**: the row keeps what was typed until the build of that text is shown.
-- `feat-fix` **Math typed on the page previews once**: a newer preview of a row replaces the kept one, so a formula no longer shows a second ∑ or a bar of one beside it.
-- `feat-fix` **Typing on the page keeps centered text centered** (`center`, `\centering`, captions) also before the build's line boxes are known, leaves an equation's number or `\tag` where it stands, and never pushes the page number down.
-- `feat` **Go to a page directly**: a page field beside the `Pages` menu scrolls to the number typed (Enter) and shows the page in view while scrolling; that page gets a frame.
-- `feat` **The build status names the file the analysis is in**: `(chapter2.tex line 106 of 182, 57.8 s)`.
-- `feat-fix` **`\usepackage{…}` completion offers every bundled package while a run goes on**, not only the last list kept for another prefix.
-- `feat` **blindtext and lipsum come with the first download**, so `\usepackage{blindtext}` completes and loads at once.
-- `feat` **Completion prefers the case typed**: `\Blind` offers `\Blinddocument` before `\blinddocument`.
-- `feat` **The color widget's mix field completes color names** at each `!` and has a slider for the first color's share.
-- `feat` **A drag on the page can start and end inside a word**: the selection takes those characters (the `m` and `p` of `example`), where the source spells the word as set.
-- `feat` **One color menu everywhere**: a selection's Color offers what TikZ's does: the document's colors, xcolor's, More colors, Mix… and Custom…; xcolor is loaded when missing.
-- `feat` **The typing echo follows the style typed at the caret**: a word typed into `\textit{…}`, `\textbf{…}`, `\texttt{…}`, after `\small` or `\fontsize`, or in a heading shows in that style and size before the build lands.
-- `feat` **Math ▸ Selection as text / Back to text / To inline math** in the editor's and the page's menu.
-- `feat` **Size ▸ Custom size…** asks for any size with its unit and writes `{\fontsize{v}{1.2v}\selectfont …}`.
-- `fix` **Coloring, formatting or resizing a selection that crosses the end of a group no longer breaks the source**: each balanced part is wrapped on its own (`\textit{… \textcolor{olive}{everything we}}\textcolor{olive}{ do}`).
-- `feat` **Ctrl/Cmd+M toggles math**, in the editor and on the pages: a selection goes into `\(…\)` (or its whole formula is unwrapped), at the caret an empty formula starts, or the caret leaves the formula past its closer. On the pages, Right just before a formula's closer steps out of the formula.
-- `fix` **The status line says what the probe phase is for**: "Learning command arguments (for completion and hovers)" instead of "Trying commands out".
-- `fix` **A graphic the playground has not fetched yet no longer makes Insert load graphics**: the package probed for `\includegraphics[width=…]` is judged by the call, not by whether the graphic's file is there.
-- `fix` **The PDF no longer blanks, dims or loses its layers while you type.** A build replaces the pages in place: each page keeps its last image until the new one is drawn, a build that gives no PDF leaves the last pages under its error, and the layers stay at full strength, placed on the build's own lines also while the text has moved on.
-- `fix` **A package the playground has not fetched yet is preferred to one that rejects the call**: an inserted `\includegraphics[width=…]` loads graphicx, not graphics, also before graphicx is in the bundle.
-- `fix` **The page's first command list after `\` is the right one**: it is asked where the document's own commands are in force, and one typed letter is a prefix (`\t` puts `\textbf` first), so the list no longer reorders after ~1 s.
-- `fix` **The caret stays in a new paragraph begun by a command** (`\textbf{}` on a line of its own) instead of jumping to the end of the line above, and text typed there is echoed.
-- `fix` **`\sum` is no longer echoed as a wrong glyph while typing**: the echo draws math operators from the math fallback font, not the page's extension font, which holds several sizes per operator.
-- `fix` **Hover cards stay put while a build lands**: overlays move in place and a card follows its element at once.
-- `feat` **Insert ▸ Lists offers a description list.**
-- `fix` **A figure inserted in the playground loads graphicx, a forest tree loads forest**: the shipped package index lists the other packages that may provide a name (`+name`), tried when the usual one rejects the call, and the site build reads `conventions.definers`.
-- `perf` **Typeset rows a run sets as the last one did are not sent again**: a word typed at the end of a 737-page document is quiet about 15% sooner.
-- `fix` **The playground no longer runs out of memory on very long documents (700+ pages)**: the Typeset view's rows arrive in parts, and typing in a paragraph sends only that paragraph's rows (peak memory −69% natively at 737 pages).
-- `fix` **The playground builds again**: the browser build no longer calls native-only process-group and warm-engine code.
-- `feat` **Templates and a New document dialog.** ACM, IEEE, Springer LNCS, Elsevier, APS REVTeX from TeX Live and ACL, NeurIPS, ICML fetched from their providers (version and source reported); a Class options lens on `\documentclass` with a live, copyable header line; `satex new` and the editor's New document command, also from a GitHub repository or a zip.
-- `perf` **A big build reaches the page in parts**, so a 737-page document lands without stalls.
-- `perf` **The PDF pane handles books: one SyncTeX and word index per build, layers only for the pages near the view.** A 737-page document scrolls and types without stalls (it hung for minutes after a build).
-- `fix` **The style prompt shows the count per file and up to three places with the spot marked before it asks.**
-- `fix` **Completion ranks common commands after the document's own uses (`\textb` offers `\textbf` first); `\mathcolor` is written from kernel 2022-06 on; the page menu has Show in source and Explain on macro-made text; old-style TikZ arrow tips render in the gallery.**
-- `fix` **Type mode: text typed into teletype (`\texttt`, listings) is drawn in a fixed-width face matching the page's.**
-- `fix` **Type mode: Up, Down, Home and End move by visual line, column by column; a click on a math glyph (−, ≤, ·) places the caret at the character it was read from; an inserted environment is no longer echoed as text.**
-- `fix` **A macro's output edges belong to its call.** A click before a macro's output types before the call, a caret after the call stands after the whole output; only inside the output does typing edit the definition.
-- `fix` **Insert ▸ Math from the page keeps the caret, every inserted block builds, and Ctrl/Cmd+B or +I wraps or unwraps a page selection.**
-- `fix` **The page settings' header and footer fields show what the page style prints (footer centre `\thepage`) and suggest it; the layers button is called View.**
-- `fix` **A playground that fails to start heals itself.** Stored layout and view choices of another shape are dropped when read; a second failed start reloads without them (text and settings kept); the message's full text and stack are in its tooltip and the console. Smart wrap keeps the page's caret on the text it typed.
-- `fix` **A typed `~` stays a tie; a double click selects a word on the page; findings of a run a widget question interrupted are published.** Before, a slides edit could leave the findings stale while the status said Ready.
-- `fix` **A root cleared and written again is no longer flagged as a file no root reads.**
-- `feat` **Insert, Format, Color, Font and Size menus in the page and the editor alike.** Insert is nested (Math, Floats, Lists, Structure, References, Pictures) with each row's LaTeX beside it; a selection gets Bold, Italic, Emphasis, Mono, Small caps (math forms in math), colors and sizes; Ctrl/Cmd+B and +I start, leave or split bold and italic, and the arrow keys leave a command at its edges; a gray hint shows the command around the caret.
-- `fix` **A widget's package or TikZ library joins the preamble's existing list** (`\usetikzlibrary{a, b}`), never twice, in the root document also from an `\input` file.
-- `fix` **The PDF toolbar is narrower:** View sits in the layers popover, the page select fits its content, the download icon is clear, the run panel shows its stat cards again and the progress no longer jumps back.
-- `feat` **tabularray: `tblr` and `longtblr` open the table widget (merged cells included), and a table converts between tabular, tabularx, longtable and tblr.** Spans, booktabs rules (one `\UseTblrLibrary` line) and captions carry over; a conversion that cannot is refused with the reason.
-- `fix` **Type mode: text typed into a line re-spaces the whole line as pdfTeX does, and inline math breaks and spaces by TeX's rules with the run's own math font widths** (`satex/mathwidths`).
-- `fix` **Completion and command colors follow the catcodes where you type.** After `\sum_` no name is being typed, and internal names such as `\c__socket_…` are offered only where `_` or `@` is a letter (`\ExplSyntaxOn`, `\makeatletter`, a package); a `.sty` completes its `@` names.
-- `fix` **The page's caret stays on the line you type in.** In a new paragraph or a formula it no longer sits on the previous paragraph's row, and the editor's caret lands inside what the page wrote.
-- `fix` **Typing after a macro's punctuation (`Hello,`) no longer draws the comma twice; a listing takes clicks and typing.**
-- `fix` **The landing page's live demo shows the typeset paragraph again.** A streamed note from the worker was taken as the answer to the next question.
-- `fix` **Enter at the end of a command's argument starts a new paragraph after the command; in a list it starts a new `\item`.** Inside an argument it is refused, as TeX would error.
-- `fix` **A widget's write in an `\input` file loads its package in the root document's preamble** (a column width needs `array`), so the build no longer fails.
-- `feat` **Type mode: a `\ref`, `\eqref`, `\pageref` or `\cite` typed shows its number at once.** Learned from the last run and satex's own aux, never LaTeX's; a guess is drawn faint, and the key itself takes typing.
-- `fix` **Type mode: text typed at a full page's foot goes over to the next page's top and pushes its text down, as pdfTeX does.** The pages an edit spans switch to the new build together, without a blink.
-- `fix` **Type mode: a formula in text breaks after a relation or binary operator as TeX does.** A paragraph typed after Enter is justified by TeX's total fit.
-- `feat` **Type mode: typing in a TikZ picture draws it as the run computed it** (frames, edges, node texts, dashed where approximate) until the build lands.
-- `fix` **Widgets write the document's macros only where the run typeset that text as prose** (off by default): never in math, verbatim, `\url`, labels or comments, and only in the inserted text.
-- `fix` **Drawing on an indented line (in a minipage) is written at that indent; Unicode symbols typed into the formula bar (α, ≤) are written as commands.** The standalone Draw page gets the formula bar too.
-- `feat` **Drawing builds formulas.** The ∑ toggle in the draw widget opens a formula bar: templates with slots (fraction, scripts, root, sum, integral, parentheses, a 2×2 matrix), Tab to the next slot, drawn symbols go into the formula, and a live preview. Insert writes clean inline math at the cursor through the snapshot printer, loading `amsmath` when a matrix needs it.
-- `fix` **Drawing: an unedited picture stays as it was; the pad takes dots and undo.** A picture whose first statement has no lead is no longer rewritten with its first node moved last. A tap on the draw pad inks a dot (`\cdot`, `÷`), one pointer draws at a time, and strokes, clears and stamps undo and redo (Ctrl+Z, Ctrl+Shift+Z).
-- `fix` **Table dialog: a double click edits the cell.** It opens the cell's input again; on a phone the dialog's title bar stays on one row.
-- `fix` **Type mode: Backspace, Delete and the arrows move by whole characters.** An emoji or an accented letter made of several code points is erased and stepped over as one, never cut in half.
-- `fix` **Insert menu: a block lands after the math, table or picture the caret is in.** A table or figure inserted with the caret inside math, a tabular, a TikZ picture or a float goes after it, not into it. The column spacing of a table without `\end` no longer writes a `\setlength` that leaks past it.
-- `fix` **Table widget: the dialog fits its table, rules line up with the cells.** A small table opens a dialog as tall as its content, not a near full-screen one, and an `\hline` runs from the first cell's edge to the last, no longer half a gutter past the right one. The landing page's typing demo shows the whole dialog.
-- `feat` **Font and size widget.** "Font and size…" on `\documentclass` shows the base size and main font the run set, and writes another: a class option (`fontsize=` for KOMA-Script), a font package with T1 on pdfLaTeX, `\setmainfont` on LuaLaTeX and XeLaTeX (`type_plugins.font`). The same choices are code actions in every editor.
-- `feat` **Widgets write the document's own LaTeX (`conventions.writing.macros`, off by default).** Text that is the body of your command without arguments is written as that command (`TinyNet` → `\model`), never in a label, file or key list. A written call that then stands twice gets a note offering to extract it (`conventions.writing`).
-- `fix` **Table dialog: a tabular nested in a cell stays one cell.**
+- `fix` **Filling lists.** Caches, library and other lists fill when opened while typing.
+- `fix` **Steady menus.** The editor menu's rows stay where they are.
+- `fix` **Turned outlines.** A turned TikZ node's outline and handles turn with it.
+- `feat` **Theorem manager.** The theorem manager lists every instance.
+- `feat` **Feature toggles.** Feature models are edited with toggles.
+- `fix` **Fewer examples.** The playground no longer ships a feature-model example.
+- `fix` **Node toolbar.** A forest node's toolbar in the PDF stands above the node.
+- `fix` **Node frames.** A forest tree's sketch draws each node's frame around the node.
+- `fix` **Theorem icons.** Theorem-like environments have a gutter icon.
+- `feat` **Label list.** A reference's completion browses all labels.
+- `feat` **Font query.** `satex/fontAt` gives the font at a place.
+- `feat` **Math fonts.** The font widget lists the installation's math fonts.
+- `fix` **Style echo.** Letters typed in the PDF inside a new `\textbf{…}` or `\textit{…}` echo bold or italic at once.
+- `fix` **Argument marks.** A finding on a command's argument marks only its words on the page.
+- `feat` **Math samples.** In math, Font ▸ Custom… offers the installation's math fonts.
+- `fix` **Source clicks.** Bibliography and contents rows on the PDF go to their source.
+- `fix` **Page numbers.** A click on the footer's page number draws no second number.
+- `fix` **Clean echo.** The typing echo never shows an environment's arguments.
+- `fix` **Steady buttons.** A forest node's buttons in the PDF stay while the pointer moves to them.
+- `feat` **Node actions.** A forest node's actions float beside it.
+- `feat` **Tree edges.** A forest tree's edges are edited by a click.
+- `feat` **Tree arrows.** Lines and arrows between any two nodes of a forest tree.
+- `feat` **Level styles.** Strut every node, and style the nodes of one level.
+- `feat` **Font samples.** The family dropdown shows each family's sample.
+- `feat` **Emphasis button.** An E button for `\emph` beside B, I and T, which sit closer together.
+- `feat` **Math alphabets.** In math, Font ▸ lists the math alphabets with the selection set in each.
+- `fix` **Typeset clicks.** Clicks and keys in the Typeset view work on every row, at once.
+- `fix` **Short buttons.** Fix and ignore buttons are short pills.
+- `feat-fix` **TikZ insert.** Insert ▸ TikZ picture writes at once; the package load follows in the same undo step.
+- `fix` **Lighter insert.** Insert ▸ TikZ picture loads only tikz, and writes at once.
+- `feat-fix` **Quiet learning.** Learning command arguments no longer shows as a running step.
+- `feat-fix` **Color menu.** The editor's Color menu is the pages' color picker.
+- `feat-fix` **Footnote typing.** Typing in a footnote shows the text at the page foot.
+- `feat-fix` **Fold button.** The PDF bar's fold button is a small chevron, and it takes no room while hidden.
+- `feat-fix` **Footnote paragraphs.** Enter in a footnote starts a paragraph inside it.
+- `feat-fix` **First key.** The first key typed into a row shows the moved words in the same frame.
+- `feat-fix` **Sample paper.** The sample paper builds without an error.
+- `feat-fix` **Formula neighbours.** Typing beside a formula keeps it whole.
+- `feat-fix` **No blinking.** The page no longer blinks when a build lands while typing.
+- `feat-fix` **Landing caret.** The landing claim shows its typing caret from the first letter.
+- `feat` **Word jumps.** Ctrl+Left and Ctrl+Right move the Type caret by words.
+- `feat` **PDF fixes.** A finding on the PDF offers its quick fix.
+- `feat-fix` **Formula caret.** The Type caret stays at the end of an inline formula when the build lands.
+- `feat-fix` **Instant hovers.** Hovers during a run answer at once from the last one.
+- `feat-fix` **Context menu.** The editor's context menu opens at once again, also while an analysis runs.
+- `feat-fix` **Right clicks.** A right click on the pages or the Typeset view always opens the menu.
+- `feat` **Shared menus.** The editor's and the pages' context menus share one look.
+- `feat` **Format bar.** A selection's menu starts with style toggles, size and family.
+- `feat-fix` **Math tint.** The math layer no longer tints a title's author.
+- `feat-fix` **Plain clicks.** A click on the page only places the caret.
+- `feat-fix` **Symbol preview.** The typing preview shows math symbols.
+- `feat-fix` **Half names.** A command name half typed on the page no longer flashes "1 error".
+- `perf-fix` **Live pages.** Typing into the PDF: the pages follow each key also with automatic compile on.
+- `feat` **Bundled penguins.** tikzpingus comes with the first download, cached like tikz.
+- `feat-fix` **Framed environments.** The envs layer frames a picture, minipage or float whole.
+- `feat-fix` **End completion.** `\end{` offers the open environments, innermost first.
+- `feat-fix` **Steady PDF.** Enter in the editor no longer scrolls the PDF away.
+- `feat-fix` **Keys with spaces.** Keys with spaces complete in a key list: `pingu[left wi` offers `left wing wave`.
+- `feat-fix` **Equation menus.** No table widget on `\begin{equation}`.
+- `feat-fix` **Formula tint.** The math layer tints displayed formulas too.
+- `feat` **Kept preview.** A typing preview stays when the caret moves on.
+- `feat-fix` **Math preview.** Math typed on the page previews once.
+- `feat-fix` **Centered text.** Typing on the page keeps centered text centered.
+- `feat` **Page jump.** Go to a page directly.
+- `feat` **Build status.** The build status names the file the analysis is in.
+- `feat-fix` **Package completion.** `\usepackage{…}` offers every bundled package during a run.
+- `feat` **Dummy text.** blindtext and lipsum come with the first download.
+- `feat` **Case completion.** Completion prefers the case typed.
+- `feat` **Mix completion.** The color widget's mix field completes color names.
+- `feat` **Word selection.** A drag on the page can start and end inside a word.
+- `feat` **One color menu.** A selection's Color offers what TikZ's does.
+- `feat` **Typed style.** The typing echo follows the style typed at the caret.
+- `feat` **Math conversion.** Math ▸ Selection as text / Back to text / To inline math in the editor's and the page's menu.
+- `feat` **Custom size.** Size ▸ Custom size… asks for any size with its unit.
+- `fix` **Group ends.** Coloring, formatting or resizing a selection that crosses the end of a group no longer breaks the source.
+- `feat` **Math shortcut.** Ctrl/Cmd+M puts a selection into math, or takes it out.
+- `fix` **Probe phase.** The status line says what the probe phase is for.
+- `fix` **Unfetched graphics.** A graphic the playground has not fetched yet no longer makes Insert load graphics.
+- `fix` **Calm typing.** The PDF no longer blanks, dims or loses its layers while you type.
+- `fix` **Unfetched packages.** A package the playground has not fetched yet is preferred to one that rejects the call.
+- `fix` **First list.** The page's first command list after `\` is the right one.
+- `fix` **New paragraphs.** The caret stays in a new paragraph begun by a command.
+- `fix` **Sum glyph.** `\sum` is no longer echoed as a wrong glyph while typing.
+- `fix` **Steady hovers.** Hover cards stay put while a build lands.
+- `feat` **Description lists.** Insert ▸ Lists offers a description list.
+- `fix` **Needed packages.** A figure inserted in the playground loads graphicx, a forest tree loads forest.
+- `perf` **Unchanged rows.** Unchanged Typeset rows are not sent again.
+- `fix` **Long documents.** The playground no longer runs out of memory on very long documents (700+ pages).
+- `fix` **Playground builds.** The playground builds again: the browser build no longer calls native-only process-group and warm-engine code.
+- `feat` **New documents.** Templates and a New document dialog.
+- `perf` **Split transfers.** A big build reaches the page in parts, so a 737-page document lands without stalls.
+- `perf` **Whole books.** Long PDFs keep layers only for the pages in view.
+- `fix` **Style prompt.** The style prompt shows the count per file and up to three places.
+- `fix` **Common commands.** Completion ranks common commands after the document's own uses.
+- `fix` **Teletype typing.** Typed teletype text is drawn in a fixed-width face.
+- `fix` **Visual lines.** In Type mode, Up, Down, Home and End move by visual line.
+- `fix` **Macro edges.** A macro's output edges belong to its call.
+- `fix` **Page inserts.** Insert ▸ Math from the page keeps the caret, and every block builds.
+- `fix` **Page styles.** Header and footer fields show what the page style prints.
+- `fix` **Self-healing start.** A playground that fails to start heals itself.
+- `fix` **Ties and words.** A typed `~` stays a tie, and a double click selects a word.
+- `fix` **Cleared roots.** A root cleared and written again is no longer flagged as a file no root reads.
+- `feat` **Same menus.** Insert, Format, Color, Font and Size menus in the page and the editor alike.
+- `fix` **Library lists.** A widget's package or TikZ library joins the preamble's existing list.
+- `fix` **Narrow toolbar.** The PDF toolbar takes less room.
+- `feat` **Modern tables.** `tblr` and `longtblr` open the table widget and convert to other tables.
+- `fix` **Line spacing.** Text typed into a line re-spaces the whole line.
+- `fix` **Catcode-aware completion.** Completion and command colors follow the catcodes where you type.
+- `fix` **Steady caret.** The page's caret stays on the line you type in.
+- `fix` **Macro punctuation.** Typing after a macro's punctuation no longer draws the comma twice.
+- `fix` **Landing demo.** The landing page's live demo shows the typeset paragraph again.
+- `fix` **Enter after arguments.** Enter at an argument's end starts a paragraph after the command.
+- `fix` **Root preamble.** A widget's write in an `\input` file loads its package in the root document's preamble.
+- `feat` **Reference numbers.** A `\ref`, `\eqref`, `\pageref` or `\cite` typed shows its number at once.
+- `fix` **Page overflow.** Text typed at a full page's foot goes on at the next page's top.
+- `fix` **Formula breaks.** A formula in text breaks after a relation or binary operator.
+- `feat` **Picture typing.** Typing in a TikZ picture draws it at once.
+- `fix` **Prose macros.** Widgets write the document's macros only where the run typeset that text as prose.
+- `fix` **Drawing indent.** A drawing on an indented line is written at that indent.
+- `feat` **Formula bar.** The ∑ toggle in the draw widget opens a formula bar with templates.
+- `fix` **Unedited pictures.** Drawing: an unedited picture stays as it was; the pad takes dots and undo.
+- `fix` **Cell editing.** Table dialog: a double click edits the cell.
+- `fix` **Whole characters.** Backspace, Delete and the arrows move by whole characters.
+- `fix` **Insert place.** Insert menu: a block lands after the math, table or picture the caret is in.
+- `fix` **Table preview.** Table widget: the dialog fits its table, rules line up with the cells.
+- `feat` **Font widget.** Font and size widget.
+- `feat` **Own macros.** Widgets write the document's own LaTeX (`conventions.writing.macros`, off by default).
+- `fix` **Nested cells.** Table dialog: a tabular nested in a cell stays one cell.
 
 ### Build and infrastructure
 
-- `fix` **`satex cache status` no longer says "running" right after the background builder ended.** The builder unlocks its lock file before closing it, so a child process another thread started at that moment cannot hold it.
-- `fix` **Caches are keyed on the build's source digest alone.** The hand-bumped encoding and semantic versions are gone from cache file names, cache files and archives. A change to what a cache holds or how it is stored changes the digest, so no number needs bumping. Caches of an earlier satex are rebuilt once and pruned like any other build's.
-- `feat` **A container image: `docker run --rm -v "$PWD:/work" ghcr.io/eagleoutice/satex lint`.** It holds `satex`, TeX Live with the recommended LaTeX packages, latexmk and the interpreted kernel. Each release publishes it to GHCR. `lsp --host 0.0.0.0 --port 2087` serves the language server from it.
+- `fix` **Cache status.** `satex cache status` no longer says "running" right after the background builder ended.
+- `fix` **Cache keys.** Caches are keyed on the build's source digest alone.
+- `feat` **Container image.** `ghcr.io/eagleoutice/satex` runs satex in Docker.
 
 ## v0.2.5 (2026-11-20)
 
 ### Compile
 
-- `perf` **`satex compile --system satex`: no build when nothing it reads changed.** Each pass records every file the engine opened. The next build compares their contents, the TeX search path and the listings of the directories it looked in, and returns the last result when nothing moved: a 195-page book 59× faster. A preamble the format dump cannot replay (glossaries before cleveref) is read by the run itself, no false `Extra \fi`. `compile.clock` says how often the clock counts (minute, or day when only `\today` reads it). One line on stderr says how many passes ran.
-- `feat` **`satex compile` picks the build system.** `% arara:` runs arara, a `Tectonic.toml` Tectonic, else latexmk or the engine. `--system` or `compile.system` names one (latexmk, arara, tectonic, make, l3build, engine). `--view` opens the PDF in `compile.viewer`.
-- `feat-fix` **CLI: settings found from any directory.** `satex lint -f x.tex` reads every `satex.yaml` above the current directory, not only its own. `--no-config` reads none, also for the project root and l3build settings. A `--filter` on a field no record has errs and names the fields. The texlog format shows the source line at `l.⟨line⟩`, split where the finding is.
-- `perf` **Playground PDF: a warm engine per build.** `satex gui` builds each project in a directory of its own, where the last build left pdfTeX started on its format, waiting to open the main file (`compile.warm`). A body edit of the thesis example builds 1.3× faster, the hello example too. `playground.compile_rest` builds without waiting for the analysis.
-- `perf` **Playground PDF: no build where pdfTeX reads no edit, unchanged pages kept.** An edit inside a comment or of spaces TeX skips keeps the PDF shown, proven by the analysis (`satex/holds`): last key to page 5× faster on the rerun example. A page whose content and resources did not change keeps its image: a word typed in the thesis example redraws 1 page, not 5.
-- `perf` **`satex compile --system satex`: incremental build.** The preamble is dumped once as a format and reused, the engine, BibTeX, Biber and makeindex rerun only on changed input. A body edit of the thesis example in the browser takes 67% less time. The playground's Compile uses it on `satex gui`.
+- `perf` **Skipped builds.** `satex compile --system satex`: no build when nothing it reads changed.
+- `feat` **Build system.** `satex compile` picks the build system.
+- `feat-fix` **Settings lookup.** CLI: settings found from any directory.
+- `perf` **Warm engine.** Playground PDF: a warm engine per build.
+- `perf` **Kept pages.** Playground PDF: no build where pdfTeX reads no edit, unchanged pages kept.
+- `perf` **Incremental build.** `satex compile --system satex`: incremental build.
 
 ### Caches
 
-- `feat` **Cache reports and background setup.** `satex lint`, `query` and `explain` say in one line how many package caches they reused and built (`-v` lists them). `satex cache show` lists a package's cache files, sizes and variants. On first use satex asks to analyze kernels and packages in the background within `limits.cache_size`. `satex cache` shows its state, `satex cache stop` stops it (`cache.background`, `SATEX_NO_SETUP`).
-- `perf` **Smaller, faster package caches.** datatool-base −56%, scrbook −38%, warm glossary replay 20% faster. `satex cache show` breaks bytes down by section.
+- `feat` **Cache reports.** Cache reports and background setup.
+- `perf` **Smaller caches.** Smaller, faster package caches. datatool-base −56%, scrbook −38%, warm glossary replay 20% faster.
 
 ### Lints
 
-- `fix` **A package a fix or an insert loads goes right after `\documentclass` when the document loads none yet**, before the document's own definitions, which a package loaded after them may clash with.
-- `fix` **A package or class analyzed alone is read as a document loads it** (`load.alone`, `article`): `satex -f my.sty lint` runs `\documentclass{article}\usepackage{my}` and an empty body, a class its `\documentclass`. Read by itself the file ran outside every package: no more "Unknown option", "\paperwidth (0.0pt) too short", "xkeyval loaded before \documentclass" or "expl3 syntax is still in force" for todonotes, glossaries, geometry, microtype, biblatex, siunitx. `load.alone: ''` reads the file by itself as before.
-- `fix` **No "recursion that never stops" where the texts do not say so**: a cycle nothing expands is guarded by a test in any of its macros or in one their texts name (hyperref's `\HyPsd@GetTwoBytes`, expl3's `\str_if_eq:nnTF` and `\quark_if_recursion_tail_stop:N`, suffix's `\WithSuffix`). A name is called only where it stands to be expanded: not inside braces, not after `\let` or `\string` (`\global\let\name\relax`), and not as a quark (`\def\q{\q}` that another text holds). Over 220 findings in 17 packages are gone.
-- `fix` **A library's private name is used where a text names it**: a package read alone calls none of its commands, so a private macro counts as used when a public command, a key or a hook names it, also before it is defined, and when a text builds its name (`\csname demo@get@#1\endcsname`, `\use:c { __demo_get_#1:n }`). What is private is `lints.unused-definition.private` (`['@', '__']`): a public expl3 function is other packages' interface. What a public name copies (`\let`, `\cs_new_eq:NN`) is used too. siunitx had 442 "never used", now 3.
-- `fix` **Package and class files get no document-only findings**: `primitive-tex-command`, `unused-package`, `redundant-package-load`, `unused-color`, `unintended-escape` and `clones` are off in the `package`, `class` and `literate` profiles (hyperref.sty alone: 31, 8, 1, 0, 0 and 89 findings). `profiles.package` in `satex.yaml` turns them back on.
-- `fix` **No dead-definition for a definition `\meaning` reads or an empty declaration**: `\def\x{…}\@onelevel@sanitize\x` reads `\x`, and `\newcommand\x{}` before `\def\x#1[#2]{…}` or `\tl_new:N` before `\tl_set:Nn` declares the name.
-- `fix` **No package-load-order finding for a scratch name or an unchanged meaning**: a name the document defines itself (`\@tempa`, `\do`) and one the later package gives the same meaning again (`\Gin@driver` by xcolor and graphics) are no override.
-- `fix` **LuaLaTeX finds a package beside the document from any directory.** `satex -f dir/main.tex lint` gave "`my.sty` is not in this installation" for `dir/my.sty` under LuaTeX: the path `kpse.find_file` returned was read from the document's directory a second time.
-- `fix` **The progress lines are never taller than the terminal.** A frame with more rows than the screen pushed its first row into the scrollback, where the next frame could not overwrite it: "N early findings so far, press l to list them" stayed there once per such frame.
-- `fix` **A definition read before its group closes is not "lost"** (`\begingroup\edef\x{…\endgroup…}\x`): no group-local-definition finding.
-- `fix` **No early "File not found" for an `\input` the installation has**: early findings look the file up in TeX's input path as `\input` does (`hyperref.sty`'s `\input{pd1enc.def}`).
-- `fix` **A `!`, `?` or `.` with no word before it ends no sentence** (`\enquote{! object not found}`): no lowercase-start finding after it.
-- `fix` **No bare-reference finding in a table cell**: a `\ref` in an alignment's cell (by the run's alignment marks: tabular, tblr, any `\halign`) needs no name, the column's header gives it.
-- `fix` **No false "lacks `editor`, required for `@article`" with ACM's bibliography style**: a single field a `.bst` checks inside one branch of an `if$` is no requirement (the branch for an entry without `crossref` still is).
-- `feat-fix` **Table precision with TeX Live 2025.** The `S`-column rule reads siunitx's round mode under its 2025 name too, so rounding columns stay quiet there.
-- `feat-fix` **No false "never defined" after a missing package.** A name a missing or misspelled package would define is a warning that names the missing file, not a certain error: pdflatex stops at the file instead.
-- `feat` **Quick fixes for package, reference and citation errors.** `unresolved-file` deletes the load of a package no installed name is near. `undefined-reference` and `undefined-citation` respell a key one typo off a label or entry. `duplicate-label` renames the later label (unsafe: its references then resolve to the first). The new `missing-bibliography` names the `.bib` files beside the document when citations have no bibliography. A command without its package loads the package most files use that defines it itself (`graphics` for `\includegraphics`, was `chickenize`).
-- `feat` **Quick fixes for TeX errors.** `raised-error` repairs a runaway argument (closed at its line's or paragraph's end), a stray `}`, a missing `$`, an extra or misplaced `&`, a missing `\begin{document}`, a lonely `\item`, a `\\` with no line, a length without unit, a missing `\endcsname`, a group left open at `\right` or `\end` and a double superscript, which satex now raises like TeX. `undefined-control-sequence` respells a near name. A finding can offer several fixes.
-- `feat` **Packages checked like libraries.** Analyzing a `.sty` or `.cls` calls each command it defines on unknown arguments in the document body and reports an error certain for every argument (`package-call-error`).
+- `fix` **First package.** A package a fix loads goes right after `\documentclass` when there is none yet.
+- `fix` **Lone packages.** A package analyzed alone is read like a loaded one.
+- `fix` **Recursion findings.** No "recursion that never stops" where the texts do not say so.
+- `fix` **Private names.** A library's private name is used where a text names it.
+- `fix` **Package findings.** Package and class files get no document-only findings.
+- `fix` **Dead definitions.** No dead-definition for a definition `\meaning` reads or an empty declaration.
+- `fix` **Load order.** No package-load-order finding for a scratch name or an unchanged meaning.
+- `fix` **Local packages.** LuaLaTeX finds a package beside the document from any directory.
+- `fix` **Progress lines.** The progress lines are never taller than the terminal.
+- `fix` **Grouped definitions.** A definition read before its group closes is not "lost".
+- `fix` **Early findings.** No early "File not found" for an `\input` the installation has.
+- `fix` **Sentence ends.** A `!`, `?` or `.` with no word before it ends no sentence.
+- `fix` **Cell references.** No bare-reference finding in a table cell.
+- `fix` **ACM bibliographies.** No false "lacks `editor`, required for `@article`" with ACM's bibliography style.
+- `feat-fix` **Table precision.** Table precision with TeX Live 2025.
+- `feat-fix` **Missing packages.** No false "never defined" after a missing package.
+- `feat` **Package fixes.** Quick fixes for package, reference and citation errors.
+- `feat` **Error fixes.** Quick fixes for TeX errors.
+- `feat` **Package checks.** Packages checked like libraries.
 - `feat` **`misspelled-magic-comment`.** `% !rex program = tex` or `% !TeX progam` is reported early, with a fix to `!TeX` or `program`.
-- `feat` **`low-contrast-color`.** Text below WCAG's 4.5:1 contrast (3:1 for large text) against its background is reported. The fix adjusts your `\definecolor` (`lints.low-contrast-color`).
-- `feat` **`indistinct-colors`.** Colors side by side that look alike under protanopia, deuteranopia or tritanopia are reported. The fix suggests an Okabe-Ito color (`lints.indistinct-colors`).
-- `feat` **Package rules.** `package-load-order` finds a later package that redefines an earlier one's command, the fix moves its `\usepackage` up. `redundant-package-load` deletes a load the class or an earlier package made already. `unknown-package-name` suggests an installed package a letter or two away (`graphix` gives `graphicx`).
-- `feat` **PDF tagging lints and accessibility manager.** With `\DocumentMetadata{tagging=on}`: `tagging-incompatible-package`, `graphic-without-alt`, `pdfua-without-title`, `tagging-without-language`, `metadata-after-class`, `tagging-unsupported-engine`, `tagged-math-without-mathml`. `satex query tagging` lists the setup. "Accessibility…" edits tagging, PDF standard, language, title, alternative texts and table headers (`type_plugins.tagging`).
-- `feat` **Early findings.** Text-only rules report on a sketch before the run: `comment-marker`, `user-pattern`, `clones`, two latexmkrc rules, `duplicate-package`, `unresolved-file`, `missing-graphic`. `satex lint` prints them at once as provisional, the run confirms or retracts each (`lints.early`).
-- `feat` **Overfull preflight.** `overfull-line`, `overfull-box` and `wider-than-line` report pdflatex's `Overfull \hbox` by the same amount. A too wide `\includegraphics` gets the fix `width=\linewidth`.
-- `feat` **Rule metadata.** `satex lint --explain`, `--rules`, `satex query --list`, the editor and the wiki show `since`. Summaries are short, rule numbers never change once released.
-- `feat` **Package augmentations.** Per-package lint knowledge is switchable in `satex.yaml`. siunitx comes first: `inconsistent-precision` reads its rounding of `S` columns.
-- `feat` **Spacing and punctuation fixes.** `primitive-tex-command` rewrites `\vskip` to `\vspace` and `\hskip` to `\hspace`. `command-terminated-space` covers `\TeX file` in TikZ nodes and `\fbox`. `scripts/spacing-sweep.py` checks every spacing fix on real documents. `math-punctuation` handles `$use?$ edge`.
-- `fix` **A `\ref` inside an argument counts, and every cleveref form.** `\ref` in `\footnote`, `\emph`, `\textbf` or `\caption`, and `\cref`, `\Cref`, `\crefrange`, `\labelcref` and lists `a,b` with or without hyperref, mark their labels as used: no false `unused-label`, whose fix would delete them.
-- `fix` **Prose rules skip math, code, keys and URLs.** 37 false positives in 20 rules fixed. A trigger, or the word it is judged by, in `$…$`, `\verb`, `\texttt`, `\url` or a listing is no prose: `?` before `$x$` starts no sentence. `scripts/lint-sweep.py` sets every prose rule's trigger in 23 contexts.
-- `fix` **No findings from a run stopped before the body.** Such a run shows only why it stopped.
+- `feat` **`low-contrast-color`.** Text below WCAG's 4.5:1 contrast (3:1 for large text) against its background is reported.
+- `feat` **`indistinct-colors`.** Colors side by side that look alike under protanopia, deuteranopia or tritanopia are reported.
+- `feat` **Package rules.** `package-load-order` finds a later package that redefines a command.
+- `feat` **Tagging lints.** PDF tagging lints and accessibility manager.
+- `feat` **Early findings.** Text-only rules report before the run.
+- `feat` **Overfull preflight.** Three rules report pdfTeX's overfull boxes by the same amount.
+- `feat` **Rule metadata.** `satex lint --explain`, `--rules`, `satex query --list`, the editor and the wiki show `since`.
+- `feat` **Package augmentations.** Per-package lint knowledge is switchable in `satex.yaml`.
+- `feat` **Spacing fixes.** `primitive-tex-command` rewrites `\vskip` to `\vspace` and `\hskip` to `\hspace`.
+- `fix` **Counted references.** A `\ref` inside an argument counts, and every cleveref form.
+- `fix` **Skipped text.** Prose rules skip math, code, keys and URLs.
+- `fix` **Stopped runs.** No findings from a run stopped before the body.
 
 ### Playground
 
-- `feat-fix` **Tables: nested tables, starred row ends, steady pages.** A tabular inside a cell no longer ends the outer table, so Tab and Enter stay in the right one. `\\*` row ends are read as LaTeX reads them. A column change no longer dims the page after a second build of the same text. A fast width drag stops at the edge instead of keeping an old width.
-- `feat` **Typeset view: TeX's lines.** The Show switch *TeX's lines* breaks each paragraph where the run's own line breaker broke it (the fonts' widths, kerns, ligatures and the document's hyphenation), where all of it is known. `satex query typeset` lists them as `linebreaks`.
-- `feat` **Missing packages in the playground.** The site ships the names every installed package defines (`satex query exports`, a line per file with its names) beside the bundle, so `\toprule` gets the fix `\usepackage{booktabs}` in the browser too.
-- `feat` **Smart wrap.** With `playground.smart_wrap` a line typed past `conventions.lines.length` (0: the document's own wrapped lines, else 80) breaks at its best space: a sentence's end, then after an argument's closing brace, then after a comma, else the last space. Never inside math, an option list, `\verb`, a comment or a verbatim environment. Typing in the editor and Type mode's writes in the PDF and Typeset view wrap alike.
-- `feat` **PDF layers: math, macros, origin kinds, themed legend.** Glue labels read short (`3.33+1.67−1.11pt`, the full spec on hover) and move off other labels and text, else they hide. A math layer tints inline math where SyncTeX records it. A macros layer outlines the text a macro set, its name on hover. The origins layer filters your macros, class, package and kernel macros, generated text (page numbers, dates), arguments and text from elsewhere, in the PDF and the Typeset view alike. The run now names who wrote each library character and marks generated text and math mode in its rows (`satex query typeset`). The Typeset view gets a math layer too, and the PDF's math layer covers display math. Every layer's swatch uses its overlay's colour in light and dark. The layers menu opens over the pages again (the pages covered it).
-- `feat` **Refactor menu.** The editor's context menu and a right click in the PDF or Typeset view offer Refactor: a picture, tabular, forest tree or image wrapped in a centred figure or table (caption with the caret in it, a label from its first words, `alt=` for an image) or unwrapped, math turned inline, display, `equation`, `align` (`&` at each row's first relation), `gather` or `multline` and a grid into a matrix, `array` or `cases` (amsmath loaded in the same undo step), and a selection extracted to a `\newcommand` here or everywhere. Settings → Plugins lists the page actions, refactors and Type mode's typesetting as groups, each switch with a line on what it does.
-- `feat` **Insert from the page.** A right click in the PDF or the Typeset view offers Insert: a figure with an image or a drawing, a table, a bulleted or numbered list, an equation or aligned equations, a section heading, a footnote, a citation or reference, a TikZ picture, a forest tree. It goes after the paragraph clicked, or between paragraphs on empty space. The Type bars' Insert menu offers the same at the caret. The widget opens at once (table, image dialog with alt text, TikZ, forest), the caret waits in the caption, the package is loaded, one undo step (plugin `insert`, Settings → Plugins).
-- `feat` **Work on this in a scratch document.** The editor's context menu, a selection's bubble and a right click on a paragraph, figure, table or equation in the PDF or Typeset view slice it into a scratch document: the root's preamble, the definitions the lines need and the lines, the root while open. Slicing the thesis example's figure takes the run the page has, the scratch document is 31 lines. *Merge back* previews the diff and writes it where it came from in one undo step, a conflict shown when the original changed meanwhile. *Discard* closes it.
-- `feat` **Type mode in the PDF and Typeset views.** On by default: a click puts a caret in the source, a tint shows where text comes from. Text from a macro edits its definition, with Undo and "Type in the argument instead". Enter starts a paragraph, `\` opens completion, `$` starts math (one "math" button: inline at once, display or `align*` from its menu), `x_42` types `x_{42}`. Inline math is written as `\(…\)` (`playground.smart_scripts`, `playground.math_inline`: `\(`, `$` or `auto`). A drag selects words, Ctrl+C copies their source, Home, End, Up and Down follow typeset lines, also in two columns and beamer. A click on a macro's own text (the `\TeX` logo in a `\title`) opens completion at the click with that command first. Words of a stored argument (`\title` set by `\maketitle`) type into that argument. A double click on an image, a table or a drawing (TikZ, `forest`) opens its widget there, in its file, as the editor's lens does; on text it stays two clicks. A `forest` tree shows in the environments layer (its `\end` paired with its `\begin`), and a click on an image above a page's first line no longer opens the header. A click on empty page space puts the caret at the nearest sensible place: past a line's end at that end, between paragraphs or under a heading a new paragraph (a faint caret shows where it starts, the first key writes the blank line). The live preview keeps a macro's output on the row typed after it (`about \model{} here`) and sets text typed after a display (`\]`) on its own row, not over the next paragraph; typing in a paragraph after an unbuilt edit in another keeps that paragraph's words; a page landing under typed text no longer crossfades the old page over it; origin tints hide while the pages lag instead of landing on another row; in the Typeset view a word typed after a clicked word's punctuation shows at once without overwriting that word, and a caret stays (faded) where no row places it; a seeded fuzzer (`doc/site/e2e/fuzz`) checks these after every random key, click and view switch. The editor's caret follows text typed in the pages. A build waits while a command name is half typed (1.5 s at most), and a build of a half name shows no error banner. The caret stays put when a build lands: text typed in a command's argument or after a declaration (`\textbf{…}`, `{\bfseries …}`) previews in the font the build set such text in, an environment's name typed never shows as words, typing into a paragraph's first word keeps its row, a font's subset tag (`BXLKFT+CMR10`) no longer reads as bold, and the Typeset view shows every place typed since its run. An environment taken from the list writes the package it needs (`align`), and the caret moves with the text that load shifts (the next key was lost to "The text changed: click the word again"). Enter right after `\begin` takes it as Tab does. Ctrl+Enter writes one forced line break `\\` and builds nothing. Enter right after a complete name that takes nothing more (`\noindent`) is a new paragraph, not the list's item. A typed `\\` breaks the echoed row there, so the words after it no longer stand on the row typed in until the build lands.
-- `feat` **Type mode reaches generated and special text.** A contents entry without a short title gets one ("Heading too" offers the heading the same text). List headings, caption labels and other names (`Contents`, `Figure`) rename through a preamble `\renewcommand`, in `\captions<language>` under babel. A click on dot leaders offers no dots, wider or closer dots, or no page numbers. Typing into an undecided choice (`[not]` of `\tleapy`) edits the definition that spells it, a click on `⟨?⟩` explains the unknown value. Listings, `verbatim`, `minted`, `\verb` and `\lstinline` take characters as they are. A printed `\ref` or `\cite` opens a fuzzy-searched list of labels and citations and writes the chosen key. A forest node's text in the PDF types into its brackets. An upper-cased title block (amsart's `\MakeUppercase`) types into its lower-case source, a title's footnote (`\thanks`, amsart's `\date`) places its words, and a click right after an edit or a file switch waits for that text's analysis instead of refusing the word.
-- `feat` **Tables in Type mode.** Tab and Shift+Tab move between cells, Enter adds a row, typeset cells get TeX's padding. Hovering shows column letters and widths. Dragging a column edge in the PDF or the table widget writes `p{…}`, keeping `c`/`r` alignment, snapped to 0.5 mm or `\linewidth` shares, as one undo step. The table widget's selection tools sit in their own row above the grid. A column's menu sets its width (natural, 2–4 cm or a share of `\linewidth`) beside its alignment.
-- `feat` **TikZ nodes: type, drag, snap, shape.** A node's text types again and the drag starts at its frame (or with Alt). A drag writes the new `at (x,y)`, an `xshift`/`yshift` for a placed node or `pos=` for a path label, on a 1 mm grid with a ghost showing the coordinates. Drags snap to other nodes with guide lines and equal gaps (Shift: off). A drag writes the node beside its nearest node by default (`right=of a`, `below right=1cm and 2cm of a`), loading `positioning` in the same undo step; Alt keeps a fixed `at (x,y)`, Ctrl puts the node's centre on the picture's grid. Nodes placed from a dragged node move along (their ghosts too); a click on the grip's lock unlocks it, and then they keep their place by shifts in the same undo step. A right click in the PDF or the Typeset view opens grouped menus from page action plugins, each switched in the Playground settings. A node offers Edit text first (a double click edits it too), 15 shapes with their libraries, style (colors from the document with a mixer, line width, corners, dash, opacity, sizes), text color and size, rotation (a handle turns it in 15° steps, the picture turns too) and arrange (front, back, duplicate, delete, a new edge to the next node clicked). A path offers arrow tips, style, straight, right-angle and bent routing, angles and looseness, and labels with their place, side and slope. Forest nodes and table columns use the same menus. Lengths written by drags, the drawing canvas, table widths and the page dialog follow the unit and decimals the picture or document already uses, else `conventions.lengths`. Typeset sketches fit each text in its node and type into it. Typeset sketches set all their texts at one size and tint filled shapes. Typeset sketches draw `forest` trees (and pictures other environments' code draws), set each node's text where the run put its box, and use the run's fill and stroke colours. A drag loads `positioning` also when another file of the workspace loads it (the check read every open example, the build stopped at `1.45cm of d`). A submenu stays while the pointer moves over its row (it was built anew on each move). A drag's or a menu's write ends a typing caret (its echo showed the wrong text, `h=10mm` for `TinyNet2`), and typing into a node's text echoes in the node (it echoed the picture's code as prose). Arrow tips: Start and End submenus pick each end on its own from TikZ's and arrows.meta's tips (the document's own under More), each drawn by TeX beside its name, with open, round and reversed variants; arrows.meta is loaded when needed, and a tip is written after a style that brings one (`[flow, <->]`: `[<->, flow]` kept the style's tip). A path glows under the pointer with grips on its bend points: a drag or a double click on a segment adds one (`-- (x,y) --` in the picture's units, `|-` or `-|` at a corner of its ends), a grip drags it, its menu removes it or makes the path a curve through it (`to[out=…, in=…]`). Show grid (in the menu, or the button by a node's frame) lays a grid over one picture in its own units with labelled axes; Ctrl snaps node and bend point drags to it. A minipage, `\parbox`, `\makebox`, `\framebox`, `\resizebox` or `\includegraphics[width=]` gets a width grip in the PDF; Ctrl snaps to ¼ ⅓ ½ ⅔ ¾ of the line, a width the document uses, or the 5 mm grid. Style menus offer the document's named styles with the file and line that define them and the comment above. A path drawn with a style's tip (`flow/.style={-Stealth}`) ticks that tip, marked "From style flow". A menu write that leaves a node or path with the keys a document style holds names the style instead (`-Stealth, thick` becomes `flow`). The grid stays on its picture while text above it changes. Forest nodes show + buttons for a child or a sibling on hover, in the PDF and the Typeset view, and a handle that drags a subtree before, after or under another node. A plain tree becomes a feature model from its menu, and a feature model's menu sets its look in its `\forestset` styles: level and sibling distance, growing down or right with matching edge anchors, arrow ends, and how far group arcs bend. A menu write the language server refuses without a note now says so.
-- `feat` **Optional words read inline.** An undecided macro that sets a word or nothing shows as "is [not] a leap year", with a hover that says why.
-- `feat` **Layers menu.** The Typeset view has the PDF view's layers button and menu instead of its chips row, with the same double-click toggle-all. The glue layer shows stretched glue at both ends of a line, such as `\centering`'s skips. The menu wraps and the Typeset view starts with `maybe` off. Index terms show as small marks. Two page breaks at one line show as one. Its bar's buttons and menus share the PDF bar's height and font (22–23 px mixed → 25.6 px). A narrow PDF bar (the PDF beside the editor) shows Layers and Fold as icons, so the build's state reads "6 pages · the…" instead of "6…". Contents lines set their page number on the line, not 6 px above it. A section's contents line sets its page number at the right edge too. Another file's paragraphs take no extra rail, so a click that opens that file moves no text sideways (9 px before). View, Colours sets how the pages look, kept per viewer and site theme: Original, Invert, Dark paper (the default in a dark theme: lightness flipped, hues kept, raster images shown as they are), Dim or Sepia. Overlays (tints, caret, highlights, chips) take the colours that read on each page's paper as shown, a `\pagecolor` page too. The PDF's follow highlight is a faint tint behind the cursor line's words, fading once the cursor rests. It framed the line box to the right margin and lit the footer's page number, and it stayed after a Type caret, a view change or a file switch.
-- `feat` **Cards, hovers and go-to.** Resting on a finding shows its message over the rule's full card (explanation, number, category, severity, fix kind, since). Resting on a finding's gutter marker shows its card with the fixes, a click opens it in the Findings panel. The type card shows the hovered type with parents and children, rule explanations link, since badges link to the changelog, hovers show a body as TeX prints it (`type_plugins.pretty.enabled`, off by default). A definition lookup shows each target's code with its line marked, on hover or arrow keys. Go to definition, Find references and the definition history share one Navigate group. Go to definition on a citation opens its `.bib` entry, not the `.bbl` the build wrote, and a `\def` shown in a listing or other verbatim text is neither a definition nor a use. A hover asked during a run says it waits for the run instead of showing nothing. Findings and widget marks share one gutter column, a finding's marker shown on its line.
-- `feat` **Definition history as a timeline.** Each definition is a dot on one line, the one in force filled, undone ones dashed. A macro in a body opens its own history in place.
-- `feat` **Settings: YAML as YAML.** The YAML tab and the export write block lists, nested maps, unquoted text and folded long text. Search and `@changed` work there (hits with their parent keys, Enter and Shift+Enter jump). Settings open folded with counts, plugins sit in categories, search finds values, cache rows fold to their files. The first group of a tab and groups with changes start open. Editor, delay, widget, Type, Typeset, PDF and tip settings are keys under `playground:`, carried by a shared link.
-- `feat` **Status line and run stats.** The run pop-up is one two-column list of label and value rows. Slowest files, busiest lines, lint rules and load fold as rows of the same list, file times marked as carried over from the cold run. The status line is one thin row with a 2px bar and fixed slots. It shows how incremental a run was: line N → end, its own steps against a full run's, and the time (`satex/runInfo`). Tips name a key, command or setting. Package fetching no longer holds it at "Fetching 9 packages", the offline copy is opt-in, a first compile names each phase with its size. On phones the time shrinks to fit the row. The status text keeps room for a few words with an ellipsis, the pills and the time give way, a narrow row keeps the pills' counts, never a cut word. It names every wait: a question the language server is on past 400 ms ("Listing the commands in force, then analyzing thesis.tex…"), a run the page did not start, each phase in words with its file and line ("Analyzing the document · chapter.tex:33") and the build run ("run 2") when the share starts again. The first run's line no longer says "Ready" while it works, and its end no longer repeats "3 packages fetched". The phone's bottom tabs share one size and spacing. The Findings count holds every file's findings once the first run ends (the thesis example showed 2 of 11 until the next edit). Stop shows once a run lasts 0.6 s and fits the row: typing no longer flashes it or moves the bar by 1 px. Short of room, the steps and time give way before the status text. The status text has a fixed slot and digits one width: the pills no longer shift as it changes (typing CLS 0.009 → 0.002). In the preamble the line shows the time spent, not a time left (a trace said 5 → 25 s left and took 6 s). The cache table is drawn only while open (about 100 hidden rows were rebuilt per run).
-- `feat` **Examples reset on a new build.** Edits to the examples made on an older build are cleared once, with the note "Examples reset for the new build" and an Undo reset button. Settings and uploads stay.
-- `feat` **Set the root.** A file's or tab's menu sets the root, a tab marks it, the example keeps it, and `% !TeX root = …` is honoured. A new file typed as `x.tex` is no longer named `x.tex.tex`. A LaTeX file uploaded onto a root without a class (a plain TeX example) becomes the root, with its engine. Uploaded images show in the file tree and can be deleted there.
-- `feat` **Tree widget: form layout and feature models.** The tree dialog lays out as a form (labels in one column, a row of actions), and add child, add sibling, move, delete and outline edits write brackets as the tree spaces them. A feature-model preset marks nodes mandatory or optional and abstract, groups alternative or or, lists cross-tree constraints below, and writes its `\forestset` styles (forest and TikZ only). Example `feature-model.tex`. A form taller than the dialog scrolls under its footer, Apply stays in sight. Widget fields and segmented buttons are as tall as the buttons beside them (four heights in the TikZ toolbar → one). Picking the feature-model preset shows its look in the preview at once. Undo and redo sit in every widget's header, as in the table (the tree had them in its footer, the drawing in its toolbar). Managers show one primary button per entry and drop the kind column when every entry has the same kind (a cut `\newgloss…` chip in each row). The trace's JSON and CSV exports wait for the steps.
-- `feat` **Circuit widget.** "Edit circuit…" edits a `circuitikz` environment on a grid (parts, wires, labels) and adds `\usepackage{circuitikz}`. "New circuit…" starts one on a blank line.
-- `feat` **Page layout.** The Page tab sets page numbering per part, restyles chapter to subsubsection headings (KOMA-Script or titlesec, named style sets), page color, columns and binding. Clicking a page number in the PDF or a page break in the Typeset view opens it with the numbering in force there. A click in a page's header or footer types into the text the document writes there, else opens the header and footer at that field. With no header package the fields stand ready: the first text typed loads fancyhdr. Margin presets (2, 2.5, 3 cm, centered) and DIV presets for KOMA classes. The note above the page says in short sentences what Apply adds. In Type mode a click in the footer puts a caret in that cell, the page number too. The first key writes the footer with fancyhdr (scrlayer-scrpage for KOMA classes), the page number and title pages kept, in one undo step with a note. Backspace takes the page number whole. The Typeset view draws each break's footer and next header the same way.
-- `feat` **Page and Typeset facts.** The page view names the paper from the class's own options (`letterpaper` without geometry, also in the browser), says whether tagging is on and the tagging status of geometry, typearea, fancyhdr and scrlayer-scrpage, and what the page style in force prints in its header and footer (plain: the page number in the foot's centre, fancyhdr: its fields). Typeset rows carry `\parindent` and whether each paragraph was indented (not after a heading or `\noindent`; not known under tagging's fake spaces). The Typeset view's Show, paragraph indent switch now works, and the Page layout widget shows the paper by name (letter paper was "custom"), the header tab what the style in force prints, and a note when an edit would load a package that is not tagging-compatible.
-- `feat` **Completion finds by what a name is.** `\usepackage{…}`, `\documentclass{…}`, `\cite{…}` and `\ref{…}` show each item's catalogue line, citation author, year and title, or label target, searchable with typos forgiven (`\usepackage{network}` offers tikz-network). The language server does the same. Commands such as `\emph` come with braces, `\textbf` too (a robust command reads what its partner reads), also from the list kept during a run, which now carries each command's arguments (`args`: `m`, `som`), so the caret lands in the first argument and Tab moves to the next. Each command shows a one-line description from its manual or source comment, in the editor and in Type mode. In math (`$…$`, `\(…\)`, `\[…\]`, a math environment) math commands come first, each with its symbol drawn beside it (∑, α, ≤, a over b): `\sum` in `\(…\)` offered `\NeedsDocumentMetadata` first and lacked `\sum` (`completion.math_depth`, `completion.math_environments`). Names of packages not loaded yet are offered below those in scope, from the installation's index of what each package defines: `\begin{tikzpic` offers `tikzpicture` "(adds \usepackage{tikz})", and taking it writes the load in the same undo step (`completion.unloaded`, `completion.unloaded_min`). An item's extra edits are applied when taken, so `-Kite` adds `\usetikzlibrary{arrows.meta}` (it was dropped). Taking a command whose caret lands in its braces opens that argument's completion (`\usepackage{` packages, `\begin{` environments, `\input{` files). A node name shows its content and line (`{Henlo} · line 18`), not `pgf@sh@ns@…`. A tip, shape or pattern the run has not drawn (a library not loaded yet, `-Kite`) shows TeX's own picture from previews.json. In a TikZ path the node list opens by itself after `--`, `-|`, `|-` and `of `, and a `.` after a node's name asks for its anchors. In Type mode, taking `\usepackage` or `\begin` opens the list of its argument there. A TikZ or forest option list offers the document's own styles first, "style (defined in main.tex:4)", with the comment above the definition. Linked `\begin`/`\end` boxes go once the caret leaves the name (they grew over the environment's lines and stayed, or paired a `\begin` with another environment's `\end`). A `}` typed before a `}` that already closes the line steps over it, and a completed environment name takes the `}` after the caret along: `\end{tabular}}` and `\begin{tikzpicture}}` no longer appear. `\gls{…}` offers the glossary entries, its glslink keys only inside `[…]`. After a whole control symbol (`\\`, `\,`) no longer name is typed: Enter writes a new line (`\\` Enter at a row's end wrote `\greet`). The server's order (`sortText`) is compared by code point: `\begin{cent` Tab took `centernss` of struktex, a package not loaded, before `center`. The index of what packages define now holds environments made with `\newenvironment{…}` and the like, learned from runs with their `\end…` partner: `\begin{alig` offers `align` with `\usepackage{amsmath}` (it came with the obsolete amstex). Right after `\\` the list offers the forced line break `\\` itself, in the language server too.
-- `feat` **Preview cache contents.** The previews.json row counts its arrow tips, patterns and shapes, and shows each kind as a grid.
-- `feat` **PDF column menu: a paragraph's alignment.** A `p`, `m`, `b` or `X` column can be justified, left, centered or right (`>{\raggedright\arraybackslash}` and the like), the current one checked. The menu, the width drag and the table widget write the column spec in one way, loading `array` where it is needed.
-- `feat` **PDF column spacing.** The column menu sets the table's `\tabcolsep` (`\arraycolsep` in an `array`), kept local to the table, or back to the document's value read from the run. The knob under each gap between columns drags it. With Shift it drags that gap alone, as `@{\hspace{…}}`.
-- `feat-fix` **Typing in the PDF: keys land at once, in the right place and font.** A key reaches the editor in the same frame (it was behind the check), a heading click types the long title, a caption or listing click lands in it, the echo uses the page's embedded font (width 0.57–0.66 → 0.98–1.0) and wraps at the line. The caret follows the source offset on each new build, sits on a glyph boundary measured from the page's pixels at any zoom, and the view stays put when a line moves to the next page. Over 300 keys across a page break, caret jumps went from 60 to 4 and the longest stall from 5 keys to 3. The PDF no longer dims or flickers, the wait bar and slice badge no longer push pages down, origin tints match between PDF and Typeset (per glyph, back after typing in the PDF), and prose typing opens no completion. A word selection dragged on the page goes with one Backspace or Delete, or a typed character replaces it, as one gated edit, painted over before the rebuild. The echo's size is fitted to the page's own word width (within 5%), a file included with `\input` echoes in the page's font and wraps at the line, and rows the echo adds push the text below down instead of covering it. A click on inline math before a display formula (`$n$`) places the caret, and so does a click in a display (`equation`, an `align` row). A contents entry keeps the caret on its own row, a click by a footnote mark lands in the footnote, typing in a footnote echoes there (not after the text's line), a centered row (a caption, a TikZ node) stays centered while typed into, and the echo wraps at the line's width, not at the paragraph's widest row, from the margin. Letters the page's embedded font subset lacks are measured at that font's width, so a landing build no longer moves the text (bold and heading jumps of 7 px gone); a contents line's fill takes up what is typed; a click in the space after a word types after it, before a command that follows (`Inside \texttt{…}`); a listing's caret keeps its column; typing at a new paragraph's start echoes on its row. Typing on after Enter at a paragraph's end keeps the echo in order with math as math once a build sets the empty paragraph (it drew the sentence over its row's start, `\(x_{42}\)` as `(x42)`). A build that lands right after Enter no longer echoes the rest of the file as prose (a TikZ picture's code), and a build sends the editor's text, never the text keys still queued would leave. A first click on a macro's output waits for a run under way (it was refused as "code satex cannot place" after 10 s), and "Type in the argument instead" shows only for a macro with parameters (not for `\model{}`). While a macro's definition is typed into, the other words of its row move as the page's own pixels (inline math stayed no math, `x42`). The echo re-flows the paragraph as you type: overflow runs on through its rows (macro output such as `[1]` moved along, no longer dropped), a deletion takes words up, never across a `\par` or `\\` (a title page's centered title stays centered), rows past the text area's foot (the run's `\textheight` and the lengths above it, no longer guessed from the page number) go on at the top of the next page's and push its text down (a deletion pulls it back up), header and footer staying, its line breaks TeX's own: the run's Knuth–Plass breaker over the run's TFM widths, ligatures, kerns, parameters and hyphenation patterns (`satex/break`, `satex/hyphenate`, switched by `plugins.typeset`; the thesis example and hyphenated test paragraphs break exactly as pdfTeX did), asked while a run goes on and used with its words' TeX widths under `playground.tex_breaks` (off by default; ligature-heavy typing landed with a 45 px jump, now none), else the echo's own total fit (Knuth and Plass, the font's interword glue and space factors: an untouched paragraph comes back where pdfTeX set it, within a third of a point), Enter starts a paragraph with the page's own indent and gap, and an echo draw costs 1.5–2 ms (p95 2–5 ms, was 3–5 and 7–17 ms). The page typed on keeps its echo until typing rests for 400 ms and while the build lacks a key and a newer one is coming, then crossfades in 120 ms. The Type button reads "Typing" and the pages get a thin accent frame while a caret is in them; Esc ends it. Typed math shows as math before the build lands, laid out by TeX's math rules from the font parameters (one layout, `mathlayout.ts`, whose script and spacing values the Typeset view shares): scripts raised and lowered by the sup and sub shifts and stacked, `\sum`, `\lim`, `\max` with limits in display and beside inline, `\limits`/`\nolimits`, tall integrals, `\frac`, `\dfrac`, `\tfrac`, `\binom`, `\sqrt[n]{}`, `\left…\right` and `\big` delimiters sized to their body, accents and over- and underlines, `\text`, `\mathbf`, `\mathcal`, `\mathbb`, operator names, matrices, `cases` and `align` rows as grids, and TeX's spaces between atom classes; display math stands centered on a row of its own, the paragraph pushed down. Typing `x_i^2` writes `x_{i}^{2}` (was `x_{i^{2}}`), `\sum_{i=1}^n` writes `\sum_{i=1}^{n}` (was `\sum_{{i=1}}`) and `\lim_{n\to\infty}` closes its group (was `\infty\}`). After a display formula a landing build keeps the caret after the word typed (it jumped 231 px to the word before the display) and the pages no longer scroll by 51–61 px while the formula's rows are echoed; right after a display's closer the caret stands at the formula's end (it jumped 96 px), a display after an empty row takes TeX's short skip, and relation signs keep Computer Modern's width. The echo no longer drops a row's words after a \TeX logo ("TeXbook [2] come first. Section 1 says why," in the thesis) nor the words before a row's first source word. In the Typeset view a subscript and superscript stand stacked and scripts have no operator spaces. The glyphs come from the page's own math fonts where it has them, else from Latin Modern at the page's x-height; the landed build puts the word after a formula within 1 px of the preview, and the preview costs 0.07 ms a key. Overlays (tints, chips, layers, caret, echo) show only over a page whose image is drawn: a page pdf.js fails to draw is tried three times and keeps no tint over a blank page. Type-mode e2e 2/23 → 46/52 pass. In the Typeset view, words typed after a space stay beside the clicked word ("Inside quickly" showed "quickly"), the caret no longer jumps back to the word's start on a space, and a click that opens an `\input` file keeps the clicked paragraph where it was on screen (it jumped 30 px). A Type-mode click between lines or in the margin says "No text here. Click a word to type". Ctrl+Backspace and Ctrl+Delete take a whole word (they took one letter). Completion after `\` opens however fast you type, and Tab or Enter pressed before the list shows waits for it (`\emp` Tab gave `\empQuokka`, now `\emph{Quokka}`): the first key typed into a field replaces its hint (`\emph{arg}`). A title page (`report`, `book`, KOMA, beamer) types into `\title` and `\author` instead of opening the page layout widget. A build from the cache no longer leaves its pages undrawn. A widget's write, a rename or a completion sends the text first, so the server never refuses it as "a place outside the text". A selection dragged over a word the paragraph spells again (alike sentences on one source line) takes that word, not the first one, and still types after a build lands. A key in the PDF costs 5–9 ms (was 10–20 ms): the source editor's cursor follows the caret once typing rests. In the source editor Tab takes the completion, also right after `\emp` before the list shows (it moved the focus away and the next keys were lost). The echo paints over the old row in the page's own paper and ink, sampled around it (a `\pagecolor`, a `\colorbox`, coloured text, every page colour mode), under the overlays: origin tints, the follow highlight and layer marks stay over the typed row and move with its words (a white band hid them), and the tints keep the built text's places while the pages lag. A paragraph typed at the document's end no longer echoes `document` of `\end{document}` after the caret, a word the page's font subset lacks a letter of is drawn whole in Latin Modern at the page's x-height ("suCh", "thiS" mixed two fonts and sizes), caret keys never change what is shown (an arrow re-spliced the typed text: "suir<e? I am not suir<e"), and a click after a glyph a macro's body sets past its argument (the `!` of `\greet{world}`) types after the call (it typed into the argument). In the Typeset view Enter shows a new row with the caret, and a paragraph typed after the clicked one gets its own row (it replaced "is" in the row above). A new paragraph typed above a TikZ picture pushes the picture down on every key until the build lands (a page drawn again kept the push off-page: the rows were drawn over the picture for 0.2–2.6 s). A row the echo adds takes the ink and paper of its paragraph's row (the new line after Enter was drawn in the picture's accent blue).
-- `perf` **A typed word reruns its paragraph, not the rest.** After an edit the run resumes at the edited line, also inside an `\\include`d chapter, and takes the last run's rest where the states meet again: every name that run read is bound as before, every file it read is unchanged. A 12-chapter report: −95% per edit, 2.5k of 3.1M steps. A 1080M-step thesis does not meet yet (numbers typed by unknown digits are still named by absolute step): an edit resumes at its line, 1.3–1.7× faster. New `limits.checkpoint_*` settings.
-- `fix` **A page menu between paragraphs names the right line.** Below a table it named a row inside the tabular; it names the line the new paragraph goes after.
-- `fix` **"Link copied" only when it was.** Copy link, Copy link to this line and a setting's link say "copied" once the clipboard took it; a browser that refuses shows the link to copy by hand (they said "copied" anyway).
-- `fix` **The Insert button says all it inserts.** Its tooltip named only math; it lists figures, tables, lists, headings, notes, citations and pictures too.
-- `fix` **A click on an image is the image's.** Type mode took the text inside an included graphic (example-image's "Image") for a word and said "Not typed here"; a click there now says to double-click for the image widget.
-- `fix` **Find references only where there are some.** The editor's context menu offers it on a command, a label or a key, not on a plain word (it said "No references found").
-- `fix` **Menus give the focus back.** After a row of the editor's context menu or a page menu (a prompt such as Extract to \newcommand, a node's text, a color) the focus returns to where it was, the editor or the Type caret, instead of nowhere.
-- `fix` **Keys go on after a rename.** Enter or Escape in the rename box (F2) gives the focus back to the editor; the next keys went nowhere.
-- `fix` **A widget that waited for the analysis says when it found nothing.** "Opening once the analysis is done…" ended in silence when the run then found no table or figure at the place; it now says so.
-- `fix` **Insert at the caret never splits a macro's argument.** A table, figure, list or equation chosen from the Insert menu while the caret is inside a group (`\greet{wo|rld}`) goes after the line the group closes on, and its widget opens; it was written into the argument and broke the document.
-- `fix` **Ctrl+Z works where you edit from the page.** At the Type caret in the PDF or Typeset view, after a menu edit (a node's text, an insert) or a finding's fix, Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo in the editor (they did nothing), and the caret keeps typing where the undo left it.
-- `fix` **A picture or list is not called a paragraph.** A right click on a block that is one environment (a TikZ picture, a list, a tabular on lines of its own) names it ("Work on this tikzpicture in a scratch document") and no longer offers a footnote or citation at its end.
-- `fix` **A click on a line number keeps the keys in the editor.** The caret goes to that line's start; the focus stayed on the editor's scroller and the next keys went nowhere.
-- `fix` **Keys work after closing a dialog opened from the overflow menu.** Settings, Library and the other dialogs opened from the editor bar's ⋯ menu gave the focus to nothing on close; the editor takes it.
-- `fix` **An edit a later line reads again is run.** A run resumed before an edited file was opened could take the last run's rest, with the file's old text.
-- `fix` **Extract to \newcommand loads no package.** A write that defines the name it uses (an extract, a pasted definition) no longer loads a package defining the same name (`\nd` loaded cclicenses, which then clashed).
-- `fix` **Every uncited bibliography entry is reported.** They stood at the one `\bibliography` and only the first was named; now one finding lists them all, and its fix deletes them.
-- `perf` **The editor menu opens without waiting for a rename plan.** prepareRename answers from the name under the cursor (thesis label: 2.7× faster natively); the sites are found on rename.
-- `perf` **Edits, typing and completion keep up.** Edit → findings −55% on a small hyperref document, −32% on the thesis example. Steps per body edit 415k → 85k (−80%), a state copy −80%, debounce −67%. Thesis example edit to run and Typeset view −96%, an edit right after load waited behind the command list asked after every run (now asked at the first `\` and after a run only while it answers within 1 s): typing → findings 9× faster on the thesis example, an edited row in the browser −87 to −94%. The command list a `\` completes from 100× faster and −67% in size (lean `scope`: name, tag, shape, package; usage and docs built only for the shown items). A file switch no longer leaves the status line on "Analyzing". Opening the trace 23× faster (it runs from the open run's last checkpoint before the traced line), each traced call showing its own definition and arguments. A package bundle landing keeps the checkpoints whose lookups it leaves alone: the rerun after it 7.7× faster on the thesis example instead of the whole preamble. A run with nothing to do no longer sends the page into a loop of re-analyses. Key to new page about 0.4 s on a short document and 0.5 to 0.6 s on 100 pages. Source editor key → paint p95 104 → 40 ms, long tasks while typing 21 → 0, dropped frames 202 → 1. The completion list follows each letter 90 → 20 ms and asks the server again only in a new place or a cut-short list. A return visit to the thesis example fetches the packages its last run lacked before the first run: first findings 10.0 → 7.3 s (−27%). The browser's TeX keeps the files no host has (`.vf` probes, `lstlang0.sty`), so a warm Compile at load asks no host: 4.0 → 1.2–1.5 s (−65%). A first visit fetches the bundles the site's build saw an example read, so its first run is its only one: thesis first findings 13.4 → 9.2–10.1 s (−28%). A first Compile fetches the TeX files the analysis saw side by side, while the engine downloads: 8.7 → 2.0–2.6 s (−73%), the preamble's format 6.0 → 0.4 s. The command list completion reads takes 11 → 5.7 s (−48%) on the thesis example. The dependency graph may now hold 1M vertices (was 400k): the large theses no longer cut it, at the same peak memory.
-- `perf` **`cargo playground` shows a change fast.** First pass after a Rust change 10:00 → 0:07 (−99%): file listings, the bundle, kernel caches, rule facts and symbols come from the last build until the second pass remakes them. Full result after a Rust change 24:44 → 5:43 (−77%), a CSS change 6:42 → 2:37 (−61%) on 4 cores. Satex builds once.
-- `perf` **An edit in an included file runs once.** The outline answers from the edit's run, resumed from a checkpoint, instead of running the preamble again.
-- `fix` **A fix in another file shows where it went.** Applying a finding's fix that edits only another file of the project opens that file at the edit (the caret stayed at the top) and the note names the file.
-- `fix` **A finding held back while typing comes back.** A finding at the caret waits while its word is typed; it now shows once typing pauses (a `%` typed and erased before `\newcommand{\section}` lost the finding until the next edit).
-- `fix` **Notes in the playground say what they should.** A waiting note ("Opening once the analysis is done…", "Slicing…", a TikZ edge prompt) ends without hiding a failure said meanwhile, and a wait that found nothing no longer leaves its note up. Error notes start with a capital, and a fix's name shows its code without backticks ("Applied: delete lamport94").
-- `fix` **Table edits load their packages and say when the build fails.** The table widget's booktabs conversion, a merge over rows, cell colours and X columns load booktabs, multirow, colortbl or tabularx in the same undo step when the run lacks them (also in the browser, without the package index). After a column drag in the PDF the pages stay at the table while the builds land (they jumped to the editor's cursor). A build that fails after a widget changed a table says so above the table, and whether the error was there before the change (`Too many }'s at line 12`).
-- `fix` **A single click never opens the Page layout widget.** In the PDF and the Typeset view a click in a margin, the header or footer band or on a page number places the caret in Type mode, else does nothing. A double click there opens the widget on the matching tab (margins, header and footer, page numbers).
-- `fix` **Typeset sketches show whole texts and solid arrow tips.** The sketch's view grows to every node text and frame (`\node at (0,0) {Henlo}` showed "nlo"), a text the run put by its box starts at its point, and an arrow tip (`-Kite`) is solid ink, not a faint tint.
-- `fix` **KOMA-Script classes in the page widget.** A class typed in the editor is read from the run again once its package arrives, so headers, footers and margins of a `scrartcl`, `scrreprt` or `scrbook` document use KOMA-Script's commands.
-- `fix` **Type mode keeps the source's structure.** One check gates every keystroke: braces, command names, environments, math, comments and verbatim stay intact, Enter in a title is refused (Shift+Enter breaks the line), `\` then `[` or `(` opens a formula with its closer, `\begin{name}` then Enter writes its `\end{name}` with the caret between, Backspace after a formula's `\)` takes its last character (a formula of one character whole) and Delete before `\(` its first, contents entries edit their short title, a failed build shows its first TeX error with Undo. Enter at a source line's end, Backspace after a closing `$` and Delete before an opening one work, a command's `[…]` option stays with its command and its argument, and a forest node dragged beside the root stays. A fuzz test checks 48,506 edits. The old code broke 3,669 of its 9,600 key runs, in 8 classes. The playground's unit tests (117, under 4 s) live in themed `doc/site/tests/*.test.mjs` with seeded property tests of the gate, the forest, table and page models.
-- `fix` **Macro text in TikZ nodes is tinted.** Letters a macro sets from code outside your files (`\TeX` in a node) are tinted as macro text. In Type mode a click on them opens the completion at the macro's call.
-- `fix` **Tables in the views.** The PDF's column chips show each `l`/`c`/`r` column's width from its cells, one chip per column above it, alignment choices behind its ⋯, applied like typing on press (the old page and chips stay undimmed, one swap when the build lands), and a click on a width handle no longer writes a `p{…}`. A cell's `|` is drawn on the cell's edge so rules line up. No blank row 0 shows after `\end{document}`. The + and − buttons are round and never clipped. `\ref` and `\cite` an earlier .aux decides read `reference x` or `citation key`. A table whose package calls `\@array` by another name gets "Edit table…".
-- `fix` **Completions and hovers during a run.** A list or card held back by a running check opens once the answer comes, while the cursor or pointer stays. A completion asked while a run holds the worker answers at once from the lists the last run left (the commands, environments, labels, citations, keys), in the source editor and in Type mode: Tab and Enter take the shown item without waiting (`\emp` Tab gave `\empQuokka` while a run went on), and the keys after them never queue behind it. Once the run ends the open list takes the server's items, its selection kept. The PDF view's column query no longer restarts the run it is asked during: each run started the next, so the worker was never free and the lists were never asked. A widget asked during a run opens when the run is in or a phase without one ends; with nothing running it says so, so "Opening once the analysis is done…" never stays up.
-- `fix` **Each file keeps its undo history** when you switch between files.
-- `fix` **Fix all edits every file it needs.** A fix that loads a package (`\Cref` needs cleveref) edits the preamble too.
-- `fix` **The outline numbers appendix chapters A, B, …** as LaTeX does.
-- `fix` **Console and links.** The console names `satex`, not `this.program`, and a link to an example the build lacks says so.
-- `fix` **Keys layer follows the shown project.** A failed or outdated query for labels, references and citations is asked again, and another project's keys never stay on the pages.
-- `fix` **Compile beside the analysis.** The PDF pane says when an analysis runs alongside a build. The browser's TeX builds again. A build's success pulse plays only on a shown panel. A PDF that was built but does not open says why (a refused fetch, a damaged file) instead of a bare "No pages". The first Compile or Ctrl+S turns on the automatic compile, unless a delay or off was chosen in its menu or in Settings; while the PDF tab is hidden it waits, and builds once the tab shows. A build of an older text says so: its error banner and the bar's error count read "of an older text" until the next build (an align error stayed at a line that is a tabular now), and a failed build is never kept as the PDF of an edited text. A hover card answered while a run went on is asked again when the run ends (`\toprule` stayed "not reached by the analysis" after booktabs was loaded).
-- `fix` **Numbers, colors and expl3 names highlighted whole.** `0.05pt`, `-3.5pt`, `2fill` and each number of `(2.75,-1.5)`, `.5` or `1e3` are one number token (`(2` and `.75` were split), a word like `0B3D91` none, `\dim_eval:n` and `\l_tmpa_dim` one command. A color's text is one color token with its swatch: a used name or mix (`accent!8`, with the mixed color) and a definition's spec (`0B3D91`, `0.1,0.2,0.3`), whose swatch opens the color widget. Soft wrap never breaks inside a control sequence (`\(`) or a short math run. Gutter marks stand on their line's first row at every font size (a wrapped line put them between two lines).
-- `fix` **Final page hints win.** Preview rows never replace the final rows of the same text, so page hints match the finished run.
-- `fix` **Trace panes.** The input pane grows with its tokens instead of scrolling, and thin scroll bars keep the corners round.
-- `fix` **Explain and rename at `\begin`.** They take that command.
-- `fix` **Crash recovery.** A crashed, hung or out-of-memory analyzer restarts by itself with the open files, root, settings and typed text, its last findings dimmed until fresh ones arrive, and one line says how long the restart took (1.2–4 s). Three crashes in a minute stop it with Restart and Report (copies the crash log). A crashed browser pdfTeX restarts and builds once more. A failed start keeps drafts, settings and layout and clears caches only when one is the cause.
-- `fix` **Column chips show for a pointer at rest.** Hovering a table in the PDF before its columns are known shows the chips once they arrive, without another move.
-- `fix` **Typeset sketches keep node texts off their edges.** A node text without a frame is fitted between the edges on its row: `\TeX{} file` was struck through by its arrow.
-- `fix` **The status line keeps the run's state readable.** Short of room, the last run's stats shorten first. The busy status showed only "An…".
-- `fix` **View bars look alike.** Layers, Show, Type, Insert, View and the view menu share one outline. The accent marks only what is on, the Typeset view's Type toggle as the PDF view's.
-- `fix` **Table widget: a row rule ends at the table's edge.** It ran past the last column.
-- `fix` **PDF table columns as wide as their widest cell.** An `l`, `c` or `r` column's box and handle count every row's cells, short rows too. Before, they took only the rows that fill every column.
-- `fix` **Table widget: column fields stay put.** A click in a column's `>{…}` field keeps the caret where it was pressed and shows no cell toolbar. Typing there keeps the focus. The `>{…}` shows on its column, no longer as a chip in the first row's cell.
-- `fix` **Table widget: type into any cell.** A short row's missing cells show as empty cells. Typing into one adds the row's `&` separators, and none are added while it stays empty. A selected cell keeps the keys after the widget redraws.
-- `fix` **The trace opens without a stray focus ring** around its title.
-- `test` **Browser tests of the playground in the repository.** The scenarios of typing, titles, math, clicks, widgets, completion, double clicks, the footer, the follow mark, page colours, TikZ menus and crash recovery live in `doc/site/e2e`, one per behavior. `scripts/e2e.sh quick` runs the push check in about five minutes, `full` every scenario, `perf` the timing bounds. Known reds are listed with an owner in `known-red.json`.
+- `feat-fix` **Steady tables.** Tables: nested tables, starred row ends, steady pages.
+- `feat` **Typeset lines.** Typeset view: TeX's lines.
+- `feat` **Missing packages.** Missing packages in the playground.
+- `feat` **Smart wrap.** With `playground.smart_wrap` a long line breaks at its best space.
+- `feat` **PDF layers.** PDF layers: math, macros, origin kinds, themed legend.
+- `feat` **Refactor menu.** The menu wraps figures, converts math and tables, and extracts commands.
+- `feat` **Page inserts.** Insert from the page.
+- `feat` **Scratch documents.** Work on this in a scratch document.
+- `feat` **Type mode.** Type mode in the PDF and Typeset views.
+- `feat` **Generated text.** Type mode reaches generated and special text.
+- `feat` **Table typing.** Tab and Shift+Tab move between cells, Enter adds a row, typeset cells get TeX's padding.
+- `feat` **TikZ nodes.** A node's text types again and the drag starts at its frame (or with Alt).
+- `feat` **Optional words.** An undecided word shows as "is [not] a leap year".
+- `feat` **Layers menu.** The Typeset view has the PDF view's layers menu.
+- `feat` **Cards and hovers.** Resting on a finding shows the rule's full card.
+- `feat` **Definition timeline.** Each definition is a dot on one line, the one in force filled, undone ones dashed.
+- `feat` **YAML settings.** The YAML tab and the export write block lists, nested maps, unquoted text and folded long text.
+- `feat` **Status line.** The run pop-up is one two-column list of label and value rows.
+- `feat` **Example resets.** Examples reset on a new build.
+- `feat` **Set the root.** A file's menu sets the root.
+- `feat` **Tree widget.** Tree widget: form layout and feature models.
+- `feat` **Circuit widget.** Edits a `circuitikz` environment on a grid.
+- `feat` **Page layout.** The Page tab sets numbering, headings, color, columns and binding.
+- `feat` **Page facts.** Page and Typeset facts.
+- `feat` **Kind completion.** Completion finds by what a name is.
+- `feat` **Preview cache contents.** The cache row counts its arrow tips, patterns and shapes.
+- `feat` **Column alignment.** PDF column menu: a paragraph's alignment.
+- `feat` **PDF column spacing.** The column menu sets the table's `\tabcolsep`.
+- `feat-fix` **Typing in PDFs.** Typing in the PDF: keys land at once, in the right place and font.
+- `perf` **Paragraph reruns.** A typed word reruns its paragraph, not the rest.
+- `fix` **Page menu.** A page menu between paragraphs names the right line.
+- `fix` **Copied links.** "Link copied" only when it was.
+- `fix` **Insert button.** The Insert button says all it inserts.
+- `fix` **Image clicks.** A click on an image is the image's.
+- `fix` **Find references.** Find references only where there are some.
+- `fix` **Menu focus.** Menus give the focus back.
+- `fix` **Rename focus.** Enter or Escape in the rename box returns to the editor.
+- `fix` **Empty widgets.** A widget that waited for the analysis says when it found nothing.
+- `fix` **Argument inserts.** Insert at the caret never splits a macro's argument.
+- `fix` **Page undo.** Ctrl+Z works where you edit from the page.
+- `fix` **Right names.** A picture or list is not called a paragraph.
+- `fix` **Line clicks.** A click on a line number keeps the keys in the editor.
+- `fix` **Dialog focus.** Keys work after closing a dialog opened from the overflow menu.
+- `fix` **Read again.** An edit a later line reads again is run.
+- `fix` **Extracted commands.** Extract to \newcommand loads no package.
+- `fix` **Uncited entries.** Every uncited bibliography entry is reported.
+- `perf` **Quick menu.** The editor menu opens without waiting for a rename plan.
+- `perf` **Quick editing.** Edit → findings −55% on a small hyperref document, −32% on the thesis example.
+- `perf` **Fast rebuilds.** `cargo playground` shows a change fast.
+- `perf` **Included files.** An edit in an included file runs once.
+- `fix` **Remote fixes.** A fix in another file shows where it went.
+- `fix` **Held findings.** A finding held back while typing comes back.
+- `fix` **Clear notes.** Notes in the playground say what they should.
+- `fix` **Table packages.** Table edits load their packages and say when the build fails.
+- `fix` **Single clicks.** A single click never opens the Page layout widget.
+- `fix` **Whole sketches.** Typeset sketches show whole texts and solid arrow tips.
+- `fix` **KOMA-Script pages.** KOMA-Script classes in the page widget.
+- `fix` **Kept structure.** Type mode keeps the source's structure.
+- `fix` **Node macros.** Macro text in TikZ nodes is tinted.
+- `fix` **Table views.** Tables in the views.
+- `fix` **Busy hovers.** A held list or card opens once the answer comes.
+- `fix` **Undo history.** Each file keeps its undo history when you switch between files.
+- `fix` **Fix all.** Fix all edits every file it needs.
+- `fix` **Appendix outline.** The outline numbers appendix chapters A, B, ….
+- `fix` **Console and links.** The console names `satex`, not `this.program`.
+- `fix` **Keys layer.** Keys layer follows the shown project.
+- `fix` **Parallel compile.** The PDF pane says when an analysis runs alongside a build.
+- `fix` **Whole tokens.** Numbers, colors and expl3 names highlighted whole.
+- `fix` **Page hints.** Preview rows never replace the final rows of the same text.
+- `fix` **Trace panes.** The input pane grows with its tokens.
+- `fix` **Environment names.** Explain and rename at `\begin`.
+- `fix` **Crash recovery.** A crashed analyzer restarts by itself with the open files and text.
+- `fix` **Column chips.** Column chips show for a pointer at rest.
+- `fix` **Sketch texts.** Typeset sketches keep node texts off their edges.
+- `fix` **Readable status.** The status line keeps the run's state readable.
+- `fix` **View bars.** Layers, Show, Type, Insert, View and the view menu share one outline.
+- `fix` **Row rules.** Table widget: a row rule ends at the table's edge.
+- `fix` **Column widths.** PDF table columns as wide as their widest cell.
+- `fix` **Column fields.** Table widget: column fields stay put.
+- `fix` **Cell typing.** A short row's missing cells show as empty cells.
+- `fix` **Trace focus.** The trace opens without a stray focus ring around its title.
+- `test` **Browser tests.** Browser tests of the playground in the repository.
 
 ### VS Code
 
-- `perf` **Requests no longer queue behind each other.** A request the server holds until the run ends (code actions, asked on each cursor move) held every one after it: hover, completion and "Open widget" waited for the whole run. Each request is answered on its own. Widgets, colors, inlay hints, lenses and links answer from the last finished run during a run. Hovers computed ahead wait until typing pauses. Thesis example while typing: completion p50 2.5× faster, idle completion 23×, idle hover 17×.
-- `fix` **"Open widget", dialogs and "Show caches" answer during a run.** The widget list and the cache list show at once and fill when the server answers. A dialog whose request fails says the server did not answer instead of doing nothing.
+- `perf` **Parallel requests.** Requests no longer queue behind each other.
+- `fix` **Open dialogs.** "Open widget", dialogs and "Show caches" answer during a run.
 
 ### CLI
 
-- `fix` **`satex new` freezes the provider's fetched files** (`project.frozen` in the new `satex.yaml`): findings inside `acl.sty` or `neurips_2025.sty` are not the project's.
-- `fix` **The verdict names where the run gave up.** `satex lint` says "incomplete" with the first places instead of "complete".
-- `fix` **One rule for the input.** An empty stdin (`</dev/null`) reads the folder's root documents, `-f -` reads stdin, an open stdin says so on stderr. `satex cache` never reads stdin.
-- `fix` **A lint filter on a field no finding has says so.** `satex lint --filter rule=…` names the fields (`code=unused-label`) instead of printing "no findings".
-- `fix` **Flags and config.** `--format` is checked everywhere. `satex gui` passes `--set` and `--config` on. A broken `satex.yaml` is named once by full path.
-- `fix` **Columns after a non-ASCII letter.** Under pdfTeX a column counts bytes. The terminal view now marks the right characters, GitHub annotations and SARIF count characters, and `missing-nonbreaking-space` finds `Grüße \ref{a}`.
-- `fix` **CSV and Markdown findings carry line and column.** They named the file only.
-- `fix` **Query arguments are checked first.** `satex query nosuch`, `query options` without `--for` and a misplaced `--text`, `--for` or `--prefix` fail before the document is read. `query --list` shows what each query is about.
-- `fix` **`satex explain` answers for a name nothing defines.** It said nothing.
-- `fix` **An installed graphic is no early `missing-graphic`.** The early pass searches TeX's input path, as graphics does (`example-image` of mwe).
-- `fix` **Counts read in the singular.** `preamble-cost` and `clones` said "1 packages" and "1 parameters".
-- `fix` **Pages only some paths ship read `maybe`.** `query typeset` marks such rows `maybe` and counts later pages from one less.
+- `fix` **Frozen templates.** `satex new` freezes the provider's fetched files.
+- `fix` **Run verdict.** The verdict names where the run gave up.
+- `fix` **Input rule.** An empty stdin reads the folder's root documents.
+- `fix` **Unknown filters.** A lint filter on a field no finding has says so.
+- `fix` **Flags and config.** `--format` is checked everywhere.
+- `fix` **Column numbers.** Under pdfTeX a column counts bytes.
+- `fix` **Line and column.** CSV and Markdown findings carry line and column.
+- `fix` **Query arguments.** Query arguments are checked first.
+- `fix` **Undefined names.** `satex explain` answers for a name nothing defines.
+- `fix` **Installed graphics.** An installed graphic is no early `missing-graphic`.
+- `fix` **Singular counts.** Counts read in the singular.
+- `fix` **Possible pages.** Pages only some paths ship read `maybe`.
 
 ### Site and docs
 
-- `feat-fix` **Site scripts type-check clean.** The Pages build's type-check passes again, and CI and the pre-push hook now run it on every push.
-- `feat` **Landing page.** A typing animation shows the Type mode and becomes the live editor on click. In "Try it here" a click on a word of the typeset text puts a caret there and keys write into the source, with the playground's Type rules. Showcase cards turn in a carousel on a ring, a card every 8 s, each frame hugging its capture, phones keep the stacked grid. Hovering the version shows the build time to the minute. The typing demo is taken again with today's toolbar and a drawn mouse pointer: a sentence typed into the page, Enter for a new paragraph, a macro's output retyped so its definition and every use change, then a TikZ node dragged beside its neighbour (`right=1.45cm of d`, `positioning` loaded), a node's text edited after a double click, and a node switched to a circle from the Shape group of its right-click menu. Inline math shows the completion list in math with its symbols (∑ next to `\sum`, accepted, then `_{i}`). It ends on a small table: a cell typed into on the page (`base` → `baseline`), the first column's edge dragged wider (`l` → `p{2.15cm}`), and the second column switched from right to centered in its chip menu (`{p{2.15cm}c}`), 34–36 s in all. The build takes the demo again when its entry, its example or the playground's code change, as the other captures, running `satex-playground --dev` for it when that binary stands beside `--satex` (a full build, not `--fast`). The window's bar is one slim row with the "Click to type yourself" button at its right. Its TikZ figure has three rounded nodes tinted in the site's accent with Stealth arrows. Short compiles show no wait bar over the page. The Settings card shows one crisp dialog that fills it.
-- `feat` **"Fix an error" clip.** The landing page and the lints wiki show an unclosed `\textbf{`: the hover card's fix closes it and the PDF builds.
-- `feat` **A fuller thesis example.** Title page, table of contents, lists of figures and tables, short titles and captions, equations with `\eqref` and an `align`.
-- `perf` **Faster site builds and showcase recordings.** Up to 6 browsers record in parallel (was 3), one per two idle cores and 3 GB. A recording waits until the analysis rests, not a fixed pause, and a wait that fails says what the page was doing. Package manuals are mined once per package folder (about 330 → 150 runs), so the slowest run, on one beamer part, is gone.
-- `fix` **Landing page polish.** The typing demo loops over its first frame, keeps the clip's aspect ratio and wraps lines so its editor never scrolls sideways. Sentences fade in at one steady pace without reflow. The live window draws no inner border, the front card is redrawn at its scale once the ring rests.
-- `fix` **Dialog and settings polish.** Tabs, plugin cards and buttons share one flat hover, no card edge is cut, the footer's controls sit flush right. A list with its details stacks only when the dialog itself is too narrow. Small buttons, toolbar pills and selects share one height (`--btn-h-sm`), a dialog's close button matches its header icons (`--btn-h`), the same icon and title in every dialog. Closing a widget without an edit never asks to discard (the Page layout widget asked after its first draw). While it asks, closing again (the X, or Esc twice) discards. Enter in a one-line field applies. A dialog opens with its first field focused. The phone library puts each description on its own line.
-- `docs` **The license joins the rotating claims.** One hero claim says SaTeX is open source under the MIT license, the footer links the license, and the hero keeps its four buttons.
-- `docs` **Plainer docs and a clearer front page.** Guide, wiki and README use plain words, the lint page shows each rule's `S` or `U` badge. The front page explains why satex interprets the code, names the MIT license and the flowR inspiration (not used, not required).
+- `feat-fix` **Site scripts.** The Pages build's type-check passes again.
+- `feat` **Landing page.** A typing animation shows the Type mode and becomes the live editor on click.
+- `feat` **Demo clip.** A clip shows an unclosed `\textbf{` being fixed.
+- `feat` **Thesis example.** A fuller thesis example.
+- `perf` **Faster builds.** Up to 6 browsers record in parallel (was 3), one per two idle cores and 3 GB.
+- `fix` **Landing page polish.** The typing demo keeps its size and wraps its lines.
+- `fix` **Dialog polish.** Tabs, plugin cards and buttons share one flat hover.
+- `docs` **License claim.** The license joins the rotating claims.
+- `docs` **Plainer docs.** Plainer docs and a clearer front page.
 
 ### Analysis
 
-- `feat-fix` **No false certain errors from guesses inside unknown text.** A split that assumes where a delimiter lies inside unknown text marks its arms as approximated, so an error there is possible, not certain (a false `missing number` before `\include`). An argument that ends inside one of several known texts keeps no delimiter (false "extra }" and "paragraph ended" on tagged graphics). A run served from the kernel cache counts the same uses as the run that built it. A register write whose number a line-budget cut dropped is skipped, as the cut assumes, instead of making every count register unknown: the result no longer depends on the order satex tries the texts of an unknown.
-- `perf` **Leaner checkpoints, honest stats.** A checkpoint shares the expansion sites instead of copying them: −6% peak memory on a 40-page document. `--stats` names the tokens replayed from caches apart from those run. A `--stats` run starts from the last build's own files too (the thesis example 3 runs → 1), and a run stopped by `limits.memory` is not stored.
-- `feat` **Manuals for TikZ, pgf, primitives and more packages.** Hovers and Explain show pgf's manual, the pdfTeX manual, TeX by Topic and package docs in more formats (`docCommand`, `\DescribeMacro`, `desc` blocks, tcolorbox, enumitem, titlesec, xstring). Set by `docs.named_environments` and `docs.usage_blocks`.
-- `feat-fix` **Option completion in listings and floats.** A body's `\csname lstlisting@\endcsname` is a call in the call graph, so `\begin{lstlisting}[` completes listings' keys. A float's `[…]` offers the placement letters not yet typed.
-- `perf` **Faster cold runs of the examples.** The kernel cache loads into one name table (format phase −32% on every run). The tagging check reads the installation's roots from the cache instead of starting `kpsewhich` (slides example lint 5× faster). A document color finds its `\definecolor` call through an index instead of a scan of every expansion, quadratic under beamer themes. CPU per `satex lint`: hello −28%, chapter −18%, slides −17%, thesis −8%, same findings.
-- `perf` **Box sizes for OpenType fonts.** XeTeX and LuaTeX text in a font loaded by file (`[lmroman10-regular]:…`) is measured from the font: advances, `GPOS` kerns, `liga` ligatures and glyph boxes, rounded as each engine rounds. Shaping satex does not follow keeps an interval, never a wrong size. TikZ under XeTeX no longer forks on unknown node sizes: the drawing example reaches its end instead of the time limit, over 79× faster, 21.9k → 204 forks; the thesis example over 55× faster, now with pdfTeX's findings; a two-node MWE 22× faster where it hit the step limit, 7k → 0 forks. LuaTeX: luaotfload's fonts exist and have their `\fontdimen`s, and `\pdfextension` (pgf's literals) adds no size, so the drawing example over 41× faster (25.5k → 214 forks), the MWE 3.4k → 8 forks.
-- `perf` **Edits in a long thesis resume closer.** A thesis whose saved states for reruns were thinned to two late ones by the memory budget ran from the first line again for every typed word: the states where the document begins now always stay (outside `limits.checkpoint_memory`), so a body edit resumes at `\begin{document}` at the latest (a 1080M-step thesis, first edit in a chapter −21% under load). After an edit, the first lines past the next two pages it ships keep a state, so the next edit there can meet the last run a page on, also once the edited chapter is read. Opening another file of the document no longer reruns it (over 14× faster).
-- `perf` **Checkpoints within a memory budget.** Each saved state for reruns copied the graph, facts and sites anew, over half of a long thesis's memory. `limits.checkpoint_memory` (1 GiB) bounds them together: a 200k-line thesis peaks 24% lower, same findings.
-- `perf` **Far fewer path splits.** Four pgfmath divides 803 → 439 splits (−45%). l3fp over an aux position 112.6k → 104 splits, −98% time. Tagged `\maketitle` and tables −98% time. xcolor mix 88 → 4 splits (−95%).
-- `perf` **Faster steps and long documents.** Figure-heavy documents save up to 25% of the time, other documents about 7%. 1000-page article −34%, 1000-page scrbook −26%, tikz_200 peak memory −11%. A 20k-line paragraph −33%, 1e5 `\loop` steps −19%. Same steps and findings.
-- `perf` **Kept call effects.** Calls of 200 steps or more replay when arguments and state match (`limits.call_memo_steps`, 0 turns it off, `limits.call_memo_verify: 1` checks each replay).
-- `fix` **Control characters have LaTeX's category codes.** `^^@` is invalid, `^^L` and the other control characters are active, as latex.ltx sets them. They read as INITEX's before.
-- `fix` **A runaway's paragraph fix stops before a heading.** A command the run saw end a paragraph (`\section`, through `\@startsection`'s `\par`) ends the argument's reach like `\par`.
-- `fix` **No certain error from a split satex made.** A library error in a nested step of a path that took an arm over unknown text is possible, not certain (`\include` of a chapter whose `.aux` a cut left unknown).
-- `fix` **Files a shell program may write.** A `\write18` program that names no output file may write any file: minted's `latexminted` config may exist, and no later error is certain. Its "executable is not installed" error was certain before.
-- `fix` **A document started from its own dumped preamble.** `%&own` in `own.tex` reads the file once, which gives the state the format and mylatexformat's skip of its preamble give. The second `\documentclass` raised an error before.
-- `fix` **Errors met while expanding or computing.** An undefined name inside `\edef`, `\message` or any expanding scan is reported like one the stomach meets. A call that does not match its parameter text is "Use of `\a` doesn't match its definition" and is dropped with the token (tex.web § 398), so expl3's expandable errors (`\fp_eval:n{(-8)^(1/3)}`) are findings. "Arithmetic overflow" (`\numexpr`, `\multiply`, `\divide` by zero), "Number too big", "Dimension too large" and "Improper `\spacefactor`" are raised as TeX's errors.
-- `fix` **A prefix on one arm of an undecided conditional.** `\ifnum… \global\fi \count2=5` applied `\global` (or `\long`, `\protected`) on both arms after the join at `\fi`. Paths with different pending prefixes now stay apart until the assignment took them.
-- `fix` **`\prevgraf` and `\deadcycles`.** `\prevgraf` is the vertical list's own: a `\vbox`, insertion or alignment starts at 0 and gives the outer count back (tex.web § 216). `\deadcycles` is 1 to `\maxdeadcycles` after an output run and 0 after a `\shipout`, no longer 0 for certain. A rule on the page waits on the contribution list like glue, so `\pagetotal` right after `\hrule` is the page before it.
-- `fix` **`\lastbox` takes a plain box after `\unvbox`.** A list's box keeps whether it is an hbox or a vbox, also in a box register, so `\lastbox` takes it back as TeX does (tex.web § 1080). It was void, and a document's check for that raised a false error. An item that may be a box is never read as no box.
-- `fix` **A possible error of the document is reported.** A TeX error the document's own text raises on one of several paths, such as a stray `}` inside an undecided `\ifnum`, is a warning "TeX may raise it". It was dropped. Library code stays assumed to compile.
-- `fix` **An edit is read anew when a run resumes.** A rerun resumed from a checkpoint taken inside the edited line kept the part read before, so `\usetikzlibrary` typed letter by letter read as `\use` with the rest set as text. A begun line now counts whole when a checkpoint is checked.
-- `fix` **Every TeX error of the document is reported.** `Missing number` after `\count1=`, `A <box> was supposed to be here`, `Missing { inserted`, `Extra \endgroup`, `Missing \right. inserted`, `Parameters must be numbered consecutively`, `Bad character code` and `Misplaced \noalign` were found but never shown, or hidden by a style note at the same place. `\begin{itemize}` ended by `\end{enumerate}` is an error, as in LaTeX. So is a class or package not found where the installation's files are all listed (the playground, fetching packages as named, keeps it a warning), and a `\usepackage` after `\begin{document}` is one error finding.
-- `fix` **Numbered `align` runs to the end.** `\lastbox` after `\unvbox` takes back the box the list ended with, and what is left of an alignment row keeps its cells, so amsmath measures every column. A numbered `align` no longer marked the run incomplete with "Missing number" in amsmath.
-- `fix` **A `#` with no parameter stays a `#`.** `\def\b{#1}` in a macro without parameters keeps the character, as TeX does. It leaked as an empty token, and KOMA's `\Ifiscount` expanded it forever: a thesis loading tocbasic, cut at the time limit before, reaches its end over 5× faster.
-- `fix` **Build files give no entries or pictures.** The `.aux` read back no longer makes `\contentsline` arguments index entries, and `.ind`/`.bbl` environments no longer show as empty pictures.
-- `fix` **A stray `#` in a definition is reported there.** `\def\ck#1{The year # is}` now gives TeX's "Illegal parameter number in definition" at the `#`, not only the later error at the use.
-- `fix` **`limits.memory` counts what the process really holds.** The XeTeX thesis example peaked at over twice its memory limit and was cut, it now reaches its end with 85% less. Allocator overhead and resident memory count, and a loop under undecided conditionals no longer keeps every macro body it built.
-- `fix` **No false errors from a joined property list.** A list linked on one path and flat on the other is read as one form per path: `\prop_gput:Nnn` into it raised "Paragraph ended before \__prop_pop_linked_prev:w" and "Argument has an extra }", 2 false errors → 0.
-- `fix` **Loops over unknown text end.** A loop that walks unknown text without forking (l3prop's clear loop over a joined property list, lthooks at `\begin{document}` after beamer's templates) is cut after `limits.widen_after` rounds: its line 100M+ → 0.6M steps, beamer's internals cold reach their end over 50× faster instead of the time limit.
-- `fix` **Runs no longer stall or loop.** Joining and resuming waiting paths counts against `limits.walk_per_step`, so such a line is cut and reported instead of running for minutes. Fixed: `\DocumentMetadata` with graphicx at `\begin{document}`, `\@tryfcolumn` recursing 512 deep, `\clearnotecolumns`, captions looking endless at shipout, tcolorbox drawing code cut as a loop. A run waits at most `limits.lock_seconds` (60 s) for another build, then builds itself, and never waits on a lock it holds (chemfig's `\input chemfig.tex`).
-- `fix` **pgfmath, stack and unknown-number precision.** Negative and positive parses stay apart, summaries no longer replace calls that rewrite a name they read and keep no text of other arguments (a false missing-number on a beamer title page), pgfmath stacks pop cleanly. TikZ bends to unknown width raise no false missing `\endcsname`, a signed random count now reaches the end, and TikZ pictures of unknown size end again.
-- `fix` **Text colors after an early character.** Later text and page colors reach the Typeset view and color lints.
-- `fix` **Sizes in math and on the page.** Big operators, delimiters, accents and scripts pick the right variant and size (the sample paper breaks its pages where pdflatex does). Displays add skips, so a here-float after one lands on its page.
+- `feat-fix` **Unknown text.** No false certain errors from guesses inside unknown text.
+- `perf` **Leaner checkpoints.** Checkpoints share the expansion sites: −6% peak memory.
+- `feat` **More manuals.** Manuals for TikZ, pgf, primitives and more packages.
+- `feat-fix` **Option completion.** `\begin{lstlisting}[` completes listings' keys.
+- `perf` **Cold runs.** The kernel cache loads into one name table (format phase −32% on every run).
+- `perf` **OpenType boxes.** Box sizes for OpenType fonts.
+- `perf` **Closer resumes.** Edits in a long thesis resume closer.
+- `perf` **Bounded checkpoints.** Saved states no longer copy the whole graph.
+- `perf` **Fewer splits.** l3fp over an aux position: −98% time.
+- `perf` **Faster steps.** Faster steps and long documents.
+- `perf` **Kept call effects.** Long calls replay when arguments and state match.
+- `fix` **Control characters.** `^^@` is invalid, `^^L` and the other control characters are active, as latex.ltx sets them.
+- `fix` **Runaway fix.** A runaway's paragraph fix stops before a heading.
+- `fix` **Split errors.** No certain error from a split satex made.
+- `fix` **Shell files.** Files a shell program may write.
+- `fix` **Dumped preambles.** A document started from its own dumped preamble.
+- `fix` **Expansion errors.** An undefined name inside `\edef` is reported.
+- `fix` **Conditional prefixes.** A prefix on one arm of an undecided conditional.
+- `fix` **Paragraph counters.** `\prevgraf` belongs to its own vertical list.
+- `fix` **Last box.** `\lastbox` takes a plain box after `\unvbox`.
+- `fix` **Possible errors.** A possible error of the document is reported.
+- `fix` **Fresh edits.** An edit is read anew when a run resumes.
+- `fix` **Every error.** Every TeX error of the document is reported.
+- `fix` **Numbered alignments.** Numbered `align` runs to the end.
+- `fix` **Stray parameters.** A `#` with no parameter stays a `#`.
+- `fix` **Build files.** Build files give no entries or pictures.
+- `fix` **Definition errors.** A stray `#` in a definition is reported there.
+- `fix` **Real memory.** `limits.memory` counts what the process really holds.
+- `fix` **Property lists.** No false errors from a joined property list.
+- `fix` **Ending loops.** Loops over unknown text end.
+- `fix` **No stalls.** Runs no longer stall or loop.
+- `fix` **Number precision.** pgfmath, stack and unknown-number precision.
+- `fix` **Text colors.** Later text and page colors reach the Typeset view and color lints.
+- `fix` **Math sizes.** Sizes in math and on the page.
 
 ## v0.2.4 (2026-11-15)
 
 ### Lints
 
-- `feat` **Four new lints for references and sentences.** `bare-reference` (S059) flags a `\ref` with no name before it. `reference-name-mismatch` (C054) flags a name that belongs to another kind than the label, such as "Figure" before a table. `doubled-punctuation` (S060) flags two punctuation marks in a row. `sentence-capital` (S061) flags a sentence that starts with a lowercase letter. [#44](https://github.com/EagleoutIce/satex-analyzer/pull/44)
+- `feat` **New lints.** Four new lints for references and sentences. [#44](https://github.com/EagleoutIce/satex-analyzer/pull/44)
 
 ### Site and docs
 
-- `feat` **Links to showcase entries.** Each entry on the front page has an anchor, such as `#shot-table`, and its title links to it. Opening the link scrolls to the entry and turns the card ring to it. [#44](https://github.com/EagleoutIce/satex-analyzer/pull/44)
+- `feat` **Showcase links.** Each entry on the front page has an anchor, such as `#shot-table`. [#44](https://github.com/EagleoutIce/satex-analyzer/pull/44)
 
 ### Build and infrastructure
 
-- `perf` **Benchmark results for 0.2.3.** The benchmark page shows the 0.2.3 release. [`bcf2cf4`](https://github.com/EagleoutIce/satex-analyzer/commit/bcf2cf4)
+- `perf` **Benchmark results.** The benchmark page shows the 0.2.3 release. [`bcf2cf4`](https://github.com/EagleoutIce/satex-analyzer/commit/bcf2cf4)
 
 ### Analysis
 
-- `perf` **Faster analysis.** Fewer copies and lookups in hot paths: deferred writes, recent-write lookups, token counting, definition comparison, font lookup and widening. [#44](https://github.com/EagleoutIce/satex-analyzer/pull/44)
+- `perf` **Faster analysis.** Fewer copies and lookups in hot paths. [#44](https://github.com/EagleoutIce/satex-analyzer/pull/44)
 
 ## v0.2.3 (2026-11-13)
 
 ### Playground
 
-- `feat` **Trace steps show the text set so far.** After an `\else`, for example, you see what that branch typeset (`Hello, abab`). `satex trace` reports it as `set_so_far`. [`b92d718`](https://github.com/EagleoutIce/satex-analyzer/commit/b92d718)
-- `fix` **The definition history is back.** Its dialog opened empty in the playground and in VS Code. [`0ddb302`](https://github.com/EagleoutIce/satex-analyzer/commit/0ddb302)
+- `feat` **Trace text.** Trace steps show the text set so far. [`b92d718`](https://github.com/EagleoutIce/satex-analyzer/commit/b92d718)
+- `fix` **Definition history.** Its dialog opened empty in the playground and in VS Code. [`0ddb302`](https://github.com/EagleoutIce/satex-analyzer/commit/0ddb302)
 
 ### VS Code
 
-- `fix` **The server starts in devcontainers and WSL.** Without a systemd user session the server failed with "Failed to connect to user scope bus" and the log showed only `write EPIPE`. The extension now caps memory with `ulimit -d` there, or runs without a hard cap. [`786e1e0`](https://github.com/EagleoutIce/satex-analyzer/commit/786e1e0) [`3f34cf0`](https://github.com/EagleoutIce/satex-analyzer/commit/3f34cf0)
-- `fix` **Start problems are explained.** If `satex.path` or the bundled binary cannot run (wrong C library, musl, missing executable bit), the next binary is tried. A server that stops is reported with its reason and buttons to download satex, set the path, show the output or restart. [`786e1e0`](https://github.com/EagleoutIce/satex-analyzer/commit/786e1e0) [`3f34cf0`](https://github.com/EagleoutIce/satex-analyzer/commit/3f34cf0)
-- `fix` **The Windows package is published again.** Packaging failed on Windows, so 0.2.1 and 0.2.2 shipped no Windows extension. [`802cbdf`](https://github.com/EagleoutIce/satex-analyzer/commit/802cbdf)
+- `fix` **Devcontainers.** The server starts in devcontainers and WSL. [`786e1e0`](https://github.com/EagleoutIce/satex-analyzer/commit/786e1e0) [`3f34cf0`](https://github.com/EagleoutIce/satex-analyzer/commit/3f34cf0)
+- `fix` **Start problems.** If one binary cannot run, the next is tried. [`786e1e0`](https://github.com/EagleoutIce/satex-analyzer/commit/786e1e0) [`3f34cf0`](https://github.com/EagleoutIce/satex-analyzer/commit/3f34cf0)
+- `fix` **Windows package.** The Windows package is published again. [`802cbdf`](https://github.com/EagleoutIce/satex-analyzer/commit/802cbdf)
 
 ### Site and docs
 
-- `docs` **Fairer benchmark comparisons.** Charts and deltas count only documents that every compared release analyzed to the end. A new table compares each engine with the previous release. [`899a58b`](https://github.com/EagleoutIce/satex-analyzer/commit/899a58b)
+- `docs` **Fair benchmarks.** Charts and deltas count only documents that every compared release analyzed to the end. [`899a58b`](https://github.com/EagleoutIce/satex-analyzer/commit/899a58b)
 
 ## v0.2.2 (2026-11-12)
 
 ### VS Code
 
-- `fix` **No restart loop when memory runs out.** The memory cap was set to exactly the server's own budget, so the kernel killed the server before it could stop cleanly, and the extension restarted it every minute with a "memory shortage" notice. The cap now has 50% headroom, and a crashing server is restarted at most three times. [`28cfe0d`](https://github.com/EagleoutIce/satex-analyzer/commit/28cfe0d)
+- `fix` **Restart loop.** No restart loop when memory runs out. [`28cfe0d`](https://github.com/EagleoutIce/satex-analyzer/commit/28cfe0d)
 
 ### Build and infrastructure
 
-- `fix` **No stack overflow on Windows.** The Windows binary had 1 MiB of stack, too little to build the LaTeX kernel cache. It now has 8 MiB, as on Linux. [`9029e53`](https://github.com/EagleoutIce/satex-analyzer/commit/9029e53)
-- `fix` **The site shows the new version after a release.** The site is now built from `main`, since GitHub Pages refused builds from the tag. [`e6b2357`](https://github.com/EagleoutIce/satex-analyzer/commit/e6b2357)
+- `fix` **Windows stack.** No stack overflow on Windows. [`9029e53`](https://github.com/EagleoutIce/satex-analyzer/commit/9029e53)
+- `fix` **Site version.** The site shows the new version after a release. [`e6b2357`](https://github.com/EagleoutIce/satex-analyzer/commit/e6b2357)
 
 ### Site and docs
 
-- `docs` **Clearer front page.** The rotating claims are full sentences, the option card no longer looks like a menu, and the build runs appear one by one. [`d8cb335`](https://github.com/EagleoutIce/satex-analyzer/commit/d8cb335)
+- `docs` **Clearer front page.** The rotating claims are full sentences. [`d8cb335`](https://github.com/EagleoutIce/satex-analyzer/commit/d8cb335)
 
 ## v0.2.1 (2026-11-12)
 
 ### Analysis
 
-- `fix` **Progress output no longer changes results.** The progress counters were stored with the analysis, so a cached and an uncached package load could differ.
-- `fix` **No false "missing `\end{document}`" after a library scan** that read past the end of the main file.
-- `fix` **Large TikZ diagrams are analyzed completely.** `limits.line_steps` is raised from 100M to 500M steps. A diagram with many nodes needs 100M to 200M steps on one line.
-- `fix` **Cold and warm caches give the same results.** Calls that span the start or end of a cached package load are no longer recorded.
-- `fix` **No false errors from `\int_case:nn` and `\int_to_alph:n` on unknown values.** Comparing an unknown number with itself is now true.
-- `fix` **Long preambles no longer lose definitions.** After 512 preamble lines that hit their step limit, calls such as `\hook_use:n` were wrongly cut as runaway recursion.
-- `fix` **No false runaway error in every `longtable`.**
-- `perf` **Much faster joins.** Merging two paths took half the run time on a thesis with thousands of loops. Such a thesis now finishes within the time limit it ran past before.
-- `fix` **l3fp `exp`, `ln` and `^` give TeX's values.** Values like `1/10` were cut as endless recursion. tikz-sankey diagrams need a tenth of the steps.
-- `fix` **No false "missing `\end{document}`" after a skipped line.**
-- `fix` **`\raise` and `\lower` in inline math keep the formula's size.** A TikZ picture inside a math node no longer splits the analysis.
-- `feat` **New lint `unread-document` (A003).** It reports files the document names but the analysis never read, and scans that read past the end of the document.
-- `perf` **Documents with many labels run three times faster.** Lines read back from the `.aux` file are cheaper, and files are looked up by path.
-- `perf` **pgfplotstable no longer stalls the analysis.**
-- `fix` **No false errors from `\pgfprocessround`.**
+- `fix` **Progress output.** Progress output no longer changes results.
+- `fix` **Library scans.** No false "missing `\end{document}`" after a library scan that read past the end of the main file.
+- `fix` **Large diagrams.** `limits.line_steps` is raised from 100M to 500M steps.
+- `fix` **Same results.** Cold and warm caches give the same results.
+- `fix` **Unknown integers.** No false errors from `\int_case:nn` and `\int_to_alph:n` on unknown values.
+- `fix` **Long preambles.** Long preambles no longer lose definitions.
+- `fix` **Long tables.** No false runaway error in every `longtable`.
+- `perf` **Much faster joins.** Merging two paths took half the run time on a thesis with thousands of loops.
+- `fix` **Floating point.** l3fp `exp`, `ln` and `^` give TeX's values.
+- `fix` **Skipped lines.** No false "missing `\end{document}`" after a skipped line.
+- `fix` **Raised boxes.** `\raise` and `\lower` in inline math keep the formula's size.
+- `feat` **Unread documents.** It reports named files the analysis never read.
+- `perf` **Many labels.** Documents with many labels run three times faster.
+- `perf` **Plot tables.** pgfplotstable no longer stalls the analysis.
+- `fix` **Process rounding.** No false errors from `\pgfprocessround`.
 - `fix` **More precise joins.** pgfmath on random numbers is exact again and faster.
-- `fix` **Floats keep their exact text where all branches agree.**
-- `fix` **A line cut inside `\include` no longer breaks the following chapters.** They are read without a stray `\fi` or garbage file names.
-- `fix` **A stuck path inside a command ends only that path.** `\pgfmathparse{\the\wd2}` now finishes.
-- `fix` **`\color{blue!\w!red}` with an unknown `\w` no longer swallows the rest of the document**, and `\colorlet` in a loop keeps the exact color.
-- `fix` **A macro called through an unknown name no longer eats the code after it.**
-- `fix` **Long loops over known values are no longer cut**, which made names look undefined later.
-- `fix` **LuaTeX's `\pdfvariable`, `\pdfextension` and `\pdffeedback` are read correctly.**
-- `fix` **`\ ` in math and `\unhbox` keep box sizes correct.**
-- `perf` **Faster with long bibliographies.** Splits over unknown key lists are limited by `limits.rest_splits`.
-- `fix` **A `$` with no formula to close leaves math mode**, so a following `\par` no longer loops.
-- `fix` **`\clearnotecolumns` no longer sets hundreds of pages.** A package loaded inside a paragraph is not cached.
-- `feat` **Long documents reach their end.** Past a budget, float placement is assumed instead of explored per branch (`analysis.assume_page_one_arm`, reported as `page-one-arm`).
-- `fix` **A cut inside `\include` no longer forgets the chapter's definitions.**
-- `fix` **A line that hits its step limit is skipped and the analysis continues.** It stops after `limits.line_overruns` such lines.
-- `perf` **Less work per path switch and per written line.** Replaying a written line is capped at 50 000 steps.
-- `fix` **No false loops after a joined `\fi`.** [`0da79ed`](https://github.com/EagleoutIce/satex-analyzer/commit/0da79ed) [`71c673d`](https://github.com/EagleoutIce/satex-analyzer/commit/71c673d)
-- `fix` **Numbers keep their type through pgfmath**, and copies of one number compare equal. [`4536f7f`](https://github.com/EagleoutIce/satex-analyzer/commit/4536f7f) [`cde8a60`](https://github.com/EagleoutIce/satex-analyzer/commit/cde8a60) [`4084ec7`](https://github.com/EagleoutIce/satex-analyzer/commit/4084ec7)
-- `fix` **Float lists keep their names, and scans over unknown text no longer end paths early.** [`29bd2bb`](https://github.com/EagleoutIce/satex-analyzer/commit/29bd2bb) [`93e8242`](https://github.com/EagleoutIce/satex-analyzer/commit/93e8242) [`9336d57`](https://github.com/EagleoutIce/satex-analyzer/commit/9336d57) [`601f0a7`](https://github.com/EagleoutIce/satex-analyzer/commit/601f0a7)
-- `fix` **A build that falls back to an earlier run says so in its report.** [`57a6b6b`](https://github.com/EagleoutIce/satex-analyzer/commit/57a6b6b)
-- `fix` **Number parsers on unknown values finish.** After `limits.call_learn_after` runs, a macro's effect is assumed from its earlier calls (`analysis.assume_call_learned_effect`, reported as `call-learned-effect`). `\pgfmathparse` needs no special rule.
-- `fix` **No false pgfmath errors around siunitx `\qty`.** A penalty in math no longer makes the formula's width unknown. [`da70671`](https://github.com/EagleoutIce/satex-analyzer/commit/da70671)
-- `fix` **No crash when every branch of a choice is ruled out.** [`bf50fd5`](https://github.com/EagleoutIce/satex-analyzer/commit/bf50fd5)
+- `fix` **Float text.** Floats keep their exact text where all branches agree.
+- `fix` **Cut includes.** A line cut inside `\include` no longer breaks the following chapters.
+- `fix` **Stuck paths.** A stuck path inside a command ends only that path.
+- `fix` **Unknown colors.** `\color{blue!\w!red}` with an unknown `\w` no longer swallows the rest of the document.
+- `fix` **Unknown macros.** A macro called through an unknown name no longer eats the code after it.
+- `fix` **Long loops.** Long loops over known values are no longer cut, which made names look undefined later.
+- `fix` **LuaTeX primitives.** LuaTeX's `\pdfvariable`, `\pdfextension` and `\pdffeedback` are read correctly.
+- `fix` **Box sizes.** `\ ` in math and `\unhbox` keep box sizes correct.
+- `perf` **Long bibliographies.** Splits over unknown key lists are limited by `limits.rest_splits`.
+- `fix` **Lone dollars.** A `$` with no formula to close leaves math mode, so a following `\par` no longer loops.
+- `fix` **Note columns.** `\clearnotecolumns` no longer sets hundreds of pages.
+- `feat` **Reached ends.** Long documents reach their end.
+- `fix` **Chapter definitions.** A cut inside `\include` no longer forgets the chapter's definitions.
+- `fix` **Skipped lines.** A line that hits its step limit is skipped and the analysis continues.
+- `perf` **Less work.** Less work per path switch and per written line.
+- `fix` **Joined conditionals.** No false loops after a joined `\fi`. [`0da79ed`](https://github.com/EagleoutIce/satex-analyzer/commit/0da79ed) [`71c673d`](https://github.com/EagleoutIce/satex-analyzer/commit/71c673d)
+- `fix` **Typed numbers.** Numbers keep their type through pgfmath, and copies of one number compare equal. [`4536f7f`](https://github.com/EagleoutIce/satex-analyzer/commit/4536f7f) [`cde8a60`](https://github.com/EagleoutIce/satex-analyzer/commit/cde8a60) [`4084ec7`](https://github.com/EagleoutIce/satex-analyzer/commit/4084ec7)
+- `fix` **Float lists.** Float lists keep their names, and scans over unknown text no longer end paths early. [`29bd2bb`](https://github.com/EagleoutIce/satex-analyzer/commit/29bd2bb) [`93e8242`](https://github.com/EagleoutIce/satex-analyzer/commit/93e8242) [`9336d57`](https://github.com/EagleoutIce/satex-analyzer/commit/9336d57) [`601f0a7`](https://github.com/EagleoutIce/satex-analyzer/commit/601f0a7)
+- `fix` **Fallback runs.** A build that falls back to an earlier run says so in its report. [`57a6b6b`](https://github.com/EagleoutIce/satex-analyzer/commit/57a6b6b)
+- `fix` **Number parsers.** Number parsers on unknown values finish.
+- `fix` **Quantity errors.** No false pgfmath errors around siunitx `\qty`. [`da70671`](https://github.com/EagleoutIce/satex-analyzer/commit/da70671)
+- `fix` **Impossible branches.** No crash when every branch of a choice is ruled out. [`bf50fd5`](https://github.com/EagleoutIce/satex-analyzer/commit/bf50fd5)
 
 ### CLI
 
-- `fix` **Progress bars no longer flicker**, and they count the package caches loaded.
-- `fix` **Better root document detection.** Only top-level build files (`latexmkrc`, `Makefile`, `build.lua` and so on) count, so a vendored `build.lua` no longer picks the wrong root. `project.root` in `satex.yaml` overrides detection.
-- `fix` **Progress updates steadily**, counts read like `1.2B`, and a package stored in parts counts once.
+- `fix` **Calm progress.** Progress bars no longer flicker, and they count the package caches loaded.
+- `fix` **Root detection.** Better root document detection.
+- `fix` **Steady progress.** Counts read like `1.2B`, and a split package counts once.
 
 ### Lints
 
-- `feat` **Commands whose arguments prose rules skip.** Set them in `lints.quiet-arguments.commands`. Defaults: `\todo`, `\missingfigure`, `\href`, `\lstinputlisting`, `\lstinline`, `\inputminted`, `\mintinline`.
-- `fix` **`inconsistent-precision` on siunitx `S` columns** suggests the one option to set (`round-mode = places`) instead of reporting every cell.
-- `fix` **Braced names in generated bibliographies.** `{{GCC Development Team}}` and `Alexander {von Rhein}` are split as BibTeX splits them.
-- `fix` **`missing-nonbreaking-space` ignores `\citeauthor`, `\textcite`, `\citet` and similar**, which print names.
-- `fix` **`undefined-bibliography-string` no longer reports month constants** with biblatex, and `plain.bst` is found.
-- `fix` **Macros that packages create per call are no longer reported as dead definitions.**
-- `fix` **`clones` reports only blocks worth a macro**, set by `min_saved`, `parameter_cost` and `max_parameters`.
-- `feat` **`already-defined` names the earlier definition** by package and line, and fixes a repeated one with `\providecommand`.
-- `feat` **New lints `itemize-numbered` and `itemize-described`.** An `itemize` with hand-numbered items becomes an `enumerate`, one with word labels a `description`.
-- `feat` **New lint `package-successor`.** It suggests successors for outdated packages (`wrapfig` to `wrapfig2`, `here` to `float`, `fancyheadings` to `fancyhdr`, `caption2` to `caption`, `scrpage2` to `scrlayer-scrpage`) and fixes the `\usepackage`. The pairs are in `lints.package-successor.successors`.
-- `fix` **`new-redefines` accepts a register declared twice**, as LaTeX does.
-- `fix` **Fewer false errors after `\newif` and around colors.**
-- `fix` **Editors no longer offer to turn off `clones`.** [`1cdd3cc`](https://github.com/EagleoutIce/satex-analyzer/commit/1cdd3cc)
-- `fix` **No spacing findings in TikZ code or undefined environments** of a file opened without its preamble. [`5d61ec1`](https://github.com/EagleoutIce/satex-analyzer/commit/5d61ec1)
+- `feat` **Skipped arguments.** Set them in `lints.quiet-arguments.commands`.
+- `fix` **Rounded columns.** `inconsistent-precision` suggests the one `S` column option to set.
+- `fix` **Braced names.** `{{GCC Development Team}}` and `Alexander {von Rhein}` are split as BibTeX splits them.
+- `fix` **Citation spaces.** `missing-nonbreaking-space` ignores commands that print names.
+- `fix` **Month constants.** `undefined-bibliography-string` no longer reports month constants.
+- `fix` **Created macros.** Macros that packages create per call are no longer reported as dead definitions.
+- `fix` **Useful clones.** `clones` reports only blocks worth a macro.
+- `feat` **Earlier definitions.** `already-defined` names the earlier definition.
+- `feat` **List lints.** An `itemize` numbered by hand becomes an `enumerate`.
+- `feat` **Package successors.** `package-successor` suggests successors for outdated packages.
+- `fix` **Repeated registers.** `new-redefines` accepts a register declared twice.
+- `fix` **False errors.** Fewer false errors after `\newif` and around colors.
+- `fix` **Clones switch.** Editors no longer offer to turn off `clones`. [`1cdd3cc`](https://github.com/EagleoutIce/satex-analyzer/commit/1cdd3cc)
+- `fix` **Code spacing.** No spacing findings in TikZ code. [`5d61ec1`](https://github.com/EagleoutIce/satex-analyzer/commit/5d61ec1)
 
 ### VS Code
 
-- `fix` **The server restarts after the client gave up on it.** [`096dc93`](https://github.com/EagleoutIce/satex-analyzer/commit/096dc93)
-- `fix` **Findings no longer flicker during an analysis.** Findings that may still change appear when the run ends. Set `satex.findings.whileAnalyzing` to `hide` (default), `keep` or `mark`.
+- `fix` **Server restart.** The server restarts after the client gave up on it. [`096dc93`](https://github.com/EagleoutIce/satex-analyzer/commit/096dc93)
+- `fix` **Steady findings.** Findings no longer flicker during an analysis.
 
 ### Playground
 
-- `feat` **Relative node placement in the TikZ widget.** A dragged node gets a shift from its nearest neighbour instead of `at (x,y)`.
-- `feat` **The bibliography, glossary and index views share one layout**, with a resizable list and a search over each entry's uses.
-- `feat` **Tips in the closed console bar.**
-- `feat` **The draw pad can be resized**, and its size is kept in the link. [`190bf16`](https://github.com/EagleoutIce/satex-analyzer/commit/190bf16)
-- `feat` **Hovers list downloaded packages**, and dialogs can show another tip. [`149d779`](https://github.com/EagleoutIce/satex-analyzer/commit/149d779) [`ef9b92c`](https://github.com/EagleoutIce/satex-analyzer/commit/ef9b92c)
-- `fix` **The header menu stays until the links fit**, and go-to-definition works after downloads. [`28837d2`](https://github.com/EagleoutIce/satex-analyzer/commit/28837d2) [`b55e95f`](https://github.com/EagleoutIce/satex-analyzer/commit/b55e95f)
-- `fix` **`\begin` completion keeps arguments already written.** [`0ba4807`](https://github.com/EagleoutIce/satex-analyzer/commit/0ba4807)
-- `fix` **The style prompt moved to the lint settings.** [`03ad504`](https://github.com/EagleoutIce/satex-analyzer/commit/03ad504)
-- `feat` **Compile in the browser.** pdfTeX runs in the web playground and fetches TeX Live 2026 files on demand. Set the hosts or turn it off under Settings, Compile. `satex gui` uses your own TeX.
-- `feat` **Loading screens show tips.**
-- `fix` **The version is starred only when the site's code changed since the release**, not for docs or CI changes.
-- `feat` **Bibliography, glossary, index and theorem managers** with search, filters, a resizable divider and an entry detail view.
-- `feat` **See every use of an entry**, with file and line, and jump to it.
-- `perf` **Package caches are reused across examples.** Packages loaded at `\begin{document}` were rebuilt for every example. [`1fbd322`](https://github.com/EagleoutIce/satex-analyzer/commit/1fbd322)
+- `feat` **Relative nodes.** Relative node placement in the TikZ widget.
+- `feat` **Shared layout.** The bibliography, glossary and index views share one layout.
+- `feat` **Console tips.** Tips in the closed console bar.
+- `feat` **Draw pad.** The draw pad can be resized, and its size is kept in the link. [`190bf16`](https://github.com/EagleoutIce/satex-analyzer/commit/190bf16)
+- `feat` **Package hovers.** Hovers list downloaded packages, and dialogs can show another tip. [`149d779`](https://github.com/EagleoutIce/satex-analyzer/commit/149d779) [`ef9b92c`](https://github.com/EagleoutIce/satex-analyzer/commit/ef9b92c)
+- `fix` **Header menu.** The header menu stays until the links fit, and go-to-definition works after downloads. [`28837d2`](https://github.com/EagleoutIce/satex-analyzer/commit/28837d2) [`b55e95f`](https://github.com/EagleoutIce/satex-analyzer/commit/b55e95f)
+- `fix` **Kept arguments.** `\begin` completion keeps arguments already written. [`0ba4807`](https://github.com/EagleoutIce/satex-analyzer/commit/0ba4807)
+- `fix` **Style prompt.** The style prompt moved to the lint settings. [`03ad504`](https://github.com/EagleoutIce/satex-analyzer/commit/03ad504)
+- `feat` **Browser compile.** pdfTeX runs in the web playground.
+- `feat` **Loading tips.** Loading screens show tips.
+- `fix` **Version star.** Docs and CI changes no longer star the version.
+- `feat` **Entry managers.** Entries have search, filters and a detail view.
+- `feat` **Entry uses.** See every use of an entry, with file and line, and jump to it.
+- `perf` **Shared caches.** Packages loaded at `\begin{document}` were rebuilt for every example. [`1fbd322`](https://github.com/EagleoutIce/satex-analyzer/commit/1fbd322)
 
 ### Site and docs
 
-- `fix` **Choosing a case of uncertain text works.** The dropdown closed immediately and is now a row of buttons.
-- `fix` **Before and after screenshots no longer overlap.**
-- `fix` **Showcase pictures are no longer cut off**, and on phones they no longer jump while scrolling.
-- `feat` **The site scripts are TypeScript.**
-- `fix` **The benchmark page shows totals per release.** [`9322ee0`](https://github.com/EagleoutIce/satex-analyzer/commit/9322ee0) [`5e39b65`](https://github.com/EagleoutIce/satex-analyzer/commit/5e39b65) [`4c5e651`](https://github.com/EagleoutIce/satex-analyzer/commit/4c5e651)
-- `fix` **The site deploys again.** [`d2c8c13`](https://github.com/EagleoutIce/satex-analyzer/commit/d2c8c13) [`6702be3`](https://github.com/EagleoutIce/satex-analyzer/commit/6702be3) [`7ab2503`](https://github.com/EagleoutIce/satex-analyzer/commit/7ab2503) [`37a5812`](https://github.com/EagleoutIce/satex-analyzer/commit/37a5812)
+- `fix` **Text cases.** Choosing a case of uncertain text works.
+- `fix` **Separate screenshots.** Before and after screenshots no longer overlap.
+- `fix` **Whole pictures.** Showcase pictures are no longer cut off.
+- `feat` **TypeScript site.** The site scripts are TypeScript.
+- `fix` **Release totals.** The benchmark page shows totals per release. [`9322ee0`](https://github.com/EagleoutIce/satex-analyzer/commit/9322ee0) [`5e39b65`](https://github.com/EagleoutIce/satex-analyzer/commit/5e39b65) [`4c5e651`](https://github.com/EagleoutIce/satex-analyzer/commit/4c5e651)
+- `fix` **Site deployment.** The site deploys again. [`d2c8c13`](https://github.com/EagleoutIce/satex-analyzer/commit/d2c8c13) [`6702be3`](https://github.com/EagleoutIce/satex-analyzer/commit/6702be3) [`7ab2503`](https://github.com/EagleoutIce/satex-analyzer/commit/7ab2503) [`37a5812`](https://github.com/EagleoutIce/satex-analyzer/commit/37a5812)
 
 ### Build and infrastructure
 
-- `fix` **The site builds in CI again.**
+- `fix` **Site builds.** The site builds in CI again.
 
 ## v0.2.0 (2026-11-07)
 
@@ -950,127 +982,127 @@ Usable on real documents: faster and more precise analysis, the playground and `
 
 ### Playground
 
-- `fix` **Clearer display of uncertain text.** [`1403031`](https://github.com/EagleoutIce/satex-analyzer/commit/1403031)
-- `fix` **A loading widget shows that it is loading.** The Library says so while it reads the names in force. [`55f7986`](https://github.com/EagleoutIce/satex-analyzer/commit/55f7986)
-- `fix` **Showcase screenshots line up.** [`45ba047`](https://github.com/EagleoutIce/satex-analyzer/commit/45ba047) [`1c31cb6`](https://github.com/EagleoutIce/satex-analyzer/commit/1c31cb6) [`b95ee96`](https://github.com/EagleoutIce/satex-analyzer/commit/b95ee96) [`d190837`](https://github.com/EagleoutIce/satex-analyzer/commit/d190837) [`6867c3d`](https://github.com/EagleoutIce/satex-analyzer/commit/6867c3d)
-- `feat` **New front page** with the showcase on a rotating ring. [`22939fd`](https://github.com/EagleoutIce/satex-analyzer/commit/22939fd) [`b711b33`](https://github.com/EagleoutIce/satex-analyzer/commit/b711b33) [`e553530`](https://github.com/EagleoutIce/satex-analyzer/commit/e553530) [`884dcba`](https://github.com/EagleoutIce/satex-analyzer/commit/884dcba) [`0de0584`](https://github.com/EagleoutIce/satex-analyzer/commit/0de0584) [`e6a0098`](https://github.com/EagleoutIce/satex-analyzer/commit/e6a0098) [`9128f0d`](https://github.com/EagleoutIce/satex-analyzer/commit/9128f0d)
-- `fix` **`satex gui` keeps running when its terminal closes** or its output is piped. [`bf8c194`](https://github.com/EagleoutIce/satex-analyzer/commit/bf8c194)
-- `fix` **`satex gui` analyzes the open file first** and no longer freezes after a large compile. [`ff00464`](https://github.com/EagleoutIce/satex-analyzer/commit/ff00464)
-- `fix` **The playground no longer hangs at start.** [`5a702f4`](https://github.com/EagleoutIce/satex-analyzer/commit/5a702f4) [`82d7c20`](https://github.com/EagleoutIce/satex-analyzer/commit/82d7c20) [`c0ff841`](https://github.com/EagleoutIce/satex-analyzer/commit/c0ff841) [`5e722f1`](https://github.com/EagleoutIce/satex-analyzer/commit/5e722f1)
-- `fix` **Everything reruns after a package download.** [`6ee8c88`](https://github.com/EagleoutIce/satex-analyzer/commit/6ee8c88) [`d1aa312`](https://github.com/EagleoutIce/satex-analyzer/commit/d1aa312)
-- `fix` **The trace stepper keeps its place**, and the phone toolbar fits. [`0a45669`](https://github.com/EagleoutIce/satex-analyzer/commit/0a45669) [`11edabd`](https://github.com/EagleoutIce/satex-analyzer/commit/11edabd) [`f832d13`](https://github.com/EagleoutIce/satex-analyzer/commit/f832d13) [`88f8f79`](https://github.com/EagleoutIce/satex-analyzer/commit/88f8f79)
-- `feat` **`satex gui`** runs the playground on your own files, without uploading them. See [`satex gui`](doc/wiki/cli.md#the-playground-on-your-machine). [`73f101b`](https://github.com/EagleoutIce/satex-analyzer/commit/73f101b)
-- `feat` **A live example on the front page** and a carousel of the widgets. [`d2d6c19`](https://github.com/EagleoutIce/satex-analyzer/commit/d2d6c19) [`d820715`](https://github.com/EagleoutIce/satex-analyzer/commit/d820715) [`ad58d41`](https://github.com/EagleoutIce/satex-analyzer/commit/ad58d41) [`c149ca2`](https://github.com/EagleoutIce/satex-analyzer/commit/c149ca2)
+- `fix` **Uncertain text.** Clearer display of uncertain text. [`1403031`](https://github.com/EagleoutIce/satex-analyzer/commit/1403031)
+- `fix` **Loading widgets.** A loading widget shows that it is loading. [`55f7986`](https://github.com/EagleoutIce/satex-analyzer/commit/55f7986)
+- `fix` **Aligned screenshots.** Showcase screenshots line up. [`45ba047`](https://github.com/EagleoutIce/satex-analyzer/commit/45ba047) [`1c31cb6`](https://github.com/EagleoutIce/satex-analyzer/commit/1c31cb6) [`b95ee96`](https://github.com/EagleoutIce/satex-analyzer/commit/b95ee96) [`d190837`](https://github.com/EagleoutIce/satex-analyzer/commit/d190837) [`6867c3d`](https://github.com/EagleoutIce/satex-analyzer/commit/6867c3d)
+- `feat` **Front page.** The showcase stands on a rotating ring. [`22939fd`](https://github.com/EagleoutIce/satex-analyzer/commit/22939fd) [`b711b33`](https://github.com/EagleoutIce/satex-analyzer/commit/b711b33) [`e553530`](https://github.com/EagleoutIce/satex-analyzer/commit/e553530) [`884dcba`](https://github.com/EagleoutIce/satex-analyzer/commit/884dcba) [`0de0584`](https://github.com/EagleoutIce/satex-analyzer/commit/0de0584) [`e6a0098`](https://github.com/EagleoutIce/satex-analyzer/commit/e6a0098) [`9128f0d`](https://github.com/EagleoutIce/satex-analyzer/commit/9128f0d)
+- `fix` **Detached server.** `satex gui` keeps running when its terminal closes or its output is piped. [`bf8c194`](https://github.com/EagleoutIce/satex-analyzer/commit/bf8c194)
+- `fix` **Open file.** `satex gui` analyzes the open file first and no longer freezes after a large compile. [`ff00464`](https://github.com/EagleoutIce/satex-analyzer/commit/ff00464)
+- `fix` **Playground start.** The playground no longer hangs at start. [`5a702f4`](https://github.com/EagleoutIce/satex-analyzer/commit/5a702f4) [`82d7c20`](https://github.com/EagleoutIce/satex-analyzer/commit/82d7c20) [`c0ff841`](https://github.com/EagleoutIce/satex-analyzer/commit/c0ff841) [`5e722f1`](https://github.com/EagleoutIce/satex-analyzer/commit/5e722f1)
+- `fix` **Package reruns.** Everything reruns after a package download. [`6ee8c88`](https://github.com/EagleoutIce/satex-analyzer/commit/6ee8c88) [`d1aa312`](https://github.com/EagleoutIce/satex-analyzer/commit/d1aa312)
+- `fix` **Stepper place.** The trace stepper keeps its place, and the phone toolbar fits. [`0a45669`](https://github.com/EagleoutIce/satex-analyzer/commit/0a45669) [`11edabd`](https://github.com/EagleoutIce/satex-analyzer/commit/11edabd) [`f832d13`](https://github.com/EagleoutIce/satex-analyzer/commit/f832d13) [`88f8f79`](https://github.com/EagleoutIce/satex-analyzer/commit/88f8f79)
+- `feat` **Local playground.** `satex gui` runs the playground on your own files, without uploading them. [`73f101b`](https://github.com/EagleoutIce/satex-analyzer/commit/73f101b)
+- `feat` **Live example.** A live example on the front page and a carousel of the widgets. [`d2d6c19`](https://github.com/EagleoutIce/satex-analyzer/commit/d2d6c19) [`d820715`](https://github.com/EagleoutIce/satex-analyzer/commit/d820715) [`ad58d41`](https://github.com/EagleoutIce/satex-analyzer/commit/ad58d41) [`c149ca2`](https://github.com/EagleoutIce/satex-analyzer/commit/c149ca2)
 - `feat` **Trace stepper.** Step through a macro's expansion. [`50058c3`](https://github.com/EagleoutIce/satex-analyzer/commit/50058c3) [`cdc1835`](https://github.com/EagleoutIce/satex-analyzer/commit/cdc1835) [`30955ff`](https://github.com/EagleoutIce/satex-analyzer/commit/30955ff)
 - `feat` **Draw page.** Find a symbol by drawing it. [`cbbaf15`](https://github.com/EagleoutIce/satex-analyzer/commit/cbbaf15) [`85fb7ec`](https://github.com/EagleoutIce/satex-analyzer/commit/85fb7ec) [`618019b`](https://github.com/EagleoutIce/satex-analyzer/commit/618019b)
-- `feat` **Library**, and a first download with the most used packages. [`dbfec82`](https://github.com/EagleoutIce/satex-analyzer/commit/dbfec82) [`ae5e2f0`](https://github.com/EagleoutIce/satex-analyzer/commit/ae5e2f0) [`67750d8`](https://github.com/EagleoutIce/satex-analyzer/commit/67750d8)
-- `feat` **Settings, outline, cache dialog, timings** and a typeset view. [`ef94a13`](https://github.com/EagleoutIce/satex-analyzer/commit/ef94a13) [`e65d145`](https://github.com/EagleoutIce/satex-analyzer/commit/e65d145) [`2ae687e`](https://github.com/EagleoutIce/satex-analyzer/commit/2ae687e)
-- `perf` **First download is 95% smaller.** [`6528842`](https://github.com/EagleoutIce/satex-analyzer/commit/6528842) [`d38a268`](https://github.com/EagleoutIce/satex-analyzer/commit/d38a268)
-- `perf` **Builds use every core that memory allows.** [`f587917`](https://github.com/EagleoutIce/satex-analyzer/commit/f587917) [`29042c5`](https://github.com/EagleoutIce/satex-analyzer/commit/29042c5)
+- `feat` **Package library.** The first download has the most used packages. [`dbfec82`](https://github.com/EagleoutIce/satex-analyzer/commit/dbfec82) [`ae5e2f0`](https://github.com/EagleoutIce/satex-analyzer/commit/ae5e2f0) [`67750d8`](https://github.com/EagleoutIce/satex-analyzer/commit/67750d8)
+- `feat` **Settings and outline.** Settings, outline, cache dialog, timings and a typeset view. [`ef94a13`](https://github.com/EagleoutIce/satex-analyzer/commit/ef94a13) [`e65d145`](https://github.com/EagleoutIce/satex-analyzer/commit/e65d145) [`2ae687e`](https://github.com/EagleoutIce/satex-analyzer/commit/2ae687e)
+- `perf` **Smaller download.** First download is 95% smaller. [`6528842`](https://github.com/EagleoutIce/satex-analyzer/commit/6528842) [`d38a268`](https://github.com/EagleoutIce/satex-analyzer/commit/d38a268)
+- `perf` **All cores.** Builds use every core that memory allows. [`f587917`](https://github.com/EagleoutIce/satex-analyzer/commit/f587917) [`29042c5`](https://github.com/EagleoutIce/satex-analyzer/commit/29042c5)
 
 ### Editor plugins and widgets
 
-- `fix` **Hovers name the right package**, and say where they looked when no documentation is found. [`eeeb418`](https://github.com/EagleoutIce/satex-analyzer/commit/eeeb418)
-- `fix` **TikZ arrows keep their dash pattern.** [`3fad770`](https://github.com/EagleoutIce/satex-analyzer/commit/3fad770)
-- `fix` **TikZ arrows touch their nodes in the drawing widget.** [`10431bc`](https://github.com/EagleoutIce/satex-analyzer/commit/10431bc)
-- `fix` **Paper sizes are known without geometry.** [`06e4a47`](https://github.com/EagleoutIce/satex-analyzer/commit/06e4a47)
-- `fix` **Requests no longer wait for a running analysis.** [`fc5dda3`](https://github.com/EagleoutIce/satex-analyzer/commit/fc5dda3) [`30b2124`](https://github.com/EagleoutIce/satex-analyzer/commit/30b2124) [`40ae0c9`](https://github.com/EagleoutIce/satex-analyzer/commit/40ae0c9)
-- `fix` **Dialogs keep every edit**, ask before discarding, and undo in one step. [`91b5239`](https://github.com/EagleoutIce/satex-analyzer/commit/91b5239) [`c6a80ef`](https://github.com/EagleoutIce/satex-analyzer/commit/c6a80ef)
-- `fix` **Colors are completed only in color arguments.** [`5e6ecba`](https://github.com/EagleoutIce/satex-analyzer/commit/5e6ecba) [`59e9afa`](https://github.com/EagleoutIce/satex-analyzer/commit/59e9afa) [`d05aa00`](https://github.com/EagleoutIce/satex-analyzer/commit/d05aa00)
-- `fix` **Code lenses and widget marks update after each run.** [`7518997`](https://github.com/EagleoutIce/satex-analyzer/commit/7518997) [`4431378`](https://github.com/EagleoutIce/satex-analyzer/commit/4431378) [`c48fea9`](https://github.com/EagleoutIce/satex-analyzer/commit/c48fea9) [`ff01740`](https://github.com/EagleoutIce/satex-analyzer/commit/ff01740)
-- `fix` **Hovers start with the signature.** [`4c2984d`](https://github.com/EagleoutIce/satex-analyzer/commit/4c2984d) [`9aa8577`](https://github.com/EagleoutIce/satex-analyzer/commit/9aa8577)
-- `feat` **The drawing widget knows every pgf node shape.** [`e1b165a`](https://github.com/EagleoutIce/satex-analyzer/commit/e1b165a)
-- `feat` **Bibliography manager** with search, filters, import from DOI, arXiv, RIS, CSL-JSON and Zotero, a dblp check, and lints for duplicates and missing fields. [`eb65d13`](https://github.com/EagleoutIce/satex-analyzer/commit/eb65d13)
+- `fix` **Package names.** Hovers name the right package, and say where they looked when no documentation is found. [`eeeb418`](https://github.com/EagleoutIce/satex-analyzer/commit/eeeb418)
+- `fix` **Dashed arrows.** TikZ arrows keep their dash pattern. [`3fad770`](https://github.com/EagleoutIce/satex-analyzer/commit/3fad770)
+- `fix` **Touching arrows.** TikZ arrows touch their nodes in the drawing widget. [`10431bc`](https://github.com/EagleoutIce/satex-analyzer/commit/10431bc)
+- `fix` **Paper sizes.** Paper sizes are known without geometry. [`06e4a47`](https://github.com/EagleoutIce/satex-analyzer/commit/06e4a47)
+- `fix` **Free requests.** Requests no longer wait for a running analysis. [`fc5dda3`](https://github.com/EagleoutIce/satex-analyzer/commit/fc5dda3) [`30b2124`](https://github.com/EagleoutIce/satex-analyzer/commit/30b2124) [`40ae0c9`](https://github.com/EagleoutIce/satex-analyzer/commit/40ae0c9)
+- `fix` **Kept edits.** Dialogs keep every edit, ask before discarding, and undo in one step. [`91b5239`](https://github.com/EagleoutIce/satex-analyzer/commit/91b5239) [`c6a80ef`](https://github.com/EagleoutIce/satex-analyzer/commit/c6a80ef)
+- `fix` **Color completion.** Colors are completed only in color arguments. [`5e6ecba`](https://github.com/EagleoutIce/satex-analyzer/commit/5e6ecba) [`59e9afa`](https://github.com/EagleoutIce/satex-analyzer/commit/59e9afa) [`d05aa00`](https://github.com/EagleoutIce/satex-analyzer/commit/d05aa00)
+- `fix` **Fresh marks.** Code lenses and widget marks update after each run. [`7518997`](https://github.com/EagleoutIce/satex-analyzer/commit/7518997) [`4431378`](https://github.com/EagleoutIce/satex-analyzer/commit/4431378) [`c48fea9`](https://github.com/EagleoutIce/satex-analyzer/commit/c48fea9) [`ff01740`](https://github.com/EagleoutIce/satex-analyzer/commit/ff01740)
+- `fix` **Signature first.** Hovers start with the signature. [`4c2984d`](https://github.com/EagleoutIce/satex-analyzer/commit/4c2984d) [`9aa8577`](https://github.com/EagleoutIce/satex-analyzer/commit/9aa8577)
+- `feat` **Node shapes.** The drawing widget knows every pgf node shape. [`e1b165a`](https://github.com/EagleoutIce/satex-analyzer/commit/e1b165a)
+- `feat` **Bibliography manager.** Searches, filters, imports and checks bibliography entries. [`eb65d13`](https://github.com/EagleoutIce/satex-analyzer/commit/eb65d13)
 - `feat` **Definition history.** Every redefinition of a command, newest first. [`b29128f`](https://github.com/EagleoutIce/satex-analyzer/commit/b29128f)
-- `feat` **Drag the margins** in the page layout widget. [`3fad770`](https://github.com/EagleoutIce/satex-analyzer/commit/3fad770)
-- `feat` **Widgets change only what you edited.** [`d3c4880`](https://github.com/EagleoutIce/satex-analyzer/commit/d3c4880) [`c5be515`](https://github.com/EagleoutIce/satex-analyzer/commit/c5be515) [`decf572`](https://github.com/EagleoutIce/satex-analyzer/commit/decf572)
-- `feat` **Page layout per class** (KOMA-Script, memoir, standard classes). See [type plugins](doc/wiki/type-plugins.md). [`cf4243a`](https://github.com/EagleoutIce/satex-analyzer/commit/cf4243a)
-- `feat` **Index and bibliography managers**, and length fields that take any unit. See [type plugins](doc/wiki/type-plugins.md). [`06e4a47`](https://github.com/EagleoutIce/satex-analyzer/commit/06e4a47)
-- `feat` **Managers for glossaries, index terms, bibliographies and theorems.** See [type plugins](doc/wiki/type-plugins.md). [`e22a899`](https://github.com/EagleoutIce/satex-analyzer/commit/e22a899)
-- `feat` **Keys layer** for labels, citations, glossary and index keys. [`ff00464`](https://github.com/EagleoutIce/satex-analyzer/commit/ff00464)
-- `feat` **Type plugins.** Each editor feature is a plugin, triggered by what the analysis finds. See [type plugins](doc/wiki/type-plugins.md). [`75d96fd`](https://github.com/EagleoutIce/satex-analyzer/commit/75d96fd)
-- `feat` **TikZ widget** with canvas, properties, styles and layers. [`2a79cfa`](https://github.com/EagleoutIce/satex-analyzer/commit/2a79cfa) [`5e87296`](https://github.com/EagleoutIce/satex-analyzer/commit/5e87296) [`990c691`](https://github.com/EagleoutIce/satex-analyzer/commit/990c691) [`ff00464`](https://github.com/EagleoutIce/satex-analyzer/commit/ff00464)
-- `feat` **Table, image, page layout and color dialogs.** [`3c2a595`](https://github.com/EagleoutIce/satex-analyzer/commit/3c2a595) [`d07e6b7`](https://github.com/EagleoutIce/satex-analyzer/commit/d07e6b7) [`bcadebc`](https://github.com/EagleoutIce/satex-analyzer/commit/bcadebc) [`b74130c`](https://github.com/EagleoutIce/satex-analyzer/commit/b74130c)
-- `feat` **Typeset and PDF layers.** [`d16d209`](https://github.com/EagleoutIce/satex-analyzer/commit/d16d209) [`71cbd9f`](https://github.com/EagleoutIce/satex-analyzer/commit/71cbd9f)
-- `feat` **Forest trees, beamer overlays and biblatex style hovers.** [`0c4d45a`](https://github.com/EagleoutIce/satex-analyzer/commit/0c4d45a) [`c923274`](https://github.com/EagleoutIce/satex-analyzer/commit/c923274) [`6eecfa0`](https://github.com/EagleoutIce/satex-analyzer/commit/6eecfa0)
-- `feat` **Open widgets from the gutter.** Code lenses are optional. [`4e60fbf`](https://github.com/EagleoutIce/satex-analyzer/commit/4e60fbf) [`7319b01`](https://github.com/EagleoutIce/satex-analyzer/commit/7319b01)
-- `feat` **Go to options, colors and column types**, and package documentation in completions. [`6ee8c88`](https://github.com/EagleoutIce/satex-analyzer/commit/6ee8c88) [`4fbd4cd`](https://github.com/EagleoutIce/satex-analyzer/commit/4fbd4cd)
-- `feat` **Completions preview TikZ drawings** and suggest the closest name. [`760b810`](https://github.com/EagleoutIce/satex-analyzer/commit/760b810) [`a5f832c`](https://github.com/EagleoutIce/satex-analyzer/commit/a5f832c)
+- `feat` **Draggable margins.** Margins are dragged in the page layout widget. [`3fad770`](https://github.com/EagleoutIce/satex-analyzer/commit/3fad770)
+- `feat` **Minimal edits.** Widgets change only what you edited. [`d3c4880`](https://github.com/EagleoutIce/satex-analyzer/commit/d3c4880) [`c5be515`](https://github.com/EagleoutIce/satex-analyzer/commit/c5be515) [`decf572`](https://github.com/EagleoutIce/satex-analyzer/commit/decf572)
+- `feat` **Class layouts.** Page layout per class. [`cf4243a`](https://github.com/EagleoutIce/satex-analyzer/commit/cf4243a)
+- `feat` **Index manager.** Index and bibliography managers, and length fields that take any unit. [`06e4a47`](https://github.com/EagleoutIce/satex-analyzer/commit/06e4a47)
+- `feat` **More managers.** Managers for glossaries, index terms, bibliographies and theorems. [`e22a899`](https://github.com/EagleoutIce/satex-analyzer/commit/e22a899)
+- `feat` **Keys layer.** Shows labels, citations, glossary and index keys. [`ff00464`](https://github.com/EagleoutIce/satex-analyzer/commit/ff00464)
+- `feat` **Type plugins.** Each editor feature is a plugin, triggered by what the analysis finds. [`75d96fd`](https://github.com/EagleoutIce/satex-analyzer/commit/75d96fd)
+- `feat` **TikZ widget.** Has a canvas, properties, styles and layers. [`2a79cfa`](https://github.com/EagleoutIce/satex-analyzer/commit/2a79cfa) [`5e87296`](https://github.com/EagleoutIce/satex-analyzer/commit/5e87296) [`990c691`](https://github.com/EagleoutIce/satex-analyzer/commit/990c691) [`ff00464`](https://github.com/EagleoutIce/satex-analyzer/commit/ff00464)
+- `feat` **Widget dialogs.** Table, image, page layout and color dialogs. [`3c2a595`](https://github.com/EagleoutIce/satex-analyzer/commit/3c2a595) [`d07e6b7`](https://github.com/EagleoutIce/satex-analyzer/commit/d07e6b7) [`bcadebc`](https://github.com/EagleoutIce/satex-analyzer/commit/bcadebc) [`b74130c`](https://github.com/EagleoutIce/satex-analyzer/commit/b74130c)
+- `feat` **Page layers.** Typeset and PDF layers. [`d16d209`](https://github.com/EagleoutIce/satex-analyzer/commit/d16d209) [`71cbd9f`](https://github.com/EagleoutIce/satex-analyzer/commit/71cbd9f)
+- `feat` **More hovers.** Forest trees, beamer overlays and biblatex style hovers. [`0c4d45a`](https://github.com/EagleoutIce/satex-analyzer/commit/0c4d45a) [`c923274`](https://github.com/EagleoutIce/satex-analyzer/commit/c923274) [`6eecfa0`](https://github.com/EagleoutIce/satex-analyzer/commit/6eecfa0)
+- `feat` **Gutter widgets.** Open widgets from the gutter. [`4e60fbf`](https://github.com/EagleoutIce/satex-analyzer/commit/4e60fbf) [`7319b01`](https://github.com/EagleoutIce/satex-analyzer/commit/7319b01)
+- `feat` **Go to.** Go to options, colors and column types, and package documentation in completions. [`6ee8c88`](https://github.com/EagleoutIce/satex-analyzer/commit/6ee8c88) [`4fbd4cd`](https://github.com/EagleoutIce/satex-analyzer/commit/4fbd4cd)
+- `feat` **TikZ previews.** Completions preview TikZ drawings and suggest the closest name. [`760b810`](https://github.com/EagleoutIce/satex-analyzer/commit/760b810) [`a5f832c`](https://github.com/EagleoutIce/satex-analyzer/commit/a5f832c)
 
 ### VS Code and other editors
 
-- `feat` **VS Code** gets every widget, the library and settings. See [VS Code](doc/wiki/vscode.md). [`40174d7`](https://github.com/EagleoutIce/satex-analyzer/commit/40174d7) [`20c6d00`](https://github.com/EagleoutIce/satex-analyzer/commit/20c6d00) [`da25261`](https://github.com/EagleoutIce/satex-analyzer/commit/da25261)
-- `feat` **`cargo vscode`** builds and installs the extension. [`640f1e5`](https://github.com/EagleoutIce/satex-analyzer/commit/640f1e5)
-- `feat` **IntelliJ plugin** based on LSP4IJ. See [IntelliJ](doc/wiki/intellij.md). [`05dfeee`](https://github.com/EagleoutIce/satex-analyzer/commit/05dfeee)
+- `feat` **VS Code.** Gets every widget, the library and settings. [`40174d7`](https://github.com/EagleoutIce/satex-analyzer/commit/40174d7) [`20c6d00`](https://github.com/EagleoutIce/satex-analyzer/commit/20c6d00) [`da25261`](https://github.com/EagleoutIce/satex-analyzer/commit/da25261)
+- `feat` **Extension build.** `cargo vscode` builds and installs the extension. [`640f1e5`](https://github.com/EagleoutIce/satex-analyzer/commit/640f1e5)
+- `feat` **IntelliJ plugin.** Based on LSP4IJ. [`05dfeee`](https://github.com/EagleoutIce/satex-analyzer/commit/05dfeee)
 
 ### Lints
 
-- `fix` **A missing image suggests `\graphicspath`** instead of reporting a missing package. [`5cca876`](https://github.com/EagleoutIce/satex-analyzer/commit/5cca876)
-- `fix` **Fewer false positives.** [`be400e6`](https://github.com/EagleoutIce/satex-analyzer/commit/be400e6) [`cd0354b`](https://github.com/EagleoutIce/satex-analyzer/commit/cd0354b) [`0909180`](https://github.com/EagleoutIce/satex-analyzer/commit/0909180) [`bedf0ef`](https://github.com/EagleoutIce/satex-analyzer/commit/bedf0ef)
-- `fix` **Uncertain findings are notes, not errors.** [`cde9439`](https://github.com/EagleoutIce/satex-analyzer/commit/cde9439) [`86359a0`](https://github.com/EagleoutIce/satex-analyzer/commit/86359a0) [`90f5393`](https://github.com/EagleoutIce/satex-analyzer/commit/90f5393)
-- `fix` **Typed references become `\cref`**, loading cleveref when needed. [`442ee8e`](https://github.com/EagleoutIce/satex-analyzer/commit/442ee8e) [`1a1da0b`](https://github.com/EagleoutIce/satex-analyzer/commit/1a1da0b)
-- `fix` **One finding per `\cite`**, and duplicate labels only where LaTeX warns. [`aead4e8`](https://github.com/EagleoutIce/satex-analyzer/commit/aead4e8) [`3d5d4b7`](https://github.com/EagleoutIce/satex-analyzer/commit/3d5d4b7) [`e548a61`](https://github.com/EagleoutIce/satex-analyzer/commit/e548a61)
-- `fix` **Undefined colors only where xcolor reports them.** [`8bf8a22`](https://github.com/EagleoutIce/satex-analyzer/commit/8bf8a22)
-- `feat` **New lint `clones`** for near-duplicate blocks. [`b28c7c1`](https://github.com/EagleoutIce/satex-analyzer/commit/b28c7c1)
-- `feat` **Lints for `et al.` and biblatex**, and a BibTeX to biblatex migration. [`f60be55`](https://github.com/EagleoutIce/satex-analyzer/commit/f60be55) [`45ceb45`](https://github.com/EagleoutIce/satex-analyzer/commit/45ceb45)
-- `feat` **Table typography lints**, and `undefined-cref-format`. [`572442f`](https://github.com/EagleoutIce/satex-analyzer/commit/572442f) [`abde87a`](https://github.com/EagleoutIce/satex-analyzer/commit/abde87a) [`3617ffa`](https://github.com/EagleoutIce/satex-analyzer/commit/3617ffa)
-- `feat` **Stable rule numbers**, project styles and findings grouped by rule. See [all rules](doc/wiki/lints.md). [`261a0e7`](https://github.com/EagleoutIce/satex-analyzer/commit/261a0e7) [`f3ac51b`](https://github.com/EagleoutIce/satex-analyzer/commit/f3ac51b) [`960d8c0`](https://github.com/EagleoutIce/satex-analyzer/commit/960d8c0)
+- `fix` **Graphics paths.** A missing image suggests `\graphicspath` instead of reporting a missing package. [`5cca876`](https://github.com/EagleoutIce/satex-analyzer/commit/5cca876)
+- `fix` **Fewer false positives.**  [`be400e6`](https://github.com/EagleoutIce/satex-analyzer/commit/be400e6) [`cd0354b`](https://github.com/EagleoutIce/satex-analyzer/commit/cd0354b) [`0909180`](https://github.com/EagleoutIce/satex-analyzer/commit/0909180) [`bedf0ef`](https://github.com/EagleoutIce/satex-analyzer/commit/bedf0ef)
+- `fix` **Uncertain findings.** Uncertain findings are notes, not errors. [`cde9439`](https://github.com/EagleoutIce/satex-analyzer/commit/cde9439) [`86359a0`](https://github.com/EagleoutIce/satex-analyzer/commit/86359a0) [`90f5393`](https://github.com/EagleoutIce/satex-analyzer/commit/90f5393)
+- `fix` **Clever references.** Typed references become `\cref`, loading cleveref when needed. [`442ee8e`](https://github.com/EagleoutIce/satex-analyzer/commit/442ee8e) [`1a1da0b`](https://github.com/EagleoutIce/satex-analyzer/commit/1a1da0b)
+- `fix` **One finding.** One finding per `\cite`, and duplicate labels only where LaTeX warns. [`aead4e8`](https://github.com/EagleoutIce/satex-analyzer/commit/aead4e8) [`3d5d4b7`](https://github.com/EagleoutIce/satex-analyzer/commit/3d5d4b7) [`e548a61`](https://github.com/EagleoutIce/satex-analyzer/commit/e548a61)
+- `fix` **Undefined colors.** Undefined colors only where xcolor reports them. [`8bf8a22`](https://github.com/EagleoutIce/satex-analyzer/commit/8bf8a22)
+- `feat` **Clone lint.** `clones` reports near-duplicate blocks. [`b28c7c1`](https://github.com/EagleoutIce/satex-analyzer/commit/b28c7c1)
+- `feat` **Citation lints.** Lints for `et al.` and biblatex, and a BibTeX to biblatex migration. [`f60be55`](https://github.com/EagleoutIce/satex-analyzer/commit/f60be55) [`45ceb45`](https://github.com/EagleoutIce/satex-analyzer/commit/45ceb45)
+- `feat` **Table lints.** Rules check table typography and undefined cref formats. [`572442f`](https://github.com/EagleoutIce/satex-analyzer/commit/572442f) [`abde87a`](https://github.com/EagleoutIce/satex-analyzer/commit/abde87a) [`3617ffa`](https://github.com/EagleoutIce/satex-analyzer/commit/3617ffa)
+- `feat` **Rule numbers.** Rules keep their numbers, and findings are grouped by rule. [`261a0e7`](https://github.com/EagleoutIce/satex-analyzer/commit/261a0e7) [`f3ac51b`](https://github.com/EagleoutIce/satex-analyzer/commit/f3ac51b) [`960d8c0`](https://github.com/EagleoutIce/satex-analyzer/commit/960d8c0)
 
 ### Analysis
 
-- `fix` **No crash on boxes of huge size.** [`199ef55`](https://github.com/EagleoutIce/satex-analyzer/commit/199ef55)
-- `fix` **Matches pdfTeX** for `\meaning` of a `\noexpand`ed macro, `\toks0=\bgroup`, `\deadcycles`, `\ifx` on parameter characters, `^^` after a control word and `\scantokens`. [`15e2c6b`](https://github.com/EagleoutIce/satex-analyzer/commit/15e2c6b)
-- `fix` **A catcode change for an unknown character leaves `{`, `}` and `\` alone.** This is a named, configurable assumption. [`9327f51`](https://github.com/EagleoutIce/satex-analyzer/commit/9327f51)
-- `fix` **Fewer paths for names built from unknown text.** See [domains](doc/wiki/domains.md). [`5703f45`](https://github.com/EagleoutIce/satex-analyzer/commit/5703f45)
-- `fix` **Class options no longer invalidate every package cache.** [`7c6fe9c`](https://github.com/EagleoutIce/satex-analyzer/commit/7c6fe9c)
-- `fix` **No false errors with KOMA-Script's notecolumn.** [`a3be187`](https://github.com/EagleoutIce/satex-analyzer/commit/a3be187) [`7eda937`](https://github.com/EagleoutIce/satex-analyzer/commit/7eda937)
-- `fix` **Captions of `[h]` floats stay in the typeset text.** See [deferred material](doc/wiki/domains.md#files-written-in-the-run). [`c510435`](https://github.com/EagleoutIce/satex-analyzer/commit/c510435)
+- `fix` **Huge boxes.** No crash on boxes of huge size. [`199ef55`](https://github.com/EagleoutIce/satex-analyzer/commit/199ef55)
+- `fix` **Exact pdfTeX.** More primitives match pdfTeX exactly. [`15e2c6b`](https://github.com/EagleoutIce/satex-analyzer/commit/15e2c6b)
+- `fix` **Unknown catcodes.** A catcode change for an unknown character leaves `{`, `}` and `\` alone. [`9327f51`](https://github.com/EagleoutIce/satex-analyzer/commit/9327f51)
+- `fix` **Built names.** Fewer paths for names built from unknown text. [`5703f45`](https://github.com/EagleoutIce/satex-analyzer/commit/5703f45)
+- `fix` **Class options.** Class options no longer invalidate every package cache. [`7c6fe9c`](https://github.com/EagleoutIce/satex-analyzer/commit/7c6fe9c)
+- `fix` **Note columns.** No false errors with KOMA-Script's notecolumn. [`a3be187`](https://github.com/EagleoutIce/satex-analyzer/commit/a3be187) [`7eda937`](https://github.com/EagleoutIce/satex-analyzer/commit/7eda937)
+- `fix` **Float captions.** Captions of `[h]` floats stay in the typeset text. [`c510435`](https://github.com/EagleoutIce/satex-analyzer/commit/c510435)
 - `fix` **More precise numbers.** See [typed unknown text](doc/wiki/domains.md#unknown-text-the-textclass-lattice). [`e6255b9`](https://github.com/EagleoutIce/satex-analyzer/commit/e6255b9) [`52f1c7a`](https://github.com/EagleoutIce/satex-analyzer/commit/52f1c7a) [`5352e4f`](https://github.com/EagleoutIce/satex-analyzer/commit/5352e4f) [`a796fe0`](https://github.com/EagleoutIce/satex-analyzer/commit/a796fe0)
 - `fix` **More precise joins.** See [the join](doc/wiki/domains.md#the-join-in-general). [`f827f03`](https://github.com/EagleoutIce/satex-analyzer/commit/f827f03) [`f47ac1b`](https://github.com/EagleoutIce/satex-analyzer/commit/f47ac1b) [`3495a7d`](https://github.com/EagleoutIce/satex-analyzer/commit/3495a7d) [`0e47ccb`](https://github.com/EagleoutIce/satex-analyzer/commit/0e47ccb)
 - `fix` **Loops end.** See [call summaries](doc/wiki/domains.md#call-summaries-what-a-call-did-twice). [`d4b6fa3`](https://github.com/EagleoutIce/satex-analyzer/commit/d4b6fa3) [`af60255`](https://github.com/EagleoutIce/satex-analyzer/commit/af60255) [`1adff24`](https://github.com/EagleoutIce/satex-analyzer/commit/1adff24) [`6b50406`](https://github.com/EagleoutIce/satex-analyzer/commit/6b50406)
-- `fix` **Approximations never produce certain errors.** See [soundness invariant](doc/wiki/domains.md#soundness-invariant). [`8ff098e`](https://github.com/EagleoutIce/satex-analyzer/commit/8ff098e) [`0d387ac`](https://github.com/EagleoutIce/satex-analyzer/commit/0d387ac) [`5712ab7`](https://github.com/EagleoutIce/satex-analyzer/commit/5712ab7)
-- `fix` **Groups and output routines restore what they saved.** [`59d1ae1`](https://github.com/EagleoutIce/satex-analyzer/commit/59d1ae1) [`cf04851`](https://github.com/EagleoutIce/satex-analyzer/commit/cf04851) [`e5d53f0`](https://github.com/EagleoutIce/satex-analyzer/commit/e5d53f0) [`04b0533`](https://github.com/EagleoutIce/satex-analyzer/commit/04b0533)
-- `fix` **Typesetting closer to TeX**: alignments, `\parshape`, math styles, `\unskip`, hyphenation of ligatures. [`e38b36f`](https://github.com/EagleoutIce/satex-analyzer/commit/e38b36f) [`484f4d6`](https://github.com/EagleoutIce/satex-analyzer/commit/484f4d6) [`884f40f`](https://github.com/EagleoutIce/satex-analyzer/commit/884f40f) [`3b8ae10`](https://github.com/EagleoutIce/satex-analyzer/commit/3b8ae10) [`4331fe3`](https://github.com/EagleoutIce/satex-analyzer/commit/4331fe3) [`27d3cf4`](https://github.com/EagleoutIce/satex-analyzer/commit/27d3cf4)
-- `fix` **Page breaks match pdflatex.** See [deferred material](doc/wiki/domains.md#files-written-in-the-run). [`b3abcbc`](https://github.com/EagleoutIce/satex-analyzer/commit/b3abcbc) [`7e5acb5`](https://github.com/EagleoutIce/satex-analyzer/commit/7e5acb5) [`0d4c944`](https://github.com/EagleoutIce/satex-analyzer/commit/0d4c944) [`f49169a`](https://github.com/EagleoutIce/satex-analyzer/commit/f49169a)
-- `fix` **More exact scans over unknown text.** See [one-of values](doc/wiki/domains.md#the-set-lift-oneof). [`a6a7830`](https://github.com/EagleoutIce/satex-analyzer/commit/a6a7830) [`d9e4316`](https://github.com/EagleoutIce/satex-analyzer/commit/d9e4316) [`490a0f5`](https://github.com/EagleoutIce/satex-analyzer/commit/490a0f5) [`5b62065`](https://github.com/EagleoutIce/satex-analyzer/commit/5b62065)
-- `fix` **A missing package no longer ends the analysis**, and messages print as TeX prints them. [`bc78fff`](https://github.com/EagleoutIce/satex-analyzer/commit/bc78fff) [`18d31c8`](https://github.com/EagleoutIce/satex-analyzer/commit/18d31c8)
-- `fix` **Magic comments can select plain TeX.** [`ed98f45`](https://github.com/EagleoutIce/satex-analyzer/commit/ed98f45) [`53c3d56`](https://github.com/EagleoutIce/satex-analyzer/commit/53c3d56)
-- `fix` **Every written file reaches the next run.** [`94760be`](https://github.com/EagleoutIce/satex-analyzer/commit/94760be) [`9875e23`](https://github.com/EagleoutIce/satex-analyzer/commit/9875e23) [`06d6afe`](https://github.com/EagleoutIce/satex-analyzer/commit/06d6afe) [`49d686e`](https://github.com/EagleoutIce/satex-analyzer/commit/49d686e)
-- `fix` **Cache replays are complete.** [`54bfbc2`](https://github.com/EagleoutIce/satex-analyzer/commit/54bfbc2) [`7ea0631`](https://github.com/EagleoutIce/satex-analyzer/commit/7ea0631) [`fbc7634`](https://github.com/EagleoutIce/satex-analyzer/commit/fbc7634)
-- `fix` **Cache keys are the same on every platform.** See [caches](doc/wiki/configuration.md#format-and-package-caches). [`b65d1b1`](https://github.com/EagleoutIce/satex-analyzer/commit/b65d1b1) [`c85d25f`](https://github.com/EagleoutIce/satex-analyzer/commit/c85d25f) [`a686f08`](https://github.com/EagleoutIce/satex-analyzer/commit/a686f08) [`4973535`](https://github.com/EagleoutIce/satex-analyzer/commit/4973535)
-- `fix` **Caches work without file locks**, for example on network drives. [`a8c7530`](https://github.com/EagleoutIce/satex-analyzer/commit/a8c7530) [`a0d9fc8`](https://github.com/EagleoutIce/satex-analyzer/commit/a0d9fc8) [`e1220cb`](https://github.com/EagleoutIce/satex-analyzer/commit/e1220cb)
-- `fix` **Memory and time limits stop a build cleanly** with its last complete run. See [limits](doc/wiki/configuration.md#configurable-limits-for-the-analysis). [`5832594`](https://github.com/EagleoutIce/satex-analyzer/commit/5832594) [`e8362b4`](https://github.com/EagleoutIce/satex-analyzer/commit/e8362b4) [`71a431b`](https://github.com/EagleoutIce/satex-analyzer/commit/71a431b) [`26fa2db`](https://github.com/EagleoutIce/satex-analyzer/commit/26fa2db)
-- `fix` **`satex compile` uses the engine set in latexmkrc.** [`ce581f1`](https://github.com/EagleoutIce/satex-analyzer/commit/ce581f1)
-- `fix` **`build.lua` runs sandboxed.** [`29ae6e3`](https://github.com/EagleoutIce/satex-analyzer/commit/29ae6e3) [`4354840`](https://github.com/EagleoutIce/satex-analyzer/commit/4354840)
+- `fix` **Certain errors.** See [soundness invariant](doc/wiki/domains.md#soundness-invariant). [`8ff098e`](https://github.com/EagleoutIce/satex-analyzer/commit/8ff098e) [`0d387ac`](https://github.com/EagleoutIce/satex-analyzer/commit/0d387ac) [`5712ab7`](https://github.com/EagleoutIce/satex-analyzer/commit/5712ab7)
+- `fix` **Restored state.** Groups and output routines restore what they saved. [`59d1ae1`](https://github.com/EagleoutIce/satex-analyzer/commit/59d1ae1) [`cf04851`](https://github.com/EagleoutIce/satex-analyzer/commit/cf04851) [`e5d53f0`](https://github.com/EagleoutIce/satex-analyzer/commit/e5d53f0) [`04b0533`](https://github.com/EagleoutIce/satex-analyzer/commit/04b0533)
+- `fix` **Closer typesetting.** Alignments, math styles and hyphenation are closer to TeX. [`e38b36f`](https://github.com/EagleoutIce/satex-analyzer/commit/e38b36f) [`484f4d6`](https://github.com/EagleoutIce/satex-analyzer/commit/484f4d6) [`884f40f`](https://github.com/EagleoutIce/satex-analyzer/commit/884f40f) [`3b8ae10`](https://github.com/EagleoutIce/satex-analyzer/commit/3b8ae10) [`4331fe3`](https://github.com/EagleoutIce/satex-analyzer/commit/4331fe3) [`27d3cf4`](https://github.com/EagleoutIce/satex-analyzer/commit/27d3cf4)
+- `fix` **Page breaks.** See [deferred material](doc/wiki/domains.md#files-written-in-the-run). [`b3abcbc`](https://github.com/EagleoutIce/satex-analyzer/commit/b3abcbc) [`7e5acb5`](https://github.com/EagleoutIce/satex-analyzer/commit/7e5acb5) [`0d4c944`](https://github.com/EagleoutIce/satex-analyzer/commit/0d4c944) [`f49169a`](https://github.com/EagleoutIce/satex-analyzer/commit/f49169a)
+- `fix` **Exact scans.** See [one-of values](doc/wiki/domains.md#the-set-lift-oneof). [`a6a7830`](https://github.com/EagleoutIce/satex-analyzer/commit/a6a7830) [`d9e4316`](https://github.com/EagleoutIce/satex-analyzer/commit/d9e4316) [`490a0f5`](https://github.com/EagleoutIce/satex-analyzer/commit/490a0f5) [`5b62065`](https://github.com/EagleoutIce/satex-analyzer/commit/5b62065)
+- `fix` **Missing packages.** A missing package no longer ends the analysis. [`bc78fff`](https://github.com/EagleoutIce/satex-analyzer/commit/bc78fff) [`18d31c8`](https://github.com/EagleoutIce/satex-analyzer/commit/18d31c8)
+- `fix` **Magic comments.** Magic comments can select plain TeX. [`ed98f45`](https://github.com/EagleoutIce/satex-analyzer/commit/ed98f45) [`53c3d56`](https://github.com/EagleoutIce/satex-analyzer/commit/53c3d56)
+- `fix` **Written files.** Every written file reaches the next run. [`94760be`](https://github.com/EagleoutIce/satex-analyzer/commit/94760be) [`9875e23`](https://github.com/EagleoutIce/satex-analyzer/commit/9875e23) [`06d6afe`](https://github.com/EagleoutIce/satex-analyzer/commit/06d6afe) [`49d686e`](https://github.com/EagleoutIce/satex-analyzer/commit/49d686e)
+- `fix` **Complete replays.** Cache replays are complete. [`54bfbc2`](https://github.com/EagleoutIce/satex-analyzer/commit/54bfbc2) [`7ea0631`](https://github.com/EagleoutIce/satex-analyzer/commit/7ea0631) [`fbc7634`](https://github.com/EagleoutIce/satex-analyzer/commit/fbc7634)
+- `fix` **Portable caches.** Cache keys are the same on every platform. [`b65d1b1`](https://github.com/EagleoutIce/satex-analyzer/commit/b65d1b1) [`c85d25f`](https://github.com/EagleoutIce/satex-analyzer/commit/c85d25f) [`a686f08`](https://github.com/EagleoutIce/satex-analyzer/commit/a686f08) [`4973535`](https://github.com/EagleoutIce/satex-analyzer/commit/4973535)
+- `fix` **Lock-free caches.** Caches work without file locks, for example on network drives. [`a8c7530`](https://github.com/EagleoutIce/satex-analyzer/commit/a8c7530) [`a0d9fc8`](https://github.com/EagleoutIce/satex-analyzer/commit/a0d9fc8) [`e1220cb`](https://github.com/EagleoutIce/satex-analyzer/commit/e1220cb)
+- `fix` **Clean limits.** Memory and time limits stop a build cleanly with its last complete run. [`5832594`](https://github.com/EagleoutIce/satex-analyzer/commit/5832594) [`e8362b4`](https://github.com/EagleoutIce/satex-analyzer/commit/e8362b4) [`71a431b`](https://github.com/EagleoutIce/satex-analyzer/commit/71a431b) [`26fa2db`](https://github.com/EagleoutIce/satex-analyzer/commit/26fa2db)
+- `fix` **Configured engine.** `satex compile` uses the engine set in latexmkrc. [`ce581f1`](https://github.com/EagleoutIce/satex-analyzer/commit/ce581f1)
+- `fix` **Sandboxed scripts.** `build.lua` runs sandboxed. [`29ae6e3`](https://github.com/EagleoutIce/satex-analyzer/commit/29ae6e3) [`4354840`](https://github.com/EagleoutIce/satex-analyzer/commit/4354840)
 - `feat` **Colors are tracked.** See [colors](doc/wiki/domains.md#colors-color-and-colors). [`aed0ae1`](https://github.com/EagleoutIce/satex-analyzer/commit/aed0ae1)
-- `feat` **Memory limit** per run and per process. See [limits](doc/wiki/configuration.md#configurable-limits-for-the-analysis). [`6fde68e`](https://github.com/EagleoutIce/satex-analyzer/commit/6fde68e)
-- `feat` **Builds follow latexmk**, with output directories and resumed reruns. [`816fdad`](https://github.com/EagleoutIce/satex-analyzer/commit/816fdad) [`a101964`](https://github.com/EagleoutIce/satex-analyzer/commit/a101964)
-- `feat` **Report why two paths were not joined.** [`303f218`](https://github.com/EagleoutIce/satex-analyzer/commit/303f218)
-- `perf` **Unchanged documents come straight from the cache.** [`d2dbb95`](https://github.com/EagleoutIce/satex-analyzer/commit/d2dbb95) [`8e378c3`](https://github.com/EagleoutIce/satex-analyzer/commit/8e378c3) [`46842cf`](https://github.com/EagleoutIce/satex-analyzer/commit/46842cf)
+- `feat` **Memory limit.** Memory is limited per run and per process. [`6fde68e`](https://github.com/EagleoutIce/satex-analyzer/commit/6fde68e)
+- `feat` **Build order.** Builds follow latexmk, with output directories and resumed reruns. [`816fdad`](https://github.com/EagleoutIce/satex-analyzer/commit/816fdad) [`a101964`](https://github.com/EagleoutIce/satex-analyzer/commit/a101964)
+- `feat` **Join report.** Report why two paths were not joined. [`303f218`](https://github.com/EagleoutIce/satex-analyzer/commit/303f218)
+- `perf` **Cached documents.** Unchanged documents come straight from the cache. [`d2dbb95`](https://github.com/EagleoutIce/satex-analyzer/commit/d2dbb95) [`8e378c3`](https://github.com/EagleoutIce/satex-analyzer/commit/8e378c3) [`46842cf`](https://github.com/EagleoutIce/satex-analyzer/commit/46842cf)
 
 ### CLI
 
-- `feat` **`satex compile`** builds with latexmk and explains the log. [`28e9bc1`](https://github.com/EagleoutIce/satex-analyzer/commit/28e9bc1)
-- `feat` **Progress, hotspots and a cache report.** [`ddee2ce`](https://github.com/EagleoutIce/satex-analyzer/commit/ddee2ce)
-- `feat` **Shell completions.** [`f0699ca`](https://github.com/EagleoutIce/satex-analyzer/commit/f0699ca)
+- `feat` **Compile command.** `satex compile` builds with latexmk and explains the log. [`28e9bc1`](https://github.com/EagleoutIce/satex-analyzer/commit/28e9bc1)
+- `feat` **Progress report.** Progress, hotspots and a cache report. [`ddee2ce`](https://github.com/EagleoutIce/satex-analyzer/commit/ddee2ce)
+- `feat` **Shell completions.** Shells complete satex's commands. [`f0699ca`](https://github.com/EagleoutIce/satex-analyzer/commit/f0699ca)
 
 ### Site and docs
 
-- `fix` **The site deploys again.**
-- `fix` **Every in-page link works.** [`8028fda`](https://github.com/EagleoutIce/satex-analyzer/commit/8028fda)
-- `fix` **The semantics pages match tex.web and the code.** [`2e43003`](https://github.com/EagleoutIce/satex-analyzer/commit/2e43003) [`566fb52`](https://github.com/EagleoutIce/satex-analyzer/commit/566fb52) [`74777e5`](https://github.com/EagleoutIce/satex-analyzer/commit/74777e5) [`6d534b2`](https://github.com/EagleoutIce/satex-analyzer/commit/6d534b2) [`23e02be`](https://github.com/EagleoutIce/satex-analyzer/commit/23e02be) [`2be133d`](https://github.com/EagleoutIce/satex-analyzer/commit/2be133d) [`8757fc4`](https://github.com/EagleoutIce/satex-analyzer/commit/8757fc4)
-- `feat` **Highlighted command output on the docs pages.** [`b0d090f`](https://github.com/EagleoutIce/satex-analyzer/commit/b0d090f)
-- `feat` **Front page updates**: more of the showcase on the first screen, plugin groups and new screenshots. [`2f8a357`](https://github.com/EagleoutIce/satex-analyzer/commit/2f8a357) [`fd50308`](https://github.com/EagleoutIce/satex-analyzer/commit/fd50308) [`3e8a887`](https://github.com/EagleoutIce/satex-analyzer/commit/3e8a887) [`641737d`](https://github.com/EagleoutIce/satex-analyzer/commit/641737d)
-- `docs` **Wiki pages** on the type lattice, precision limits and why TeX is hard. See [why TeX is hard](doc/wiki/challenges.md). [`5083317`](https://github.com/EagleoutIce/satex-analyzer/commit/5083317) [`3a04299`](https://github.com/EagleoutIce/satex-analyzer/commit/3a04299) [`85e15a6`](https://github.com/EagleoutIce/satex-analyzer/commit/85e15a6)
-- `feat` **Hover cards** for control sequences. [`3b86d4b`](https://github.com/EagleoutIce/satex-analyzer/commit/3b86d4b)
-- `docs` **This changelog**, also on the site. [`4e72dd7`](https://github.com/EagleoutIce/satex-analyzer/commit/4e72dd7)
+- `fix` **Site deployment.** The site deploys again.
+- `fix` **Page links.** Every in-page link works. [`8028fda`](https://github.com/EagleoutIce/satex-analyzer/commit/8028fda)
+- `fix` **Exact semantics.** The semantics pages match tex.web and the code. [`2e43003`](https://github.com/EagleoutIce/satex-analyzer/commit/2e43003) [`566fb52`](https://github.com/EagleoutIce/satex-analyzer/commit/566fb52) [`74777e5`](https://github.com/EagleoutIce/satex-analyzer/commit/74777e5) [`6d534b2`](https://github.com/EagleoutIce/satex-analyzer/commit/6d534b2) [`23e02be`](https://github.com/EagleoutIce/satex-analyzer/commit/23e02be) [`2be133d`](https://github.com/EagleoutIce/satex-analyzer/commit/2be133d) [`8757fc4`](https://github.com/EagleoutIce/satex-analyzer/commit/8757fc4)
+- `feat` **Highlighted output.** Highlighted command output on the docs pages. [`b0d090f`](https://github.com/EagleoutIce/satex-analyzer/commit/b0d090f)
+- `feat` **Front page.** More of the showcase stands on the first screen. [`2f8a357`](https://github.com/EagleoutIce/satex-analyzer/commit/2f8a357) [`fd50308`](https://github.com/EagleoutIce/satex-analyzer/commit/fd50308) [`3e8a887`](https://github.com/EagleoutIce/satex-analyzer/commit/3e8a887) [`641737d`](https://github.com/EagleoutIce/satex-analyzer/commit/641737d)
+- `docs` **Wiki pages.** New pages explain the type lattice, precision and why TeX is hard. [`5083317`](https://github.com/EagleoutIce/satex-analyzer/commit/5083317) [`3a04299`](https://github.com/EagleoutIce/satex-analyzer/commit/3a04299) [`85e15a6`](https://github.com/EagleoutIce/satex-analyzer/commit/85e15a6)
+- `feat` **Hover cards.** Control sequences on the pages have hover cards. [`3b86d4b`](https://github.com/EagleoutIce/satex-analyzer/commit/3b86d4b)
+- `docs` **This changelog.** It is also on the site. [`4e72dd7`](https://github.com/EagleoutIce/satex-analyzer/commit/4e72dd7)
 
 ### Build and infrastructure
 
-- `build` **Faster CI** with shards that reuse one build. [`03858a7`](https://github.com/EagleoutIce/satex-analyzer/commit/03858a7) [`61992f1`](https://github.com/EagleoutIce/satex-analyzer/commit/61992f1) [`31d41cf`](https://github.com/EagleoutIce/satex-analyzer/commit/31d41cf) [`b8031fc`](https://github.com/EagleoutIce/satex-analyzer/commit/b8031fc)
-- `build` **Incremental CI**, a portable wasm toolchain, and Pages built from `main`. [`ff16822`](https://github.com/EagleoutIce/satex-analyzer/commit/ff16822) [`7397e7c`](https://github.com/EagleoutIce/satex-analyzer/commit/7397e7c)
-- `build` **Benchmarks across releases.** [`9a9de54`](https://github.com/EagleoutIce/satex-analyzer/commit/9a9de54)
-- `build` **Developer binaries** behind a `tools` feature. [`8bfbc07`](https://github.com/EagleoutIce/satex-analyzer/commit/8bfbc07)
+- `build` **Faster CI.** Shards reuse one build. [`03858a7`](https://github.com/EagleoutIce/satex-analyzer/commit/03858a7) [`61992f1`](https://github.com/EagleoutIce/satex-analyzer/commit/61992f1) [`31d41cf`](https://github.com/EagleoutIce/satex-analyzer/commit/31d41cf) [`b8031fc`](https://github.com/EagleoutIce/satex-analyzer/commit/b8031fc)
+- `build` **Incremental CI.** Pages are built from `main`. [`ff16822`](https://github.com/EagleoutIce/satex-analyzer/commit/ff16822) [`7397e7c`](https://github.com/EagleoutIce/satex-analyzer/commit/7397e7c)
+- `build` **Benchmarks across releases.** A page compares the releases. [`9a9de54`](https://github.com/EagleoutIce/satex-analyzer/commit/9a9de54)
+- `build` **Developer tools.** They stand behind a `tools` feature. [`8bfbc07`](https://github.com/EagleoutIce/satex-analyzer/commit/8bfbc07)
 
 ## v0.1.0 (2026-09-25)
 

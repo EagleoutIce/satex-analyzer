@@ -170,7 +170,7 @@ const ctxOf = (text, other = null, facts = null) => {
 // and every other picture untouched. Pins rows whose rewrite broke the statement (an option list left open, a lost `;`).
 test('every TikZ menu row writes text that parses', withStore(() => {
   const SITE = new URL('../', import.meta.url);
-  for (const file of ['examples/drawing.tex', 'examples/chapter.tex']) {
+  for (const file of ['e2e/fixtures/drawing.tex', 'examples/chapter.tex']) {
     const text = readFileSync(new URL(file, SITE), 'utf8'), nodes = T.nodes(text), edges = T.edges(text);
     const targets = [...nodes.map((n) => ({ kind: n.kind === 'label' ? 'tikz-label' : 'tikz-node', n })), ...edges.flatMap((e) => e.segs.map((_, k) => ({ kind: 'tikz-edge', e, k })))];
     let rows = 0;
@@ -457,7 +457,7 @@ test('paragraph column alignment', withStore(() => {
 // front that put `\node (src)` after `right=of src`, and a Delete that left `below=of run` without its node.
 test('reordering and deleting keep every name defined before its use', withStore(() => {
   const rows = (text, name) => { const n = T.nodes(text).find((m) => m.name === name); return PA.groups({ kind: 'tikz-node', n }, ctxOf(text)).find((g) => g.title === 'Arrange').items.map((i) => i.label); };
-  const drawing = readFileSync(new URL('../examples/drawing.tex', import.meta.url), 'utf8');
+  const drawing = readFileSync(new URL('../e2e/fixtures/drawing.tex', import.meta.url), 'utf8');
   assert.deepEqual(rows(drawing, 'src'), ['Add edge from this node…', 'Duplicate'], 'placed by run, used by paths after it');
   assert.deepEqual(rows(drawing, 'note'), ['Add edge from this node…', 'Duplicate', 'Delete with its paths']);
   const a = '\\node (a) {A};', b = '\\node (b) at (1,0) {B};', free = wrap(`${a}\n${b}`), swapped = wrap(`${b}\n${a}`);

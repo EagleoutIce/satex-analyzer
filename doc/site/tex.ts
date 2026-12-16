@@ -88,7 +88,7 @@ const satexTex = (() => {
       : `The browser's TeX found no ${listed(names)} in the project, its core tree or the browser's cache. Downloads are off in Settings, under Compile.`);
     // a host down on a probe for a file nobody needs is no news: Commands names it
     if (dead && (names.length || run.nopdf)) say.push(`No answer from ${escape(dead)}${run.failed.length ? `, which may hold ${listed(run.failed)}` : ''}.`);
-    if (/requires either XeTeX or|requires XeTeX|requires LuaTeX|LuaTeX or XeTeX/.test(log) || (engine && engine !== 'pdftex')) say.push(`The browser's TeX is pdfTeX only${engine && engine !== 'pdftex' ? `, this project runs on ${escape(engine)}` : ''}.`);
+    if (/requires either XeTeX or|requires XeTeX|requires LuaTeX|LuaTeX or XeTeX/.test(log) || (engine && engine !== 'pdftex' && (engine !== 'context' || run.nopdf))) say.push(`The browser's TeX is pdfTeX only${engine && engine !== 'pdftex' ? `, this project runs on ${escape(engine)}` : ''}.`);
     if (/shell-escape|shell escape|write18 enabled/i.test(log) && /Error/.test(log)) say.push('The browser\'s TeX runs no programs: a document that needs shell escape stops or lacks its output.');
     if (run.biblatex) say.push('The bibliography needs biber, which the browser\'s TeX lacks: its citations stay unresolved.');
     return say.length ? `${say.join(' ')} ${GUI} builds with your own TeX and packages.` : '';
@@ -293,7 +293,8 @@ const satexTex = (() => {
    * `want`: the files the analysis saw it read, fetched side by side before the first run. */
   async function build(tex: TexSetup, files: Record<string, unknown>, main: string, engine: string | undefined, tell: (m: string) => void, from: unknown, want: string[] | Promise<string[]> = []) {
     boot(tex, tell, from);
-    const message = { tex, files, main, from, want: await want };
+    const context = engine === 'context';
+    const message = { tex, files, main, from, engine, want: [...await want, ...context ? (tex as Rec).context ?? [] : []] };
     // a crashed engine starts again and builds once more
     const run = await ask(message, tell).catch((e) => {
       if (!e.crash) throw e;

@@ -1,0 +1,18 @@
+% !TeX program = pdflatex
+% A tagged PDF: compile, then View, Tags shows its structure tree.
+\DocumentMetadata{lang=en, pdfstandard=ua-2, tagging=on}
+\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\section{Structure}
+A screen reader follows the tags, not the look of the page.
+\begin{itemize}
+  \item Headings, lists and paragraphs are tagged by themselves.
+  \item A figure needs your words for it.
+\end{itemize}
+
+\section{Figures}
+\includegraphics[width=3cm, alt={The letter A on a gray page}]{example-image-a}
+% no alt text: Tags marks this one
+\includegraphics[width=3cm]{example-image-b}
+\end{document}

@@ -66,7 +66,6 @@ h1 { font-size: 1.9rem; margin-top: .5rem; }
 .menu-btn { display: none; }
 @media (max-width: 52rem) {
   .top { position: relative; flex-wrap: nowrap; }
-  .top .version { display: none; }
   .top #theme { margin-left: auto; }
   .top .menu-btn { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border-radius: var(--r-ctl); background: none; border: 1px solid var(--border); color: var(--fg); }
   .top .menu-btn:hover { transform: none; box-shadow: none; background: var(--sunk); }
@@ -1707,6 +1706,8 @@ p.ts.ts-foot::before { content: ""; position: absolute; top: 0; left: 0; width: 
 .pdf .pdf-head { margin: .2rem 0 .4rem; font-size: .8rem; }
 /* a failed build says so over the pages, out of their flow: a page typed on never moves */
 #pdf-body > .pdf-fail { position: absolute; top: 0; left: 0; right: 0; z-index: 6; margin: 0; padding: .3rem .5rem; background: var(--bg); opacity: .96; box-shadow: 0 1px 0 var(--border); }
+#pdf-body.pdf-none > .pdf-fail { position: static; flex: none; opacity: 1; }
+.pdf-fail-note { display: block; margin-top: .2rem; }
 .pdf .pdf-records { font-size: .8rem; }
 .pdf .pdf-records p { margin: 0; overflow-wrap: anywhere; } .pdf .pdf-why { color: var(--muted); margin-top: .2rem; }
 .pdf > .pdf-text { flex: 1 0 8rem; min-height: 0; overflow: auto; }
@@ -2071,7 +2072,7 @@ canvas.pdf-echo { display: block; }
 /* a narrow bar (a phone, the PDF beside the editor) keeps the build's state readable: layers and Fold show their icons only */
 .pdf-bar { container-type: inline-size; }
 /* the bar's containment makes it a stacking context: raised, its menus (layers, view) open over the pages, not under them */
-.pdf-bar { position: relative; z-index: 5; }
+.pdf-bar { position: relative; z-index: 7; }
 @container (max-width: 44rem) { .pdf-bar :is(.pdf-layers summary span, .fold-label) { display: none; } .pdf-bar .pdf-state { min-width: 4.5rem; } }
 .lib-list { position: relative; }
 .lib-list.lib-loading::before { content: ""; position: sticky; top: 0; display: block; height: 2px; margin-bottom: -2px; z-index: 2; background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 40% 100% no-repeat; animation: lib-slide 1s linear infinite; }
