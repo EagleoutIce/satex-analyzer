@@ -139,3 +139,24 @@ test('missing cells of a short row take text', () => {
   assert.equal(T.layout(r)[1][1]?.r, 0, 'covered from above');
   assert.deepEqual([covered.o.r, r.rows[1].cells.length], [0, 1]);
 });
+
+// Intuition: a CSV import takes the columns ticked, in their order, short rows filled; the first row counts as names
+// only when it has no number and one stands below. Pins an import that always took every column.
+test('import: the columns chosen', () => {
+  const s = grid(2, 2), csv = 'Tool,Note,Runs\nsatex,fast,12\nlatex\n';
+  assert.ok(T.importText(s, csv, [0, 2]));
+  assert.deepEqual(s.rows.map((r) => r.cells.map((c) => c.text)), [['Tool', 'Runs'], ['satex', '12'], ['latex', '']]);
+  assert.equal(bad(s), '');
+  assert.ok(T.headed(T.parseCSV(csv)));
+  assert.ok(!T.headed([['a', 'b'], ['c', 'd']]) && !T.headed([['1', '2'], ['3', '4']]));
+});
+
+// Intuition: kept as a file, the table is pgfplotstable's to read: its columns by their place in the file (a name with a
+// comma or a space broke the key), text columns as strings, else it stops at the first word. Both set by pdfLaTeX once.
+test('import: the file read by pgfplotstable', () => {
+  const t = T.pgfTable('runs.csv', 'Tool;a,b;Runs\nsatex;x;12\n', [0, 2], true, true);
+  assert.match(t, /^\\pgfplotstabletypeset\[\n  col sep=semicolon,\n  columns=\{\[index\]0,\[index\]2\},/);
+  assert.match(t, /display columns\/0\/\.style=\{string type/); assert.doesNotMatch(t, /columns\/1\//);
+  assert.match(t, /\\toprule.*\\midrule/); assert.ok(t.endsWith(']{runs.csv}'));
+  assert.match(T.pgfTable('n.csv', '1,2\n3,4\n', [1], false, false), /header=false,\n  columns=\{\[index\]1\},/);
+});

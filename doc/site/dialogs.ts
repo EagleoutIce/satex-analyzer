@@ -19,6 +19,8 @@ interface DlgView { kind: string; range?: unknown; state: Rec; context?: Rec }
 interface DlgHost {
   apply(state: unknown, op?: unknown): Promise<Rec | undefined>; commit(edits: unknown): void; image(path: string): Promise<{ url: string; kind: 'img' | 'pdf' | null }>;
   parent?: HTMLElement; feedback?: () => void; closed?: () => void; reopen?: () => void;
+  /** Puts a data file into the project and `body(its path)` in place of what the dialog edits. */
+  keep?(name: string, text: string, body: (file: string) => string): Promise<boolean>;
   upload?(path: string, name: string, bytes: Uint8Array): Promise<{ beside?: boolean } | undefined>;
   download?(path: string): Promise<{ saved?: boolean; url?: string; name?: string } | null | undefined>;
 }
@@ -101,6 +103,8 @@ dialog.pop.pop-peek::backdrop { opacity: 0; }
 .sd-side h4:first-child { margin-top: 0; }
 .sd-chip { display: inline-block; font: 11px ui-monospace, monospace; background: var(--c-sunk); border-radius: 4px; padding: 0 .3rem; margin-right: .2rem; white-space: nowrap; }
 .sd-row { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; margin: .25rem 0; }
+.sd-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .15rem .6rem; width: 100%; max-height: 12rem; overflow: auto; }
+.sd-pick { display: flex; gap: .35rem; align-items: baseline; min-width: 0; } .sd-pick span, .sd-pick small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sd-pick span { flex: none; max-width: 70%; }
 .sd-row label { display: inline-flex; gap: .25rem; align-items: center; }
 .sd-num { width: 4.2rem; }
 .sd-len { width: 9rem; }
@@ -409,7 +413,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     // opened: the first field takes the focus, not a header tool (the browser's pick)
     const first = () => {
       if (!dlg.open || !(document.activeElement === dlg || header.contains(document.activeElement))) return;
-      dlg.querySelector<HTMLElement>(':is(input:not([type=hidden]), select, textarea):not(:disabled):not(header *, .tv-tools *)')?.focus({ preventScroll: true });
+      dlg.querySelector<HTMLElement>(':is(input:not([type=hidden], [hidden]), select, textarea):not(:disabled):not(header *, .tv-tools *)')?.focus({ preventScroll: true });
     };
     new MutationObserver(() => { if (dlg.open) { restore(); first(); } }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
     if (dlg.open) restore();
@@ -1119,8 +1123,24 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const outer = [s.seps[0] ?? '', s.seps.at(-1) ?? ''];
       s.seps = Array.from({ length: n + 1 }, (_, k) => k === 0 ? outer[0] : k === n ? outer[1] : s.seps[k] ?? '');
     },
-    /** Imports CSV/TSV (text, escaped) or this dialog's JSON (TeX as written); false when unreadable. */
-    importText(s: Tbl, text: string) {
+    /** Whether the first of `rows` names the columns: no number in it, one below it. */
+    headed: (rows: string[][]) => rows.length > 1 && !rows[0]!.some((v) => T.numeric(v)) && rows.slice(1).some((r) => r.some((v) => T.numeric(v))),
+    /** `\\pgfplotstabletypeset` reading columns `cols` of `file`, set as a table of the document: `rows` as parsed,
+     * `header` whether the first names them, `rules` booktabs' names or `\\hline`. */
+    pgfTable(file: string, text: string, cols: number[], header: boolean, booktabs: boolean): string {
+      const rows = T.parseCSV(text.trim()), first = text.split('\n')[0]!;
+      const sep = first.includes('\t') ? 'tab' : first.split(';').length > first.split(',').length ? 'semicolon' : 'comma';
+      const body = rows.slice(header ? 1 : 0), words = cols.map((_, k) => k).filter((k) => { const c = cols[k]!; return !body.every((r) => T.numeric(r[c] ?? '') || !(r[c] ?? '').trim()); });
+      const [top, mid, bottom] = booktabs ? ['\\toprule', '\\midrule', '\\bottomrule'] : ['\\hline', '\\hline', '\\hline'];
+      const keys = [`col sep=${sep}`, ...(header ? [] : ['header=false']), `columns={${cols.map((c) => `[index]${c}`).join(',')}}`,
+        // (by place, not by name: a name may hold what a key cannot)
+        ...words.map((c) => `display columns/${c}/.style={string type,column type=l}`),
+        ...(header ? [`every head row/.style={before row=${top},after row=${mid}}`] : [`every head row/.style={output empty row,before row=${top}}`]),
+        `every last row/.style={after row=${bottom}}`];
+      return `\\pgfplotstabletypeset[\n${keys.map((k) => `  ${k},\n`).join('')}]{${file}}`;
+    },
+    /** Imports CSV/TSV (text, escaped; `cols` the columns taken, else all) or this dialog's JSON (TeX as written); false when unreadable. */
+    importText(s: Tbl, text: string, cols: number[] | null = null) {
       const t = text.trim();
       if (t.startsWith('{')) {
         let j: Rec;
@@ -1129,7 +1149,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         T.fill(s, j.rows.map((r: any[]) => r.map((c: any) => typeof c === 'string' ? { text: T.tex(c), span: 1, spec: '' } : { text: c.tex ?? T.tex(c.text ?? ''), span: c.span ?? 1, spec: c.spec ?? '' })), j.columns);
         return true;
       }
-      const rows = T.parseCSV(t);
+      const all = T.parseCSV(t), rows = cols ? all.map((r) => cols.map((c) => r[c] ?? '')) : all;
       if (!rows.length || !rows[0]!.length) return false;
       T.fill(s, rows.map((r) => r.map((v) => ({ text: T.tex(v.trim()), span: 1, spec: '' }))));
       return true;
@@ -1204,8 +1224,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const importBox = h('textarea', { placeholder: 'Paste CSV, TSV from a spreadsheet, or JSON exported here', 'aria-label': 'data to import', spellcheck: 'false' });
     const download = (name: string, text: string, type: string) => { const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); document.body.append(a); a.click(); a.remove(); };
     const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => note(`${what} copied`), () => note('The browser blocked the clipboard'));
-    const doImport = (text: string) => {
-      const ok = change((s) => T.importText(s, text));
+    const doImport = (text: string, cols: number[] | null = null) => {
+      const ok = change((s) => T.importText(s, text, cols));
       if (!ok) return note('This is neither CSV nor JSON from this dialog');
       importBox.value = '';
       pasteBox.hidden = true;
@@ -1216,8 +1236,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     };
     // an import that replaces cells with text asks first, in place
     const ask = h('div', { class: 'sd-row sd-confirm', hidden: true });
-    const importing = (text: string) => {
+    const importing = (text: string, name = 'table.csv') => {
       if (!text.trim()) return;
+      if (!text.trim().startsWith('{')) return choosing(text, name);
       const filled = t().rows.some((r) => r.cells.some((c) => c.text.trim()));
       if (!filled) return doImport(text);
       ask.replaceChildren(h('span', { class: 'sd-muted' }, `Replace the ${t().rows.length} rows with the imported data?`),
@@ -1225,14 +1246,44 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         h('button', { type: 'button', class: 'sd-ghost', onclick: () => { ask.hidden = true; } }, 'Cancel'));
       ask.hidden = false;
     };
-    const fileIn = h('input', { type: 'file', accept: '.csv,.tsv,.txt,.json,text/csv,application/json', hidden: true, onchange: async () => { const fl = fileIn.files?.[0]; fileIn.value = ''; if (fl) importing(await fl.text()); } });
+    /** The step of a CSV import: which columns to take, and whether the cells go into the table or stay in the file. */
+    const choosing = (text: string, name: string) => {
+      const rows = T.parseCSV(text.trim()), n = Math.max(...rows.map((r) => r.length)), filled = t().rows.some((r) => r.cells.some((c) => c.text.trim()));
+      const head = h('input', { type: 'checkbox', checked: T.headed(rows), onchange: () => label() });
+      const boxes = Array.from({ length: n }, () => h('input', { type: 'checkbox', checked: true, onchange: () => label() }));
+      const names = boxes.map(() => h('span')), seen = boxes.map(() => h('small', { class: 'sd-muted' }));
+      const special = () => /[%&#$_^~\\{}"]/.test(text) || head.checked && rows[0]!.some((v) => v.includes(','));
+      const taken = () => boxes.flatMap((b, c) => b.checked ? [c] : []);
+      const go = h('button', { type: 'button', class: 'sd-primary', onclick: () => { ask.hidden = true; doImport(text, taken()); } });
+      const keep = host.keep && h('button', { type: 'button', onclick: async () => {
+        const ok = await host.keep!(name, text, (file) => T.pgfTable(file, text, taken(), head.checked, has('booktabs'))).catch((e) => note(e.message));
+        if (ok) f.close();
+      } }, 'Keep as file');
+      const all = h('button', { type: 'button', class: 'sd-ghost', onclick: () => { const on = taken().length < n; for (const b of boxes) b.checked = on; label(); } });
+      const label = () => {
+        const k = taken().length;
+        names.forEach((s, c) => { s.textContent = head.checked && rows[0]![c]?.trim() || `Column ${c + 1}`; });
+        seen.forEach((s, c) => { s.textContent = rows.slice(head.checked ? 1 : 0, 4).map((r) => r[c]?.trim()).filter(Boolean).join(', '); });
+        go.textContent = `${filled ? 'Replace the table' : 'Import'} (${k} ${k === 1 ? 'column' : 'columns'})`;
+        go.disabled = !k;
+        if (keep) { keep.disabled = !k || special(); keep.title = special() ? 'pgfplotstable cannot read this file (% & # $ _ ^ ~ \\ { } " or a comma in a name): import it, the cells are escaped' : `Put ${name} into the project and let pgfplotstable read it at every build${pkg('pgfplotstable')}`; }
+        all.textContent = k < n ? 'All' : 'None';
+      };
+      label();
+      ask.replaceChildren(h('label', { class: 'sd-pick' }, head, 'The first row names the columns'),
+        h('div', { class: 'sd-picks', role: 'group', 'aria-label': 'columns to import' }, boxes.map((b, c) => h('label', { class: 'sd-pick' }, b, names[c], seen[c]))),
+        h('div', { class: 'sd-row' }, go, keep, all, h('button', { type: 'button', class: 'sd-ghost', onclick: () => { ask.hidden = true; } }, 'Cancel')));
+      ask.hidden = false;
+      go.focus();
+    };
+    const fileIn = h('input', { type: 'file', accept: '.csv,.tsv,.txt,.json,text/csv,application/json', hidden: true, onchange: async () => { const fl = fileIn.files?.[0]; fileIn.value = ''; if (fl) importing(await fl.text(), fl.name); } });
     // the clipboard when the browser allows it, else a box to paste into
     const pasteBox = h('div', { class: 'sd-import', hidden: true }, importBox, h('div', { class: 'sd-row' }, h('button', { type: 'button', class: 'sd-primary', onclick: () => importing(importBox.value) }, 'Import')));
     const paste = () => (navigator.clipboard?.readText?.() ?? Promise.reject()).then((text) => text.trim() ? importing(text) : Promise.reject(), () => { pasteBox.hidden = false; importBox.focus(); });
     // a file dropped on the grid imports too
     wrap.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); wrap.classList.add('sd-over'); } });
     wrap.addEventListener('dragleave', () => wrap.classList.remove('sd-over'));
-    wrap.addEventListener('drop', async (e) => { const fl = e.dataTransfer?.files?.[0]; if (!fl) return; e.preventDefault(); wrap.classList.remove('sd-over'); importing(await fl.text()); });
+    wrap.addEventListener('drop', async (e) => { const fl = e.dataTransfer?.files?.[0]; if (!fl) return; e.preventDefault(); wrap.classList.remove('sd-over'); importing(await fl.text(), fl.name); });
     const group = (label: string, ...buttons: HTMLElement[]) => h('div', { class: 'sd-row sd-data' }, h('span', { class: 'sd-data-label' }, label), h('span', { class: 'sd-seg', role: 'group', 'aria-label': label }, ...buttons));
     side.append(
       h('h4', {}, 'Preview'), prev,
@@ -1455,6 +1506,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         else { draw(); cellEl(focus)?.focus(); }
       };
       input.onkeydown = (e) => {
+        // the grid's own keys would act on the next cell: Tab skipped one, Enter opened it again
+        if (['Enter', 'Tab'].includes(e.key)) e.stopPropagation();
         if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); finish(true, 'down'); }
         else if (e.key === 'Tab') { e.preventDefault(); finish(true, e.shiftKey ? 'left' : 'right'); }
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
@@ -1506,8 +1559,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (editing) return;
       e.preventDefault();
       e.clipboardData!.setData('text/plain', T.toCSV(t(), '\t', rect()));
-        // the grid's own keys would act on the next cell: Tab skipped one, Enter opened it again
-        if (['Enter', 'Tab'].includes(e.key)) e.stopPropagation();
       e.clipboardData!.setData('text/x-satex-cells', T.toCSV(t(), '\t', rect(), true));
     });
     grid.addEventListener('cut', (e) => { if (editing) return; grid.dispatchEvent(new ClipboardEvent('copy', { clipboardData: e.clipboardData })); e.preventDefault(); e.clipboardData!.setData('text/plain', T.toCSV(t(), '\t', rect())); change((s) => T.clear(s, rect())); });

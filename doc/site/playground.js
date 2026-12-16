@@ -14521,6 +14521,16 @@
   async function awaitPackages(ids) {
     let landed = 0;
     const show = () => busy('Fetching', `Fetching ${plural(ids.length, 'package')}: ${landed} of ${ids.length} in`, { done: landed / ids.length });
+      keep: async (name, data, body) => {
+        if (target !== uri() || textIn(editor.text(), v.range) !== was) { toast('The text changed meanwhile: not written. Open the widget again'); return false; }
+        // beside the root, where the build reads from, under a name no other file has (the same data is the same file)
+        const dir = rootDir(), [, stem, ext] = /^(.*?)(\.[^.]*)?$/.exec(name.replace(/[^\w.-]+/g, '-')), bytes = new TextEncoder().encode(data);
+        let rel = '';
+        for (let k = 1; !rel || rel in state.texts || state.bins[rel] && new TextDecoder().decode(state.bins[rel]) !== data; k++) rel = `${dir}${stem}${k > 1 ? `-${k}` : ''}${ext ?? '.csv'}`;
+        state.bins[rel] = bytes;
+        post({ type: 'project', dir: state.dir, files: { [rel]: bytes } });
+        return !!await pdfWrite(target, { ...self.satexSnapshot.span(v.range, was, ''), package: { name: 'pgfplotstable' } }, body(rel.slice(dir.length)), { say: true });
+      },
     show();
     await Promise.allSettled(ids.map((id) => Promise.resolve(fetchedPackages.get(id)).finally(() => { landed++; show(); })));
     idle();
