@@ -350,12 +350,14 @@
 
   let toastTimer;
   /** A rule the project breaks often: asks whether that is its style. The server records the answer in satex.yaml. */
-  const styleQueue = [];
+  // one question a visit, and none over a page typed in
+  let styleAsked = false;
   function askStyle(candidate) {
-    if (document.querySelector('.style-ask')) return void styleQueue.push(candidate);
+    if (styleAsked || pdfCaret) return;
+    styleAsked = true;
     const ask = Object.assign(document.createElement('div'), { className: 'style-ask', role: 'alertdialog' });
     const places = styleExamples(candidate);
-    ask.innerHTML = `<p>${inline(candidate.question)}</p>${places}<button data-a="off">Yes, turn it off</button><button data-a="show">Show first</button><button>No</button><button data-a="keep">Never ask</button>`;
+    ask.innerHTML = `<p>${inline(candidate.question)}</p>${places}<button data-a="off">Yes, turn it off</button><button data-a="show">Show first</button><button data-a="keep">No</button><button data-a="never" title="Ask about no rule at all (lints.style-prompt.enabled: false)">Never ask</button>`;
     ask.onclick = (e) => {
       const button = e.target.closest('button');
       if (!button) return;
@@ -366,7 +368,7 @@
       }
       try { ask.hidePopover?.(); } catch {}
       ask.remove();
-      if (styleQueue.length) askStyle(styleQueue.shift());
+      if (button.dataset.a === 'never') return configKeep({ ...configSet, 'lints.style-prompt.enabled': false });
       if (!button.dataset.a) return;
       lsp('workspace/executeCommand', { command: 'satex/style', arguments: [{ code: candidate.code, answer: button.dataset.a }] }).catch((err) => toast(`Not recorded: ${err.message}`));
       // the settings keep the answer, so it holds after a restart and in a shared link
