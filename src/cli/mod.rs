@@ -403,7 +403,7 @@ pub enum Command {
         #[arg(long, value_name = "N", default_value_t = 8800)]
         port: u16,
         /// A built site (`cargo playground`, `doc/site/build.py`) to serve the
-        /// pages from. Default: `share/satex/site` beside the binary.
+        /// pages from. Default: `share/satex/site` beside the binary, else the pages a release has built in.
         #[arg(long, value_name = "DIR")]
         site: Option<std::path::PathBuf>,
         /// Print the address only, do not open a browser.

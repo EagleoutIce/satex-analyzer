@@ -13,3 +13,6 @@ doc/site/showcase/img/*.mp4
 
 # private benchmark documents (scripts/bench.py --local)
 /benches/local.txt
+
+# the pages of `satex gui`, packed for a release (scripts/pack-gui.py)
+/gui-pages.zip

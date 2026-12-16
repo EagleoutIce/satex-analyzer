@@ -48,9 +48,31 @@ jobs:
         run: |
           test -f "doc/release-notes/${TAG#v}.md" || { echo "no doc/release-notes/${TAG#v}.md: run scripts/release.sh"; exit 1; }
 
+  # The pages every build compiles in (build.rs), from the site of this commit.
+  gui:
+    name: Pages of satex gui
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 50
+      - run: scripts/ci-gui-pages.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gui-pages
+          path: gui-pages.zip
+
   build:
     name: Build ${{ matrix.target }}
-    needs: check
+    needs: [check, gui]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -71,6 +93,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gui-pages
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -205,7 +231,7 @@ jobs:
   # The container image (Dockerfile) on GHCR: `ghcr.io/<owner>/satex:<version>`, `latest` for a final release.
   docker:
     name: Publish the container image
-    needs: check
+    needs: [check, gui]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -215,6 +241,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gui-pages
 
       # GHCR takes lowercase names only.
       - name: Image name
@@ -265,6 +295,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gui-pages
+      # Ignored by git, and packaged all the same: `cargo install` gets `satex gui` with its pages.
+      - run: git add -f gui-pages.zip
       # A repeated run finds the version published and stops (crates.io never takes it twice).
       - name: Already on crates.io
         id: published
@@ -280,7 +315,7 @@ jobs:
       # A dry run packages and builds the crate as crates.io would (its size limit too).
       - name: Package
         if: env.PUBLISH != 'true'
-        run: cargo publish --locked --dry-run
+        run: cargo publish --locked --allow-dirty --dry-run
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
         if: env.PUBLISH == 'true' && steps.published.outputs.yes != 'true'
         id: auth
@@ -288,4 +323,4 @@ jobs:
         if: env.PUBLISH == 'true' && steps.published.outputs.yes != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked
+        run: cargo publish --locked --allow-dirty

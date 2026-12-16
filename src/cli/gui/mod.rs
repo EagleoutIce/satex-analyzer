@@ -279,6 +279,12 @@ impl Gui {
             }
             _ => match self.src.as_deref().and_then(|src| http::source(path, src)) {
                 Some((name, body)) => http::send(&mut stream, method, &name, "no-cache", false, body),
+                // the packed pages leave the front page and the documentation out
+                None if path.ends_with('/') && !self.site.join(format!(".{path}index.html")).exists() => http::status(
+                    &mut stream,
+                    "302 Found",
+                    &format!("Location: {WEB}{}\r\n", path.replace(char::is_control, "")),
+                ),
                 None => http::file(&mut stream, &req, &self.site, |_, body| body),
             },
         }
@@ -472,6 +478,9 @@ fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+/// The web site, which has the pages a packed `satex gui` does not.
+const WEB: &str = "https://eagleoutice.github.io/satex-analyzer";
+
 /// How many instances' logs stay: the newest, and every one whose instance still runs.
 const KEPT_LOGS: usize = 8;
 
@@ -542,8 +551,39 @@ pub fn built(site: &Path) {
     }
 }
 
+/// The pages a release packs into the binary (`scripts/pack-gui.py`, build.rs).
+#[cfg(gui_pages)]
+const PAGES: Option<&[u8]> = Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/gui-pages.zip")));
+#[cfg(not(gui_pages))]
+const PAGES: Option<&[u8]> = None;
+
+/// The packed `pages` as files in a folder of `cache` named by their hash, unpacked once. Written
+/// beside it and renamed, so that a second `satex gui` never sees half of them.
+fn unpacked(pages: &[u8], cache: &Path) -> Result<PathBuf, String> {
+    let dir = cache.join(format!("satex-gui-pages-{}", &crate::lsp::templates::sha256(pages)[..12]));
+    if dir.join("play/index.html").is_file() {
+        return Ok(dir);
+    }
+    let tmp = dir.with_extension(std::process::id().to_string());
+    let files = crate::lsp::templates::unzip(pages, &Default::default())?;
+    let written = files.iter().try_for_each(|(path, bytes)| {
+        let file = tmp.join(path);
+        std::fs::create_dir_all(file.parent().unwrap_or(&tmp))?;
+        std::fs::write(file, bytes)
+    });
+    let placed = written.and_then(|()| std::fs::rename(&tmp, &dir));
+    let _ = std::fs::remove_dir_all(&tmp);
+    match placed {
+        // another instance was first
+        Err(_) if dir.join("play/index.html").is_file() => Ok(dir),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+        Ok(()) => Ok(dir),
+    }
+}
+
 /// The built site: `--site`, else `share/satex/site` beside the installed binary, else the
-/// `target/site` of the checkout this binary is from, else the last one `cargo playground` built.
+/// `target/site` of the checkout this binary is from, else the pages packed into it, else the last
+/// one `cargo playground` built.
 fn find_site(given: Option<&Path>) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().ok();
     let beside = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("share/satex/site"));
@@ -551,13 +591,19 @@ fn find_site(given: Option<&Path>) -> Result<PathBuf, String> {
     let found = match given {
         Some(site) => Some(site.to_path_buf()),
         None => {
-            let last = std::fs::read_to_string(built_file()).ok().map(PathBuf::from);
-            beside.into_iter().chain([checkout]).chain(last).find(|s| s.join("play/index.html").is_file())
+            let usable = |s: &PathBuf| s.join("play/index.html").is_file();
+            let here = beside.into_iter().chain([checkout]).find(usable);
+            match (here, PAGES) {
+                (None, Some(pages)) => Some(unpacked(pages, cache().parent().unwrap_or(&std::env::temp_dir()))?),
+                (here, _) => {
+                    here.or_else(|| std::fs::read_to_string(built_file()).ok().map(PathBuf::from).filter(usable))
+                }
+            }
         }
     };
     found.filter(|s| s.join("play/index.html").is_file()).ok_or_else(|| {
-        "satex gui needs the playground's pages and found none. Pass `--site DIR` with a built site, \
-         or run `cargo playground` once in a checkout of satex"
+        "satex gui needs its pages, and this build has none: install a release (`cargo install satex-analyzer`), \
+         pass `--site DIR` with a built site, or run `cargo playground` once in a checkout of satex"
             .to_string()
     })
 }
@@ -577,6 +623,29 @@ fn browse(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pages packed into a release are unpacked once into the cache and served from there: an
+    /// installed `satex gui` found none and refused to start (2026-12-16). A second start reuses them.
+    #[test]
+    fn packed_pages_are_unpacked_once() {
+        // a stored (method 0) zip, as the pack: a file at the root beside `play/`
+        let (mut zip, mut central) = (Vec::new(), Vec::new());
+        for (name, body) in [("play/index.html", "<p>hi"), ("rules.json", "{}")] {
+            let (n, size) = ((name.len() as u16).to_le_bytes(), (body.len() as u32).to_le_bytes());
+            let common = [&[20, 0][..], &[0; 12], &size, &size, &n, &[0, 0]].concat();
+            let at = (zip.len() as u32).to_le_bytes();
+            central.extend([&b"PK\x01\x02\x14\0"[..], &common, &[0; 10], &at, name.as_bytes()].concat());
+            zip.extend([&b"PK\x03\x04"[..], &common, name.as_bytes(), body.as_bytes()].concat());
+        }
+        let sizes = [(central.len() as u32).to_le_bytes(), (zip.len() as u32).to_le_bytes()].concat();
+        zip.extend([&central[..], b"PK\x05\x06\0\0\0\0\x02\0\x02\0", &sizes, &[0, 0]].concat());
+        let cache = std::env::temp_dir().join(format!("satex-gui-pages-test-{}", std::process::id()));
+        let dir = unpacked(&zip, &cache).unwrap();
+        assert_eq!(std::fs::read(dir.join("play/index.html")).unwrap(), b"<p>hi");
+        assert_eq!(unpacked(&zip, &cache).unwrap(), dir);
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1, "nothing half written stays");
+        let _ = std::fs::remove_dir_all(&cache);
+    }
 
     /// Two `satex gui` instances shared `satex-gui.log` (one truncated what the other wrote), and
     /// ignored `SATEX_CACHE`. Each now has `gui/PORT-PID.log` under the cache directory it is given,

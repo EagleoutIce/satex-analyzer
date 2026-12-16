@@ -15,7 +15,8 @@ categories = ["command-line-utilities", "development-tools", "text-processing"]
 # extensions are not needed to build the crate (the site's dev.js is, for satex-playground).
 exclude = [
   "samples/", ".github/", "scripts/", "doc/site/showcase/", "doc/site/bench/", "doc/site/e2e/", "doc/demo.gif",
-  "benches/docs/", "semantics/", "editors/",
+  "benches/docs/", "semantics/", "editors/", "tests/", "doc/release-notes/", "doc/wiki/",
+  "doc/site/*", "!doc/site/dev.js",
 ]
 
 [features]

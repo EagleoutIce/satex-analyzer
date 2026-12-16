@@ -4,6 +4,7 @@
 use std::process::Command;
 
 fn main() {
+    gui_pages();
     lua();
     lpeg();
     snap();
@@ -59,6 +60,17 @@ fn main() {
     // (satex-doc refuses a `satex` built from other source).
     println!("cargo:rustc-env=SATEX_SOURCE_ID={:016x}", source_digest(src, &[], |text| text.to_vec()));
     println!("cargo:rerun-if-changed=src");
+}
+
+/// The pages `satex gui` serves, where `scripts/pack-gui.py` left them: a release packs them, so the
+/// binaries and the crate have them. A checkout without the pack serves its `target/site`.
+fn gui_pages() {
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("gui-pages.zip");
+    println!("cargo:rustc-check-cfg=cfg(gui_pages)");
+    println!("cargo:rerun-if-changed={}", pack.display());
+    if pack.is_file() {
+        println!("cargo:rustc-cfg=gui_pages");
+    }
 }
 
 /// Code that only reports on an analysis — lints, subcommands, rendering —

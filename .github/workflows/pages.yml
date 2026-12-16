@@ -25,7 +25,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # Beside `generate`, which picks it up when the playground needs it.
@@ -136,6 +136,14 @@ jobs:
         with:
           path: site-work
           key: site-work-${{ github.sha }}
+
+      # A release of this commit compiles them in (release.yml `gui`).
+      - name: Pack the pages of satex gui
+        run: python3 scripts/pack-gui.py site
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gui-pages
+          path: gui-pages.zip
 
       # Late or failing, the site still deploys.
       - name: Test the playground

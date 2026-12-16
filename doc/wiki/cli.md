@@ -108,7 +108,7 @@ A build runs what the project's files say (a `latexmkrc` is a program). So the f
 The server listens on 127.0.0.1 only. The address carries a random token, and the server answers only a browser that has it. Other users and other web sites cannot reach the project.
 A file that is not UTF-8 is never overwritten, and a file with `\r\n` line ends keeps them.
 
-The pages come from a built site: `share/satex/site` beside the binary, or `--site DIR`. In a checkout of satex, `cargo playground` builds one in `target/site`, which `satex gui` finds by itself.
+A release has the pages built in, also from `cargo install`. Links to the documentation open the web site. `--site DIR` serves another built site. A checkout of satex has no pages until `cargo playground` builds them in `target/site`, which `satex gui` finds by itself.
 
 ## Package updates
 
