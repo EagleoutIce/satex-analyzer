@@ -131,6 +131,7 @@ declare global {
       tokens(text: string, from: number, to: number): Tok[];
       unset(text: string, from: number, to: number): string;
       aligned(toks: string[], words: string[]): number[];
+      glyphsAt(text: string, from: number, to: number, glyphs: string[]): ([number, number, boolean] | null)[];
       changed(was: string, now: string, by?: number): [number, number];
       offsetAt(text: string, p: { line: number; character: number }): number;
       units(text: string, math: (i: number) => boolean): (string[] & { index: number })[];
@@ -418,7 +419,13 @@ declare global {
     return old ? `The build failed before this change too: ${what}` : `The build after this change failed: ${what}`;
   }
   /** The box of the whole table: the widest SyncTeX records on its `\end` line. */
-  const extent = (boxes: Box[], file: string, table: Table) => boxes.filter((r) => r.file === file && r.line === table.lines[1] && '[('.includes(r.kind) && r.w > 0 && r.h + r.d > 0).sort((p, q) => q.w - p.w)[0] ?? null;
+  const extents = new WeakMap<Box[], Map<string, Box | null>>();
+  const extent = (boxes: Box[], file: string, table: Table) => {
+    // once a build and table: the pointer asks for every table at every move
+    const memo = extents.get(boxes) ?? extents.set(boxes, new Map()).get(boxes)!, key = `${file}:${table.lines[1]}`;
+    if (!memo.has(key)) memo.set(key, boxes.filter((r) => r.file === file && r.line === table.lines[1] && '[('.includes(r.kind) && r.w > 0 && r.h + r.d > 0).sort((p, q) => q.w - p.w)[0] ?? null);
+    return memo.get(key)!;
+  };
   /** The text area of a page from its SyncTeX records `boxes`. `\@outputpage` ships a box as wide as the text that holds
    * the header's and the body's: these say it exactly, also where every line is an item's or a quote's. A page built
    * otherwise: the most common left edge and width of its lines, from the first to the last. */
@@ -1514,6 +1521,33 @@ declare global {
     }
     return out;
   }
+  /** Where each glyph of `glyphs` (one character each, in the order the page sets them) was read in `text`'s `from..to`:
+   * the source's characters and control words `[s, e]` paired with them in order, as many equal characters as can be.
+   * A control word or a character TeX sets as another (`\\leq`, `-`, a grown `(`) pairs with a symbol only where no
+   * equal character does. Null for a glyph with no source of its own (an equation's number, a macro's text), third whether they are the same
+   * character (an accented letter and `\\"u`). */
+  function glyphsAt(text: string, from: number, to: number, glyphs: string[]): ([number, number, boolean] | null)[] {
+    const out: ([number, number, boolean] | null)[] = glyphs.map(() => null), toks: [number, number, string][] = [];
+    const re = /(?<!\\)%[^\n]*|\\(?:begin|end|label|cite[a-z]*|[A-Za-z]*ref)\*?\s*\{[^{}]*\}|\\["'`^~=.]\s*(?:\{\\?[A-Za-z]\}|\\?[A-Za-z])|\\[uvHtcdbkr](?:\s+|(?=\{))(?:\{\\?[A-Za-z]\}|\\?[A-Za-z])|\\[A-Za-z@]+|\\[^\n]|[^\s{}$&^_~\\]/gu, src = unset(text, from, to);
+    re.lastIndex = from;
+    for (let m; (m = re.exec(src)) && m.index < to;) if (!/^(%|\\label|\\(?:begin|end)\s*\{|\\[\\,;:! ]$)/.test(m[0])) toks.push([m.index, m.index + m[0].length, /^\\[{}$&%#_]$/.test(m[0]) ? m[0][1]! : /^\\(?:["'`^~=.]|[uvHtcdbkr][\s{])/.test(m[0]) ? `${m[0].match(/[A-Za-z](?=\}?$)/)![0]}\u0300` : m[0]]);
+    const gs = glyphs.map((g) => g.normalize('NFKC').replace(/[\u2010-\u2014\u2212]/g, '-').replace('\u2217', '*').replace('\u2032', "'")), n = toks.length, m = gs.length, W = m + 1;
+    if (!n || !m || n * m > 2e7) return out;
+    const accented = gs.map((g) => { const d = g.normalize('NFD'); return d.length > 1 ? d[0] : ''; });
+    const symbol = gs.map((g) => !/^[A-Za-z0-9]$/.test(g)), best = new Uint16Array((n + 1) * W);
+    const pair = (i: number, j: number) => { const t = toks[i]![2]; return t === gs[j] || t[1] === '\u0300' && accented[j] === t[0] ? 8 : /^\\(?!begin|end)/.test(t) ? 2 : symbol[j] && !/^[A-Za-z0-9]$/.test(t) ? 1 : 0; };
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+      const p = pair(i, j);
+      best[i * W + j] = Math.max(best[(i + 1) * W + j]!, best[i * W + j + 1]!, p && p + best[(i + 1) * W + j + 1]!);
+    }
+    for (let i = 0, j = 0; i < n && j < m;) {
+      const p = pair(i, j), b = best[i * W + j]!;
+      if (p && b === p + best[(i + 1) * W + j + 1]!) { out[j++] = [toks[i]![0], toks[i]![1], p === 8]; i++; }
+      else if (b === best[(i + 1) * W + j]) i++;
+      else j++;
+    }
+    return out;
+  }
   /** The offset of LSP position `p` (0-based line, UTF-16 character) in `text`: a character past its line's end is the
    * line's end (LSP's rule), a line past the text its end. */
   function offsetAt(text: string, p: { line: number; character: number }): number {
@@ -1578,8 +1612,11 @@ declare global {
    * lines between environment edges (a line with `\\begin{` or `\\end{` other than `at`'s own): a float's caption is
    * set apart from the text above the float. */
   function paragraph(text: string, at: number): [number, number] {
-    const before = text.slice(0, at).search(/\n[ \t]*\n(?![\s\S]*\n[ \t]*\n)/), after = /\n[ \t]*\n/.exec(text.slice(at));
-    let p0 = before < 0 ? 0 : text.indexOf('\n', before + 1) + 1, p1 = after ? at + after.index : text.length;
+    // the nearest blank line before, looked for backwards: a key in a book reads its own paragraph, never the book
+    let p0 = 0;
+    for (let nl = text.lastIndexOf('\n', at - 1); nl > 0;) { const up = text.lastIndexOf('\n', nl - 1); if (up >= 0 && !/[^ \t]/.test(text.slice(up + 1, nl))) { p0 = nl + 1; break; } nl = up; }
+    const after = /\n[ \t]*\n/.exec(text.slice(at));
+    let p1 = after ? at + after.index : text.length;
     // an environment's edge or a heading's line bounds it too: TeX sets a heading apart from the text after it
     const edge = /\\(begin|end)\s*\{|\\(part|chapter|(sub)*section|paragraph)\*?\s*[[{]/, l0 = text.lastIndexOf('\n', at - 1) + 1, e0 = text.indexOf('\n', at);
     for (let e = l0 - 1; e > p0;) { const s = text.lastIndexOf('\n', e - 1) + 1; if (edge.test(text.slice(s, e))) { p0 = e + 1; break; } e = s - 1; }
@@ -1756,6 +1793,7 @@ declare global {
   function refFacts(rows: RefRow[], textOf: (path: string) => string | null, aux: string[]): RefFacts {
     const { labels, bib } = auxLabels(aux), calls = new Map<string, string>(), kinds = new Map<string, string>(), defs = new Set<string>();
     const seen = new Map<string, { g: number[]; pre: string; post: string } | false>();
+    const linesOf = new Map<string, string[]>(), split = (t: string) => linesOf.get(t) ?? (linesOf.set(t, t.split('\n')), linesOf.get(t)!);
     let undef: string | null = null;
     for (const r of rows) {
       const plain = (r.marked ?? r.detail ?? '').replace(/\uE000\u0006[^\uE001]*\uE001?/gu, '').replace(/[\uE000\uE001]/gu, ''), sites = r.sites ?? [], origins = r.origins ?? [];
@@ -1772,7 +1810,7 @@ declare global {
         const site = at(sites, s < nextAt ? s : a), text = site && textOf(site.path ?? r.path ?? '');
         if (!site || text == null) continue;
         const col = (i: number) => { const x = at(sites, i); return x && x.line === site.line ? x.col + i - x.at : -1; };
-        const line = text.split('\n')[site.line - 1] ?? '', want = new Set(ks.map((k) => k.key)), end = col(s < nextAt ? s : a);
+        const line = split(text)[site.line - 1] ?? '', want = new Set(ks.map((k) => k.key)), end = col(s < nextAt ? s : a);
         const all = [...line.matchAll(/\\([A-Za-z@]+)\*?\s*(?:\[[^\]]*\]\s*)*\{([^{}]*)\}/g)].filter((c) => c[2]!.split(',').some((k) => want.has(k.trim())));
         const call = all.filter((c) => c.index + c[0].length <= end).at(-1) ?? all[0];
         if (!call) continue;
@@ -2002,12 +2040,12 @@ declare global {
     const next = /^\n([^\n]*)/.exec(text.slice(end))?.[1] ?? '', body = next.trim() && !/^\s*\\end\b/.test(next) ? '\n\n\n' : '\n\n';
     return { kind: 'new', at: end, body, caret: end + 2, ghost: { x: left + (heading(above) ? 0 : indent), base: above.base + skip, h: above.d - above.t } };
   }
-  /** Whether page word `v` stands on the row of word `r`: its baseline; raised within its height and narrower than it
-   * is tall (a \\thanks ∗, a footnote's number); or dipped below it by less than a third of the row's height, its top
+  /** Whether page word `v` stands on the row of word `r`: its baseline; raised within its height, narrower than it
+   * is tall or of a smaller size (a \\thanks ∗, a footnote's number, an exponent `−1`); or dipped below it by less than a third of the row's height, its top
    * above the baseline (the \\TeX logo's lowered E: `TEXbook` stood on no row and the echo dropped the row's rest). */
   function onRow(v: Word, r: Word): boolean {
     const h = r[4] - r[2];
-    return Math.abs(v[4] - r[4]) < 1 || v[4] < r[4] && v[4] > r[2] && v[3] - v[1] < h || v[4] > r[4] && v[4] - r[4] < h / 3 && v[2] < r[4] - h / 2;
+    return Math.abs(v[4] - r[4]) < 1 || v[4] < r[4] && v[4] > r[2] && (v[3] - v[1] < h || v[4] - v[2] < h * 0.85) || v[4] > r[4] && v[4] - r[4] < h / 3 && v[2] < r[4] - h / 2;
   }
   /** The words of row `line` (in order) from word `w` on, while they follow each other (a gap under 3 em of their
    * height: never another column's or node's words on the same baseline); `back`: from the first of them before `w`. */
@@ -2132,7 +2170,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
+  self.satexPdfEdit = { tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

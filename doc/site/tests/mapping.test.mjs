@@ -246,3 +246,21 @@ test('units: words split where math meets text', () => {
   assert.deepEqual(E.units(t, math).map((m) => [m[0], m.index]), [['Let', 0], ['x42', 4], ['Generally', 7], ['go', 17]]);
   assert.deepEqual(E.units('a b', () => false).map((m) => m[0]), ['a', 'b']);
 });
+// Intuition: a click on a formula's glyph finds the characters it was read from: letters and digits pair with their
+// own, control words with symbols, and what the page adds (an equation's number) with nothing. Pins clicks on math that
+// did nothing or landed on the formula's start, and a `\begin{…}` taken for a glyph's source.
+test('glyphsAt: page glyphs paired with their source', () => {
+  const read = (src, glyphs) => E.glyphsAt(src, 0, src.length, [...glyphs]).map((g) => g && src.slice(g[0], g[1]));
+  assert.deepEqual(read('a^2 + b_{10} \\leq c', 'a2+b10≤c'), ['a', '2', '+', 'b', '1', '0', '\\leq', 'c']);
+  assert.deepEqual(read('\\frac{x}{y}-1', 'xy−1'), ['x', 'y', '-', '1'], 'the page\'s minus is the hyphen typed');
+  assert.deepEqual(read('\\begin{equation}E=mc\\end{equation}', 'E=mc(1)').slice(0, 7), ['E', '=', 'm', 'c', null, null, null]);
+  const acc = E.glyphsAt('M\\"uller', 0, 8, [...'Müller']);
+  assert.deepEqual(acc.map((g) => g[2]), [true, true, true, true, true, true]);
+  // in order: no glyph is read from before its left neighbour's source
+  const R = rng(7), pool = ['x', 'y', '1', '+', '\\alpha', '\\leq', '=', '{z}'];
+  for (let k = 0; k < 60; k++) {
+    const src = Array.from({ length: 1 + R.int(12) }, () => pool[R.int(pool.length)]).join(' '), got = E.glyphsAt(src, 0, src.length, [...src.replace(/\\alpha/g, 'α').replace(/\\leq/g, '≤').replace(/[ {}]/g, '')]);
+    assert.ok(got.every(Boolean), src);
+    assert.ok(got.every((g, i) => !i || g[0] >= got[i - 1][1]), src);
+  }
+});
