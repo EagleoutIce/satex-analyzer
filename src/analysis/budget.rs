@@ -179,6 +179,7 @@ pub fn whole_process(on: bool) {
 /// mimalloc hands them back to the system after a delay, and a run that frees and grows big
 /// tables then faults every page in again: a fifth of a long text's cycles. An explicit
 /// `MIMALLOC_PURGE_DELAY` wins.
+#[cfg_attr(not(all(feature = "mimalloc", not(target_os = "emscripten"))), allow(unused_variables))]
 pub fn keep_freed(on: bool) {
     #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
     if on && std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
