@@ -33,6 +33,7 @@ declare global {
       matrixAt(text: string, at: number, end?: number): (RfSpan & { grid: boolean; body: string }) | null; matrixTo(text: string, m: RfSpan & { grid: boolean; body: string }, to: string): string;
       extract(text: string, all: string, a: number, b: number, name: string, every: boolean): { edits: PaEdit[] } | { error: string };
       occurrences(text: string, body: string): number[];
+      moveOut(text: string, a: number, b: number, name: string, cmd: 'input' | 'include', taken: (file: string) => boolean): { file: string; body: string; edit: PaEdit } | { error: string };
       inserts: InsItem[];
       insertSpot(text: string, t: InsTarget, flow: boolean, float?: boolean): { at: number; mode: InsMode } | null;
       insertPlan(text: string, all: string, kind: string, at: number, mode: InsMode): InsPlan | null;
@@ -294,6 +295,21 @@ declare global {
     if (!sites.includes(a)) sites.push(a);
     return { edits: [{ from: top, to: top, now: `\\newcommand{\\${name}}{${body}}\n` }, ...sites.map((i) => ({ from: i, to: i + body.length, now: use(i + body.length) }))] };
   }
+  /** The text at `[a, b)` as the file `name`(.tex), read in its place by `\input` or `\include`. */
+  function moveOut(text: string, a: number, b: number, name: string, cmd: 'input' | 'include', taken: (file: string) => boolean) {
+    const stem = name.trim().replace(/\.tex$/, ''), file = `${stem}.tex`, body = text.slice(a, b), code = blank(body);
+    if (!/^(?!\/)(?:(?!\.\.?\/)[\w.-]+\/)*[\w-][\w.-]*$/.test(stem)) return { error: 'A file name inside the project: letters, digits, - _ . and /' };
+    if (taken(file)) return { error: `${file} is already in the project: pick another name` };
+    if (!body.trim()) return { error: 'Select the text to move' };
+    if (/\\(?:documentclass|(?:begin|end)\s*\{document\})/.test(code)) return { error: 'The document\'s class and body stay in this file' };
+    const open: string[] = [], whole = [...code.matchAll(/\\(begin|end)\s*\{([^}]*)\}/g)].every((m) => m[1] === 'begin' ? open.push(m[2]!) : open.pop() === m[2]);
+    if (!whole || open.length || group(`{${code}}`, 0) !== code.length + 2) return { error: 'The selection must hold whole environments and balanced braces' };
+    const around = envs(text).find((e) => e.from < a && e.to > b && VERB.test(e.env ?? ''));
+    if (around) return { error: `Inside ${around.env} the text is printed as it stands` };
+    // ends inside a line: `%` keeps the file's last line end from becoming a space
+    const ends = body.endsWith('\n'), mid = !ends && b < text.length && text[b] !== '\n';
+    return { file, body: ends ? body : `${body}${mid ? '%' : ''}\n`, edit: { from: a, to: b, now: `\\${cmd}{${stem}}${ends ? '\n' : ''}` } };
+  }
   // ---------------------------------------------------------------- smart wrap
   /** The document's own line length: the 95th percentile of its wrapped lines (a line the next one continues), 80
    * when it wraps too few lines to tell (one paragraph per line). */
@@ -429,7 +445,7 @@ declare global {
     const edits: PaEdit[] = [{ from: p, to: text.length - s, now: now.slice(p, now.length - s) }];
     return { edits, caret, open, widget: it.widget ?? null };
   }
-  self.satexRefactor = { alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
+  self.satexRefactor = { moveOut, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
 
   // ---------------------------------------------------------------- the plugins
   const PA = self.satexPageActions, R = self.satexRefactor, TARGETS = ['source', 'block', 'tikz-node', 'tikz-label', 'tikz-edge', 'forest-node', 'table-column'];
@@ -503,6 +519,24 @@ declare global {
       }, true);
       return [{ title: 'Refactor', items: [{ label: 'Extract to \\newcommand…', hint: 'here', run: () => go(false) },
         ...(n > 1 ? [{ label: `Extract to \\newcommand, ${n} places…`, hint: 'each', run: () => go(true) }] : [])] }];
+    },
+  });
+  PA.register({
+    name: 'refactor-move', title: 'Move to a new file', category: 'refactor', type: 'refactor', targets: ['source'],
+    about: 'The selected text into a file of its own, read in its place by \\input, a chapter also by \\include',
+    groups(t, ctx) {
+      const s = t.sel, files = ctx.files;
+      if (!s || s[0] === s[1] || !files) return [];
+      const body = ctx.text.slice(s[0], s[1]), head = /\\(part|chapter|(?:sub)*section|paragraph)\*?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/.exec(blank(body));
+      const go = (cmd: 'input' | 'include') => PA.ask(ctx.x, ctx.y, R.slug(head?.[2] ?? '') || 'part', 'the new file\'s name, from the root document\'s folder', async (v) => {
+        const r = R.moveOut(ctx.text, s[0], s[1], v, cmd, files.has);
+        if ('error' in r) return ctx.toast(r.error);
+        if (await ctx.write([r.edit])) { files.add(r.file, r.body); ctx.toast(`Moved to ${r.file}`); }
+      }, true);
+      // \include starts a page and is not allowed inside an included file: a chapter of the root document's
+      const page = files.root && /^\s*\\(?:part|chapter)\b/.test(blank(body)) && /(?:^|\n)[ \t]*$/.test(ctx.text.slice(0, s[0])) && (body.endsWith('\n') || /^[ \t]*(?:\n|$)/.test(ctx.text.slice(s[1])));
+      return [{ title: 'Refactor', items: [{ label: 'Move to a new file…', hint: '\\input', run: () => go('input') },
+        ...(page ? [{ label: 'Move to a new file…', hint: '\\include', run: () => go('include') }] : [])] }];
     },
   });
   /** A selection's format commands, text or math (the run's mode at it, as the source spells it): each wraps `\cmd{…}`.

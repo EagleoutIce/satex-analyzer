@@ -152,7 +152,7 @@ test('plugins: one Refactor group per target', () => {
     const ms = 'a \\[ x = 1 \\] b', mg = PA.groups({ kind: 'source', at: 5, sel: [5, 10] }, { ...ctx, text: ms, all: ms });
     assert.deepEqual(mg.map((g) => g.title), ['Format', 'Color', 'Font', 'Refactor'], 'the shared order: Format ▸ before Refactor ▸');
     assert.deepEqual(mg.find((g) => g.title === 'Refactor').items.map((i) => i.label), ['Math', 'Extract to \\newcommand…']);
-    assert.ok(PA.plugins.filter((p) => p.category === 'refactor').length === 4, 'wrap, math, extract, format');
+    assert.ok(PA.plugins.filter((p) => p.category === 'refactor').length === 5, 'wrap, math, extract, move, format');
   } finally { self.satexStore = was; }
 });
 
@@ -584,4 +584,22 @@ test('math: letters as text, \\text or \\mbox', () => {
     assert.equal(run(cs, cs.indexOf('pha')), undefined, 'a command name is no word');
     assert.equal(run(plain, plain.indexOf('x') + 1), undefined, 'one letter is a variable');
   } finally { self.satexStore = was; }
+});
+
+// Intuition: text moved to a file and read back by \input sets the same: putting the file's text in place of the call
+// gives the original, a `%` added where the selection ends inside a line (else its line end is a space more).
+// Refused: half an environment, half a group, a taken name, a path out of the project, the document's own body.
+test('move: a selection to a new file', () => {
+  const doc = '\\documentclass{book}\n\\begin{document}\n\\chapter{One}\nText {a b} here.\n\\begin{itemize}\n\\item x\n\\end{itemize}\n\\end{document}\n', free = () => false;
+  const a = doc.indexOf('\\chapter'), b = doc.indexOf('\\end{document}'), r = R.moveOut(doc, a, b, 'ch/one.tex', 'include', free);
+  assert.equal(r.file, 'ch/one.tex'); assert.equal(r.body, doc.slice(a, b));
+  assert.equal(edit(doc, [r.edit]), '\\documentclass{book}\n\\begin{document}\n\\include{ch/one}\n\\end{document}\n');
+  const t = doc.indexOf('Text'), mid = R.moveOut(doc, t, t + 4, 'w', 'input', free);
+  assert.equal(mid.body, 'Text%\n'); assert.match(edit(doc, [mid.edit]), /\n\\input\{w\} \{a b\} here\./);
+  const no = (x, y, name = 'n', taken = free) => R.moveOut(doc, x, y, name, 'input', taken).error;
+  assert.match(no(doc.indexOf('\\item'), b), /whole environments/);
+  assert.match(no(doc.indexOf('{a b}'), doc.indexOf(' b}')), /balanced/);
+  assert.match(no(t, t + 4, 'n', (f) => f === 'n.tex'), /already/);
+  for (const bad of ['../x', '/x', 'a b', '']) assert.match(no(t, t + 4, bad), /file name/);
+  assert.match(no(0, doc.length), /class and body/);
 });

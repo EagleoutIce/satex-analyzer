@@ -3565,7 +3565,7 @@
    * a selection, Refactor). */
   function paRows(x, y) {
     const text = editor.text(), [a, b] = editor.cursor().slice().sort((p, q) => p - q);
-    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, fonts: fontOffers, caret: (o) => { editor.select([o, o]); editor.refocus?.(); } };
+    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, fonts: fontOffers, files: projectFiles(), caret: (o) => { editor.select([o, o]); editor.refocus?.(); } };
     // a toolbar row (the selection's format bar) as it is: showMenu draws it with the pages' menu's own (PA.bar)
     // the plugin's row kept as the 4th entry: showMenu draws it with the pages' menu's face (swatch, picture, check)
     const row = (it) => it.bar ? it : [it.label, it.hint ?? '', it.items ? it.items.map(row) : it.run ?? (() => {}), it];
@@ -3706,15 +3706,25 @@
       Object.assign(ctxMenu.style, { left: `${Math.max(4, Math.min(x, innerWidth - ctxMenu.offsetWidth - 8))}px`, top: `${Math.max(4, Math.min(y, innerHeight - ctxMenu.offsetHeight - 8))}px` });
     }
     ctxMenu.onclick = (e) => { const li = e.target.closest('li[role=menuitem]'); if (li) { e.stopPropagation(); runRow(li); } };
-    ctxMenu.onmouseover = (e) => {
-      const li = e.target.closest('li[role=menuitem]');
-      if (!li) return;
+    const hover = (li) => {
       li.focus({ preventScroll: true });
       if (li.classList.contains('ctx-sub')) openSub(li, false);
       else for (const o of li.closest('.ctx').querySelectorAll(':scope > li[aria-expanded=true]')) shut(o);
     };
     ctxMenu.onkeydown = (e) => {
       const li = document.activeElement?.closest?.('#play-ctx li'), box = li?.closest('.ctx') ?? ctxMenu;
+    // a pointer on its way to the open submenu crosses the rows below its own: they wait a moment before they take over
+    let was = [x, y], aim = 0;
+    ctxMenu.onmousemove = (e) => { was = [e.clientX, e.clientY]; };
+    ctxMenu.onmouseover = (e) => {
+      const li = e.target.closest('li[role=menuitem]');
+      if (!li) return;
+      clearTimeout(aim);
+      const sub = li.closest('.ctx').querySelector(':scope > li[aria-expanded=true] > .ctx')?.getBoundingClientRect();
+      const side = sub && (sub.left >= was[0] ? sub.left : sub.right), t = sub ? (e.clientX - was[0]) / (side - was[0]) : 0, on = (v) => was[1] + t * (v - was[1]);
+      if (t > 0 && t <= 1 && e.clientY >= on(sub.top) - 4 && e.clientY <= on(sub.bottom) + 4) aim = setTimeout(() => li.matches(':hover') && hover(li), 300);
+      else hover(li);
+    };
       const rows = [...box.querySelectorAll(':scope > li[role=menuitem]')], i = rows.indexOf(li), parent = box.parentElement?.closest('li');
       const go = { ArrowDown: () => rows[(i + 1) % rows.length]?.focus(), ArrowUp: () => rows[(i - 1 + rows.length) % rows.length]?.focus(),
         Home: () => rows[0]?.focus(), End: () => rows.at(-1)?.focus(),
@@ -6258,6 +6268,14 @@
       toast(/\.tex$/.test(name) ? `${name} added: \\input{${stem}} in ${state.root} reads it` : `${name} added`);
     });
   }
+  /** The root document's folder, `''` or ending in `/`: where the build runs and reads files from. */
+  const rootDir = () => { const r = state.root ?? state.file; return r.slice(0, r.lastIndexOf('/') + 1); };
+  /** The project's files for a refactoring that moves text into a new one: names from the root's folder. */
+  const projectFiles = () => ({
+    root: state.file === (state.root ?? state.file),
+    has: (name) => rootDir() + name in state.texts,
+    add: (name, text) => { const n = rootDir() + name; state.texts[n] = text; state.files.push(n); store([n]); redraw(); analyze(); },
+  });
   /** A satex.yaml beside the root, for the project's own settings; the YAML checks it as it is typed. */
   function newConfig() {
     if ('satex.yaml' in state.texts) return choose('satex.yaml');
@@ -10431,7 +10449,7 @@
   /** The menu of target `t` at screen point (x, y): the run's facts of a picture waited for a moment, then the plugins' groups. */
   async function paOpen(x, y, t, more = []) {
     const text = editor.text(), at = t.n?.from ?? t.e?.from;
-    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, forestLink, grid: tikzGrid, file: state.file, fonts: fontOffers, scratch: (b) => scratchOpen(b.file, b.from, b.to), insert: insertAt,
+    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, forestLink, grid: tikzGrid, file: state.file, fonts: fontOffers, files: projectFiles(), scratch: (b) => scratchOpen(b.file, b.from, b.to), insert: insertAt,
       colAlign: (i, k, a, w, h) => { pdfColMenu = null; pdfColAlign({ dataset: { t: i, k, a, ...(w != null ? { w } : {}), ...(h ? { h } : {}) } }); },
       tableOp: (i, op) => { pdfColMenu = null; pdfTableOp(i, op); } };
     // the block around what was clicked, for a scratch slice of it

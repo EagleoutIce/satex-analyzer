@@ -31,6 +31,8 @@ declare global {
     kernel?: string;
     /** The open file's name, for where a style is defined. */
     file?: string;
+    /** The project's files, named from the root document's folder; `root`: the open file is the root. */
+    files?: { root: boolean; has(name: string): boolean; add(name: string, text: string): void };
     /** Whether the grid of the picture at offset `at` shows; with `on` it is switched (this session). */
     grid?(at: number, on?: boolean): boolean;
     /** The fonts the engine can set (the font widget's offers, src/lsp/plugins/font.rs): name, what it writes
