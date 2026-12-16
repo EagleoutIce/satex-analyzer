@@ -492,6 +492,7 @@ fn certain_error_drops_its_path() {
     let source = format!(r"\input {}/arm.tex \edef\z{{\m}}", crate::support::tex_path(&lib));
     let mut cfg = satex::project::config::Config { arm_joins: true, ..crate::support::bare() };
     cfg.load.inputs = true;
+    cfg.analysis.assume_package_random = false; // the draw stands for any choice
     let analysis = Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg);
     assert_eq!(body(&analysis, "z"), "b");
     let assumed = with_code(&analysis, "assumed-compiles");
@@ -526,6 +527,7 @@ fn a_crossing_skip_is_refuted_only_while_the_document_may_compile() {
         );
         let mut cfg = satex::project::config::Config { arm_joins: true, ..crate::support::bare() };
         cfg.load.inputs = true;
+        cfg.analysis.assume_package_random = false; // the draw stands for any choice
         let analysis = Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg);
         with_code(&analysis, "conditional-crosses-file")
     };
@@ -555,6 +557,7 @@ fn a_refuted_path_retracts_what_it_raised() {
         let source = format!(r"\input {}/arm.tex \edef\z{{\m}}", crate::support::tex_path(&lib));
         let mut cfg = satex::project::config::Config { arm_joins: true, ..crate::support::bare() };
         cfg.load.inputs = true;
+        cfg.analysis.assume_package_random = false; // the draw stands for any choice
         cfg.analysis.assume_compiles = compiles;
         Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg)
     };

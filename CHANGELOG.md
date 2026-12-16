@@ -21,6 +21,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **Tagged documents.** No false "missing `\end{document}`" where the document has one.
 - `fix` **Tagged paragraphs.** Their text stays known, and runs are much shorter.
+- `fix` **Alt text.** The playground reports every tagged picture without it.
 
 ### Site and docs
 
