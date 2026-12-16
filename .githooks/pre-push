@@ -49,5 +49,7 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 
 # CI's citation-drift job: tex.web citations against the current upstream
 # commit. Stale ones are fixed with `--refresh-citations` before pushing.
+# (the checks read the working tree: a refresh left out of the commit would pass here and fail there)
+git diff --quiet HEAD -- SEMANTICS.md doc/src || { echo "pre-push: SEMANTICS.md or doc/src has changes that are not committed" >&2; exit 1; }
 echo "pre-push: checking tex.web citations against upstream..."
 cargo run --quiet --locked --features doc --bin satex-doc -- --check-citations

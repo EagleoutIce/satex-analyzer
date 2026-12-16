@@ -45,6 +45,7 @@ declare global {
     findings: ['findings', 'analysis'],
     maybe: ['maybe', 'analysis'],
     math: ['math', 'structure'],
+    tags: ['tags', 'structure'],
     macros: ['macros', 'analysis'],
     origins: ['origins', 'analysis'],
     bad: ['bad boxes', 'analysis'],

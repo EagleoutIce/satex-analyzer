@@ -55,6 +55,10 @@
           ],
           "x-example": "off: a message over unknown text is wrapped a path per way it may break into lines"
         },
+        "assume_package_random": {
+          "default": true,
+          "type": "boolean"
+        },
         "assume_packages_close_groups": {
           "default": true,
           "description": "assume a package closes every group it opens",

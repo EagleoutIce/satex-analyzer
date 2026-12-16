@@ -1793,9 +1793,14 @@ p.ts.ts-foot::before { content: ""; position: absolute; top: 0; left: 0; width: 
 .pdf .k-def { border-radius: 1px; box-shadow: inset 3px 0 0 #0006; } .pdf .k-use { border-radius: 999px; }
 .pdf .pdf-ov:not(.pdf-keys) { position: absolute; pointer-events: auto; }
 /* one colour per layer, light and dark (a PDF page's paper sets its scheme): its overlay and its swatch in the layers menu read it */
-:root { --ly-envs: light-dark(#7c3aed, #a78bfa); --ly-figures: light-dark(#c2410c, #fb923c); --ly-geometry: light-dark(#0e7490, #22d3ee); --ly-glue: var(--c6); --ly-bad: light-dark(#d92d20, #ff8a7a); --ly-under: light-dark(#b07400, #f2c14e); --ly-math: light-dark(#be185d, #f472b6); --ly-macros: light-dark(#4d7c0f, #a3e635); --ly-chip-ink: light-dark(#fff, #111); }
+:root { --ly-envs: light-dark(#7c3aed, #a78bfa); --ly-figures: light-dark(#c2410c, #fb923c); --ly-geometry: light-dark(#0e7490, #22d3ee); --ly-glue: var(--c6); --ly-bad: light-dark(#d92d20, #ff8a7a); --ly-under: light-dark(#b07400, #f2c14e); --ly-math: light-dark(#be185d, #f472b6); --ly-macros: light-dark(#4d7c0f, #a3e635); --ly-tags: light-dark(#0369a1, #38bdf8); --ly-chip-ink: light-dark(#fff, #111); }
 .pdf .pdf-env { z-index: 1; border: 1px solid color-mix(in srgb, var(--ly-envs) 60%, transparent); border-left: 3px solid var(--ly-envs); border-radius: 3px; pointer-events: none !important; }
 .pdf .pdf-env b { position: absolute; right: 0; top: 0; transform: translateY(-100%); font: 600 .55rem/1.2 ui-monospace, Menlo, monospace; color: var(--ly-chip-ink); background: var(--ly-envs); padding: 0 .2rem; border-radius: 2px 2px 0 0; white-space: nowrap; }
+.pdf .pdf-tagbox { z-index: 1; border: 1px solid var(--ly-tags); background: color-mix(in srgb, var(--ly-tags) 7%, transparent); pointer-events: none !important; }
+.pdf .pdf-tagbox.around { border-style: dashed; background: none; }
+.pdf .pdf-tagbox.bad { border: 2px solid var(--ly-bad); background: color-mix(in srgb, var(--ly-bad) 12%, transparent); }
+.pdf .pdf-tagbox b { position: absolute; right: 100%; top: 0; font: 600 .55rem/1.3 ui-monospace, Menlo, monospace; color: var(--ly-chip-ink); background: var(--ly-tags); padding: 0 .2rem; border-radius: 2px 0 0 2px; white-space: nowrap; }
+.pdf .pdf-tagbox.around b { right: auto; left: 100%; border-radius: 0 2px 2px 0; } .pdf .pdf-tagbox.bad b { background: var(--ly-bad); }
 .pdf .pdf-fig { z-index: 1; border: 1px dashed var(--ly-figures); background: color-mix(in srgb, var(--ly-figures) 5%, transparent); pointer-events: none !important; }
 .pdf .pdf-fig b { position: absolute; left: 0; bottom: 0; font: 600 .55rem/1.2 ui-monospace, Menlo, monospace; color: var(--ly-chip-ink); background: var(--ly-figures); padding: 0 .2rem; }
 .pdf .pdf-col { z-index: 2; border-inline: 1px solid var(--ly-geometry); background: color-mix(in srgb, var(--ly-geometry) 4%, transparent); pointer-events: none !important; }
@@ -2570,7 +2575,7 @@ header .hd-feedback:hover:not(:disabled) { background: var(--sunk); color: var(-
 .sw-envs { border: 1px solid var(--ly-envs); border-left-width: 3px; } .sw-keys { background: linear-gradient(90deg, var(--safe) 50%, var(--info) 50%); }
 .sw-boxes { border: 1px dashed var(--c3); } .sw-ligs { background: color-mix(in srgb, var(--accent) 35%, transparent); box-shadow: inset 0 -2px 0 var(--accent); }
 .sw-glue { border: 1.5px solid var(--ly-glue); border-top: 0; }
-.sw-math { background: color-mix(in srgb, var(--ly-math) 22%, transparent); box-shadow: inset 0 -2px var(--ly-math); } .sw-macros { border: 1px solid var(--ly-macros); border-radius: 2px; }
+.sw-math { background: color-mix(in srgb, var(--ly-math) 22%, transparent); box-shadow: inset 0 -2px var(--ly-math); } .sw-macros { border: 1px solid var(--ly-macros); border-radius: 2px; } .sw-tags { border: 1px solid var(--ly-tags); border-radius: 2px; background: color-mix(in srgb, var(--ly-tags) 12%, transparent); }
 .sw-geometry { border: 1px dashed var(--ly-geometry); background: color-mix(in srgb, var(--ly-geometry) 10%, transparent); } .sw-figures { border: 1px dashed var(--ly-figures); background: color-mix(in srgb, var(--ly-figures) 10%, transparent); } .sw-widths { border-inline: 2px solid var(--ly-geometry); background: color-mix(in srgb, var(--ly-geometry) 6%, transparent); }
 .sw-findings { border-bottom: 2px solid var(--ly-under); background: color-mix(in srgb, var(--ly-under) 14%, transparent); } .sw-maybe { border: 1px dotted var(--muted); background: repeating-linear-gradient(135deg, var(--sunk) 0 2px, transparent 2px 4px); } .sw-bad { background: var(--ly-bad); }
 /* glue that may stretch or shrink (`.show-glue`): a thin bracket as big as its natural size, its spec on hover; glue

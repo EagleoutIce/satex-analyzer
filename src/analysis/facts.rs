@@ -766,12 +766,13 @@ impl Severity {
 /// Assumption rows about the run's surroundings, which satex.yaml sets
 /// (the clock, a stub, how pages break and fill, that library code
 /// compiles): the findings are stated under them.
-pub const PREMISES: [&str; 7] = [
+pub const PREMISES: [&str; 8] = [
     "clock-assumed",
     "stubbed",
     "forced-page-breaks",
     "page-one-arm",
     "position-assumed",
+    "random-assumed",
     "assumed-compiles",
     "expected-load",
 ];

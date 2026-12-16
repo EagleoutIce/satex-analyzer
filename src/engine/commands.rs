@@ -3030,7 +3030,19 @@ impl Machine<'_> {
             // it is digits typed with that interval.
             C::UniformDeviate => {
                 self.side_effects += 1;
-                return match self.scan_int() {
+                let n = self.scan_int();
+                // a package that draws while it loads makes itself an id (tagpdf's namespace): one draw
+                // stands for all, or every text with the id in it is unknown
+                if let Some(n) = n
+                    && self.reading_library()
+                    && self.assumes("assume_package_random", |a| a.assume_package_random)
+                {
+                    let at = self.position_span();
+                    let text = "a package drew a random number while it loaded: the draw is assumed to be the middle of its range (`analysis.assume_package_random`)";
+                    self.diagnose(crate::analysis::facts::Severity::Assumption, "random-assumed", at, text.into());
+                    return self.text_tokens(&(n / 2).to_string(), span);
+                }
+                return match n {
                     Some(n) if n > 0 => self.digits_in(crate::engine::value::Num::range(0, n - 1), span),
                     Some(n) if n < 0 => self.digits_in(crate::engine::value::Num::range(n + 1, 0), span),
                     Some(_) => self.text_tokens("0", span),

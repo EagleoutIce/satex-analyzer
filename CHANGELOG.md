@@ -9,7 +9,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Playground
 
-- `feat` **Tags button.** View opens the structure tree of a tagged PDF.
+- `feat` **Tags layer.** View draws each tag on the page, figures without alt text in red.
 - `feat` **Tagging example.** `tagging.tex` replaces `drawing.tex`.
 - `fix` **Tagged PDFs.** Compile in the browser has the files tagging needs, also with downloads off.
 - `fix` **ConTeXt builds.** Compile in the browser sets ConTeXt documents, with MkII.
@@ -18,12 +18,13 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Lints
 
 - `fix` **Tagged documents.** No false "missing `\end{document}`" where the document has one.
+- `fix` **Tagged paragraphs.** Their text stays known, and runs are much shorter.
 
 ### Site and docs
 
 - `fix` **Benchmark figures.** Every percentage compares the same documents, and the compile times are those of 0.2.8.
 - `fix` **Version on phones.** The header shows it there too.
-- `fix` **Empty hovers.** A name nothing defines gets no card.
+- `fix` **Hover cards.** `\alphalph`, `\uncover` and similar have one, undefined names none.
 - `docs` **Shorter changelog.** Every entry is a banner and one sentence.
 
 ## v0.2.8 (2026-12-16)

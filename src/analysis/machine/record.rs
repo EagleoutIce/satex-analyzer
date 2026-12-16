@@ -12,7 +12,7 @@ impl<'a> Machine<'a> {
 
     /// Whether the innermost file being read lies outside the main file's
     /// directory: a package or kernel file.
-    pub(super) fn reading_library(&self) -> bool {
+    pub(crate) fn reading_library(&self) -> bool {
         let file = self.input.iter().rev().find_map(|f| match f {
             Frame::File { mouth, .. } => Some(mouth.here().file),
             _ => None,

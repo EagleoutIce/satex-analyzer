@@ -2295,6 +2295,12 @@ pub struct AnalysisConfig {
     /// arm, and room computed against the page's size is on the page. Reported
     /// as `position-assumed`. `false` reads each position as any number.
     pub assume_positions: bool,
+    /// Assumes a random number a package draws while it loads
+    /// (`\pdfuniformdeviate`, expl3's `\int_rand:n`) is the middle of its
+    /// range: such a number is an id, as tagpdf's namespace. Reported as
+    /// `random-assumed`. `false` reads it as any number of the range, as one
+    /// the document draws always is.
+    pub assume_package_random: bool,
     /// Assumes formatting a message for the terminal or log (expl3's
     /// `\iow_wrap:nnnN`) changes nothing but the text it writes. A message over
     /// unknown text then writes unknown text, on one path, reported as an
@@ -2331,6 +2337,7 @@ impl Default for AnalysisConfig {
             assume_forced_page_breaks: true,
             assume_page_one_arm: true,
             assume_positions: true,
+            assume_package_random: true,
             assume_messages_output_only: true,
             assume_unknown_char_catcode: true,
             assume_call_learned_effect: true,

@@ -612,11 +612,18 @@ fn resolve_file_citations(path: &str, resolver: &mut CitationResolver, write: bo
             None => caps[0].to_string(),
         })
         .into_owned();
-    let changed = new_text != text;
+    let changed = if write { new_text != text } else { unpinned(&new_text) != unpinned(&text) };
     if write && changed {
         fs::write(path, &new_text).map_err(|e| format!("{path}: {e}"))?;
     }
     Ok(changed)
+}
+
+/// `text` without the commits its links are pinned to. A link at an older commit stays right, so
+/// `--check-citations` asks only whether a cited place moved, not whether upstream has a new commit.
+fn unpinned(text: &str) -> String {
+    static COMMIT: OnceLock<Regex> = OnceLock::new();
+    COMMIT.get_or_init(|| Regex::new(r"\b[0-9a-f]{40}\b").expect("valid regex")).replace_all(text, "").into_owned()
 }
 
 /// The tex.web module -> line table `src/linter/mod.rs` and this binary
@@ -641,11 +648,11 @@ fn refresh_citations(check_only: bool) -> Result<(), String> {
     let sha_txt = format!("{sha}\n");
 
     let stale = fs::read_to_string(TEX_WEB_SECTIONS_TSV).unwrap_or_default() != tsv
-        || fs::read_to_string(TEX_WEB_SHA_TXT).unwrap_or_default() != sha_txt;
+        || !check_only && fs::read_to_string(TEX_WEB_SHA_TXT).unwrap_or_default() != sha_txt;
     const RERUN: &str = "run `cargo run --features doc --bin satex-doc -- --refresh-citations`";
     if check_only && stale {
         return Err(format!(
-            "{TEX_WEB_SECTIONS_TSV}/{TEX_WEB_SHA_TXT} are stale against the current upstream commit ({sha}). {RERUN}"
+            "{TEX_WEB_SECTIONS_TSV} is stale: modules moved in the current upstream commit ({sha}). {RERUN}"
         ));
     } else if stale {
         fs::write(TEX_WEB_SECTIONS_TSV, &tsv).map_err(|e| format!("{TEX_WEB_SECTIONS_TSV}: {e}"))?;

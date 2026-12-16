@@ -495,6 +495,8 @@ So where floats and page parts land is assumed, not followed. Past `limits.outpu
 
 Where a mark lands on the page is assumed too. `\pdfsavepos` saves a position that `\pdflastxpos` and `\pdflastypos` read, or that a `\write` expands at shipout. satex does not place lines on pages, so each reads as the page's middle (`analysis.assume_positions`, reported as `position-assumed`). Marks then compare as one point: soulpos finds every underline on one line, and zref's positions are known numbers. Read as any number instead, each pair of marks soulpos compares parted a path, and the next build run parted a path at every underline that reads it. The point is the middle, not 0: a note column computes its notes' room from the page's height minus the position, and at 0 it carried a note to the next page, so the build gained a page every run. With the assumption off, a position is any number: a mark may sit off the page.
 
+A random number is any number of its range. Only one that a package draws while it loads is assumed, to be the middle of the range (`analysis.assume_package_random`, reported as `random-assumed`). Such a draw makes an id: tagpdf names its namespace by one, and read as unknown digits it made every structure element of a tagged document unknown.
+
 Calls nested deeper than `limits.call_rec_depth` are neither learned from nor summarized: the record stack is shared between paths, so its length is the cost of a call. A choice inside a value scan counts against `limits.site_forks` times `limits.scan_site_factor`: a scan's arms join where it ends, but a walker over unknown text forks per token.
 
 Rules that keep cuts sound and convergent:

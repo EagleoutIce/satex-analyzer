@@ -7671,6 +7671,23 @@
     head.innerHTML = `The PDF's tags, page by page. A role shows its place on the page.${bare ? ` <span class="x-err">${plural(bare, 'figure')} without alt text.</span>` : ''}`;
     if (again) { const top = pdfTagsEl.scrollTop; pdfTagsEl.replaceChildren(head, all); pdfTagsEl.scrollTop = top; }
   }
+  /** Elements that group others, outlined by the tags layer (the document and its parts cover the page). */
+  const PDF_TAG_GROUPS = /^(L|LI|Table|TR|Figure|Formula|Caption|TOC|BlockQuote|Code|Note|FENote)$/;
+  /** The trees the tags layer read, by viewer (one per PDF) and page: null while read and where a page has none. */
+  const pdfTagPages = new WeakMap();
+  /** [page, tree] of the pages near the view. A page not read yet is read, and the layers are drawn again. */
+  function pdfTagsNear(near) {
+    const view = pdfViewer, out = [];
+    if (!view) return out;
+    if (!pdfTagPages.has(view)) pdfTagPages.set(view, new Map());
+    const have = pdfTagPages.get(view);
+    for (const n of near ?? view.sizes.map((_, i) => i + 1)) {
+      if (have.has(n)) { if (have.get(n)) out.push([n, have.get(n)]); continue; }
+      have.set(n, null);
+      view.tags(n).then((tags) => { if (!tags) return; have.set(n, tags); if (pdfViewer === view) pdfOverlay(); }, () => have.delete(n));
+    }
+    return out;
+  }
   /** A page's elements are made when it is unfolded: a book has tens of thousands. */
   const pdfTagsFill = (d) => { if (d.childElementCount < 2) d.insertAdjacentHTML('beforeend', pdfTagsTree.get(d).map(pdfTagHtml).join('')); };
   pdfTagsEl.addEventListener('toggle', (e) => { const d = /** @type {HTMLDetailsElement} */ (e.target); if (d.open && pdfTagsTree.has(d)) pdfTagsFill(d); }, true);
@@ -8475,6 +8492,7 @@
     findings: 'The findings of the check and of the build, on the characters they are about',
     bad: 'Overfull and underfull boxes of the log, an overfull one by how much it sticks out',
     origins: 'Words not written where they are set, tinted by where typing goes: a macro\'s definition (every use changes), a macro\'s argument (this use), or elsewhere in your files',
+    tags: 'The tags of a tagged PDF: each element\'s role, in reading order, figures without alt text in red',
     math: 'Inline math, where SyncTeX records the formula\'s start and end',
     macros: 'The text a macro set, outlined: hover it for the macro\'s name',
   };
@@ -8649,9 +8667,6 @@
   const pdfViewGroup = $('pdf-view-group');
   $('pdf-layer-list').innerHTML = self.satexLayers.html(PDF_LAYERS, pdfOverlayOn, { prefix: 'pdf-layer', facets: PDF_FACETS });
   $('pdf-layer-list').prepend(pdfViewGroup);
-  // the tags are a view of the build, opened where the structure's layers are
-  $('pdf-layer-list').querySelector('[data-group=structure] .layer-seg').insertAdjacentHTML('beforeend', '<button type="button" class="small ghost pdf-tags-open" title="The structure tree of a tagged PDF">Tags view</button>');
-  $('pdf-layer-list').addEventListener('click', (e) => { if (!e.target.closest('.pdf-tags-open')) return; $('pdf-layers').open = false; pdfView = 'tags'; pdfViewShow(); });
   self.satexLayers.wire($('pdf-layer-list'), 'pdf', pdfOverlayOn, self.satexStore, () => pdfOverlay());
   // one menu for both viewers (layers.ts): double-click toggles all, a chevron folds a layer's filters open
   self.satexLayers.menu($('pdf-layers'), $('pdf-layer-list'), pdfOverlayOn, pdfFacetsDraw);
@@ -9088,7 +9103,7 @@
     pdfFacetsDraw();
     pdfOverlayDraw();
     tikzGridDraw();
-    for (const [k, cls] of [['envs', 'pdf-env'], ['figures', 'pdf-fig'], ['widths', 'pdf-col'], ['findings', 'pdf-finding'], ['glue', 'pdf-glue'], ['math', 'pdf-math'], ['macros', 'pdf-macro']]) {
+    for (const [k, cls] of [['envs', 'pdf-env'], ['figures', 'pdf-fig'], ['widths', 'pdf-col'], ['findings', 'pdf-finding'], ['glue', 'pdf-glue'], ['math', 'pdf-math'], ['macros', 'pdf-macro'], ['tags', 'pdf-tagbox']]) {
       self.satexLayers.count($('pdf-layer-list'), k, pdfOverlayOn[k] && pdfBody.querySelectorAll(`.pdf-ov.${cls}`).length);
     }
     pdfLabelsFit();
@@ -9225,6 +9240,21 @@
           const l = (g?.l ?? Math.min(...rs.map((r) => r.l))) - 6 - 4 * depth, r = (g?.r ?? Math.max(...rs.map((x) => x.r))) + 2;
           box(page, 'pdf-env', l, t, r, d, `${b.key}: lines ${b.line} to ${o.line} of ${file}`, `<b>${escape(b.key)}</b>`);
         }
+      }
+    }
+    if (pdfOverlayOn.tags) {
+      for (const [page, tags] of pdfTagsNear(near)) {
+        // the innermost elements with their place in the reading order, the ones around them as nested outlines
+        let order = 0;
+        const walk = (t) => {
+          const bad = pdfTagNoAlt(t), leaf = t.own || !t.kids.length;
+          if (t.rect) {
+            const [l, u, r, d] = t.rect, pad = leaf ? 1 : 2, alt = bad ? 'no alt text' : t.alt;
+            if (leaf || PDF_TAG_GROUPS.test(t.role)) box(page, `pdf-tagbox${leaf ? '' : ' around'}${bad ? ' bad' : ''}`, l - pad, u - pad, r + pad, d + pad, `${t.role}${alt ? `: ${alt}` : ''}`, `<b>${leaf ? `${++order} ` : ''}${escape(t.role)}</b>`);
+          } else if (leaf && t.text.trim()) order++;
+          t.kids.forEach(walk);
+        };
+        tags.forEach(walk);
       }
     }
     if (pdfOverlayOn.figures) {

@@ -604,7 +604,7 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
     let plain = key(true, &|_| {});
     let stub =
         || Stub { args: None, until: None, result: StubResult::Plain(StubKind::Nothing), sets: Default::default() };
-    let document: [Edit; 20] = [
+    let document: [Edit; 21] = [
         ("stubs", &|c| drop(c.stubs.insert("\\x".into(), stub()))),
         ("opaque_conditionals", &|c| c.opaque_conditionals.push("draft".into())),
         ("load.classes", &|c| c.load.classes = !c.load.classes),
@@ -621,6 +621,7 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
         ("shell_escape", &|c| c.shell_escape = Some(satex::project::config::ShellEscape::Full)),
         ("plugins.augment", &|c| c.plugins.augment.clear()),
         ("analysis.assume_positions", &|c| c.analysis.assume_positions = !c.analysis.assume_positions),
+        ("analysis.assume_package_random", &|c| c.analysis.assume_package_random = !c.analysis.assume_package_random),
         ("limits.choices", &|c| c.limits.choices += 1),
         ("limits.line_steps", &|c| c.limits.line_steps += 1),
         ("limits.site_forks", &|c| c.limits.site_forks += 1),

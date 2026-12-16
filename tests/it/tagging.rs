@@ -713,3 +713,30 @@ fn only_a_tagged_graphic_needs_alt_a_tikz_picture_and_untagged_graphic_do_not() 
     let plain = analyze(&metadata("lang=en", pre, &format!("{pic}\n\\includegraphics{{a}}")));
     assert_eq!(found(&plain, "graphic-without-alt"), Vec::<String>::new());
 }
+
+/// Intuition: tagpdf names its namespace by random digits while it loads. They are an id, so one draw
+/// stands for all and the paragraphs of a tagged document stay known.
+/// Pins: the digits were unknown text. Every structure element that holds them became unknown, a second
+/// paragraph was read by its end only, and the playground's tagging example lost its alt text finding.
+#[test]
+fn the_random_namespace_of_tagpdf_leaves_the_paragraphs_known() {
+    let analysis =
+        analyze(&metadata("lang=en, tagging=on", "\\usepackage{graphicx}\n", "One.\n\nTwo.\n\n\\includegraphics{a}"));
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"random-assumed"), "{codes:?}");
+    for gap in ["argument-ends-in-unknown", "rest-or-next-argument", "undecided-loop"] {
+        assert!(!codes.contains(&gap), "{gap}: {codes:?}");
+    }
+    assert_eq!(found(&analysis, "graphic-without-alt").len(), 1);
+}
+
+/// A number the document draws stays any number of its range: both arms are followed.
+#[test]
+fn a_random_number_of_the_document_is_any_number() {
+    let analysis = analyze(
+        "\\documentclass{article}\n\\begin{document}\n\\edef\\x{\\pdfuniformdeviate 10 }\\ifnum\\x<5 \\undefinedlow\\else\\undefinedhigh\\fi\n\\end{document}\n",
+    );
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "random-assumed"));
+    let said = format!("{:?}", satex::linter::lint(&analysis));
+    assert!(said.contains("undefinedlow") && said.contains("undefinedhigh"), "{said}");
+}

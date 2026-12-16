@@ -61,7 +61,7 @@ jobs:
           echo "version=${VERSION#v}" >> "$GITHUB_OUTPUT"
           python3 scripts/bench.py --satex target/release/satex --version "${VERSION#v}" --commit "$(git rev-parse --short HEAD)" --data bench-data.json
 
-      # A regression fails the job, but its numbers are kept and published with it
+      # A regression is a warning on the run, listed on the benchmark page
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() && steps.bench.outputs.version != '' && hashFiles('bench-data.json') != '' }}
         with:

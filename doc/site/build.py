@@ -933,6 +933,10 @@ def providers(satex, work, missing):
     return {r["package"] for r in rows}
 
 
+# Loaded first for the names of the hover cards: what the pages write about most beside the packages they load.
+COMMON = ["beamer.cls", "scrbook.cls", "geometry.sty", "tagpdf.sty"]
+
+
 def scope_cards(satex, work, names):
     """What `satex scope --all` knows of the control sequences the pages name, for their hover cards: the records
     by name from a document loading the packages the pages use, and each engine's primitives. Memoized."""
@@ -970,7 +974,10 @@ def scope_cards(satex, work, names):
         # a name no loaded package defines: the installed packages that define it, each loaded alone
         # a class (beamer's \mode, \uncover) is the document's class, a package is loaded by article
         head = lambda n: f"\\documentclass{{{n[:-4]}}}\n" if n.endswith(".cls") else f"\\documentclass{{article}}\n\\usepackage{{{n.removesuffix('.sty')}}}\n"
-        alone = sorted(providers(satex, work, [x for x in names if x not in records and re.fullmatch(r"\\[A-Za-z@]+", x)]))
+        missing = [x for x in names if x not in records and re.fullmatch(r"\\[A-Za-z@]+", x)]
+        # `providers` reads the written definers: a package with its own (alphalph) is tried by name, the common classes always
+        own = [f"{x[1:]}.sty" for x in missing if subprocess.run(["kpsewhich", f"{x[1:]}.sty"], capture_output=True).returncode == 0]
+        alone = list(dict.fromkeys([*COMMON, *own, *sorted(providers(satex, work, missing))]))
         runs = parallel("hover cards: packages alone", alone, lambda n: scope("pdftex", KERNELS[0][2], head(n) + "\\begin{document}\n\\end{document}\n", name=f"alone-{n}"))
         for more in runs:
             for r in more:
@@ -997,7 +1004,7 @@ def scope_cards(satex, work, names):
         prims = parallel("hover cards: primitives per engine", kernels, lambda k: scope(k[0], k[2], "\\documentclass{article}\n\\begin{document}\n\\end{document}\n", ["--filter", "tag=primitive"], name=f"prims-{k[0]}"))
         engines = {label: {r["name"] for r in got} for (kernel, label, flags), got in zip(kernels, prims)}
         return records, engines, templates(scope, probe, names)
-    return memo(work, "cards-scope-keyed3", [wanted, sorted(names)], make, key=VIEW, later=({}, {}, []))
+    return memo(work, "cards-scope-keyed4", [wanted, sorted(names)], make, key=VIEW, later=({}, {}, []))
 
 
 # Declarations whose names are made from a key: the probe declares one key, a record naming it is a template for any key.
@@ -2196,7 +2203,7 @@ def main():
     with stage("hover cards: satex scope --all per engine"):
         scoped = scope_cards(args.satex.resolve(), work, names)
         # a --fast build without this binary's records: no search of the sources for each name it lacks (minutes)
-        fallback = None if "cards-scope-keyed3" in SKIPPED else source_fallback()
+        fallback = None if "cards-scope-keyed4" in SKIPPED else source_fallback()
         card_data = sem.cards(names, formal.rows, lean, refs, *scoped, {k.split(":", 1)[1]: v for k, v in PREVIEWS.items()}, sem.builtin_lines(ROOT), sem.example_defs(pending), fallback)
     # satex's own comment directives: no package defines them
     card_data.update((k, v) for k, v in sem.directive_cards(ROOT).items() if k in names)

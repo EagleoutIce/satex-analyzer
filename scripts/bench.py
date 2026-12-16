@@ -421,11 +421,14 @@ def release(a, docs, guard):
             lost += problems
     # compared before the merge: --data may be the baseline itself
     lost += regressions(Path(a.baseline), a.version, runs, a.scenario)
-    # the numbers are kept with what got worse: the page shows both, the job still fails
+    # the numbers are kept with what got worse: the page shows both
     entry = {"version": a.version, "date": a.date, "commit": a.commit, "scenario": a.scenario, "runs": runs}
     merge(data, [{**entry, "regressions": lost} if lost else entry])
     print(f"wrote {data}", file=sys.stderr)
-    if lost:
+    if lost and os.environ.get("GITHUB_ACTIONS"):
+        # the release is out: the page names what got worse, a red run would only send mail
+        print("::warning title=Slower than the last release::" + "%0A".join(lost))
+    elif lost:
         sys.exit("REGRESSION against the last benchmarked version:\n  " + "\n  ".join(lost))
 
 
