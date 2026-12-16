@@ -7,6 +7,28 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+### Playground
+
+- `feat` **Move to file.** Refactor moves a selection into a new file, read by `\input` or `\include`.
+- `feat` **CSV columns.** The import asks which columns to take, or keeps the file for `pgfplotstable`.
+- `feat` **Keyboard selection.** Shift with the arrow keys, Home or End selects in the PDF.
+- `feat` **TikZ in Typeset.** Rotated, scaled, sloped, dashed and clipped drawings show as set, inline `\tikz` too.
+- `feat` **Rotated text.** Typeset turns and scales the text of `\rotatebox` and `\scalebox`.
+- `feat` **Console control.** A running command shows its time and can be stopped, and the next one waits for it.
+- `fix` **Clicks while typing.** A click on moved or new text hits it before the PDF is rebuilt.
+- `fix` **Clicks on math.** Formulas, exponents, equation numbers and accented letters place the caret.
+- `fix` **Typing beside units.** `\qty`, `\num` and footnote marks stay as set.
+- `fix` **BibTeX by URL.** The import works for sites that block other pages, such as ACM and Nature.
+- `fix` **Table editor.** The first click hits its cell, and Tab and Enter go one cell on.
+- `fix` **TikZ handles.** The rotation line meets the node, and the grip no longer hides its text.
+- `fix` **Drawing editor.** Pictures drawn by macros, such as TikZpingus, no longer open as an empty canvas.
+- `fix` **Style questions.** At most one a visit, and "Never ask" turns them off.
+- `perf` **Big documents.** Typing in a 300-page PDF takes less than half the time a key.
+
+### Command line
+
+- `fix` **Installed `satex gui`.** Releases and `cargo install` bring its pages along.
+
 ## v0.2.9 (2026-12-16)
 
 ### Playground
