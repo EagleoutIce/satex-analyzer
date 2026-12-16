@@ -93,7 +93,8 @@ def draft():
 
 
 def check():
-    miss = [c for c in pending() if c[1] in VISIBLE]
+    # (a build's, a test's or a benchmark's commit changes nothing for a reader, such as bench.yml's own)
+    miss = [c for c in pending() if c[1] in VISIBLE and area(c[1], c[2]) != "Build and infrastructure"]
     for sha, kind, scope, subject in miss:
         print(f"{sha[:7]} {kind}{f'({scope})' if scope else ''}: {subject}")
     if miss:

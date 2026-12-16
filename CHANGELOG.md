@@ -32,21 +32,6 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## v0.2.8 (2026-12-16)
 
-### Highlights
-
-- `feat` **Auto-compile.**
-- `feat` **Movable PDF.**
-- `feat` **Locate in PDF.**
-- `feat` **Tags view.**
-- `feat` **Live findings.**
-- `feat` **Lint watch.**
-- `feat` **Full-screen builds.**
-- `perf` **Resumed reruns.**
-- `perf` **Chapter rebuilds.**
-- `feat` **Link checks.**
-- `feat` **Security rules.**
-- `fix` **Project settings.**
-
 ### Editor and playground
 
 #### Typing in the PDF
