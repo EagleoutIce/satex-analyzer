@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+## v0.2.9 (2026-12-16)
+
 ### Playground
 
 - `feat` **Tags layer.** View draws each tag on the page, figures without alt text in red.
