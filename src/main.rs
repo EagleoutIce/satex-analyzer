@@ -183,6 +183,15 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(satex::cli::snap::wrap(&args));
     }
+    // a reader that went away (`satex compile | head`) ends the run as SIGPIPE would, not as a panic
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = info.payload().downcast_ref::<String>().map_or("", String::as_str);
+        if text.contains("Broken pipe") {
+            std::process::exit(141);
+        }
+        report(info)
+    }));
     _ = satex::caches::document::JUDGE.set(satex::lsp::output_fresh);
     // a format dumped aside of a build (src/cli/compile.rs): not a command of the user's
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(7).collect();

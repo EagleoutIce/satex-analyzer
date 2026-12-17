@@ -28,6 +28,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Command line
 
+- `fix` **Piped output.** `satex compile | head` ends quietly instead of panicking.
 - `fix` **Installed `satex gui`.** Releases and `cargo install` bring its pages along.
 
 ### Analysis
