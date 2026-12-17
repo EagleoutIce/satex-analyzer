@@ -46,6 +46,7 @@ declare global {
       occurrences(text: string, body: string): number[];
       moveOut(text: string, a: number, b: number, name: string, cmd: 'input' | 'include', taken: (file: string) => boolean): { file: string; body: string; edit: PaEdit } | { error: string };
       unbalanced(text: string, a: number, b: number): string | null; defPlace(text: string): number;
+      links(text: string): { from: number; to: number; url: [number, number] }[]; linkAt(text: string, at: number | null, url?: string): { from: number; to: number; url: [number, number] } | null;
       moveText(text: string, a: number, b: number, t: number): { edits: PaEdit[]; sel: [number, number] } | { error: string };
       project(texts: Record<string, string>, root: string, dir: string): RfDoc; places(doc: RfDoc, p: number): RfPlace[];
       sectionSpan(doc: RfDoc, i: number): RfSpanIn | null; sectionTo(doc: RfDoc, i: number, p: number): RfPlan | { error: string };
@@ -666,7 +667,25 @@ declare global {
     const edits: PaEdit[] = [{ from: p, to: text.length - s, now: now.slice(p, now.length - s) }];
     return { edits, caret, open, widget: it.widget ?? null };
   }
-  self.satexRefactor = { defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
+  /** The URL arguments of `\\href{url}{text}` and `\\url{url}` in `text` (comments blanked): each call's span and its URL's. */
+  function links(text: string): { from: number; to: number; url: [number, number] }[] {
+    const t = blank(text), out: { from: number; to: number; url: [number, number] }[] = [];
+    for (const m of t.matchAll(/\\(href|url|nolinkurl)\s*\{/g)) {
+      const a = m.index! + m[0].length;
+      let depth = 1, b = a;
+      for (; b < t.length && depth; b++) depth += t[b] === '{' ? 1 : t[b] === '}' ? -1 : t[b] === '\\' ? (b++, 0) : 0;
+      if (depth) continue;
+      let to = b;
+      // \href's text, the second argument, belongs to the call
+      if (m[1] === 'href') { const n = /^\s*\{/.exec(t.slice(b)); if (n) { let d = 1, c = b + n[0].length; for (; c < t.length && d; c++) d += t[c] === '{' ? 1 : t[c] === '}' ? -1 : t[c] === '\\' ? (c++, 0) : 0; to = c; } }
+      out.push({ from: m.index!, to, url: [a, b - 1] });
+    }
+    return out;
+  }
+  /** The link call around `at`, or the first whose URL is `url`. */
+  const linkAt = (text: string, at: number | null, url?: string) => links(text).find((l) => at != null ? l.from <= at && at <= l.to : text.slice(...l.url) === url) ?? null;
+
+  self.satexRefactor = { links, linkAt, defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
 
   // ---------------------------------------------------------------- the plugins
   const PA = self.satexPageActions, R = self.satexRefactor, TARGETS = ['source', 'block', 'tikz-node', 'tikz-label', 'tikz-edge', 'forest-node', 'table-column'];
@@ -1160,6 +1179,26 @@ declare global {
       // a mark of the running text (a footnote, a citation) only where a paragraph is
       const para = t.kind === 'caret' || t.place == null && t.block?.what === 'paragraph';
       return [{ title: 'Insert', items: insertMenu(t, ctx, para) }];
+    },
+  });
+  PA.register({
+    name: 'link-target', title: 'Edit link target', category: 'refactor', type: 'refactor', targets: ['source', 'link'],
+    about: 'The URL of an \\href or \\url: from the source at the call, or from a link on the PDF page (Alt+click edits the link\'s text instead of opening it)',
+    groups(t, ctx) {
+      // the open file's call at the caret, else the project's call with the clicked link's URL
+      const texts: Record<string, string> = t.kind === 'link' && ctx.project ? ctx.project().texts : { [ctx.file ?? '']: ctx.text };
+      const file = t.kind === 'link' ? [ctx.file ?? '', ...Object.keys(texts)].find((f) => f in texts && R.linkAt(texts[f]!, null, t.uri)) : ctx.file ?? '';
+      const text = file != null ? texts[file] ?? '' : '', l = file == null ? null : R.linkAt(text, t.kind === 'link' ? null : t.at, t.uri);
+      if (!l) return [];
+      const now = text.slice(...l.url);
+      const run = () => PA.ask(ctx.x, ctx.y, now, 'the link\'s target, a URL', (v) => {
+        v = v.trim();
+        if (!v || v === now) return;
+        // \\href reads its URL as an argument: `#` and `%` escaped there, \\url takes them as they are
+        const href = text.startsWith('\\href', l.from), e = { from: l.url[0], to: l.url[1], now: href ? v.replace(/(?<!\\)([#%])/g, '\\$1') : v };
+        if (file === (ctx.file ?? '') || !ctx.apply) ctx.write([e]); else ctx.apply({ edits: { [file!]: [e] } });
+      }, true);
+      return [{ title: t.kind === 'link' ? 'Link' : 'Refactor', inline: t.kind === 'link', items: [{ label: 'Edit link target…', hint: now.length > 32 ? `${now.slice(0, 30)}…` : now, run }] }];
     },
   });
 })();
