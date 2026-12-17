@@ -20,6 +20,8 @@ use serde_json::json;
 struct Logged {
     path: Option<PathBuf>,
     line: Option<u64>,
+    /// The column TeX stopped at, from its context line `l.⟨line⟩ ⟨text read⟩`.
+    col: Option<u64>,
     error: bool,
     message: String,
 }
@@ -2476,7 +2478,8 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
                 message.push_str(next.split_once(')').map_or("", |(_, rest)| rest).trim());
                 lines.next();
             }
-            out.push(Logged { path: Some(dir.join(path)), line: Some(number), error: true, message });
+            let col = lines.clone().take(8).find_map(|l| stopped_at(l, number));
+            out.push(Logged { path: Some(dir.join(path)), line: Some(number), col, error: true, message });
             continue;
         }
         if let Some(at) = ["LaTeX Warning: ", "Package ", "Class "].iter().find_map(|p| line.find(p))
@@ -2493,7 +2496,7 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
                 continue;
             }
             let number = message.rsplit_once("on input line ").and_then(|(_, n)| n.trim_end_matches('.').parse().ok());
-            out.push(Logged { path: files.last().cloned(), line: number, error: false, message });
+            out.push(Logged { path: files.last().cloned(), line: number, col: None, error: false, message });
             continue;
         }
         // TeX's fatal ends without a file and line: `*** (job aborted, no legal \end found)`
@@ -2501,7 +2504,13 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
         // (an error with its place said so already: `! Emergency stop.` follows it)
         let unplaced = line.strip_prefix("! ").filter(|_| !out.iter().any(|l: &Logged| l.error));
         if let Some(message) = line.strip_prefix("*** (").and_then(|m| m.strip_suffix(')')).or(unplaced) {
-            out.push(Logged { path: files.last().cloned(), line: None, error: true, message: message.to_string() });
+            out.push(Logged {
+                path: files.last().cloned(),
+                line: None,
+                col: None,
+                error: true,
+                message: message.to_string(),
+            });
             continue;
         }
         // `Overfull \hbox (12.3pt too wide) in paragraph at lines 4--7`: by how much, where it begins
@@ -2510,7 +2519,13 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
                 .iter()
                 .find_map(|p| line.rsplit_once(p))
                 .and_then(|(_, n)| n.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
-            out.push(Logged { path: files.last().cloned(), line: number, error: false, message: line.to_string() });
+            out.push(Logged {
+                path: files.last().cloned(),
+                line: number,
+                col: None,
+                error: false,
+                message: line.to_string(),
+            });
             continue;
         }
         track_files(line, dir, &mut files);
@@ -2541,6 +2556,19 @@ fn track_files(line: &str, dir: &Path, files: &mut Vec<PathBuf>) {
         files.push(if opened { dir.join(&name) } else { PathBuf::new() });
         rest = &rest[i + 1 + name.len()..];
     }
+}
+
+/// The column of TeX's context line `l.⟨line⟩ ⟨text read⟩` (tex.web § 318): the text ends where TeX
+/// stopped, on the control sequence it is at. None when the text is cut short (`...`).
+fn stopped_at(context: &str, line: u64) -> Option<u64> {
+    let read = context.strip_prefix(&format!("l.{line} "))?;
+    if read.starts_with("...") {
+        return None;
+    }
+    let n = read.chars().count();
+    let word = read.chars().rev().take_while(|c| c.is_ascii_alphabetic() || *c == '@').count();
+    let control = word > 0 && read.chars().rev().nth(word) == Some('\\');
+    Some(if control { n - word } else { n.max(1) } as u64)
 }
 
 /// A message without its numbers: the same message of another build, whose lines and pages moved.
@@ -2600,7 +2628,11 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         None => before().or_else(by_rule),
     };
     let code = code.unwrap_or(if logged.error { "tex-error" } else { "tex-warning" });
-    (record(&path, logged.line, logged.error, code, logged.message.clone(), why), by)
+    let mut r = record(&path, logged.line, logged.error, code, logged.message.clone(), why);
+    if let Some(col) = finding.and_then(|f| f.get("col").and_then(|c| c.as_u64())).or(logged.col) {
+        r.insert("col".into(), json!(col));
+    }
+    (r, by)
 }
 
 /// What TeX and LaTeX mean by the messages no lint rule is about, in plain words.
@@ -2689,6 +2721,17 @@ mod tests {
         assert_eq!(code_of(&got[1].message), Some("undefined-reference"));
     }
 
+    /// Intuition: TeX's context line `l.N text` ends where TeX stopped, on the control sequence it is
+    /// at: the column is that sequence's start, never a fixed 1 (J22: compile said 2:1, lint 2:34).
+    #[test]
+    fn an_error_is_at_the_column_tex_stopped() {
+        let log = "./c.tex:2: Undefined control sequence.\nl.2 Hello world, see \\cite{k}. \\undefinedmacro\n\n";
+        let got = parse_log(log, Path::new("/d"));
+        assert_eq!(got[0].col, Some("Hello world, see \\cite{k}. ".len() as u64 + 1));
+        assert_eq!(stopped_at("l.7 a}", 7), Some(2));
+        assert_eq!(stopped_at("l.7 ...long \\x", 7), None);
+    }
+
     #[test]
     fn a_bad_box_is_a_warning_at_its_first_line() {
         let log = "(./main.tex\nOverfull \\hbox (12.3pt too wide) in paragraph at lines 4--7\n[]\\OT1/cmr/m/n/10 x\n\n\
@@ -2731,7 +2774,8 @@ mod tests {
             finding("space-after-command", "the space after \\TeX is lost"),
             finding("undefined-reference", "no `\\label{sec:nope}` anywhere"),
         ];
-        let logged = |message: &str| Logged { path: None, line: Some(4), error: false, message: message.into() };
+        let logged =
+            |message: &str| Logged { path: None, line: Some(4), col: None, error: false, message: message.into() };
         let why = |message: &str| explain(&logged(message), &findings, &[], main).0["fix"].as_str().map(str::to_owned);
         assert_eq!(why("Reference `sec:nope' on page 1 undefined").as_deref(), Some("no `\\label{sec:nope}` anywhere"));
         // another key on that line: the rule's summary, not the finding about `sec:nope`
