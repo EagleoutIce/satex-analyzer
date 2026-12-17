@@ -1379,76 +1379,133 @@ thread_local! {
 /// Unwrapped log lines keep paths and messages whole. BibTeX refuses 20000 and more ("3 is a bad bad").
 const PRINT_LINE: (&str, &str) = ("max_print_line", "10000");
 
-/// BibTeX or Biber, makeindex and makeglossaries, each where its input changed since it last ran
-/// or its output is missing. They read different files and write different ones, so the ones due
-/// run at once; their output is shown after, in this order.
+/// One tool a pass asked for: the program and its arguments, what it reads and the file it writes.
+struct Tool {
+    program: String,
+    args: Vec<String>,
+    /// What it reads, hashed into its stamp: it runs again only when this changed.
+    input: String,
+    /// The file it writes, in the output directory: it runs when this is missing.
+    output: String,
+}
+
+/// The tools the last pass asked for: BibTeX for each `.aux` that names databases (multibib and
+/// bibunits write one each) or Biber, makeindex for each index (imakeidx and index write one each),
+/// nomencl's makeindex, makeglossaries and bib2gls. Each runs where its input changed since it last
+/// ran or its output is missing. They read different files and write different ones, so the ones
+/// due run at once; their output is shown after, in this order.
 fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<Vec<String>, String> {
-    let text = |ext: &str| std::fs::read_to_string(at.join(format!("{job}.{ext}"))).unwrap_or_default();
+    let read = |name: &str| std::fs::read_to_string(at.join(name)).unwrap_or_default();
+    let text = |ext: &str| read(&format!("{job}.{ext}"));
     let bib = |names: &mut dyn Iterator<Item = &str>| -> String {
         names.map(|n| std::fs::read_to_string(dir.join(n.trim()).with_extension("bib")).unwrap_or_default()).collect()
     };
+    let mut listed: Vec<String> =
+        std::fs::read_dir(at).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+    listed.sort();
+    let stems = |ext: &str| -> Vec<String> {
+        listed.iter().filter_map(|n| n.strip_suffix(&format!(".{ext}")).map(str::to_string)).collect()
+    };
+    let tool = |program: &str, args: &[&str], input: String, output: String| Tool {
+        program: program.into(),
+        args: args.iter().map(|a| a.to_string()).collect(),
+        input,
+        output,
+    };
     let aux = text("aux");
-    // what BibTeX reads of the .aux, and the databases it names
-    let cites: String =
-        aux.lines().filter(|l| ["\\citation", "\\bibdata", "\\bibstyle"].iter().any(|p| l.starts_with(p))).collect();
-    let data = aux.lines().filter_map(|l| l.strip_prefix("\\bibdata{")?.strip_suffix('}'));
-    let cites = cites.clone() + &bib(&mut data.flat_map(|d| d.split(',')));
     let bcf = text("bcf");
-    let sources =
-        bcf.split("<bcf:datasource").skip(1).filter_map(|d| d.split_once('>')?.1.split_once('<').map(|(n, _)| n));
-    let bcf = bcf.clone() + &bib(&mut sources.map(|n| n.trim_end_matches(".bib")));
-    let idx = text("idx");
-    // glossaries' `\makeglossaries` names its style in the .aux; the entries are in .glo and .acn
+    let mut runs: Vec<Tool> = Vec::new();
+    if bcf.is_empty() {
+        // BibTeX reads the citations, databases and style an `.aux` names, and the databases
+        for stem in stems("aux") {
+            let aux = read(&format!("{stem}.aux"));
+            if !aux.contains("\\bibdata{") {
+                continue;
+            }
+            let cites: String = (aux.lines())
+                .filter(|l| ["\\citation", "\\bibdata", "\\bibstyle"].iter().any(|p| l.starts_with(p)))
+                .collect();
+            let data = aux.lines().filter_map(|l| l.strip_prefix("\\bibdata{")?.strip_suffix('}'));
+            let input = cites.clone() + &bib(&mut data.flat_map(|d| d.split(',')));
+            runs.push(tool("bibtex", &[&stem], input, format!("{stem}.bbl")));
+        }
+    } else {
+        let sources =
+            bcf.split("<bcf:datasource").skip(1).filter_map(|d| d.split_once('>')?.1.split_once('<').map(|(n, _)| n));
+        let input = bcf.clone() + &bib(&mut sources.map(|n| n.trim_end_matches(".bib")));
+        runs.push(tool("biber", &[job], input, format!("{job}.bbl")));
+    }
+    for stem in stems("idx") {
+        let idx = read(&format!("{stem}.idx"));
+        if !idx.trim().is_empty() {
+            runs.push(tool("makeindex", &[&stem], idx, format!("{stem}.ind")));
+        }
+    }
+    // nomencl: its entries in `.nlo`, set by makeindex with its own style
+    let nlo = text("nlo");
+    if !nlo.trim().is_empty() {
+        let (from, to) = (format!("{job}.nlo"), format!("{job}.nls"));
+        runs.push(tool("makeindex", &[&from, "-s", "nomencl.ist", "-o", &to], nlo, to.clone()));
+    }
+    // glossaries' `\makeglossaries` names its style in the `.aux`, the entries are in `.glo`, `.acn`, …
     let glossaries = ["glo", "acn", "slo"].map(text).concat();
-    let glossary_tool = ["makeglossaries", "makeglossaries-lite"]
-        .into_iter()
-        .find(|t| crate::project::paths::which(t).is_ok())
-        .unwrap_or("makeglossaries");
-    let runs = [
-        ("bibtex", aux.contains("\\bibdata{") && bcf.is_empty(), cites, "bbl"),
-        ("biber", !bcf.is_empty(), bcf, "bbl"),
-        ("makeindex", !idx.trim().is_empty(), idx, "ind"),
-        (glossary_tool, aux.contains("\\@istfilename") && !glossaries.trim().is_empty(), glossaries, "gls"),
-    ];
+    if aux.contains("\\@istfilename") && !glossaries.trim().is_empty() {
+        let program = ["makeglossaries", "makeglossaries-lite"]
+            .into_iter()
+            .find(|t| crate::project::paths::which(t).is_ok())
+            .unwrap_or("makeglossaries");
+        runs.push(tool(program, &[job], glossaries, format!("{job}.gls")));
+    }
+    // glossaries-extra's `record`: bib2gls reads the resources the `.aux` names, and their databases
+    if aux.contains("\\glsxtr@resource") {
+        let resources: String = aux.lines().filter(|l| l.starts_with("\\glsxtr@")).collect::<Vec<_>>().join("\n");
+        let sources = resources.split("src={").skip(1).filter_map(|r| r.split_once('}').map(|(n, _)| n));
+        let input = resources.clone() + &bib(&mut sources.flat_map(|s| s.split(',')));
+        runs.push(tool("bib2gls", &[job], input, format!("{job}.glstex")));
+    }
     let due: Vec<_> = runs
         .into_iter()
-        .filter(|r| r.1)
-        .map(|(tool, _, input, output)| {
-            let stamp = keep.join(format!("{job}.{tool}"));
-            let hash = format!("{:016x}", hash(input.as_bytes()));
-            let missing = !at.join(format!("{job}.{output}")).is_file();
+        .map(|t| {
+            let stamp = keep.join(format!("{job}.{}-{}", t.program, t.output));
+            let hash = format!("{:016x}", hash(t.input.as_bytes()));
+            let missing = !at.join(&t.output).is_file();
             let stale = missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash);
-            (tool, stamp, hash, missing, stale)
+            (t, stamp, hash, missing, stale)
         })
         .collect();
     let ran: Vec<Result<Vec<u8>, String>> = std::thread::scope(|scope| {
-        let started: Vec<_> =
-            (due.iter().filter(|d| d.4)).map(|&(tool, ..)| scope.spawn(move || quiet_run(tool, job, at))).collect();
+        let started: Vec<_> = (due.iter().filter(|d| d.4))
+            .map(|(t, ..)| scope.spawn(move || quiet_run(&t.program, &t.args, at)))
+            .collect();
         started.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a tool's thread failed".into()))).collect()
     });
     let mut ran = ran.into_iter();
     let mut did = Vec::new();
-    for (tool, stamp, hash, missing, stale) in due {
+    for (t, stamp, hash, missing, stale) in due {
+        let name = match t.output.strip_prefix(job).is_some_and(|r| r.starts_with('.')) {
+            true => t.program.clone(),
+            false => format!("{} {}", t.program, t.output),
+        };
         if !stale {
-            did.push(format!("{tool} skipped (unchanged)"));
+            did.push(format!("{name} skipped (unchanged)"));
             continue;
         }
-        let output = ran.next().unwrap_or_else(|| Err(format!("{tool} did not run")))?;
+        let output = ran.next().unwrap_or_else(|| Err(format!("{} did not run", t.program)))?;
         super::board::feed(&output);
         let board = Board::new();
         if !(board.tty && (QUIET.get() || super::board::screen())) {
             super::board::echo(&output);
         }
         std::fs::write(&stamp, hash).map_err(|e| format!("{}: {e}", stamp.display()))?;
-        did.push(format!("{tool} ran ({})", if missing { "first" } else { "input changed" }));
+        did.push(format!("{name} ran ({})", if missing { "first" } else { "input changed" }));
     }
     Ok(did)
 }
 
-/// `program file` in `dir` with its output kept, not shown: for tools that run side by side.
-fn quiet_run(program: &str, file: &str, dir: &Path) -> Result<Vec<u8>, String> {
+/// `program args` in `dir` with its output kept, not shown: for tools that run side by side.
+fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Vec<u8>, String> {
     let out = Command::new(program)
-        .arg(file)
+        .args(args)
         .current_dir(dir)
         .env(PRINT_LINE.0, PRINT_LINE.1)
         .stdin(std::process::Stdio::null())
@@ -1459,7 +1516,7 @@ fn quiet_run(program: &str, file: &str, dir: &Path) -> Result<Vec<u8>, String> {
         })?;
     let board = Board::new();
     if !(board.tty && (QUIET.get() || super::board::screen())) {
-        board.note(&format!("$ {program} {file}"));
+        board.note(&format!("$ {program} {}", args.join(" ")));
     }
     Ok([out.stdout, out.stderr].concat())
 }

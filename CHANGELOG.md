@@ -34,7 +34,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Piped output.** `satex compile | head` exits quietly instead of panicking.
 - `fix` **Glossaries.** `satex compile` runs makeglossaries, so `\printglossaries` is filled.
 - `fix` **Clearer compile view.** Compact, labelled rows that fit any terminal size, down to one line.
-- `perf` **Tools side by side.** BibTeX or Biber, makeindex and makeglossaries start together.
+- `fix` **Every tool.** `satex compile` also runs nomencl, bib2gls, each imakeidx index and each multibib BibTeX.
+- `perf` **Tools side by side.** Due index, glossary and bibliography tools start together.
 
 ### Analysis
 

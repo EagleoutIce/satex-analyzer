@@ -274,6 +274,29 @@ fn the_satex_build_runs_the_glossary_tool_beside_bibtex() {
     assert!(text.contains("a typesetting program") && text.contains("TeXbook"), "{text}\n{said}");
 }
 
+/// Intuition: every tool a pass asks for runs, each on its own files: nomencl's list through
+/// makeindex with its style, and each index of imakeidx under its own name. Pins: satex's own
+/// build ran makeindex for the main index only, so a nomenclature and a second index stayed empty.
+#[test]
+fn the_satex_build_runs_nomencl_and_every_index() {
+    let tools = ["pdflatex", "makeindex", "pdftotext"];
+    if !crate::support::installed() || tools.iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-indexes"));
+    let doc = "\\documentclass{article}\n\\usepackage{nomencl}\n\\makenomenclature\n\
+               \\usepackage{imakeidx}\n\\makeindex\n\\makeindex[name=names,title=Names]\n\
+               \\begin{document}\nText\\nomenclature{$c$}{speed of light}\\index{alpha}\\index[names]{Knuth}.\n\
+               \\printnomenclature\n\\printindex\n\\printindex[names]\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    let (rows, said) = satex_build(&dir, "doc.tex");
+    assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
+    let text = pdf_text(&dir.join("doc.pdf"));
+    for set in ["speed of light", "alpha", "Knuth"] {
+        assert!(text.contains(set), "{set}: {text}\n{said}");
+    }
+}
+
 /// A build without an `.aux` starts from the `.aux` of a one-page document without references, as
 /// latexmk does: a pass that writes that very file again is at rest, so such a document is one pass,
 /// and one with a table of contents is more. The pass writes its SyncTeX data uncompressed and satex
