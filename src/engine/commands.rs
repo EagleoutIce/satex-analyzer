@@ -1366,8 +1366,8 @@ impl Machine<'_> {
         metrics
     }
 
-    /// The character map of a native font loaded by file name
-    /// (`[file]:features`); `None` for one fontconfig finds by name.
+    /// The character map of a native font, loaded by file name (`[file]:features`) or by a name
+    /// fontconfig finds.
     pub(crate) fn native_charmap(&mut self, font: u32) -> Option<Rc<crate::engine::otf::CharMap>> {
         if font == 0 || self.font_native(font) != Some(true) {
             return None;
@@ -1376,9 +1376,19 @@ impl Machine<'_> {
         self.native_file(&name)
     }
 
-    /// The character map of the font file a `[file]:features` name gives.
+    /// The character map of the font file a `[file]:features` name gives, or the face fontconfig
+    /// finds for a name (`DejaVu Serif/B:features`), as XeTeX opens it.
     pub(crate) fn native_file(&mut self, name: &str) -> Option<Rc<crate::engine::otf::CharMap>> {
-        let file = name.strip_prefix('[')?.split(']').next()?.to_string();
+        let Some(file) = name.strip_prefix('[') else {
+            let spec = name.trim_matches('"').split(':').next()?;
+            let mut parts = spec.split('/');
+            let family = parts.next()?.trim();
+            let flags: String = parts.filter(|p| matches!(*p, "B" | "I" | "BI" | "IB")).collect();
+            let path = crate::engine::tfm::installed_font_file(family, flags.contains('B'), flags.contains('I'))?;
+            self.register_file(path.display().to_string(), crate::engine::builtins::LoadKind::Font);
+            return crate::engine::otf::load(&path);
+        };
+        let file = file.split(']').next()?.to_string();
         let base = self.base().to_path_buf();
         crate::project::overlay::probed(&base.join(&file));
         let path = if base.join(&file).is_file() {

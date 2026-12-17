@@ -263,7 +263,7 @@ type Walked = HashMap<PathBuf, Rc<HashMap<String, PathBuf>>>;
 thread_local! {
     static WALKED: RefCell<Walked> = RefCell::new(HashMap::default());
     static LOADED: RefCell<HashMap<PathBuf, Option<Rc<Metrics>>>> = RefCell::new(HashMap::default());
-    static INSTALLED: RefCell<Option<Option<HashSet<String>>>> = const { RefCell::new(None) };
+    static INSTALLED: RefCell<Option<Option<Installed>>> = const { RefCell::new(None) };
     static NAMED: RefCell<HashMap<Vec<PathBuf>, Rc<Named>>> = RefCell::new(HashMap::default());
 }
 
@@ -319,22 +319,57 @@ fn walked(root: &Path) -> Rc<HashMap<String, PathBuf>> {
     WALKED.with_borrow_mut(|all| all.entry(root.to_path_buf()).or_insert_with(|| Rc::new(walk())).clone())
 }
 
-/// Whether fontconfig, which XeTeX asks for a font by name, knows a family,
-/// full name or PostScript name; `None` when `fc-list` cannot be run.
-pub fn installed_font(name: &str) -> Option<bool> {
+/// What fontconfig knows: per family, full or PostScript name (lowercase), each face's file and
+/// style (`Bold Italic`). A full or PostScript name names one face, a family all of its faces.
+type Installed = HashMap<String, Vec<(PathBuf, String)>>;
+
+fn with_installed<T>(f: impl FnOnce(&Installed) -> T) -> Option<T> {
     INSTALLED.with(|cell| {
         let mut cell = cell.borrow_mut();
-        let names = cell.get_or_insert_with(|| {
+        let installed = cell.get_or_insert_with(|| {
             let output = std::process::Command::new("fc-list")
-                .args(["--format", "%{family}\t%{fullname}\t%{postscriptname}\n"])
+                .args(["--format", "%{family}\t%{fullname}\t%{postscriptname}\t%{file}\t%{style}\n"])
                 .output()
                 .ok()
                 .filter(|o| o.status.success())?;
-            let text = String::from_utf8_lossy(&output.stdout);
-            Some(text.split(['\n', '\t', ',']).map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()).collect())
+            let mut out = Installed::default();
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let [family, full, ps, file, style] = line.split('\t').collect::<Vec<_>>()[..] else { continue };
+                // fontconfig lists a style per language: the first is the face's own
+                let style = style.split(',').next().unwrap_or_default().trim().to_string();
+                let names = [family, full, ps].into_iter().flat_map(|n| n.split(','));
+                for name in names.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()) {
+                    out.entry(name).or_default().push((PathBuf::from(file), style.clone()));
+                }
+            }
+            Some(out)
         });
-        names.as_ref().map(|names| names.contains(&name.to_lowercase()))
+        installed.as_ref().map(f)
     })
+}
+
+/// Whether fontconfig, which XeTeX asks for a font by name, knows a family,
+/// full name or PostScript name; `None` when `fc-list` cannot be run.
+pub fn installed_font(name: &str) -> Option<bool> {
+    with_installed(|i| i.contains_key(&name.to_lowercase()))
+}
+
+/// The file of the face XeTeX opens for a font name fontconfig knows (`DejaVu Serif/BI`): the
+/// face of the name whose style is bold and italic as the `/B`, `/I` asked, upright and of normal
+/// weight before any other (`Book` before `Condensed`).
+pub fn installed_font_file(name: &str, bold: bool, italic: bool) -> Option<PathBuf> {
+    with_installed(|i| {
+        let faces = i.get(&name.to_lowercase())?;
+        let rank = |style: &str| {
+            let s = style.to_lowercase();
+            let b = s.contains("bold") || s.contains("black") || s.contains("heavy");
+            let it = s.contains("italic") || s.contains("oblique");
+            let plain = ["regular", "book", "roman", "normal", "medium"].iter().any(|w| s == *w);
+            ((b != bold) as u8 + (it != italic) as u8, !(plain || s == "bold" || s == "italic" || s == "bold italic"))
+        };
+        faces.iter().min_by_key(|(_, style)| rank(style)).map(|(file, _)| file.clone())
+    })
+    .flatten()
 }
 
 /// A font name as luaotfload compares it (`sanitize_fontname` in
@@ -391,7 +426,8 @@ fn named(roots: &[PathBuf]) -> Rc<Named> {
                     }
                 }
                 let _ = installed_font("");
-                INSTALLED.with(|i| named.names.extend(i.borrow().iter().flatten().flatten().map(|n| sanitized(n))));
+                INSTALLED
+                    .with(|i| named.names.extend(i.borrow().iter().flatten().flatten().map(|(n, _)| sanitized(n))));
                 Rc::new(named)
             })
             .clone()
