@@ -297,6 +297,24 @@ OPEN(open64, "open64")
 int __open_2(const char *path, int flags) { return open(path, flags); }
 int __open64_2(const char *path, int flags) { return open64(path, flags); }
 
+// a renamed open file (the recorder's `pdflatex<pid>.fls` once the job is named) is reopened by
+// its new name: by the old one a resumed run made a stray file and left the job's own unwritten
+int rename(const char *from, const char *to) {
+  static int (*real)(const char *, const char *);
+  if (!real) real = dlsym(RTLD_NEXT, "rename");
+  int r = real(from, to);
+  if (r == 0 && from && to) {
+    char *old = strdup(named(from));
+    for (int fd = 0; old && fd < FDS; fd++)
+      if (fds[fd].path && !strcmp(fds[fd].path, old)) {
+        free(fds[fd].path);
+        fds[fd].path = strdup(named(to));
+      }
+    free(old);
+  }
+  return r;
+}
+
 int fclose(FILE *f) {
   static int (*real)(FILE *);
   if (!real) real = dlsym(RTLD_NEXT, "fclose");

@@ -132,13 +132,16 @@ pub fn reap(keep: &Path) {
     }
     // a taken engine runs on: this process stays its parent until it ends
     let _ = child.wait();
-    unrecorded(&r);
+    // the engine's directory: the spec's first line
+    let cwd = std::fs::read_to_string(keep.join(DIR).join(SPEC)).ok().and_then(|s| s.lines().next().map(PathBuf::from));
+    unrecorded(&r, cwd.as_deref());
 }
 
 /// Removes the recorder's first file (`⟨program⟩⟨pid⟩.fls`) of the ended engine `r`. An engine that reads its document
 /// renames it, one stopped while it waits leaves it: a thousand piled up, copied with every build.
-fn unrecorded(r: &Record) {
-    let out = r.command.iter().find_map(|a| a.strip_prefix("-output-directory="));
+/// The file is in the output directory, else in the engine's `cwd`.
+fn unrecorded(r: &Record, cwd: Option<&Path>) {
+    let out = r.command.iter().find_map(|a| a.strip_prefix("-output-directory=")).map(Path::new).or(cwd);
     let tail = format!("{}.fls", r.pid);
     for entry in out.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();

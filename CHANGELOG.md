@@ -35,6 +35,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Glossaries.** `satex compile` runs makeglossaries, so `\printglossaries` is filled.
 - `fix` **Clearer compile view.** Compact, labelled rows that fit any terminal size, down to one line.
 - `fix` **Every tool.** `satex compile` also runs nomencl, bib2gls, each imakeidx index and each multibib BibTeX.
+- `fix` **No stray `.fls`.** Resumed passes write the job's `.fls`, not a `pdflatex<pid>.fls` in the project.
 - `perf` **Tools side by side.** Due index, glossary and bibliography tools start together.
 
 ### Analysis
