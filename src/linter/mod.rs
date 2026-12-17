@@ -971,7 +971,7 @@ fn lint_kept(
     // earlier one. Never a warning or a style note that happens to stand there
     // (`\count` is plain TeX), which would hide TeX's error.  Each such finding
     // stands for one of TeX's errors, so it hides one raised error there (the
-    // one its message quotes, else the first), and never a surer one: an
+    // one its message quotes, else the only one), and never a surer one: an
     // error is not hidden behind a note. The places a raised error stands at
     // are few, so the line alone sieves the rest out before any place is built.
     if !raised.is_empty() {
@@ -1015,7 +1015,11 @@ fn lint_kept(
             if let Some(j) = quoted.filter(|j| !weaker(j)) {
                 lift.push((i, out[j].get("severity").cloned()));
                 keep[j] = false;
-            } else if let Some(j) = quoted.or_else(|| order.iter().copied().filter(open).find(weaker)) {
+            } else if let Some(j) = quoted.or_else(|| {
+                // unquoted, it stands for the one raised error there: of several, hiding any may hide another error
+                let mut there = order.iter().copied().filter(open);
+                there.next().filter(|_| there.next().is_none()).filter(weaker)
+            }) {
                 keep[j] = false;
             }
         }

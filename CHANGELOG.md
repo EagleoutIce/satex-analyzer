@@ -34,6 +34,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **Tagged documents.** `tagpdf` no longer gets a false "sequence misused" error.
 
+### Lints
+
+- `fix` **Hidden errors.** A missing graphic no longer hides a misspelled key on its line.
+
 
 ## v0.2.9 (2026-12-16)
 

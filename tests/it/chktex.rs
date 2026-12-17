@@ -2300,3 +2300,15 @@ fn a_primitive_in_a_project_package_is_not_reported() {
         .collect();
     assert!(!files.is_empty() && files.iter().all(|f| f.ends_with("main.tex")), "{files:?}");
 }
+
+/// Intuition: a finding that explains a raised error hides that one error, and with several
+/// raised at one place and none quoted it cannot tell which. Soundness: a real TeX error must
+/// never go unreported. Pins: `\includegraphics[widht=2cm]{x}` with no `x` lost keyval's
+/// `widht undefined` behind `missing-graphic` (2026-12-17).
+#[test]
+fn a_missing_graphic_hides_no_other_error_of_its_line() {
+    let doc = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics[widht=2cm]{nowhere}\n\\end{document}\n";
+    let Some(analysis) = latex_file("widht.tex", doc) else { return };
+    let found = findings(&analysis, "raised-error");
+    assert!(found.iter().any(|m| m.contains("widht undefined")), "{found:?}");
+}
