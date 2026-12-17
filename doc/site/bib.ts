@@ -567,7 +567,7 @@ declare global {
       }, 300);
     };
     target.onkeydown = (e) => {
-      if (found.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length; draw(); return; }
+      if (found.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); at = at < 0 ? (e.key === 'ArrowDown' ? 0 : found.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length; draw(); return; }
       if (e.key === 'Escape' && found.length) { found = []; draw(); return; }
       if (e.key === 'Enter') { if (at >= 0 && found[at]) take(found[at]!); else getIt.click(); }
     };
