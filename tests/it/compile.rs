@@ -239,7 +239,7 @@ fn the_satex_build_equals_latexmk_across_edits() {
         let (rows, said) = satex_build(&ours, "doc.tex");
         assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
         assert_eq!(pdf_text(&ours.join("doc.pdf")), latexmk(&theirs), "step {step}: {said}");
-        let dumps = said.matches("dumping the preamble's format aside").count();
+        let dumps = said.matches("building in background").count();
         // dumped at the start and after the preamble's file changed, reused for a body edit
         assert_eq!(dumps, usize::from(step != 1), "step {step}: {said}");
         if step == 1 {
@@ -1012,9 +1012,7 @@ fn the_board_says_the_formats_state_build_by_build() {
     let format = || std::fs::read_to_string(dir.join(".satex-build/doc.format")).unwrap();
     std::fs::write(dir.join("doc.tex"), doc("", "First.")).unwrap();
     let (_, said) = satex_build(&dir, "doc.tex");
-    for line in
-        ["satex: plan: pdflatex doc.tex", "satex: format: dumping the preamble's format aside", "satex: pass 1: "]
-    {
+    for line in ["satex: plan: pdflatex doc.tex", "satex: format: building in background", "satex: pass 1: "] {
         assert!(said.contains(line), "no `{line}`: {said}");
     }
     let passes = said.matches("satex: pass ").count();
@@ -1028,7 +1026,7 @@ fn the_board_says_the_formats_state_build_by_build() {
     let first = format();
     std::fs::write(dir.join("doc.tex"), doc("\\usepackage{amsmath}", "Second.")).unwrap();
     let (_, said) = satex_build(&dir, "doc.tex");
-    assert!(said.contains("satex: format: dumping the preamble's format aside"), "{said}");
+    assert!(said.contains("satex: format: building in background"), "{said}");
     assert_ne!(format(), first, "another preamble, another format");
     assert!(std::path::Path::new(&first).with_extension("fmt").is_file(), "the last preamble's format is kept");
     dumped(&dir, "doc");

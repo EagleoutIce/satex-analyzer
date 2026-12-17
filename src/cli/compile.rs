@@ -666,7 +666,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 n => format!("~{}", super::board::count(n, "run")),
             };
             super::board::last_stats(last);
-            super::board::set(|v| (v.format, v.plan) = (state, format!("latexmk, {runs}")));
+            super::board::set(|v| (v.format, v.plan) = (state, runs));
             let started = std::time::Instant::now();
             let status = build("latexmk", &args, file, &dir)?;
             super::board::close_step();
@@ -1599,8 +1599,8 @@ impl Dump {
             return format!("unusable ({why})");
         }
         match self.start() {
-            true => "dumping the preamble's format aside".into(),
-            false => "dump in progress, passes read the preamble".into(),
+            true => "building in background".into(),
+            false => "still building".into(),
         }
     }
 

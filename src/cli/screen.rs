@@ -100,6 +100,9 @@ struct Glyphs {
     border: border::Set<'static>,
     track: &'static str,
     thumb: &'static str,
+    arrow: &'static str,
+    /// Eighths of a cell, for a bar that ends inside one; none in ASCII.
+    eighths: &'static [&'static str],
 }
 
 const UNICODE: Glyphs = Glyphs {
@@ -113,6 +116,8 @@ const UNICODE: Glyphs = Glyphs {
     border: border::ROUNDED,
     track: "│",
     thumb: "┃",
+    arrow: "→",
+    eighths: &["▏", "▎", "▍", "▌", "▋", "▊", "▉"],
 };
 
 const ASCII: Glyphs = Glyphs {
@@ -135,6 +140,8 @@ const ASCII: Glyphs = Glyphs {
     },
     track: "|",
     thumb: "#",
+    arrow: "->",
+    eighths: &[],
 };
 
 /// The styles of one colour level. Without colour, bold and dim carry the emphasis.
@@ -363,8 +370,15 @@ fn gauge(fraction: Option<f64>, width: usize, tick: usize, g: &Glyphs, th: &Them
     };
     let fill = |n: usize, s: &str| s.repeat(n);
     match fraction {
-        Some(_) => {
-            vec![Span::styled(fill(full, g.full), th.ok), Span::styled(fill(width - full.min(width), g.empty), th.dim)]
+        Some(f) => {
+            // whole cells, then the eighths of the one it ends in
+            let eighths = (f.clamp(0.0, 1.0) * width as f64 * 8.0).round() as usize;
+            let (whole, part) = match g.eighths.is_empty() {
+                true => (full, ""),
+                false => (eighths / 8, g.eighths.get((eighths % 8).wrapping_sub(1)).copied().unwrap_or("")),
+            };
+            let rest = width.saturating_sub(whole + usize::from(!part.is_empty()));
+            vec![Span::styled(fill(whole, g.full) + part, th.ok), Span::styled(fill(rest, g.empty), th.dim)]
         }
         None => vec![
             Span::styled(fill(at, g.empty), th.dim),
@@ -374,14 +388,17 @@ fn gauge(fraction: Option<f64>, width: usize, tick: usize, g: &Glyphs, th: &Them
     }
 }
 
-/// A pass done, a gauge of its time against the longest, then what it printed and why it ran.
-fn pass_row(p: &Pass, longest: f64, g: &Glyphs, th: &Theme) -> Row {
-    let mut spans = vec![Span::styled(format!("{} ", g.ok), th.ok), Span::raw(format!("{:>2} ", p.n))];
-    spans.extend(gauge(Some(p.secs / longest), 8, 0, g, th));
+/// A pass done: its time, against the longest when there are several, then what it read and set and why it ran.
+fn pass_row(p: &Pass, longest: Option<f64>, g: &Glyphs, th: &Theme) -> Row {
+    let mut spans = vec![Span::styled(format!("{} ", g.ok), th.ok), Span::raw(format!("pass {:<2} ", p.n))];
+    if let Some(longest) = longest {
+        spans.extend(gauge(Some(p.secs / longest), 8, 0, g, th));
+        spans.push(Span::raw(" "));
+    }
     let s = &p.stats;
-    spans.push(Span::raw(format!(" {:>6.2} s ", p.secs)));
+    spans.push(Span::raw(format!("{:>6.2} s  ", p.secs)));
     spans.push(Span::styled(
-        format!("{} {} {}  ", plural(s.files as usize, "file"), plural(s.pages as usize, "page"), size(s.bytes)),
+        format!("read {} {} {}  ", plural(s.files as usize, "file"), g.arrow, plural(s.pages as usize, "page")),
         th.dim,
     ));
     spans.push(Span::raw(format!("{}  ", p.how)));
@@ -423,9 +440,14 @@ fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
     ]
 }
 
+/// The longest pass's seconds, the scale of the bars: none for one pass, a bar of times only compares.
+fn longest(v: &View) -> Option<f64> {
+    (v.passes.len() > 1).then(|| v.passes.iter().map(|p| p.secs).fold(0.0, f64::max).max(1e-3))
+}
+
 /// The running pass, the done ones, then the tools' rows.
 fn pass_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
-    let longest = v.passes.iter().map(|p| p.secs).fold(0.0, f64::max).max(1e-3);
+    let longest = longest(v);
     // the running pass first, then the done ones newest first: what matters stays in view
     let mut rows: Vec<Row> = v.now.iter().flat_map(|n| now_rows(n, v.tick, g, th)).collect();
     rows.extend(v.passes.iter().rev().map(|p| pass_row(p, longest, g, th)));
@@ -567,7 +589,7 @@ fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let mut rows: Vec<Row> = match &v.now {
         Some(now) => now_rows(now, v.tick, g, th).into_iter().take(2).collect(),
         None => {
-            let longest = v.passes.iter().map(|p| p.secs).fold(0.0, f64::max).max(1e-3);
+            let longest = longest(v);
             let passes = v.passes.iter().rev().take(4).map(|p| pass_row(p, longest, g, th));
             // what the build made: the PDF first
             let made = file_pane(v, g, th).into_iter().take(if v.files.is_empty() { 0 } else { 2 });
@@ -638,7 +660,7 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
     f.render_widget(Paragraph::new(title), left);
     f.render_widget(Paragraph::new(Line::from(state)).alignment(Alignment::Right), Rect { height: 1, ..right });
     let sep = format!(" {} ", g.dot);
-    let format = (!matches!(v.format.as_str(), "" | "-")).then(|| format!("format {}", v.format));
+    let format = (!matches!(v.format.as_str(), "" | "-")).then(|| format!("preamble format: {}", v.format));
     let via = format!("{} via {}", v.engine, v.system);
     let info: Vec<String> = [Some(via), format, Some(v.plan.clone()), Some(v.warm.clone()), Some(v.memoize.clone())]
         .into_iter()
@@ -1085,6 +1107,20 @@ mod tests {
         let (text, _) = show(&sample(), &mut Ui::new(), Caps::PLAIN, (70, 26));
         assert!(text.is_ascii(), "{text}");
         golden("screen_ascii", &text);
+    }
+
+    /// A finished build names each pass and what it read and set; its time bar shows only when
+    /// there are passes to compare. Pins a lone full bar with an unlabelled size beside the PDF's
+    /// own, read as two sizes of one file (2026-12-17).
+    #[test]
+    fn a_done_pass_says_what_it_read_and_set() {
+        let mut view = View { now: None, ..sample() };
+        let (one, _) = show(&view, &mut Ui::new(), Caps { unicode: true, ..Caps::PLAIN }, (120, 30));
+        let row = one.lines().find(|l| l.contains("pass 1")).expect(&one).to_string();
+        assert!(row.contains("read 41 files → 9 pages") && !row.contains('█'), "{row}");
+        view.passes.push(Pass { n: 2, secs: 1.0, ..view.passes[0].clone() });
+        let (two, _) = show(&view, &mut Ui::new(), Caps { unicode: true, ..Caps::PLAIN }, (120, 30));
+        assert!(two.lines().any(|l| l.contains("pass 2") && l.contains('█')), "{two}");
     }
 
     /// Panes open on demand: the summary shows none, `l` opens the log over the whole body, Tab
