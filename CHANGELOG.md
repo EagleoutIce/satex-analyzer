@@ -90,6 +90,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Table rows.** A row added under a header goes below its rule.
 - `fix` **Colour packages.** Colouring text no longer adds `color` when xcolor or TikZ is loaded.
 - `fix` **Hover after a jump.** A Ctrl+click into another file no longer fails on a stale hover.
+- `fix` **Bibliography search.** Arrow up from the search field picks the last result.
 
 
 ## v0.2.9 (2026-12-16)
