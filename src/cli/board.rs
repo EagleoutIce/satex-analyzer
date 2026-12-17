@@ -187,7 +187,8 @@ pub struct View {
     pub output: Vec<String>,
     /// Each finding as `file:line  code  message`, errors first: the diagnostics pane.
     pub messages: Vec<String>,
-    /// The files the engine wrote (`Output written on x.pdf (3 pages, 12 bytes)`): name, pages, bytes.
+    /// The files the build wrote: the engine's (`Output written on x.pdf (3 pages, 12 bytes)`) and
+    /// the tools' outputs and logs (0 pages): name, pages, bytes.
     pub files: Vec<(String, u32, u64)>,
     /// Advances each frame: the spinner.
     pub tick: usize,
@@ -447,6 +448,8 @@ pub fn build_started() {
     live.build = Some(Instant::now());
     live.view.passes.clear();
     live.view.tools.clear();
+    // the job's files are listed anew when the build ends: a deleted one goes
+    live.view.files.retain(|f| f.1 > 0);
     if !live.stats.is_empty() {
         live.prev = std::mem::take(&mut live.stats);
     }
@@ -551,6 +554,15 @@ fn apply(step: Step) {
         pass_started(n as u32, last);
     } else {
         live().tool = Some((rule, Instant::now(), why));
+    }
+}
+
+/// The build left `name` of `bytes` (a tool's output or log): a row of the files pane.
+pub fn wrote(name: &str, bytes: u64) {
+    let mut live = live();
+    // the engine's own row, with its pages, stays
+    if !live.view.files.iter().any(|f| f.0 == name) {
+        live.view.files.push((name.to_string(), 0, bytes));
     }
 }
 

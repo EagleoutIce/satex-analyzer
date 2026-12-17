@@ -506,7 +506,8 @@ fn file_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
         .iter()
         .map(|(name, pages, bytes)| {
             let lead = vec![Span::styled(format!("{} ", g.ok), th.ok)];
-            let rest = vec![Span::styled(format!("  {}  {}", plural(*pages as usize, "page"), size(*bytes)), th.dim)];
+            let pages = if *pages > 0 { format!("  {}", plural(*pages as usize, "page")) } else { String::new() };
+            let rest = vec![Span::styled(format!("{pages}  {}", size(*bytes)), th.dim)];
             file_row(lead, name, &dir, rest, th)
         })
         .collect();
@@ -595,7 +596,10 @@ fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let mut rows: Vec<Row> = match &v.now {
         Some(now) => now_rows(now, v.tick, g, th).into_iter().take(2).collect(),
         // what the build made first, then the findings, then the passes: a short screen keeps the top
-        None => file_pane(v, g, th).into_iter().take(if v.files.is_empty() { 0 } else { 2 }).collect(),
+        // (the engine's output: the tools' files are in the files pane)
+        None => {
+            file_pane(v, g, th).into_iter().zip(&v.files).filter(|(_, f)| f.1 > 0).map(|(r, _)| r).take(2).collect()
+        }
     };
     let (errors, warnings) = v.findings.iter().fold((0, 0), |(a, b), f| (a + f.1, b + f.2));
     if !v.history.is_empty() || errors + warnings > 0 {

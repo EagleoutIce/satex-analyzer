@@ -38,6 +38,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **No stray `.fls`.** Resumed passes write the job's `.fls`, not a `pdflatex<pid>.fls` in the project.
 - `perf` **Tools side by side.** Due index, glossary and bibliography tools start together.
 - `feat` **Lints in compile.** `satex compile` lists what `satex lint` finds below TeX's messages.
+- `feat` **Build files.** The files pane lists every file of the job, `.bbl`, `.blg` and Biber errors included.
 
 ### Analysis
 

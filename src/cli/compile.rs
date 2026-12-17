@@ -745,6 +745,18 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let head = head(&logged, &failed, &main, context);
     let keep = place.keep();
     let stored = stored(&keep, &job, &head).filter(|_| !logged.is_empty());
+    // the job's files beside the PDF, whichever tool wrote them (`.aux`, `.bbl`, `.blg`, `.glg`,
+    // a `-SAVE-ERROR` of biber's), to inspect in the files pane
+    let out = out_dir.unwrap_or(dir);
+    if let Ok(entries) = std::fs::read_dir(&out) {
+        let mut files: Vec<(String, u64)> = entries
+            .flatten()
+            .filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().ok().filter(|m| m.is_file())?.len())))
+            .filter(|(n, _)| n.strip_prefix(&job).is_some_and(|r| r.starts_with('.')) && out.join(n) != main)
+            .collect();
+        files.sort();
+        files.iter().for_each(|(n, b)| super::board::wrote(n, *b));
+    }
     Ok(Built { main, keep, job, logged, failed, head, stored, explaining: None })
 }
 
