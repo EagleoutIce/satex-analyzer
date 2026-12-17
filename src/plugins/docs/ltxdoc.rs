@@ -162,7 +162,10 @@ impl DocPlugin for Ltxdoc {
                 let cells = cells(row);
                 let (Some(name), Some(text)) = (cells.first(), cells.last()) else { continue };
                 let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || " -".contains(c));
-                if plain && cells.len() > 1 && !text.is_empty() {
+                // a description is a sentence: a cell of one word (`String`, `PS`) is a type column
+                let sentence =
+                    text.split_whitespace().count() > 1 && text.trim_end().ends_with(['.', '!', '?', ':', '…']);
+                if plain && cells.len() > 1 && sentence {
                     out.push(entry(format!("option:{name}"), None, Some(text.clone()), Audience::User, start));
                 }
             }

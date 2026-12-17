@@ -11,7 +11,8 @@ use std::path::Path;
 const FREE: &str = "
     analysis.join_paths_at cache.index.class cache.index.common cache.index.engines
     cache.index.packages clock clones.definers clones.files clones.folders clones.ignore compile.clock compile.snapshots compile.system
-    depp.renames depp.rules docs.declare_environments docs.describe docs.doc_root
+    depp.renames depp.rules docs.comment_markers docs.declaration_commands docs.declaration_environments
+    docs.declare_environments docs.describe docs.doc_root docs.option_declarers docs.option_tables
     docs.engine_manuals docs.extensions docs.l3doc_environments docs.labels
     docs.ltxdoc_environments docs.named_environments docs.reads docs.source_root
     docs.usage_blocks docs.usage_environments expand_in_reports l3build.config l3build.engines

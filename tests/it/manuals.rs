@@ -96,7 +96,7 @@ fn descriptions_are_sentences_of_the_prose() {
     };
     for file in ["latex.ltx", "graphicx.sty", "xcolor.sty", "array.sty", "hyperref.sty", "expl3.sty"] {
         let Some(entries) = mined(file) else { continue };
-        let mut notes: HashMap<String, Vec<Vec<String>>> = HashMap::new();
+        let mut notes: HashMap<String, (Vec<Vec<String>>, Vec<String>)> = HashMap::new();
         for entry in entries.values() {
             let Some(text) = &entry.text else { continue };
             let first = text.chars().next().unwrap_or(' ');
@@ -107,12 +107,23 @@ fn descriptions_are_sentences_of_the_prose() {
             );
             assert!(text.ends_with(['.', '!', '?', ':', '…']), "{file}: \\{} is no sentence: {text:?}", entry.name);
             let Some(at) = &entry.at else { continue };
-            let notes = notes.entry(at.path.clone()).or_insert_with(|| {
-                change_notes(&std::fs::read_to_string(&at.path).unwrap_or_default()).iter().map(|n| words(n)).collect()
+            let (notes, prose) = notes.entry(at.path.clone()).or_insert_with(|| {
+                let source = std::fs::read_to_string(&at.path).unwrap_or_default();
+                // the prose without its `\changes` lines and command names: a sentence the prose says
+                // itself may repeat its change note
+                let prose: String = source.lines().filter(|l| !l.contains("\\changes")).collect::<Vec<_>>().join(" ");
+                let prose = prose
+                    .split('\\')
+                    .map(|p| p.trim_start_matches(|c: char| c.is_ascii_alphabetic()))
+                    .collect::<Vec<_>>();
+                (change_notes(&source).iter().map(|n| words(n)).collect(), words(&prose.join(" ")))
             });
             let said = words(text);
+            let in_prose = prose.windows(said.len().max(1)).any(|w| w == said.as_slice());
             assert!(
-                said.len() < 3 || !notes.iter().any(|n| n.windows(said.len()).any(|w| w == said.as_slice())),
+                said.len() < 3
+                    || in_prose
+                    || !notes.iter().any(|n| n.windows(said.len()).any(|w| w == said.as_slice())),
                 "{file}: \\{}'s text is a change note: {text:?}",
                 entry.name
             );
