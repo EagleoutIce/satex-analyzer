@@ -668,11 +668,17 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
         (None, Some(last)) => Span::styled(format!("{} {}", g.bad, last[3]), th.bad),
         (None, None) => Span::styled(format!("{spin} starting"), th.dim),
     };
+    // the last build's time and clock, also while the next one runs
+    let took = v.history.first().map(|h| {
+        let label = if v.now.is_some() { "last " } else { "" };
+        Span::styled(format!("  {label}{} {} {}", h[2], g.dot, &h[0][..5.min(h[0].len())]), th.dim)
+    });
+    let state = Line::from([Some(state), took].into_iter().flatten().collect::<Vec<_>>());
     let title = Line::from(vec![Span::styled("satex compile ", th.accent), Span::styled(v.doc.clone(), th.bold)]);
     let [left, right] =
         Layout::horizontal([Constraint::Min(0), Constraint::Length(state.width() as u16 + 1)]).areas(head);
     f.render_widget(Paragraph::new(title), left);
-    f.render_widget(Paragraph::new(Line::from(state)).alignment(Alignment::Right), Rect { height: 1, ..right });
+    f.render_widget(Paragraph::new(state).alignment(Alignment::Right), Rect { height: 1, ..right });
     let sep = format!(" {} ", g.dot);
     let format = (!matches!(v.format.as_str(), "" | "-")).then(|| format!("preamble format: {}", v.format));
     let via = format!("{} via {}", v.engine, v.system);

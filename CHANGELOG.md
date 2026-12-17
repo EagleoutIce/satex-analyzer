@@ -40,6 +40,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `perf` **Tools side by side.** Due index, glossary and bibliography tools start together.
 - `feat` **Lints in compile.** `satex compile` lists what `satex lint` finds below TeX's messages.
 - `feat` **Build files.** The files pane lists every file of the job, `.bbl`, `.blg` and Biber errors included.
+- `feat` **Last build time.** The header shows how long the last build took and when it ended.
 
 ### Analysis
 
