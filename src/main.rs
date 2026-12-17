@@ -497,6 +497,9 @@ fn run() -> Result<(), String> {
         let _ = write!(out, "{text}");
         if cli.version {
             completion_hints();
+        } else if !matches!(cli.format, Format::Json) {
+            // a bare `satex`: where to go next
+            let _ = writeln!(out, "\nnext: satex lint FILE · satex compile FILE · satex --help");
         }
         return Ok(());
     }

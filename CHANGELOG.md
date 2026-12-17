@@ -54,6 +54,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Preamble formats.** A hung or failed format build is stopped and retried, three times per preamble, and its errors are kept in a log.
 - `fix` **Narrow header.** On a narrow terminal the time of the last build yields to the title.
 - `fix` **Error columns.** Build errors point at the column TeX stopped at, not at column 1.
+- `fix` **First steps.** A bare `satex` ends with the commands to run next.
 - `perf` **Tools side by side.** Due index, glossary and bibliography tools start together.
 - `feat` **Lints in compile.** `satex compile` lists what `satex lint` finds below TeX's messages.
 - `feat` **Build files.** The files pane lists every file of the job, `.bbl`, `.blg` and Biber errors included.
