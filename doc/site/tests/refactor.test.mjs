@@ -152,7 +152,7 @@ test('plugins: one Refactor group per target', () => {
     const ms = 'a \\[ x = 1 \\] b', mg = PA.groups({ kind: 'source', at: 5, sel: [5, 10] }, { ...ctx, text: ms, all: ms });
     assert.deepEqual(mg.map((g) => g.title), ['Format', 'Color', 'Font', 'Refactor'], 'the shared order: Format ▸ before Refactor ▸');
     assert.deepEqual(mg.find((g) => g.title === 'Refactor').items.map((i) => i.label), ['Math', 'Extract to \\newcommand…']);
-    assert.ok(PA.plugins.filter((p) => p.category === 'refactor').length === 5, 'wrap, math, extract, move, format');
+    assert.ok(PA.plugins.filter((p) => p.category === 'refactor').length === 6, 'wrap, math, extract, move, section, format');
   } finally { self.satexStore = was; }
 });
 

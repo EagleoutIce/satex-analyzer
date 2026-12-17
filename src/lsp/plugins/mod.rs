@@ -27,6 +27,7 @@ pub(super) mod listing;
 mod overlay;
 mod page;
 mod savebox;
+mod sections;
 mod styles;
 mod table;
 mod tagging;
@@ -234,6 +235,12 @@ pub(super) fn actions(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
             if !out.iter().any(|o| o.title == a.title) {
                 out.push(a);
             }
+        }
+    }
+    // the outline's moves and an \input inlined, on a heading's or a call's line
+    for a in sections::actions(&cx) {
+        if !out.iter().any(|o| o.title == a.title) {
+            out.push(a);
         }
     }
     // a manager's command under the cursor: its manager opens (a button on the hover, VS Code's light bulb)

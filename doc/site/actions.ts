@@ -33,6 +33,12 @@ declare global {
     file?: string;
     /** The project's files, named from the root document's folder; `root`: the open file is the root. */
     files?: { root: boolean; has(name: string): boolean; add(name: string, text: string): void };
+    /** The project's own texts now, its root and the root's folder (refactorings across `\\input` files). */
+    project?(): { texts: Record<string, string>; root: string; dir: string };
+    /** A plan across files written (refactor.ts `RfPlan`): the open file's part one undo step. */
+    apply?(plan: RfPlan): Promise<boolean>;
+    /** The file tree's rename of project file `name`, its `\\input` lines updated. */
+    renameFile?(name: string): void;
     /** Whether the grid of the picture at offset `at` shows; with `on` it is switched (this session). */
     grid?(at: number, on?: boolean): boolean;
     /** The fonts the engine can set (the font widget's offers, src/lsp/plugins/font.rs): name, what it writes

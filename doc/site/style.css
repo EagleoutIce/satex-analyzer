@@ -1486,6 +1486,7 @@ dialog[autofocus]:focus-visible { outline: none; }
 .typeset .ts-env { display: none; } .typeset.show-envs .ts-env { display: inline-block; float: right; margin-left: .4rem; padding: 0 .4rem; border-radius: 999px; font: .66rem ui-monospace, Menlo, monospace; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
 .o-sec { position: relative; } .o-sec[hidden] { display: none; }
+.o-sec.o-drop-top { box-shadow: inset 0 2px 0 var(--accent); } .o-sec.o-drop-bottom { box-shadow: inset 0 -2px 0 var(--accent); }
 .o-fold { position: absolute; right: .25rem; top: .2rem; width: 1.2rem; height: 1.2rem; padding: 0; border: 0; background: none; cursor: pointer; border-radius: .25rem; }
 .o-fold::before { content: ""; position: absolute; left: .38rem; top: .35rem; width: .38rem; height: .38rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--quick); }
 .o-fold[aria-expanded="false"]::before { transform: rotate(-45deg); }
@@ -1868,6 +1869,8 @@ canvas.pdf-echo { display: block; }
 .pdf .pdf-caret b, #typeset-body .pdf-caret b, .live-ts .pdf-caret b { position: absolute; left: 3px; bottom: 100%; font: 600 .6rem/1.3 ui-monospace, Menlo, monospace; color: #fff; background: var(--accent, #2563eb); padding: 0 .25rem; border-radius: 3px; white-space: pre; animation: none; }
 /* a new paragraph's caret before its blank line is written: faint */
 .pdf .pdf-caret.pdf-ghost { opacity: .5; }
+.pdf .pdf-drop { position: absolute; z-index: 4; width: 2px; margin-left: -1px; background: var(--accent, #2563eb); pointer-events: none; }
+body.pdf-moving, body.pdf-moving * { cursor: grabbing !important; user-select: none; }
 @keyframes pdf-blink { 50% { opacity: 0; } } @media (prefers-reduced-motion: reduce) { .pdf .pdf-caret, #typeset-body .pdf-caret, .live-ts .pdf-caret { animation: none; } }
 /* typed text shown at once over the page, until the build sets it */
 /* the echo lies under the overlays (pdfUnder): tints and highlights stay over the typed row; its colours are the page's */

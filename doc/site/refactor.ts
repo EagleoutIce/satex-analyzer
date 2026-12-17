@@ -18,6 +18,17 @@ declare global {
   type InsTarget = { caret?: number | null; place?: number | null; block?: { to: number; what: string } | null };
   /** `caret` at the caret; `after` a block of its own after the line ending at `at`; `end` a mark at a paragraph's end. */
   type InsMode = 'caret' | 'after' | 'end';
+  /** An `\input`, `\include` or `\subfile` call in `file`: its span, the name written, the project file it reads; `via` the call that read `file`. */
+  type RfCall = { file: string; via: RfCall | null; from: number; to: number; cmd: string; arg: string; target: string | null };
+  /** A heading (`level` -1: what ends every section, `\end{document}`, `\appendix`) of `file` read through `via`: its command at `at`, its line from `from`, at `flat` in the whole document. */
+  type RfHead = { file: string; via: RfCall | null; at: number; from: number; level: number; cmd: string; title: string; flat: number };
+  type RfPiece = { file: string; via: RfCall | null; from: number; to: number; flat: number };
+  /** The document read from its root with every `\input` in place (refactor.ts `project`). */
+  type RfDoc = { texts: Record<string, string>; heads: RfHead[]; pieces: RfPiece[]; size: number };
+  type RfPlace = { file: string; via: RfCall | null; off: number };
+  type RfSpanIn = { file: string; via: RfCall | null; from: number; to: number };
+  /** Edits of several files as one refactoring: per file, new files, files removed; `open` where the caret goes after. */
+  type RfPlan = { edits: Record<string, PaEdit[]>; add?: Record<string, string>; remove?: string[]; open?: { file: string; at: number } };
   /** One undo step's edit; `caret` and `open` (the widget's place) are offsets in the text after it. */
   type InsPlan = { edits: PaEdit[]; caret: number; open: number; widget: string | null };
   interface Window {
@@ -34,6 +45,15 @@ declare global {
       extract(text: string, all: string, a: number, b: number, name: string, every: boolean): { edits: PaEdit[] } | { error: string };
       occurrences(text: string, body: string): number[];
       moveOut(text: string, a: number, b: number, name: string, cmd: 'input' | 'include', taken: (file: string) => boolean): { file: string; body: string; edit: PaEdit } | { error: string };
+      unbalanced(text: string, a: number, b: number): string | null;
+      moveText(text: string, a: number, b: number, t: number): { edits: PaEdit[]; sel: [number, number] } | { error: string };
+      project(texts: Record<string, string>, root: string, dir: string): RfDoc; places(doc: RfDoc, p: number): RfPlace[];
+      sectionSpan(doc: RfDoc, i: number): RfSpanIn | null; sectionTo(doc: RfDoc, i: number, p: number): RfPlan | { error: string };
+      sectionMove(doc: RfDoc, i: number, by: -1 | 1): RfPlan | { error: string }; headAt(doc: RfDoc, file: string, at: number): number;
+      callAt(texts: Record<string, string>, dir: string, file: string, at: number): RfCall | null; inline(texts: Record<string, string>, call: RfCall): RfPlan | { error: string };
+      sectionOut(doc: RfDoc, i: number, name: string, taken: (file: string) => boolean, dir?: string): RfPlan | { error: string };
+      sectionEnd(doc: RfDoc, i: number): { next: number; end: number };
+      resolve(texts: Record<string, string>, dir: string, arg: string): string | null;
       inserts: InsItem[];
       insertSpot(text: string, t: InsTarget, flow: boolean, float?: boolean): { at: number; mode: InsMode } | null;
       insertPlan(text: string, all: string, kind: string, at: number, mode: InsMode): InsPlan | null;
@@ -279,6 +299,12 @@ declare global {
   // ---------------------------------------------------------------- extract to \newcommand
   /** The offsets where `body` stands in `text` outside comments. */
   const occurrences = (text: string, body: string) => { const b = blank(text), out: number[] = []; if (!body) return out; for (let i = b.indexOf(body); i >= 0; i = b.indexOf(body, i + body.length)) if (text.startsWith(body, i)) out.push(i); return out; };
+  /** Where a new definition goes: after the preamble's last definition or package, a file without one at its top. */
+  function defPlace(text: string) {
+    const end = /\\begin\s*\{document\}/.exec(text)?.index ?? -1, pre = blank(end < 0 ? '' : text.slice(0, end));
+    const last = [...pre.matchAll(/^[^\n]*\\(?:usepackage|documentclass|(?:re)?newcommand|providecommand|DeclareMathOperator|NewDocumentCommand|def)\b[^\n]*\n/gm)].at(-1);
+    return end < 0 ? (/^(?:[ \t]*%[^\n]*\n)*/.exec(text)![0].length) : last ? last.index! + last[0].length : end;
+  }
   /** `\newcommand{\name}{…}` of the text at `[a, b)`, in the preamble after its last definition or package (a file without
    * one: at its top), the selection (`every`: each place the text stands) written as `\name`. */
   function extract(text: string, all: string, a: number, b: number, name: string, every: boolean) {
@@ -287,9 +313,7 @@ declare global {
     if (new RegExp(`\\\\${name}(?![A-Za-z])`).test(blank(all)) || ['begin', 'end', 'par', 'relax', 'def', 'item', 'label', 'ref', 'cite', 'section', 'text', 'emph'].includes(name)) return { error: `\\${name} is used already: pick another name` };
     if (!body.trim()) return { error: 'Select the text the command stands for' };
     if (group(`{${body}}`, 0) !== body.length + 2 || /(?<!\\)#/.test(body)) return { error: 'The selection must be balanced braces without #' };
-    const end = /\\begin\s*\{document\}/.exec(text)?.index ?? -1, pre = blank(end < 0 ? '' : text.slice(0, end));
-    const last = [...pre.matchAll(/^[^\n]*\\(?:usepackage|documentclass|(?:re)?newcommand|providecommand|DeclareMathOperator|NewDocumentCommand|def)\b[^\n]*\n/gm)].at(-1);
-    const top = end < 0 ? (/^(?:[ \t]*%[^\n]*\n)*/.exec(text)![0].length) : last ? last.index! + last[0].length : end;
+    const end = /\\begin\s*\{document\}/.exec(text)?.index ?? -1, top = defPlace(text);
     const use = (at: number) => `\\${name}${/^[A-Za-z\s]/.test(text.slice(at, at + 1)) ? '{}' : ''}`;
     const sites = every ? occurrences(text, body).filter((i) => i >= top || end < 0) : [a];
     if (!sites.includes(a)) sites.push(a);
@@ -302,13 +326,210 @@ declare global {
     if (taken(file)) return { error: `${file} is already in the project: pick another name` };
     if (!body.trim()) return { error: 'Select the text to move' };
     if (/\\(?:documentclass|(?:begin|end)\s*\{document\})/.test(code)) return { error: 'The document\'s class and body stay in this file' };
-    const open: string[] = [], whole = [...code.matchAll(/\\(begin|end)\s*\{([^}]*)\}/g)].every((m) => m[1] === 'begin' ? open.push(m[2]!) : open.pop() === m[2]);
-    if (!whole || open.length || group(`{${code}}`, 0) !== code.length + 2) return { error: 'The selection must hold whole environments and balanced braces' };
-    const around = envs(text).find((e) => e.from < a && e.to > b && VERB.test(e.env ?? ''));
-    if (around) return { error: `Inside ${around.env} the text is printed as it stands` };
+    const bad = unbalanced(text, a, b);
+    if (bad) return { error: bad };
     // ends inside a line: `%` keeps the file's last line end from becoming a space
     const ends = body.endsWith('\n'), mid = !ends && b < text.length && text[b] !== '\n';
     return { file, body: ends ? body : `${body}${mid ? '%' : ''}\n`, edit: { from: a, to: b, now: `\\${cmd}{${stem}}${ends ? '\n' : ''}` } };
+  }
+  /** Why `[a, b)` cannot leave its place as a whole: an environment or brace group cut, inside verbatim; null when it can. */
+  function unbalanced(text: string, a: number, b: number): string | null {
+    const code = blank(text.slice(a, b)), open: string[] = [];
+    const whole = [...code.matchAll(/\\(begin|end)\s*\{([^}]*)\}/g)].every((m) => m[1] === 'begin' ? open.push(m[2]!) : open.pop() === m[2]);
+    if (!whole || open.length || group(`{${code}}`, 0) !== code.length + 2) return 'The selection must hold whole environments and balanced braces';
+    if ((code.match(/(?<!\\)\$/g)?.length ?? 0) % 2) return 'The selection must hold whole formulas';
+    const around = envs(text).find((e) => e.from < a && e.to > b && VERB.test(e.env ?? ''));
+    return around ? `Inside ${around.env} the text is printed as it stands` : null;
+  }
+  // ---------------------------------------------------------------- moving text
+  const SPACE = /[ \t]/, WORD = /[\p{L}\p{N}]/u;
+  /** Whole lines `body` written between `before` and `after`, a blank line on each side (`tight`: none, as lines of `\input`): the text that goes in and the length before `body`. */
+  function block(before: string, body: string, after: string, tight = false) {
+    const pre = !before.trim() ? '' : !before.endsWith('\n') ? (tight ? '\n' : '\n\n') : tight || /\n[ \t]*\n$/.test(before) ? '' : '\n';
+    const b = !after.trim() ? body.replace(/\s*$/, '\n') : body.endsWith('\n') ? body : `${body}\n`, post = tight || !after.trim() || /^[ \t]*\n/.test(after) || /\n[ \t]*\n$/.test(b) ? '' : '\n';
+    return { pre: pre.length, now: pre + b + post };
+  }
+  /** The text at `[a, b)` moved to offset `t` (a drag on the pages): words and sentences keep one space between
+   * them; whole lines go as a paragraph to the nearer edge of the paragraph at `t`. `sel`: the moved text after it. */
+  function moveText(text: string, a: number, b: number, t: number): { edits: PaEdit[]; sel: [number, number] } | { error: string } {
+    while (a < b && /\s/.test(text[a]!)) a++;
+    while (b > a && /\s/.test(text[b - 1]!)) b--;
+    if (a >= b) return { error: 'Select the text to move' };
+    const bad = unbalanced(text, a, b);
+    if (bad) return { error: bad };
+    if (envs(text).some((e) => VERB.test(e.env ?? '') && e.head! <= t && t <= e.foot!)) return { error: 'Not into verbatim text' };
+    const la = lineStart(text, a), lb = lineEnd(text, b);
+    if (!text.slice(la, a).trim() && !text.slice(b, lb).trim()) {
+      // whole lines: they and one blank line beside them go; they land at the nearer edge of the paragraph at `t`
+      let from = la, to = Math.min(text.length, lb + 1);
+      const gap = /^[ \t]*\n/.exec(text.slice(to))?.[0], g = !gap && /\n[ \t]*\n$/.exec(text.slice(0, from));
+      if (gap) to += gap.length; else if (g) from -= g[0].length - 1;
+      const isBlank = (i: number) => !text.slice(lineStart(text, i), lineEnd(text, i)).trim();
+      let ps = lineStart(text, t), pe = lineEnd(text, t);
+      while (!isBlank(t) && ps > 0 && !isBlank(ps - 1)) ps = lineStart(text, ps - 1);
+      while (!isBlank(t) && pe < text.length && !isBlank(pe + 1)) pe = lineEnd(text, pe + 1);
+      const at = isBlank(t) || t - ps <= pe - t ? ps : Math.min(text.length, pe + 1);
+      if (at >= from && at <= to) return { error: 'Drop it outside the selection' };
+      const body = text.slice(la, lb).replace(/\s+$/, ''), r = block(at === to ? text.slice(0, from) : text.slice(0, at), body, at === from ? text.slice(to) : text.slice(at));
+      const s0 = (at > to ? at - (to - from) : at) + r.pre;
+      return { edits: [{ from, to, now: '' }, { from: at, to: at, now: r.now }], sel: [s0, s0 + body.length] };
+    }
+    // a word or sentence: a word edge at `t`, one space kept on each side
+    if (WORD.test(text[t - 1] ?? '') && WORD.test(text[t] ?? '')) { let l = t, r = t; while (WORD.test(text[l - 1] ?? '')) l--; while (WORD.test(text[r] ?? '')) r++; t = t - l <= r - t ? l : r; }
+    if (t >= a && t <= b) return { error: 'Drop it outside the selection' };
+    let from = a, to = b;
+    const L = text[a - 1] ?? '\n', R = text[b] ?? '\n';
+    if (SPACE.test(R) && (SPACE.test(L) || L === '\n')) to++;
+    else if (SPACE.test(L) && /[\s.,;:!?)\]}]/.test(R)) from--;
+    const piece = text.slice(a, b), before = text[t - 1] ?? '\n', after = text[t] ?? '\n';
+    const lead = !/[\s({[]/.test(before), tail = !lead && !/[\s.,;:!?)\]}]/.test(after);
+    const now = `${lead ? ' ' : ''}${piece}${tail ? ' ' : ''}`, s0 = (t >= to ? t - (to - from) : t) + (lead ? 1 : 0);
+    return { edits: [{ from, to, now: '' }, { from: t, to: t, now }], sel: [s0, s0 + piece.length] };
+  }
+  // ---------------------------------------------------------------- the project: files read by \input, sections across them
+  const LEVEL: Record<string, number> = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4, paragraph: 5, subparagraph: 6 };
+  const HEAD = /\\(part|chapter|(?:sub){0,2}section|(?:sub)?paragraph)\*?\s*(?:\[[^\]]*\])?\s*(?=\{)/g;
+  /** What ends every section: the document's end, the appendix, the bibliography, the back matter. */
+  const STOP = /\\(?:end\s*\{document\}|appendix\b|backmatter\b|bibliography\s*\{|printbibliography\b|begin\s*\{thebibliography\}|printindex\b)/g;
+  const CALL = /\\(input|include|subfile)\s*\{([^{}]*)\}/g;
+  /** The project file `\input{arg}` reads: from the root's folder (`dir`), `.tex` added. */
+  const resolve = (texts: Record<string, string>, dir: string, arg: string) => { const n = arg.trim().replace(/^\.\//, ''); return [dir + n, `${dir + n}.tex`, n, `${n}.tex`].find((f) => f in texts) ?? null; };
+  /** The `\input`, `\include` or `\subfile` call on the line of `at` (or around it). */
+  function callAt(texts: Record<string, string>, dir: string, file: string, at: number): RfCall | null {
+    const text = texts[file] ?? '', a = lineStart(text, at), cs = [...blank(text).slice(a, lineEnd(text, at)).matchAll(CALL)]
+      .map((m): RfCall => ({ file, via: null, from: a + m.index!, to: a + m.index! + m[0].length, cmd: m[1]!, arg: m[2]!.trim(), target: resolve(texts, dir, m[2]!) }));
+    return cs.find((c) => c.from <= at && at <= c.to) ?? cs[0] ?? null;
+  }
+  /** `text` with its comments, verbatim environments and inline verbatim (`\verb|…|`, `\lstinline`) blanked, same length. */
+  function verbless(text: string) {
+    let t = blank(text.replace(/\\(?:verb\*?|lstinline(?:\[[^\]\n]*\])?|mintinline\{[^}\n]*\})([^\sA-Za-z{])(.*?)\1/g, (m, _d, body: string) => m.slice(0, m.length - body.length - 1) + ' '.repeat(body.length) + m.slice(-1)));
+    for (const e of envs(text)) if (VERB.test(e.env ?? '')) t = t.slice(0, e.head!) + t.slice(e.head!, e.foot!).replace(/[^\n]/g, ' ') + t.slice(e.foot!);
+    return t;
+  }
+  /** The document from `root` with every `\input` read in place: its headings in reading order and the pieces of
+   * files it is made of, each at its offset `flat` in the whole. */
+  function project(texts: Record<string, string>, root: string, dir: string): RfDoc {
+    const heads: RfHead[] = [], pieces: RfPiece[] = [];
+    let flat = 0;
+    const walk = (file: string, via: RfCall | null, chain: string[]) => {
+      const text = texts[file] ?? '', code = verbless(text);
+      const hs = [...[...code.matchAll(HEAD)].map((m) => { const o = m.index! + m[0].length, ls = lineStart(text, m.index!);
+        return { at: m.index!, from: code.slice(ls, m.index!).trim() ? m.index! : ls, level: LEVEL[m[1]!]!, cmd: m[1]!, title: text.slice(o + 1, group(text, o) - 1).trim() }; }),
+        ...[...code.matchAll(STOP)].map((m) => { const ls = lineStart(text, m.index!); return { at: m.index!, from: code.slice(ls, m.index!).trim() ? m.index! : ls, level: -1, cmd: 'end', title: '' }; })].sort((x, y) => x.at - y.at);
+      let pos = 0;
+      const take = (to: number) => {
+        pieces.push({ file, via, from: pos, to, flat });
+        for (const h of hs) if (h.at >= pos && h.at < to) heads.push({ ...h, file, via, flat: flat + Math.max(h.from, pos) - pos });
+        flat += to - pos;
+      };
+      for (const m of code.matchAll(CALL)) {
+        take(m.index!);
+        const call: RfCall = { file, via, from: m.index!, to: m.index! + m[0].length, cmd: m[1]!, arg: m[2]!.trim(), target: resolve(texts, dir, m[2]!) };
+        if (call.target && !chain.includes(call.target) && chain.length < 16) walk(call.target, call, [...chain, call.target]);
+        pos = call.to;
+      }
+      take(text.length);
+    };
+    walk(root, null, [root]);
+    return { texts, heads, pieces, size: flat };
+  }
+  /** The places of the files that flat offset `p` stands at: in the piece there, then out at the `\input` line that reads
+   * a file with nothing before (or after) it, and at a file's end where only blank text follows. */
+  function places(doc: RfDoc, p: number): RfPlace[] {
+    const out: RfPlace[] = [], add = (c: RfPlace) => { if (!out.some((o) => o.file === c.file && o.via === c.via && o.off === c.off)) out.push(c); };
+    for (const q of doc.pieces) if (q.flat <= p && p <= q.flat + q.to - q.from) add({ file: q.file, via: q.via, off: q.from + p - q.flat });
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i]!, text = doc.texts[c.file] ?? '', code = blank(text);
+      if (!code.slice(c.off).trim() && c.off < text.length) add({ ...c, off: text.length });
+      const v = c.via;
+      if (!v) continue;
+      const up = doc.texts[v.file] ?? '', ucode = blank(up);
+      if (!code.slice(0, c.off).trim()) { const ls = lineStart(up, v.from); add({ file: v.file, via: v.via, off: ucode.slice(ls, v.from).trim() ? v.from : ls }); }
+      if (!code.slice(c.off).trim()) { const le = lineEnd(up, v.to); add({ file: v.file, via: v.via, off: ucode.slice(v.to, le).trim() ? v.to : Math.min(up.length, le + 1) }); }
+    }
+    return out;
+  }
+  /** Flat offset `p` moved back over blank text (spaces, comments, line ends). */
+  function back(doc: RfDoc, p: number) {
+    for (let k = doc.pieces.length - 1; k >= 0; k--) {
+      const q = doc.pieces[k]!;
+      if (q.flat >= p) continue;
+      const code = blank(doc.texts[q.file] ?? '').slice(q.from, Math.min(q.to, q.from + p - q.flat)), kept = code.replace(/\s+$/, '').length;
+      if (kept) return q.flat + kept;
+      p = q.flat;
+    }
+    return p;
+  }
+  /** Section `i`'s headings index range end (the next heading of its level or higher) and its flat end. */
+  const sectionEnd = (doc: RfDoc, i: number) => { let j = i + 1; while (j < doc.heads.length && doc.heads[j]!.level > doc.heads[i]!.level) j++; return { next: j, end: j < doc.heads.length ? doc.heads[j]!.flat : doc.size }; };
+  /** Section `i` (its heading up to the next of its level or higher) as one span of one file: inside a file, else the
+   * `\input` lines of the files it is made of; null when it ends inside another file than it starts. */
+  function sectionSpan(doc: RfDoc, i: number): RfSpanIn | null {
+    const h = doc.heads[i];
+    if (!h || h.level < 0) return null;
+    const { end } = sectionEnd(doc, i), S = places(doc, h.flat);
+    for (const E of [places(doc, end), places(doc, back(doc, end))]) for (const s of S) {
+      const e = Math.max(...E.filter((x) => x.file === s.file && x.via === s.via && x.off >= s.off).map((x) => x.off));
+      if (e >= 0) return { file: s.file, via: s.via, from: s.off, to: e };
+    }
+    return null;
+  }
+  /** The place in the files for flat offset `p`, the one in `like`'s file first. */
+  function placeAt(doc: RfDoc, p: number, like: RfSpanIn): RfPlace | null {
+    const all = [...places(doc, p), ...places(doc, back(doc, p))], last = (ok: (c: RfPlace) => boolean) => all.filter(ok).sort((a, b) => b.off - a.off)[0];
+    return last((c) => c.file === like.file && c.via === like.via) ?? last((c) => c.file === like.file) ?? all[0] ?? null;
+  }
+  /** Section `i` moved to flat offset `p` (a heading's start, a section's end): one cut and one insert, in one file or
+   * two, a blank line kept on each side. */
+  function sectionTo(doc: RfDoc, i: number, p: number): RfPlan | { error: string } {
+    const sp = sectionSpan(doc, i), h = doc.heads[i]!;
+    if (!sp) return { error: `${h.title || 'This section'} ends in another file than it starts` };
+    const { end } = sectionEnd(doc, i);
+    if (p >= h.flat && p <= end) return { error: 'Already there' };
+    const c = placeAt(doc, p, sp);
+    if (!c) return { error: 'No place in the files there' };
+    const src = doc.texts[sp.file]!, T = doc.texts[c.file]!, same = c.file === sp.file;
+    if (same && c.off > sp.from && c.off < sp.to) return { error: 'Already there' };
+    // a blank line around it where one stood before it (the next section's own blank line goes with it)
+    const tight = !!src.slice(0, sp.from).trim() && !/\n[ \t]*\n$/.test(src.slice(0, sp.from));
+    const chunk = src.slice(sp.from, sp.to), r = block(same && c.off === sp.to ? T.slice(0, sp.from) : T.slice(0, c.off), chunk, same && c.off === sp.from ? T.slice(sp.to) : T.slice(c.off), tight);
+    // the file's last section gone: the blank line before it goes too
+    const keep = src.slice(0, sp.from).replace(/\s+$/, '').length, from = !src.slice(sp.to).trim() && keep && !(same && c.off === sp.from) ? keep + 1 : sp.from;
+    const edits: Record<string, PaEdit[]> = { [sp.file]: [{ from, to: sp.to, now: '' }] };
+    (edits[c.file] ??= []).push({ from: c.off, to: c.off, now: r.now });
+    const at = (same && c.off > sp.to ? c.off - (sp.to - from) : c.off) + r.pre;
+    return { edits, open: { file: c.file, at } };
+  }
+  /** Section `i` one place up or down among its siblings (the sections of its level under the same parent). */
+  function sectionMove(doc: RfDoc, i: number, by: -1 | 1): RfPlan | { error: string } {
+    const h = doc.heads[i]!;
+    if (by < 0) {
+      let k = i - 1;
+      while (k >= 0 && doc.heads[k]!.level > h.level) k--;
+      return k >= 0 && doc.heads[k]!.level === h.level ? sectionTo(doc, i, doc.heads[k]!.flat) : { error: 'First in its part already' };
+    }
+    const { next } = sectionEnd(doc, i);
+    return next < doc.heads.length && doc.heads[next]!.level === h.level ? sectionTo(doc, i, sectionEnd(doc, next).end) : { error: 'Last in its part already' };
+  }
+  /** The heading of `file` at or before offset `at` on its line: its index in `doc.heads`, -1 when none. */
+  const headAt = (doc: RfDoc, file: string, at: number) => { const t = doc.texts[file] ?? '', a = lineStart(t, at), b = lineEnd(t, at); return doc.heads.findIndex((h) => h.file === file && h.level >= 0 && h.at >= a && h.at <= b); };
+  /** The file `call` reads, written in its place (its last line end dropped; a `%` that kept that line end from being a
+   * space goes too): `moveOut` undone. */
+  function inline(texts: Record<string, string>, call: RfCall): RfPlan | { error: string } {
+    const body = call.target != null ? texts[call.target] : undefined;
+    if (body == null) return { error: `${call.arg} is not a file of the project` };
+    const text = texts[call.file]!, mid = blank(text).slice(call.to, lineEnd(text, call.to)).trim() !== '';
+    let now = body.endsWith('\n') ? body.slice(0, -1) : body;
+    if (mid && /(?<!\\)%$/.test(now)) now = now.slice(0, -1);
+    return { edits: { [call.file]: [{ from: call.from, to: call.to, now }] }, open: { file: call.file, at: call.from } };
+  }
+  /** Section `i` into the file `name`, read in its place by `\input` (the blank line after it stays). */
+  function sectionOut(doc: RfDoc, i: number, name: string, taken: (file: string) => boolean, dir = ''): RfPlan | { error: string } {
+    const sp = sectionSpan(doc, i);
+    if (!sp) return { error: 'The section ends in another file than it starts' };
+    const src = doc.texts[sp.file]!, chunk = src.slice(sp.from, sp.to), to = sp.from + chunk.replace(/\n\s*$/, '\n').length;
+    const r = moveOut(src, sp.from, to, name, 'input', taken);
+    return r.error != null ? { error: r.error } : { edits: { [sp.file]: [r.edit!] }, add: { [dir + r.file!]: r.body! }, open: { file: sp.file, at: sp.from } };
   }
   // ---------------------------------------------------------------- smart wrap
   /** The document's own line length: the 95th percentile of its wrapped lines (a line the next one continues), 80
@@ -445,7 +666,7 @@ declare global {
     const edits: PaEdit[] = [{ from: p, to: text.length - s, now: now.slice(p, now.length - s) }];
     return { edits, caret, open, widget: it.widget ?? null };
   }
-  self.satexRefactor = { moveOut, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
+  self.satexRefactor = { moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
 
   // ---------------------------------------------------------------- the plugins
   const PA = self.satexPageActions, R = self.satexRefactor, TARGETS = ['source', 'block', 'tikz-node', 'tikz-label', 'tikz-edge', 'forest-node', 'table-column'];
@@ -510,14 +731,21 @@ declare global {
     name: 'refactor-extract', title: 'Extract to \\newcommand', category: 'refactor', type: 'refactor', targets: ['source'],
     about: 'The selected text into a \\newcommand in the preamble, named at a prompt; there, or each place the same text stands',
     groups(t, ctx) {
-      const s: [number, number] | null = t.sel;
-      if (!s || s[0] === s[1]) return [];
+      if (!t.sel || t.sel[0] === t.sel[1]) return [];
+      // the selection without the line end a triple click takes
+      const raw = ctx.text.slice(t.sel[0], t.sel[1]), lead = raw.length - raw.trimStart().length, s: [number, number] = [t.sel[0] + lead, t.sel[0] + raw.trimEnd().length];
+      if (s[0] >= s[1]) return [];
       const body = ctx.text.slice(s[0], s[1]), n = R.occurrences(ctx.text, body).length;
+      // an \input file has no preamble: the definition goes into the root's
+      const P = ctx.project?.(), root = P && ctx.file !== P.root && !/\\begin\s*\{document\}/.test(blank(ctx.text)) && /\\begin\s*\{document\}/.test(blank(P.texts[P.root] ?? '')) ? P.root : null;
       const go = (every: boolean) => PA.ask(ctx.x, ctx.y, R.slug(body).replace(/-/g, '').replace(/[^a-z]/g, '').slice(0, 12) || 'mycmd', 'the new command\'s name, letters only', (v) => {
-        const r = R.extract(ctx.text, ctx.all, s[0], s[1], v.trim().replace(/^\\/, ''), every);
-        if ('error' in r) ctx.toast(r.error); else ctx.write(r.edits);
+        const name = v.trim().replace(/^\\/, ''), r = R.extract(ctx.text, ctx.all, s[0], s[1], name, every);
+        if ('error' in r) return ctx.toast(r.error);
+        if (!root || !ctx.apply || !ctx.file) return ctx.write(r.edits);
+        const at = defPlace(P!.texts[root]!);
+        ctx.apply({ edits: { [ctx.file]: r.edits.slice(1), [root]: [{ ...r.edits[0]!, from: at, to: at }] } });
       }, true);
-      return [{ title: 'Refactor', items: [{ label: 'Extract to \\newcommand…', hint: 'here', run: () => go(false) },
+      return [{ title: 'Refactor', items: [{ label: 'Extract to \\newcommand…', hint: root ? `in ${root.split('/').pop()}` : 'here', run: () => go(false) },
         ...(n > 1 ? [{ label: `Extract to \\newcommand, ${n} places…`, hint: 'each', run: () => go(true) }] : [])] }];
     },
   });
@@ -529,14 +757,70 @@ declare global {
       if (!s || s[0] === s[1] || !files) return [];
       const body = ctx.text.slice(s[0], s[1]), head = /\\(part|chapter|(?:sub)*section|paragraph)\*?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/.exec(blank(body));
       const go = (cmd: 'input' | 'include') => PA.ask(ctx.x, ctx.y, R.slug(head?.[2] ?? '') || 'part', 'the new file\'s name, from the root document\'s folder', async (v) => {
-        const r = R.moveOut(ctx.text, s[0], s[1], v, cmd, files.has);
+        const r = R.moveOut(ctx.text, s[0], s[1], v, cmd, files.has), P = ctx.project?.();
         if ('error' in r) return ctx.toast(r.error);
-        if (await ctx.write([r.edit])) { files.add(r.file, r.body); ctx.toast(`Moved to ${r.file}`); }
+        if (P && ctx.apply && ctx.file ? await ctx.apply({ edits: { [ctx.file]: [r.edit] }, add: { [P.dir + r.file]: r.body } }) : await ctx.write([r.edit]) && (files.add(r.file, r.body), true)) ctx.toast(`Moved to ${r.file}`);
       }, true);
       // \include starts a page and is not allowed inside an included file: a chapter of the root document's
       const page = files.root && /^\s*\\(?:part|chapter)\b/.test(blank(body)) && /(?:^|\n)[ \t]*$/.test(ctx.text.slice(0, s[0])) && (body.endsWith('\n') || /^[ \t]*(?:\n|$)/.test(ctx.text.slice(s[1])));
       return [{ title: 'Refactor', items: [{ label: 'Move to a new file…', hint: '\\input', run: () => go('input') },
         ...(page ? [{ label: 'Move to a new file…', hint: '\\include', run: () => go('include') }] : [])] }];
+    },
+  });
+  /** Where target `t` stands in the project: its file and offset there (the editor's text, a page's block, an outline row). */
+  function spot(t: PaTarget, ctx: PaCtx, texts: Record<string, string>): { file: string; at: number } | null {
+    const file: string | undefined = t.kind === 'heading' ? t.file : t.block?.file ?? ctx.file, text = file != null ? texts[file] : undefined;
+    if (file == null || text == null) return null;
+    if (t.kind === 'source') return { file, at: t.at ?? 0 };
+    const line: number = t.kind === 'heading' ? t.line : t.block?.from ?? 1;
+    return { file, at: text.split('\n').slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) };
+  }
+  const words = (s: string) => s.replace(/\\[A-Za-z@]+\*?/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+  const fileName = (f: string) => f.split('/').pop()!;
+  PA.register({
+    name: 'refactor-section', title: 'Move sections, inline files', category: 'refactor', type: 'refactor', targets: ['source', 'block', 'heading'],
+    about: 'A section one place up or down among its own (its subsections with it, across \\input files) or into a file of its own; an \\input file inlined or renamed',
+    groups(t, ctx) {
+      const P = ctx.project?.(), apply = ctx.apply;
+      if (!P || !apply || t.sel && ctx.text.slice(t.sel[0], t.sel[1]).includes('\n')) return [];
+      const at = spot(t, ctx, P.texts);
+      if (!at) return [];
+      const doc = R.project(P.texts, P.root, P.dir), text = P.texts[at.file]!, line = text.slice(at.at - (at.at - text.lastIndexOf('\n', at.at - 1) - 1)).split('\n')[0]!;
+      let i = R.headAt(doc, at.file, at.at);
+      // a line of the table of contents on the pages: its heading by the row's words
+      if (i < 0 && t.row && /\\tableofcontents/.test(line)) {
+        const row = words(t.row);
+        i = doc.heads.map((h, k) => [k, words(h.title)] as const).filter(([k, w]) => doc.heads[k]!.level >= 0 && w && row.includes(w)).sort((a, b) => b[1].length - a[1].length)[0]?.[0] ?? -1;
+      }
+      const run = (plan: RfPlan | { error: string }) => 'error' in plan ? ctx.toast(plan.error) : apply(plan);
+      const items: PaItem[] = [];
+      let call = t.kind === 'source' || t.kind === 'block' ? R.callAt(P.texts, P.dir, at.file, at.at) : null;
+      if (i >= 0) {
+        const h = doc.heads[i]!, up = R.sectionMove(doc, i, -1), down = R.sectionMove(doc, i, 1), sp = R.sectionSpan(doc, i), what = h.cmd;
+        if (!('error' in up)) items.push({ label: `Move ${what} up`, run: () => run(up) });
+        if (!('error' in down)) items.push({ label: `Move ${what} down`, run: () => run(down) });
+        if (sp && sp.file === h.file && ctx.files) {
+          const files = ctx.files;
+          items.push({ label: `Move ${what} to its own file…`, hint: '\\input', run: () => PA.ask(ctx.x, ctx.y, R.slug(h.title) || what, 'the new file\'s name, from the root document\'s folder', (v) => {
+            const r = R.sectionOut(doc, i, v, files.has, P.dir);
+            if ('error' in r) ctx.toast(r.error); else apply(r).then((ok) => ok && ctx.toast(`Moved to ${Object.keys(r.add ?? {})[0]}`));
+          }, true) });
+        }
+        // a section that is a whole file: that file's rows too
+        if (sp && sp.file !== h.file) for (let v = h.via; v; v = v.via) if (v.file === sp.file) { call = v; break; }
+      }
+      if (call?.target) {
+        const f = call.target, uses = Object.values(P.texts).reduce((n, x) => n + [...R.blank(x).matchAll(/\\(?:input|include|subfile)\s*\{([^{}]*)\}/g)].filter((m) => R.resolve(P.texts, P.dir, m[1]!) === f).length, 0);
+        const inl = R.inline(P.texts, call);
+        if (!('error' in inl)) {
+          items.push({ label: `Inline ${fileName(f)}`, hint: `\\${call.cmd}`, run: () => run(inl) });
+          if (uses === 1) items.push({ label: `Inline ${fileName(f)} and delete it`, run: () => run({ ...inl, remove: [f] }) });
+        }
+        if (ctx.renameFile) items.push({ label: `Rename ${fileName(f)}…`, hint: 'updates \\input', run: () => ctx.renameFile!(f) });
+      }
+      // on a heading (an outline row, a page's heading) the rows stand in the menu itself, elsewhere under Refactor ▸
+      const head = t.kind === 'heading' || t.kind === 'block' && i >= 0;
+      return items.length ? [{ title: head ? 'Section' : 'Refactor', inline: head, items }] : [];
     },
   });
   /** A selection's format commands, text or math (the run's mode at it, as the source spells it): each wraps `\cmd{…}`.

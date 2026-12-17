@@ -2183,7 +2183,7 @@
         if (open && depth > open.depth) open.kids = true;
         close();
         open = { first: null, labels: [], cites: new Map(), files: new Set([r.path ?? r.file]), id: `${r.path ?? r.file}:${r.line}`, depth,
-          head: `<a href="#" class="o-go" ${at(r)} title="${escape(r.detail)} at ${escape((r.file ?? '') + ':' + r.line)}">${num ? `<span class="o-num">${num}</span>` : ''}${escape(r.key)}</a>` };
+          head: `<a href="#" class="o-go o-head" draggable="true" ${at(r)} title="${escape(r.detail)} at ${escape((r.file ?? '') + ':' + r.line)}: drag to move, right click for more">${num ? `<span class="o-num">${num}</span>` : ''}${escape(r.key)}</a>` };
       } else if (open && r.kind !== 'bibitem') {
         open.files.add(r.path ?? r.file);
         if (r.kind === 'cite') open.cites.set(r.key, [...(open.cites.get(r.key) ?? []), r]);
@@ -2237,6 +2237,53 @@
     e.preventDefault();
     const name = Object.keys(state.texts).find((n) => !(n in state.ro) && a.dataset.path.endsWith(n));
     openPlace(name ?? a.dataset.path, { line: +a.dataset.line - 1, character: Math.max(+a.dataset.col - 1, 0) });
+  });
+  /* Sections moved in the outline (refactor.ts `sectionTo`): a row dragged before or after another, Alt+↑/↓ on a row, its
+   * menu (the same rows the editor's and the pages' menus give on a heading). */
+  /** An outline row's section: its project file and line. */
+  const outlineSec = (el) => {
+    const a = el?.closest?.('li.o-sec')?.querySelector('a.o-head'), name = a && Object.keys(state.texts).find((n) => !(n in state.ro) && a.dataset.path.endsWith(n));
+    return name ? { file: name, line: +a.dataset.line, title: [...a.childNodes].filter((n) => !n.classList?.contains('o-num')).map((n) => n.textContent).join('') } : null;
+  };
+  /** Section `from` moved by one among its own (`to` -1 or 1), or before (`after` false) or after outline row `to`. */
+  function outlineMove(from, to, after = false) {
+    const P = projectNow(), R = self.satexRefactor, doc = R.project(P.texts, P.root, P.dir), off = (f, l) => P.texts[f].split('\n').slice(0, l - 1).reduce((n, x) => n + x.length + 1, 0);
+    const head = (s) => R.headAt(doc, s.file, off(s.file, s.line)), i = head(from), j = typeof to === 'number' ? 0 : head(to);
+    if (i < 0 || j < 0) return toast('That section is not found in the source');
+    // after a row: before its first subsection when it has one, else after its whole section
+    const next = doc.heads[j + 1], p = typeof to === 'number' ? 0 : !after ? doc.heads[j].flat : next && next.level > doc.heads[j].level ? next.flat : R.sectionEnd(doc, j).end;
+    const plan = typeof to === 'number' ? R.sectionMove(doc, i, to) : R.sectionTo(doc, i, p);
+    if ('error' in plan) return toast(plan.error);
+    projectApply(plan, P.texts[state.file]).then((ok) => ok && toast(`Moved ${from.title.trim()}`));
+  }
+  let outlineDrag = null;
+  const outlineDrop = (on = null, below = false) => {
+    for (const el of outlineBody.querySelectorAll('.o-drop-top, .o-drop-bottom')) el.classList.remove('o-drop-top', 'o-drop-bottom');
+    on?.classList.add(below ? 'o-drop-bottom' : 'o-drop-top');
+  };
+  outlineBody.addEventListener('dragstart', (e) => {
+    outlineDrag = e.target.closest?.('a.o-head') && outlineSec(e.target);
+    if (!outlineDrag) return;
+    e.dataTransfer.setData('text/plain', outlineDrag.title);
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  const outlineOver = (e) => { const li = e.target.closest?.('li.o-sec'), r = li?.getBoundingClientRect(); return li && li.querySelector('a.o-head') ? { li, below: e.clientY > r.top + r.height / 2 } : null; };
+  outlineBody.addEventListener('dragover', (e) => { const o = outlineDrag && outlineOver(e); if (!o) return outlineDrop(); e.preventDefault(); e.dataTransfer.dropEffect = 'move'; outlineDrop(o.li, o.below); });
+  outlineBody.addEventListener('drop', (e) => { const o = outlineDrag && outlineOver(e), from = outlineDrag; outlineDrop(); outlineDrag = null; if (!o) return; e.preventDefault(); const to = outlineSec(o.li); if (to) outlineMove(from, to, o.below); });
+  outlineBody.addEventListener('dragend', () => { outlineDrag = null; outlineDrop(); });
+  outlineBody.addEventListener('keydown', (e) => {
+    const s = e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.target.closest?.('a.o-head') && outlineSec(e.target);
+    if (!s) return;
+    e.preventDefault();
+    outlineMove(s, e.key === 'ArrowUp' ? -1 : 1);
+  });
+  outlineBody.addEventListener('contextmenu', (e) => {
+    const s = outlineSec(e.target);
+    if (!s || !e.target.closest('li.o-sec > .o-row > summary, li.o-sec > .o-flat')) return;
+    e.preventDefault();
+    const text = editor.text(), ctx = { text, all: docTexts(), x: e.clientX, y: e.clientY, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, colAlign: () => {}, ...projectCtx() };
+    const go = { title: 'Navigate', inline: true, items: [{ label: 'Show in source', hint: `${s.file.split('/').pop()}:${s.line}`, run: () => openPlace(s.file, { line: s.line - 1, character: 0 }) }] };
+    PA.open(e.clientX, e.clientY, s.title.trim(), [...PA.groups({ kind: 'heading', file: s.file, line: s.line }, ctx, configSet), go]);
   });
   /** The groups of other files unfolded, kept across checks. */
   const tsClosed = new Set();
@@ -3567,7 +3614,7 @@
    * a selection, Refactor). */
   function paRows(x, y) {
     const text = editor.text(), [a, b] = editor.cursor().slice().sort((p, q) => p - q);
-    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, fonts: fontOffers, files: projectFiles(), caret: (o) => { editor.select([o, o]); editor.refocus?.(); } };
+    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, fonts: fontOffers, ...projectCtx(), caret: (o) => { editor.select([o, o]); editor.refocus?.(); } };
     // a toolbar row (the selection's format bar) as it is: showMenu draws it with the pages' menu's own (PA.bar)
     // the plugin's row kept as the 4th entry: showMenu draws it with the pages' menu's face (swatch, picture, check)
     const row = (it) => it.bar ? it : [it.label, it.hint ?? '', it.items ? it.items.map(row) : it.run ?? (() => {}), it];
@@ -3619,11 +3666,13 @@
     const history = (r) => /^Definition history/.test(r[0]);
     const pa = editable ? paRows(x, y) : () => [];
     // rewrites that come late join the submenu where it stands, else they open one at the end
-    const own = pa('Refactor'), rewrites = told.filter((r) => !r[3]).map(run);
+    // the server's rewrite of a row the page's plugins give too (Move section up, Inline a file) is shown once
+    // the server's inserts (Insert tikzpicture…) go under Insert ▸, never among the refactorings
+    const own = pa('Refactor'), adds = told.filter((r) => !r[3] && /^Insert /.test(r[0])).map(run), rewrites = told.filter((r) => !r[3] && !/^Insert /.test(r[0]) && !own.some((o) => o[0] === r[0])).map(run);
     return [
       ...pa('Format bar'),
       ...rows.filter((r) => r[3] && !history(r)).map(run),
-      ...['Insert', 'Format', 'Color', 'Font', 'Size'].flatMap((t) => { const r = pa(t); return r.length ? [[t, '', r]] : []; }),
+      ...['Insert', 'Format', 'Color', 'Font', 'Size'].flatMap((t) => { const r = [...pa(t), ...t === 'Insert' ? adds : []]; return r.length ? [[t, '', r]] : []; }),
       ...group('Navigate', [
         ...(w?.[3] ? [['Go to definition', 'Ctrl+click', () => definition(x, y)]] : []),
         // a command, or a name the project defines (a label, a citation key): a plain word has none
@@ -3639,7 +3688,7 @@
       ]),
       ...group('Fix', editable ? [...fixes.map((f) => [`Fix: ${f.title}`, f.safety, () => fix(f)]),
         ...rules.map((c) => [`Fix all ${c}`, `${fixAllOf('rule', c, true)?.data.count ?? 0}×`, () => fixAll(c, true)])] : []),
-      ...group('Refactor', late && !own.length ? [] : [...rewrites, ...own]),
+      ...group('Refactor', late && !own.length ? [] : [...own, ...rewrites]),
       ...widgets,
       ...(scratchable() ? [['Work on this in a scratch document', '', scratchHere]] : []),
       ['Slice', '', sliceItems()],
@@ -6137,6 +6186,8 @@
     else choose(name);
   };
   treeBox.oncontextmenu = (e) => {
+    const folder = e.target.closest('[data-folder]');
+    if (folder && !e.target.closest('.renaming')) { e.preventDefault(); return folderMenu(folder.dataset.folder, e.clientX, e.clientY); }
     const row = e.target.closest('.file[data-name]');
     if (!row || e.target.closest('.renaming')) return;
     e.preventDefault();
@@ -6155,6 +6206,12 @@
       }]] : []),
     ], e.clientX, e.clientY);
   };
+  // F2 outside the editor and the boxes: the open file renamed (in the editor F2 renames the symbol)
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'F2' || e.defaultPrevented || e.target.closest?.('.cm-editor, input, textarea, [contenteditable], .file[data-name]') || !state.files.includes(state.file) || state.file in state.ro) return;
+    e.preventDefault();
+    renameFile(state.file);
+  });
   treeBox.addEventListener('keydown', (e) => { const row = e.target.closest?.('.file[data-name]'); if (e.key === 'F2' && row && state.files.includes(row.dataset.name) && !e.target.closest('.renaming')) { e.preventDefault(); renameFile(row.dataset.name); } });
   // Quick open (Ctrl+P) and project search (Ctrl+Shift+F): one box, Files or Text. Text keeps its last query and hits.
   const finder = $('play-finder'), finderQ = $('finder-q'), finderList = $('finder-list');
@@ -6252,7 +6309,9 @@
     holder.append(box);
     if (row) row.replaceWith(holder); else treeBox.append(holder);
     box.focus();
-    box.setSelectionRange(0, value.lastIndexOf('.') > 0 ? value.lastIndexOf('.') : value.length);
+    // the name's stem selected, its folder and extension kept: a bare name typed renames in place
+    const dot = value.lastIndexOf('.'), slash = value.lastIndexOf('/') + 1;
+    box.setSelectionRange(slash, dot > slash ? dot : value.length);
     let finished = false;
     // the stem is selected: a typed `x.tex` before the kept `.tex` is `x.tex`, not `x.tex.tex`
     const ext = value.match(/\.[^./]+$/)?.[0];
@@ -6276,12 +6335,44 @@
     has: (name) => rootDir() + name in state.texts,
     add: (name, text) => { const n = rootDir() + name; state.texts[n] = text; state.files.push(n); store([n]); redraw(); analyze(); },
   });
+  /** The project's own texts now (the open file's from the editor), its root and the root's folder: what a refactoring
+   * across files reads (refactor.ts `project`). */
+  const projectNow = () => ({ texts: Object.fromEntries(Object.entries({ ...state.texts, ...(state.file ? { [state.file]: editor.text() } : {}) }).filter(([n, t]) => typeof t === 'string' && !(n in state.ro) && !data(n))), root: state.root ?? state.file, dir: rootDir() });
+  /** A refactoring's plan (refactor.ts `RfPlan`) written: the open file's edits as one undo step through the snapshot
+   * printer (against `base`, the text the plan read), the other files' in place, new files added, gone ones removed;
+   * then the caret at `open`. */
+  async function projectApply(plan, base = editor.text()) {
+    const mine = plan.edits[state.file], names = Object.keys(plan.edits).filter((f) => f !== state.file && f in state.texts);
+    if (mine && !await paWrite(base, mine)) return false;
+    for (const n of names) {
+      state.texts[n] = [...plan.edits[n]].sort((a, b) => b.from - a.from || b.to - a.to).reduce((t, e) => t.slice(0, e.from) + e.now + t.slice(e.to), state.texts[n]);
+      if (opened.has(uri(n))) lsp('textDocument/didChange', { textDocument: { uri: uri(n), version: ++version }, contentChanges: [{ text: state.texts[n] }] }, true);
+    }
+    const added = Object.keys(plan.add ?? {}).filter((n) => !(n in state.texts));
+    for (const n of added) { state.texts[n] = plan.add[n]; state.files.push(n); }
+    for (const n of plan.remove ?? []) {
+      if (n === state.file || !state.files.includes(n)) continue;
+      state.files.splice(state.files.indexOf(n), 1);
+      if (state.open.includes(n)) state.open.splice(state.open.indexOf(n), 1);
+      close(n);
+      delete state.texts[n];
+    }
+    store([...names, ...added], plan.remove ?? []);
+    keepDrafts(true);
+    redraw();
+    analyze();
+    if (!mine) pdfRebuild(true);
+    if (plan.open && await showFile(plan.open.file, { line: 0, character: 0 })) { editor.select([plan.open.at, plan.open.at]); editor.refocus?.(); }
+    return true;
+  }
+  /** What a page-action plugin's context has for refactorings across files. */
+  const projectCtx = () => { const base = editor.text(); return { project: projectNow, apply: (plan) => projectApply(plan, base), renameFile, files: projectFiles(), file: state.file }; };
   /** A new, empty file in the project, opened. */
-  function newFile() {
+  function newFile(dir = '') {
     let n = 1;
-    while (`section${n}.tex` in state.texts) n++;
+    while (`${dir}section${n}.tex` in state.texts) n++;
     $('play-tree').hidden = false;
-    nameBox(`section${n}.tex`, null, (name) => {
+    nameBox(`${dir}section${n}.tex`, null, (name) => {
       if (!valid(name)) return;
       state.texts[name] = '';
       state.files.push(name);
@@ -6318,19 +6409,38 @@
   function renameFile(name) {
     const row = treeBox.querySelector(`[data-name="${CSS.escape(name)}"]`);
     if (!row) { $('play-tree').hidden = false; drawTree(); }
-    nameBox(name, treeBox.querySelector(`[data-name="${CSS.escape(name)}"]`), async (to) => {
-      if (!valid(to, name)) return;
-      sync();
+    nameBox(name, treeBox.querySelector(`[data-name="${CSS.escape(name)}"]`), (to) => { if (valid(to, name)) renamed([[name, to]]); });
+  }
+  /** Files renamed (`[from, to]` pairs), each reference to them updated. */
+  async function renamed(pairs) {
+    sync();
+    let links = 0;
+    for (const [name, to] of pairs) {
       state.texts[to] = state.texts[name];
       delete state.texts[name];
       for (const list of [state.files, state.open]) { const i = list.indexOf(name); if (i >= 0) list[i] = to; }
       if (state.file === name) state.file = to;
       close(name);
       store([to], [name]);
-      const links = relink(name, to);
-      toast(`Renamed to ${to}${links ? `, ${links} reference${links > 1 ? 's' : ''} updated` : ''}`);
-      if (state.root === name) { state.root = to; redraw(); await restart(); } else { redraw(); open(state.file, false); analyze(); }
-    });
+      links += relink(name, to);
+    }
+    toast(`Renamed to ${pairs.length > 1 ? `${pairs.length} files` : pairs[0][1]}${links ? `, ${links} reference${links > 1 ? 's' : ''} updated` : ''}`);
+    const root = pairs.find(([n]) => n === state.root);
+    if (root) { state.root = root[1]; redraw(); await restart(); } else { redraw(); open(state.file, false); analyze(); }
+  }
+  /** A folder's menu: a new file in it, the folder renamed (its files' references updated). */
+  function folderMenu(dir, x, y) {
+    const inside = state.files.filter((n) => n.startsWith(`${dir}/`));
+    showMenu([
+      ['New file here…', '', () => newFile(`${dir}/`)],
+      ...inside.length ? [['Rename folder…', '', () => nameBox(dir, treeBox.querySelector(`[data-folder="${CSS.escape(dir)}"]`), (to) => {
+        to = to.replace(/\/+$/, '');
+        if (!to || to === dir || /^\/|(^|\/)\.\.?(\/|$)/.test(to)) return;
+        const pairs = inside.map((n) => [n, to + n.slice(dir.length)]);
+        if (pairs.some(([, n]) => n in state.texts)) return toast(`${to} holds files of these names already`);
+        renamed(pairs);
+      })]] : [],
+    ], x, y);
   }
   /** Deletes a file: the first call (row button or menu) turns the row's button into "delete?", the second within a few seconds deletes. */
   async function deleteFile(name, button = [...treeBox.querySelectorAll('.file[data-name]')].find((r) => r.dataset.name === name)?.querySelector('.tact[data-act=delete]')) {
@@ -6339,6 +6449,10 @@
     if (button && !button.classList.contains('sure')) {
       button.classList.add('sure');
       button.textContent = 'delete?';
+      // Escape or a press anywhere else takes the question back
+      const off = (e) => { if (e.type === 'keydown' ? e.key !== 'Escape' : button.contains(e.target)) return; removeEventListener('keydown', off, true); removeEventListener('pointerdown', off, true); if (button.isConnected) drawTree(); };
+      addEventListener('keydown', off, true);
+      addEventListener('pointerdown', off, true);
       setTimeout(() => button.isConnected && drawTree(), 3000);
       return;
     }
@@ -8168,6 +8282,7 @@
     if (!img?.naturalWidth || !pdf?.wordList) return;
     const page = +img.parentElement.dataset.page, words = pdfWordsOn(page), id = e.pointerId, [x0, y0] = [e.clientX, e.clientY];
     const at = (m) => { const [w, h] = pageSize(img), r = img.getBoundingClientRect(); return PE.nearest(words, (m.clientX + PX - r.left) / r.width * w, (m.clientY + PX - r.top) / r.height * h); };
+    if (pdfSelHit(img, page, e)) return pdfMoveDrag(e, img);
     // the character boundary of word `k` nearest the pointer (pdfBounds): a drag may start or end inside a word
     const col = (k, m) => { const [w] = pageSize(img), r = img.getBoundingClientRect(), x = (m.clientX + PX - r.left) / r.width * w, xs = pdfBounds(img, words[k]);
       let best = 0; xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[best] - x)) best = i; }); return best; };
@@ -8196,6 +8311,69 @@
     };
     for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
   });
+  /** Whether pointer event `e` is on the selection's words on `page`. */
+  function pdfSelHit(img, page, e) {
+    if (pdfSel?.page !== page) return false;
+    const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
+    return pdfSelShown(img).some((q) => x >= q[1] - 1 && x <= q[3] + 1 && y >= q[2] - 1 && y <= q[4] + 2);
+  }
+  /** The source offset at pointer event `m` on page image `img`: the nearest word's character boundary, null off the open file. */
+  function pdfOffsetAt(img, m) {
+    const page = +img.parentElement.dataset.page, words = pdfWordsOn(page), [w, h] = pageSize(img), r = img.getBoundingClientRect();
+    const x = (m.clientX + PX - r.left) / r.width * w, y = (m.clientY + PX - r.top) / r.height * h, k = PE.nearest(words, x, y);
+    if (k < 0) return null;
+    const xs = pdfBounds(img, words[k]);
+    let c = 0;
+    xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[c] - x)) c = i; });
+    const src = pdfWordSrc(words[k]), lead = /^[^\p{L}\p{N}]*/u.exec(words[k][5])[0].length;
+    if (!src) return null;
+    return { at: Math.max(src[0], Math.min(src[1], src[0] + c - lead)), word: words[k], x: xs[c] ?? words[k][1], page };
+  }
+  /* Moving text on the pages: a drag that starts on the selection carries its source to where it is let go (refactor.ts
+   * `moveText`), a caret shows the place; Escape cancels. One write, one undo step. */
+  function pdfMoveDrag(e, img) {
+    const sel = pdfSel, span = pdfSelSpan(), text = editor.text(), id = e.pointerId, [x0, y0] = [e.clientX, e.clientY];
+    if (!span) return;
+    e.preventDefault();
+    let on = false, to = null;
+    const caret = () => pdfBody.querySelector('.pdf-drop');
+    const draw = () => {
+      caret()?.remove();
+      const im = to && pdfImg(to.page);
+      if (!im?.naturalWidth) return;
+      const [pw, ph] = pageSize(im), w = to.word;
+      im.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-drop" style="left:${to.x / pw * 100}%;top:${w[2] / ph * 100}%;height:${(w[4] - w[2] + 2) / ph * 100}%"></span>`);
+    };
+    const move = (m) => {
+      if (m.pointerId !== id || !on && Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
+      if (!on) { on = true; document.body.classList.add('pdf-moving'); }
+      const im = document.elementsFromPoint(m.clientX, m.clientY).map((el) => el.closest?.('.pdf-page')?.querySelector('img')).find(Boolean);
+      to = im?.naturalWidth ? pdfOffsetAt(im, m) : null;
+      draw();
+    };
+    const stop = () => {
+      for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) removeEventListener(t, f);
+      removeEventListener('keydown', esc, true);
+      document.body.classList.remove('pdf-moving');
+      caret()?.remove();
+    };
+    const esc = (k) => { if (k.key !== 'Escape') return; k.preventDefault(); k.stopPropagation(); stop(); on = false; toast('Not moved'); };
+    const end = async (u) => {
+      if (u.pointerId !== id) return;
+      stop();
+      if (!on) return;
+      pdfSelEnd = performance.now();
+      if (u.type === 'pointercancel') return;
+      if (!to) return toast('Drop it on text of the open file');
+      if (editor.text() !== text) return toast('The text changed meanwhile: nothing was moved');
+      const r = self.satexRefactor.moveText(text, span[0], span[1], to.at);
+      if ('error' in r) return toast(r.error);
+      if (sel === pdfSel) pdfSelOff();
+      if (await paWrite(text, r.edits)) editor.select(r.sel);
+    };
+    for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
+    addEventListener('keydown', esc, true);
+  }
   /** Where page word `w` stands in the open text, at or after offset `min`: its `[from, to]`, else null. */
   function pdfWordSrc(w, min = 0) {
     const hit = pdfSource(w[0], w[1] + 1, w[4] - 1, w), text = editor.text(), st = pdfLineStarts(text);
@@ -10512,7 +10690,7 @@
   /** The menu of target `t` at screen point (x, y): the run's facts of a picture waited for a moment, then the plugins' groups. */
   async function paOpen(x, y, t, more = []) {
     const text = editor.text(), at = t.n?.from ?? t.e?.from;
-    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, forestLink, grid: tikzGrid, file: state.file, fonts: fontOffers, files: projectFiles(), scratch: (b) => scratchOpen(b.file, b.from, b.to), insert: insertAt,
+    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, forestLink, grid: tikzGrid, fonts: fontOffers, caret: null, previews: null, ...projectCtx(), scratch: (b) => scratchOpen(b.file, b.from, b.to), insert: insertAt,
       colAlign: (i, k, a, w, h) => { pdfColMenu = null; pdfColAlign({ dataset: { t: i, k, a, ...(w != null ? { w } : {}), ...(h ? { h } : {}) } }); },
       tableOp: (i, op) => { pdfColMenu = null; pdfTableOp(i, op); } };
     // the block around what was clicked, for a scratch slice of it
@@ -10578,8 +10756,9 @@
   }
   /** The block (paragraph, figure, table, equation) of the source at page point `pt`, for a scratch slice of it. */
   function pdfBlockAt(pt) {
-    const b = pt && !pdf?.slice && pdf?.boxes && pdfSource(pt[0], pt[1], pt[2], pdfWordUnder(pt[0], pt[1], pt[2]));
-    return b ? scratchBlock(b.file, b.line) : null;
+    const w = pt && pdfWordUnder(pt[0], pt[1], pt[2]), b = w && !pdf?.slice && pdf?.boxes && pdfSource(pt[0], pt[1], pt[2], w), t = b && scratchBlock(b.file, b.line);
+    // the row's words: a line of the table of contents names its heading by them
+    return t && { ...t, row: pdfWordsOn(pt[0]).filter((q) => Math.abs(q[4] - w[4]) < 2).map((q) => q[5]).join(' ') };
   }
   /** A scratch or insert target at line `line` of `file`: the block around it. */
   function scratchBlock(file, line) {
@@ -10668,8 +10847,9 @@
   /** The block of the Typeset row under event `e`, for a scratch slice of it. */
   function tsBlockAt(e) {
     const host = e.target.closest?.('p.ts[data-line]'), path = host?.dataset.path ?? '';
-    const name = host && Object.keys(state.texts).find((n) => path === n || path.endsWith(`/${n}`));
-    return name ? scratchBlock(name, +host.dataset.line) : null;
+    const name = host && Object.keys(state.texts).find((n) => path === n || path.endsWith(`/${n}`)), t = name && scratchBlock(name, +host.dataset.line);
+    // the row's text: a line of the table of contents names its heading by it
+    return t ? { ...t, row: host.textContent } : null;
   }
   typesetBody.addEventListener('contextmenu', (e) => {
     const t = tsTikzAt(e) ?? tsForestAt(e) ?? tsTableAt(e) ?? tsBlockAt(e);
