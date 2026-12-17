@@ -7282,6 +7282,29 @@ mod repeated_rounds {
         assert!(ten < 3 * second, "ten rounds ran {ten} steps, the second {second}");
     }
 
+    /// Intuition: whatever kept effects replay of ten `\Blinddocument` rounds, the document is the
+    /// same: the text set, the counters at the end and the findings equal those of a run that
+    /// keeps nothing. Bug pinned: none yet; this guards every round summary (stamp) against
+    /// replaying a round that read something else.
+    #[test]
+    fn blinddocument_rounds_replayed_or_not_give_one_document() {
+        if !installed() || !crate::support::installed_file_has("blindtext.sty", "") {
+            return;
+        }
+        let source = "\\documentclass{article}\n\\usepackage{blindtext}\n\\usepackage{pgffor}\n\\begin{document}\n\\foreach \\i in {1,...,10} { \\Blinddocument }\n\\makeatletter\\xdef\\R{\\the\\c@section,\\the\\c@subsection,\\the\\c@page,\\the\\c@enumi}\n\\end{document}\n";
+        let (kept, ran) = (analyze_at(source, "rounds-same", 100), analyze_at(source, "rounds-same", 0));
+        assert!(kept.call_memo[1] > 0, "nothing replayed: {:?}", kept.call_memo);
+        assert_eq!(body(&kept, "R"), body(&ran, "R"));
+        assert!(body(&ran, "R").starts_with("20,"), "{}", body(&ran, "R"));
+        assert!(text(&kept) == text(&ran), "the text set is that of a run without kept effects");
+        let said = |a: &Analysis| {
+            let mut d: Vec<_> = a.facts.diagnostics.iter().map(|d| (d.code.to_string(), d.span, d.severity)).collect();
+            d.sort_by_key(|x| format!("{x:?}"));
+            d
+        };
+        assert_eq!(said(&kept), said(&ran));
+    }
+
     /// Intuition: the user's document. Each `\Blinddocument` round runs blindtext's code again,
     /// only counters (section, page, the loop's) differ, so ten rounds cost well under ten
     /// times one. Bug pinned: the 1625-page playground document (100 rounds) took about 1.5 min
