@@ -5958,6 +5958,22 @@ const GLOSSARY: &str = "\\documentclass{article}\n\\usepackage{glossaries}\n\\ne
 
 /// The glossary manager: every declared key with its fields, uses and the run's stored forms;
 /// editing a field writes the call, a new entry is made like the document's, deleting refuses
+/// Intuition: a key-value family a document sets up (`\pgfkeys{/demo/.cd, width/.initial=2cm}`)
+/// is an option path for the key tools, no glossary entry. Pins the glossary manager that listed
+/// `/demo` as an unused entry and offered to edit its `.code` handlers (2026-12-17).
+#[test]
+fn a_key_family_is_no_glossary_entry() {
+    let doc = "\\documentclass{article}\n\\usepackage{tikz}\n\\usepackage{glossaries}\n\\makeglossaries\n\
+               \\newglossaryentry{graph}{name={graph},description={a set of nodes}}\n\
+               \\pgfkeys{/demo/.cd, width/.initial=2cm, color/.style={fill=#1}}\n\
+               \\begin{document}\n\\gls{graph}\n\\end{document}\n";
+    let (mut server, uri, _dir) = open_set("keyfamily", doc, &[]);
+    let _ = at(&mut server, &uri, "textDocument/hover", 7, 2);
+    let view = manager(&mut server, &uri, "glossary");
+    let text = view.to_string();
+    assert!(text.contains("graph") && !text.contains("/demo"), "{text}");
+}
+
 /// while used and replacing the uses first moves them.
 #[test]
 fn glossary_manager_round_trips() {

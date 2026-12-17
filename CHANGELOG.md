@@ -19,6 +19,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **TikZ handles.** The rotation line starts at the node, the grip leaves its text visible.
 - `fix` **Drawing editor.** TikZpingus and other macro-drawn pictures open with their shapes.
 - `fix` **Style questions.** At most one per visit, and "Never ask" means never.
+- `fix` **Key families.** `\pgfkeys{/demo/.cd,…}` no longer shows up as a glossary entry.
 - `feat` **Move to file.** Refactor moves a selection into a new file behind `\input` or `\include`.
 - `feat` **CSV columns.** The import picks columns, or keeps the file for `pgfplotstable`.
 - `feat` **Keyboard selection.** Shift with arrows, Home or End extends a PDF selection.

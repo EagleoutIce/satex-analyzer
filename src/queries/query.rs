@@ -7376,6 +7376,15 @@ pub fn stored_keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
 /// `\enitkv@setkeys`, stores `enitkv@…` right alongside it.  Recognizing the
 /// convention rather than any one package's spelling of it is what keeps
 /// this generic instead of a table of packages.
+/// Whether `key`, declared by a call of `name`, is the key family that call sets
+/// (`\\pgfkeys{/demo/.cd,…}` names `/demo`), by what its code was seen reading: an option path,
+/// no entry a document declares (`\\newglossaryentry{graph}` sets the family `glossentry`).
+pub(crate) fn is_key_family(analysis: &Analysis, name: &str, key: &str) -> bool {
+    let key = key.trim_matches('/');
+    let Some(sym) = analysis.interner.lookup(name) else { return false };
+    key_family(analysis, sym).iter().any(|(_, families)| families.iter().any(|f| f.trim_matches('/') == key))
+}
+
 fn key_dispatch(name: &str) -> Option<KeyDialect<'_>> {
     match name {
         "pgfkeys" | "pgfqkeys" | "keys_set:nn" => Some(KeyDialect::Pgf),

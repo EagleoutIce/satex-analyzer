@@ -133,6 +133,10 @@ fn entries(cx: &Cx) -> Vec<Entry> {
             continue;
         }
         let head = o.detail.clone().unwrap_or_default();
+        // a key-value family's path (`\pgfkeys{/demo/.cd,…}`) belongs to the key tools
+        if crate::queries::query::is_key_family(cx.analysis, &head, &o.key) {
+            continue;
+        }
         let here = super::byte_of(cx, o.span).and_then(|at| Some((at, call_at(text, at)?)));
         let file = &cx.analysis.files[usize::from(o.span.file)].path;
         let elsewhere = here.is_none().then(|| (file.clone(), o.span.line));
