@@ -18,6 +18,7 @@
 - [files](#files): every file read, in the order it was opened (since 0.1.0)
 - [gaps](#gaps): constructs the run could not interpret, grouped by cause (since 0.1.0)
 - [letters](#letters): where a punctuation character becomes a letter or stops being one: what names are typeable where (since 0.2.6)
+- [library](#library): every installed name and the run's keys, with their documentation (since 0.2.10)
 - [occurrences](#occurrences): package banners, passed options and other one-off events (since 0.1.0)
 - [options](#options): the keys an environment or command's optional argument accepts (since 0.1.0)
 - [pgfkeys](#pgfkeys): pgfkeys defined at the end of the run and what each does (since 0.1.0)
@@ -388,6 +389,10 @@ A `value` names its type in the [`Ty` lattice](domains.md#argument-types-the-ty-
 
 The names the installed packages define, read off their text, each with the file to load for it: the package most files use that defines the name itself, or the TikZ library that declares an arrow tip, shape or key. Names with `@` or `_` are internals and left out. The site build ships this list to the playground, whose bundle holds only a few packages, so its fixes and completion still name `booktabs` for `\toprule`.
 
+
+## library
+
+Every name a document or a package author writes that the installation defines (no `@` internals, no expl3 `__` privates), and the run's pgfkeys and l3keys, each with its kind (`command`, `environment`, `key`), the files that define it and what its package's documentation says: the first sentence (`text`), the usage line (`usage`) and the manual (`link`). The first file is the one to load, or the one the run itself read the name from: the kernel's `\textbf`, the class's `\section`. The site's [library search](../search/) ranks these rows as you type.
 ## tagging
 
 PDF tagging as `\DocumentMetadata` set it up, read from the run with the kernel's own `\GetDocumentProperties`: whether tagging is on and under which engine, the PDF standards claimed (`UA-2`, `A-4F`), the language (and, under `set`, the one the preamble wrote, before LaTeX guesses one), the title the XMP gets, and the PDF version. `running` is the tagging code's own answer at `\begin{document}` (`\tag_if_active:TF`), which `\tagpdfsetup` can turn against the declaration. `modules` are the tagging code's files the run read, `marked` the marked-content sequences it wrote by tag (pdfTeX). Then each loaded package and class with its status in TeX Live's `latex-tagging-status.ltx`, which satex runs as TeX: `unlisted` where the list has no entry. Without `\DocumentMetadata` only these statuses: what turning tagging on would meet. An installation without the list gives none. The tagging lints read the same facts.

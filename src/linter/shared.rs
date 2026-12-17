@@ -934,7 +934,7 @@ pub fn preamble_load(text: &str, cmd: &str, items: &[&str], options: &str) -> Re
 /// The installation's index of what each file defines, built once and cached. The playground's
 /// bundle holds a few packages only: it reads the names of every installed one from its
 /// `exports.tsv`, which the site build ships beside `ls-R`.
-fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
+pub(crate) fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
     static INDEX: std::sync::Mutex<Option<(Vec<std::path::PathBuf>, std::sync::Arc<crate::caches::exports::Exports>)>> =
         std::sync::Mutex::new(None);
     let roots = &analysis.distribution.roots;

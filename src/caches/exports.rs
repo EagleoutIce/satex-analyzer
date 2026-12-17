@@ -503,6 +503,11 @@ impl Exports {
             .collect()
     }
 
+    /// Every name the installation defines, with the files that define it: packages, classes and code files.
+    pub fn every(&self) -> impl Iterator<Item = (&str, Vec<&str>)> {
+        (self.defines.iter()).map(|(n, fs)| (n.as_str(), fs.iter().map(|&f| self.files[f as usize].as_str()).collect()))
+    }
+
     /// The package (`.sty`) to load for `name`: of those that define it with what they load
     /// ([`Exports::providers`]), the one other files load most, the one loading least on a tie. Before
     /// them a code file's own package, then the most loaded package that defines it itself

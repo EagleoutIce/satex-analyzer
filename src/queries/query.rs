@@ -300,6 +300,9 @@ pub enum Query {
     /// The arrow tips and patterns the run declared, drawn by TeX; see
     /// [`crate::queries::preview::sheet`].
     Previews,
+    /// The installation's names and the run's keys with their documentation: the library
+    /// search's index ([`crate::queries::library::library`]).
+    Library,
     /// The editor's type plugins, their types and features ([`crate::lsp::plugins`]).
     TypePlugins,
     /// PDF tagging as `\DocumentMetadata` set it up ([`crate::analysis::tagging`]).
@@ -314,7 +317,7 @@ pub enum Query {
 
 impl Query {
     /// Sorted by name: `--list`, the wiki and the playground show this order.
-    pub const ALL: [(&'static str, Query); 25] = [
+    pub const ALL: [(&'static str, Query); 26] = [
         ("calls", Query::Calls),
         ("catcodes", Query::Catcodes),
         ("definitions", Query::Definitions),
@@ -327,6 +330,7 @@ impl Query {
         ("files", Query::Files),
         ("gaps", Query::Gaps),
         ("letters", Query::Letters),
+        ("library", Query::Library),
         ("occurrences", Query::Occurrences),
         ("options", Query::Options),
         ("pgfkeys", Query::Pgfkeys),
@@ -374,6 +378,7 @@ impl Query {
             | Query::Trace => "0.1.0",
             Query::Previews | Query::TypePlugins | Query::Typeset => "0.2.0",
             Query::Tagging | Query::Exports => "0.2.5",
+            Query::Library => "0.2.10",
             Query::Letters => "0.2.6",
         }
     }
@@ -407,6 +412,7 @@ impl Query {
             Query::TypePlugins => "the editor's type plugins: the types each triggers on and its features",
             Query::Tagging => "PDF tagging: whether it is on, the standard, language, title and each package's status",
             Query::Exports => "the names installed packages define, each with the package or library to load",
+            Query::Library => "every installed name and the run's keys, with their documentation",
             Query::Letters => {
                 "where a punctuation character becomes a letter or stops being one: what names are typeable where"
             }
@@ -2354,6 +2360,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Produces => Vec::new(),
         Query::Gaps => gaps(analysis),
         Query::Pgfkeys => pgfkeys(analysis, None),
+        Query::Library => crate::queries::library::library(analysis),
         // The name to look up arrives with `--for`, which `run` has no room
         // for: `cmd::query` calls `options` directly.
         Query::Options => Vec::new(),
