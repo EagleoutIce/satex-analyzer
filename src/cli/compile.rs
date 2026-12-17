@@ -548,6 +548,9 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let _lock = exclusive(&place.keep(), &job)?;
     // an explanation of an earlier text, still in the making, is of no use to this build
     supersede(&place.keep(), &job);
+    if recover(&place.keep(), &dir, &job) {
+        Board::new().say("recovered", "the last build was cut off: the files it was writing are made anew");
+    }
     let log_path = out_dir.clone().unwrap_or_else(|| dir.clone()).join(format!("{job}.log"));
     let engine = analysis.plugins.engine;
     // latexmk runs LaTeX: a plain TeX file (`% !TeX program = tex`) runs its own program.
@@ -767,7 +770,37 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         files.sort();
         files.iter().for_each(|(n, b)| super::board::wrote(n, *b));
     }
+    finished(&keep, &place.dir, &job, place.out_dir.as_deref());
     Ok(Built { main, keep, job, logged, failed, head, stored, explaining: None })
+}
+
+/// Before a build: one that left its mark (`.building`) was cut off, and an output it was writing
+/// may end mid-line (an `.aux` the next pass reads). The outputs the last whole build wrote
+/// (`.outputs`, from its recorder) that changed since are removed: the passes make them anew.
+/// Only TeX's own outputs: never a file the user writes. Whether one was cut off.
+fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
+    let mark = keep.join(format!("{job}.building"));
+    let since = std::fs::metadata(&mark).and_then(|m| m.modified()).ok();
+    let _ = std::fs::create_dir_all(keep);
+    let _ = std::fs::write(&mark, "");
+    let Some(since) = since else { return false };
+    let outputs = std::fs::read_to_string(keep.join(format!("{job}.outputs"))).unwrap_or_default();
+    for path in outputs.lines().map(|p| dir.join(p)) {
+        if std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t >= since) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    true
+}
+
+/// After a build that ran to its end: what it wrote, for [`recover`], and its mark taken away.
+fn finished(keep: &Path, dir: &Path, job: &str, out: Option<&Path>) {
+    let fls = std::fs::read_to_string(out.unwrap_or(dir).join(format!("{job}.fls"))).unwrap_or_default();
+    let mut outputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("OUTPUT ")).collect();
+    outputs.sort_unstable();
+    outputs.dedup();
+    let _ = std::fs::write(keep.join(format!("{job}.outputs")), outputs.join("\n"));
+    let _ = std::fs::remove_file(keep.join(format!("{job}.building")));
 }
 
 /// Where preamble formats live: satex's cache (`cache.dir`), else the build's keep.

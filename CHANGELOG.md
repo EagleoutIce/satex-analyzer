@@ -57,6 +57,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `feat` **Build files.** The files pane lists every file of the job, `.bbl`, `.blg` and Biber errors included.
 - `feat` **Last build time.** The header shows how long the last build took and when it ended.
 - `feat` **Measured releases.** Each release runs both benchmarks and adds its gains to its notes.
+- `feat` **Cut-off builds.** A build stopped mid-pass is noticed by the next one, which remakes the files it was writing.
 
 ### Analysis
 

@@ -1644,3 +1644,29 @@ fn a_watch_waits_for_a_main_file_moved_away() {
     watch.wait(at, "watch: watching");
     assert!(!dir.join("texput.log").exists(), "{}", watch.said());
 }
+
+/// A build cut off mid-pass leaves its mark and half-written outputs: the next build removes what
+/// it was writing and builds cleanly, and never a file the user writes. Pins a truncated `.aux`
+/// (`\@writefile` ending mid-group) breaking every later build until deleted by hand (2026-12-17).
+#[test]
+fn a_build_cut_off_is_made_anew() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-cutoff"));
+    let doc = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{One}\nx\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    std::fs::write(dir.join("doc.notes"), "mine").unwrap();
+    let (rows, said) = satex_build(&dir, "doc.tex");
+    assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
+    // the cut: the mark stays, and the pass was writing the .aux when it stopped
+    std::fs::write(dir.join(".satex-build").join("doc.building"), "").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(dir.join("doc.aux"), "\\relax\n\\@writefile{toc}{\\contentsline {section}{\\numberline {1}")
+        .unwrap();
+    std::fs::write(dir.join("doc.notes"), "mine, edited").unwrap();
+    let (rows, said) = satex_build(&dir, "doc.tex");
+    assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
+    assert_eq!(std::fs::read_to_string(dir.join("doc.notes")).unwrap(), "mine, edited");
+    assert!(!dir.join(".satex-build").join("doc.building").exists());
+}
