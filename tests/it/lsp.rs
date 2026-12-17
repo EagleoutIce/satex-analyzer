@@ -9656,3 +9656,27 @@ fn hover_shows_the_comment_of_the_documents_own_macro() {
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Intuition: a jump into the kernel opens `latex.ltx` as a document of its own, and a jump from
+/// there means what the document's run made of the name. Pins: every Ctrl+click inside
+/// `latex.ltx` found nothing, as the file was asked of its own run (2026-12-17).
+#[test]
+fn a_definition_inside_a_file_the_document_read_jumps_on() {
+    let doc = "\\documentclass{article}\n\\begin{document}\n\\textbf{b}\n\\end{document}\n";
+    let (mut server, uri, _dir) = open_set("readerjump", doc, &[]);
+    let first = at(&mut server, &uri, "textDocument/definition", 2, 2);
+    let Some(target) = first.as_array().and_then(|a| a.first()) else { panic!("no definition of \\textbf: {first}") };
+    let kernel = target["uri"].as_str().unwrap_or_default().to_string();
+    let line = target["range"]["start"]["line"].as_u64().unwrap_or_default() as u32;
+    let path = kernel.strip_prefix("file://").unwrap_or_default();
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let row = text.lines().nth(line as usize).unwrap_or_default();
+    // the font switch `\textbf` is declared with: `\DeclareTextFontCommand{\textbf}{\bfseries}`
+    let col = row.find("\\bfseries").unwrap_or_else(|| panic!("{row}")) as u32 + 1;
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": kernel, "languageId": "latex", "version": 1, "text": text } }),
+    );
+    let next = at(&mut server, &kernel, "textDocument/definition", line, col);
+    assert!(next.as_array().is_some_and(|a| !a.is_empty()), "\\bfseries from {kernel}:{line}: {next}");
+}

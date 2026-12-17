@@ -2368,7 +2368,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
     match msg {
         EngineMsg::Hover(uri, pos, reply) => {
             let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
-            let result = with_doc(docs, &uri, |analysis, text| {
+            let result = with_readers(docs, &uri, |analysis, text| {
                 let at = handlers::to_pos(text, pos);
                 // a directive's name is no control sequence: its card
                 if directive::name_hover(text.line(at.line), at.col).is_some()
@@ -2416,12 +2416,13 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
         }
         EngineMsg::Definition(uri, pos, reply) => {
             let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
-            let result = with_doc(docs, &uri, |analysis, text| handlers::definition(analysis, text, &path, pos));
+            let result = with_readers(docs, &uri, |analysis, text| handlers::definition(analysis, text, &path, pos));
             let _ = reply.send(result.flatten());
         }
         EngineMsg::References(uri, pos, decls, reply) => {
             let path = docs.get(&uri).map(|d| d.path.display().to_string()).unwrap_or_default();
-            let result = with_doc(docs, &uri, |analysis, text| handlers::references(analysis, text, &path, pos, decls));
+            let result =
+                with_readers(docs, &uri, |analysis, text| handlers::references(analysis, text, &path, pos, decls));
             let _ = reply.send(result.flatten());
         }
         EngineMsg::SignatureHelp(uri, pos, reply) => {
@@ -2833,6 +2834,34 @@ fn with_doc_moved<T: serde::Serialize + serde::de::DeserializeOwned>(
     let mut value = serde_json::to_value(out).ok()?;
     shift.apply(&mut value);
     serde_json::from_value(value).ok()
+}
+
+/// [`with_doc`], else the runs of the other documents that read the file: a package or the
+/// kernel opened by a jump to a definition means what the document's run made of it, not what
+/// a run of its own as a document makes.
+fn with_readers<T>(
+    docs: &HashMap<Uri, Doc>,
+    uri: &Uri,
+    f: impl Fn(&Analysis, &Text) -> Option<T>,
+) -> Option<Option<T>> {
+    if let Some(found) = with_doc(docs, uri, &f).flatten() {
+        return Some(Some(found));
+    }
+    let doc = docs.get(uri)?;
+    let key = canonical(&doc.path);
+    let text = Text::new(doc.text.clone());
+    // the name first: a canonical path only where it may match
+    let name = key.file_name();
+    let read = |a: &Analysis| {
+        a.files.iter().any(|f| Path::new(&f.path).file_name() == name && canonical(Path::new(&f.path)) == key)
+    };
+    let found = docs
+        .iter()
+        .filter(|(u, _)| *u != uri)
+        .filter_map(|(_, d)| d.analysis.as_deref())
+        .filter(|a| read(a))
+        .find_map(|a| crate::engine::source::with(a.plugins.engine.encoding(), || f(a, &text)));
+    Some(found)
 }
 
 /// [`with_doc`], with `blank` standing in for a document not analyzed yet.
