@@ -31,6 +31,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Piped output.** `satex compile | head` ends quietly instead of panicking.
 - `fix` **Installed `satex gui`.** Releases and `cargo install` bring its pages along.
 - `fix` **Clearer compile view.** Passes say what they read and set, the preamble format says what it does, bars use finer blocks.
+- `fix` **Glossaries.** `satex compile` runs makeglossaries, so `\printglossaries` is filled.
+- `perf` **Tools side by side.** BibTeX or Biber, makeindex and makeglossaries run at once when several are due.
 
 ### Analysis
 

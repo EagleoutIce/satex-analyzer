@@ -250,6 +250,30 @@ fn the_satex_build_equals_latexmk_across_edits() {
     }
 }
 
+/// Intuition: a glossary is set from the file makeglossaries writes, as a bibliography from
+/// BibTeX's; both are due after the first pass and read different files, so they run side by
+/// side. Pins: satex's own build never ran makeglossaries, so `\printglossaries` stayed empty.
+#[test]
+fn the_satex_build_runs_the_glossary_tool_beside_bibtex() {
+    let tools = ["pdflatex", "bibtex", "pdftotext"];
+    let glossary = ["makeglossaries", "makeglossaries-lite"].iter().any(|t| satex::project::paths::which(t).is_ok());
+    if !crate::support::installed() || !glossary || tools.iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-glossary"));
+    let doc = "\\documentclass{article}\n\\usepackage{glossaries}\n\\makeglossaries\n\
+               \\newglossaryentry{tex}{name={TeX},description={a typesetting program}}\n\
+               \\begin{document}\n\\gls{tex} and \\cite{knuth}.\n\\printglossaries\n\
+               \\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    let bib = "@book{knuth, author={Donald Knuth}, title={The TeXbook}, year={1984}, publisher={AW}}\n";
+    std::fs::write(dir.join("refs.bib"), bib).unwrap();
+    let (rows, said) = satex_build(&dir, "doc.tex");
+    assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
+    let text = pdf_text(&dir.join("doc.pdf"));
+    assert!(text.contains("a typesetting program") && text.contains("TeXbook"), "{text}\n{said}");
+}
+
 /// A build without an `.aux` starts from the `.aux` of a one-page document without references, as
 /// latexmk does: a pass that writes that very file again is at rest, so such a document is one pass,
 /// and one with a table of contents is more. The pass writes its SyncTeX data uncompressed and satex

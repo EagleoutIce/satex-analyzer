@@ -1379,7 +1379,9 @@ thread_local! {
 /// Unwrapped log lines keep paths and messages whole. BibTeX refuses 20000 and more ("3 is a bad bad").
 const PRINT_LINE: (&str, &str) = ("max_print_line", "10000");
 
-/// BibTeX, Biber and makeindex, each where its input changed since it last ran or its output is missing.
+/// BibTeX or Biber, makeindex and makeglossaries, each where its input changed since it last ran
+/// or its output is missing. They read different files and write different ones, so the ones due
+/// run at once; their output is shown after, in this order.
 fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<Vec<String>, String> {
     let text = |ext: &str| std::fs::read_to_string(at.join(format!("{job}.{ext}"))).unwrap_or_default();
     let bib = |names: &mut dyn Iterator<Item = &str>| -> String {
@@ -1396,25 +1398,70 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<Vec<String>, S
         bcf.split("<bcf:datasource").skip(1).filter_map(|d| d.split_once('>')?.1.split_once('<').map(|(n, _)| n));
     let bcf = bcf.clone() + &bib(&mut sources.map(|n| n.trim_end_matches(".bib")));
     let idx = text("idx");
+    // glossaries' `\makeglossaries` names its style in the .aux; the entries are in .glo and .acn
+    let glossaries = ["glo", "acn", "slo"].map(text).concat();
+    let glossary_tool = ["makeglossaries", "makeglossaries-lite"]
+        .into_iter()
+        .find(|t| crate::project::paths::which(t).is_ok())
+        .unwrap_or("makeglossaries");
     let runs = [
         ("bibtex", aux.contains("\\bibdata{") && bcf.is_empty(), cites, "bbl"),
         ("biber", !bcf.is_empty(), bcf, "bbl"),
         ("makeindex", !idx.trim().is_empty(), idx, "ind"),
+        (glossary_tool, aux.contains("\\@istfilename") && !glossaries.trim().is_empty(), glossaries, "gls"),
     ];
+    let due: Vec<_> = runs
+        .into_iter()
+        .filter(|r| r.1)
+        .map(|(tool, _, input, output)| {
+            let stamp = keep.join(format!("{job}.{tool}"));
+            let hash = format!("{:016x}", hash(input.as_bytes()));
+            let missing = !at.join(format!("{job}.{output}")).is_file();
+            let stale = missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash);
+            (tool, stamp, hash, missing, stale)
+        })
+        .collect();
+    let ran: Vec<Result<Vec<u8>, String>> = std::thread::scope(|scope| {
+        let started: Vec<_> =
+            (due.iter().filter(|d| d.4)).map(|&(tool, ..)| scope.spawn(move || quiet_run(tool, job, at))).collect();
+        started.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a tool's thread failed".into()))).collect()
+    });
+    let mut ran = ran.into_iter();
     let mut did = Vec::new();
-    for (tool, _, input, output) in runs.into_iter().filter(|r| r.1) {
-        let stamp = keep.join(format!("{job}.{tool}"));
-        let hash = format!("{:016x}", hash(input.as_bytes()));
-        let missing = !at.join(format!("{job}.{output}")).is_file();
-        if missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash) {
-            build(tool, &[], job, at)?;
-            std::fs::write(&stamp, hash).map_err(|e| format!("{}: {e}", stamp.display()))?;
-            did.push(format!("{tool} ran ({})", if missing { "first" } else { "input changed" }));
-        } else {
+    for (tool, stamp, hash, missing, stale) in due {
+        if !stale {
             did.push(format!("{tool} skipped (unchanged)"));
+            continue;
         }
+        let output = ran.next().unwrap_or_else(|| Err(format!("{tool} did not run")))?;
+        super::board::feed(&output);
+        let board = Board::new();
+        if !(board.tty && (QUIET.get() || super::board::screen())) {
+            super::board::echo(&output);
+        }
+        std::fs::write(&stamp, hash).map_err(|e| format!("{}: {e}", stamp.display()))?;
+        did.push(format!("{tool} ran ({})", if missing { "first" } else { "input changed" }));
     }
     Ok(did)
+}
+
+/// `program file` in `dir` with its output kept, not shown: for tools that run side by side.
+fn quiet_run(program: &str, file: &str, dir: &Path) -> Result<Vec<u8>, String> {
+    let out = Command::new(program)
+        .arg(file)
+        .current_dir(dir)
+        .env(PRINT_LINE.0, PRINT_LINE.1)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("{program} not found: is a TeX distribution on the PATH?"),
+            _ => format!("cannot run {program}: {e}"),
+        })?;
+    let board = Board::new();
+    if !(board.tty && (QUIET.get() || super::board::screen())) {
+        board.note(&format!("$ {program} {file}"));
+    }
+    Ok([out.stdout, out.stderr].concat())
 }
 
 pub fn hash(bytes: &[u8]) -> u64 {
