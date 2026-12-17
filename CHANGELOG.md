@@ -67,6 +67,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Package suggestions.** "Load X" only when X defines the name, no more stray pdfpages.
 - `fix` **Eaten spaces.** A command inside a word, as in `Gr\"u{}\ss e`, is no longer "fixed" into two words.
 - `fix` **XeLaTeX fonts.** A font found by name, as in `\setmainfont{DejaVu Serif}`, no longer gives false errors.
+- `fix` **Bookmark fixes.** Headings of math alone get the `\texorpdfstring` fix, and text already wrapped is left as it is.
 - `feat` **Bookmark text.** Math or `\\` a PDF bookmark drops gets a `\texorpdfstring` fix.
 
 ### VS Code

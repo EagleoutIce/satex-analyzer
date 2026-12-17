@@ -867,20 +867,25 @@ fn a_group_end_restores_letters_it_changed_only() {
 /// Intuition: hyperref's own `\pdfstringdef` decides what a bookmark drops, so the finding names
 /// exactly the tokens its `Token not allowed in a PDF string` warnings name, at their heading, and
 /// a heading of plain text has none. The fix wraps each in `\texorpdfstring` in place. Pins: no
-/// rule told of a bookmark that silently lost the heading's math.
+/// rule told of a bookmark that silently lost the heading's math; a heading of math alone, which
+/// hyperref names at the command, got no fix (2026-12-17).
 #[test]
 fn a_bookmark_that_drops_heading_tokens_is_reported_with_its_fix() {
     if !installed() {
         return;
     }
     let source = "\\documentclass{article}\n\\usepackage{hyperref}\n\\begin{document}\n\
-                  \\section{The $\\alpha$ case}\n\\section{Plain \\emph{em}}\n\\section{A \\\\ break}\n\\end{document}\n";
+                  \\section{The $\\alpha$ case}\n\\section{Plain \\emph{em}}\n\\section{A \\\\ break}\n\
+                  \\section{Sub $z$}\n\\section[short $a$]{long $b$}\n\\end{document}\n";
     let analysis = analyze_in("pdfstring", source, &[]);
     let records: Vec<_> =
         satex::linter::lint(&analysis).into_iter().filter(|r| r["code"] == "pdf-string-drops").collect();
     let lines: Vec<u64> = records.iter().filter_map(|r| r["line"].as_u64()).collect();
-    assert_eq!(lines, [4, 6], "{records:?}");
+    assert_eq!(lines, [4, 6, 7, 8], "{records:?}");
     let replacement = |i: usize| records[i]["edits"][0]["replacement"].as_str().unwrap_or_default().to_string();
     assert_eq!(replacement(0), "The \\texorpdfstring{$\\alpha$}{alpha} case");
     assert_eq!(replacement(1), "A \\texorpdfstring{\\\\}{ } break");
+    // math alone: hyperref names the heading, whose bookmark text is the short title when given
+    assert_eq!(replacement(2), "Sub \\texorpdfstring{$z$}{z}");
+    assert_eq!(replacement(3), "short \\texorpdfstring{$a$}{a}");
 }

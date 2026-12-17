@@ -786,12 +786,20 @@ impl<'a> Edits<'a> {
     pub fn texorpdfstring(&self, span: Span, dropped: &[String]) -> Option<Vec<Edit>> {
         let (_, text) = self.text(span.file)?;
         let at = Pos::of(span);
+        // the argument holding the span; a span at the command itself (hyperref's warning for the
+        // whole title) is its bookmark text: the last optional argument (`\section[short]{long}`), else the title
         let heading = |line: u32, col: u32| {
             let (path, text, mut scan, _) = self.command(Span::new(span.file, line, col))?;
             scan.star();
-            while scan.optional().is_some() {}
+            let mut short = None;
+            while let Some(o) = scan.optional() {
+                short = Some(o);
+            }
             let group = scan.group()?;
-            (group.inner_start <= at && at <= group.inner_end).then_some((path, text, group))
+            match (line, col) == (at.line, at.col) {
+                true => Some((path, text, short.unwrap_or(group))),
+                false => (group.inner_start <= at && at <= group.inner_end).then_some((path, text, group)),
+            }
         };
         let (path, text, group) = (at.line.saturating_sub(3)..=at.line).rev().find_map(|line| {
             let row = text.line(line);
@@ -1214,6 +1222,17 @@ fn wrap_dropped(text: &str, dropped: &[String]) -> String {
                     }
                 }
                 let cs: String = c[i..end].iter().collect();
+                // a construct already given its bookmark text stays as it is
+                if cs == "\\texorpdfstring" {
+                    let mut j = end;
+                    while j < c.len() && c[j] == '{' {
+                        let Some(e) = group_end(j) else { break };
+                        j = e;
+                    }
+                    out.extend(&c[i..j]);
+                    i = j;
+                    continue;
+                }
                 if !dropped.contains(&cs) {
                     out.push_str(&cs);
                     i = end;
@@ -1272,5 +1291,7 @@ mod pdf_string_tests {
         );
         assert_eq!(w("Cost \\$5 and $x^2$", &["$"]), "Cost \\$5 and \\texorpdfstring{$x^2$}{x^2}");
         assert_eq!(w("Plain \\foo", &["\\bar"]), "Plain \\foo");
+        let done = "\\texorpdfstring{$\\alpha$}{alpha} and $b$";
+        assert_eq!(w(done, &["$", "\\alpha"]), "\\texorpdfstring{$\\alpha$}{alpha} and \\texorpdfstring{$b$}{b}");
     }
 }
