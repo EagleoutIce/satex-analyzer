@@ -34,10 +34,19 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
     let manager = Manager::requested(&analysis.settings, analysis.plugins.provider)
         .map_err(|why| format!("nothing to install: {}", why.as_str()))?;
 
-    let targets = match packages.is_empty() {
+    let (targets, unknown) = match packages.is_empty() {
         true => missing(context, &manager),
-        false => named(&manager, packages, json, out),
+        false => (named(&manager, packages, json, out), Vec::new()),
     };
+    // a file the document loads that is not here and no package of the distribution ships
+    if !unknown.is_empty() {
+        let files = unknown.join(", ");
+        let said = format!("{files}: not installed, and no package of the distribution is known to ship it");
+        match targets.is_empty() {
+            true => return Err(said),
+            false => eprintln!("satex: {said}"),
+        }
+    }
     if targets.is_empty() {
         let _ = writeln!(out, "every package the document loads is installed");
         return Ok(Output::Done);
@@ -144,16 +153,28 @@ fn named(manager: &Manager, packages: &[String], json: bool, out: &mut impl Writ
 
 /// The packages the document loads, that the search did not find, and that
 /// the distribution could install.
-fn missing(context: &Context, manager: &Manager) -> Vec<Target> {
-    let mut targets: Vec<Target> = Vec::new();
+/// The packages that ship the files the document loads and this machine lacks, and the files no
+/// package is known to ship (a misspelled name, or no manager to ask).
+fn missing(context: &Context, manager: &Manager) -> (Vec<Target>, Vec<String>) {
+    let (mut targets, mut unknown): (Vec<Target>, Vec<String>) = (Vec::new(), Vec::new());
     for missing in unresolved(context.analysis) {
-        let Provided::By(package) = manager.provides(&missing.file) else { continue };
+        let package = match manager.provides(&missing.file) {
+            Provided::By(package) => package,
+            Provided::Nothing => {
+                unknown.push(missing.file);
+                continue;
+            }
+            Provided::Unasked(why) => {
+                unknown.push(format!("{} (not looked up: {})", missing.file, why.as_str()));
+                continue;
+            }
+        };
         if targets.iter().any(|t| t.package == package) {
             continue;
         }
         targets.push(Target { wanted: missing.name, package });
     }
-    targets
+    (targets, unknown)
 }
 
 /// Ask before changing the machine.  Without a terminal there is nobody to

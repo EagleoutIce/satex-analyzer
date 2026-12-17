@@ -49,6 +49,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Aligned passes.** Every pass row starts its file names in the same column.
 - `fix` **Tool failures.** A missing Biber or a `.bib` it cannot read is an error of the build, in every output.
 - `fix` **Compile findings.** The build lists only the findings in your own files, as `satex lint` does.
+- `fix` **Install.** A package no distribution ships is an error, not "everything is installed".
 - `perf` **Tools side by side.** Due index, glossary and bibliography tools start together.
 - `feat` **Lints in compile.** `satex compile` lists what `satex lint` finds below TeX's messages.
 - `feat` **Build files.** The files pane lists every file of the job, `.bbl`, `.blg` and Biber errors included.
