@@ -64,10 +64,11 @@ fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
             if let Some(start) = at(begin.line, begin.col).and_then(|o| tabular::extent(text, o, &name)).map(|(s, _)| s)
             {
                 let head = start + format!("\\begin{{{name}}}").len();
+                let Ok(written) = placement(&text[head..]) else { continue };
                 out.push(Target {
                     kind: Kind::Float,
                     start,
-                    end: head + placement(&text[head..]).map_or(0, |(_, n)| n),
+                    end: head + written.map_or(0, |(_, n)| n),
                     detail: Some(name),
                     math: false,
                 });
@@ -205,11 +206,17 @@ pub fn hover_link(analysis: &Analysis, doc: &Text, path: &str, uri: &str, pos: P
 pub(super) const FLOAT: usize = 3;
 
 /// The placement `[…]` at the start of `s` (spaces before it allowed) and the bytes up to its `]`.
-fn placement(s: &str) -> Option<(String, usize)> {
+/// `Err` for brackets that hold more than `\@xfloat`'s letters (latex.ltx): a key list, as
+/// tcolorbox's `[title=Hi]`, which its `float` key alone makes a float.
+fn placement(s: &str) -> Result<Option<(String, usize)>, ()> {
     let lead = s.len() - s.trim_start().len();
-    let rest = s[lead..].strip_prefix('[')?;
-    let close = rest.find(']')?;
-    Some((rest[..close].to_string(), lead + close + 2))
+    let Some(rest) = s[lead..].strip_prefix('[') else { return Ok(None) };
+    let close = rest.find(']').ok_or(())?;
+    let spec = &rest[..close];
+    match spec.chars().all(|c| "htbpH! ".contains(c)) {
+        true => Ok(Some((spec.to_string(), lead + close + 2))),
+        false => Err(()),
+    }
 }
 
 /// The placement letters `\@xfloat` tests (latex.ltx), with what each lets LaTeX do; `H` when the
@@ -244,7 +251,7 @@ fn letters_json(analysis: &Analysis) -> Json {
 fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String {
     let env = t.detail.as_deref().unwrap_or("float");
     let head = t.start + format!("\\begin{{{env}}}").len();
-    let written = placement(&doc.body()[head..t.end]);
+    let written = placement(&doc.body()[head..t.end]).ok().flatten();
     let spec = written.as_ref().map(|(p, _)| p.trim().to_string()).filter(|s| !s.is_empty() && s != "!");
     let default = crate::linter::shared::macro_text(analysis, &format!("fps@{env}"));
     let shown = spec.clone().or(default.clone()).unwrap_or_default();
@@ -418,7 +425,7 @@ pub fn dialog(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Opt
         Kind::Float => {
             let env = t.detail.clone()?;
             let head = format!("\\begin{{{env}}}").len();
-            json!({ "env": env, "spec": placement(&text[head..]).map(|(p, _)| p) })
+            json!({ "env": env, "spec": placement(&text[head..]).ok().flatten().map(|(p, _)| p) })
         }
     };
     let mut ctx = context(analysis);

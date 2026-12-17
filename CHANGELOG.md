@@ -76,6 +76,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Jumps in the kernel.** Ctrl+click inside `latex.ltx` or a package finds definitions again.
 - `feat` **Option docs.** Package options and keys show their manual text, e.g. graphicx, KOMA, TikZpingus, fancyqr.
 
+### Editor
+
+- `fix` **Placement card.** A key list such as tcolorbox's `[title=Hi]` is no longer edited as float placement.
+
+
 ## v0.2.9 (2026-12-16)
 
 ### Playground

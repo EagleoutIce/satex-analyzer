@@ -9680,3 +9680,19 @@ fn a_definition_inside_a_file_the_document_read_jumps_on() {
     let next = at(&mut server, &kernel, "textDocument/definition", line, col);
     assert!(next.as_array().is_some_and(|a| !a.is_empty()), "\\bfseries from {kernel}:{line}: {next}");
 }
+
+/// Intuition: brackets after `\begin{…}` are a placement only when they hold `\@xfloat`'s letters;
+/// a key list (tcolorbox's `[title=Hi, colframe=red]`, a float only with its `float` key) gets no
+/// placement card, so no toggle rewrites it. Pins: the `h` toggle wrote `[title=i, colframe=redh]`
+/// (2026-12-17).
+#[test]
+fn a_key_list_after_a_float_begin_is_no_placement() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\begin{figure}[title=Hi, colframe=red]\nx\n\\end{figure}\n\\end{document}\n";
+    let (mut server, uri, _, _) = open_loaded("float-keys", text);
+    let id = server.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 2, "character": 20 } }),
+    );
+    let md = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(!md.contains("Placement") && !md.contains("satex.applyEdit"), "{md}");
+}
