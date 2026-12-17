@@ -2891,9 +2891,13 @@ impl Machine<'_> {
                     true => Some(pa.cmp(&pb)),
                     false => pa.chars().zip(pb.chars()).find(|(x, y)| x != y).map(|(x, y)| x.cmp(&y)).or({
                         // A known text that is a proper prefix of the other's known part comes first.
+                        // A character spells at least itself, so a text with one is never the empty text.
+                        let spells = |t: &[Token]| t.iter().any(|t| matches!(t.tok, Tok::Chr(..)));
                         match (ka, kb) {
                             (true, _) if pb.len() > pa.len() => Some(std::cmp::Ordering::Less),
                             (_, true) if pa.len() > pb.len() => Some(std::cmp::Ordering::Greater),
+                            (true, _) if pa.is_empty() && spells(&b) => Some(std::cmp::Ordering::Less),
+                            (_, true) if pb.is_empty() && spells(&a) => Some(std::cmp::Ordering::Greater),
                             _ => None,
                         }
                     }),

@@ -1740,6 +1740,14 @@ fn pdftex_string_utilities_compute_their_result() {
     assert_eq!(out(r"\edef\out{\pdfmdfivesum{abc}}"), "900150983CD24FB0D6963F7D28E17F72");
 }
 
+/// A text with a character is never the empty text, whatever its unknown part: tagpdf's
+/// `\seq_remove_all:Nn {}` on object references (`<n> 0 R`) forked, and the join it left behind
+/// gave a false "sequence misused" error at `\end{document}` (2026-12-17).
+#[test]
+fn strcmp_with_the_empty_text_needs_only_one_character() {
+    assert_eq!(out(r"\edef\out{\pdfstrcmp{\pdfuniformdeviate 9 0 R}{}\pdfstrcmp{}{\pdfuniformdeviate 9 0 R}}"), "1-1");
+}
+
 #[test]
 fn parshape_and_penalty_arrays_are_read_back() {
     // etex: `2,2.0pt,3.0pt,3.0pt,3.0pt,4.0pt` and `3,102,103`

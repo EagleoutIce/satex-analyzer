@@ -30,6 +30,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **Installed `satex gui`.** Releases and `cargo install` bring its pages along.
 
+### Analysis
+
+- `fix` **Tagged documents.** `tagpdf` no longer gets a false "sequence misused" error.
+
+
 ## v0.2.9 (2026-12-16)
 
 ### Playground
