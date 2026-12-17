@@ -623,6 +623,9 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 _ if !command.contains("%O") || now.contains("{memoize}") => None,
                 _ => Dump::of(&now, file, &job, &dir, &root, shell),
             };
+            if let Some(d) = dump.as_mut() {
+                d.timeout = analysis.settings.compile.format_timeout.into();
+            }
             let keep = place.keep();
             let _ = std::fs::create_dir_all(&keep);
             // the dump reads the preamble as latexmk's passes do: with the paths its rc sets
@@ -930,6 +933,9 @@ fn own(
         _ => None,
     };
     let mut dump = if none.is_none() { Dump::of(source, file, job, dir, store, false) } else { None };
+    if let Some(d) = dump.as_mut() {
+        d.timeout = c.format_timeout.into();
+    }
     let pointer = keep.join(format!("{job}.format"));
     let _ = match &dump {
         Some(d) => std::fs::write(&pointer, d.fmt.display().to_string()),
@@ -1618,7 +1624,15 @@ pub struct Dump {
     env: Vec<(String, String)>,
     /// What a pass that reads the preamble itself leaves ([`Dump::proven`]), run once per dump.
     plain: std::cell::OnceCell<Option<Pass>>,
+    /// `compile.format_timeout`: seconds one TeX run of the dump may take, 0 none.
+    timeout: u64,
 }
+
+/// How a build tells its aside dump `compile.format_timeout`.
+const TIMEOUT_VAR: &str = "SATEX_FORMAT_TIMEOUT";
+/// Dumps of one preamble started before it counts as failing: a dump killed or stopped as hung
+/// is started again by the next build until then.
+const TRIES: u32 = 3;
 
 /// What a proof's pass left: its errors, and the characters and parameters as [`STATE`] lists them.
 type Pass = (Vec<String>, Vec<String>);
@@ -1661,6 +1675,7 @@ impl Dump {
             shell,
             env: Vec::new(),
             plain: Default::default(),
+            timeout: std::env::var(TIMEOUT_VAR).ok().and_then(|t| t.parse().ok()).unwrap_or(120),
         };
         // Another project's format of this preamble whose files are as here (a copy of this project,
         // the gui's build directory) serves as well: its key names the files in the project by
@@ -1729,8 +1744,8 @@ impl Dump {
     /// Why no pass may read the format, when the key says so.
     fn refused(&self) -> Option<String> {
         let rest = self.fresh()?;
-        let why = rest.lines().find_map(|l| l.strip_prefix(UNUSABLE))?;
-        Some(why.trim_start_matches(':').trim().to_string()).filter(|w| !w.is_empty())
+        let why = rest.lines().find_map(|l| l.strip_prefix(UNUSABLE))?.trim_start_matches(':').trim();
+        Some(if why.is_empty() { "the dump failed".into() } else { why.to_string() })
     }
 
     /// The format as passes name it: a link in the keep. pdfTeX's recorder starts its file beside
@@ -1769,26 +1784,69 @@ impl Dump {
         if let Some(why) = self.refused() {
             return format!("unusable ({why})");
         }
-        match self.start() {
-            true => "building in background".into(),
-            false => "still building".into(),
+        if self.start() {
+            return "building in background".into();
         }
+        // a dump holding its lock past its time hangs: stopped, and started again
+        let (pid, since) = self.holder();
+        let past = since.map(|t| t.elapsed().unwrap_or_default().as_secs());
+        if self.timeout > 0 && past.is_some_and(|s| s > 4 * self.timeout) {
+            #[cfg(unix)]
+            if let Some(pid) = pid.filter(|&p| p > 1) {
+                // SAFETY: only sends a signal, to the group the dump leads (`detached`)
+                unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+            }
+            let _ = pid;
+            // the lock is free once the killed group has ended
+            for _ in 0..40 {
+                if self.lock().is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if self.start() {
+                return "restarted, the last dump hung".into();
+            }
+        }
+        match past {
+            Some(s) if s >= 60 => format!("still building ({} min)", s / 60),
+            _ => "still building".into(),
+        }
+    }
+
+    /// The running dump's process (its group) and since when it runs, as it wrote them in its lock.
+    fn holder(&self) -> (Option<u32>, Option<std::time::SystemTime>) {
+        let text = std::fs::read_to_string(self.at("dumping")).unwrap_or_default();
+        let mut words = text.split_whitespace().map(|w| w.parse::<u64>().ok());
+        let pid = words.next().flatten().map(|p| p as u32);
+        let since = words.next().flatten().map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+        let mtime = std::fs::metadata(self.at("dumping")).and_then(|m| m.modified()).ok();
+        (pid, since.or(mtime))
     }
 
     /// Has a detached `satex` dump a stale format ([`Dump::aside`]), unless one is at it. Whether it started one.
     fn start(&self) -> bool {
         let Some(lock) = self.lock().filter(|_| self.done().is_none()) else { return false };
         drop(lock);
-        // no key until the dump is done: one that ends early is started again
+        // no key until the dump is done: one that ends early is started again, a few times
+        let tries = std::fs::read_to_string(self.at("tries")).ok().and_then(|t| t.trim().parse::<u32>().ok());
+        if tries.unwrap_or(0) >= TRIES {
+            let why =
+                format!("{UNUSABLE}: {TRIES} dumps ended without a format, see {}\n", self.at("dump.err").display());
+            let _ = std::fs::write(self.key(), format!("{}{why}", self.head));
+            return false;
+        }
+        let _ = std::fs::write(self.at("tries"), (tries.unwrap_or(0) + 1).to_string());
         let _ = std::fs::remove_file(self.key());
         let Ok(satex) = std::env::current_exe() else { return false };
         let job = self.fmt.file_name().unwrap_or_default();
         let mut command = super::cache::background::detached(&satex, None, true);
         command.arg(DUMP).args([self.dir.as_os_str(), self.file.as_ref(), job, self.root.as_os_str()]);
         command.args(self.shell.then_some("shell"));
-        command.envs(self.env.iter().map(|(k, v)| (k, v)));
+        command.envs(self.env.iter().map(|(k, v)| (k, v))).env(TIMEOUT_VAR, self.timeout.to_string());
         command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-        command.stderr(std::process::Stdio::null());
+        let err = std::fs::File::create(self.at("dump.err")).map_or_else(|_| std::process::Stdio::null(), Into::into);
+        command.stderr(err);
         // reaped by a thread: a long-lived caller (`satex gui`) keeps no zombie
         let Ok(mut child) = command.spawn() else { return false };
         std::thread::spawn(move || child.wait());
@@ -1802,12 +1860,33 @@ impl Dump {
     pub fn aside(dir: &Path, file: &str, job: &str, keep: &Path, shell: bool) {
         let Ok(source) = std::fs::read(dir.join(file)) else { return };
         let Some(dump) = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, keep, shell) else { return };
-        let Some(_lock) = dump.lock().filter(|_| dump.done().is_none()) else { return };
+        // a build or a pass asking for the format holds the lock a moment: wait that out
+        let mut lock = None;
+        for _ in 0..100 {
+            lock = dump.lock();
+            if lock.is_some() || dump.done().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let Some(_lock) = lock.filter(|_| dump.done().is_none()) else { return };
+        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let _ = std::fs::write(dump.at("dumping"), format!("{} {}", std::process::id(), started.as_secs()));
         let run = |program: &str, args: &[&str]| {
             let mut command = Command::new(program);
             command.args(args).current_dir(dir).env(PRINT_LINE.0, PRINT_LINE.1);
-            command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-            command.status().is_ok_and(|s| s.success())
+            // a run past `compile.format_timeout` hangs: stopped, and the attempt fails
+            let begun = std::time::Instant::now();
+            let limit = std::time::Duration::from_secs(dump.timeout);
+            let stop =
+                || (dump.timeout > 0 && begun.elapsed() > limit).then(|| format!("{program} ran past {limit:?}"));
+            match crate::util::process::output_unless(&mut command, stop) {
+                Ok(out) => out.status.success(),
+                Err(e) => {
+                    eprintln!("satex: {e}");
+                    false
+                }
+            }
         };
         let whole = dump.attempt(None, &run);
         let mut note = None;
@@ -1847,6 +1926,7 @@ impl Dump {
         text.extend(inputs.iter().map(|p| Self::stamp(dir, p)));
         text.extend(note.map(|n| format!("{n}\n")));
         let _ = std::fs::write(dump.key(), text);
+        let _ = std::fs::remove_file(dump.at("tries"));
     }
 
     /// Dumps the preamble, or its lines before `cut` (a copy that ends in [`SKIP`]), and proves the

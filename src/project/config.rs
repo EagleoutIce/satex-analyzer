@@ -766,6 +766,9 @@ pub struct CompileConfig {
     /// Seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is
     /// stopped. 0: no limit.
     pub preview_timeout: u32,
+    /// Seconds one run of a preamble format's dump may take: a dump past four times this is
+    /// stopped and started again, three tries per preamble. 0: no limit.
+    pub format_timeout: u32,
     /// The largest request the local page servers (`satex gui`, the playground's) take.
     pub max_request: bytesize::ByteSize,
     /// A PDF viewer to open after a build: `none`, `auto` (the system's
@@ -788,6 +791,7 @@ impl Default for CompileConfig {
             snapshot_hours: 8,
             timeout: 600,
             preview_timeout: 120,
+            format_timeout: 120,
             max_request: bytesize::ByteSize::mib(256),
             clock: "minute".into(),
             memoize: true,

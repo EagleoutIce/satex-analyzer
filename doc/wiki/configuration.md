@@ -866,6 +866,7 @@ compile:  # what satex compile runs and shows
   timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit
     #! affects: speed
   preview_timeout: 120  # seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit
+  format_timeout: 120  # seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit
     #! affects: speed
   max_request: 256MiB  # the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included
     #! affects: output

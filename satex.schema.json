@@ -675,6 +675,15 @@
             "speed"
           ]
         },
+        "format_timeout": {
+          "default": 120,
+          "description": "seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ]
+        },
         "skip": {
           "default": true,
           "description": "a watch skips a rebuild when pdfTeX provably reads no changed byte, as for an edit inside a comment of the main file",
