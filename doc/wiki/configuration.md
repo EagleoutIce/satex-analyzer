@@ -852,6 +852,7 @@ compile:  # what satex compile runs and shows
     #! example: `system: satex`: a body edit is one pdfTeX pass from the dumped preamble, an unchanged build none
   explain: true  # explain the build's messages by a full analysis. false explains by rule only
     #! affects: speed
+  lint: true  # list the analysis's own findings (style, spelling, typography: every rule of satex lint) beside the build's messages
   wait: false  # wait for the analysis that explains the build's messages. false: the build returns with the PDF, explained by rules and the last analysis
     #! affects: speed
   passes: 4  # engine passes at most of the satex build, until the build files rest

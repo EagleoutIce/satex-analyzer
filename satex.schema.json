@@ -626,6 +626,11 @@
             "speed"
           ]
         },
+        "lint": {
+          "default": true,
+          "description": "list the analysis's own findings (style, spelling, typography: every rule of satex lint) beside the build's messages",
+          "type": "boolean"
+        },
         "max_request": {
           "default": "256.0 MiB",
           "description": "the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included",

@@ -717,6 +717,9 @@ pub struct CompileConfig {
     /// Whether the build's messages are explained by a full analysis. Off,
     /// the build waits for none and explains by the message's rule only.
     pub explain: bool,
+    /// Whether `satex compile` lists the analysis's own findings (style, spelling, typography,
+    /// every rule `satex lint` runs) beside the build's messages.
+    pub lint: bool,
     /// Whether `satex compile` waits for the analysis that explains the build's messages. Off, it
     /// returns with the PDF, explains by rules and by what the last analysis said of the same
     /// messages, and a detached satex analyzes for the next call.
@@ -777,6 +780,7 @@ impl Default for CompileConfig {
             system: "auto".into(),
             viewer: "none".into(),
             explain: true,
+            lint: true,
             wait: false,
             passes: 4,
             warm: true,

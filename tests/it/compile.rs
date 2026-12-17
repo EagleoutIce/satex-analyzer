@@ -33,6 +33,37 @@ fn the_build_log_is_explained_where_it_arose() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: `satex compile` lists what `satex lint` finds, not only what TeX's log says: a
+/// straight quote TeX sets without a word is a finding of the build. `compile.lint=false` drops it.
+/// Pins: the build showed the analysis only where it explained a log message.
+#[test]
+fn the_build_lists_the_lint_findings() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-lint"));
+    std::fs::write(
+        dir.join("doc.tex"),
+        "\\documentclass{article}\n\\begin{document}\nShe said \"hello\".\n\\end{document}\n",
+    )
+    .unwrap();
+    let codes = |lint: &str| {
+        let out = crate::support::satex()
+            .args(["compile", "-f", "doc.tex", "--format", "json", "--set", "limits.seconds=0"])
+            .args(["--set", "compile.wait=true", "--set", &format!("compile.lint={lint}")])
+            .current_dir(&dir)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+        rows.iter().map(|r| format!("{}:{}", r["code"].as_str().unwrap_or_default(), r["line"])).collect::<Vec<_>>()
+    };
+    assert!(codes("true").contains(&"wrong-quote-character:3".to_string()), "{:?}", codes("true"));
+    assert!(!codes("false").iter().any(|c| c.starts_with("wrong-quote-character")), "{:?}", codes("false"));
+}
+
 /// Intuition: with no TeX on the PATH the build says so, not "No such file or directory (os error
 /// 2)". Bug pinned: `satex compile` printed `cannot run pdflatex: No such file or directory`.
 #[test]

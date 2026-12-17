@@ -778,7 +778,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
                 built?
             }
         };
-        let needed = cfg.compile.explain && build.needs_analysis();
+        let needed = cfg.compile.explain && build.needs_analysis(cfg.compile.lint);
         // the PDF is there: the analysis is waited for only where asked, else it runs aside
         let analyzed = needed && (cfg.compile.wait || build.is_aside());
         if needed && !analyzed && build.aside() {

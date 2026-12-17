@@ -50,8 +50,9 @@ impl Built {
     /// explain them, and a stored explanation whose inputs did not change is the one it would give.
     /// Only a message with a source line can be explained ([`explain`] matches a finding by its
     /// line): bad boxes the output routine reports with none never start an analysis.
-    pub fn needs_analysis(&self) -> bool {
-        self.stored.is_none() && self.logged.iter().any(|l| l.line.is_some())
+    /// `lint`: the analysis's own findings are listed too, so even a clean log needs it.
+    pub fn needs_analysis(&self, lint: bool) -> bool {
+        self.stored.is_none() && (lint || self.logged.iter().any(|l| l.line.is_some()))
     }
 
     fn file(&self, ext: &str) -> PathBuf {
@@ -436,7 +437,8 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
         Board::new().note("satex: explained as the last build was, nothing the analysis read changed");
         return Output::Lint(records);
     }
-    let wanted = built.needs_analysis() && analysis.settings.compile.explain;
+    let c = &analysis.settings.compile;
+    let wanted = built.needs_analysis(c.lint) && c.explain;
     let asked = wanted && analyzed;
     let findings = if asked { crate::linter::lint(analysis) } else { Vec::new() };
     // what the last analysis said of a message this build repeats, while none of this text is there
@@ -445,7 +447,20 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
         false => None,
     }
     .unwrap_or_default();
-    let mut records: Vec<Record> = built.logged.iter().map(|l| explain(l, &findings, &earlier, &built.main)).collect();
+    let mut used = vec![false; findings.len()];
+    let mut records: Vec<Record> = built
+        .logged
+        .iter()
+        .map(|l| {
+            let (record, by) = explain(l, &findings, &earlier, &built.main);
+            by.map(|i| used[i] = true);
+            record
+        })
+        .collect();
+    // satex's own findings no log message carries: the lint's, below TeX's
+    if analysis.settings.compile.lint {
+        records.extend(findings.iter().zip(&used).filter(|(_, u)| !**u).map(|(f, _)| f.clone()));
+    }
     if let Some(status) = &built.failed {
         let message = format!("the build failed ({status}) without a TeX error in the log");
         records.push(record(&built.main, None, true, "build", message, None));
@@ -2369,7 +2384,8 @@ const EARLIER: &str = " (said by the analysis of an earlier text)";
 /// The record for one logged message, with satex's finding at that place, else what the last
 /// analysis said of the same message at that file (`earlier`, marked as such), else the summary
 /// of the rule the message is named by, else what TeX means by it ([`SAID`]).
-fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path) -> Record {
+/// The record of `logged` and the index of the finding that explains it.
+fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path) -> (Record, Option<usize>) {
     let path = logged.path.clone().filter(|p| p.is_file()).unwrap_or_else(|| main.to_path_buf());
     let same = |p: &str| Path::new(p).canonicalize().ok() == path.canonicalize().ok();
     let near = |r: &&Record| {
@@ -2387,7 +2403,8 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         let text = r.get("message").and_then(|m| m.as_str()).unwrap_or_default();
         code.is_none_or(|c| r.get("code").and_then(|c| c.as_str()) == Some(c)) && key.is_none_or(|k| text.contains(k))
     };
-    let finding = findings.iter().filter(near).find(about);
+    let by = findings.iter().position(|r| near(&r) && about(&r));
+    let finding = by.map(|i| &findings[i]);
     let by_rule = || {
         let rule = code.and_then(|c| crate::linter::all().find(|r| r.code == c)).map(|r| r.summary.to_string());
         rule.or_else(|| SAID.iter().find(|(text, _)| logged.message.contains(text)).map(|(_, why)| why.to_string()))
@@ -2413,7 +2430,7 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         None => before().or_else(by_rule),
     };
     let code = code.unwrap_or(if logged.error { "tex-error" } else { "tex-warning" });
-    record(&path, logged.line, logged.error, code, logged.message.clone(), why)
+    (record(&path, logged.line, logged.error, code, logged.message.clone(), why), by)
 }
 
 /// What TeX and LaTeX mean by the messages no lint rule is about, in plain words.
@@ -2545,7 +2562,7 @@ mod tests {
             finding("undefined-reference", "no `\\label{sec:nope}` anywhere"),
         ];
         let logged = |message: &str| Logged { path: None, line: Some(4), error: false, message: message.into() };
-        let why = |message: &str| explain(&logged(message), &findings, &[], main)["fix"].as_str().map(str::to_owned);
+        let why = |message: &str| explain(&logged(message), &findings, &[], main).0["fix"].as_str().map(str::to_owned);
         assert_eq!(why("Reference `sec:nope' on page 1 undefined").as_deref(), Some("no `\\label{sec:nope}` anywhere"));
         // another key on that line: the rule's summary, not the finding about `sec:nope`
         assert!(why("Reference `sec:other' on page 1 undefined").is_some_and(|w| !w.contains("sec:nope")));
