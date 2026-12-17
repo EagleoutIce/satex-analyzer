@@ -1753,10 +1753,20 @@
     scheme();
     const doc = () => ev.state.doc;
     /** The command, or a word that resolves to a file, under the mouse: its range, or null. */
+    /** The web address of `\url{…}` or `\href{…}` on `text` around `col`, with its span: Ctrl+click opens it. */
+    const urlAt = (text, col) => {
+      for (const m of text.matchAll(/\\(?:url|href)\s*\{(https?:\/\/[^}\s]+)\}/g)) {
+        const from = m.index + m[0].indexOf('{') + 1, to = from + m[1].length;
+        if (col >= from && col <= to) return { url: m[1], from, to };
+      }
+      return null;
+    };
     const under = (e) => {
       const pos = ev.posAtCoords({ x: e.clientX, y: e.clientY });
       if (pos == null) return null;
-      const l = doc().lineAt(pos), w = wordAt(l.text, pos - l.from);
+      const l = doc().lineAt(pos), u = urlAt(l.text, pos - l.from);
+      if (u) return [l.from + u.from, l.from + u.to];
+      const w = wordAt(l.text, pos - l.from);
       return w && (w[3] || resolves.get(l.from + w[0]) || fileArg(l.text, pos - l.from)) ? [l.from + w[0], l.from + w[1]] : null;
     };
     function resolve(e) {
@@ -1848,6 +1858,8 @@
       if (!(e.ctrlKey || e.metaKey) || e.button !== 0 || !under(e)) return;
       e.preventDefault();
       const pos = ev.posAtCoords({ x: e.clientX, y: e.clientY });
+      const l = doc().lineAt(pos), u = urlAt(l.text, pos - l.from);
+      if (u) return void window.open(u.url, '_blank', 'noopener');
       ev.dispatch({ selection: { anchor: pos } });
       definition(e.clientX, e.clientY);
     }, true);

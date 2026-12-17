@@ -93,6 +93,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Hover after a jump.** A Ctrl+click into another file no longer fails on a stale hover.
 - `fix` **Bibliography search.** Arrow up from the search field picks the last result.
 - `fix` **Resumed recorder.** A build resumed from a snapshot lists every file it read in its `.fls`.
+- `fix` **Web links.** Ctrl+click on a `\url` or `\href` address opens it.
 - `perf` **Chapter snapshots.** `satex compile` resumes at the `\input` before an edit, or a few hundred lines before it, about 5 times faster.
 
 ## v0.2.9 (2026-12-16)
