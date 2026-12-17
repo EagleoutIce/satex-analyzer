@@ -1,8 +1,10 @@
 name: Bench
 
 # CPU and wall time, memory, steps and forks of the benchmark documents (benches/docs.txt), each a whole build,
-# one entry per release in doc/site/bench/data.json, shown on the site's
-# Benchmarks page.
+# one entry per release in doc/site/bench/data.json, and `satex compile` against latexmk
+# (benches/compile.txt, doc/site/bench/compile.json), shown on the site's Benchmarks page. A
+# release's changelog section and notes get the figures against the release before
+# (scripts/bench_notes.py).
 # The release workflow dispatches it for the tag, from main: a tag's copy of this file never changes.
 on:
   workflow_dispatch:
@@ -68,9 +70,49 @@ jobs:
           name: bench
           path: bench-data.json
 
-  # The data lives on main beside the site, which rebuilds on the push.
+  # `satex compile` against latexmk on the same runner (scripts/bench_compile.py): relative figures
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    container: texlive/texlive:latest
+    steps:
+      - name: Install the build tools
+        run: |
+          apt-get -o Acquire::Retries=5 update
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential git ca-certificates python3 poppler-utils
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: bench
+          save-if: false
+
+      - run: cargo build --locked --release --bin satex
+
+      - name: Compile benchmark
+        env:
+          VERSION: ${{ inputs.version || 'unreleased' }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 scripts/bench_compile.py --satex target/release/satex --version "${VERSION#v}" --repeats 3 \
+            --commit "$(git rev-parse --short HEAD)" --data compile-data.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && hashFiles('compile-data.json') != '' }}
+        with:
+          name: bench-compile
+          path: compile-data.json
+
+  # The data lives on main beside the site, which rebuilds on the push. A release gets the
+  # figures against the release before: a `Measured` line in its changelog section and its notes.
   publish:
-    needs: bench
+    needs: [bench, compile]
     if: ${{ !cancelled() && needs.bench.outputs.version != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -85,16 +127,33 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: bench
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: bench-compile
       - name: Append the entry
         run: |
           python3 scripts/bench.py --merge bench-data.json
           rm bench-data.json
+          if [ -f compile-data.json ]; then
+            python3 -c "import json,sys; sys.path.insert(0,'scripts'); import bench_compile as b; from pathlib import Path; [b.merge(Path('doc/site/bench/compile.json'), e) for e in json.load(open('compile-data.json'))]"
+            rm compile-data.json
+          fi
+          if [ "$VERSION" != unreleased ]; then
+            python3 scripts/bench_notes.py "$VERSION" --changelog CHANGELOG.md
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doc/site/bench/data.json
+          git add doc/site/bench/data.json doc/site/bench/compile.json CHANGELOG.md
           git diff --cached --quiet || git commit -m "perf(bench): results for $VERSION"
           git push || { git pull --rebase origin main && git push; }
           gh workflow run pages.yml --ref main
+          # the release's notes end with the measured figures
+          if [ "$VERSION" != unreleased ] && gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release view "v$VERSION" --json body -q .body | sed '/^## Benchmarks$/,$d' > notes.md
+            python3 scripts/bench_notes.py "$VERSION" >> notes.md
+            gh release edit "v$VERSION" --notes-file notes.md
+          fi
         env:
           VERSION: ${{ needs.bench.outputs.version }}
           GH_TOKEN: ${{ github.token }}
