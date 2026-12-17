@@ -191,7 +191,9 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
             Some((file(d.span.file)?, d.span.line as usize))
         });
         out.tried.push("the comment above its definition".into());
-        let comment = at.as_ref().and_then(|(p, l)| crate::knowledge::doccomment::above(&run.text(p)?, *l));
+        let comment = at.as_ref().and_then(|(p, l)| {
+            crate::knowledge::doccomment::above(&run.text(p)?, *l, &analysis.settings.docs.comment_markers)
+        });
         if let Some(c) = comment.filter(|c| !c.text.is_empty()) {
             out.text = Some((c.text, Source::Comment));
         // a package's own header, not a project file's

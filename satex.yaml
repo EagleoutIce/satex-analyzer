@@ -1346,6 +1346,10 @@ docs:  # where a package's documentation is looked for and which conventions of 
     #! affects: output
     #! example: `\DeclareOption{a4paper}` in classes.dtx
     #! plugin: docs
+  comment_markers: ['#region', '#endregion', region, endregion, '{{{', '}}}']  # comment lines starting with one of these are no documentation (editors' fold markers), matched as plain prefixes
+    #! affects: output
+    #! example: `% #region wings-wave` above a key is left out of its hover
+    #! plugin: docs
   engine_manuals: [doc/pdftex/manual, doc/etex/base, doc/plain/texbytopic]  # the folders of the TeX installation that document its primitives, first first
     #! affects: output
     #! example: `[doc/plain/texbytopic]`: TeX by Topic's glossary only

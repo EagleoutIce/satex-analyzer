@@ -5951,7 +5951,7 @@ fn source_comment(analysis: &Analysis, at: Span) -> Option<crate::knowledge::doc
     }
     let path = analysis.files.get(usize::from(at.file))?.path.clone();
     let text = crate::project::overlay::read_to_string(Path::new(&path)).ok()?;
-    crate::knowledge::doccomment::above(&text, at.line as usize)
+    crate::knowledge::doccomment::above(&text, at.line as usize, &analysis.settings.docs.comment_markers)
 }
 
 /// Every meaning `def`'s name held before it, oldest first, ending at `def`: the kernel's, then each
@@ -7577,8 +7577,11 @@ pub fn resolve_key(analysis: &Analysis, cmd: &str, key: &str) -> Option<Record> 
             .nth(at.checked_sub(2)?)
             .map(str::trim)
             .is_some_and(|l| l.starts_with('\\') && l.ends_with('{'));
-        crate::knowledge::doccomment::above(&text, at)
-            .or_else(|| opener.then(|| crate::knowledge::doccomment::above(&text, at - 1)).flatten())
+        crate::knowledge::doccomment::above(&text, at, &analysis.settings.docs.comment_markers).or_else(|| {
+            opener
+                .then(|| crate::knowledge::doccomment::above(&text, at - 1, &analysis.settings.docs.comment_markers))
+                .flatten()
+        })
     });
     if let Some(doc) = doc.filter(|d| !d.text.is_empty()) {
         record.insert("comment".into(), json!(doc.text));

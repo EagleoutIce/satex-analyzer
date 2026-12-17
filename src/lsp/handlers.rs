@@ -670,7 +670,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             markdown.push_str(&format!("Redefined by: {}\n\n", chain_line(chain)));
         }
         // Each argument once: its type and what the comment above the definition says of it.
-        let doc = documented(record);
+        let doc = documented(analysis, record);
         let said = |n: &str| doc.as_ref()?.params.iter().find(|(k, _)| format!("⟨arg{k}⟩") == n).map(|(_, t)| t);
         let types = arg_types(record);
         for (arg, ty) in &types {
@@ -848,7 +848,7 @@ fn parameter_items(analysis: &Analysis, doc: &Text, before: &str, pos: Pos) -> O
     let name = analysis.interner.name(def.name).to_string();
     let record = query::explain(analysis, std::slice::from_ref(&name), false).ok()?.0.into_iter().next();
     let types = record.as_ref().map(arg_types).unwrap_or_default();
-    let comment = record.as_ref().and_then(documented);
+    let comment = record.as_ref().and_then(|r| documented(analysis, r));
     let start = to_lsp(doc, Pos::new(pos.line, pos.col - (before.len() - typed.len()) as u32));
     let range = Range { start, end: to_lsp(doc, pos) };
     let items = (1..=arity).map(|n| {
@@ -894,12 +894,13 @@ fn extracted_from_manual(m: &crate::plugins::docs::Entry) -> String {
 }
 
 /// The comment block above the definition a record names.
-fn documented(record: &Record) -> Option<crate::knowledge::doccomment::DocComment> {
+fn documented(analysis: &Analysis, record: &Record) -> Option<crate::knowledge::doccomment::DocComment> {
     let path = record.get("path").and_then(Json::as_str)?;
     let line = record.get("line").and_then(Json::as_u64)? as usize;
     crate::knowledge::doccomment::above(
         &crate::project::overlay::read_to_string(std::path::Path::new(path)).ok()?,
         line,
+        &analysis.settings.docs.comment_markers,
     )
 }
 
@@ -960,7 +961,7 @@ pub fn signature_help(analysis: &Analysis, doc: &Text, position: Position) -> Op
     let (records, _) = query::explain(analysis, std::slice::from_ref(&name), false).ok()?;
     let record = records.iter().find(|r| r.get("signature").and_then(Json::as_str).is_some_and(|s| !s.is_empty()))?;
     let label = format!("\\{name}{}", usage(record.get("signature").and_then(Json::as_str)?));
-    let comment = documented(record);
+    let comment = documented(analysis, record);
     let types = arg_types(record);
     let mut parameters = Vec::new();
     for n in 1..=9u8 {
@@ -2238,7 +2239,11 @@ fn own_key(analysis: &Analysis, path: &str) -> Option<(String, Option<String>)> 
     let file = &analysis.files.get(usize::from(def.span.file))?.path;
     let name = Path::new(file).file_name().map_or(file.clone(), |n| n.to_string_lossy().into_owned());
     let text = crate::project::overlay::read_to_string(Path::new(file)).ok();
-    let comment = text.and_then(|t| crate::knowledge::doccomment::above(&t, def.span.line as usize)).map(|c| c.text);
+    let comment = text
+        .and_then(|t| {
+            crate::knowledge::doccomment::above(&t, def.span.line as usize, &analysis.settings.docs.comment_markers)
+        })
+        .map(|c| c.text);
     Some((format!("{name}:{}", def.span.line), comment))
 }
 

@@ -19,7 +19,7 @@ pub struct DocComment {
 /// `source` (one blank line may stand between), and the comment that ends
 /// that line. A `#n` in the text becomes `⟨argn⟩`, the name the usage line
 /// gives that argument.
-pub fn above(source: &str, line: usize) -> Option<DocComment> {
+pub fn above(source: &str, line: usize, markers: &[String]) -> Option<DocComment> {
     let lines: Vec<&str> = source.lines().collect();
     let at = line.checked_sub(1)?;
     let mut block = Vec::new();
@@ -37,7 +37,7 @@ pub fn above(source: &str, line: usize) -> Option<DocComment> {
         let Some(text) = comment(i - 1) else { break };
         let text = text.trim_start_matches('%').trim_end();
         // an editor's fold marker (`#region wings-wave`, `#endregion`) says nothing of the code
-        if ["#region", "#endregion"].iter().any(|m| text.trim_start().starts_with(m)) {
+        if markers.iter().any(|m| text.trim_start().starts_with(m.as_str())) {
             i -= 1;
             continue;
         }
@@ -244,8 +244,9 @@ mod tests {
     #[test]
     fn fold_markers_are_no_documentation() {
         let src = "% #endregion\n% #region wings-wave\n\\def\\x{}\n% #region\n% Sets the hat.\n\\def\\y{}\n";
-        assert!(super::above(src, 3).is_none());
-        assert_eq!(super::above(src, 6).map(|d| d.text).as_deref(), Some("Sets the hat."));
+        let markers = crate::project::config::DocsConfig::default().comment_markers;
+        assert!(super::above(src, 3, &markers).is_none());
+        assert_eq!(super::above(src, 6, &markers).map(|d| d.text).as_deref(), Some("Sets the hat."));
     }
 
     /// url.sty documents its commands in its header's usage table: a name,
@@ -266,7 +267,7 @@ mod tests {
     #[test]
     fn a_block_gives_the_text_and_each_parameter() {
         let source = "% unrelated\n\n% Greets someone.\n%\n% #1: who is greeted,\n%     by name\n% Arg 2 - the greeting\n\\newcommand{\\greet}[2]{#2, #1!}\n";
-        let doc = above(source, 8).expect("documented");
+        let doc = above(source, 8, &[]).expect("documented");
         assert_eq!(doc.text, "Greets someone.");
         assert_eq!(doc.params, vec![(1, "who is greeted, by name".into()), (2, "the greeting".into())]);
     }
@@ -274,25 +275,25 @@ mod tests {
     #[test]
     fn the_comment_on_the_definition_line_names_its_arguments() {
         let source = "\\def\\ckleapyear#1% check if #1 is a leap year.\n  {#1}\n";
-        assert_eq!(above(source, 1).expect("documented").text, "check if ⟨arg1⟩ is a leap year.");
-        assert_eq!(above("\\def\\x{50\\%}\n", 1), None);
+        assert_eq!(above(source, 1, &[]).expect("documented").text, "check if ⟨arg1⟩ is a leap year.");
+        assert_eq!(above("\\def\\x{50\\%}\n", 1, &[]), None);
     }
 
     #[test]
     fn no_block_no_documentation() {
-        assert_eq!(above("\\def\\x{}\n", 1), None);
-        assert_eq!(above("%%%%%%\n\\def\\x{}\n", 2), None);
+        assert_eq!(above("\\def\\x{}\n", 1, &[]), None);
+        assert_eq!(above("%%%%%%\n\\def\\x{}\n", 2, &[]), None);
         // Two blank lines part a block from the code.
-        assert_eq!(above("% A header.\n\n\n\\def\\x{}\n", 4), None);
+        assert_eq!(above("% A header.\n\n\n\\def\\x{}\n", 4, &[]), None);
         // Code above ends the block.
-        assert_eq!(above("\\let\\a\\b\n\n\\def\\x{}\n", 3), None);
+        assert_eq!(above("\\let\\a\\b\n\n\\def\\x{}\n", 3, &[]), None);
     }
 
     /// pgf's style: a blank line before the code, `#n = …`, an example.
     #[test]
     fn a_block_a_blank_line_above_documents_with_its_example() {
         let source = "\\relax\n\n\n% Return a point\n%\n% #1 = x-coordinate of the point\n% #2 = y-coordinate of the point\n%\n% Example:\n%\n% \\pathto{\\point{2pt}{3cm}}\n\n\\def\\point#1#2{}\n";
-        let doc = above(source, 13).expect("documented");
+        let doc = above(source, 13, &[]).expect("documented");
         assert_eq!(doc.text, "Return a point");
         assert_eq!(doc.params, vec![(1, "x-coordinate of the point".into()), (2, "y-coordinate of the point".into())]);
         assert_eq!(doc.example, vec!["\\pathto{\\point{2pt}{3cm}}".to_string()]);
@@ -302,7 +303,7 @@ mod tests {
     #[test]
     fn deeper_lines_carry_a_parameter_on() {
         let source = "% #1 = a list of colors\n%      \"rgb(1cm)=(1,0,0)\". More are\n%      separated by semicolons.\n%\n% Example:\n%\n% \\begin{document}\n%   \\shade{x}\n% \\end{document}\n\n\\def\\shading#1{}\n";
-        let doc = above(source, 11).expect("documented");
+        let doc = above(source, 11, &[]).expect("documented");
         assert_eq!(
             doc.params,
             vec![(1, "a list of colors \"rgb(1cm)=(1,0,0)\". More are separated by semicolons.".into())]
@@ -314,7 +315,7 @@ mod tests {
     #[test]
     fn a_usage_line_names_the_arguments() {
         let source = "% {<string1>}{<string2>}[<flag>]\n\n\\newrobustcmd{\\same}[3]{}\n";
-        let doc = above(source, 3).expect("documented");
+        let doc = above(source, 3, &[]).expect("documented");
         assert_eq!(doc.params, vec![(1, "⟨string1⟩".into()), (2, "⟨string2⟩".into()), (3, "⟨flag⟩".into())]);
         assert!(doc.text.is_empty());
     }
@@ -323,23 +324,23 @@ mod tests {
     #[test]
     fn rules_part_sections_from_the_block() {
         let source = "% -----------\n% Utilities\n% -----------\n% Adds one.\n\\def\\inc{}\n";
-        assert_eq!(above(source, 5).expect("documented").text, "Adds one.");
+        assert_eq!(above(source, 5, &[]).expect("documented").text, "Adds one.");
         let framed = "%%%%%%%%%%%%\n%% Adds one.\n%%%%%%%%%%%%\n\\def\\inc{}\n";
-        assert_eq!(above(framed, 4).expect("documented").text, "Adds one.");
+        assert_eq!(above(framed, 4, &[]).expect("documented").text, "Adds one.");
     }
 
     /// A key in an indented key list, documented by the comment above it.
     #[test]
     fn an_indented_key_has_its_comment() {
         let source = "\\keyset{\n  % The arrow at the end of a wire.\n  %\n  wire arrow/.style = {->},\n}\n";
-        assert_eq!(above(source, 4).expect("documented").text, "The arrow at the end of a wire.");
+        assert_eq!(above(source, 4, &[]).expect("documented").text, "The arrow at the end of a wire.");
     }
 
     /// expl3 code comments in the doc classes' markup.
     #[test]
     fn doc_markup_in_code_comments_is_rendered() {
         let source = "% \\begin{macro}{\\mod_set:n}\n%   Sets \\meta{value} through \\cs{mod_put:n}.\n%    \\begin{macrocode}\n\\cs_new:Npn \\mod_set:n #1 {}\n";
-        let doc = above(source, 4).expect("documented");
+        let doc = above(source, 4, &[]).expect("documented");
         assert_eq!(doc.text, "Sets ⟨value⟩ through `\\mod_put:n`.");
         assert!(doc.example.is_empty());
     }

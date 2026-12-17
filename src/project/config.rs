@@ -1430,6 +1430,8 @@ pub struct DocsConfig {
     /// The commands (without their backslash) that declare an option in a documented source's code: the comment
     /// paragraph above its code block documents it (`\DeclareOption{a4paper}` in classes.dtx).
     pub option_declarers: Vec<String>,
+    /// Comment lines starting with one of these (after `%`) are no documentation: editors' fold markers.
+    pub comment_markers: Vec<String>,
     /// The manuals of the engine's primitives, first first: folders of the TeX installation's root.
     pub engine_manuals: Vec<String>,
     /// Also read the package's own `.sty` comments. Not supported yet: it changes nothing.
@@ -1471,6 +1473,7 @@ impl Default for DocsConfig {
             .into(),
             option_tables: list(&["Option", "Key"]),
             option_declarers: list(&["DeclareOption", "DeclareBoolOption", "DeclareStringOption"]),
+            comment_markers: list(&["#region", "#endregion", "region", "endregion", "{{{", "}}}"]),
             engine_manuals: list(&["doc/pdftex/manual", "doc/etex/base", "doc/plain/texbytopic"]),
             inline: false,
         }

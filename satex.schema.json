@@ -4652,6 +4652,26 @@
     "docs": {
       "description": "where a package's documentation is looked for and which conventions of it are read",
       "properties": {
+        "comment_markers": {
+          "default": [
+            "#region",
+            "#endregion",
+            "region",
+            "endregion",
+            "{{{",
+            "}}}"
+          ],
+          "description": "comment lines starting with one of these are no documentation (editors' fold markers), matched as plain prefixes",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`% #region wings-wave` above a key is left out of its hover",
+          "x-plugin": "docs"
+        },
         "declaration_commands": {
           "description": "the commands in a declaration that name what it documents, with its kind (option, command or environment)",
           "properties": {
