@@ -591,8 +591,9 @@ pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
     // a package that defines it with a definer this run never saw (url's `\DeclareUrlCommand`):
     // its own run says, at most `limits.provider_probes` of them, most loaded first
     let tries = analysis.settings.limits.provider_probes as usize;
+    // the index's own pick is checked too: a `\def\foo` inside a macro body (pdfpages) is no definition a load makes
     let proposed = index.proposed(name, pick.as_deref());
-    proposed.into_iter().take(tries).find(|p| own_names(analysis, p).contains(name)).or(pick)
+    proposed.into_iter().take(tries).chain(pick).find(|p| own_names(analysis, p).contains(name))
 }
 
 /// The installed packages that define `name` and all that `package` defines ([`Exports::wider`]).

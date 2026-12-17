@@ -971,6 +971,20 @@ fn an_undefined_name_offers_the_wider_package_only() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A package offered for an undefined name must define it when loaded: pdfpages writes `\def\foo`
+/// only inside a macro body, which the exports index took for a definition. Pins "load `pdfpages`,
+/// which defines it" for `\foo`, after which pdflatex still failed (2026-12-17).
+#[test]
+fn an_undefined_name_offers_no_package_that_leaves_it_undefined() {
+    if !installed() {
+        return;
+    }
+    let (records, dir) = lint_codes("load-none", &article("\\foo\n"), "undefined-control-sequence");
+    let record = records.first().expect("an undefined name");
+    assert!(record["fix"].as_str().is_none_or(|f| !f.contains("pdfpages")), "{record:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // A macro without arguments gets nothing from `\long` but a meaning `\ifx` tells from the same text
 // without it. Pins both ways to write one and the fix of each: `\long\def`, and `\newcommand` as the
 // kernels before November 2025 define it (`\@yargd@f` here), which made it `\long`.

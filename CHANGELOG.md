@@ -39,6 +39,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Lints
 
 - `fix` **Hidden errors.** A missing graphic no longer hides a misspelled key on its line.
+- `fix` **Package suggestions.** A fix offers only a package that defines the name, never pdfpages for everything.
 
 ## v0.2.9 (2026-12-16)
 
