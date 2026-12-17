@@ -24,6 +24,7 @@ interface Engine {
   lsp(message: Rec, cancelled?: () => boolean): Promise<Rec[]>; reset(args?: string[], cwd?: string): unknown;
   bundle(base: string, entry: Entry, given?: Uint8Array | null, fetching?: Promise<Uint8Array>): Promise<RunResult>;
   bundles(base: string, entries: Entry[], given?: (Uint8Array | undefined)[]): Promise<RunResult>;
+  /** Under `satex gui`: the files changed on disk meanwhile, not overwritten, with their text. */
   project(dir: string, given: Record<string, any>, replace?: boolean, removed?: string[]): unknown;
   read(path: string): Promise<{ path: string; data: Uint8Array | null }> | { path: string; data: Uint8Array | null };
   caches(): { path: string; size: number }[]; uncache(paths: string[]): Promise<unknown>;
@@ -469,7 +470,13 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
      * (`replace`) is the folder as the page read it: written back, it cost a request per file before the first run. */
     async project(at: string, given: Record<string, any>, replace = false, removed: string[] = []) {
       for (const name of removed) await call('file', { method: 'DELETE' }, { path: `${at}/${name}` }).catch(() => {});
-      if (!replace) for (const [name, data] of Object.entries(given)) await call('file', { method: 'PUT', body: data }, { path: `${at}/${name}` }).catch(() => {});
+      // a file changed on disk since it was read is not overwritten: the server answers its text (409)
+      const changed: Record<string, string> = {};
+      if (!replace) for (const [name, data] of Object.entries(given)) {
+        const r = await fetch(url('file', { path: `${at}/${name}` }), { method: 'PUT', body: data }).catch(() => null);
+        if (r?.status === 409) changed[name] = await r.text();
+      }
+      return changed;
     },
     async read(path: string) {
       const r = await call('file', {}, { path }).catch(() => null);
@@ -593,7 +600,8 @@ if (typeof cjs === 'object' && cjs.exports) {
       } else if (data.type === 'bundles') {
         self.postMessage({ type: 'bundle', ids: data.entries.map((e: Entry) => e.id), ...(await engine!.bundles(data.base, data.entries, data.given)) });
       } else if (data.type === 'project') {
-        await engine!.project(data.dir, data.files ?? {}, data.replace, data.removed);
+        const changed = (await engine!.project(data.dir, data.files ?? {}, data.replace, data.removed)) as Record<string, string> | undefined;
+        if (changed && Object.keys(changed).length) self.postMessage({ type: 'changed', files: changed });
       } else if (data.type === 'read') {
         self.postMessage({ type: 'file', ...(await engine!.read(data.path)) });
       } else if (data.type === 'reset') {

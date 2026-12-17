@@ -947,6 +947,27 @@
     lsp('textDocument/didChange', { textDocument: { uri: uri(), version }, contentChanges: [{ text: editor.text() }] }, true);
     return true;
   }
+  /** Under `satex gui`: files another program changed on disk. The disk's text is shown, one undo step over this
+   * page's, which Ctrl+Z brings back (and saves). */
+  function diskChanged(files) {
+    for (const [name, text] of Object.entries(files)) {
+      const t = text.replace(/\r\n/g, '\n');
+      if (name === state.file && t !== editor.text()) {
+        const lines = editor.text().split('\n');
+        editor.apply([{ range: { start: { line: 0, character: 0 }, end: { line: lines.length - 1, character: lines.at(-1).length } }, newText: t }]);
+      }
+      state.texts[name] = t;
+    }
+    toast(`${Object.keys(files).join(', ')} changed on disk: shown as it is there, Ctrl+Z brings back this page's text`);
+  }
+  // back from another editor: the file shown as it is on disk, unless this page has text not yet saved
+  if (manifest.local) window.addEventListener('focus', async () => {
+    if (!state.file || state.file in state.ro || saved !== version) return;
+    const [file, at] = [state.file, version];
+    const got = await ask({ type: 'read', path: `${state.dir}/${file}` }).catch(() => null);
+    const text = got?.data ? new TextDecoder().decode(got.data).replace(/\r\n/g, '\n') : null;
+    if (text !== null && file === state.file && at === version && text !== editor.text()) diskChanged({ [file]: text });
+  });
   /** Once typing pauses: the buffer, and an analysis of it. */
   function sync() {
     clearTimeout(timer); timer = null; syncedAt = performance.now();
@@ -1784,6 +1805,8 @@
       const version = doc();
       hoverRetry = null;
       const show = async (again = false) => {
+        // another file shown meanwhile (a jump by Ctrl+click): the position is of a text no longer there
+        if (doc() !== version) return;
         const c = await hoverCard(ev, pos);
         // a run holds the answer back (or the server has not read this text yet): asked once more when a run ends,
         // while the pointer rests on the word
@@ -15618,6 +15641,7 @@
     lastHeard = performance.now();
     // a notification of a run that ended while the message's other runs go on (`satex gui`)
     if (data.type === 'note') for (const m of data.out) notified(m, true);
+    if (data.type === 'changed') diskChanged(data.files);
     // a mailed question's answer: no run's turn in the worker's order
     if (data.type === 'mail') for (const m of data.out) mailed(m);
     if (data.type === 'lsp') {
