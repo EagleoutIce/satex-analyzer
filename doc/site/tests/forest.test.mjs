@@ -195,10 +195,14 @@ test('feature toggles: one style per pair, the run\'s names', () => {
   for (let k = 0; k < 3; k++) { F.setFeature(extras, feats, 'group', F.nextFeature(extras, feats, 'group')); cycle.push(F.featureOf(extras, feats, 'group')); }
   assert.deepEqual(cycle, ['or', 'alternative', '']);
   assert.deepEqual(extras.opts, ['draw']);
-  assert.equal(F.featureMark('group', ''), '∧');
+  // children without a group style form no group: named so, not 'and'
+  assert.equal(F.featureMark('group', ''), '–');
+  assert.equal(F.featureName('group', ''), 'no group');
   F.settle(t);
   assert.match(F.emit(t), /\[Car \[Body, optional\] \[Extras, draw/);
   // a tree using none of the styles (a syntax tree in the same document) gets no toggles
   assert.equal(F.featuresIn(F.parse('\n  [S [NP] [VP]]\n'), feats), null);
   assert.equal(F.featuresIn(F.parse('\n  [Car [Body, fm mandatory]]\n'), feats), feats);
+  // the preset alone (`for tree={fm feature}`, no role on any node yet) offers the toggles: they once needed a group first
+  assert.equal(F.featuresIn(F.parse('\n  for tree={fm feature}\n  [Car [Body]]\n'), feats), feats);
 });

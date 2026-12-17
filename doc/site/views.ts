@@ -2606,8 +2606,8 @@ const satexViews = (() => {
   // node is, how its edge binds it, how its children group; '' is the pair's unstyled default (concrete, none, and)
   const FEATURE_PAIRS: Record<string, string[]> = { kind: ['abstract', 'concrete'], edge: ['mandatory', 'optional'], group: ['or', 'alternative'] };
   const MARKS: Record<string, string> = { abstract: 'A', concrete: 'C', mandatory: '●', optional: '○', or: '∨', alternative: '⊕' };
-  /** A role's mark on a toggle; the unstyled default's: C, –, ∧. */
-  const featureMark = (pair: string, role: string) => MARKS[role] ?? { kind: 'C', edge: '–', group: '∧' }[pair] ?? '';
+  /** A role's mark on a toggle; the unstyled default's: C, –, and – for no group. */
+  const featureMark = (pair: string, role: string) => MARKS[role] ?? { kind: 'C', edge: '–', group: '–' }[pair] ?? '';
   /** The role of pair `pair` node `n` has: the role whose style (`feats[role]`) is among its options, else ''. */
   const featureOf = (n: TNode, feats: Rec, pair: string) => FEATURE_PAIRS[pair]!.find((r) => feats[r] && n.opts.some((o) => o.trim() === feats[r])) ?? '';
   /** Gives node `n` role `role` of pair `pair` ('' none): the pair's other styles go. */
@@ -2625,13 +2625,13 @@ const satexViews = (() => {
   const featureToggles = (n: TNode, parent: TNode | undefined, feats: Rec | null | undefined) => !feats ? [] : (['kind', 'edge', 'group'] as const)
     .filter((p) => FEATURE_PAIRS[p]!.some((r) => feats[r]) && (p !== 'edge' || parent) && (p !== 'group' || n.children.length > 1))
     .map((p) => ({ pair: p, now: featureOf(n, feats, p), next: nextFeature(n, feats, p) }));
-  /** The run's feature styles when tree `t` uses one of them (a node's option or a `for tree` key), else null: a
-   * syntax tree beside a feature model in one document gets no toggles. */
+  /** The run's feature styles when tree `t` uses one of them (a node's option or a `for tree` key) or a preset, else
+   * null: a syntax tree beside a feature model in one document gets no toggles, a fresh feature model gets them at once. */
   const featuresIn = (t: Tree, feats: Rec | null | undefined) => {
     const used = new Set(Object.values(feats ?? {}));
-    return used.size && (order(t.root).some((n) => n.opts.some((o) => used.has(o.trim()))) || forTreeKeys(t).some((k) => used.has(k))) ? feats! : null;
+    return used.size && (presetOf(t) || order(t.root).some((n) => n.opts.some((o) => used.has(o.trim()))) || forTreeKeys(t).some((k) => used.has(k))) ? feats! : null;
   };
-  const featureName = (pair: string, role: string) => role || (pair === 'kind' ? 'concrete' : pair === 'group' ? 'and' : 'unmarked');
+  const featureName = (pair: string, role: string) => role || (pair === 'kind' ? 'concrete' : pair === 'group' ? 'no group' : 'unmarked');
   // presets of the tree dialog: a preset names option sets (each a choice of keys, '' none) and the styles that
   // define the keys; it is on when a tree uses its keys, or started from its template
   // a group's arc between its first and last edge, 3mm below the parent (calc comes with forest)
