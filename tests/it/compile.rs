@@ -58,10 +58,14 @@ fn the_build_lists_the_lint_findings() {
             .unwrap();
         let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout)
             .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
-        rows.iter().map(|r| format!("{}:{}", r["code"].as_str().unwrap_or_default(), r["line"])).collect::<Vec<_>>()
+        let text = |r: &serde_json::Value, k: &str| r[k].as_str().unwrap_or_default().to_string();
+        rows.iter().map(|r| format!("{}|{}:{}", text(r, "file"), text(r, "code"), r["line"])).collect::<Vec<_>>()
     };
-    assert!(codes("true").contains(&"wrong-quote-character:3".to_string()), "{:?}", codes("true"));
-    assert!(!codes("false").iter().any(|c| c.starts_with("wrong-quote-character")), "{:?}", codes("false"));
+    let listed = codes("true");
+    assert!(listed.contains(&"doc.tex|wrong-quote-character:3".to_string()), "{listed:?}");
+    // only the document's own, as `satex lint` lists them: nothing in the kernel or a package
+    assert!(listed.iter().all(|c| c.starts_with("doc.tex|")), "{listed:?}");
+    assert!(!codes("false").iter().any(|c| c.contains("|wrong-quote-character")), "{:?}", codes("false"));
 }
 
 /// Intuition: with no TeX on the PATH the build says so, not "No such file or directory (os error

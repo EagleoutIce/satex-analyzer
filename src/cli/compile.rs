@@ -457,9 +457,10 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
             record
         })
         .collect();
-    // satex's own findings no log message carries: the lint's, below TeX's
+    // satex's own findings in the document's files no log message carries, as `satex lint` lists them
     if analysis.settings.compile.lint {
-        records.extend(findings.iter().zip(&used).filter(|(_, u)| !**u).map(|(f, _)| f.clone()));
+        let own = |f: &Record| f.get("origin").and_then(|o| o.as_str()) == Some("document");
+        records.extend(findings.iter().zip(&used).filter(|(f, u)| !**u && own(f)).map(|(f, _)| f.clone()));
     }
     if let Some(status) = &built.failed {
         let message = format!("the build failed ({status}) without a TeX error in the log");
