@@ -9,48 +9,47 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Playground
 
-- `fix` **Local files safe.** `satex gui` deletes a link, not its target, and refuses chunked or dangling-link writes.
-- `fix` **Feature model buttons.** The preset alone shows them, and the default group is called "no group".
-- `feat` **Move to file.** Refactor moves a selection into a new file, read by `\input` or `\include`.
-- `feat` **CSV columns.** The import asks which columns to take, or keeps the file for `pgfplotstable`.
-- `feat` **Keyboard selection.** Shift with the arrow keys, Home or End selects in the PDF.
-- `feat` **TikZ in Typeset.** Rotated, scaled, sloped, dashed and clipped drawings show as set, inline `\tikz` too.
-- `feat` **Rotated text.** Typeset turns and scales the text of `\rotatebox` and `\scalebox`.
-- `feat` **Console control.** A running command shows its time and can be stopped, and the next one waits for it.
-- `fix` **Clicks while typing.** A click on moved or new text hits it before the PDF is rebuilt.
-- `fix` **Clicks on math.** Formulas, exponents, equation numbers and accented letters place the caret.
-- `fix` **Typing beside units.** `\qty`, `\num` and footnote marks stay as set.
-- `fix` **BibTeX by URL.** The import works for sites that block other pages, such as ACM and Nature.
-- `fix` **Table editor.** The first click hits its cell, and Tab and Enter go one cell on.
-- `fix` **TikZ handles.** The rotation line meets the node, and the grip no longer hides its text.
-- `fix` **Drawing editor.** Pictures drawn by macros, such as TikZpingus, no longer open as an empty canvas.
-- `fix` **Style questions.** At most one a visit, and "Never ask" turns them off.
-- `perf` **Big documents.** Typing in a 300-page PDF is more than twice as fast.
+- `fix` **Local files safe.** `satex gui` refuses chunked uploads, dangling links and deleting through a link.
+- `fix` **Feature model buttons.** A `fm feature` preset alone shows them; ungrouped children say "no group".
+- `fix` **Clicks while typing.** A click on text typed since the last build lands in that text.
+- `fix` **Clicks on math.** Formulas, exponents, equation numbers and accents place the caret.
+- `fix` **Typing beside units.** Typing next to `\qty`, `\num` or a footnote mark no longer shifts them.
+- `fix` **BibTeX by URL.** Imports from ACM, Nature and other script-blocking sites work.
+- `fix` **Table editor.** The first click selects its cell, Tab and Enter move one cell.
+- `fix` **TikZ handles.** The rotation line starts at the node, the grip leaves its text visible.
+- `fix` **Drawing editor.** TikZpingus and other macro-drawn pictures open with their shapes.
+- `fix` **Style questions.** At most one per visit, and "Never ask" means never.
+- `feat` **Move to file.** Refactor moves a selection into a new file behind `\input` or `\include`.
+- `feat` **CSV columns.** The import picks columns, or keeps the file for `pgfplotstable`.
+- `feat` **Keyboard selection.** Shift with arrows, Home or End extends a PDF selection.
+- `feat` **TikZ in Typeset.** Rotated, scaled, sloped, dashed, clipped and inline `\tikz` drawings render.
+- `feat` **Rotated text.** Typeset renders `\rotatebox` and `\scalebox` content turned and scaled.
+- `feat` **Console control.** Running commands show their time, can be stopped, and queue the next.
+- `perf` **Big documents.** A keystroke in a 300-page document costs less than half as much.
 
 ### Command line
 
-- `fix` **Piped output.** `satex compile | head` ends quietly instead of panicking.
-- `fix` **Installed `satex gui`.** Releases and `cargo install` bring its pages along.
-- `fix` **Clearer compile view.** Passes say what they read and set, the preamble format says what it does, bars use finer blocks.
+- `fix` **`satex gui` from crates.io.** The crate ships the page files, no checkout needed.
+- `fix` **Piped output.** `satex compile | head` exits quietly instead of panicking.
 - `fix` **Glossaries.** `satex compile` runs makeglossaries, so `\printglossaries` is filled.
-- `perf` **Tools side by side.** BibTeX or Biber, makeindex and makeglossaries run at once when several are due.
+- `fix` **Clearer compile view.** Passes show files read and pages set, bars are finer.
+- `perf` **Tools side by side.** BibTeX or Biber, makeindex and makeglossaries start together.
 
 ### Analysis
 
-- `fix` **Tagged documents.** `tagpdf` no longer gets a false "sequence misused" error.
-- `fix` **Odd input files.** A byte order mark is skipped, and invalid characters and empty main files are reported.
-- `fix` **Undefined expl3 names.** A name like `\prop_bogus:Nn` is reported, as pdflatex does.
+- `fix` **Tagged documents.** No false "sequence misused" error from `tagpdf`.
+- `fix` **Odd input files.** BOMs are ignored, NUL bytes and empty main files are reported.
+- `fix` **Undefined expl3 names.** `\prop_bogus:Nn` is an error now, not silently skipped.
 
 ### Lints
 
-- `fix` **Hidden errors.** A missing graphic no longer hides a misspelled key on its line.
-- `fix` **Package suggestions.** A fix offers only a package that defines the name, never pdfpages for everything.
+- `fix` **Hidden errors.** A missing image no longer hides a misspelled `\includegraphics` key.
+- `fix` **Package suggestions.** "Load X" only when X defines the name, no more stray pdfpages.
 
 ### VS Code
 
-- `fix` **No fold markers.** A key's hover no longer shows `#region` comments as its text.
-- `feat` **Option docs.** Hover on a package option or key shows its manual: graphicx, KOMA-Script, the standard classes, TikZpingus.
-
+- `fix` **No fold markers.** `% #region` comments no longer appear as documentation.
+- `feat` **Option docs.** Package options and keys show their manual text, e.g. graphicx, KOMA, TikZpingus.
 
 ## v0.2.9 (2026-12-16)
 
