@@ -1624,3 +1624,23 @@ fn a_failing_tool_is_an_error_of_the_build() {
     let failed = rows.iter().find(|r| r["message"].as_str().is_some_and(|m| m.starts_with("biber failed")));
     assert!(failed.is_some_and(|r| r["severity"] == "error"), "{rows:?}\n{said}");
 }
+
+/// A watch whose main file is moved away waits for it, builds nothing and leaves no `texput.*`, then
+/// builds again when it is back. Pins a watch that ran pdfTeX on the vanished file: raw TeX
+/// failure lines, `texput.log` in the project, stale findings shown as current (2026-12-17).
+#[test]
+fn a_watch_waits_for_a_main_file_moved_away() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-watch-gone"));
+    let doc = "\\documentclass{article}\n\\begin{document}\nFine.\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    let watch = Watching::start(&dir, &[]);
+    let at = watch.wait(0, "watch: watching");
+    std::fs::rename(dir.join("doc.tex"), dir.join("moved.tex")).unwrap();
+    let at = watch.wait(at, "doc.tex is gone, the watch waits for it");
+    std::fs::write(dir.join("doc.tex"), doc.replace("Fine", "Back")).unwrap();
+    watch.wait(at, "watch: watching");
+    assert!(!dir.join("texput.log").exists(), "{}", watch.said());
+}

@@ -221,6 +221,12 @@ pub fn watch(
                 };
             let names: Vec<String> =
                 changed.iter().map(|f| f.strip_prefix(&place.dir).unwrap_or(f).display().to_string()).collect();
+            // a main file moved away or mid-save builds nothing: the watch waits for it to be back
+            if !place.main.is_file() {
+                let name = place.main.strip_prefix(&place.dir).unwrap_or(&place.main).display().to_string();
+                board.say("waiting", &format!("{name} is gone, the watch waits for it"));
+                continue;
+            }
             if board.tty && !screen() {
                 eprintln!("\x1b[2m{}\x1b[0m", "─".repeat(60));
             }
