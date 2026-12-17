@@ -66,6 +66,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C063 | [`misspelled-magic-comment`](#misspelled-magic-comment) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | misspelled magic comment | 0.2.5 | — |
 | C064 | [`package-call-error`](#package-call-error) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | a package command fails on some call | 0.2.5 | — |
 | C061 | [`package-load-order`](#package-load-order) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package overrides an earlier one | 0.2.5 | — |
+|  | [`pdf-string-drops`](#pdf-string-drops) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | bookmark loses part of a heading | 0.2.10 | — |
 | C058 | [`pdfua-without-title`](#pdfua-without-title) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | PDF/UA without a title | 0.2.5 | — |
 | C054 | [`reference-name-mismatch`](#reference-name-mismatch) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | name does not match the label | 0.2.4 | — |
 | C056 | [`tagging-incompatible-package`](#tagging-incompatible-package) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | package incompatible with tagging | 0.2.5 | — |
@@ -268,7 +269,7 @@ In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fi
 One group per category, each with its first rules. A group's button shows the rest.
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (75 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (76 rules)</h3>
 
 ### already-defined
 
@@ -904,6 +905,18 @@ A package loaded later redefines a command an earlier package made, and the docu
 Where the earlier package defines the command without checking that it is new, loading the later package first keeps the earlier version. The fix then moves the later `\usepackage` above the earlier one. The rule stays quiet where the later package names the earlier one in its own file: it adapts it on purpose, often after `\@ifpackageloaded`.
 
 See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
+
+### pdf-string-drops
+
+<p class="badges"><code class="num" title="rule number"></code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.10</span></p>
+
+**bookmark loses part of a heading**
+
+hyperref turns a heading, a `\title` or a `pdftitle` into PDF text (the bookmarks, the document's title) with `\pdfstringdef`. It keeps letters and what expands to letters. Math, `\\`, colours, boxes and most other commands have no PDF text: hyperref drops them with `Token not allowed in a PDF string` and the bookmark reads differently from the heading.
+
+satex runs hyperref's own code, so it reports exactly what the build drops, at the heading that holds it.
+
+Fix with `\texorpdfstring{⟨TeX⟩}{⟨plain text⟩}`: the heading typesets the first argument, the bookmark gets the second, e.g. `\section{The \texorpdfstring{$\alpha$}{α} case}`.
 
 ### pdfua-without-title
 

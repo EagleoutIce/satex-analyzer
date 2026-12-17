@@ -778,6 +778,35 @@ impl<'a> Edits<'a> {
         Some(vec![Edit { path, start: group.inner_start, end: group.inner_end, replacement: new.to_string() }])
     }
 
+    /// The heading argument of the call at `span` (`\section*[…]{…}`) with each construct of
+    /// `dropped` (`$` for math, else a command: `\alpha`, `\\`) wrapped in `\texorpdfstring`:
+    /// the heading keeps it, the bookmark gets plain text.
+    /// `span` is where the run dropped a token: the call is the nearest before it, on its line or
+    /// the few above, whose argument holds it.
+    pub fn texorpdfstring(&self, span: Span, dropped: &[String]) -> Option<Vec<Edit>> {
+        let (_, text) = self.text(span.file)?;
+        let at = Pos::of(span);
+        let heading = |line: u32, col: u32| {
+            let (path, text, mut scan, _) = self.command(Span::new(span.file, line, col))?;
+            scan.star();
+            while scan.optional().is_some() {}
+            let group = scan.group()?;
+            (group.inner_start <= at && at <= group.inner_end).then_some((path, text, group))
+        };
+        let (path, text, group) = (at.line.saturating_sub(3)..=at.line).rev().find_map(|line| {
+            let row = text.line(line);
+            let cols: Vec<u32> = row
+                .char_indices()
+                .filter(|(_, c)| *c == '\\')
+                .map(|(i, _)| row[..i].chars().count() as u32 + 1)
+                .collect();
+            cols.into_iter().rev().filter(|&c| line < at.line || c <= at.col).find_map(|c| heading(line, c))
+        })?;
+        let old = text.slice(group.inner_start, group.inner_end)?;
+        let new = wrap_dropped(old, dropped);
+        (new != old).then(|| vec![Edit { path, start: group.inner_start, end: group.inner_end, replacement: new }])
+    }
+
     /// Replace the item `old` of the call's key list by `new`: `\cite[p.~3]{a,b}`,
     /// `\ref{a}`, `\label{a}`.  The list is the first `{…}` after the star and
     /// the optional arguments.
@@ -1129,5 +1158,119 @@ mod glue_tests {
         assert_eq!(glue("\\z@skip"), None);
         assert_eq!(glue(" 3 apples"), None);
         assert_eq!(glue(" 3ptx"), None);
+    }
+}
+
+/// `text` with each construct of `dropped` wrapped in `\texorpdfstring{⟨it⟩}{⟨plain⟩}`: math by its
+/// text with command names spelled out, a command with arguments by its last one, `\\` by a space.
+fn wrap_dropped(text: &str, dropped: &[String]) -> String {
+    let c: Vec<char> = text.chars().collect();
+    // the end of the balanced group opening at `i`
+    let group_end = |i: usize| {
+        let mut depth = 0;
+        for (j, &ch) in c.iter().enumerate().skip(i) {
+            match ch {
+                '{' | '[' if c[i] == ch => depth += 1,
+                '}' if c[i] == '{' => depth -= 1,
+                ']' if c[i] == '[' => depth -= 1,
+                '\\' => continue,
+                _ => {}
+            }
+            if depth == 0 {
+                return Some(j + 1);
+            }
+        }
+        None
+    };
+    let plain = |s: &str, names: bool| {
+        let mut out = String::new();
+        let mut it = s.chars().peekable();
+        while let Some(ch) = it.next() {
+            match ch {
+                '\\' => {
+                    let mut name = String::new();
+                    while let Some(&n) = it.peek().filter(|n| n.is_ascii_alphabetic()) {
+                        name.push(n);
+                        it.next();
+                    }
+                    if names {
+                        out.push_str(&name);
+                    }
+                }
+                '{' | '}' | '$' => {}
+                _ => out.push(ch),
+            }
+        }
+        out.trim().to_string()
+    };
+    let (mut out, mut i) = (String::new(), 0);
+    while i < c.len() {
+        match c[i] {
+            '\\' if i + 1 < c.len() => {
+                let mut end = i + 2;
+                if c[i + 1].is_ascii_alphabetic() {
+                    while end < c.len() && c[end].is_ascii_alphabetic() {
+                        end += 1;
+                    }
+                }
+                let cs: String = c[i..end].iter().collect();
+                if !dropped.contains(&cs) {
+                    out.push_str(&cs);
+                    i = end;
+                    continue;
+                }
+                let (mut j, mut last) = (end, None);
+                while j < c.len() && (c[j] == '{' || c[j] == '[') {
+                    let Some(e) = group_end(j) else { break };
+                    if c[j] == '{' {
+                        last = Some((j + 1, e - 1));
+                    }
+                    j = e;
+                }
+                let call: String = c[i..j].iter().collect();
+                let text = match last {
+                    Some((a, b)) => plain(&c[a..b].iter().collect::<String>(), false),
+                    None if cs == "\\\\" => " ".to_string(),
+                    None => String::new(),
+                };
+                out.push_str(&format!("\\texorpdfstring{{{call}}}{{{text}}}"));
+                i = j;
+            }
+            '$' if dropped.iter().any(|d| d == "$") => {
+                let close = (i + 1..c.len()).find(|&j| c[j] == '$' && c[j - 1] != '\\');
+                let Some(close) = close else {
+                    out.push('$');
+                    i += 1;
+                    continue;
+                };
+                let math: String = c[i..=close].iter().collect();
+                out.push_str(&format!("\\texorpdfstring{{{math}}}{{{}}}", plain(&math, true)));
+                i = close + 1;
+            }
+            ch => {
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod pdf_string_tests {
+    /// Intuition: each construct hyperref drops is wrapped where it stands, the rest of the
+    /// heading untouched; the bookmark text is what a reader would say. Pins the quick fix of
+    /// `pdf-string-drops`.
+    #[test]
+    fn dropped_constructs_are_wrapped_in_place() {
+        let w = |t: &str, d: &[&str]| super::wrap_dropped(t, &d.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(w("The $\\alpha$ case", &["$", "\\alpha"]), "The \\texorpdfstring{$\\alpha$}{alpha} case");
+        assert_eq!(w("With \\\\ break", &["\\\\"]), "With \\texorpdfstring{\\\\}{ } break");
+        assert_eq!(
+            w("A \\textcolor{red}{x \\emph{y}} b", &["\\textcolor"]),
+            "A \\texorpdfstring{\\textcolor{red}{x \\emph{y}}}{x y} b"
+        );
+        assert_eq!(w("Cost \\$5 and $x^2$", &["$"]), "Cost \\$5 and \\texorpdfstring{$x^2$}{x^2}");
+        assert_eq!(w("Plain \\foo", &["\\bar"]), "Plain \\foo");
     }
 }

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
+use crate::linter::fix::{Applicability, Fix};
 use crate::linter::shared::skipped_between;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::pdf::{Operator, Payload, classify, names, operators};
@@ -57,7 +58,60 @@ Fix by declaring the group, or by correcting the name.",
         engines: &[],
         run: undefined_optional_content,
     },
+    Rule {
+        code: "pdf-string-drops",
+        since: "0.2.10",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "bookmark loses part of a heading",
+        explanation: "\
+hyperref turns a heading, a `\\title` or a `pdftitle` into PDF text (the bookmarks, the
+document's title) with `\\pdfstringdef`. It keeps letters and what expands to letters.
+Math, `\\\\`, colours, boxes and most other commands have no PDF text: hyperref drops
+them with `Token not allowed in a PDF string` and the bookmark reads differently from
+the heading.
+
+satex runs hyperref's own code, so it reports exactly what the build drops, at the
+heading that holds it.
+
+Fix with `\\texorpdfstring{⟨TeX⟩}{⟨plain text⟩}`: the heading typesets the first
+argument, the bookmark gets the second, e.g.
+`\\section{The \\texorpdfstring{$\\alpha$}{α} case}`.",
+        references: &[],
+        fixes: &[Applicability::Safe],
+        engines: &[],
+        run: pdf_string_drops,
+    },
 ];
+
+/// hyperref's `\pdfstringdef` warns once per token it drops (`Token not allowed in a PDF string
+/// (…): removing `⟨token⟩'`): one finding per heading, naming every dropped token.
+fn pdf_string_drops(report: &mut Report) {
+    let mut at: Vec<(Span, Vec<String>)> = Vec::new();
+    for o in report.analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message) {
+        let Some(rest) = o.key.split_once("Token not allowed in a PDF string").map(|(_, r)| r) else { continue };
+        let Some(token) = rest.split_once("removing `").and_then(|(_, r)| r.split_once('\'')).map(|(t, _)| t) else {
+            continue;
+        };
+        let token = if token == "math shift" { "$".to_string() } else { token.to_string() };
+        match at.iter_mut().find(|(s, _)| *s == o.span) {
+            Some((_, tokens)) if !tokens.contains(&token) => tokens.push(token),
+            Some(_) => {}
+            None => at.push((o.span, vec![token])),
+        }
+    }
+    for (span, tokens) in at {
+        if !report.wanted(span) {
+            continue;
+        }
+        let list: Vec<String> =
+            tokens.iter().map(|t| if t == "$" { "math".into() } else { format!("`{t}`") }).collect();
+        let message = format!("the PDF bookmark drops {}: it has no plain text", list.join(", "));
+        let edits = report.edits().texorpdfstring(span, &tokens);
+        let fix = Fix::new("wrap it in `\\texorpdfstring{⟨TeX⟩}{⟨plain text⟩}`", Applicability::Safe, edits);
+        report.add_fix(span, "texorpdfstring", message, fix);
+    }
+}
 
 /// The construct that hands a payload to the PDF writer, in the document's
 /// own spelling, read off the same `detail` [`classify`] itself switches on.
