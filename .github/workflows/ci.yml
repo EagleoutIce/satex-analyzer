@@ -599,8 +599,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
-  # Not blocking: lists the user-visible commits CHANGELOG.md's Unreleased
-  # section does not cover yet (scripts/changelog.py draft shows them).
   site-check:
     name: Type-check and unit-test the site
     runs-on: ubuntu-latest
@@ -615,17 +613,6 @@ jobs:
       - run: ./scripts/typecheck-site.sh
       - run: node --check doc/site/playground.js
       - run: node doc/site/views.test.mjs
-
-  changelog:
-    name: Changelog covers the commits
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          fetch-depth: 0
-      - run: python3 scripts/changelog.py check
 
   link-check:
     name: Check documentation links

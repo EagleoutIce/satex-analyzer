@@ -37,7 +37,7 @@ jobs:
       - name: Changelog has the release
         if: env.PUBLISH == 'true'
         run: |
-          grep -q "^## $TAG " CHANGELOG.md || { echo "CHANGELOG.md has no section for $TAG: run scripts/changelog.py release"; exit 1; }
+          grep -q "^## $TAG " CHANGELOG.md || { echo "CHANGELOG.md has no section for $TAG: run scripts/release.sh"; exit 1; }
       - name: Tag matches Cargo.toml
         if: env.PUBLISH == 'true'
         run: |

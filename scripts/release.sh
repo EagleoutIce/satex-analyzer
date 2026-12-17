@@ -63,7 +63,9 @@ esac
 NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
 
 # Unreleased becomes the new version in CHANGELOG.md (fails when it is empty)
-python3 scripts/changelog.py release "v${NEW_VERSION}"
+awk '/^## Unreleased/ { u = 1; next } u && /^## / { exit } u && NF { found = 1 } END { exit !found }' CHANGELOG.md \
+    || { echo "CHANGELOG.md: Unreleased is empty" >&2; exit 1; }
+sed -i "s/^## Unreleased\$/## Unreleased\n\n## v${NEW_VERSION} ($(date +%Y-%m-%d))/" CHANGELOG.md
 
 # The lint numbers given so far are released: a mark with their hash pins them (rule_numbers_are_stable)
 python3 - "v${NEW_VERSION}" <<'PY'
@@ -94,7 +96,7 @@ mkdir -p doc/release-notes
 cat > "doc/release-notes/${NEW_VERSION}.md" <<EOF
 # $TITLE
 
-$(python3 scripts/changelog.py notes "v${NEW_VERSION}")
+$(awk -v h="## v${NEW_VERSION} " 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md)
 
 <details><summary>All commits</summary>
 
