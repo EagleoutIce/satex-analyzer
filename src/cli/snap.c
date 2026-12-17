@@ -2,7 +2,8 @@
 // Built by build.rs into the binary.
 // Logs to $SX_SNAP_DIR/log what the engine opens: `R path meta` per read, `H path hash` (the
 // content before a write truncates a file read before), `W path` per write. When TeX opens an
-// `.aux` to write (`\begin{document}`, each `\include`), it flushes its output, logs the read positions
+// `.aux` to write (`\begin{document}`, each `\include`), opens a project `.tex` file (`\input`) or has
+// read $SX_SNAP_LINES lines of them since the last pause, it flushes its output, logs the read positions
 // of its open inputs (`O path pos`), and forks: the copy (a holder) waits on cmd<k>; on `resume`
 // it forks a run that reopens every tracked file by name at its position and goes on from there.
 #define _GNU_SOURCE
@@ -29,8 +30,12 @@
 static char dir[4096];
 static long until;
 static int logfd = -1, pauses;
-// what each descriptor names: its path, whether written, its FILE when stdio opened it
-static struct { char *path; int write; FILE *fp; long pos; } fds[FDS];
+// lines of project files between pauses, and those read since the last one
+static long every, since;
+// CPU milliseconds of the pass before this process: a resumed run's are its holder's
+static long work0;
+// what each descriptor names: its path, whether written, its FILE when stdio opened it, a project `.tex`
+static struct { char *path; int write; FILE *fp; long pos; int tex; } fds[FDS];
 static char inherited[FDS];
 // hashes of the paths read: a write to one of them logs its content first (`H`)
 static uint64_t read_set[READS];
@@ -38,6 +43,7 @@ static int reads;
 
 static int looked(const char *path, int r);
 static const char *named(const char *path);
+static void pause_point(void);
 
 // the library's own opens bypass its wrappers
 static int raw(const char *path, int flags, mode_t mode) { return syscall(SYS_openat, AT_FDCWD, path, flags | O_CLOEXEC, mode); }
@@ -79,6 +85,7 @@ __attribute__((constructor)) static void init(void) {
   if (!d || strlen(d) >= sizeof dir - 16) return;
   strcpy(dir, d);
   until = u ? atol(u) : 0;
+  every = getenv("SX_SNAP_LINES") ? atol(getenv("SX_SNAP_LINES")) : 0;
   // descriptors from the caller (a lock, a pipe): a holder must not keep them open for hours
   DIR *fds_dir = opendir("/proc/self/fd");
   for (struct dirent *e; fds_dir && (e = readdir(fds_dir));) {
@@ -141,18 +148,41 @@ static void after(int fd, const char *path, int write, FILE *fp) {
   fds[fd].path = strdup(path);
   fds[fd].write = write;
   fds[fd].fp = fp;
+  fds[fd].tex = 0;
   if (write) {
     say("W\t%s\t%d\n", path, fd);
     return;
   }
   if (reads < READS) read_set[reads++] = fnv(path, strlen(path), FNV0);
   opened_as("R", path, fd);
+  size_t n = strlen(path);
+  fds[fd].tex = path[0] != '/' && n > 4 && !strcmp(path + n - 4, ".tex");
+  // an `\input` of the project: a pause before its first line, where lines were read since the last
+  if (fds[fd].tex && since) pause_point();
 }
+
+// a line of a project file read: a pause every `every` of them
+static int counted(FILE *f, int c) {
+  int fd = c == '\n' && f ? fileno(f) : -1;
+  if (fd >= 0 && fd < FDS && fds[fd].path && fds[fd].tex && ++since >= every && every) pause_point();
+  return c;
+}
+// `_IO_getc`, an old glibc's `getc`: today's
+#define GETC(name, real_name)                        \
+  int name(FILE *f) {                                \
+    static int (*real)(FILE *);                      \
+    if (!real) real = dlsym(RTLD_NEXT, real_name);   \
+    return counted(f, real(f));                      \
+  }
+GETC(getc, "getc")
+GETC(fgetc, "fgetc")
+GETC(_IO_getc, "getc")
 
 static void forget(int fd) {
   if (fd >= 0 && fd < FDS && fds[fd].path) {
     free(fds[fd].path);
     fds[fd].path = NULL;
+    fds[fd].tex = 0;
     fds[fd].fp = NULL;
   }
 }
@@ -183,7 +213,7 @@ static void reopen(void) {
 }
 
 // the holder of snapshot k: frozen, it forks a resumed run per `resume`
-static void hold(int k) {
+static void hold(int k, long w) {
   setsid();
   for (int fd = 3; fd < FDS; fd++)
     if (inherited[fd]) close(fd);
@@ -215,6 +245,7 @@ static void hold(int k) {
     pid_t c = fork();
     if (c == 0) {
       close(cmd);
+      work0 = w;
       prctl(PR_SET_NAME, engine);
       reopen();
       return;
@@ -231,6 +262,10 @@ static FILE *(*real_fopen64)(const char *, const char *);
 
 static void pause_point(void) {
   int k = pauses++;
+  struct timespec t;
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+  long w = work0 + t.tv_sec * 1000 + t.tv_nsec / 1000000;
+  since = 0;
   fflush(NULL);
   for (int fd = 0; fd < FDS; fd++) {
     if (!fds[fd].path) continue;
@@ -239,9 +274,9 @@ static void pause_point(void) {
   }
   pid_t h = fork();
   if (h == 0) {
-    hold(k);
+    hold(k, w);
   } else if (h > 0) {
-    say("P\t%d\t%d\n", k, (int)h);
+    say("P\t%d\t%d\t%ld\n", k, (int)h, w);
     // the build copies what the pass wrote so far, then says go; a build gone never does
     char path[4200], go[8];
     snprintf(path, sizeof path, "%s/go", dir);
@@ -327,6 +362,24 @@ int close(int fd) {
   if (!real) real = dlsym(RTLD_NEXT, "close");
   forget(fd);
   return real(fd);
+}
+
+// a rename (`N old new`) takes a tracked descriptor's name along: web2c's recorder renames its
+// `doc<pid>.fls` while writing it, and a resumed run reopens it by its new name
+int rename(const char *from, const char *to) {
+  static int (*real)(const char *, const char *);
+  if (!real) real = dlsym(RTLD_NEXT, "rename");
+  int r = real(from, to);
+  if (r != 0 || logfd < 0) return r;
+  from = named(from);
+  to = named(to);
+  say("N\t%s\t%s\n", from, to);
+  for (int fd = 0; fd < FDS; fd++)
+    if (fds[fd].path && !strcmp(fds[fd].path, from)) {
+      free(fds[fd].path);
+      fds[fd].path = strdup(to);
+    }
+  return r;
 }
 
 // a name looked for and not found (`M`): a file made there later parts the build from the snapshot

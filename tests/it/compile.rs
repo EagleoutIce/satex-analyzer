@@ -1000,6 +1000,7 @@ fn a_warm_build_writes_what_a_fresh_build_writes() {
             .args(["compile", "-f", "doc.tex", "--format", "json", "--system", "satex"])
             .args(["--set", "limits.seconds=0", "--set", "compile.explain=false", "--set"])
             .arg(format!("compile.warm={warm}"))
+            .args(["--set", "compile.snapshots=off"])
             .env("TEXINPUTS", texinputs)
             .env("SOURCE_DATE_EPOCH", "1700000000")
             .env("FORCE_SOURCE_DATE", "1")
@@ -1484,7 +1485,7 @@ fn a_change_only_the_writing_pass_reads_needs_no_second_pass() {
 }
 
 /// A book of three `\include`d chapters, its main file's text after the last `\include` as `tail`.
-#[cfg(target_os = "linux")]
+#[cfg(satex_snap)]
 fn chapters(dir: &std::path::Path, edits: [&str; 3], tail: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let main = format!(
@@ -1575,6 +1576,169 @@ fn a_build_resumed_from_a_snapshot_writes_what_a_fresh_build_writes() {
             "a holder keeps the caller's descriptor"
         );
     }
+}
+
+/// A `satex` build of `doc.tex` in `dir` with the clock fixed and `sets` set: its stderr (the
+/// `resumed at snapshot K/N` line) and the PDF.
+#[cfg(satex_snap)]
+fn snap_build(dir: &std::path::Path, sets: &[&str]) -> (String, Vec<u8>) {
+    let mut cmd = crate::support::satex();
+    cmd.env("SATEX_CACHE", own_cache(dir)).env("SOURCE_DATE_EPOCH", "1700000000").env("FORCE_SOURCE_DATE", "1");
+    cmd.args(["compile", "-f", "doc.tex", "--format", "json", "--system", "satex"]);
+    cmd.args(["--set", "limits.seconds=0", "--set", "compile.explain=false"]);
+    for s in sets {
+        cmd.args(["--set", s]);
+    }
+    let out = cmd.current_dir(dir).output().unwrap();
+    (String::from_utf8_lossy(&out.stderr).into_owned(), std::fs::read(dir.join("doc.pdf")).unwrap_or_default())
+}
+
+/// A first build, and one on the format it dumps: the passes on the format are another command,
+/// whose snapshots start anew.
+#[cfg(satex_snap)]
+fn snap_start(dir: &std::path::Path, sets: &[&str]) {
+    snap_build(dir, sets);
+    dumped(dir, "doc");
+    let _ = std::fs::remove_file(dir.join(".satex-build/doc.done"));
+    snap_build(dir, sets);
+}
+
+/// The snapshot a build resumed, of how many (`resumed at snapshot K/N`).
+#[cfg(satex_snap)]
+fn resumed_at(said: &str) -> Option<(usize, usize)> {
+    let at = said.split("resumed at snapshot ").nth(1)?;
+    let (k, n) = at.split_whitespace().next()?.split_once('/')?;
+    Some((k.parse().ok()?, n.parse().ok()?))
+}
+
+/// The PDF of a build without snapshots, its build files as the snapshot build left them.
+#[cfg(satex_snap)]
+fn plain_pdf(dir: &std::path::Path) -> Vec<u8> {
+    let _ = std::fs::remove_file(dir.join(".satex-build/doc.done"));
+    let (said, pdf) = snap_build(dir, &["compile.snapshots=off"]);
+    assert!(resumed_at(&said).is_none(), "{said}");
+    pdf
+}
+
+/// Intuition: most theses `\input` their chapters, so the engine pauses at each project `.tex`
+/// it opens (after tenkana), not only at `.aux` files. An edit of the second chapter resumes at
+/// the pause before it, an edit of the first no later than before the first; each PDF is a
+/// plain build's, byte for byte. Pins: a file reopened by a resumed run and closed before a later
+/// pause never compared again (an edit of chapter 1 resumed past chapter 1), a pause at an
+/// `\input` resumed past its edit, and the recorder's `.fls` written by its old name after web2c
+/// renamed it (the skip then missed the files read after the pause).
+#[test]
+#[cfg(satex_snap)]
+fn an_input_chapter_edit_resumes_at_the_pause_before_it() {
+    if !crate::support::installed()
+        || ["pdflatex", "pdftotext"].iter().any(|t| satex::project::paths::which(t).is_err())
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-input")).join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = "\\documentclass{book}\n\\begin{document}\n\\input{ch1}\n\\input{ch2}\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), main).unwrap();
+    let chapter = |i: usize, edit: &str| {
+        let words = "Words that fill a page of this chapter.\n".repeat(60);
+        std::fs::write(dir.join(format!("ch{i}.tex")), format!("\\chapter{{Part {i}}}\n{words}{edit}\n")).unwrap();
+    };
+    chapter(1, "");
+    chapter(2, "");
+    snap_start(&dir, &[]);
+    // pauses: `\begin{document}`'s `.aux`, then one before each `\input`
+    let (before_ch1, before_ch2, pauses) = (2, 3, 3);
+    let steps = [(2, "Edited.", before_ch2), (1, "Early.", before_ch1), (2, "Again.", before_ch2)];
+    for (i, edit, at) in steps {
+        chapter(i, edit);
+        let (said, pdf) = snap_build(&dir, &[]);
+        let (k, n) = resumed_at(&said).unwrap_or_else(|| panic!("not resumed after an edit of ch{i}: {said}"));
+        assert!(k <= at && n == pauses, "an edit of ch{i} resumed at {k}/{n}, the pause before it is {at}");
+        assert!(k == at, "an edit of ch{i} resumed at {k}, earlier than the pause before it ({at})");
+        assert!(pdf_text(&dir.join("doc.pdf")).contains(edit));
+        let fls = || std::fs::read_to_string(dir.join("doc.fls")).unwrap();
+        let resumed_fls = fls();
+        assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's after an edit of ch{i}");
+        assert_eq!(resumed_fls, fls(), "the recorder's files differ after an edit of ch{i}");
+    }
+}
+
+/// Intuition: a long main file pauses every `compile.snapshot_lines` lines, so an edit near its
+/// end resumes in its second half, with a plain build's PDF. Pins: line pauses resumed with stale
+/// read-ahead of the main file.
+#[test]
+#[cfg(satex_snap)]
+fn a_long_main_file_edited_near_its_end_resumes_late() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-lines")).join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (every, lines) = (50, 400);
+    let every_set = format!("compile.snapshot_lines={every}");
+    let write = |last: &str| {
+        let body: String = (0..lines).map(|l| format!("Line {l} of the text.\n")).collect();
+        let main = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}{last}\n\\end{{document}}\n");
+        std::fs::write(dir.join("doc.tex"), main).unwrap();
+    };
+    write("");
+    snap_start(&dir, &[&every_set]);
+    write("The new end.");
+    let (said, pdf) = snap_build(&dir, &[&every_set]);
+    let (k, n) = resumed_at(&said).unwrap_or_else(|| panic!("not resumed: {said}"));
+    assert!(n > lines / every && 2 * k > n, "resumed at {k}/{n}");
+    assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's");
+}
+
+/// Intuition: holders stay within `compile.snapshot_holders` and `compile.snapshot_memory`, the
+/// least useful ending first, and a build after an edit is still a plain build's. Pins: holders
+/// kept past the budget, a dropped holder resumed.
+#[test]
+#[cfg(satex_snap)]
+fn snapshot_holders_stay_within_their_count_and_memory() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-budget")).join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let chapters = 6;
+    let inputs: String = (1..=chapters).map(|i| format!("\\input{{ch{i}}}\n")).collect();
+    std::fs::write(
+        dir.join("doc.tex"),
+        format!("\\documentclass{{book}}\n\\begin{{document}}\n{inputs}\\end{{document}}\n"),
+    )
+    .unwrap();
+    let chapter = |i: usize, edit: &str| {
+        std::fs::write(dir.join(format!("ch{i}.tex")), format!("\\chapter{{Part {i}}}\nWords.\n{edit}\n")).unwrap();
+    };
+    (1..=chapters).for_each(|i| chapter(i, ""));
+    let live = || {
+        let ours = format!("SX_SNAP_DIR={}", dir.join(".satex-build/snap-doc").canonicalize().unwrap().display());
+        let procs = std::fs::read_dir("/proc").unwrap().flatten().filter(|p| {
+            let comm = std::fs::read_to_string(p.path().join("comm")).unwrap_or_default();
+            let env = std::fs::read(p.path().join("environ")).unwrap_or_default();
+            comm.starts_with("satex-snap-") && String::from_utf8_lossy(&env).contains(&format!("{ours}\0"))
+        });
+        procs.count()
+    };
+    let max = 2;
+    let count = format!("compile.snapshot_holders={max}");
+    snap_start(&dir, &[&count]);
+    assert!(live() <= max, "{} holders, {max} at most", live());
+    chapter(chapters, "Edited.");
+    let (said, pdf) = snap_build(&dir, &[&count]);
+    assert!(resumed_at(&said).is_some(), "the last holders kept: {said}");
+    assert!(live() <= max, "{} holders, {max} at most", live());
+    assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's");
+    // a budget no holder fits: all end, the next build runs plainly
+    let tiny = "compile.snapshot_memory=0.0000000001";
+    chapter(1, "Edited.");
+    snap_build(&dir, &[tiny]);
+    assert_eq!(live(), 0, "holders past the memory budget");
+    chapter(chapters, "Edited again.");
+    let (said, pdf) = snap_build(&dir, &[tiny]);
+    assert!(resumed_at(&said).is_none(), "resumed a dropped holder: {said}");
+    assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's");
 }
 
 /// Intuition: a warm engine waits in the open of a named pipe, and only its reaper ends it. The

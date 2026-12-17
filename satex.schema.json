@@ -692,6 +692,15 @@
             "speed"
           ]
         },
+        "snapshot_holders": {
+          "default": 64,
+          "description": "snapshots kept at most. Past it the one that saves the least CPU time ends",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ]
+        },
         "snapshot_hours": {
           "default": 8,
           "description": "hours a snapshot waits for a build before it ends",
@@ -701,9 +710,27 @@
             "speed"
           ]
         },
+        "snapshot_lines": {
+          "default": 500,
+          "description": "lines of the project's .tex files between two snapshots. 0: at .aux files and \\input only",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ]
+        },
+        "snapshot_memory": {
+          "default": 0.25,
+          "description": "share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends",
+          "minimum": 0,
+          "type": "number",
+          "x-affects": [
+            "speed"
+          ]
+        },
         "snapshots": {
           "default": "day",
-          "description": "engine snapshots at each .aux the engine writes (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off",
+          "description": "engine snapshots at each .aux the engine writes, each \\input and every snapshot_lines lines (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off",
           "type": "string",
           "x-affects": [
             "speed"

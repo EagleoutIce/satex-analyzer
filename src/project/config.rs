@@ -732,13 +732,22 @@ pub struct CompileConfig {
     /// the clock minute it started in and ends with that minute.
     pub warm: bool,
     /// Engine snapshots at each `.aux` the engine opens to write (`\begin{document}`, each
-    /// `\include`, Linux on x86-64 only): a build after an edit resumes the engine at the last one whose
+    /// `\include`), each project `.tex` it opens (`\input`) and every `snapshot_lines` lines of
+    /// those (Linux on x86-64 only): a build after an edit resumes the engine at the last one whose
     /// past reads the same (`src/cli/snap.rs`), also under latexmk.
     /// `day`: a resumed pass keeps the snapshot's clock within the day (`\today` exact, `\time` and
     /// PDF dates the snapshot's). `minute`: within the minute. `off`.
     pub snapshots: String,
     /// Hours a snapshot waits for a build before it ends.
     pub snapshot_hours: u32,
+    /// Lines of the project's `.tex` files the engine reads between two snapshots. 0: snapshots
+    /// at `.aux` files and `\input`s only.
+    pub snapshot_lines: usize,
+    /// Snapshots kept at most: past it, the one that saves the least CPU time ends.
+    pub snapshot_holders: usize,
+    /// The share of the RAM the snapshots may take together (their proportional set size and the
+    /// copies of written files on disk): past it, the one that saves the least CPU time ends.
+    pub snapshot_memory: f64,
     /// The clock a document may read, for the `satex` build's skip: a build whose read files, the
     /// directories it looked in and this clock are as its last one left them is not run again.
     /// `minute` (TeX's `\time`, sound), `day` (assumes only `\today` reads it). A fixed clock
@@ -789,6 +798,9 @@ impl Default for CompileConfig {
             warm: true,
             snapshots: "day".into(),
             snapshot_hours: 8,
+            snapshot_lines: 500,
+            snapshot_holders: 64,
+            snapshot_memory: 0.25,
             timeout: 600,
             preview_timeout: 120,
             format_timeout: 120,

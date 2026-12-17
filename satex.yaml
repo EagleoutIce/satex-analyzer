@@ -840,9 +840,15 @@ compile:  # what satex compile runs and shows
     #! affects: output
   warm: true  # keep pdfTeX waiting on a named pipe under .satex-build (Linux), so the next build in the same clock minute saves the engine's start. false starts none
     #! affects: speed
-  snapshots: day  # engine snapshots at each .aux the engine writes (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off
+  snapshots: day  # engine snapshots at each .aux the engine writes, each \input and every snapshot_lines lines (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off
     #! affects: speed
   snapshot_hours: 8  # hours a snapshot waits for a build before it ends
+    #! affects: speed
+  snapshot_lines: 500  # lines of the project's .tex files between two snapshots. 0: at .aux files and \input only
+    #! affects: speed
+  snapshot_holders: 64  # snapshots kept at most. Past it the one that saves the least CPU time ends
+    #! affects: speed
+  snapshot_memory: 0.25  # share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends
     #! affects: speed
   timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit
     #! affects: speed

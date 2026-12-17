@@ -671,10 +671,14 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let keep_at = keep.canonicalize().map(|k| k.display().to_string()).ok();
             let snap_rule = satex
                 .zip(keep_at)
-                .filter(|_| cfg!(target_os = "linux") && latex && c.snapshots != "off" && snap_fits(&now, file))
+                .filter(|_| cfg!(target_os = "linux") && latex && c.snapshots != "off" && snap_fits(&now, file, c.snapshot_lines))
                 .filter(|(s, k)| !format!("{s}{k}").contains(|ch: char| ch.is_whitespace() || "{}'\"".contains(ch)))
                 .map(|(s, k)| {
-                    let wrap = format!("{s} --compile-snap {k} {} {} ", c.snapshots, c.snapshot_hours);
+                    let (grain, hours, lines) = (&c.snapshots, c.snapshot_hours, c.snapshot_lines);
+                    let wrap = format!(
+                        "{s} --compile-snap {k} {grain} {hours} {lines} {} {} ",
+                        c.snapshot_holders, c.snapshot_memory
+                    );
                     format!(
                         r#"for my $c (\$pdflatex, \$lualatex, \$xelatex) {{ $$c = q{{{wrap}}} . $$c if $$c =~ /^[\w-]+ / && $$c !~ /[;&|<>`]/ }}"#
                     )
@@ -939,8 +943,12 @@ fn own(
         let _ = std::fs::remove_file(&mark);
     }
     let memoize = memoize && (pictures.is_some() || own);
-    // engine snapshots at each `\include` (cli::snap) take the warm engine's place
-    let snaps = cfg!(target_os = "linux") && latex && !memoize && c.snapshots != "off" && snap_fits(source, file);
+    // engine snapshots (cli::snap) take the warm engine's place
+    let snaps = cfg!(target_os = "linux")
+        && latex
+        && !memoize
+        && c.snapshots != "off"
+        && snap_fits(source, file, c.snapshot_lines);
     let warm = warm && !snaps;
     // a warm engine reads a pipe in the main file's stead: its name stands where the file's would
     // only Linux has warm engines (cli::warm): elsewhere the pass reads the file itself
@@ -1229,11 +1237,11 @@ fn said_by_tools(mut said: String, failures: &[String]) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn snap_fits(source: &str, file: &str) -> bool {
-    super::snap::fits(source, file)
+fn snap_fits(source: &str, file: &str, lines: usize) -> bool {
+    super::snap::fits(source, file, lines)
 }
 #[cfg(not(target_os = "linux"))]
-fn snap_fits(_: &str, _: &str) -> bool {
+fn snap_fits(_: &str, _: &str, _: usize) -> bool {
     false
 }
 
@@ -1255,7 +1263,21 @@ fn snapped(
     {
         let command: Vec<String> = [program.to_string()].into_iter().chain(args.iter().cloned()).collect();
         let (grain, hours) = (c.snapshots.as_str(), c.snapshot_hours);
-        let pass = super::snap::Pass { keep, dir, at, command: &command, file, job, grain, hours, env: &[PRINT_LINE] };
+        let (lines, holders, memory) = (c.snapshot_lines, c.snapshot_holders, c.snapshot_memory);
+        let pass = super::snap::Pass {
+            keep,
+            dir,
+            at,
+            command: &command,
+            file,
+            job,
+            grain,
+            hours,
+            lines,
+            holders,
+            memory,
+            env: &[PRINT_LINE],
+        };
         let echo = !std::io::IsTerminal::is_terminal(&std::io::stderr());
         let out = |b: &[u8]| {
             super::board::feed(b);
@@ -1263,7 +1285,9 @@ fn snapped(
                 let _ = std::io::Write::write_all(&mut std::io::stderr(), b);
             }
         };
-        let ran = super::snap::run(&pass, &out)?;
+        let start =
+            || _ = say_command(&Board::new(), program, &args.iter().map(String::as_str).collect::<Vec<_>>(), file);
+        let ran = super::snap::run(&pass, &start, &out)?;
         return Some((
             ran.status,
             ran.resumed.map(|(k, n)| format!("resumed at snapshot {k}/{n} (its clock, same {grain})")),
@@ -2412,12 +2436,18 @@ fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
 /// One run of `program` on `file` in `dir`. Its output feeds the board's progress. It goes on
 /// to stderr off a terminal and, on one, for the systems without a line per step (arara, make):
 /// satex's own build, latexmk and the full screen hide it.
-fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
-    let board = Board::new();
+/// Says the command of a pass, where the board is not the screen; whether it is quiet.
+fn say_command(board: &Board, program: &str, args: &[&str], file: &str) -> bool {
     let quiet = board.tty && (QUIET.get() || super::board::screen());
     if !quiet {
         board.note(&format!("$ {program} {} {file}", args.join(" ")));
     }
+    quiet
+}
+
+fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
+    let board = Board::new();
+    let quiet = say_command(&board, program, args, file);
     let mut child = Command::new(program)
         .args(args)
         .args((!file.is_empty()).then_some(file))
