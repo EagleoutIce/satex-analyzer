@@ -36,6 +36,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Clearer compile view.** Compact, labelled rows that fit any terminal size, down to one line.
 - `fix` **Every tool.** `satex compile` also runs nomencl, bib2gls, each imakeidx index and each multibib BibTeX.
 - `fix` **No stray `.fls`.** Resumed passes write the job's `.fls`, not a `pdflatex<pid>.fls` in the project.
+- `fix` **Aligned passes.** Every pass row starts its file names in the same column.
 - `perf` **Tools side by side.** Due index, glossary and bibliography tools start together.
 - `feat` **Lints in compile.** `satex compile` lists what `satex lint` finds below TeX's messages.
 - `feat` **Build files.** The files pane lists every file of the job, `.bbl`, `.blg` and Biber errors included.

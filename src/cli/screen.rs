@@ -389,18 +389,25 @@ fn gauge(fraction: Option<f64>, width: usize, tick: usize, g: &Glyphs, th: &Them
 }
 
 /// A pass done: its time, against the longest when there are several, then what it read and set and why it ran.
-fn pass_row(p: &Pass, longest: Option<f64>, g: &Glyphs, th: &Theme) -> Row {
+/// What a pass read and set: `read 17 files → 3 pages`.
+fn read(p: &Pass, g: &Glyphs) -> String {
+    format!("read {} {} {}", plural(p.stats.files as usize, "file"), g.arrow, plural(p.stats.pages as usize, "page"))
+}
+
+/// The widest [`read`] of `v`'s passes: the column the rows' reasons start after.
+fn read_width(v: &View, g: &Glyphs) -> usize {
+    v.passes.iter().map(|p| read(p, g).chars().count()).max().unwrap_or(0)
+}
+
+/// `width`: the column of the reasons, so they align across the rows.
+fn pass_row(p: &Pass, longest: Option<f64>, width: usize, g: &Glyphs, th: &Theme) -> Row {
     let mut spans = vec![Span::styled(format!("{} ", g.ok), th.ok), Span::raw(format!("pass {:<2} ", p.n))];
     if let Some(longest) = longest {
         spans.extend(gauge(Some(p.secs / longest), 8, 0, g, th));
         spans.push(Span::raw(" "));
     }
-    let s = &p.stats;
     spans.push(Span::raw(format!("{:>6.2} s  ", p.secs)));
-    spans.push(Span::styled(
-        format!("read {} {} {}  ", plural(s.files as usize, "file"), g.arrow, plural(s.pages as usize, "page")),
-        th.dim,
-    ));
+    spans.push(Span::styled(format!("{:<width$}  ", read(p, g)), th.dim));
     spans.push(Span::raw(format!("{}  ", p.how)));
     // why the next pass ran: the files this one changed
     let why = match p.why.trim() {
@@ -453,10 +460,10 @@ fn longest(v: &View) -> Option<f64> {
 
 /// The running pass, the done ones, then the tools' rows.
 fn pass_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
-    let longest = longest(v);
+    let (longest, width) = (longest(v), read_width(v, g));
     // the running pass first, then the done ones newest first: what matters stays in view
     let mut rows: Vec<Row> = v.now.iter().flat_map(|n| now_rows(n, v.tick, g, th)).collect();
-    rows.extend(v.passes.iter().rev().map(|p| pass_row(p, longest, g, th)));
+    rows.extend(v.passes.iter().rev().map(|p| pass_row(p, longest, width, g, th)));
     rows.extend(v.tools.iter().map(|t| Line::from(Span::styled(format!("{} {t}", g.dot), th.dim)).into()));
     if rows.is_empty() {
         rows.push(Line::from(Span::styled("waiting for the first pass", th.dim)).into());
@@ -616,8 +623,8 @@ fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
         }
     }
     if v.now.is_none() && !v.passes.is_empty() {
-        let longest = longest(v);
-        rows.extend(v.passes.iter().map(|p| pass_row(p, longest, g, th)));
+        let (longest, width) = (longest(v), read_width(v, g));
+        rows.extend(v.passes.iter().map(|p| pass_row(p, longest, width, g, th)));
     }
     if let (Some(_), Some(last)) = (&v.now, v.output.last().or(v.log.last()).filter(|l| !l.trim().is_empty())) {
         rows.push(Line::from(Span::styled(last.trim().to_string(), th.dim)).into());
