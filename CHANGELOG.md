@@ -83,6 +83,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Editor
 
 - `fix` **Placement card.** A key list such as tcolorbox's `[title=Hi]` is no longer edited as float placement.
+- `fix` **Option hovers.** Options a package declares as keys, such as hyperref's `colorlinks` or xcolor's `dvipsnames`, show where they are declared.
 
 
 ## v0.2.9 (2026-12-16)

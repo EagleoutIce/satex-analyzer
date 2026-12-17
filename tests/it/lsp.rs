@@ -9696,3 +9696,24 @@ fn a_key_list_after_a_float_begin_is_no_placement() {
     let md = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
     assert!(!md.contains("Placement") && !md.contains("satex.applyEdit"), "{md}");
 }
+
+/// Intuition: a package option is declared by any of LaTeX's option mechanisms: `\DeclareOption`,
+/// a keyval key processed as options (hyperref's `\KV@Hyp@colorlinks`) or an l3keys key
+/// (xcolor's `xcolor/dvipsnames`). Pins hovers on real options saying "not declared by hyperref:
+/// passed to its handler" (2026-12-17).
+#[test]
+fn an_option_declared_as_a_key_is_declared() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage[dvipsnames]{xcolor}\n\\usepackage[colorlinks]{hyperref}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, _) = open_loaded("option-keys", text);
+    for (line, character) in [(1, 15), (2, 15)] {
+        let id = server.request(
+            "textDocument/hover",
+            json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } }),
+        );
+        let md = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+        assert!(md.contains("### Option") && !md.contains("not declared"), "{md}");
+    }
+}

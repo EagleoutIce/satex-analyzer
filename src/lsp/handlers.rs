@@ -1153,10 +1153,16 @@ fn option_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option
     if let Some((m, does)) = mined.as_ref().and_then(|m| Some((m, m.text.as_deref()?))) {
         md.push_str(&format!("{} {}\n\n", prose(does), extracted_from_manual(m)));
     }
+    // an option is a `\DeclareOption` (`\ds@⟨option⟩`), a keyval key processed as options
+    // (`\KV@⟨family⟩@⟨option⟩`, kvoptions, xkeyval) or an l3keys key (`⟨module⟩/⟨option⟩`)
+    let key = |name: &str| name.strip_suffix(option).is_some_and(|head| head.ends_with(['@', '/']));
     let declared = load.file.and_then(|file| {
-        analysis.facts.defs.iter().find(|d| {
-            d.span.file == file && d.tag == "option" && d.subject.is_some_and(|s| analysis.interner.name(s) == option)
-        })
+        let own = analysis.facts.defs.iter().filter(|d| d.span.file == file);
+        let mut own = own.filter(|d| {
+            (d.tag == "option" && d.subject.is_some_and(|s| analysis.interner.name(s) == option))
+                || key(&analysis.interner.name(d.name))
+        });
+        own.next()
     });
     match declared {
         Some(d) => md.push_str(&format!(
