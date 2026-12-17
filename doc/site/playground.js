@@ -8103,7 +8103,25 @@
     if (pdfTypeIn.parentElement !== $('play-pdf')) $('play-pdf').append(pdfTypeIn);
     pdfTypeIn.focus({ preventScroll: true });
   }
+  /** The paragraph of page word `word` selected, its words on this page (pdfParaWords); its row where the build
+   * is not of the open text. */
+  function pdfParaSelect(page, word) {
+    const src = pdfWordSrc(word), built = pdfBuiltText(pdf) === editor.text();
+    const para = src && built ? [...new Set(pdfParaWords(pdf, src[0]).map((t) => t.w).filter((v) => v?.[0] === page))] : [];
+    const words = para.length ? para : pdfWordsOn(page).filter((v) => Math.abs(v[4] - word[4]) < 1).sort((a, b) => a[1] - b[1]);
+    pdfSel = { page, words, of: pdf.wordList };
+    pdfSelDraw();
+    pdfSelEnd = performance.now();
+    const span = pdfSelSpan();
+    if (span) editor.select(span);
+    pdfTypeIn.focus({ preventScroll: true });
+  }
   pdfBody.addEventListener('click', (e) => {
+    // a third click on a word the double click selected: its paragraph (its row where the build is of another text)
+    if (e.detail === 3 && pdfSel?.words.length === 1) {
+      const img = e.target.closest('.pdf-page')?.querySelector('img');
+      if (img?.naturalWidth) { e.preventDefault(); pdfParaSelect(pdfSel.page, pdfSel.words[0]); return; }
+    }
     // the click that ends a drag over the words selected them: no caret, no jump
     if (performance.now() - pdfSelEnd < 400) { e.preventDefault(); return; }
     pdfSelOff();
@@ -8122,12 +8140,14 @@
       return;
     }
     const link = e.target.closest('.pdf-link');
-    if (link) {
+    // a click follows the link, Alt+click edits its text as any other (never the browser's download of its target)
+    if (link && !e.altKey) {
       if (link.dataset.link) { e.preventDefault(); pdfJump(pdf.linkList[+link.dataset.link].to); }
       return;
     }
-    // an overlay (a finding, an environment) over the page lets the click through to the page under it
-    const img = e.target.closest('.pdf-page img') ?? (e.target.closest('.pdf-ov:not(.pdf-keys)') && e.target.closest('.pdf-page')?.querySelector('img'));
+    if (link) e.preventDefault();
+    // an overlay (a finding, an environment, a link) over the page lets the click through to the page under it
+    const img = e.target.closest('.pdf-page img') ?? ((link || e.target.closest('.pdf-ov:not(.pdf-keys)')) && e.target.closest('.pdf-page')?.querySelector('img'));
     if (!img || pdf.slice) return;
     const [w, h] = pageSize(img), r = img.getBoundingClientRect();
     const { page, x, y, at } = pdfBuiltAt(+img.parentElement.dataset.page, (e.clientX + PX - r.left) / r.width * w, (e.clientY + PX - r.top) / r.height * h);
@@ -8384,7 +8404,9 @@
     // the paragraph spells more than once (alike sentences on one source line) is the one dragged over, not the first
     if (pdfBuiltText(pdf) === text) for (const n of [hit.line, hit.line - 1]) {
       const t = st[n - 1] != null && pdfParaWords(pdf, st[n - 1]).find((u) => u.w === w);
-      if (t && t.s >= min) return [t.s, t.e];
+      // (a token holds the markup about its word, `\\textbf{bold`: the word's own letters in it, never the markup)
+      const own = t && PE.spans(text.slice(t.s, t.e), w[5])[0];
+      if (t && t.s >= min) return own ? [t.s + own[0], t.s + own[1]] : [t.s, t.e];
     }
     // the line SyncTeX names, its neighbours, then the paragraph before it
     const near = [hit.line, hit.line + 1, hit.line - 1];
@@ -8425,7 +8447,14 @@
     if (!edit) return;
     pdfErased = { page: sel.page, words: sel.words, build: pdfImg(sel.page)?.__build ?? pdf };
     pdfSelOff();
-    pdfEdit(() => edit);
+    pdfEdit(pdfOnce(edit));
+  }
+  /** Edit `e` of the selection, made on the text as it is now, as a plan: on that text only. Queued behind a step
+   * still under way it never lands on a text changed meanwhile (its offsets are of this one: it took the wrong
+   * characters, a source edit made since undone again). */
+  function pdfOnce(e) {
+    const before = editor.text();
+    return (text) => (text === before ? e : 'the text changed meanwhile: select it again');
   }
 
   /** The edit `make(span, text)` writes over the selection's source span (`[from, to, text, caret]`, checked as typing is),
@@ -10783,7 +10812,9 @@
   pdfBody.addEventListener('contextmenu', (e) => {
     // a selection on the page: its source span takes the menu (Format, Color, Font, Size, Refactor), as the editor's does
     const span = pdfSel?.words?.length && state.file && pdfSelSpan();
-    const pt = tikzPoint(e), t = (span ? { kind: 'source', at: span[0], end: span[1], sel: span, file: state.file } : null) ?? pdfTarget(pt) ?? pdfPlaceAt(pt) ?? pdfBlockAt(pt);
+    // a web link: its target to edit, wherever its \\href or \\url stands
+    const uri = !span && e.target.closest('.pdf-link:not([data-link])')?.getAttribute('href');
+    const pt = tikzPoint(e), t = (span ? { kind: 'source', at: span[0], end: span[1], sel: span, file: state.file } : null) ?? (uri ? { kind: 'link', uri } : null) ?? pdfTarget(pt) ?? pdfPlaceAt(pt) ?? pdfBlockAt(pt);
     if (!t) return pt && e.target.closest('.pdf-page') && paNothing(e, `Page ${pt[0]}`, pdfWordGroups(pt));
     e.preventDefault();
     // the menu lists the fixes: a finding's card, open or on the way, gives way to it
@@ -11957,6 +11988,9 @@
    * `miss()`: tried where the word is in no file of the project, true when it took the click. */
   async function caretPut(c, file, line, word, k, nth, read, first = false, within = null, miss = null) {
     const k0 = k;
+    // the click's caret may wait for the analysis (rows not read yet): a selection or caret made meanwhile (the
+    // double click's word, typed over at once) is the user's newer act, never replaced by this one when it lands
+    const sel0 = pdfSel, caret0 = pdfCaret, stale = () => pdfSel !== sel0 && pdfSel != null || pdfCaret !== caret0;
     // SyncTeX's line is the build's, a row's the run's: moved to this text's by the edits since (no wait for the next run);
     // `within` is of this text already
     if (!within) line = c.view === 'pdf' ? lineNow(pdfBuiltText(c.build ?? pdf), file, line) : rowLine(file, line);
@@ -12049,6 +12083,7 @@
         got = read();
       }
       toast.off(READ_WAIT);
+      if (stale()) return;
       if (got && !got.guess) got = { ...got, line: rowLine(got.file, got.line) };
       if ((!got || !(got.file in state.texts)) && await miss?.()) return;
       if (!got && c.math) [edge, from, span] = [c.math.at, c.math.at, [0, 0]];
@@ -12080,6 +12115,7 @@
     // past a glyph the source does not spell there (`world!` of `\\greet{world}`: the macro's body sets `!` after its
     // argument): the caret after the call, never in the argument
     const call = k > span[1] - span[0] + past && tail.length > past ? PE.afterCall(text, from + span[1] + past) : null;
+    if (stale()) return;
     // a caret ends a page selection: the keys go to the caret, never to words selected before (in another view)
     pdfSelOff();
     pdfCaret = { ...c, file: state.file, target: uri(), anchor: c.view === 'pdf' ? edge ?? from + span[0] : null, at: edge ?? call ?? from + span[0] + Math.min(Math.max(k, 0), span[1] - span[0] + past), v: version };
@@ -12929,6 +12965,19 @@
       // a row the echo adds (Enter, a wrap past the paragraph) takes the paper and ink of the paragraph's own row: under
       // it the page has what the push moves down (a picture's accent frames), not the text's colours
       // (an empty item has no colours of its own yet: those of the text before it)
+      // each typed piece in the ink of the page glyphs it stands for: the word it edits (its source offset in the
+      // build's text), else the nearest page word of the paragraph spelling it (a footnote's mark, a reference's number)
+      const pw0 = para.filter((u) => u.w), dist = (v) => (v[0] === w[0] ? 0 : 1e6) + Math.abs(v[4] - w[4]) * 10 + Math.abs(v[1] - w[1]);
+      for (const r of rows) for (const q of r.out) {
+        const t = q.t?.normalize('NFKC');
+        if (!t?.trim()) continue;
+        const s0 = q.at == null ? null : q.at < P ? q.at : q.at >= edit + dl ? q.at - dl : null, tok = s0 != null && pw0.find((u) => u.s <= s0 && s0 < u.e);
+        const v = tok ? tok.w : pw0.map((u) => u.w).filter((x) => x[5].normalize('NFKC').includes(t)).sort((x, y) => dist(x) - dist(y))[0];
+        if (!v) continue;
+        const im = page(v[0]), i = v[5].normalize('NFKC').indexOf(t), inks = im?.naturalWidth && i >= 0 && pdfWordInks(im, v).slice(i, i + t.length);
+        if (inks) { const runs = [...t].map((ch, j) => [ch, inks[j]?.join(' ') ?? '']).reduce((o, [ch, k]) => (o.at(-1)?.[1] === k ? (o.at(-1)[0] += ch, o) : [...o, [ch, k]]), []); q.inks = runs.map(([x, k]) => [x, k ? k.split(' ').map(Number) : null]); }
+        else q.inks = pdfInkRuns(im, v, t) ?? undefined;
+      }
       let hue0 = like && pdfColours(pdfImg(like[0]), like[1] - 12, like[2], like[3] + 12, like[4]);
       for (const r of rows) { const h = pdfEchoPaint((r.extra || like) && hue0 ? { ...r, hue: hue0 } : r); hue0 ??= h; }
       pdfRelay();
@@ -13081,7 +13130,13 @@
     for (const q of out) {
       // text as wide as laid out (`n`): glyphs the face lacks are drawn in the fallback, stretched to the page's width
       // a reference's guess (pdfRefSet) drawn faint: the build may set it otherwise
-      if (q.t != null) { const F = q.ctx ? pdfCtxFont(img, f, q.ctx) : f; cg.font = pdfWordFont(cg, F, q.word ?? q.t, F.size * k); const m = cg.measureText(q.t).width, sx = m > 0 && q.n ? q.n * k / m : 1; cg.save(); if (q.dim) cg.globalAlpha = 0.5; cg.scale(sx, 1); cg.fillText(q.t, (q.x - x0) * k / sx, (f.base - top) * k); cg.restore(); }
+      if (q.t != null) {
+        const F = q.ctx ? pdfCtxFont(img, f, q.ctx) : f; cg.font = pdfWordFont(cg, F, q.word ?? q.t, F.size * k); const m = cg.measureText(q.t).width, sx = m > 0 && q.n ? q.n * k / m : 1; cg.save(); if (q.dim) cg.globalAlpha = 0.5; cg.scale(sx, 1);
+        // each run in the ink of the glyphs it stands for (a link's mark stays blue among black letters)
+        let dx = 0;
+        for (const [t, ink] of q.inks ?? [[q.t, q.ink]]) { if (ink) cg.fillStyle = pdfRgb(ink); cg.fillText(t, (q.x - x0) * k / sx + dx, (f.base - top) * k); dx += cg.measureText(t).width; cg.fillStyle = pdfRgb(hue?.ink, '#000'); }
+        cg.restore();
+      }
       else if (q.math) pdfMathPaint(cg, q, (q.x - x0) * k, (f.base - top) * k, k);
       // no glyph of a word the change left redrawn: its pixels moved
       // a word moved from another row (wrapped down) comes from its own place, set on this row's baseline
@@ -13123,6 +13178,34 @@
     } catch { return null; } // a page that cannot be read (tainted, not decoded): white paper, black ink
   }
   function pdfRgb(q, none = '#fff') { return q ? `rgb(${q.join(' ')})` : none; }
+  /** Page word `v`'s ink per character on its page image (null where a character shows none): a link's footnote mark
+   * or a `\\textcolor` letter keeps its own colour when the echo redraws the word. Once per word and image. */
+  const pdfInksOf = new WeakMap();
+  function pdfWordInks(img, v) {
+    let memo = pdfInksOf.get(img);
+    if (memo?.src !== img.currentSrc) pdfInksOf.set(img, memo = { src: img.currentSrc, by: new Map() });
+    const key = v.join(' ');
+    if (!memo.by.has(key)) { const xs = pdfBounds(img, v); memo.by.set(key, [...v[5].normalize('NFKC')].map((_, i) => pdfColours(img, xs[i], v[2], xs[i + 1], v[4] + 0.5)?.ink ?? null)); }
+    return memo.by.get(key);
+  }
+  /** Text `t` that stands for page word `v` (`v` edited into `t`) as runs `[text, ink]`: the characters `t` shares with
+   * `v` at its start and end take theirs, the ones typed between the ink of the character before them; null where all
+   * are one ink (the row's). */
+  function pdfInkRuns(img, v, t) {
+    const old = v[5].normalize('NFKC'), inks = img?.naturalWidth ? pdfWordInks(img, v) : [];
+    if (!inks.some(Boolean)) return null;
+    let a = 0, b = 0;
+    while (a < old.length && a < t.length && old[a] === t[a]) a++;
+    while (b < old.length - a && b < t.length - a && old.at(-1 - b) === t.at(-1 - b)) b++;
+    const near = (i) => inks.slice(0, i + 1).findLast(Boolean) ?? inks.find(Boolean);
+    const runs = [];
+    [...t].forEach((ch, i) => {
+      const k = i < a ? near(i) : i >= t.length - b ? near(old.length - (t.length - i)) : near(Math.max(0, a - 1));
+      const ink = k ? k.join(' ') : '';
+      if (runs.at(-1)?.[1] === ink) runs.at(-1)[0] += ch; else runs.push([ch, ink]);
+    });
+    return runs.length > 1 ? runs.map(([x, k]) => [x, k ? k.split(' ').map(Number) : null]) : null;
+  }
   /** Echo `el` (an element or HTML) into page `host` under its overlays: after the page image, its rasters and the
    * echo drawn before it, so tints, highlights and marks stay over the echoed row. */
   function pdfUnder(host, el) {
@@ -13747,7 +13830,7 @@
     if (set[ti]) pdfPainted.push({ page: pg, x0: set[ti][0], t: w[2], d: w[4], end: set[ti][1] });
     const laidOut = { t: bt, d: bb, x0: l, typed: [], moved: set.flatMap(([a], j) => { const v = j === ti ? w : src(j); return v ? [{ from: v, dx: a - v[1], dy: 0 }] : []; }) };
     const words = set.map(([a, b, t], j) => { const v = src(j), moved = v && v !== row[k] && v[5] === t && Math.abs(v[3] - v[1] - (b - a)) < 0.01;
-      return `<i style="${moved ? '' : own}left:${(a - l) / (r - l) * 100}%;width:${(b - a) / (r - l) * 100}%">${moved ? `<span style="visibility:hidden">${escape(t)}</span>` : (() => { const own = pdfOwns(ctx, f, t), wf = pdfWordFont(ctx, f, t, size); ctx.font = wf; const m = ctx.measureText(t).width; ctx.font = `${style}${size}px ${font}`; return `<span style="transform:scaleX(${(b - a) / Math.max(0.1, m)})${own ? '' : `;font:${f.fb ?? ''}${size * (f.xs ?? 1) * px}px/1 ${PDF_ECHO_FONT}`}">${escape(t)}</span>`; })()}</i>`; }).join('');
+      return `<i style="${moved ? '' : own}left:${(a - l) / (r - l) * 100}%;width:${(b - a) / (r - l) * 100}%">${moved ? `<span style="visibility:hidden">${escape(t)}</span>` : (() => { const own = pdfOwns(ctx, f, t), wf = pdfWordFont(ctx, f, t, size); ctx.font = wf; const m = ctx.measureText(t).width; ctx.font = `${style}${size}px ${font}`; const runs = pdfInkRuns(img, j === ti ? w : v ?? w, t); return `<span style="transform:scaleX(${(b - a) / Math.max(0.1, m)})${own ? '' : `;font:${f.fb ?? ''}${size * (f.xs ?? 1) * px}px/1 ${PDF_ECHO_FONT}`}">${runs ? runs.map(([x, k]) => (k ? `<b style="font:inherit;color:${pdfRgb(k)}">${escape(x)}</b>` : escape(x))).join('') : escape(t)}</span>`; })()}</i>`; }).join('');
     const hue = pdfColours(img, l - 12, bt, r + 12, bb);
     const sp = pdfUnder(img.parentElement, `<span class="pdf-echo" style="left:${l / pw * 100}%;top:${bt / ph * 100}%;width:${(r - l + 1) / pw * 100}%;height:${hh / ph * 100}%;font:${style}${size * px}px/1 ${font};background:${pdfRgb(hue?.paper)};color:${pdfRgb(hue?.ink, '#000')}"><canvas class="pdf-echo-px"></canvas>${words}</span>`);
     // the moved words as the page's pixels, drawn now on a canvas under the typed text: a CSS background of the page
@@ -13801,17 +13884,19 @@
     return xs;
   }
   /** The caret's edits in turn: each sees the text the one before left. One runs at once while none waits. */
+  // a step that never settles (a server that does not answer) holds the keys after it 5 s at most, never for good
   let pdfTypeChain = Promise.resolve(), pdfQueued_ = 0;
+  const pdfBounded = (r) => Promise.race([r, new Promise((ok) => setTimeout(ok, 5000))]);
   const pdfQueue = (f) => {
     const warn = (e) => console.warn('pdf typing', e), done = () => { pdfQueued_--; };
     if (!pdfQueued_) {
       let r;
       try { r = f(); } catch (e) { warn(e); }
-      if (r?.then) { pdfQueued_++; pdfTypeChain = r.catch(warn).finally(done); }
+      if (r?.then) { pdfQueued_++; pdfTypeChain = pdfBounded(r.catch(warn)).finally(done); }
       return;
     }
     pdfQueued_++;
-    pdfTypeChain = pdfTypeChain.then(f).catch(warn).finally(done);
+    pdfTypeChain = pdfTypeChain.then(() => pdfBounded(f())).catch(warn).finally(done);
   };
   /** An edit at the caret: `plan(text, at, fresh)` gives `[from, to, body, caret]` (PE.key's) or why it makes none.
    * PE.checked passes it on the text drawn and again on the text written: it never changes the source's structure
@@ -13898,7 +13983,7 @@
       e.preventDefault();
       // a toggle takes its own command off again (Ctrl+B on bold text)
       const edit = pdfSelTake(pdfSel, (span, text) => keyed(text, span[0], span[1]), act.kind === 'wrap' ? { drop: `\\${act.cmd}` } : {});
-      if (edit) { pdfSelOff(); pdfEdit(() => edit); }
+      if (edit) { pdfSelOff(); pdfEdit(pdfOnce(edit)); }
       return;
     }
     if (!pdfCaret || e.isComposing) return;
@@ -14238,6 +14323,16 @@
     if (c?.made) pdfQueue(() => { if (pdfCaret === c) { pdfCaretOff(); pdfTypeIn.blur(); } if (c.view === 'pdf') pdfRebuild(true); });
   }
   pdfTypeIn.addEventListener('input', (e) => { if (!e.isComposing) pdfTaken(); });
+  // a paste: over a page selection it replaces the selection (no key took it), else it types at the caret
+  pdfTypeIn.addEventListener('paste', (e) => {
+    const t = e.clipboardData?.getData('text/plain')?.replace(/\r\n?/g, '\n');
+    if (!t) return;
+    e.preventDefault();
+    if (pdfSel) pdfSelErase();
+    if (!pdfCaret) return;
+    pdfTypeIn.value = t;
+    pdfTaken();
+  });
   /** Math at the Type caret: inline (the convention's delimiters), display or align* (with amsmath); in math already it does nothing. */
   function typeMath(kind) {
     if (!pdfCaret) return toast('Click on a word first: the formula goes in at the caret');

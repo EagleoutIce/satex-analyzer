@@ -582,16 +582,33 @@ async function selectScenario(p, sc) {
   const text0 = await p.eval(`satexHealth().text`);
   await p.drv.act({ mark: 'builds' });
   const y = (w) => (w[1] + w[3]) / 2;
-  await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a[0] + 1, y: y(a) });
-  await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: a[0] + 1, y: y(a), button: 'left', clickCount: 1 });
-  for (let i = 1; i <= 6; i++) await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a[0] + 1 + (b[2] - 1 - a[0] - 1) * i / 6, y: y(a) + (y(b) - y(a)) * i / 6, button: 'left', buttons: 1 });
-  await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b[2] - 1, y: y(b), button: 'left', clickCount: 1 });
+  // `how`: a drag from `from` to `to` (the default), a double or triple click on `from` as a hand gives them (the
+  // presses counted up), or a click before `from` and Shift+→ over its letters
+  const how = sc.how ?? 'drag', mx = (a[0] + a[2]) / 2;
+  // `type`: the PDF's Type mode on, where a click places a caret
+  if (sc.type && await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') { await p.eval(`document.getElementById('pdf-type').click()`); await sleep(300); }
+  if (how === 'dbl' || how === 'triple') {
+    await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: y(a) });
+    for (let n = 1; n <= (how === 'dbl' ? 2 : 3); n++) for (const type of ['mousePressed', 'mouseReleased']) { await p.s('Input.dispatchMouseEvent', { type, x: mx, y: y(a), button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: n }); await sleep(30); }
+  } else if (how === 'shift') {
+    for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: a[0] + 0.5, y: y(a), button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+    await sleep(200);
+    for (let i = 0; i < sc.shift; i++) for (const type of ['rawKeyDown', 'keyUp']) await p.s('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39, modifiers: 8 });
+  } else {
+    await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a[0] + 1, y: y(a) });
+    await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: a[0] + 1, y: y(a), button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 6; i++) await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a[0] + 1 + (b[2] - 1 - a[0] - 1) * i / 6, y: y(a) + (y(b) - y(a)) * i / 6, button: 'left', buttons: 1 });
+    await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b[2] - 1, y: y(b), button: 'left', clickCount: 1 });
+  }
   await sleep(150);
   const bands = await p.eval(`document.querySelectorAll('#play-pdf .pdf-sel').length`);
   if (!bands) { res.fails.push('drag: no selection drawn'); await shot(p, res, 'nosel'); return res; }
   // the text the selection should take, as the source spells it
-  const [s0, s1] = sc.span(text0), want = sc.refused ? text0 : text0.slice(0, s0) + (sc.keys ?? []).filter((k) => k.length === 1).join('') + text0.slice(s1);
-  for (const k of sc.keys ?? ['Backspace']) await p.key(k);
+  const typed = (sc.keys ?? []).filter((k) => k.length === 1).join('') + (sc.paste ?? '');
+  const [s0, s1] = sc.span(text0), want = sc.refused ? text0 : text0.slice(0, s0) + typed + text0.slice(s1);
+  for (const k of sc.keys ?? (sc.paste ? [] : ['Backspace'])) await p.key(k);
+  // a paste as the browser gives one: a paste event with the text on the focused element
+  if (sc.paste) await p.eval(`(() => { const d = new DataTransfer(); d.setData('text/plain', ${J(sc.paste)}); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
   // painted over at once: the selected words' middles show the patch (white) before any build
   await sleep(120);
   const painted = await p.eval(`document.querySelectorAll('#play-pdf .pdf-erased').length`);
@@ -602,10 +619,32 @@ async function selectScenario(p, sc) {
   const d0 = [...want].findIndex((c, i) => c !== text1[i]), d = d0 < 0 ? want.length : d0;
   if (text1 !== want) res.fails.push(`source: want ${J(want.slice(d - 20, d + 20))}, got ${J(text1.slice(d - 20, d + 20))} at ${d} (toast: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)})`);
   if (sc.refused) { const t = await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`); if (!/Not typed here/.test(t)) res.fails.push(`no refusal note (toast: ${t})`); return res; }
+  // nothing stuck: one more key lands right after what the edit wrote
+  const at = s0 + typed.length;
+  let now = want;
+  if (!sc.noAgain) {
+    await sleep(150);
+    await p.key('Q');
+    await sleep(250);
+    now = want.slice(0, at) + 'Q' + want.slice(at);
+    const t2 = await p.eval(`satexHealth().text`);
+    if (t2 !== now) res.fails.push(`a second key: want ${J(now.slice(at - 15, at + 15))}, got ${J(t2.slice(at - 15, at + 15))}`);
+  }
   const ok = await settle(p);
   if (!ok) res.fails.push('settle: not settled');
   const words = await p.eval(`satexPdfWords().map((w) => w[5]).join(' ')`);
   for (const g of sc.gone ?? []) if (words.includes(g)) res.fails.push(`"${g}" still set after the rebuild`);
+  // and the source edited at the same place afterwards keeps that edit: no PDF edit is replayed over it
+  if (!sc.noAgain) {
+    await p.eval(`(() => { const v = document.querySelector('#play-editor .cm-editor').satexView; v.dispatch({ changes: { from: ${at}, insert: 'W' }, userEvent: 'input.type' }); })()`);
+    const want3 = now.slice(0, at) + 'W' + now.slice(at);
+    await sleep(1500);
+    const t3 = await p.eval(`satexHealth().text`);
+    if (t3 !== want3) res.fails.push(`a source edit after it did not stick: want ${J(want3.slice(at - 15, at + 15))}, got ${J(t3.slice(at - 15, at + 15))}`);
+    await settle(p);
+    const t4 = await p.eval(`satexHealth().text`);
+    if (t4 !== want3) res.fails.push(`a source edit undone by the rebuild: got ${J(t4.slice(at - 15, at + 15))}`);
+  }
   if (res.fails.length) await shot(p, res, 'final');
   return res;
 }

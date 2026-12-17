@@ -9,6 +9,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Playground
 
+- `fix` **Typing over a selection.** Words in commands, paste and triple-click replace the selection.
+- `fix` **Edit colors.** Text typed since the last build keeps its link or text color.
 - `fix` **Local files safe.** `satex gui` refuses chunked uploads, dangling links and deleting through a link.
 - `fix` **Feature model buttons.** A `fm feature` preset alone shows them; ungrouped children say "no group".
 - `fix` **Clicks while typing.** A click on text typed since the last build lands in that text.
@@ -22,6 +24,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Drawing editor.** TikZpingus and other macro-drawn pictures open with their shapes.
 - `fix` **Style questions.** At most one per visit, and "Never ask" means never.
 - `fix` **Key families.** `\pgfkeys{/demo/.cd,…}` no longer shows up as a glossary entry.
+- `feat` **Link targets.** Alt+click edits a link's text, "Edit link target…" its URL.
 - `feat` **Library search.** `/search/` finds installed commands, environments, keys and manual text, typos too.
 - `feat` **Color choices.** A new color goes here only, redefines the named color, or becomes a named color.
 - `feat` **Pingu previews.** Completion of a `\pingu` key shows the pingu wearing it.

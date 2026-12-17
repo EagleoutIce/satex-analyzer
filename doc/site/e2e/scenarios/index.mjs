@@ -6,6 +6,7 @@ import titles from './titles-footnotes.mjs';
 import math from './math.mjs';
 import clicks from './clicks.mjs';
 import select from './select.mjs';
+import edits from './edits.mjs';
 import tints from './tints-typeset.mjs';
 import widgets from './widgets.mjs';
 import completion from './completion.mjs';
@@ -33,7 +34,7 @@ import swap from './swap.mjs';
 import menus from './menus.mjs';
 import tsClicks from './typeset-clicks.mjs';
 
-const AREAS = { 'typing-pdf': typingPdf, 'titles-footnotes': titles, math, clicks, select, 'tints-typeset': tints, widgets,
+const AREAS = { 'typing-pdf': typingPdf, 'titles-footnotes': titles, math, clicks, select, edits, 'tints-typeset': tints, widgets,
   completion, 'double-click': dbl, 'footer-blank': foot, 'echo-paragraphs': newpara, 'follow-highlight': follow,
   'dark-mode': dark, 'tikz-actions': tikz, refactor, 'crash-recovery': crash, editor, fuzz, sync, scratch, 'cold-start': cold, insert, robust, draw, landing, user, big, swap, menus, 'typeset-clicks': tsClicks, generated };
 
@@ -42,7 +43,8 @@ export const SCENARIOS = Object.entries(AREAS).flatMap(([area, list]) => list.ma
 export const TIERS = {
   quick: ['title-human', 'prose-burst', 'caption', 'pagebreak', 'fz-thanks-mark', 'click-footnote', 'click-macro-start',
     'math-display-preview', 'select-backspace', 'tint-bang', 'tint-hello', 'col-align', 'forest-child', 'tc-src-ref', 'dbl-pdf-tikz',
-    'plain-before-number', 'click-date-thesis', 'newpara-pdf', 'newpara-ts', 'after-macro-pdf', 'gutter-marker', 'close-untouched-page', 'close-edited-x'],
+    'plain-before-number', 'click-date-thesis', 'newpara-pdf', 'newpara-ts', 'after-macro-pdf', 'gutter-marker', 'close-untouched-page', 'close-edited-x',
+    ...edits.map((sc) => sc.name)],
   perf: ['prose-burst', 'title-human', 'caption', 'burst-3rows', 'math-burst', 'bold', 'cold-first-findings', 'book-300-pages'],
 };
 
