@@ -1601,3 +1601,22 @@ fn a_warm_engine_dies_with_its_reaper() {
     }
     assert!(!alive(), "the engine {engine} outlived its reaper");
 }
+
+/// Intuition: a tool that fails is an error of the build, said where every output shows it, and it
+/// runs again next build: a `.bib` Biber cannot read names Biber's own error. Pins: Biber's exit
+/// status was ignored, so a broken `.bib` gave an empty bibliography and no finding (2026-12-17).
+#[test]
+fn a_failing_tool_is_an_error_of_the_build() {
+    let tools = ["pdflatex", "biber"];
+    if !crate::support::installed() || tools.iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-toolfail"));
+    let doc = "\\documentclass{article}\n\\usepackage{biblatex}\n\\addbibresource{refs.bib}\n\
+               \\begin{document}\n\\cite{knuth}\n\\printbibliography\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    std::fs::write(dir.join("refs.bib"), "@book{knuth,\n title = {No end\n").unwrap();
+    let (rows, said) = satex_build(&dir, "doc.tex");
+    let failed = rows.iter().find(|r| r["message"].as_str().is_some_and(|m| m.starts_with("biber failed")));
+    assert!(failed.is_some_and(|r| r["severity"] == "error"), "{rows:?}\n{said}");
+}

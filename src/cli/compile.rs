@@ -943,7 +943,7 @@ fn own(
     };
     let board = Board::new();
     // a changed .bib reruns BibTeX first: its new .bbl is a changed input
-    let mut tooled = tools(job, dir, at, &keep)?;
+    let (mut tooled, mut tool_failures) = tools(job, dir, at, &keep)?;
     let done = keep.join(format!("{job}.done"));
     // a pass reads the same from the format as from the preamble: the format is no part of the key
     let way = format!("{:016x}", format_way());
@@ -954,7 +954,7 @@ fn own(
         board.tell("done", &format!("up to date, nothing it reads changed ({secs:.2} s)"));
         let read = std::fs::read_to_string(&done).is_ok_and(|key| key.contains(".fmt\t"));
         let dumped = dump.filter(|_| read).map(|d| d.said()).unwrap_or_default();
-        return Ok((std::os::unix::process::ExitStatusExt::from_raw(raw), dumped));
+        return Ok((std::os::unix::process::ExitStatusExt::from_raw(raw), said_by_tools(dumped, &tool_failures)));
     }
     let _ = std::fs::remove_file(&done);
     // kpathsea's databases and search path, asked while the passes run
@@ -1052,7 +1052,9 @@ fn own(
         followed.finish();
         stats.push(super::board::pass_ended(formatted));
         status = Some(ran_pass?);
-        tooled = tools(job, dir, at, &keep)?;
+        let failures;
+        (tooled, failures) = tools(job, dir, at, &keep)?;
+        tool_failures = failures;
         // an extern made now leaves its page in this pass's PDF: one more pass drops it
         let mut extracted = false;
         for (args, script, extern_) in crate::plugins::memoize::extractions(job, at).into_iter().filter(|_| memoize) {
@@ -1164,7 +1166,16 @@ fn own(
             }
         }
     }
-    Ok((status, dumped))
+    Ok((status, said_by_tools(dumped, &tool_failures)))
+}
+
+/// The build's own messages with each tool failure as an error of TeX's form (`! …`): a missing
+/// Biber or a broken `.bib` is a finding of the build, in every output format.
+fn said_by_tools(mut said: String, failures: &[String]) -> String {
+    for f in failures {
+        said.push_str(&format!("\n! {f}.\n"));
+    }
+    said
 }
 
 #[cfg(target_os = "linux")]
@@ -1421,7 +1432,9 @@ struct Tool {
 /// nomencl's makeindex, makeglossaries and bib2gls. Each runs where its input changed since it last
 /// ran or its output is missing. They read different files and write different ones, so the ones
 /// due run at once; their output is shown after, in this order.
-fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<Vec<String>, String> {
+/// What ran, and each tool's failure (missing, or a non-zero exit) as a message of the build: the
+/// failed tool's stamp is not written, so it runs again next build.
+fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let read = |name: &str| std::fs::read_to_string(at.join(name)).unwrap_or_default();
     let text = |ext: &str| read(&format!("{job}.{ext}"));
     let bib = |names: &mut dyn Iterator<Item = &str>| -> String {
@@ -1500,14 +1513,14 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<Vec<String>, S
             (t, stamp, hash, missing, stale)
         })
         .collect();
-    let ran: Vec<Result<Vec<u8>, String>> = std::thread::scope(|scope| {
+    let ran: Vec<Result<(Vec<u8>, Option<String>), String>> = std::thread::scope(|scope| {
         let started: Vec<_> = (due.iter().filter(|d| d.4))
             .map(|(t, ..)| scope.spawn(move || quiet_run(&t.program, &t.args, at)))
             .collect();
         started.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a tool's thread failed".into()))).collect()
     });
     let mut ran = ran.into_iter();
-    let mut did = Vec::new();
+    let (mut did, mut failed) = (Vec::new(), Vec::new());
     for (t, stamp, hash, missing, stale) in due {
         let name = match t.output.strip_prefix(job).is_some_and(|r| r.starts_with('.')) {
             true => t.program.clone(),
@@ -1517,20 +1530,33 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<Vec<String>, S
             did.push(format!("{name} skipped (unchanged)"));
             continue;
         }
-        let output = ran.next().unwrap_or_else(|| Err(format!("{} did not run", t.program)))?;
+        let (output, failure) = match ran.next().unwrap_or_else(|| Err(format!("{} did not run", t.program))) {
+            Ok(out) => out,
+            Err(e) => {
+                did.push(format!("{name} could not run"));
+                failed.push(e);
+                continue;
+            }
+        };
         super::board::feed(&output);
         let board = Board::new();
         if !(board.tty && (QUIET.get() || super::board::screen())) {
             super::board::echo(&output);
         }
+        if let Some(why) = failure {
+            did.push(format!("{name} failed"));
+            failed.push(why);
+            continue;
+        }
         std::fs::write(&stamp, hash).map_err(|e| format!("{}: {e}", stamp.display()))?;
         did.push(format!("{name} ran ({})", if missing { "first" } else { "input changed" }));
     }
-    Ok(did)
+    Ok((did, failed))
 }
 
-/// `program args` in `dir` with its output kept, not shown: for tools that run side by side.
-fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Vec<u8>, String> {
+/// `program args` in `dir` with its output kept, not shown: for tools that run side by side. With
+/// it, why the tool failed when it exited non-zero: its first line that says error, else its last.
+fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<(Vec<u8>, Option<String>), String> {
     let out = Command::new(program)
         .args(args)
         .current_dir(dir)
@@ -1538,14 +1564,21 @@ fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Vec<u8>, Stri
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => format!("{program} not found: is a TeX distribution on the PATH?"),
+            std::io::ErrorKind::NotFound => format!("{program} is not installed or not on the PATH"),
             _ => format!("cannot run {program}: {e}"),
         })?;
     let board = Board::new();
     if !(board.tty && (QUIET.get() || super::board::screen())) {
         board.note(&format!("$ {program} {}", args.join(" ")));
     }
-    Ok([out.stdout, out.stderr].concat())
+    let text = [out.stdout, out.stderr].concat();
+    let failure = (!out.status.success()).then(|| {
+        let said = String::from_utf8_lossy(&text);
+        let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let why = lines.iter().find(|l| l.to_lowercase().contains("error")).or(lines.last()).copied().unwrap_or("");
+        format!("{program} failed ({}): {why}", out.status.code().map_or("killed".into(), |c| format!("exit {c}")))
+    });
+    Ok((text, failure))
 }
 
 pub fn hash(bytes: &[u8]) -> u64 {
