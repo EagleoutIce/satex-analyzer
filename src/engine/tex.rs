@@ -2261,6 +2261,9 @@ pub struct LineRead {
     pub skipped: u128,
 }
 
+/// The text of the [`Directive`] a character of category 15 leaves: no comment can spell it.
+pub const INVALID_CHAR: &str = "\u{1}invalid";
+
 /// A comment `%\satex@<kind><text>`: TeX skips it, satex runs it where it
 /// stands. `text` is the rest of the comment after `\satex@`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -3039,7 +3042,12 @@ impl Mouth {
                 return Some(Token::new(Tok::Chr(c, Catcode::Other), span));
             }
             match cat {
-                Catcode::Ignored | Catcode::Invalid => continue,
+                Catcode::Ignored => continue,
+                // tex.web § 346: skipped, after an error the machine raises where it runs the directives
+                Catcode::Invalid => {
+                    self.directives.push(Directive::new(span, INVALID_CHAR.into()));
+                    continue;
+                }
                 Catcode::Comment => {
                     self.reading.comment = Some(span.col);
                     let start = self.pos;

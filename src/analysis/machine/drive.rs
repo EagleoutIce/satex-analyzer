@@ -237,7 +237,8 @@ impl<'a> Machine<'a> {
             || self.halted
             || self.out.exhausted
             || !read
-            || !crate::plugins::discovery::is_document(source)
+            // an empty main file is run as a document too: TeX aborts on it the same way
+            || !(crate::plugins::discovery::is_document(source) || source.trim().is_empty())
         {
             return;
         }

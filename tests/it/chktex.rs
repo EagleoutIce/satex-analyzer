@@ -2312,3 +2312,33 @@ fn a_missing_graphic_hides_no_other_error_of_its_line() {
     let found = findings(&analysis, "raised-error");
     assert!(found.iter().any(|m| m.contains("widht undefined")), "{found:?}");
 }
+
+/// Intuition: web2c skips a UTF-8 byte order mark at a file's start, so the class line after it
+/// is the first command. Pins: a BOM file got a false `Missing \begin{document}` (2026-12-17).
+#[test]
+fn a_byte_order_mark_is_no_text() {
+    let doc = "\u{feff}\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n";
+    let Some(analysis) = latex_file("bom.tex", doc) else { return };
+    assert_eq!(findings(&analysis, "raised-error"), Vec::<String>::new());
+}
+
+/// Intuition: a character of category 15 is skipped after TeX's error (tex.web § 346).
+/// Soundness: pdflatex stops there, so satex must say so. Pins: a NUL byte in a text line and a
+/// `^^?` were silent (2026-12-17).
+#[test]
+fn an_invalid_character_is_reported() {
+    for line in ["A\u{0}B", "\\catcode127=15 C^^?D"] {
+        let doc = format!("\\documentclass{{article}}\n\\begin{{document}}\n{line}\n\\end{{document}}\n");
+        let Some(analysis) = latex_file("invalid.tex", &doc) else { return };
+        let found = findings(&analysis, "raised-error");
+        assert!(found.iter().any(|m| m.contains("invalid character")), "{line}: {found:?}");
+    }
+}
+
+/// Intuition: TeX reads an empty main file to its end and aborts with no legal `\end`.
+/// Pins: `satex lint -f empty.tex` said "no findings" (2026-12-17).
+#[test]
+fn an_empty_main_file_has_no_legal_end() {
+    let Some(analysis) = latex_file("empty.tex", "") else { return };
+    assert!(!findings(&analysis, "missing-end").is_empty());
+}

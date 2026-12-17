@@ -33,11 +33,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### Analysis
 
 - `fix` **Tagged documents.** `tagpdf` no longer gets a false "sequence misused" error.
+- `fix` **Odd input files.** A byte order mark is skipped, and invalid characters and empty main files are reported.
 
 ### Lints
 
 - `fix` **Hidden errors.** A missing graphic no longer hides a misspelled key on its line.
-
 
 ## v0.2.9 (2026-12-16)
 

@@ -45,8 +45,10 @@ pub fn with<R>(encoding: Encoding, f: impl FnOnce() -> R) -> R {
 const REPLACEMENT: char = '\u{FFFD}';
 
 /// A file's bytes as the characters the engine reads, with the count of
-/// bytes that were no UTF-8.
+/// bytes that were no UTF-8. A UTF-8 byte order mark at the start is no text: web2c's
+/// `input_line` skips it (texmfmp.c), so `\documentclass` after it is the first command.
 pub fn decode_counted(bytes: &[u8]) -> (String, usize) {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     if encoding() == Encoding::Bytes {
         return (as_bytes(bytes), 0);
     }
@@ -83,6 +85,7 @@ pub fn decode(bytes: &[u8]) -> String {
 /// Text already held as UTF-8 — a document read before the encoding was
 /// settled, or an editor's buffer — as the characters the engine reads.
 pub fn recode(text: &str) -> Cow<'_, str> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match encoding() {
         Encoding::Utf8 => Cow::Borrowed(text),
         Encoding::Bytes => Cow::Owned(as_bytes(text.as_bytes())),
