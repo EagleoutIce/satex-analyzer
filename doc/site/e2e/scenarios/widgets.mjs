@@ -37,6 +37,10 @@ export default [
   { kind: 'tableops', name: 'table-row-insert', source: TABLE3, example: 'hello.tex', word: is('Delta'), act: { what: 'row', act: 'insert', at: 2, between: [is('Delta'), is('Eta')] }, shot: true,
     want: /Delta & Eps & Zeta \\\\\n\s*&\s*&\s*\\\\\n\s*Eta/,
     steps: 'the same table; the pointer walks from Delta left along the line between rows 2 and 3 to its + in the gutter and clicks it: an empty row between Delta and Eta' },
+  // J21: the new row went above the header's \midrule, which then ruled off the blank row
+  { kind: 'tableops', name: 'table-row-insert-rule', source: TABLEX, example: 'hello.tex', word: is('Name'), act: { what: 'row', act: 'insert', at: 1, between: [is('Name'), is('Alpha')] },
+    want: /Cost \\\\\n\s*\\midrule\n\s*&\s*&\s*\\\\\n\s*Alpha/,
+    steps: 'booktabs: the + between the header and Alpha: the empty row goes under the header\'s \\midrule' },
   { kind: 'tableops', name: 'table-row-delete', source: TABLE3, example: 'hello.tex', word: is('Eps'), act: { what: 'row', k: 1, act: 'delete', at: 1 },
     want: /\\hline\s*Alpha[^]*\\\\\s*\\hline\s*Eta & Theta & Iota/,
     steps: 'the same table; the pointer walks from Eps to its row\'s × left of the table and clicks it: the Delta row goes, the rules stay' },

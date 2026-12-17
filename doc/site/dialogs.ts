@@ -999,8 +999,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const rule = at === s.rows.length && s.rows.length && !s.rows.at(-1)!.end;
       if (rule) s.rows.at(-1)!.end = '\\\\';
       s.rows.splice(at, 0, { before: [], inline: false, cells: s.cols.map(blank), end: '\\\\', comment: '', raw: '' });
-      // a rule that opened the table stays on top
-      if (at === 0 && s.rows[1]?.before.length) { s.rows[0].before = s.rows[1].before.filter((x) => x === '\\toprule' || x === '\\hline'); s.rows[1].before = s.rows[1].before.filter((x) => !s.rows[0].before.includes(x)); }
+      // a rule ends the row above it (`\toprule` the table's top): it stays there, above the new row
+      if (s.rows[at + 1]?.before.length) [s.rows[at].before, s.rows[at + 1].before] = [s.rows[at + 1].before, []];
     },
     deleteRows(s: Tbl, r0: number, r1: number) {
       if (r1 - r0 + 1 >= s.rows.length) return false;

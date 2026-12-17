@@ -87,6 +87,9 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Placement card.** A key list such as tcolorbox's `[title=Hi]` is no longer edited as float placement.
 - `fix` **Option hovers.** Options a package declares as keys, such as hyperref's `colorlinks` or xcolor's `dvipsnames`, show where they are declared.
 - `fix` **No lost edits.** `satex gui` never saves over a file another program changed on disk.
+- `fix` **Table rows.** A row added under a header goes below its rule.
+- `fix` **Colour packages.** Colouring text no longer adds `color` when xcolor or TikZ is loaded.
+- `fix` **Hover after a jump.** A Ctrl+click into another file no longer fails on a stale hover.
 
 
 ## v0.2.9 (2026-12-16)
