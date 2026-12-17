@@ -673,8 +673,11 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
         let label = if v.now.is_some() { "last " } else { "" };
         Span::styled(format!("  {label}{} {} {}", h[2], g.dot, &h[0][..5.min(h[0].len())]), th.dim)
     });
-    let state = Line::from([Some(state), took].into_iter().flatten().collect::<Vec<_>>());
     let title = Line::from(vec![Span::styled("satex compile ", th.accent), Span::styled(v.doc.clone(), th.bold)]);
+    // the time yields to the title on a narrow screen
+    let room = usize::from(head.width).saturating_sub(title.width() + state.width() + 1);
+    let took = took.filter(|t| t.width() <= room);
+    let state = Line::from([Some(state), took].into_iter().flatten().collect::<Vec<_>>());
     let [left, right] =
         Layout::horizontal([Constraint::Min(0), Constraint::Length(state.width() as u16 + 1)]).areas(head);
     f.render_widget(Paragraph::new(title), left);

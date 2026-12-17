@@ -175,3 +175,4 @@ X003 foreign-read
 X004 runnable-write
 # released v0.2.8: the 164 numbered lines above never change (fnv 30e93a145daa3df8)
 # released v0.2.9: the 164 numbered lines above never change (fnv 30e93a145daa3df8)
+C076 pdf-string-drops

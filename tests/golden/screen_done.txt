@@ -1,4 +1,4 @@
-satex compile thesis.tex                                                                   ✗ 1 error
+satex compile thesis.tex                                                   ✗ 1 error  3.10 s · 12:00
 pdflatex via satex · preamble format: used · ~2 passes (max 4) · warm engine · memoize: 3 pictures
 
  ✓ thesis.pdf  9 pages  117.2 KiB

@@ -566,7 +566,7 @@ fn every_glyph_of_the_math_fonts_has_a_character() {
 }
 
 /// XeTeX opens a font it finds by name through fontconfig (`"DejaVu Serif"`), and its OpenType
-/// tables are known as for a `[file]` one. Expected values: `xetex` (TeX Live 2026) prints 5, 2. Pins every such font's tables being unknown: fontspec's
+/// tables are known as for a `[file]` one. `xetex` prints the installed font's script count and 2. Pins every such font's tables being unknown: fontspec's
 /// OpenType checks went unknown into the font's NFSS name, and `\setmainfont{DejaVu Serif}`
 /// raised "Missing \begin{document}" (2026-12-17).
 #[test]
@@ -579,5 +579,7 @@ fn xetex_opens_a_font_fontconfig_finds_by_name() {
         r#"\font\a="DejaVu Serif" at 10pt
         \edef\out{\the\XeTeXOTcountscripts\a,\the\XeTeXfonttype\a}"#,
     );
-    assert_eq!(out, "5,2");
+    // the script count is the installed DejaVu's (5 in TeX Live 2026's machines, 4 in older ones): known, not unknown
+    let (scripts, kind) = out.split_once(',').unwrap_or_default();
+    assert!(scripts.parse::<u32>().is_ok_and(|n| n > 0) && kind == "2", "{out}");
 }
