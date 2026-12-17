@@ -1418,6 +1418,18 @@ pub struct DocsConfig {
     pub usage_blocks: Vec<String>,
     /// The headings and list items (without their backslash) whose label is one command they document, `\subsection{\cs{x}}`.
     pub labels: Vec<String>,
+    /// The commands (without their backslash) that document a key, with the group that names it: `\showkeyexplain{hat}` 1,
+    /// `\subkeyexplain{hat}{hat ribbon}` 2. An optional argument before the groups is the key's path.
+    pub key_commands: BTreeMap<String, usize>,
+    /// The environments that declare what the prose after them documents, KOMA-Script's `\begin{Declaration}`.
+    pub declaration_environments: Vec<String>,
+    /// The commands in such a declaration that name what it documents, with its kind: `option`, `command` or `environment`.
+    pub declaration_commands: BTreeMap<String, String>,
+    /// The first header cells of tables that document one option or key per row, its prose in the last cell (fancyqr).
+    pub option_tables: Vec<String>,
+    /// The commands (without their backslash) that declare an option in a documented source's code: the comment
+    /// paragraph above its code block documents it (`\DeclareOption{a4paper}` in classes.dtx).
+    pub option_declarers: Vec<String>,
     /// The manuals of the engine's primitives, first first: folders of the TeX installation's root.
     pub engine_manuals: Vec<String>,
     /// Also read the package's own `.sty` comments. Not supported yet: it changes nothing.
@@ -1444,6 +1456,21 @@ impl Default for DocsConfig {
                 .into(),
             usage_blocks: list(&["desc"]),
             labels: list(&["item", "section", "subsection", "subsubsection"]),
+            key_commands: [("showkeyexplain", 1), ("subkeyexplain", 2), ("keyexplain", 1)]
+                .map(|(a, b)| (a.to_string(), b))
+                .into(),
+            declaration_environments: list(&["Declaration"]),
+            declaration_commands: [
+                ("Option", "option"),
+                ("OptionVName", "option"),
+                ("OptionValue", "option"),
+                ("Macro", "command"),
+                ("Environment", "environment"),
+            ]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .into(),
+            option_tables: list(&["Option", "Key"]),
+            option_declarers: list(&["DeclareOption", "DeclareBoolOption", "DeclareStringOption"]),
             engine_manuals: list(&["doc/pdftex/manual", "doc/etex/base", "doc/plain/texbytopic"]),
             inline: false,
         }

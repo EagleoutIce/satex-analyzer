@@ -42,6 +42,12 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Hidden errors.** A missing graphic no longer hides a misspelled key on its line.
 - `fix` **Package suggestions.** A fix offers only a package that defines the name, never pdfpages for everything.
 
+### VS Code
+
+- `fix` **No fold markers.** A key's hover no longer shows `#region` comments as its text.
+- `feat` **Option docs.** Hover on a package option or key shows its manual: graphicx, KOMA-Script, the standard classes, TikZpingus.
+
+
 ## v0.2.9 (2026-12-16)
 
 ### Playground

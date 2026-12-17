@@ -36,6 +36,11 @@ pub fn above(source: &str, line: usize) -> Option<DocComment> {
     while i > 0 {
         let Some(text) = comment(i - 1) else { break };
         let text = text.trim_start_matches('%').trim_end();
+        // an editor's fold marker (`#region wings-wave`, `#endregion`) says nothing of the code
+        if ["#region", "#endregion"].iter().any(|m| text.trim_start().starts_with(m)) {
+            i -= 1;
+            continue;
+        }
         // A rule above text already read closes the block: what stands above it heads a section.
         if is_rule(text) && block.iter().any(|l| !l.is_empty() && !is_rule(l)) {
             break;
@@ -233,6 +238,15 @@ fn param(line: &str) -> Option<(u8, String)> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Fold markers an editor writes into comments (`#region`) are no documentation. Pins the
+    /// tikzpingus key hover that showed `#endregion #region wings-wave` as the key's text (2026-12-17).
+    #[test]
+    fn fold_markers_are_no_documentation() {
+        let src = "% #endregion\n% #region wings-wave\n\\def\\x{}\n% #region\n% Sets the hat.\n\\def\\y{}\n";
+        assert!(super::above(src, 3).is_none());
+        assert_eq!(super::above(src, 6).map(|d| d.text).as_deref(), Some("Sets the hat."));
+    }
 
     /// url.sty documents its commands in its header's usage table: a name,
     /// its usage, and text in a column that continues on the lines below.

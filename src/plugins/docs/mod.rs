@@ -101,15 +101,24 @@ impl Dirs {
     }
 
     fn files(&self, config: &DocsConfig) -> Vec<PathBuf> {
+        let listed = |d: &Path| -> Vec<PathBuf> {
+            std::fs::read_dir(d).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())).collect()
+        };
+        // and one folder down: KOMA-Script keeps its guide's sources in `source/latex/koma-script/doc`
         let mut out: Vec<PathBuf> = [&self.source, &self.doc]
             .into_iter()
             .flatten()
-            .filter_map(|d| std::fs::read_dir(d).ok())
-            .flatten()
-            .filter_map(|e| e.ok().map(|e| e.path()))
+            .flat_map(|d| listed(d))
+            .flat_map(|p| if p.is_dir() { listed(&p) } else { vec![p] })
             .filter(|p| p.extension().is_some_and(|e| config.extensions.iter().any(|m| e == m.as_str())) && p.is_file())
             .collect();
-        out.sort();
+        // a translation (`common-fontsize-de.tex`) after the English text, whose entry the first found makes
+        let translated = |p: &PathBuf| {
+            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            stem.rsplit_once('-')
+                .is_some_and(|(_, l)| l.len() == 2 && l != "en" && l.chars().all(|c| c.is_ascii_lowercase()))
+        };
+        out.sort_by_key(|p| (translated(p), p.clone()));
         out
     }
 }

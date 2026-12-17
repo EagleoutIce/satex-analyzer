@@ -1326,6 +1326,26 @@ docs:  # where a package's documentation is looked for and which conventions of 
     #! affects: output
     #! example: `\subsection{\cs{pdfpagewidth}}` in the pdfTeX manual documents `\pdfpagewidth`
     #! plugin: docs
+  key_commands: {keyexplain: 1, showkeyexplain: 1, subkeyexplain: 2}  # the commands that document a key, with the group that names it (an optional argument before it is its path)
+    #! affects: output
+    #! example: `\subkeyexplain{hat}{hat ribbon}{color}{…}` documents the key `hat ribbon` (tikzpingus' manual)
+    #! plugin: docs
+  declaration_environments: [Declaration]  # the environments that declare what the prose after them documents
+    #! affects: output
+    #! example: `\begin{Declaration}\OptionVName{fontsize}{size}\end{Declaration}` documents the option `fontsize` (KOMA-Script's guide)
+    #! plugin: docs
+  declaration_commands: {Environment: environment, Macro: command, Option: option, OptionVName: option, OptionValue: option}  # the commands in a declaration that name what it documents, with its kind (option, command or environment)
+    #! affects: output
+    #! example: `\Macro{KOMAoptions}` in a `Declaration` documents `\KOMAoptions`
+    #! plugin: docs
+  option_tables: [Option, Key]  # the first header cells of tables that document one option or key per row, its prose in the last cell
+    #! affects: output
+    #! example: `Option & Type & Default & Explanation` (fancyqr's manual)
+    #! plugin: docs
+  option_declarers: [DeclareOption, DeclareBoolOption, DeclareStringOption]  # the commands that declare an option in a documented source's code, documented by the comment paragraph above its code block
+    #! affects: output
+    #! example: `\DeclareOption{a4paper}` in classes.dtx
+    #! plugin: docs
   engine_manuals: [doc/pdftex/manual, doc/etex/base, doc/plain/texbytopic]  # the folders of the TeX installation that document its primitives, first first
     #! affects: output
     #! example: `[doc/plain/texbytopic]`: TeX by Topic's glossary only

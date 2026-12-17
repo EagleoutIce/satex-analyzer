@@ -28,7 +28,15 @@ impl DocPlugin for Labels {
                 let rest = rest.strip_prefix('*').unwrap_or(rest);
                 // `\item[label]`, `\section{title}`
                 let Some((head, after)) = group(rest, '[', ']').or_else(|| group(rest, '{', '}')) else { continue };
-                let Some(name) = command(head) else { continue };
+                // a list item labelled with a bare word documents an option (grfguide's `\item[draft]`)
+                let name = match command(head) {
+                    Some(name) => name,
+                    None if label == "item" => match option_word(head) {
+                        Some(word) => format!("option:{word}"),
+                        None => continue,
+                    },
+                    None => continue,
+                };
                 // its prose ends at the next label of its kind
                 let after = after.split(open.as_str()).next().unwrap_or(after);
                 // a label without prose (an option list's `\item[\cs{x}]`) says nothing of it
@@ -45,6 +53,13 @@ impl DocPlugin for Labels {
             }
         }
     }
+}
+
+/// The option a list item's label names: one word of letters, digits and `-`, plain or in typewriter type.
+fn option_word(head: &str) -> Option<String> {
+    let word = render(head, true).trim().trim_matches(['`', '|']).to_string();
+    let plain = !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    plain.then_some(word)
 }
 
 /// The command a label is and nothing else, without its backslash: `\cs{x}`, `\verb|\x|`, `|\x|`.
@@ -85,6 +100,18 @@ fn paragraphs(text: &str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// grfguide lists a package's options as `\item[draft]` with prose: each is an option's
+    /// documentation. Pins `\usepackage[draft]{graphicx}`, whose option had no hover (2026-12-17).
+    #[test]
+    fn items_of_one_word_document_an_option() {
+        let tex = "\\begin{description}\n\\item[draft] Suppress all the `special' features.\n\\item[final] The opposite of |draft|.\n\\end{description}\n";
+        let mut out = Vec::new();
+        Labels.mine(&DocsConfig::default(), Path::new("grfguide.tex"), tex, &mut out);
+        let text = |n: &str| out.iter().find(|e| e.name == n).and_then(|e| e.text.clone());
+        assert!(text("option:draft").is_some_and(|t| t.starts_with("Suppress all")), "{out:?}");
+        assert!(text("option:final").is_some(), "{out:?}");
+    }
 
     /// pdfTeX's manual heads each primitive with it and a syntax line; TeX
     /// by Topic's glossary labels items with it and a grammar tag. Both

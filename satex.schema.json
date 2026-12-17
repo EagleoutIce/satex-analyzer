@@ -4652,6 +4652,52 @@
     "docs": {
       "description": "where a package's documentation is looked for and which conventions of it are read",
       "properties": {
+        "declaration_commands": {
+          "description": "the commands in a declaration that name what it documents, with its kind (option, command or environment)",
+          "properties": {
+            "Environment": {
+              "default": "environment",
+              "type": "string"
+            },
+            "Macro": {
+              "default": "command",
+              "type": "string"
+            },
+            "Option": {
+              "default": "option",
+              "type": "string"
+            },
+            "OptionVName": {
+              "default": "option",
+              "type": "string"
+            },
+            "OptionValue": {
+              "default": "option",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`\\Macro{KOMAoptions}` in a `Declaration` documents `\\KOMAoptions`",
+          "x-plugin": "docs"
+        },
+        "declaration_environments": {
+          "default": [
+            "Declaration"
+          ],
+          "description": "the environments that declare what the prose after them documents",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`\\begin{Declaration}\\OptionVName{fontsize}{size}\\end{Declaration}` documents the option `fontsize` (KOMA-Script's guide)",
+          "x-plugin": "docs"
+        },
         "declare_environments": {
           "default": [
             "declcs"
@@ -4749,6 +4795,32 @@
           ],
           "x-plugin": "docs"
         },
+        "key_commands": {
+          "description": "the commands that document a key, with the group that names it (an optional argument before it is its path)",
+          "properties": {
+            "keyexplain": {
+              "default": 1,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "showkeyexplain": {
+              "default": 1,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "subkeyexplain": {
+              "default": 2,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`\\subkeyexplain{hat}{hat ribbon}{color}{…}` documents the key `hat ribbon` (tikzpingus' manual)",
+          "x-plugin": "docs"
+        },
         "l3doc_environments": {
           "default": [
             "function",
@@ -4819,6 +4891,39 @@
             "output"
           ],
           "x-example": "`\\begin{docCommand}{tcbsettowidthofnode}{\\marg{register}\\marg{node}}` documents `\\tcbsettowidthofnode` (tcolorbox's documentation library)",
+          "x-plugin": "docs"
+        },
+        "option_declarers": {
+          "default": [
+            "DeclareOption",
+            "DeclareBoolOption",
+            "DeclareStringOption"
+          ],
+          "description": "the commands that declare an option in a documented source's code, documented by the comment paragraph above its code block",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`\\DeclareOption{a4paper}` in classes.dtx",
+          "x-plugin": "docs"
+        },
+        "option_tables": {
+          "default": [
+            "Option",
+            "Key"
+          ],
+          "description": "the first header cells of tables that document one option or key per row, its prose in the last cell",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`Option & Type & Default & Explanation` (fancyqr's manual)",
           "x-plugin": "docs"
         },
         "reads": {

@@ -175,7 +175,9 @@ pub fn hover(analysis: &Analysis, doc: &Text, path: &str, position: Position) ->
         }
         _ => super::argument_hover::typed_hover(analysis, doc, path, pos).or_else(|| {
             let (name, _) = word?;
-            load_hover(analysis, path, pos, &name).or_else(|| bib_style_hover(analysis, path, pos, &name))
+            (option_hover(analysis, doc, path, pos))
+                .or_else(|| load_hover(analysis, path, pos, &name))
+                .or_else(|| bib_style_hover(analysis, path, pos, &name))
         })?,
     };
     Some(markdown_hover(markdown))
@@ -327,13 +329,18 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
         let index = crate::plugins::docs::index(&analysis.settings.docs);
         let path = std::path::Path::new(&p);
         let full = family.as_deref().map(|f| format!("{}/{key}", f.trim_end_matches('/')));
-        full.and_then(|f| index.lookup(path, &f)).or_else(|| index.lookup(path, key))
+        // a package option set as a key (`\KOMAoptions{fontsize=11pt}`, `\fancyqr[gradient]`): its manual documents the option
+        (full.and_then(|f| index.lookup(path, &f)))
+            .or_else(|| index.lookup(path, key))
+            .or_else(|| index.lookup(path, &format!("option:{key}")))
     });
     if let Some((m, does)) = mined.as_ref().and_then(|m| Some((m, m.text.as_deref()?))) {
         markdown.push_str(&format!("{} {}\n\n", prose(does), extracted_from_manual(m)));
     }
     if let Some(usage) = mined.as_ref().and_then(|m| m.usage.as_deref()) {
-        markdown.push_str(&format!("{}\n\n", code(usage)));
+        // shown by an example only: where the manual shows it
+        let from = mined.as_ref().filter(|m| m.text.is_none()).map(|m| format!(" {}", extracted_from_manual(m)));
+        markdown.push_str(&format!("{}{}\n\n", code(usage), from.unwrap_or_default()));
     }
     if let Some(comment) = text(&record, "comment") {
         markdown.push_str(&format!("{} {}\n\n", prose(&comment), extracted("from the source comment")));
@@ -1121,6 +1128,48 @@ pub(super) use crate::plugins::bib::model::style_file;
 /// `\documentclass`: its file and `\Provides…` line, the options it offers
 /// and the ones passed, what it defines, what it loads, and the run's
 /// diagnostics inside it.
+/// An option of a load on this line (`\usepackage[draft]{graphicx}`): where the package declares
+/// it and what its manual says of it.
+fn option_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<String> {
+    let line = doc.line(pos.line);
+    let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
+    let arg = argument_at(before).filter(|a| a.open == '[')?;
+    let item = arg.inside.rsplit(',').next().unwrap_or_default().trim_start();
+    // on a value (`style=ieee`): the value's own hover
+    if item.contains('=') {
+        return None;
+    }
+    let rest: String = line[before.len()..].chars().take_while(|c| !matches!(c, ',' | '=' | ']')).collect();
+    let option = format!("{item}{rest}");
+    let option = option.trim();
+    let load = (analysis.facts.loads.iter())
+        .find(|l| l.span.line == pos.line && analysis.file_name(l.span.file) == path && l.kind.is_package())?;
+    let mut md = format!("### Option {} of {}\n\n", code(option), code(&load.name));
+    let mined = load.path.as_deref().filter(|_| analysis.settings.plugins.docs).and_then(|p| {
+        crate::plugins::docs::index(&analysis.settings.docs)
+            .lookup(std::path::Path::new(p), &format!("option:{option}"))
+    });
+    if let Some((m, does)) = mined.as_ref().and_then(|m| Some((m, m.text.as_deref()?))) {
+        md.push_str(&format!("{} {}\n\n", prose(does), extracted_from_manual(m)));
+    }
+    let declared = load.file.and_then(|file| {
+        analysis.facts.defs.iter().find(|d| {
+            d.span.file == file && d.tag == "option" && d.subject.is_some_and(|s| analysis.interner.name(s) == option)
+        })
+    });
+    match declared {
+        Some(d) => md.push_str(&format!(
+            "declared at {}\n",
+            code(&format!("{}:{}", analysis.short_name(d.span.file), d.span.line))
+        )),
+        None if mined.is_some() => {}
+        None => {
+            md.push_str(&format!("not declared by {}: passed to its handler for other options\n", code(&load.name)))
+        }
+    }
+    Some(md)
+}
+
 pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Option<String> {
     let load = analysis
         .facts

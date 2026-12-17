@@ -72,6 +72,114 @@ impl DocPlugin for Ltxdoc {
                 }
             }
         }
+        // tikzpingus' `\showkeyexplain[/pingu/]{hat}{color}{default}`: the key in its group, the prose after the groups
+        for (command, nth) in &config.key_commands {
+            let open = format!("\\{command}");
+            for (at, _) in doc.match_indices(&open).filter(|(at, _)| !quoted(&doc, *at)) {
+                let rest = &doc[at + open.len()..];
+                if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    continue;
+                }
+                let (path, mut rest) = group(rest, '[', ']').unwrap_or(("", rest));
+                let mut name = None;
+                for k in 1.. {
+                    let Some((g, after)) = group(rest, '{', '}') else { break };
+                    rest = after;
+                    if k == *nth {
+                        name = Some(render(g, true).trim().to_string());
+                    }
+                }
+                let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
+                // the block up to its end (`\endshowkeyexplain`): a key shown by an example only has the example's call as usage
+                let block = rest.split(&format!("\\end{command}")).next().unwrap_or(rest);
+                let example =
+                    (block.split_once("listing}").and_then(|(_, l)| l.split_once("\\end{"))).and_then(|(l, _)| {
+                        l.lines().map(str::trim).find(|l| l.contains(name.as_str())).map(str::to_string)
+                    });
+                let text = description(block, Some(&name));
+                if !path.is_empty() {
+                    let full = format!("{}/{name}", path.trim().trim_end_matches('/'));
+                    out.push(entry(full, example.clone(), text.clone(), Audience::User, at));
+                }
+                out.push(entry(name, example, text, Audience::User, at));
+            }
+        }
+        // KOMA-Script's `\begin{Declaration}\OptionVName{fontsize}{size}\end{Declaration}`, the prose after it
+        for env in &config.declaration_environments {
+            let (open, end) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
+            for (at, _) in doc.match_indices(&open).filter(|(at, _)| !quoted(&doc, *at)) {
+                let Some((body, prose)) = doc[at + open.len()..].split_once(&end) else { continue };
+                let text = description(prose, None);
+                for (command, kind) in &config.declaration_commands {
+                    let named = format!("\\{command}");
+                    for (i, _) in body.match_indices(&named) {
+                        let rest = &body[i + named.len()..];
+                        if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                            continue;
+                        }
+                        let Some((name, _)) = group(rest, '{', '}') else { continue };
+                        let name = render(name, true).trim().trim_start_matches('\\').to_string();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let name = if kind == "option" { format!("option:{name}") } else { name };
+                        out.push(entry(name, None, text.clone(), Audience::User, at));
+                    }
+                }
+            }
+        }
+        // fancyqr's table `Option & Type & Default & Explanation`: one option or key per row, its prose last
+        for (start, _) in doc.match_indices("\\begin{tabular}") {
+            let Some(table) = doc[start..].split("\\end{tabular}").next() else { continue };
+            let rows: Vec<&str> = table.split("\\\\").collect();
+            let cells = |row: &str| -> Vec<String> {
+                let row = row
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with("\\begin{tabular}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let row =
+                    ["\\toprule", "\\midrule", "\\bottomrule", "\\hline"].iter().fold(row, |r, m| r.replace(m, ""));
+                row.split('&').map(|c| render(c, true).trim().to_string()).collect()
+            };
+            let Some(head) =
+                rows.iter().position(|r| cells(r).first().is_some_and(|c| config.option_tables.contains(c)))
+            else {
+                continue;
+            };
+            for row in &rows[head + 1..] {
+                let cells = cells(row);
+                let (Some(name), Some(text)) = (cells.first(), cells.last()) else { continue };
+                let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || " -".contains(c));
+                if plain && cells.len() > 1 && !text.is_empty() {
+                    out.push(entry(format!("option:{name}"), None, Some(text.clone()), Audience::User, start));
+                }
+            }
+        }
+        // classes.dtx: `\DeclareOption{a4paper}` in a code block, documented by the comment paragraph above the block
+        for declarer in &config.option_declarers {
+            let open = format!("\\{declarer}{{");
+            // the raw text: a .dtx's documentation view leaves out the code that declares
+            for (at, _) in text.match_indices(&open) {
+                let Some((name, _)) = group(&text[at + open.len() - 1..], '{', '}') else { continue };
+                let Some(block) = text[..at].rfind("\\begin{macrocode}") else { continue };
+                // the comment lines above it up to a blank one (`%` alone in a .dtx), unmarked
+                let lines: Vec<&str> = text[..text[..block].rfind('\n').unwrap_or(0)].lines().rev().collect();
+                let mut paragraph: Vec<&str> = lines
+                    .iter()
+                    .map(|l| l.trim_start().trim_start_matches('%').trim())
+                    .skip_while(|l| l.is_empty())
+                    .take_while(|l| !l.is_empty())
+                    .collect();
+                paragraph.reverse();
+                let said = description(&paragraph.join("\n"), None);
+                // its place: where the paragraph stands in the documentation view
+                let place = paragraph.first().and_then(|first| doc.find(first)).unwrap_or(0);
+                if said.is_some() && !name.is_empty() && !name.contains('\\') {
+                    out.push(entry(format!("option:{name}"), None, said, Audience::User, place));
+                }
+            }
+        }
         // enumitem's and titlesec's `\begin{desc}` with a verbatim usage line, `|\titleformat{<command>}|`, the prose after.
         for env in &config.usage_blocks {
             let (open, end) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
@@ -268,6 +376,46 @@ mod tests {
         assert_eq!(get("tcbexternal").text.as_deref(), Some("Externalizes a box."));
         assert_eq!(get("footitle").usage.as_deref(), Some("footitle=⟨text⟩"));
         assert_eq!(get("footitle").text.as_deref(), Some("Sets the title."));
+    }
+
+    /// A manual's own key command names the key in one of its groups, its path in an optional
+    /// argument: each key is documented by the prose after the groups. Pins tikzpingus' keys, whose
+    /// hover showed only a stray source comment (`#endregion`) and no manual (2026-12-17).
+    #[test]
+    fn key_commands_document_their_key() {
+        let tex = "\\subsubsection{The hat}\n\\showkeyexplain{hat}{color}{brown!50!white}\nPuts a hat on the pingu.\n\\endshowkeyexplain\n\\subkeyexplain{hat}{hat ribbon}{color}{x}\nColors the ribbon.\n\\endsubkeyexplain\n\\keyexplain[/pingu/]{eyes wink}{}{}\nCloses one eye.\n";
+        let mut out = Vec::new();
+        Ltxdoc.mine(&DocsConfig::default(), Path::new("x-doc.tex"), tex, &mut out);
+        let get = |n: &str| out.iter().find(|e| e.name == n).cloned().expect(n);
+        assert_eq!(get("hat").text.as_deref(), Some("Puts a hat on the pingu."));
+        assert_eq!(get("hat ribbon").text.as_deref(), Some("Colors the ribbon."));
+        assert_eq!(get("/pingu/eyes wink").text.as_deref(), Some("Closes one eye."));
+        // a key the manual shows by an example only: the example's call is its usage
+        let tex = "\\showkeyexplain{hat}{color}{x}\n\\begin{tcblisting}{@}\n\\begin{tikzpicture}\n\t\\pingu[hat=green]\n\\end{tikzpicture}\n\\end{tcblisting}\n\\endshowkeyexplain\n";
+        let mut out = Vec::new();
+        Ltxdoc.mine(&DocsConfig::default(), Path::new("x-doc.tex"), tex, &mut out);
+        let hat = out.iter().find(|e| e.name == "hat").expect("hat");
+        assert_eq!(hat.usage.as_deref(), Some("\\pingu[hat=green]"), "{out:?}");
+    }
+
+    /// Options are documented three ways: KOMA-Script declares them in a `Declaration`, fancyqr in a
+    /// table row, classes.dtx in the comment above the `\DeclareOption` code. Pins option hovers that
+    /// showed no documentation for these (2026-12-17).
+    #[test]
+    fn options_are_documented_by_declarations_tables_and_code() {
+        let tex = "\\begin{Declaration}\n  \\OptionVName{fontsize}{size}\n\\end{Declaration}\nSets the main font size.\n\n\\begin{tabular}{llcp{5cm}}\n\\toprule\nOption & Type & Default & Explanation \\\\\n\\midrule\ngradient angle & angle & 135 & Change the gradient angle. \\\\\n\\bottomrule\n\\end{tabular}\n\nSets the paper size to A4.\n\\begin{macrocode}\n\\DeclareOption{a4paper}{}\n\\end{macrocode}\n";
+        let mut out = Vec::new();
+        Ltxdoc.mine(&DocsConfig::default(), Path::new("x-en.tex"), tex, &mut out);
+        let text = |n: &str| out.iter().find(|e| e.name == n).and_then(|e| e.text.clone());
+        assert_eq!(text("option:fontsize").as_deref(), Some("Sets the main font size."));
+        assert_eq!(text("option:gradient angle").as_deref(), Some("Change the gradient angle."));
+        assert_eq!(text("option:a4paper").as_deref(), Some("Sets the paper size to A4."));
+        // a .dtx: the comment paragraph, `%` alone ending it
+        let dtx = "% Other text.\n%\n%    Sets the paper size to A5.\n%    \\begin{macrocode}\n  \\DeclareOption{a5paper}{}\n";
+        let mut out = Vec::new();
+        Ltxdoc.mine(&DocsConfig::default(), Path::new("classes.dtx"), dtx, &mut out);
+        let a5 = out.iter().find(|e| e.name == "option:a5paper").and_then(|e| e.text.clone());
+        assert_eq!(a5.as_deref(), Some("Sets the paper size to A5."), "{out:?}");
     }
 
     /// enumitem and titlesec show a usage in a verbatim line of a `desc`
