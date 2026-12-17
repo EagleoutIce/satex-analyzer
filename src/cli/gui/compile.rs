@@ -954,7 +954,7 @@ mod tests {
     /// satex shown as the answer of the one that had it fixed.
     #[test]
     fn a_failure_tex_did_not_explain_is_not_kept() {
-        let dir = std::env::temp_dir().join(format!("satex-kept-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("satex-gui-kept-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("1")).unwrap();
         for (error, kept) in [(serde_json::json!("the build wrote no PDF"), false), (serde_json::Value::Null, true)] {
             let answer = serde_json::json!({ "key": "k", "error": error });
