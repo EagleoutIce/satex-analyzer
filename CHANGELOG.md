@@ -22,6 +22,11 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Drawing editor.** TikZpingus and other macro-drawn pictures open with their shapes.
 - `fix` **Style questions.** At most one per visit, and "Never ask" means never.
 - `fix` **Key families.** `\pgfkeys{/demo/.cd,…}` no longer shows up as a glossary entry.
+- `feat` **Library search.** `/search/` finds installed commands, environments, keys and manual text, typos too.
+- `feat` **Color choices.** A new color goes here only, redefines the named color, or becomes a named color.
+- `feat` **Pingu previews.** Completion of a `\pingu` key shows the pingu wearing it.
+- `feat` **Move text.** Drag a selection in the PDF, or a section in the outline, to move its source.
+- `feat` **Inline a file.** Refactor inlines an `\input` file, splits a section into a file, renames files.
 - `feat` **Move to file.** Refactor moves a selection into a new file behind `\input` or `\include`.
 - `feat` **CSV columns.** The import picks columns, or keeps the file for `pgfplotstable`.
 - `feat` **Keyboard selection.** Shift with arrows, Home or End extends a PDF selection.
