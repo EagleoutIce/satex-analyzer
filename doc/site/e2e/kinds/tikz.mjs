@@ -164,6 +164,9 @@ export async function tikz(p, sc) {
       await p.eval(`(() => { const m = document.querySelector('.pa-mix'); m.querySelector('[name=a]').value = 'red'; const r = m.querySelector('[name=p]'); r.value = 30; m.dispatchEvent(new Event('input')); })()`);
       await p.shot('node-style-fillmix-mixer.png');
       await p.eval(`document.querySelector('.pa-mix button').click()`);
+      // a new value: here, or as a new named color (colorWhere)
+      if (!await p.drv.until({ sel: '.pa-root' }, 3000)) throw new Error('no choice where the color goes');
+      await p.drv.menu(['Only here']);
     } });
     await act(p, 'node-text-edit', node('run'), ['Edit text…'], /\(run\) \{check\}/, { then: () => typeIn(p, 'check') });
     await act(p, 'pic-rotate', node('run'), ['Position', 'Rotate', 'Rotate the picture', '90°'], /\\begin\{tikzpicture\}\[node distance=1\.2cm, hot\/\.style=\{fill=red!20\}, rotate=90\]/);

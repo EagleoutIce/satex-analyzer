@@ -77,9 +77,9 @@ export async function refactor(p, sc) {
   // the cost equation into an align from the editor: & before its first relation
   await editorAct(results, p, 'rf-display-align', (t) => { const i = t.indexOf('T(n, k) ='); return [i, i]; }, ['Refactor?', 'Math', 'To align'],
     /\\begin\{align\}\\label\{eq:cost\}\n  T\(n, k\) &= \\sum_\{i=1\}\^\{n\} c_i \\cdot k_i \\le c_\{\\max\}\\, n k ,\n\\end\{align\}/);
-  // a word to a \newcommand at the chapter's top, here only
+  // a word to a \newcommand, here only: the chapter has no preamble, so the definition goes to the root's
   await editorAct(results, p, 'rf-extract', (t) => { const i = t.indexOf('SaTeX checks'); return [i, i + 5]; }, ['Refactor?', 'Extract to \\newcommand…'],
-    /^\\newcommand\{\\satex\}\{SaTeX\}\n\\section[^]*\{From source to findings: \\TeX\{\} reads, \\satex\{\} checks\}/, async () => {
+    /^(?!\\newcommand)[^]*\{From source to findings: \\TeX\{\} reads, \\satex\{\} checks\}/, async () => {
       if (!await p.until(`document.querySelector('.tikz-input input')`, 3000)) throw new Error('no name box');
       await p.eval(`(() => { const i = document.querySelector('.tikz-input input'); i.value = 'satex'; i.focus(); })()`);
       await p.key('Enter');
