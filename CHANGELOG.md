@@ -65,6 +65,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **Hidden errors.** A missing image no longer hides a misspelled `\includegraphics` key.
 - `fix` **Package suggestions.** "Load X" only when X defines the name, no more stray pdfpages.
+- `fix` **Eaten spaces.** A command inside a word, as in `Gr\"u{}\ss e`, is no longer "fixed" into two words.
 - `feat` **Bookmark text.** Math or `\\` a PDF bookmark drops gets a `\texorpdfstring` fix.
 
 ### VS Code

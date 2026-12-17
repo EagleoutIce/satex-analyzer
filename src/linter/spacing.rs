@@ -301,10 +301,12 @@ fn command_terminated_space(report: &mut Report) {
         if line.get(span.col as usize - 1) != Some(&'\\') {
             continue;
         }
-        // A command that continues a word is not a word of its own.
+        // A command that continues a word is not a word of its own: in the source (`Stra\ss e`), or
+        // in the typeset text (`Gr\"u{}\ss e`), below.
         if span.col >= 2 && line.get(span.col as usize - 2).is_some_and(|c| c.is_alphanumeric()) {
             continue;
         }
+
         let end = command_end(&line, span.col);
         if end <= span.col + 1 || line.get(end as usize - 1) != Some(&' ') {
             continue;
@@ -331,6 +333,16 @@ fn command_terminated_space(report: &mut Report) {
             || view.modes(i) != view.modes(i - 1)
             || !view.beside(i)
         {
+            continue;
+        }
+        // the word the command's letters end holds one the document typed before the command
+        let typed = |j: usize| view.spot(j).is_some_and(|s| s.span.file == span.file && s.span < span);
+        let mut j = i - 1;
+        while !typed(j) && j > 0 && view.beside(j) && view.char_at(j - 1).is_some_and(char::is_alphabetic) {
+            j -= 1;
+        }
+        let continues = typed(j) && view.char_at(j).is_some_and(char::is_alphabetic);
+        if continues {
             continue;
         }
         let name = analysis.interner.cs(expansion.name);

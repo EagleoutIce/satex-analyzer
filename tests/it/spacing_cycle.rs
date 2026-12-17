@@ -83,3 +83,19 @@ fn each_spacing_fix_restores_the_clean_text() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), CLEAN, "{code}: fixing `{wrong}`");
     }
 }
+
+/// Intuition: a command that sets a letter inside a word the document typed (`Gr\"u{}\ss e`) eats
+/// the space on purpose: that is how one writes `Grüße` without `{}`. Pins: the safe fix wrote
+/// `\ss{} e` and set "Grüß e" (2026-12-17).
+#[test]
+fn a_command_inside_a_typeset_word_keeps_its_eaten_space() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("spacing-cycle-midword"));
+    let path = dir.join("doc.tex");
+    let doc = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\begin{document}\nGr\\\"u{}\\ss e and \\TeX{} here.\n\\end{document}\n";
+    std::fs::write(&path, doc).unwrap();
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    assert!(found(&analyze(&path, &cfg), "command-terminated-space").is_empty());
+}
