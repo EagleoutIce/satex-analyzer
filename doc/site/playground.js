@@ -7619,7 +7619,7 @@
     const fail = pdfFailed(records, runs);
     pdfBody.classList.toggle('pdf-none', !!fail && !pages.length);
     made.innerHTML = fail + (pdf.note && !fail ? `<p class="pdf-head pdf-note">${pdf.note}</p>` : '')
-      + `<div class="pdf-pages" data-view="pages">${pdf.slice ? '<div class="pdf-sep" role="separator"><b class="pdf-badge">slice</b><span>not the full build</span></div>' : ''}${pdfFrames(pages).map((g, frame) => { frame += 1; const html = g.map((i) => `<div class="pdf-page" data-page="${i + 1}"><img src="${pdfViewer ? pdfBlank(pages[i]) : file(pages[i])}"${pdfViewer ? ` width="${pages[i][0]}" height="${pages[i][1]}"` : ''} alt="page ${i + 1}" draggable="false">${pdfLinks(i + 1)}</div>`).join(''); return g.length < 2 ? html : `<div class="pdf-frame" data-step="${g.length - 1}"><div class="pdf-frame-bar" role="group" aria-label="overlay steps"><span><b>frame ${frame}</b> · step <b class="pdf-step">${g.length}/${g.length}</b></span><button type="button" class="small ghost icon" data-step="-1" title="Previous step" aria-label="previous step">&#x2039;</button><button type="button" class="small ghost icon" data-step="1" title="Next step" aria-label="next step">&#x203A;</button></div>${html}</div>`; }).join('') || '<p class="muted">No pages.</p>'}</div>`
+      + `<div class="pdf-pages" data-view="pages">${pdf.slice ? '<div class="pdf-sep" role="separator"><b class="pdf-badge">slice</b><span>not the full build</span></div>' : ''}${pdfFrames(pages).map((g, frame) => { frame += 1; const html = g.map((i) => `<div class="pdf-page" data-page="${i + 1}"${pdfViewer ? ` style="aspect-ratio:${pages[i][0]}/${pages[i][1]}"` : ''}><img src="${pdfViewer ? pdfBlank(pages[i]) : file(pages[i])}"${pdfViewer ? ` width="${pages[i][0]}" height="${pages[i][1]}"` : ''} alt="page ${i + 1}" draggable="false">${pdfLinks(i + 1)}</div>`).join(''); return g.length < 2 ? html : `<div class="pdf-frame" data-step="${g.length - 1}"><div class="pdf-frame-bar" role="group" aria-label="overlay steps"><span><b>frame ${frame}</b> · step <b class="pdf-step">${g.length}/${g.length}</b></span><button type="button" class="small ghost icon" data-step="-1" title="Previous step" aria-label="previous step">&#x2039;</button><button type="button" class="small ghost icon" data-step="1" title="Next step" aria-label="next step">&#x203A;</button></div>${html}</div>`; }).join('') || '<p class="muted">No pages.</p>'}</div>`
       + `<div class="pdf-text" data-view="messages">${records.length ? `<ul class="diagnostics pdf-records">${records.map(pdfRecord).join('')}</ul>` : '<p class="muted">The log has no error or warning.</p>'}</div>`
       + `<div class="pdf-text pdf-log" data-view="log">${(pdf.logs ? Object.entries(pdf.logs).map(([n, t]) => log(escape(n), t)).join('') : log('TeX log', pdf.log)) + log('Console: what satex compile and latexmk printed', pdf.stderr) || '<p class="muted">The build wrote no log.</p>'}</div>`
       + `<div class="pdf-text" data-view="files"><p class="muted">What the build wrote beside the sources. Each opens in a new tab, ↓ saves it.${pdf.base ? ` <a href="${escape(zip.href)}" download="${escape(zip.download)}">All of them with the sources as compiled, as one zip</a>.` : ''}</p><ul class="pdf-cmds">${(pdf.outputs ?? []).map((o) => `<li><a href="${file(o.name)}" target="_blank" rel="noopener">${escape(o.name)}</a> <a href="${file(o.name)}" download="${escape(o.name.split('/').pop())}" title="save ${escape(o.name)}" aria-label="save ${escape(o.name)}">↓</a> <span class="muted">${size(o.size)}</span></li>`).join('')}</ul></div>`
@@ -7641,6 +7641,7 @@
       img.insertAdjacentHTML('afterend', pdfLinks(+el.dataset.page));
       was.__fails = 0;
       was.hidden = false;
+      was.style.aspectRatio = el.style.aspectRatio;
       el.replaceWith(was);
       old.delete(el.dataset.page);
       kept.set(was, img);
@@ -9733,7 +9734,8 @@
    * a word moves up by its height, as far as three times (else where it covers the least ink). */
   function pdfLabelsFit() {
     const R = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
-    for (const page of pdfBody.querySelectorAll('.pdf-page')) {
+    // only the pages that hold a label (a book's others cost a layout read each)
+    for (const page of new Set([...pdfBody.querySelectorAll('.pdf-page :is(.pdf-env > b, .pdf-col > b, .pdf-keys, .pdf-glue-spec)')].map((e) => e.closest('.pdf-page')))) {
       const placed = [], seen = new Set();
       const img = page.querySelector('img'), at = img?.getBoundingClientRect(), wh = img?.naturalWidth && pageSize(img);
       const ink = wh ? pdfWordsOn(+page.dataset.page).map((w) => ({ l: at.left + w[1] / wh[0] * at.width, r: at.left + w[3] / wh[0] * at.width, t: at.top + w[2] / wh[1] * at.height, b: at.top + w[4] / wh[1] * at.height })) : [];
@@ -12490,7 +12492,7 @@
   function pdfLineBox(bs, ws) {
     if (!ws.length) return null;
     const l = ws[0][1], r = ws.at(-1)[3], t = Math.min(...ws.map((v) => v[2])), d = Math.max(...ws.map((v) => v[4]));
-    const around = (bs ?? []).filter((y) => y.kind === '(' && y.page === ws[0][0] && y.y >= t && y.y <= d + 0.5 && y.x - 1 <= l && r <= y.x + y.w + 1).sort((p, q) => p.w - q.w);
+    const around = pdfBy(bs, 'page', (x) => x.page).get(ws[0][0])?.filter((y) => y.kind === '(' && y.y >= t && y.y <= d + 0.5 && y.x - 1 <= l && r <= y.x + y.w + 1).sort((p, q) => p.w - q.w) ?? [];
     return around.find((y) => l - y.x > 1 || y.x + y.w - r > 1) ?? around.at(-1) ?? null;
   }
   /** Whether row `ws` stands centered in line box `box`: as far from both its edges (a caption, `\centering`). */

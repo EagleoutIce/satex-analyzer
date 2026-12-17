@@ -7,6 +7,10 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+### Playground
+
+- `perf` **Typing beside long PDFs.** Pages out of view are skipped, so typing beside a long PDF lags less.
+
 ## v0.2.10 (2026-12-17)
 
 ### Playground
