@@ -52,6 +52,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Install.** A package no distribution ships is an error, not "everything is installed".
 - `fix` **Watch.** A main file moved away pauses the watch until it is back, with no failed build.
 - `fix` **Preamble formats.** A hung or failed format build is stopped and retried, three times per preamble, and its errors are kept in a log.
+- `fix` **Narrow header.** On a narrow terminal the time of the last build yields to the title.
+- `fix` **Error columns.** Build errors point at the column TeX stopped at, not at column 1.
 - `perf` **Tools side by side.** Due index, glossary and bibliography tools start together.
 - `feat` **Lints in compile.** `satex compile` lists what `satex lint` finds below TeX's messages.
 - `feat` **Build files.** The files pane lists every file of the job, `.bbl`, `.blg` and Biber errors included.
@@ -84,6 +86,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **Placement card.** A key list such as tcolorbox's `[title=Hi]` is no longer edited as float placement.
 - `fix` **Option hovers.** Options a package declares as keys, such as hyperref's `colorlinks` or xcolor's `dvipsnames`, show where they are declared.
+- `fix` **No lost edits.** `satex gui` never saves over a file another program changed on disk.
 
 
 ## v0.2.9 (2026-12-16)

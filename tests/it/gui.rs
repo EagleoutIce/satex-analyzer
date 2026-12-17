@@ -552,3 +552,23 @@ fn gui_keeps_the_chosen_root_in_the_projects_config() {
     }
     assert_eq!(root(&gui), "main.tex");
 }
+
+/// Intuition: a save is of the text the page read. A file another editor changed since is never
+/// overwritten: the save is refused (409) with the disk's text, and once the page has that text
+/// its saves go through again. Pins the J22 data loss: a line written on disk outside the gui was
+/// overwritten by the next autosave (2026-12-17).
+#[test]
+fn gui_never_saves_over_a_file_changed_on_disk() {
+    let gui = Gui::start("disk-changed", &[("chap.tex", "Hello.\n")]);
+    let path = gui.dir.join("chap.tex");
+    let file = format!("/__satex/file?path={}", path.to_string_lossy());
+    assert!(gui.page("GET", &file, "").1.contains("Hello."));
+    assert!(gui.page("PUT", &file, "Hello. GUI\n").0.contains("200"));
+    std::fs::write(&path, "Hello. GUI\nEXTERNAL\n").unwrap();
+    let (head, body) = gui.page("PUT", &file, "Hello. GUI more\n");
+    assert!(head.contains("409") && body.contains("EXTERNAL"), "{head}\n{body}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Hello. GUI\nEXTERNAL\n");
+    // the page shows the disk's text, and saves on top of it
+    assert!(gui.page("PUT", &file, "Hello. GUI\nEXTERNAL\nnext\n").0.contains("200"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Hello. GUI\nEXTERNAL\nnext\n");
+}

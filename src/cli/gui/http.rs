@@ -113,8 +113,21 @@ pub fn send(
     encoded: bool,
     body: Vec<u8>,
 ) -> std::io::Result<()> {
+    answer(stream, "200 OK", method, name, cache, encoded, body)
+}
+
+/// [`send`] with another status: `409 Conflict` and the like, with a body.
+pub fn answer(
+    stream: &mut TcpStream,
+    status: &str,
+    method: &str,
+    name: &str,
+    cache: &str,
+    encoded: bool,
+    body: Vec<u8>,
+) -> std::io::Result<()> {
     let mut head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nVary: Accept-Encoding\r\nConnection: close\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nVary: Accept-Encoding\r\nConnection: close\r\n",
         content_type(name),
         body.len(),
     );

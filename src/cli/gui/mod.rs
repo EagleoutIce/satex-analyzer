@@ -53,6 +53,8 @@ pub struct Gui {
     pub token: String,
     pub port: u16,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Each file's text as the page last read or saved it: a save over a text changed on disk since is refused.
+    seen: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// Where the language servers' messages go: a log file, or with `-v` the terminal.
     log: Option<PathBuf>,
     /// The document the terminal's status line last named.
@@ -157,6 +159,7 @@ impl Gui {
             token: token(),
             port,
             sessions: Mutex::default(),
+            seen: Mutex::default(),
             log,
             said: Mutex::default(),
             flags,
@@ -178,9 +181,8 @@ impl Gui {
         let cookie = format!("{COOKIE}={}", self.token);
         let has_cookie = req.header("cookie").is_some_and(|c| c.split(';').any(|c| c.trim() == cookie));
         if req.param("token").as_deref() == Some(&self.token) {
-            // not prose
-            let to =
-                format!("Set-Cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/\r\n{}", http::location("", &req.path));
+            let cookie = format!("Set-Cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/\r\n"); // not prose
+            let to = format!("{cookie}{}", http::location("", &req.path));
             return http::status(&mut stream, "303 See Other", &to);
         }
         if !has_cookie {
@@ -209,9 +211,31 @@ impl Gui {
             }
             (_, "/__satex/file") => {
                 let asked = PathBuf::from(req.param("path").unwrap_or_default());
+                let seen = |p: &Path, bytes: &[u8]| lock(&self.seen).insert(p.to_path_buf(), bytes.to_vec());
                 let done = match method {
-                    "GET" => self.readable(&asked).and_then(|p| std::fs::read(p).ok()),
-                    "PUT" => self.inside(&asked).and_then(|p| save(&p, &req.body).ok()).map(|()| vec![]),
+                    "GET" => self.readable(&asked).and_then(|p| std::fs::read(&p).ok().inspect(|b| _ = seen(&p, b))),
+                    "PUT" => match self.inside(&asked) {
+                        // changed on disk since the page read it (another editor): the disk's text wins, and goes back
+                        Some(p) => match (std::fs::read(&p).ok(), self.seen_text(&p)) {
+                            (Some(now), Some(was)) if now != was && now != req.body => {
+                                seen(&p, &now);
+                                return http::answer(
+                                    &mut stream,
+                                    "409 Conflict",
+                                    method,
+                                    "file",
+                                    "no-cache",
+                                    false,
+                                    now,
+                                );
+                            }
+                            _ => save(&p, &req.body).ok().map(|()| {
+                                std::fs::read(&p).ok().map(|b| seen(&p, &b));
+                                vec![]
+                            }),
+                        },
+                        None => None,
+                    },
                     "DELETE" => self.entry(&asked).and_then(|p| std::fs::remove_file(p).ok()).map(|()| vec![]),
                     _ => None,
                 };
@@ -496,6 +520,13 @@ impl Gui {
 /// watching it sees no change), making its directory. The page edits text
 /// as UTF-8 with `\n` line ends: a file with `\r\n` keeps them, and a file
 /// not in UTF-8, which the page cannot have read faithfully, is left alone.
+impl Gui {
+    /// The text of `path` the page last read or saved.
+    fn seen_text(&self, path: &Path) -> Option<Vec<u8>> {
+        lock(&self.seen).get(path).cloned()
+    }
+}
+
 fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let old = std::fs::read(path).ok();
     let crlf = old.as_deref().is_some_and(|o| o.windows(2).any(|w| w == b"\r\n")) && !bytes.contains(&b'\r');
