@@ -24,7 +24,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **TikZ handles.** The rotation line meets the node, and the grip no longer hides its text.
 - `fix` **Drawing editor.** Pictures drawn by macros, such as TikZpingus, no longer open as an empty canvas.
 - `fix` **Style questions.** At most one a visit, and "Never ask" turns them off.
-- `perf` **Big documents.** Typing in a 300-page PDF takes less than half the time a key.
+- `perf` **Big documents.** Typing in a 300-page PDF is more than twice as fast.
 
 ### Command line
 
