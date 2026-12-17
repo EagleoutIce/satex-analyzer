@@ -7179,3 +7179,126 @@ Text.
     let real = ["A-x-y", "next-y-x", "A-p-q", "before-one-two", "duck-one-two", "after-one", "two-r", "one-r"];
     assert_eq!(labels, real);
 }
+
+/// Kept effects across the rounds of a loop whose body typesets and steps counters, the shape of
+/// `\foreach \i in {1,...,100} {\Blinddocument}` (blindtext): round 2 on runs the code of round 1,
+/// only counters differ.
+mod repeated_rounds {
+    use super::*;
+
+    fn analyze_at(source: &str, name: &str, steps: u32) -> Analysis {
+        let path = crate::support::tmp_root().join(format!("{name}-{}-{steps}.tex", std::process::id()));
+        std::fs::write(&path, source).unwrap();
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_steps = steps;
+        let analysis = Machine::analyze(source, Some(&path), &cfg);
+        let _ = std::fs::remove_file(&path);
+        analysis
+    }
+
+    /// The steps the second round ran (past the first's one-time setup: fonts, hooks) and the
+    /// steps the ten rounds after it ran: equal per round where no round replays another.
+    fn second_and_ten_more(doc: &dyn Fn(usize) -> String, name: &str) -> [u64; 2] {
+        let [one, two, twelve] = [1, 2, 12].map(|n| analyze_at(&doc(n), name, 100).steps);
+        [two.saturating_sub(one), twelve.saturating_sub(two)]
+    }
+
+    fn text(a: &Analysis) -> Vec<u8> {
+        postcard::to_allocvec(&a.facts.text).expect("text facts")
+    }
+
+    /// Intuition: a body redefined between rounds is other code. A kept effect of the old body
+    /// must not stand for a round of the new one, nor one of a round before a counter it reads
+    /// changed: the counters and the text set are those of the run without kept effects.
+    /// Bug pinned: none yet; this guards any summary that replays rounds (exact or parametric).
+    #[test]
+    fn a_body_redefined_between_rounds_is_not_replayed_from_the_old_one() {
+        if !installed() {
+            return;
+        }
+        let first = r"\stepcounter{r}{\itshape Lorem ipsum dolor sit amet.}\par\kk=0 \loop\advance\kk by 1 \ifnum\kk<30 \repeat";
+        let other =
+            r"\addtocounter{r}{2}{\bfseries Other text here.}\par\kk=0 \loop\advance\kk by 1 \ifnum\kk<30 \repeat";
+        let source = format!(
+            "\\documentclass{{article}}\n\\newcounter{{r}}\\newcount\\kk\\newdimen\\dd\n\\def\\body{{{body}}}\n\\begin{{document}}\n{}\n\\def\\body{{{other}}}\n{}\n\\def\\body{{{body}}}\n{}\n\\xdef\\R{{\\the\\value{{r}}}}\n\\end{{document}}\n",
+            "\\body ".repeat(5),
+            "\\body ".repeat(5),
+            "\\body ".repeat(3),
+            body = first,
+        );
+        let (kept, ran) = (analyze_at(&source, "rounds-redef", 100), analyze_at(&source, "rounds-redef", 0));
+        assert!(kept.call_memo[1] > 0, "nothing replayed: {:?}", kept.call_memo);
+        assert_eq!(body(&ran, "R"), "18");
+        assert_eq!(body(&kept, "R"), "18");
+        assert!(text(&kept) == text(&ran), "the text set is that of a run without kept effects");
+    }
+
+    /// Intuition: a paragraph set in a group (`{\itshape ...}\par`) inside a loop is the same
+    /// list commands each round, with the font its group chose. Round 2 on can replay round 1,
+    /// so ten rounds cost well under ten times one.
+    /// Bug pinned: a kept effect replays list commands only at the call's own group level
+    /// (`list:op_level` under `SATEX_MEMO_WHY=1`): every paragraph of blindtext stands in a
+    /// group, so `\Blinddocument` ran in full each round (182k steps a round, linear).
+    #[test]
+    fn paragraphs_in_groups_replay_from_the_first_round() {
+        if !installed() {
+            return;
+        }
+        let doc = |n: usize| {
+            format!(
+                "\\documentclass{{article}}\n\\newcount\\n\\newcount\\kk\n\\def\\para{{\\n=1 \\loop {{\\itshape \\kk=0 \\loop x \\advance\\kk by 1 \\ifnum\\kk<40 \\repeat}}\\par \\ifnum\\n<3 \\advance\\n by 1 \\repeat}}\n\\begin{{document}}\n{}\n\\end{{document}}\n",
+                "\\para\n".repeat(n)
+            )
+        };
+        let [second, ten] = second_and_ten_more(&doc, "rounds-groups");
+        assert!(ten < 3 * second, "ten rounds ran {ten} steps, the second {second}");
+    }
+
+    /// Intuition: a call that only moves a counter by a constant (x := x + 1) and does work that
+    /// reads nothing else changing is one function of the counter. A summary parametric in the
+    /// value read replays it at every other value, guarded by the meanings it ran.
+    /// Bug pinned: a kept effect is keyed on the exact values it read, so each round of a counter
+    /// loop (`\refstepcounter{section}` in every `\Blinddocument`) missed and ran again.
+    #[test]
+    fn a_counter_step_replays_at_another_value() {
+        if !installed() {
+            return;
+        }
+        // Work inline, no call of its own: only a summary of the whole call can replay it.
+        let bump = format!(
+            "\\kk=\\value{{r}}\\advance\\kk by 1 \\setcounter{{r}}{{\\kk}}\\dd=0pt {}",
+            "\\advance\\dd by 1pt ".repeat(60)
+        );
+        let doc = |n: usize| {
+            format!(
+                "\\documentclass{{article}}\n\\newcounter{{r}}\\newcount\\kk\\newdimen\\dd\n\\def\\bump{{{bump}}}\n\\begin{{document}}\n{}\n\\xdef\\R{{\\the\\value{{r}}}}\n\\end{{document}}\n",
+                "\\bump\n".repeat(n)
+            )
+        };
+        let (kept, ran) = (analyze_at(&doc(20), "rounds-counter", 100), analyze_at(&doc(20), "rounds-counter", 0));
+        assert_eq!(body(&ran, "R"), "20");
+        assert_eq!(body(&kept, "R"), "20");
+        let [second, ten] = second_and_ten_more(&doc, "rounds-counter");
+        assert!(ten < 3 * second, "ten rounds ran {ten} steps, the second {second}");
+    }
+
+    /// Intuition: the user's document. Each `\Blinddocument` round runs blindtext's code again,
+    /// only counters (section, page, the loop's) differ, so ten rounds cost well under ten
+    /// times one. Bug pinned: the 1625-page playground document (100 rounds) took about 1.5 min
+    /// a run, every round as dear as the first.
+    #[test]
+    fn blinddocument_rounds_reuse_the_first() {
+        if !installed() || !crate::support::installed_file_has("blindtext.sty", "") {
+            return;
+        }
+        let doc = |n: usize| {
+            let rounds =
+                if n == 0 { String::new() } else { format!("\\foreach \\i in {{1,...,{n}}} {{ \\Blinddocument }}") };
+            format!(
+                "\\documentclass{{article}}\n\\usepackage{{blindtext}}\n\\usepackage{{pgffor}}\n\\begin{{document}}\n{rounds}\n\\end{{document}}\n"
+            )
+        };
+        let [second, ten] = second_and_ten_more(&doc, "rounds-blind");
+        assert!(ten < 3 * second, "ten rounds ran {ten} steps, the second {second}");
+    }
+}
