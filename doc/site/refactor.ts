@@ -269,10 +269,12 @@ declare global {
     const post = m.kind === 'inline' && text.slice(m.to, lineEnd(text, m.to)).trim() ? `\n${ind}` : '';
     return `${pre}\\begin{${to}}${own}\\end{${to}}${post}`;
   }
+  /** Packages that load another one a widget asks for: having them is having it. */
+  const LOADS: Record<string, string[]> = { amsmath: ['mathtools'], color: ['xcolor', 'tikz', 'pgf', 'pgfplots', 'tcolorbox'] };
   /** How to have package `pkg` (amsmath; mathtools loads it): loaded in the document, else its `\usepackage` after this
    * file's last one (or its `\documentclass`), else the line to add by hand. */
   function pkgEdit(text: string, all: string, pkg: string): { have: true } | { edit: PaEdit } | { line: string } {
-    const with_ = pkg === 'amsmath' ? '(?:amsmath|mathtools)' : pkg;
+    const with_ = `(?:${[pkg, ...(LOADS[pkg] ?? [])].join('|')})`;
     if (new RegExp(`\\\\(?:usepackage|RequirePackage)\\s*(?:\\[[^\\]]*\\])?\\s*\\{[^}]*\\b${with_}\\b`).test(blank(all))) return { have: true };
     const end = /\\begin\s*\{document\}/.exec(text)?.index ?? -1, line = `\\usepackage{${pkg}}`;
     if (end < 0) return { line };
