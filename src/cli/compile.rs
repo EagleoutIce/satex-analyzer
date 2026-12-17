@@ -459,7 +459,9 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
         .iter()
         .map(|l| {
             let (record, by) = explain(l, &findings, &earlier, &built.main);
-            by.map(|i| used[i] = true);
+            if let Some(i) = by {
+                used[i] = true;
+            }
             record
         })
         .collect();
@@ -1559,7 +1561,7 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             (t, stamp, hash, missing, stale)
         })
         .collect();
-    let ran: Vec<Result<(Vec<u8>, Option<String>), String>> = std::thread::scope(|scope| {
+    let ran: Vec<Result<Ran, String>> = std::thread::scope(|scope| {
         let started: Vec<_> = (due.iter().filter(|d| d.4))
             .map(|(t, ..)| scope.spawn(move || quiet_run(&t.program, &t.args, at)))
             .collect();
@@ -1602,7 +1604,10 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
 
 /// `program args` in `dir` with its output kept, not shown: for tools that run side by side. With
 /// it, why the tool failed when it exited non-zero: its first line that says error, else its last.
-fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<(Vec<u8>, Option<String>), String> {
+/// What a tool printed, and why it failed if it did.
+type Ran = (Vec<u8>, Option<String>);
+
+fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> {
     let out = Command::new(program)
         .args(args)
         .current_dir(dir)

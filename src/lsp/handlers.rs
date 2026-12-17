@@ -1160,7 +1160,7 @@ fn option_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option
         let own = analysis.facts.defs.iter().filter(|d| d.span.file == file);
         let mut own = own.filter(|d| {
             (d.tag == "option" && d.subject.is_some_and(|s| analysis.interner.name(s) == option))
-                || key(&analysis.interner.name(d.name))
+                || key(analysis.interner.name(d.name))
         });
         own.next()
     });
