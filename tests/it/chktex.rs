@@ -2342,3 +2342,14 @@ fn an_empty_main_file_has_no_legal_end() {
     let Some(analysis) = latex_file("empty.tex", "") else { return };
     assert!(!findings(&analysis, "missing-end").is_empty());
 }
+
+/// Intuition: satex runs the kernel's own expl3, so an expl3-shaped name it never defined is
+/// undefined for TeX too. Soundness: pdflatex says "Undefined control sequence". Pins:
+/// `\prop_bogus:Nn` was stepped over by its signature and never reported (2026-12-17).
+#[test]
+fn an_undefined_expl3_name_is_reported() {
+    let doc = "\\documentclass{article}\n\\ExplSyntaxOn\n\\prop_bogus:Nn \\l_tmp_prop { k }\n\\ExplSyntaxOff\n\\begin{document}\nx\n\\end{document}\n";
+    let Some(analysis) = latex_file("expl-undefined.tex", doc) else { return };
+    let report = satex::linter::lint(&analysis);
+    assert!(report.iter().any(|r| r["message"].as_str().is_some_and(|m| m.contains("prop_bogus:Nn"))), "{report:?}");
+}

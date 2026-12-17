@@ -73,19 +73,8 @@ impl<'a> Machine<'a> {
                 self.expand_macro(sym, m, span)
             }
             Meaning::Undefined if self.may_be_defined(sym) => self.widen_mode(true),
-            Meaning::Undefined => {
-                // An expl3 name carries its own arity in its signature, so a
-                // kernel function this build does not model can still be
-                // stepped over correctly instead of reported as undefined.
-                match crate::engine::tex::expl3_arity(self.name(sym)) {
-                    Some(arity) => {
-                        let node = self.reference(sym, span);
-                        self.count_expansion(sym, span, MeaningKind::Unknown, node, Vec::new());
-                        self.read_call_arguments(sym, arity as usize, span);
-                    }
-                    None => self.undefined(sym, span, true),
-                }
-            }
+            // the kernel's expl3 runs for real, so a name it never defined is undefined (`\prop_bogus:Nn`)
+            Meaning::Undefined => self.undefined(sym, span, true),
             Meaning::Register(kind, _) => {
                 let node = self.reference(sym, span);
                 let named = if kind.is_constant() { MeaningKind::Char } else { MeaningKind::Register };

@@ -429,7 +429,9 @@ fn tagpdf_replays_whole_and_reports_the_same() {
         return;
     }
     let dir = project("tagpdf");
-    let document = "\\documentclass{article}\n\\usepackage{tagpdf}\n\\begin{document}\nx\n\\end{document}\n";
+    // tagpdf needs the PDF management `\\DocumentMetadata` loads: without it pdflatex reports undefined l3pdf names
+    let document =
+        "\\DocumentMetadata{}\n\\documentclass{article}\n\\usepackage{tagpdf}\n\\begin{document}\nx\n\\end{document}\n";
     let first = run(&dir, document);
     let second = run(&dir, document);
     assert_eq!(served(&second, "tagpdf"), Some(true), "{:?}", second.package_caches);

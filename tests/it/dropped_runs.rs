@@ -57,19 +57,17 @@ fn an_error_only_an_approximation_reaches_leaves_the_files_read() {
     );
 }
 
-/// An expl3 function satex steps over by its signature reads its
-/// arguments as a macro call does: a file ending first ends the scan
-/// there, a runaway (tex.web §§ 336-339), and the text after the
-/// `\input` is read as the document's again, not as the argument.
+/// An undefined name of expl3's shape is undefined like any other (tex.web § 370): TeX reports it
+/// and reads no argument for it, so the text after the `\input` runs as the document's. It was
+/// once stepped over by its signature, which hid `\prop_bogus:Nn` from the report (2026-12-17).
 #[test]
-fn a_stepped_over_call_does_not_read_its_argument_past_its_file() {
+fn an_undefined_expl3_name_reads_no_argument() {
     let dir = scratch("stepped-over");
     std::fs::write(dir.join("b.tex"), "\\catcode`\\_=11 \\catcode`\\:=11 \\foo_bar:n\n").unwrap();
     let source = "\\input b\n{\\gdef\\after{}}\n";
     let analysis = analyze_files(&dir, source, |_| {});
     assert!(definition(&analysis, "after").is_some(), "{:#?}", all(&analysis));
-    let runaway = all(&analysis);
-    assert!(runaway.iter().any(|d| d.starts_with("runaway-argument") && d.contains("foo_bar:n")), "{runaway:#?}");
+    assert!(!all(&analysis).iter().any(|d| d.starts_with("runaway-argument")), "{:#?}", all(&analysis));
 }
 
 /// A count a frame steps up at its start and back at its end, while one

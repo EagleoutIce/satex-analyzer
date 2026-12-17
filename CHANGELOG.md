@@ -34,6 +34,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 - `fix` **Tagged documents.** `tagpdf` no longer gets a false "sequence misused" error.
 - `fix` **Odd input files.** A byte order mark is skipped, and invalid characters and empty main files are reported.
+- `fix` **Undefined expl3 names.** A name like `\prop_bogus:Nn` is reported, as pdflatex does.
 
 ### Lints
 
