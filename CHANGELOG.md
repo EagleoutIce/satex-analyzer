@@ -15,6 +15,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **Clicks on math.** Formulas, exponents, equation numbers and accents place the caret.
 - `fix` **Typing beside units.** Typing next to `\qty`, `\num` or a footnote mark no longer shifts them.
 - `fix` **BibTeX by URL.** Imports from ACM, Nature and other script-blocking sites work.
+- `feat` **GitHub citations.** A repository URL imports its `CITATION.cff`, preferring the paper it names.
+- `feat` **Reference search.** Typing a title or name lists matches from dblp, Crossref and GitHub.
 - `fix` **Table editor.** The first click selects its cell, Tab and Enter move one cell.
 - `fix` **TikZ handles.** The rotation line starts at the node, the grip leaves its text visible.
 - `fix` **Drawing editor.** TikZpingus and other macro-drawn pictures open with their shapes.

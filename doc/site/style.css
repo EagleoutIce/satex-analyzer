@@ -2906,3 +2906,11 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .pdf .pdf-crop-bar button { all: unset; cursor: pointer; font: 600 13px/1 var(--mono, monospace); color: #fff; background: #0e7490; border-radius: 4px; padding: 6px 10px; }
 .pdf .pdf-crop-bar .pdf-crop-no { background: #64748b; }
 .pdf .pdf-tikz-add { position: absolute; z-index: 5; width: 18px; height: 18px; margin: -9px 0 0 -9px; box-sizing: border-box; display: grid; place-items: center; font: 700 14px/1 var(--mono, monospace); color: #fff; background: #7c3aed; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg, #fff); pointer-events: auto; cursor: copy; }
+
+/* references import: records found as one types */
+.tv-suggest { display: flex; flex-direction: column; max-height: 18rem; overflow: auto; }
+.tv-suggest-row { display: grid; grid-template-columns: 1fr auto; gap: 0 .6em; padding: .3em .5em; border-radius: 4px; cursor: pointer; }
+.tv-suggest-row .tv-muted { grid-column: 1; font-size: .85em; }
+.tv-suggest-row:hover, .tv-suggest-row.on { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.tv-suggest-title { grid-column: 1; }
+.tv-suggest-src { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: .75em; color: var(--muted); border: 1px solid currentColor; border-radius: 3px; padding: 0 .3em; }
