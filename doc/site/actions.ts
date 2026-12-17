@@ -36,7 +36,7 @@ declare global {
     /** The project's own texts now, its root and the root's folder (refactorings across `\\input` files). */
     project?(): { texts: Record<string, string>; root: string; dir: string };
     /** A plan across files written (refactor.ts `RfPlan`): the open file's part one undo step. */
-    apply?(plan: RfPlan): Promise<boolean>;
+    apply?(plan: RfPlan, fresh?: boolean): Promise<boolean>;
     /** The file tree's rename of project file `name`, its `\\input` lines updated. */
     renameFile?(name: string): void;
     /** Whether the grid of the picture at offset `at` shows; with `on` it is switched (this session). */
@@ -374,13 +374,50 @@ declare global {
   /** A row that asks for a value (`what`, e.g. `2pt`) and writes `done(v)`. */
   const custom = (ctx: PaCtx, label: string, what: string, value: string, done: (v: string) => void): PaItem => ({ label, run: () => ask(ctx.x, ctx.y, value, what, done) });
   /** The color rows: the document's, xcolor's, the rest; a mix and a custom expression. `now` the color set, `pick` writes one (null: none). */
-  function colorRows(ctx: PaCtx, now: string | null, pick: (c: string | null) => void, none = 'Default'): PaItem[] {
-    const c = colors(ctx.all, ctx.facts), row = ([n, css]: [string, string]): PaItem => ({ label: n, swatch: css, on: n === now, run: () => pick(n) });
-    const names = [...c.doc, ...c.base, ...c.more].map(([n]) => n);
+  function colorRows(ctx: PaCtx, now: string | null, pick0: (c: string | null) => void, none = 'Default'): PaItem[] {
+    const c = colors(ctx.all, ctx.facts), names = [...c.doc, ...c.base, ...c.more].map(([n]) => n);
+    // a mix or an expression, or a change of a color the document defines: only here, that color everywhere, or a new named color
+    const pick = (v: string | null) => v != null && v !== now && (!names.includes(v) || c.doc.some(([n]) => n === now)) && ctx.project && ctx.apply ? colorWhere(ctx, now, v, names, c.doc.some(([n]) => n === now), pick0) : pick0(v);
+    const row = ([n, css]: [string, string]): PaItem => ({ label: n, swatch: css, on: n === now, run: () => pick(n) });
     return [{ label: none, on: now == null, run: () => pick(null) }, ...c.doc.map(row), ...c.base.map(row),
       ...(c.more.length ? [{ label: `More colors (${c.more.length})`, items: c.more.map(row) }] : []),
       { label: 'Mix…', run: () => mixer(ctx, names, now, pick) },
       custom(ctx, 'Custom…', 'an xcolor expression, e.g. blue!30!white', now ?? '', (v) => pick(v.trim() || null))];
+  }
+  /** `\\definecolor{name}…` or `\\colorlet{name}…` of the project: file and span. */
+  const DEF = (name: string) => new RegExp(`\\\\(?:definecolor|colorlet)\\s*\\{${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\}(?:\\s*\\[[^\\]]*\\])?(?:\\s*\\{[^{}]*\\}){1,2}`);
+  /** Where color `v` goes: only at this place (`pick`), as color `now`'s new definition everywhere (`own`: the document
+   * defines it), or as a new named color defined in the root's preamble and used here. */
+  function colorWhere(ctx: PaCtx, now: string | null, v: string, names: string[], own: boolean, pick: (c: string | null) => void) {
+    const P = ctx.project!(), apply = ctx.apply!;
+    const redefine = () => {
+      if (new RegExp(`(^|!)${now}(!|$)`).test(v)) return ctx.toast(`${v} is made from ${now}: pick New color instead`);
+      for (const [f, t] of Object.entries(P.texts)) {
+        const m = DEF(now!).exec(self.satexRefactor.blank(t));
+        if (m) return void apply({ edits: { [f]: [{ from: m.index, to: m.index + m[0].length, now: `\\colorlet{${now}}{${v}}` }] } });
+      }
+      ctx.toast(`No definition of ${now} found in the project`);
+    };
+    const fresh = () => ask(ctx.x, ctx.y, now && own ? `${now}2` : 'mycolor', 'the new color\'s name, letters only', (name) => {
+      name = name.trim();
+      if (!/^[A-Za-z][A-Za-z0-9]*$/.test(name)) return ctx.toast('A color name is letters and digits');
+      if (names.includes(name)) return ctx.toast(`${name} is a color already: pick another name`);
+      // the use first (its edit reads this text), then the definition on the text it left
+      const file = ctx.file ?? '', before = P.texts[file], t0 = Date.now();
+      pick(name);
+      const define = () => {
+        const Q = ctx.project!();
+        if (Q.texts[file] === before && Date.now() - t0 < 8000) return void setTimeout(define, 100);
+        const rt = Q.texts[Q.root] ?? '', at = self.satexRefactor.defPlace(rt);
+        apply({ edits: { [Q.root]: [{ from: at, to: at, now: `\\colorlet{${name}}{${v}}\n` }] } }, true);
+      };
+      setTimeout(define, 100);
+    }, true);
+    open(ctx.x, ctx.y, `Color ${v}`, [{ title: 'where', inline: true, items: [
+      { label: 'Only here', run: () => pick(v) },
+      ...(own && now ? [{ label: `Change ${now} everywhere`, hint: '\\colorlet', run: redefine }] : []),
+      { label: 'New color…', hint: 'a name', run: fresh },
+    ] }]);
   }
   /** The mixer: two colors and a share of the first (`a!p!b`), previewed, written by Apply. */
   function mixer(ctx: PaCtx, names: string[], now: string | null, pick: (c: string) => void) {

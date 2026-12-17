@@ -6366,7 +6366,7 @@
     return true;
   }
   /** What a page-action plugin's context has for refactorings across files. */
-  const projectCtx = () => { const base = editor.text(); return { project: projectNow, apply: (plan) => projectApply(plan, base), renameFile, files: projectFiles(), file: state.file }; };
+  const projectCtx = () => { const base = editor.text(); return { project: projectNow, apply: (plan, fresh = false) => projectApply(plan, fresh ? editor.text() : base), renameFile, files: projectFiles(), file: state.file }; };
   /** A new, empty file in the project, opened. */
   function newFile(dir = '') {
     let n = 1;
