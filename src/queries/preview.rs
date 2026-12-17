@@ -212,6 +212,11 @@ fn line(w: f64, dash: &[f64]) -> String {
 /// The picture of setting `path` to `value`: its width and dash drawn,
 /// its arrow tips or pattern from TeX's drawing.
 pub fn of_key(analysis: &Analysis, path: &str, value: Option<&str>) -> Option<Preview> {
+    // a tikzpingus key: the pingu wearing it, as TeX draws it
+    if let Some(key) = path.strip_prefix(PINGU) {
+        let svg = sprite_of(analysis, &format!("pingu:{key}"))?;
+        return Some(Preview { text: format!("\\pingu[{key}]"), svg });
+    }
     let found = strokes(analysis, path, value, DEPTH);
     let width = found.iter().find(|(s, _)| *s == Stroke::Width).and_then(|(_, v)| Some((v, points(analysis, v)?)));
     let dash = found.iter().find(|(s, _)| *s == Stroke::Dash).map(|(_, v)| v.clone());
@@ -511,8 +516,40 @@ fn wanted(analysis: &Analysis) -> Plan {
         };
         fonts.insert(format!("mathfont:{name}"), (preamble, MATH_SAMPLE, otf));
     }
-    let names = arrows.chain(patterns).chain(shapes.map(|s| sprite(Stroke::Shape, &s))).chain(fonts.keys().cloned());
+    let pingus = pingu_keys(analysis);
+    if !pingus.is_empty() {
+        libs.push("\\usepackage{tikzpingus}".into());
+    }
+    let names = (arrows.chain(patterns).chain(shapes.map(|s| sprite(Stroke::Shape, &s))).chain(fonts.keys().cloned()))
+        .chain(pingus.iter().map(|k| format!("pingu:{k}")));
     Plan { names: names.collect(), libs, fonts, timeout: analysis.settings.compile.preview_timeout }
+}
+
+/// The key path of tikzpingus' keys.
+const PINGU: &str = "/pingu/";
+
+/// The tikzpingus keys a pingu is drawn with alone (`hat`, `wings wave`): the run's keys under `/pingu/` that take no
+/// value and are no internals (`@…`) or colors; none when the run did not load tikzpingus.
+fn pingu_keys(analysis: &Analysis) -> Vec<String> {
+    if !analysis.files.iter().any(|f| f.path.ends_with("tikzpingus.sty")) {
+        return Vec::new();
+    }
+    let plain = |r: &crate::queries::query::Record| match r.get("kind").and_then(|k| k.as_str()) {
+        Some("is if") => true,
+        // a value it needs has a default (`hat` alone takes its default color)
+        Some("style" | "code") => {
+            !r.get("value").and_then(|v| v.as_str()).unwrap_or_default().contains("#1")
+                || r.get("default").is_some_and(|d| !d.is_null())
+        }
+        _ => false,
+    };
+    (crate::queries::query::pgfkeys(analysis, Some(PINGU)).iter())
+        .filter(|r| plain(r))
+        .filter_map(|r| r.get("key")?.as_str()?.strip_prefix(PINGU).map(str::to_string))
+        .filter(|k| {
+            !k.starts_with(':') && !k.contains(['@', '/', '.']) && !k.contains("color") && !k.contains("default")
+        })
+        .collect()
 }
 
 /// The pgf and TikZ libraries the run loaded, by their files' names.
@@ -582,6 +619,7 @@ fn render(plan: &Plan, sheet: Option<&std::path::Path>) -> Option<BTreeMap<Strin
             Some(("shape", name)) => format!(
                 "\\tikz\\node[draw=ink,fill=ink,fill opacity=.15,shape={{{name}}},inner sep=0pt] {{\\rule{{{SAMPLE_W}cm}}{{0pt}}\\rule{{0pt}}{{{SAMPLE_H}cm}}}};" // not prose
             ),
+            Some(("pingu", key)) => format!("\\tikz[scale=.5]\\pingu[{key}];"), // not prose
             Some((_, name)) => {
                 format!("\\tikz\\path[pattern={{{name}}},pattern color=ink] (0,0) rectangle (0.9,0.45);") // not prose
             }
