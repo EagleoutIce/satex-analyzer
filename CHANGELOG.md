@@ -32,7 +32,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 - `fix` **`satex gui` from crates.io.** The crate ships the page files, no checkout needed.
 - `fix` **Piped output.** `satex compile | head` exits quietly instead of panicking.
 - `fix` **Glossaries.** `satex compile` runs makeglossaries, so `\printglossaries` is filled.
-- `fix` **Clearer compile view.** Passes show files read and pages set, bars are finer.
+- `fix` **Clearer compile view.** Compact, labelled rows that fit any terminal size, down to one line.
 - `perf` **Tools side by side.** BibTeX or Biber, makeindex and makeglossaries start together.
 
 ### Analysis

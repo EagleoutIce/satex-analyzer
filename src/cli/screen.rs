@@ -402,7 +402,13 @@ fn pass_row(p: &Pass, longest: Option<f64>, g: &Glyphs, th: &Theme) -> Row {
         th.dim,
     ));
     spans.push(Span::raw(format!("{}  ", p.how)));
-    spans.push(Span::styled(p.why.clone(), th.dim));
+    // why the next pass ran: the files this one changed
+    let why = match p.why.trim() {
+        "" => String::new(),
+        w if w.split(',').all(|f| f.trim().contains('.') && !f.trim().contains(' ')) => format!("rerun: {w} changed"),
+        w => w.to_string(),
+    };
+    spans.push(Span::styled(why, th.dim));
     Row::from(Line::from(spans))
 }
 
@@ -588,19 +594,14 @@ fn places(body: Rect, open: Option<usize>) -> [Rect; 4] {
 fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let mut rows: Vec<Row> = match &v.now {
         Some(now) => now_rows(now, v.tick, g, th).into_iter().take(2).collect(),
-        None => {
-            let longest = longest(v);
-            let passes = v.passes.iter().rev().take(4).map(|p| pass_row(p, longest, g, th));
-            // what the build made: the PDF first
-            let made = file_pane(v, g, th).into_iter().take(if v.files.is_empty() { 0 } else { 2 });
-            passes.chain(made).collect()
-        }
+        // what the build made first, then the findings, then the passes: a short screen keeps the top
+        None => file_pane(v, g, th).into_iter().take(if v.files.is_empty() { 0 } else { 2 }).collect(),
     };
-    rows.push(Line::default().into());
     let (errors, warnings) = v.findings.iter().fold((0, 0), |(a, b), f| (a + f.1, b + f.2));
     if !v.history.is_empty() || errors + warnings > 0 {
         let head = format!("{}, {}{}", board::count(errors, "error"), board::count(warnings, "warning"), v.delta);
-        rows.push(Line::from(Span::styled(head, th.bold)).into());
+        let style = if errors > 0 { th.bad } else { th.bold };
+        rows.push(Line::from(Span::styled(head, style)).into());
         let diags = diag_pane(v, g, th);
         let more = diags.len().saturating_sub(SHOWN);
         if !v.messages.is_empty() {
@@ -610,8 +611,11 @@ fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
             rows.push(Line::from(Span::styled(format!("… {more} more: d"), th.dim)).into());
         }
     }
+    if v.now.is_none() && !v.passes.is_empty() {
+        let longest = longest(v);
+        rows.extend(v.passes.iter().map(|p| pass_row(p, longest, g, th)));
+    }
     if let (Some(_), Some(last)) = (&v.now, v.output.last().or(v.log.last()).filter(|l| !l.trim().is_empty())) {
-        rows.push(Line::default().into());
         rows.push(Line::from(Span::styled(last.trim().to_string(), th.dim)).into());
     }
     rows
@@ -640,12 +644,11 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
     let (g, th) = (if caps.unicode { &UNICODE } else { &ASCII }, Theme::new(caps.color));
     let area = f.area();
     let mut links = Vec::new();
-    if area.width < 24 || area.height < 6 {
-        f.render_widget(Paragraph::new("terminal too small").alignment(Alignment::Center), area);
-        return links;
-    }
+    // any size shows something: the info line, the keys and the margins go first as rows run out
+    let (info_rows, foot_rows) = (u16::from(area.height >= 6), u16::from(area.height >= 3));
     let [head, body, foot] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(0), Constraint::Length(1)]).areas(area);
+        Layout::vertical([Constraint::Length(1 + info_rows), Constraint::Min(0), Constraint::Length(foot_rows)])
+            .areas(area);
     let spin = g.spin[v.tick % g.spin.len()];
     let state = match (&v.now, v.history.first()) {
         (Some(now), _) => Span::styled(format!("{spin} pass {}", now.pass), th.accent),
@@ -667,12 +670,15 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
         .flatten()
         .filter(|s| !s.trim().is_empty() && s != " via ")
         .collect();
-    let info_area = Rect { y: head.y + 1, height: 1, ..head };
-    f.render_widget(Paragraph::new(Span::styled(info.join(&sep), th.dim)), info_area);
+    if info_rows > 0 {
+        let info_area = Rect { y: head.y + 1, height: 1, ..head };
+        f.render_widget(Paragraph::new(Span::styled(info.join(&sep), th.dim)), info_area);
+    }
 
     let at = places(body, ui.open);
     if ui.open.is_none() {
-        bare(f, body.inner(Margin::new(1, 1)), summary(v, g, &th), &mut links);
+        let margin = Margin::new(u16::from(body.width >= 40), u16::from(body.height >= 8));
+        bare(f, body.inner(margin), summary(v, g, &th), &mut links);
     }
     let pass_info = match v.now {
         Some(_) => String::new(),
@@ -1121,10 +1127,12 @@ mod tests {
         view.passes.push(Pass { n: 2, secs: 1.0, ..view.passes[0].clone() });
         let (two, _) = show(&view, &mut Ui::new(), Caps { unicode: true, ..Caps::PLAIN }, (120, 30));
         assert!(two.lines().any(|l| l.contains("pass 2") && l.contains('█')), "{two}");
+        let (short, _) = show(&view, &mut Ui::new(), Caps { unicode: true, ..Caps::PLAIN }, (100, 12));
+        golden("screen_done", &short);
     }
 
     /// Panes open on demand: the summary shows none, `l` opens the log over the whole body, Tab
-    /// the next pane, `l` again or Esc goes back. A tiny terminal says it is too small. Pins a
+    /// the next pane, `l` again or Esc goes back. A tiny terminal still shows the state, the screen of one row the title. Pins a
     /// pane drawn unasked, a key that opens another pane, and an Esc that quits from a pane.
     #[test]
     fn panes_open_on_demand_and_the_tiniest_screen_shows_none() {
@@ -1141,8 +1149,11 @@ mod tests {
         let (back, _) = show(&sample(), &mut ui, ALL, (60, 14));
         assert!(!back.contains("3 Diagnostics"), "{back}");
         assert_eq!(ui.key(KeyEvent::from(KeyCode::Esc)), Act::Quit);
+        // never "too small": the state first, then what fits
         let (tiny, _) = show(&sample(), &mut ui, ALL, (20, 5));
-        assert!(tiny.contains("too small"), "{tiny}");
+        assert!(tiny.contains("satex") && !tiny.contains("too small"), "{tiny}");
+        let (one, _) = show(&sample(), &mut ui, ALL, (30, 1));
+        assert!(one.starts_with("satex compile"), "{one}");
     }
 
     /// The log follows its end until scrolled, End follows again, Home shows the first line, a

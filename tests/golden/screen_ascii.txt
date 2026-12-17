@@ -3,14 +3,14 @@ pdflatex via satex * preamble format: used * ~2 passes (max 4) * warm
 
  | pass 2/3 ####----  50% 0.5 s, eta 0.5 s p.12 chap3.tex
        build ######-------- 40%
-
  1 error, 3 warnings (+1 new)
  x chap3.tex:12 E001  Undefined control sequence
  ! chap3.tex:40 W004  Overfull hbox (3.2pt too wide)
  ! chap3.tex:77 W010  Citation `knuth' undefined
  ! thesis.tex:5 W002  Font shape not available
-
  (./chap60.tex [60]
+
+
 
 
 
