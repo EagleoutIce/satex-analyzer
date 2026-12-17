@@ -7,6 +7,8 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ## Unreleased
 
+## v0.2.10 (2026-12-17)
+
 ### Playground
 
 - `fix` **Typing over a selection.** Words in commands, paste and triple-click replace the selection.
