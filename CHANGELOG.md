@@ -51,7 +51,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ### VS Code
 
 - `fix` **No fold markers.** `% #region` and other `docs.comment_markers` lines are no documentation.
-- `feat` **Option docs.** Package options and keys show their manual text, e.g. graphicx, KOMA, TikZpingus.
+- `feat` **Option docs.** Package options and keys show their manual text, e.g. graphicx, KOMA, TikZpingus, fancyqr.
 
 ## v0.2.9 (2026-12-16)
 

@@ -7450,22 +7450,29 @@ fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>
                 let m = analysis.env.meaning(s).as_macro()?.clone();
                 let body = detokenize(&m.replacement_text, &analysis.interner);
                 let at = body.find(&spelled)? + spelled.len();
-                Some(body[at..].split(['}', ',']).next()?.to_string())
+                Some(body[at..].split('}').next()?.to_string())
             });
             let texts = calls.into_iter().filter_map(|e| Some(detokenize(e.arguments.first()?, &analysis.interner)));
             let mut found: Vec<String> = texts
                 .chain(from_body)
-                .filter_map(|text| {
+                .flat_map(|text| {
                     // `\pgfkeys`/`\pgfqkeys` take one argument that mixes the
                     // path with the assignments under it (`/mytool/.cd,width=2cm`),
                     // so only what precedes the first comma is the path;
-                    // `\setkeys`-style dispatchers pass the bare family instead.
-                    let path = text.split(',').next()?.trim();
-                    let family = match dialect {
-                        KeyDialect::Pgf if path.starts_with('/') => path.trim_end_matches("/.cd").to_string(),
-                        _ => path.trim_start_matches('/').split('/').next()?.to_string(),
+                    // `\setkeys`-style dispatchers pass families, xkeyval's a list (`qr,fancyqr`).
+                    let paths: Vec<String> = match dialect {
+                        KeyDialect::Pgf => text.split(',').next().into_iter().map(str::to_string).collect(),
+                        _ => text.split(',').map(str::to_string).collect(),
                     };
-                    (!family.is_empty()).then_some(family)
+                    let pgf = matches!(dialect, KeyDialect::Pgf);
+                    paths.into_iter().filter_map(move |path| {
+                        let path = path.trim();
+                        let family = match pgf {
+                            true if path.starts_with('/') => path.trim_end_matches("/.cd").to_string(),
+                            _ => path.trim_start_matches('/').split('/').next()?.to_string(),
+                        };
+                        (!family.is_empty()).then_some(family)
+                    })
                 })
                 .collect();
             // Every family the code reads, in the order it was seen to

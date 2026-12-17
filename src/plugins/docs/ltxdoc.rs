@@ -140,7 +140,18 @@ impl DocPlugin for Ltxdoc {
                     .join(" ");
                 let row =
                     ["\\toprule", "\\midrule", "\\bottomrule", "\\hline"].iter().fold(row, |r, m| r.replace(m, ""));
-                row.split('&').map(|c| render(c, true).trim().to_string()).collect()
+                row.split('&')
+                    .map(|c| {
+                        // `\multicolumn{1}{l}{Option}`: its last group is the cell
+                        let c = c.trim();
+                        let inner = c.strip_prefix("\\multicolumn").and_then(|r| {
+                            let (_, r) = group(r, '{', '}')?;
+                            let (_, r) = group(r, '{', '}')?;
+                            Some(group(r, '{', '}')?.0)
+                        });
+                        render(inner.unwrap_or(c), true).trim().to_string()
+                    })
+                    .collect()
             };
             let Some(head) =
                 rows.iter().position(|r| cells(r).first().is_some_and(|c| config.option_tables.contains(c)))
@@ -403,7 +414,7 @@ mod tests {
     /// showed no documentation for these (2026-12-17).
     #[test]
     fn options_are_documented_by_declarations_tables_and_code() {
-        let tex = "\\begin{Declaration}\n  \\OptionVName{fontsize}{size}\n\\end{Declaration}\nSets the main font size.\n\n\\begin{tabular}{llcp{5cm}}\n\\toprule\nOption & Type & Default & Explanation \\\\\n\\midrule\ngradient angle & angle & 135 & Change the gradient angle. \\\\\n\\bottomrule\n\\end{tabular}\n\nSets the paper size to A4.\n\\begin{macrocode}\n\\DeclareOption{a4paper}{}\n\\end{macrocode}\n";
+        let tex = "\\begin{Declaration}\n  \\OptionVName{fontsize}{size}\n\\end{Declaration}\nSets the main font size.\n\n\\begin{tabular}{llcp{5cm}}\n\\toprule\n\\multicolumn{1}{l}{Option} & Type & Default & Explanation \\\\\n\\midrule\ngradient angle & angle & 135 & Change the gradient angle. \\\\\n\\bottomrule\n\\end{tabular}\n\nSets the paper size to A4.\n\\begin{macrocode}\n\\DeclareOption{a4paper}{}\n\\end{macrocode}\n";
         let mut out = Vec::new();
         Ltxdoc.mine(&DocsConfig::default(), Path::new("x-en.tex"), tex, &mut out);
         let text = |n: &str| out.iter().find(|e| e.name == n).and_then(|e| e.text.clone());
