@@ -179,7 +179,8 @@ impl Gui {
         let has_cookie = req.header("cookie").is_some_and(|c| c.split(';').any(|c| c.trim() == cookie));
         if req.param("token").as_deref() == Some(&self.token) {
             // not prose
-            let to = format!("Set-Cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/\r\nLocation: {}\r\n", req.path);
+            let to =
+                format!("Set-Cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/\r\n{}", http::location("", &req.path));
             return http::status(&mut stream, "303 See Other", &to);
         }
         if !has_cookie {
@@ -211,7 +212,7 @@ impl Gui {
                 let done = match method {
                     "GET" => self.readable(&asked).and_then(|p| std::fs::read(p).ok()),
                     "PUT" => self.inside(&asked).and_then(|p| save(&p, &req.body).ok()).map(|()| vec![]),
-                    "DELETE" => self.inside(&asked).and_then(|p| std::fs::remove_file(p).ok()).map(|()| vec![]),
+                    "DELETE" => self.entry(&asked).and_then(|p| std::fs::remove_file(p).ok()).map(|()| vec![]),
                     _ => None,
                 };
                 match done {
@@ -280,11 +281,9 @@ impl Gui {
             _ => match self.src.as_deref().and_then(|src| http::source(path, src)) {
                 Some((name, body)) => http::send(&mut stream, method, &name, "no-cache", false, body),
                 // the packed pages leave the front page and the documentation out
-                None if path.ends_with('/') && !self.site.join(format!(".{path}index.html")).exists() => http::status(
-                    &mut stream,
-                    "302 Found",
-                    &format!("Location: {WEB}{}\r\n", path.replace(char::is_control, "")),
-                ),
+                None if path.ends_with('/') && !self.site.join(format!(".{path}index.html")).exists() => {
+                    http::status(&mut stream, "302 Found", &http::location(WEB, path))
+                }
                 None => http::file(&mut stream, &req, &self.site, |_, body| body),
             },
         }
@@ -432,11 +431,20 @@ impl Gui {
             if let Ok(real) = at.canonicalize() {
                 break real;
             }
+            // a dangling link: writing would replace the link, not reach its target
+            if at.symlink_metadata().is_ok() {
+                return None;
+            }
             rest.push(at.file_name()?);
             at = at.parent()?;
         };
         let real = rest.iter().rev().fold(real, |p, n| p.join(n));
         real.starts_with(&self.dir).then_some(real)
+    }
+
+    /// `path` itself, its folder resolved, when that lies in the project: deleting a link deletes the link.
+    fn entry(&self, path: &Path) -> Option<PathBuf> {
+        Some(self.inside(path.parent()?)?.join(path.file_name()?))
     }
 
     /// `path` resolved, when it lies in the project or is the file kpathsea finds by its name.

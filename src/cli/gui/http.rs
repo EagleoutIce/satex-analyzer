@@ -16,6 +16,11 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
+/// A `Location` header line to `base` and the decoded `path`, encoded again: a decoded line break would end the header.
+pub fn location(base: &str, path: &str) -> String {
+    format!("Location: {base}{}\r\n", percent_encoding::utf8_percent_encode(path, crate::util::url::URL_PATH))
+}
+
 /// The next request on `stream`, which a server on `port` may answer: its own page's, or a
 /// program's on this machine. Any other is answered here and gives `None`: one that another
 /// site's page sent (`Origin`), one to another host name (DNS rebinding), one over `limit` bytes.
@@ -26,6 +31,11 @@ pub fn accept(stream: &mut TcpStream, port: u16, limit: u64) -> std::io::Result<
     };
     if !request.own(port) {
         status(stream, "403 Forbidden", "")?;
+        return Ok(None);
+    }
+    // a chunked body read as none would save an empty file
+    if request.header("transfer-encoding").is_some() {
+        status(stream, "411 Length Required", "")?;
         return Ok(None);
     }
     Ok(Some(request))
@@ -138,7 +148,7 @@ pub fn file(
 ) -> std::io::Result<()> {
     let mut file = site.join(req.path.trim_start_matches('/'));
     if file.is_dir() && !req.path.ends_with('/') {
-        return status(stream, "301 Moved Permanently", &format!("Location: {}/\r\n", req.path));
+        return status(stream, "301 Moved Permanently", &location("", &format!("{}/", req.path)));
     }
     if file.is_dir() {
         file.push("index.html");

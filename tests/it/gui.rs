@@ -141,7 +141,30 @@ fn gui_reads_and_writes_inside_the_project_only() {
         assert!(gui.page("GET", &file(&gui.dir.join("link.tex")), "").0.contains("404"));
         assert!(gui.page("PUT", &file(&gui.dir.join("link.tex")), "changed").0.contains("404"));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
+        // deleting a link deletes the link, never its target (it deleted the target, 2026-12-17)
+        std::fs::write(gui.dir.join("target.tex"), "kept").unwrap();
+        std::os::unix::fs::symlink(gui.dir.join("target.tex"), gui.dir.join("alias.tex")).unwrap();
+        assert!(gui.page("DELETE", &file(&gui.dir.join("alias.tex")), "").0.contains("200"));
+        assert!(gui.dir.join("alias.tex").symlink_metadata().is_err());
+        assert_eq!(std::fs::read_to_string(gui.dir.join("target.tex")).unwrap(), "kept");
+        // a write through a dangling link is refused: it replaced the link by a plain file
+        std::os::unix::fs::symlink(gui.dir.join("gone.tex"), gui.dir.join("dangling.tex")).unwrap();
+        assert!(gui.page("PUT", &file(&gui.dir.join("dangling.tex")), "x").0.contains("404"));
+        assert!(gui.dir.join("dangling.tex").symlink_metadata().unwrap().file_type().is_symlink());
     }
+    // a chunked body, read as none, emptied the file: refused
+    let chunked =
+        format!("Host: 127.0.0.1:{}\r\nCookie: satex-gui={}\r\nTransfer-Encoding: chunked\r\n", gui.port, gui.token);
+    assert!(gui.ask("PUT", &file(&gui.dir.join("main.tex")), &chunked, "").0.contains("411"));
+    assert!(std::fs::read_to_string(gui.dir.join("main.tex")).unwrap().contains("hello"));
+    // a decoded line break in a redirect's path stays encoded: no header of the asker's
+    let (head, _) = gui.ask(
+        "GET",
+        &format!("/x%0D%0AX-Evil:%201?token={}", gui.token),
+        &format!("Host: 127.0.0.1:{}\r\n", gui.port),
+        "",
+    );
+    assert!(head.contains("303") && !head.lines().any(|l| l.starts_with("X-Evil")), "{head}");
     // a new file in a new folder, and an edit that keeps the file's line ends
     assert!(gui.page("PUT", &file(&gui.dir.join("sub/new.tex")), "new").0.contains("200"));
     assert_eq!(std::fs::read_to_string(gui.dir.join("sub/new.tex")).unwrap(), "new");

@@ -9,6 +9,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 
 ### Playground
 
+- `fix` **Local files safe.** `satex gui` deletes a link, not its target, and refuses chunked or dangling-link writes.
 - `feat` **Move to file.** Refactor moves a selection into a new file, read by `\input` or `\include`.
 - `feat` **CSV columns.** The import asks which columns to take, or keeps the file for `pgfplotstable`.
 - `feat` **Keyboard selection.** Shift with the arrow keys, Home or End selects in the PDF.
