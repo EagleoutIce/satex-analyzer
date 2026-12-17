@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search the library · satex</title>
+<link rel="icon" href="{{root}}{{favicon}}" type="image/svg+xml">
+<link rel="stylesheet" href="{{root}}{{css}}">
+<script>{ let t = new URLSearchParams(location.search).get('theme'); if (t !== 'dark' && t !== 'light') try { t = localStorage.getItem('satex-theme'); } catch {} if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }</script>
+<script src="{{root}}{{sitejs}}" defer></script>
+<script src="{{root}}{{searchjs}}" defer></script>
+</head>
+<body class="ls-page">
+<main id="ls" class="ls-solo">
+  <div class="ls-top">
+    <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" id="ls-search" placeholder="search: includegraphics, secton, fancyqr, line width…" aria-label="search the names packages define and their manuals" autocomplete="off" spellcheck="false"></label>
+  </div>
+  <div id="ls-kinds" class="lib-kinds" role="group" aria-label="which names">
+    <button type="button" class="lib-kind" data-v="" aria-pressed="true">all</button><button type="button" class="lib-kind" data-v="command" aria-pressed="false">commands</button><button type="button" class="lib-kind" data-v="environment" aria-pressed="false">environments</button><button type="button" class="lib-kind" data-v="key" aria-pressed="false">keys</button></div>
+  <p id="ls-total" class="muted ls-total"></p>
+  <ol id="ls-list" class="ls-list" aria-live="polite"></ol>
+</main>
+<script>
+  // the project's own run where `satex gui` serves this page, then the site's index
+  addEventListener('DOMContentLoaded', () => self.satexSearch.page({ root: document.getElementById('ls'), index: [`{{root}}__satex/library${location.search.includes('file=') ? `?file=${encodeURIComponent(new URLSearchParams(location.search).get('file'))}` : ''}`, '{{root}}{{library}}'] }));
+</script>
+</body>
+</html>

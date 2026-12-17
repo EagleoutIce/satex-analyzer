@@ -905,6 +905,20 @@ def exports_run(satex, work):
     return "".join("\t".join([f, *names]) + "\n" for f, names in sorted(by.items())).encode()
 
 
+def library(satex, work):
+    """The library search's index (search.html): every name the installation's packages, classes and kernel define and the
+    keys of a run loading TikZ, each with its manual's text (`satex query library`)."""
+    return memo(work, "library", [], lambda: library_run(satex, work), key=BINARY, stale=True)
+
+
+def library_run(satex, work):
+    doc = work / "library" / "library.tex"
+    doc.parent.mkdir(parents=True, exist_ok=True)
+    doc.write_text("\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\n\\end{document}\n")
+    rows = json.loads(run(str(satex), "--format", "json", "query", "library", "-f", str(doc), cwd=doc.parent))
+    return json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
+
+
 def previews_run(satex, work, libs):
     doc = work / "previews" / "previews.tex"
     doc.parent.mkdir(parents=True, exist_ok=True)
@@ -2233,6 +2247,11 @@ def main():
     # Draw alone, to embed: its own page without the site's chrome
     (out / "draw").mkdir(exist_ok=True)
     (out / "draw/index.html").write_text(minify_html(fill((SITE / "draw.html").read_text(), {**assets, "root": "../", "symbols": manifest["symbols"]})))
+    # the library search alone, as Draw
+    if not args.docs_only:
+        (out / "search").mkdir(exist_ok=True)
+        lib = emit(out, "library.json", library(args.satex.resolve(), work))
+        (out / "search/index.html").write_text(minify_html(fill((SITE / "search.html").read_text(), {**assets, "root": "../", "library": lib, "searchjs": emit(out, "search.js", script("search.js"))})))
     (out / "bench").mkdir(exist_ok=True)
     for name in ("data.json", "compile.json"):
         data = SITE / "bench" / name

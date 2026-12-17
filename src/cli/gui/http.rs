@@ -258,6 +258,26 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
 /// With `src` (doc/site): a hashed asset (`style-0123456789ab.css`) read
 /// from its source (`src/style.css`), a script's `.ts` source transpiled
 /// by esbuild as `build.py` does.
+/// A page's source with its `{{…}}` filled as `--dev` serves it: `{{root}}` the site's root one folder up, a script
+/// `{{viewsjs}}` its `views.js` (made from `views.ts` by [`source`]), `{{css}}` the source style sheet.
+pub fn filled(page: &str) -> String {
+    let mut out = String::new();
+    let mut rest = page;
+    while let Some((before, after)) = rest.split_once("{{") {
+        let Some((key, after)) = after.split_once("}}") else { break };
+        out.push_str(before);
+        match key {
+            "root" => out.push_str("../"),
+            "css" => out.push_str("style.css"),
+            "library" => out.push_str("library.json"),
+            _ => out.push_str(&key.strip_suffix("js").map_or_else(String::new, |s| format!("{s}.js"))),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn source(path: &str, src: &Path) -> Option<(String, Vec<u8>)> {
     let name = path.rsplit('/').next()?;
     let (stem, ext) = name.split_once('.')?;

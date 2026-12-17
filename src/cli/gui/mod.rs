@@ -246,6 +246,11 @@ impl Gui {
                 }
                 http::status(&mut stream, "204 No Content", "")
             }
+            // the library search's index (`satex query library`) of the project's root, made once
+            ("GET", "/__satex/library") => match self.library(req.param("file")) {
+                Some(bytes) => http::send(&mut stream, method, "a.json", "no-cache", false, bytes.to_vec()),
+                None => http::status(&mut stream, "404 Not Found", ""),
+            },
             ("GET", "/__satex/session") => {
                 stream.write_all(
                     b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: ok\n\n",
@@ -277,6 +282,14 @@ impl Gui {
                     Some(page) => http::send(&mut stream, method, "index.html", "no-cache", false, page),
                     None => http::status(&mut stream, "500 Internal Server Error", ""),
                 }
+            }
+            // the library search from its source (`--dev`): the built site has its own
+            (_, "/search/" | "/search/index.html")
+                if self.src.as_deref().is_some_and(|s| s.join("search.html").is_file()) =>
+            {
+                let src = self.src.as_deref().unwrap_or(Path::new(""));
+                let page = http::filled(&std::fs::read_to_string(src.join("search.html")).unwrap_or_default());
+                http::send(&mut stream, method, "index.html", "no-cache", false, page.into_bytes())
             }
             _ => match self.src.as_deref().and_then(|src| http::source(path, src)) {
                 Some((name, body)) => http::send(&mut stream, method, &name, "no-cache", false, body),
@@ -408,6 +421,27 @@ impl Gui {
         let mut all = lines("out", &out.stdout);
         all.extend(lines("err", &out.stderr));
         json!({ "lines": all, "status": out.status.code(), "ms": started.elapsed().as_millis() as u64 })
+    }
+
+    /// The library index of `file` (else the root): its run's names and keys, the installation's names, their
+    /// documentation. Made by a `satex query library` once per file and process: the installation does not change under it.
+    fn library(&self, file: Option<String>) -> Option<Arc<Vec<u8>>> {
+        static MADE: Mutex<Option<HashMap<PathBuf, Arc<Vec<u8>>>>> = Mutex::new(None);
+        let file = file.or_else(|| lock(&self.root).clone())?;
+        let path = self.inside(&self.dir.join(file)).filter(|p| p.is_file())?;
+        if let Some(made) = lock(&MADE).as_ref().and_then(|m| m.get(&path)) {
+            return Some(made.clone());
+        }
+        let mut command = Command::new(std::env::current_exe().ok()?);
+        command
+            .args(&self.flags)
+            .args(["query", "library", "--format", "json", "-f"])
+            .arg(&path)
+            .current_dir(&self.dir);
+        let out = crate::cli::group::output_unless(&mut command, || None).ok()?;
+        let made = Arc::new(out.stdout).clone();
+        (made.first() == Some(&b'[')).then(|| lock(&MADE).get_or_insert_default().insert(path, made.clone()));
+        Some(made)
     }
 
     /// The page's working directory when inside the project, else the project.

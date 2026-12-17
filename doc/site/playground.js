@@ -1431,7 +1431,9 @@
         : word ? [line.from + word[0], line.from + word[1]] : found.length ? span(found[0][0].range) : [pos, pos];
       const widgets = tools.filter((t) => t[3]);
       const buttons = widgets.length ? `<div class="hover-tools">${widgets.map(([label, , i]) => `<button type="button" class="small ghost" data-tool="${i}">${escape(label)}</button>`).join('')}</div>` : '';
-      const body = macro || (value ? card(value) : '');
+      // the name among every package's names and their manuals: one quiet line
+      const lib = word?.[3] ? `<a class="hover-lib muted" href="../search/?q=${encodeURIComponent(word[2])}${manifest.local ? `&file=${encodeURIComponent(state.root ?? '')}` : ''}" target="_blank" rel="noopener">Search the library for \\${escape(word[2])} ↗</a>` : '';
+      const body = (macro || (value ? card(value) : '')) + (macro || value ? lib : '');
       return { from, to, html: (hoverFixes.length = 0, found).map(([d]) => findingCard(d, true) + explanation(d)).join('') + (body || opens ? `<div class="hover">${opens}${body}${buttons}</div>` : '') };
     }
     // Another file or project replaces the whole text: every range-based decoration field starts empty, in this one place
