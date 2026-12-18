@@ -43,7 +43,9 @@ def analysis(data, version):
     before = {(r["doc"], r["kernel"]): r for r in old["runs"] if r.get("end")}
     both = [(before[(r["doc"], r["kernel"])], r) for r in now["runs"] if r.get("end") and (r["doc"], r["kernel"]) in before]
     ends = lambda e: sum(1 for r in e["runs"] if r.get("end"))
-    facts = [change(geomean([n["cpu"] / o["cpu"] for o, n in both if o.get("cpu")]), "less CPU", "more CPU"),
+    # times measured another way are not compared: 0.2.10 and older ran with satex's token counters on
+    timed = both if now.get("timing") == old.get("timing") else []
+    facts = [change(geomean([n["cpu"] / o["cpu"] for o, n in timed if o.get("cpu")]), "less CPU", "more CPU"),
              change(geomean([n["peak"] / o["peak"] for o, n in both if o.get("peak")]), "less memory", "more memory")]
     reached = ends(now) - ends(old)
     if reached:

@@ -24,8 +24,8 @@ named_enum! {
 /// Tokens, line count, and first line's text of a writing line's output.
 pub type Written = (u64, u32, String);
 
-/// Where the run's time went: per-[`Phase`] totals and per-file token and
-/// time counts, collected only when the run asked for timings.
+/// Where the run's time went: per-[`Phase`] totals, always clocked (a few clock reads a run), and
+/// token counts per file, line and macro, only when the run asked for them: they slow every read.
 #[derive(Clone, Default)]
 pub struct Timings {
     enabled: bool,
@@ -64,14 +64,12 @@ impl Timings {
         Self { enabled, ..Default::default() }
     }
 
+    /// Whether tokens are counted: the fast paths step aside then, so a benchmark must not ask for it.
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
     pub fn start(&mut self, phase: Phase) {
-        if !self.enabled {
-            return;
-        }
         self.finish();
         self.open = Some((phase, Instant::now()));
     }
@@ -232,18 +230,13 @@ impl Timings {
 
     /// Time a phase that runs after the analysis: the linter, the fixes.
     pub fn record(&self, phase: Phase, elapsed: Duration) {
-        if self.enabled
-            && let Ok(mut after) = self.after.lock()
-        {
+        if let Ok(mut after) = self.after.lock() {
             after.push((phase, elapsed));
         }
     }
 
-    /// Run `work`, timing it as `phase` when the run asked for timings.
+    /// Run `work`, timing it as `phase`.
     pub fn around<T>(&self, phase: Phase, work: impl FnOnce() -> T) -> T {
-        if !self.enabled {
-            return work();
-        }
         let since = Instant::now();
         let out = work();
         self.record(phase, since.elapsed());
@@ -268,5 +261,22 @@ impl Timings {
             .collect();
         out.sort_by_key(|(_, time, _)| std::cmp::Reverse(*time));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--stats-json` reports phases, and the benchmarks run with it. The hole: it switched the token
+    /// counts on too, whose reads leave the fast paths, so the published times were of a slower satex.
+    #[test]
+    fn phases_are_clocked_without_counting_tokens() {
+        let mut t = Timings::new(false);
+        t.start(Phase::Document);
+        t.finish();
+        t.around(Phase::Lint, || ());
+        assert_eq!(t.phases().iter().map(|p| p.0).collect::<Vec<_>>(), [Phase::Document, Phase::Lint]);
+        assert!(!t.is_enabled());
     }
 }

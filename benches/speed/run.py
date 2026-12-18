@@ -12,6 +12,8 @@ from gen import WORDS, words, mixed
 
 here = os.path.dirname(os.path.abspath(__file__))
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
+if not args or "--help" in sys.argv:
+    sys.exit(__doc__)
 satex, reps = args[0], int(args[1]) if len(args) > 1 else 3
 heavy = "--heavy" in sys.argv
 only = next((sys.argv[i + 1].split(",") for i, a in enumerate(sys.argv) if a == "--only"), None)
@@ -99,9 +101,7 @@ def tex(name):
     return best(tex_cmd(name))[0]
 
 def sat(name):
-    # --stats-json turns on per-line timings, which cost time: count with it, time without
-    t, _ = best(sat_cmd(name))
-    s = best(sat_cmd(name, True), 1)[1]
+    t, s = best(sat_cmd(name, True))
     return t, (s or {}).get("steps"), (s or {}).get("peak_paths")
 
 def single():

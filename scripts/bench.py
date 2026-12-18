@@ -56,7 +56,8 @@ RESULT, EFFORT = ["findings_id", "pages", "end"], ["steps", "runs"]
 # The settings a scenario adds, and whether its caches are primed.
 # No wall-clock limit: `limits.seconds` ends a build between two runs when the next one would not fit, so the
 # machine's load would decide how many runs are measured. `--timeout` bounds a run here.
-CLOCK = ["--set", "limits.seconds=0"]
+# The date is fixed: `\today` and `\time` are text a run reads, so another minute is another number of steps.
+CLOCK = ["--set", "limits.seconds=0", "--set", "clock=2026-01-01T12:00:00Z"]
 SCENARIOS = {"build": ([*CLOCK, "--set", "cache.document=false"], True), "edit": (CLOCK, True), "cold": ([*CLOCK, "--set", "cache.document=false"], False)}
 # Steps are the same on every machine: past this factor a run got dearer, not noisier.
 STEPS_FACTOR = 2
@@ -422,7 +423,8 @@ def release(a, docs, guard):
     # compared before the merge: --data may be the baseline itself
     lost += regressions(Path(a.baseline), a.version, runs, a.scenario)
     # the numbers are kept with what got worse: the page shows both
-    entry = {"version": a.version, "date": a.date, "commit": a.commit, "scenario": a.scenario, "runs": runs}
+    # "plain": timed as a user's run. Entries without it (up to 0.2.10) ran with satex's token counters on.
+    entry = {"version": a.version, "date": a.date, "commit": a.commit, "scenario": a.scenario, "timing": "plain", "runs": runs}
     merge(data, [{**entry, "regressions": lost} if lost else entry])
     print(f"wrote {data}", file=sys.stderr)
     if lost and os.environ.get("GITHUB_ACTIONS"):

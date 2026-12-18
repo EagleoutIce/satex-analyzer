@@ -1103,7 +1103,7 @@ fn configure(cli: &Cli, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), 
         cfg.trace_steps = steps.as_deref().map(range).transpose()?;
     }
     cfg.record_arguments |= cli.command.as_ref().is_some_and(Command::wants_arguments);
-    cfg.timings |= cli.timings || cli.stats_json;
+    cfg.timings |= cli.timings;
     if let Some(command) = &cli.command {
         cfg.opaque_conditionals.extend(command.opaque_conditionals());
     }

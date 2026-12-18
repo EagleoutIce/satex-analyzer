@@ -9,6 +9,8 @@ import os, subprocess, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
+if not args or "--help" in sys.argv:
+    sys.exit(__doc__)
 satex, reps = os.path.abspath(args[0]), int(args[1]) if len(args) > 1 else 3
 only = next((sys.argv[i + 1].split(",") for i, a in enumerate(sys.argv) if a == "--only"), None)
 out = os.path.join(here, "..", "..", "target", "speed-out", "ladder")
