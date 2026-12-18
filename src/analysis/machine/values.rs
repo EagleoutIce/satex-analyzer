@@ -249,6 +249,8 @@ impl<'a> Machine<'a> {
         const MAX_VALUE_DEPTH: u16 = 16;
         // In meeting order (the edges' order), with a set beside it: a long walk was quadratic.
         let (mut seen, mut met): (Vec<Sym>, crate::fixed::LookupSet<Sym>) = Default::default();
+        // The names that mean `\csname`: met again, they form another name.
+        let mut forming: Vec<Sym> = Vec::new();
         let mut stack: Vec<(Rc<[Token]>, u16)> = vec![(Rc::from(toks), 0)];
         while let Some((source, depth)) = stack.pop() {
             for (at, token) in source.iter().enumerate() {
@@ -257,9 +259,15 @@ impl<'a> Machine<'a> {
                     Tok::Chr(c, Catcode::Active) => self.active_sym(c),
                     _ => continue,
                 };
+                if met.contains(&sym) && !forming.contains(&sym) {
+                    continue;
+                }
                 // A name formed from characters: `\csname c@foo\endcsname`.
                 let formed = match self.env.meaning(sym).prim() {
                     Some(Primitive::Csname) => {
+                        if !forming.contains(&sym) {
+                            forming.push(sym);
+                        }
                         let rest = &source[at + 1..];
                         let end = rest.iter().position(
                             |t| matches!(t.tok, Tok::Cs(s) if self.env.meaning(s).prim() == Some(Primitive::Endcsname)),

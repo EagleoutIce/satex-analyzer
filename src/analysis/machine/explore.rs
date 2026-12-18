@@ -2566,7 +2566,7 @@ impl Machine<'_> {
     /// Joins the running path with a parked one at the same place ([`partner`]).
     fn meet(&mut self, paths: &mut Paths, fork: &Fork) {
         // Cheap check first: building the full key copies the path's state, on every step.
-        let (progress, conds, groups) = (self.place_progress(), self.conds.len(), self.env.groups().len());
+        let (progress, conds, groups) = (self.place_progress(), self.conds.len(), self.env.depth());
         if paths
             .parked
             .iter()
@@ -2587,6 +2587,10 @@ impl Machine<'_> {
     /// `analysis.assume_packages_close_groups`, the extra groups are assumed
     /// closed, since a package closes what it opens.
     fn close_extra_groups(&mut self, paths: &mut Paths, fork: &Fork) {
+        let progress = self.place_progress();
+        if !paths.parked.iter().any(|p| p.key.progress == progress && p.key.groups.len() != self.env.depth()) {
+            return;
+        }
         let places: Vec<Place> = self.input.iter().filter_map(place).collect();
         if !places.iter().all(|p| matches!(p, Place::File(..) | Place::Pseudo(..))) {
             return;
@@ -2596,7 +2600,7 @@ impl Machine<'_> {
         let Some(i) = paths.parked.iter().position(|p| {
             let k = &p.key;
             let n = k.groups.len().min(here.len());
-            k.progress == self.place_progress()
+            k.progress == progress
                 && k.places == places
                 && k.conds == conds
                 && k.groups.len() != here.len()
@@ -3497,7 +3501,7 @@ impl Machine<'_> {
     /// Continues as `config`.
     fn resume_config(&mut self, fork: &Fork, config: Config) {
         self.restore_path(config.state);
-        self.env.resume(fork, &config.env);
+        self.env.resume(fork, config.env);
         (self.scratch.page_assumed, self.scratch.page_flip) = (None, None);
     }
 

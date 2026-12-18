@@ -986,9 +986,7 @@ impl<'a> Machine<'a> {
             true => self.call_key(definition.unwrap_or(node), &m, span, &arguments),
             false => (node, span, 0),
         };
-        // A kept effect compares arguments by their characters: none for ambient ones.
-        let tagged = || arguments.iter().flatten().chain(m.replacement_text.iter()).any(|t| t.span.tag().is_some());
-        if head && !tagged() && self.replay_memo(&m, &arguments, (sym, node)) {
+        if head && self.replay_memo(&m, &arguments, (sym, node)) {
             return;
         }
         if self.summarize_call(call_key, &arguments) {

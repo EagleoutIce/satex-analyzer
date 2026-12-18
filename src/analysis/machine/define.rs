@@ -513,12 +513,21 @@ impl<'a> Machine<'a> {
             return;
         }
         // Looked up unlogged: what the analysis notes is no read of the run's.
-        let written = match self.env.peek(source.0).map(|b| &b.meaning) {
-            Some(Meaning::Macro(m)) => m.replacement_text.iter().any(|t| t.span == span && t.cs() == Some(sym)),
-            _ => false,
-        };
-        if written {
+        let Some(Meaning::Macro(m)) = self.env.peek(source.0).map(|b| &b.meaning) else { return };
+        // A name handed to the caller is asked about at each call: the last answers are kept.
+        let asked = &mut self.scratch.unwritten;
+        if asked.is_empty() {
+            asked.resize(UNWRITTEN, None);
+        }
+        let at = (Rc::as_ptr(m) as u64 >> 4) ^ u64::from(sym.0) << 7 ^ u64::from(span.line) << 3 ^ u64::from(span.col);
+        let slot = &mut asked[at.wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize >> (64 - UNWRITTEN.trailing_zeros())];
+        if slot.as_ref().is_some_and(|(body, s, at)| Rc::ptr_eq(body, m) && (*s, *at) == (sym, span)) {
+            return;
+        }
+        if m.replacement_text.iter().any(|t| t.span == span && t.cs() == Some(sym)) {
             self.out.observed.add(source, sym);
+        } else {
+            *slot = Some((Rc::clone(m), sym, span));
         }
     }
 

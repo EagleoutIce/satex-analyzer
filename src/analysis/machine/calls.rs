@@ -3686,6 +3686,10 @@ impl Machine<'_> {
         if !self.memos.map.contains_key(&key) {
             return false;
         }
+        // A kept effect compares arguments by their characters: none for ambient ones.
+        if args.iter().flatten().chain(code.replacement_text.iter()).any(|t| t.span.tag().is_some()) {
+            return false;
+        }
         let memo = self.native_memo(key, args, call.1);
         // A lookup that stands is what the records are for: the probing starts over.
         if let Some(c) = self.memo_codes.get_mut(&code_id(code, &self.out.files)) {

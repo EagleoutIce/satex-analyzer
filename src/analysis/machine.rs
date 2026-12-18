@@ -746,6 +746,9 @@ const NAME_ROOM: usize = 48;
 /// Slots of [`Machine::shape_memo`].
 const SHAPE_MEMO: usize = 1024;
 
+/// Slots of [`Scratch::unwritten`], a power of two.
+const UNWRITTEN: usize = 1024;
+
 /// The most put-back tokens a spare list keeps room for ([`Machine::push_returned`]).
 const SPARE_TOKENS: usize = 64;
 /// One slot of [`Machine::shape_memo`]: the list, the position in it, and
@@ -2426,6 +2429,11 @@ pub(crate) struct Scratch {
     pub(crate) approximations_at_command: u64,
     /// A file ended while a conditional's text was skipped (tex.web § 336).
     pub(crate) skip_ended: bool,
+    /// Calls not written in their caller's text ([`Machine::observe_call`]): the caller's
+    /// definition, the name called and where it stands. The entry holds the definition, so its
+    /// address names no other.
+    #[serde(skip)]
+    pub(crate) unwritten: Vec<Option<(Rc<crate::engine::tex::MacroDef>, Sym, Span)>>,
 }
 
 /// The interned names sorted by their text and by their reversed text: a
