@@ -1184,6 +1184,29 @@ fn a_symbol_reads_as_its_encoding_says() {
     assert!(texts.contains(&"a{b}c f\\"), "{texts:?}");
 }
 
+/// Intuition: the default encoding keeps its letters and dashes at slots of its own, and what is
+/// typeset must read as printed. Bugs pinned: `Stra\ss e` read "Strae", and `\textendash` was `{`
+/// (a nested list's label). In typewriter slot 123 is the brace.
+#[test]
+fn the_default_encoding_reads_as_printed() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = concat!(
+        "\\documentclass{article}\n\\begin{document}\n",
+        "Stra\\ss e \\ae\\oe\\o\\O\\i{} a\\textendash b\\textemdash c\\texttt{\\char123 d\\char124 \\ss}\n",
+        "\\end{document}\n"
+    );
+    let analysis = analyze_latex(source);
+    let rows = satex::queries::query::run(
+        &analysis,
+        satex::queries::query::Query::Typeset,
+        &satex::queries::query::Filter::Always,
+    );
+    let texts: Vec<&str> = rows.iter().filter_map(|r| r.get("detail").and_then(|d| d.as_str())).collect();
+    assert!(texts.contains(&"Straße æœøØı a–b—c{d|ß"), "{texts:?}");
+}
+
 /// The typeset text says where its font changes, by the kernel's defaults:
 /// `\textbf` is `\bfdefault`, `\itshape` `\itdefault`, and so on.
 #[test]
@@ -2187,6 +2210,36 @@ fn title_text_knows_where_it_was_read() {
         );
     }
     assert!(paragraph(&rows, "Plain")["origins"].is_null(), "{rows:?}");
+}
+
+/// A contents line is read back from the `.toc` the build wrote, and set on the very line it was read
+/// from. Its characters still name that origin as a `build` source: the same-line rule that keeps
+/// plain text unmarked left them blank, so the Typeset view tinted nothing and a click said "outside
+/// your files" instead of opening the heading.
+#[test]
+fn contents_lines_name_the_toc_they_were_read_from() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-toc-origin");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.toc"), "\\contentsline {section}{\\numberline {1}Alpha}{1}{section.1}%\n").unwrap();
+    let source = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{Alpha}\n\\end{document}\n";
+    std::fs::write(dir.join("t.tex"), source).unwrap();
+    let out = crate::support::satex()
+        .current_dir(&dir)
+        .args(["query", "typeset", "-f", "t.tex", "--format", "json", "--set", "limits.seconds=0"])
+        .output()
+        .expect("satex runs");
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
+    let row = rows
+        .iter()
+        .find(|r| {
+            r["kind"] == "paragraph" && r["line"] == 3 && r["detail"].as_str().is_some_and(|d| d.contains("Alpha"))
+        })
+        .unwrap_or_else(|| panic!("a contents line: {rows:?}"));
+    let builds = row["origins"].as_array().into_iter().flatten().filter(|o| o["source"] == "build").count();
+    assert!(builds > 0, "{row}");
 }
 
 /// Text read in library code names who wrote it (`source`: article's `\\today`, the kernel's `\\TeX`,

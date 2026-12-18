@@ -5709,6 +5709,30 @@ fn typeset_reports_paragraph_indent() {
     );
 }
 
+/// A list item's text starts right of the margin by the list's `\parshape` (its `\leftmargin`), not by
+/// an indent box: the row carries that as `margin`, and a plain paragraph none. Before, an item read
+/// as flush left, so the Typeset view and the layout drew the list without its indent.
+#[test]
+fn typeset_reports_the_list_margin() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        "\\documentclass{article}\n\\begin{document}\nplain\n\\begin{itemize}\\item One\\end{itemize}\n\\end{document}\n",
+    );
+    let rows = satex::queries::query::run(
+        &analysis,
+        satex::queries::query::Query::Typeset,
+        &satex::queries::query::Filter::Always,
+    );
+    let margin = |text: &str| {
+        let row = rows.iter().find(|r| r.get("detail").and_then(|d| d.as_str()).is_some_and(|d| d.contains(text)));
+        row.unwrap_or_else(|| panic!("{text} in {rows:?}")).get("margin").and_then(|m| m.as_f64())
+    };
+    assert!(margin("One").is_some_and(|m| m > 0.0), "{rows:?}");
+    assert_eq!(margin("plain"), None, "{rows:?}");
+}
+
 /// A paragraph inside a box or alignment that goes into an outer paragraph
 /// is part of that one: `\vbox` and `\valign` do not end it.
 #[test]

@@ -568,6 +568,9 @@ pub enum LineEnd {
 pub struct Indent {
     pub lead: crate::engine::mode::Dim,
     pub parindent: Option<crate::engine::value::Scaled>,
+    /// How far the lines start right of the margin: `\parshape`'s indent (a list's) and `\leftskip`.
+    /// Any length where `\hangindent` or an unknown value decides.
+    pub margin: crate::engine::mode::Dim,
 }
 
 /// How a paragraph's lines sit between the margins.

@@ -2258,10 +2258,17 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     });
     // what the list holds before the first character: the indent box, or nothing. A space set as a
     // character first (tagging's fake spaces) may stand before the indent box: then not known.
+    let mut margin = || {
+        let [width, reach] = m.line_shape();
+        let left = m.glue_natural("leftskip").known()?;
+        Some(crate::engine::mode::Dim::exact(reach.known()? - width.known()? + left))
+    };
+    let margin = if starts { margin().unwrap_or(crate::engine::mode::Dim::ANY) } else { crate::engine::mode::Dim::ANY };
     let indent =
         (starts && !mathematical && !c.is_whitespace() && c != '\u{2423}').then(|| crate::analysis::facts::Indent {
             lead: m.natural.map_or(crate::engine::mode::Dim::ANY, |n| n.along),
             parindent: m.dimen_parameter("parindent").known(),
+            margin,
         });
     let text = &mut m.out.facts.text;
     if let Some(skip) = skip {

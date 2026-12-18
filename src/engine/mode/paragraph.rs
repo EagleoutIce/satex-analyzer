@@ -352,7 +352,7 @@ impl Machine<'_> {
     /// box reaches right of the vertical list's reference point: its
     /// indent added (tex.web § 889 `shift_amount`). A `\parshape` whose
     /// lines are all alike (§ 848), as `\list` sets, gives both.
-    pub(super) fn line_shape(&mut self) -> [Dim; 2] {
+    pub(crate) fn line_shape(&mut self) -> [Dim; 2] {
         let parshape = self.intern("\u{4}parshape");
         match self.env.value(parshape) {
             Value::Int(0) => {}
@@ -649,7 +649,7 @@ impl Machine<'_> {
     }
 
     /// The natural width of a glue parameter such as `\parskip`.
-    pub(super) fn glue_natural(&mut self, name: &str) -> Dim {
+    pub(crate) fn glue_natural(&mut self, name: &str) -> Dim {
         let sym = self.intern(name);
         match self.env.value(sym) {
             Value::Glue(g) => Dim::exact(g.width),

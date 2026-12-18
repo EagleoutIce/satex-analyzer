@@ -1536,9 +1536,13 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
     let text = &analysis.facts.text;
     let mut fonts = crate::plugins::typeset::Fonts::of(analysis);
     let slots = encoding_slots(analysis);
+    // per font state: its encoding's slots, and whether the font sets OT1's dashes where cmr does
+    let layouts: Vec<_> = (analysis.font_states.iter())
+        .map(|s| (slots.get(&*s.encoding), &*s.encoding != "OT1" || sets_dashes(&mut fonts, s.font)))
+        .collect();
     let shown = |c: char, spot: &crate::analysis::facts::Spot| {
-        let encoding = analysis.font_states.get(usize::from(spot.font_state)).map(|s| &*s.encoding);
-        encoding.and_then(|e| slots.get(e)?.get(&(c as u32)).copied()).unwrap_or(c)
+        let layout = layouts.get(usize::from(spot.font_state)).filter(|(_, dashes)| *dashes || c < ' ');
+        layout.and_then(|(slots, _)| slots.as_ref()?.get(&(c as u32)).copied()).unwrap_or(c)
     };
     let mut out: Vec<String> = text.chars.chars().zip(&text.at).map(|(c, spot)| public(shown(c, spot))).collect();
     let mut seq: Vec<String> = out.clone();
@@ -1576,6 +1580,15 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
     // each ligature: the characters the font joined and the glyph it set, at its first character
     let joined = seq.iter().zip(&out).map(|(s, o)| (s.chars().count() > 1).then(|| format!("{s}\u{1}{o}"))).collect();
     (out, joined)
+}
+
+/// Whether a font joins `--` into slot 123: an OT1 font laid out as cmr, with `{`, `|` and `\\` a
+/// dash, a dash and a quote. cmtt has the characters themselves there (fntguide § 4.2).
+fn sets_dashes(fonts: &mut crate::plugins::typeset::Fonts, font: u16) -> bool {
+    use crate::engine::tfm::LigKern;
+    let hyphen = u32::from('-');
+    (fonts.metrics(font))
+        .is_some_and(|(m, size)| matches!(m.lig_kern(hyphen, hyphen, size), Some(LigKern::Lig { char: 123, .. })))
 }
 
 /// The names allocated to each register, by the register as [`step_name`]
@@ -1628,8 +1641,7 @@ fn encoding_slots(analysis: &Analysis) -> HashMap<String, HashMap<u32, char>> {
         |name: &str| crate::caches::distribution::tex_file(roots, name).and_then(|p| std::fs::read_to_string(p).ok());
     let mut out = HashMap::default();
     let encodings: std::collections::BTreeSet<&str> =
-        // OT1 has no one layout: cmtt sets `\` and braces where cmr sets quotes and dashes (fntguide § 4.2)
-        analysis.font_states.iter().map(|s| &*s.encoding).filter(|e| !e.is_empty() && !matches!(*e, "TU" | "OT1")).collect();
+        analysis.font_states.iter().map(|s| &*s.encoding).filter(|e| !e.is_empty() && *e != "TU").collect();
     if encodings.is_empty() {
         return out;
     }
@@ -1861,7 +1873,12 @@ impl Places {
         self.last_site = single.then_some(site);
         // a character read elsewhere than where it was set (the user's files or library code): where
         // it was read, as long as the next ones follow on
-        let own = single.then_some(read).filter(|o| (o.file, o.line) != (site.file, site.line) && o.line > 0);
+        // (a build file's text is never written where it is set: a contents line is the heading's)
+        let own = single.then_some(read).filter(|o| {
+            o.line > 0
+                && ((o.file, o.line) != (site.file, site.line)
+                    || analysis.build_file(Path::new(analysis.file_name(o.file))))
+        });
         let follows = match (own, self.last_origin) {
             (Some(o), Some(l)) => (l.file, l.line, l.col + 1) == (o.file, o.line, o.col),
             (None, None) => true,
@@ -2070,6 +2087,9 @@ fn par_start(text: &crate::analysis::facts::Text, began: u32, record: &mut Recor
         }
         if let Some(w) = i.lead.known() {
             record.insert("indent".into(), json!(pt(w)));
+        }
+        if let Some(w) = i.margin.known().filter(|&w| w != 0) {
+            record.insert("margin".into(), json!(pt(w)));
         }
         if i.lead.lo > 0 || i.lead.known() == Some(0) {
             record.insert("indented".into(), json!(i.lead.lo > 0));
