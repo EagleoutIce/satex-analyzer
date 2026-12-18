@@ -6739,32 +6739,44 @@
   function compileWorkerMain() {
     const BP = 65781.76; // scaled points per big point
     /** SyncTeX records of the project's own files: page, file, line, kind, x and y (baseline) in bp from the top left; a box's size, a kern's width. */
-    const parse = (text) => {
-      const files = {}, boxes = [];
-      let unit = 1, page = 0;
+    const parse = (text, files, unit) => {
+      const boxes = [], page = +/^\{(\d+)/.exec(text)[1];
       for (const l of text.split('\n')) {
         const m = /^([[(hvxkg$])(\d+),(\d+):(-?\d+),(-?\d+)(?::(-?\d+)(?:,(-?\d+),(-?\d+))?)?/.exec(l);
-        if (m && page && files[m[2]]) {
+        if (m && files[m[2]]) {
           const s = unit / BP;
           boxes.push({ page, file: files[m[2]], line: +m[3], kind: m[1], x: +m[4] * s, y: +m[5] * s, w: +(m[6] ?? 0) * s, h: +(m[7] ?? 0) * s, d: +(m[8] ?? 0) * s });
-          continue;
         }
-        const i = /^Input:(\d+):.*\/\.\/(.*)$/.exec(l), u = /^Unit:(\d+)/.exec(l), p = /^\{(\d+)/.exec(l);
-        if (i) files[i[1]] = i[2]; else if (u) unit = +u[1]; else if (p) page = +p[1];
       }
       return boxes;
     };
+    /** The records of a SyncTeX text by page (`sheets`). A page's text goes up to the next page's, without the byte
+     * offset (`!123`) between them, which an edit on any earlier page moves, nor what follows the last page. */
+    const records = (text) => {
+      const files = Object.fromEntries([...text.matchAll(/^Input:(\d+):.*\/\.\/(.*)$/gm)].map((m) => [m[1], m[2]])), unit = +(/^Unit:(\d+)/m.exec(text)?.[1] ?? 1);
+      const cuts = [];
+      for (let i = text.search(/^\{\d/m); i >= 0; i = text.indexOf('\n{', i) + 1 || -1) cuts.push(i);
+      return sheets('boxes', cuts.map((c, k) => text.slice(c, cuts[k + 1]).replace(/\n!\d+\n?(Postamble:[^]*)?$/, '')), JSON.stringify([unit, files]), (t) => parse(t, files, unit));
+    };
+    /** The sheets of the last build sent in parts, by list: what the next one is compared with. */
+    let last = { token: null };
+    /** List `name` of a build page by page: `texts` the pages' raw data, `read` one page's items. A page whose raw data
+     * is the last build's (read alike: `sig`) is not read again, only its count is kept: `fresh` holds the others. */
+    const sheets = (name, texts, sig, read) => {
+      const was = last[name]?.sig === sig ? last[name] : null, fresh = [];
+      const counts = texts.map((t, i) => { if (was?.texts[i] === t) return was.counts[i]; const items = read(t, i); fresh.push([i, items]); return items.length; });
+      return { sig, texts, counts, fresh };
+    };
     const unescapeHtml = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c]);
     /** The words of `pdftotext -bbox`: [page, x0, y0, x1, y1, text], in bp from the top left. */
-    const words = (html) => {
-      const out = [];
-      let page = 0;
-      for (const l of html.split('\n')) {
+    const words = (html) => sheets('wordList', html.split('<page ').slice(1), '', (text, i) => {
+      const out = [], page = i + 1;
+      for (const l of text.split('\n')) {
         const w = /<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">(.*)<\/word>/.exec(l);
-        if (w) out.push([page, +w[1], +w[2], +w[3], +w[4], unescapeHtml(w[5])]); else if (l.includes('<page ')) page++;
+        if (w) out.push([page, +w[1], +w[2], +w[3], +w[4], unescapeHtml(w[5])]);
       }
       return out;
-    };
+    });
     /** The link annotations of `qpdf --json`: per page `{page, rect, uri}` or `{page, rect, to}`, a rectangle
      * `[left, top, width, height]` and a target `{page, x, y}` as fractions of their page, from the top left. */
     const links = ({ pages, qpdf }) => {
@@ -6807,32 +6819,40 @@
       return out;
     };
     const text = async (url, gzip) => { const r = await fetch(url); return gzip ? new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text() : r.text(); };
-    /** The answer to the page. A book's records and words (a million items) in one message held the page for seconds
-     * while it was read: past PART items the answer goes first without them (`parts` names them), then the items in
-     * messages of PART each, then `done`. The page shows the PDF at once and takes the parts between frames (pdfPart). */
-    const PART = 50000;
-    const post = (answer) => {
-      const big = ['boxes', 'wordList'].filter((k) => answer[k]?.length), lists = big.map((k) => [k, answer[k]]);
-      if (lists.reduce((n, [, l]) => n + l.length, 0) <= PART) return self.postMessage(answer);
+    /** The answer to the page, `lists` its records and words (`sheets`). A book's (a million items) in one message held
+     * the page for seconds while it was read: past PART items the answer goes first without them (`parts`), then the
+     * pages that differ from the last build sent so (`base`) in messages of about PART items each, then `done` with each
+     * list's count of pages. The page shows the PDF at once and takes the parts between frames (pdfPart). */
+    const PART = 10000;
+    const post = (answer, lists = {}) => {
+      const names = Object.keys(lists), whole = names.every((k) => lists[k].fresh.length === lists[k].texts.length);
+      if (whole && names.reduce((n, k) => n + lists[k].counts.reduce((x, y) => x + y, 0), 0) <= PART)
+        return self.postMessage({ ...answer, ...Object.fromEntries(names.map((k) => [k, lists[k].fresh.flatMap(([, items]) => items)])) });
       const token = `${Date.now()}-${Math.random()}`;
-      self.postMessage({ ...answer, ...Object.fromEntries(big.map((k) => [k, undefined])), parts: token, partsOf: big });
-      for (const [part, list] of lists) for (let i = 0; i < list.length; i += PART) self.postMessage({ part, token, items: list.slice(i, i + PART) });
-      self.postMessage({ part: 'done', token });
+      self.postMessage({ ...answer, parts: token });
+      for (const part of names) {
+        let pages = [], n = 0;
+        const send = () => { if (pages.length) self.postMessage({ part, token, pages }); pages = []; n = 0; };
+        for (const page of lists[part].fresh) { pages.push(page); if ((n += page[1].length) >= PART) send(); }
+        send();
+      }
+      self.postMessage({ part: 'done', token, base: last.token, counts: Object.fromEntries(names.map((k) => [k, lists[k].texts.length])) });
+      last = { token, ...Object.fromEntries(names.map((k) => [k, { ...lists[k], fresh: null }])) };
     };
     self.onmessage = async ({ data: { url, request, timeout, answer: built, gz } }) => {
       try {
         // the browser's build: only its SyncTeX data is left to read
         if (built) {
-          if (gz) built.boxes = parse(await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
-          post(built);
+          post(built, gz ? { boxes: records(await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text()) } : {});
           return;
         }
         const answer = await (await fetch(url, { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(timeout) })).json();
-        if (answer.synctex) answer.boxes = parse(await text(`${url}/${answer.base}${answer.synctex}`, true));
-        if (answer.words) answer.wordList = words(await text(`${url}/${answer.base}${answer.words}`));
+        const lists = {};
+        if (answer.synctex) lists.boxes = records(await text(`${url}/${answer.base}${answer.synctex}`, true));
+        if (answer.words) lists.wordList = words(await text(`${url}/${answer.base}${answer.words}`));
         // a PDF whose objects do not parse only lacks its links
         if (answer.links) answer.linkList = await text(`${url}/${answer.base}${answer.links}`).then((t) => links(JSON.parse(t))).catch(() => []);
-        post(answer);
+        post(answer, lists);
       } catch (e) { self.postMessage({ error: String(e?.message ?? e) }); }
     };
   }
@@ -7048,7 +7068,7 @@
       else {
         pdfSummary = data.error ? '' : `${what} in ${data.cached ? 'cache' : secs(performance.now() - start)}`;
         const gen = ++pdfGen, built = { ...data, gen, slice, root, dir, text: pdfSent, texts: pdfSentAll, version: pdfSentVersion, sets: sets.join('\n') };
-        if (data.parts) pdfParts.set(data.parts, { built, lists: Object.fromEntries(data.partsOf.map((k) => [k, []])) });
+        if (data.parts) pdfParts.set(data.parts, { built });
         const land = () => pdfOpen(built).then((view) => {
           // a newer build came first: this one is never shown; its view stays open while a newer build of the same PDF
           // (from the cache) is handed it too
@@ -7160,14 +7180,21 @@
   var pdfRunning = null, pdfTick = 0, pdfSent = null, pdfSentAll = {}, pdfSentVersion = 0;
   /** The builds whose records and words still come (the compile worker's `post`), by their token. */
   const pdfParts = new Map();
+  /** The records and words of the last build sent in parts, page by page, and the pages come so far of the next one. */
+  let pdfSheets = { token: null, lists: {} }, pdfCome = {};
   /** A part of a build's records or words; with the last one the build has them: a build that waited for them lands
    * (`land`), the pane already shown from it gets what waited for them: the words to click, the cursor's place, the layers. */
-  function pdfPart({ part, token, items }) {
+  function pdfPart({ part, token, pages: came, base, counts }) {
+    if (part !== 'done') { const list = pdfCome[part] ??= []; for (const [i, items] of came) list[i] = items; return; }
+    // a page not sent is the last build's, kept whether or not the page showed that build
+    const was = pdfSheets.token === base ? pdfSheets.lists : {}, lists = Object.fromEntries(Object.entries(counts).map(([k, n]) => [k, Array.from({ length: n }, (_, i) => pdfCome[k]?.[i] ?? was[k]?.[i] ?? [])]));
+    pdfSheets = { token, lists };
+    pdfCome = {};
     const p = pdfParts.get(token);
     if (!p) return;
-    if (part !== 'done') { for (const x of items) p.lists[part].push(x); return; }
     pdfParts.delete(token);
-    for (const b of pdf?.parts === token ? [p.built, pdf] : [p.built]) Object.assign(b, p.lists);
+    const whole = Object.fromEntries(Object.entries(lists).map(([k, l]) => [k, l.flat()]));
+    for (const b of pdf?.parts === token ? [p.built, pdf] : [p.built]) Object.assign(b, whole);
     if (p.land) return void p.land();
     if (pdf?.parts !== token) return;
     const pages = pdfBody.querySelector('.pdf-pages');
@@ -7927,11 +7954,13 @@
   }
   /** Where `file:line` stands on its first page: one rectangle per baseline, in bp. Only the points TeX set
    * (glue, kerns, math, the current point), not the boxes, which carry the line where a whole frame or float closed.
-   * Glue lies between words, so a row grows to the words beside its first and last point. */
+   * Glue lies between words, so a row grows to the words beside its first and last point.
+   * `all`: on every page, or those it says yes to (a loop's one line may set a whole book). */
   const setPoint = (b) => 'xgk$'.includes(b.kind);
+  /** @param {any} file @param {any} line @param {boolean | ((page: any) => boolean)} [all] */
   function pdfRects(file, line, all = false) {
     const rows = new Map(), hits = pdfBoxesAt(file, line).filter(setPoint);
-    for (const b of hits.filter((b) => all || b.page === hits[0].page)) {
+    for (const b of hits.filter((b) => typeof all === 'function' ? all(b.page) : all || b.page === hits[0].page)) {
       const key = `${b.page}|${Math.round(b.y / 6)}`, o = rows.get(key); // one row per baseline, a lowered letter (the E of \TeX) in it
       rows.set(key, { page: b.page, y: b.y, l: Math.min(o?.l ?? b.x, b.x), r: Math.max(o?.r ?? 0, b.x + 4), t: b.y - 8, d: b.y + 2 });
     }
@@ -9507,7 +9536,7 @@
     const rowOn = (r) => !near || pdfRowLines(r).some(([path, line]) => { const f = fileOf(path); return f && lineOn(f, line); });
     // the rows of a line on the near pages, and the page words of a set of lines there: found once per pass, every
     // row a line set asks for them
-    const nearRects = new Map(), rectsOf = (f, line) => { const k = `${f}\n${line}`; if (!nearRects.has(k)) nearRects.set(k, pdfRects(f, pdfBuiltLine(f, line, 'rows'), true).filter((r) => on(r.page))); return nearRects.get(k); };
+    const nearRects = new Map(), rectsOf = (f, line) => { const k = `${f}\n${line}`; if (!nearRects.has(k)) nearRects.set(k, pdfRects(f, pdfBuiltLine(f, line, 'rows'), on)); return nearRects.get(k); };
     const nearWords = new Map(), wordsOf = (keys) => {
       const k = keys.join('\u0000');
       if (!nearWords.has(k)) {
@@ -9637,8 +9666,10 @@
       // a line edited between the two texts too, each run found by its own spelling among that line's words (PE.locate):
       // one typed into is not found, the others keep their tints, the typed row's to relay)
       let tints = kept || same ? [...pdfTintsOf.tints] : [];
+      // rows alike in all their tints are made from (a loop's rounds set the same text) give the same tints: one stands for all
+      const rowsSeen = new Set(), again = (r) => rowsSeen.size === rowsSeen.add(JSON.stringify([r.path, r.marked ?? r.detail, r.sites, r.origins, r.math])).size;
       for (const r of kept || same ? [] : finalRows ?? []) {
-        if (!r.sites || !rowOn(r)) continue;
+        if (!r.sites || !rowOn(r) || again(r)) continue;
         const chars = rowOrigins(r), runs = originRuns(chars);
         if (!runs.length) continue;
         // each run found by its place in the row among the page words its lines set: a `!` of a macro is the one
