@@ -11,9 +11,9 @@ LSP4IJ provides diagnostics, hover, completion, go to definition, code actions a
 ## What it does
 
 - Starts `satex lsp` (`--max-memory` from the settings) for `.tex .sty .cls .dtx .ins .ltx` and `.bib`.
-- Registers two file types for these extensions. If another LaTeX plugin (TeXiFy) owns them, remove the overlap in Settings, Editor, File Types.
+- Maps these extensions to the server by name only. It registers no file type, so another LaTeX plugin (TeXiFy) keeps its own.
 - Maps `satex.yaml` to the bundled `satex.schema.json` (copied from the repo root at build time).
-- Settings: Tools, SaTeX. Path to the binary (empty: `satex` on the PATH), memory limit.
+- Settings: Tools, SaTeX. Path to the binary (empty: `satex` on the PATH), memory limit and threads. OK restarts a running server.
 
 ## Build
 
@@ -23,4 +23,4 @@ The zip lands in `build/distributions/`. Needs JDK 21. Test in a sandbox IDE wit
 
 ## Not covered (VS Code only)
 
-Status bar, trace stepping, compile command, systemd cgroup wrapper, `satex/status` notifications.
+Status bar, trace stepping, compile command, systemd cgroup wrapper, `satex/status` notifications, and the widgets: the client commands `satex.openView`, `satex.openDialog` and `satex.applyEdit` have no handler, so lenses, hover links and the code actions that use them do nothing.

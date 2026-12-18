@@ -6,17 +6,20 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.options.Configurable
+import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.FormBuilder
+import com.redhat.devtools.lsp4ij.LanguageServerManager
+import com.redhat.devtools.lsp4ij.ServerStatus
 import javax.swing.JComponent
 import javax.swing.JPanel
 
 @Service(Service.Level.APP)
 @State(name = "SatexSettings", storages = [Storage("satex.xml")])
 class SatexSettings : PersistentStateComponent<SatexSettings.Data> {
-    /** Mirrors satex.path and satex.server.maxMemory of the VS Code extension. */
-    data class Data(var path: String = "", var maxMemory: String = "2GiB")
+    /** Mirrors satex.path, satex.server.maxMemory and satex.server.maxCores of the VS Code extension. */
+    data class Data(var path: String = "", var maxMemory: String = "2GiB", var cores: Int = 2)
 
     private var data = Data()
     override fun getState() = data
@@ -30,6 +33,7 @@ class SatexSettings : PersistentStateComponent<SatexSettings.Data> {
 class SatexConfigurable : Configurable {
     private val path = TextFieldWithBrowseButton().apply { toolTipText = "Empty: satex on the PATH" }
     private val memory = JBTextField()
+    private val cores = JBTextField()
     private var panel: JPanel? = null
 
     override fun getDisplayName() = "SaTeX"
@@ -38,6 +42,7 @@ class SatexConfigurable : Configurable {
         val p = FormBuilder.createFormBuilder()
             .addLabeledComponent("Path to satex (empty: PATH):", path)
             .addLabeledComponent("Memory limit of the server (empty: satex default):", memory)
+            .addLabeledComponent("Threads of the server (0: no limit):", cores)
             .addComponentFillVertically(JPanel(), 0).panel
         panel = p
         return p
@@ -45,18 +50,27 @@ class SatexConfigurable : Configurable {
 
     override fun isModified(): Boolean {
         val s = SatexSettings.get().state
-        return path.text != s.path || memory.text != s.maxMemory
+        return path.text != s.path || memory.text != s.maxMemory || cores.text != s.cores.toString()
     }
 
     override fun apply() {
         val s = SatexSettings.get().state
         s.path = path.text.trim()
         s.maxMemory = memory.text.trim()
+        s.cores = cores.text.trim().toIntOrNull()?.coerceAtLeast(0) ?: s.cores
+        // a running server keeps its command line: start it again with the new one
+        ProjectManager.getInstance().openProjects.forEach { project ->
+            val servers = LanguageServerManager.getInstance(project)
+            if (servers.getServerStatus("satex") == ServerStatus.started) {
+                servers.start("satex", LanguageServerManager.StartOptions().setForceRestart(true))
+            }
+        }
     }
 
     override fun reset() {
         val s = SatexSettings.get().state
         path.text = s.path
         memory.text = s.maxMemory
+        cores.text = s.cores.toString()
     }
 }

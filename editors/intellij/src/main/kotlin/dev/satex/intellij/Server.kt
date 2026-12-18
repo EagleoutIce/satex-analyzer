@@ -12,11 +12,15 @@ class SatexServerFactory : LanguageServerFactory {
 /** Runs `satex lsp` on stdio, like the VS Code extension does. */
 class SatexConnection(project: Project) : ProcessStreamConnectionProvider() {
     init {
-        val s = SatexSettings.get().state
-        val binary = s.path.ifBlank { "satex" }
-        val args = mutableListOf(binary, "lsp")
-        if (s.maxMemory.isNotBlank()) args += listOf("--max-memory", s.maxMemory)
-        commands = args
+        commands = satexCommand(SatexSettings.get().state)
         setWorkingDirectory(project.basePath)
     }
+}
+
+/** The server command for `s`: memory and threads as the VS Code extension passes them. */
+fun satexCommand(s: SatexSettings.Data): MutableList<String> {
+    val args = mutableListOf(s.path.ifBlank { "satex" }, "lsp")
+    if (s.maxMemory.isNotBlank()) args += listOf("--max-memory", s.maxMemory)
+    if (s.cores > 0) args += listOf("--threads", s.cores.toString())
+    return args
 }
