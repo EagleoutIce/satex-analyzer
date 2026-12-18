@@ -617,6 +617,15 @@
             "speed"
           ]
         },
+        "format_timeout": {
+          "default": 120,
+          "description": "seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ]
+        },
         "formats": {
           "default": 10,
           "description": "preamble formats the satex build keeps in the cache (cache.dir, else .satex-build), the last used. A project keeps two. Only your own config sets it",
@@ -670,19 +679,7 @@
           "default": 120,
           "description": "seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit",
           "minimum": 0,
-          "type": "integer",
-          "x-affects": [
-            "speed"
-          ]
-        },
-        "format_timeout": {
-          "default": 120,
-          "description": "seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit",
-          "minimum": 0,
-          "type": "integer",
-          "x-affects": [
-            "speed"
-          ]
+          "type": "integer"
         },
         "skip": {
           "default": true,

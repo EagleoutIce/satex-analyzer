@@ -10,7 +10,7 @@ When those happen is in [SEMANTICS § 14](https://eagleoutice.github.io/satex-an
 
 This chapter builds on [what TeX does](../../SEMANTICS.md). The [formal model](formal-semantics.md) states both in Lean.
 
-One invariant holds everywhere: a construct is followed **exactly**, or its result is **over-approximated** and a diagnostic says so. Where over-approximation is useless (page breaks, positions, the effect a parser's runs teach), a **named assumption** stands in: configurable in `analysis.assume_*`, reported where it is made, and every finding after it says it rests on it. `satex` never guesses one outcome silently.
+One invariant holds everywhere: a construct is followed **exactly**, or its result is **over-approximated** with a diagnostic. Where over-approximation is useless (page breaks, positions, the effect a parser's runs teach), a **named assumption** stands in: configurable in `analysis.assume_*`, reported where it is made, and every finding after it says it rests on it. `satex` never guesses one outcome silently.
 
 - [`Value`](#value-what-a-control-sequence-or-register-holds) and [the set lift `OneOf`](#the-set-lift-oneof)
 - [Character codes](#character-codes-as-sets), [colors](#colors-color-and-colors), [meaning sets](#meaning-sets-what-a-control-sequence-may-mean)
@@ -644,7 +644,7 @@ One check bounds every run, whatever the precision: `Machine::check_budget` char
 | later | the rest of the line is skipped (`stalled-line-skipped`), and the run goes on with the next line |
 | no line to skip to, or the `limits.line_overruns`th | the run stops (`budget-exhausted`) |
 
-A line's budget is `limits.line_steps` in the preamble, where a line loads a package, and at most `limits.text_line_steps` in the body, where it typesets. A file holds finitely many lines, so a run spends at most `limits.line_overruns` budgets per line read. Every bound is a fixed count, never a share of the total budget, so cuts land in the same places. A kernel is read exactly or not at all: a line of it past `limits.format_line_steps` ends the kernel there, and so does a missing-file prompt that never ends. The run then stops and says so. A kernel cut short, or one that lacks a file it reads (`kernel-file-missing`), is not cached.
+A line's budget is `limits.line_steps` in the preamble, where a line loads a package, and at most `limits.text_line_steps` in the body, where it typesets. A file holds finitely many lines, so a run spends at most `limits.line_overruns` budgets per line read. Every bound is a fixed count, never a share of the total budget, so cuts land in the same places. A kernel is read exactly or not at all: a line of it past `limits.format_line_steps` ends the kernel there, and so does a missing-file prompt that never ends. The run then stops with a diagnostic. A kernel cut short, or one that lacks a file it reads (`kernel-file-missing`), is not cached.
 
 A widened expl3 variable keeps the shape of its kind. Its name gives the kind (`\l_x_fp` is an `fp`). The ends that all the kind's constants share (`\c_zero_fp`, `\c_nan_fp`, ...) stay, around typed text of the classes between them. So an `fp` stays `\s__fp \__fp_chk:w` … `;`, and the module's parsers find their delimiters. This is the named assumption `variable-kind-shape` (`analysis.assume_variable_kind_shape`): only the module's functions write such a variable. A kind whose constants share no end (`tl`) widens as before.
 
@@ -792,7 +792,7 @@ Joining pending code into unknown text keeps what it may do (`may_run`):
 
 ## Precision limits: where the domains stop being precise
 
-The `limits:` settings in `satex.yaml` trade precision for a bounded search ([`src/project/config.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/config.rs), details in [Configuration](configuration.md#configurable-limits-for-the-analysis)). Past each, the value moves up the lattice and a diagnostic says so. Time, memory and thread limits never coarsen a result: they only stop a run.
+The `limits:` settings in `satex.yaml` trade precision for a bounded search ([`src/project/config.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/config.rs), details in [Configuration](configuration.md#configurable-limits-for-the-analysis)). Past each, the value moves up the lattice with a diagnostic. Time, memory and thread limits never coarsen a result: they only stop a run.
 
 | setting | default | what it bounds |
 | --- | --- | --- |

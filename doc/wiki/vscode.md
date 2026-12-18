@@ -11,8 +11,8 @@ The extension lives in `editors/vscode/`. Other editors: [IntelliJ](intellij.md)
 ## Features
 
 - Starts [`satex lsp`](lsp.md) over stdio for LaTeX, TeX and BibTeX files, at a lower priority and with a memory limit (`satex.server.maxMemory`).
-- A satex view in the activity bar: the findings of the open documents by rule, most severe first, and the actions below.
-- A status bar entry: what satex caches or analyzes (`caching pdftex kernel`), then its errors and warnings. A click opens the view. The kernel cache is built once on first use.
+- A satex view in the activity bar with the actions: widgets, Library, project settings, findings, caches, compile, trace and restart.
+- A status bar entry: what satex caches or analyzes (`caching pdftex kernel`), then its errors and warnings. A click shows the cache report while satex works, else the Problems view. The kernel cache is built once on first use.
 - Hovers are kept and answered at once, also while an edit is analyzed. The names a document uses most are prepared while satex is idle.
 - With LaTeX Workshop installed, satex offers once to turn its chktex linting off, so a finding is not reported twice.
 - `satex: Trace Expansion Here` (`satex.traceAtCursor`): traces what the selection, or the control sequence at the cursor, expands to at that position and shows the steps beside the editor.

@@ -104,7 +104,7 @@ Two rewrites are code actions and buttons in the dialog:
 
 The table, image and placement dialogs write through the [snapshot printer](#the-snapshot-printer). The server reads the table as it is written, takes the dialog's text of it and writes only what differs: a changed cell, a column letter, a renamed environment (`tabular` to `tabularx` adds `{\linewidth}`). Every other byte stays. The answer's `text` is the table as written then.
 
-A command or environment the edit adds that the run does not define loads its package before `\begin{document}`, and says so. The package is the installation's provider of the name (`\toprule` loads booktabs). A column letter the run lacks is one its `\@testpach` does not test and no `\newcolumntype` made. Its package is the dialog's (the type menu's `siunitx` for `S`), else the provider of `\@testpach` (array, for `m`, `b`, `>{…}`). A package another added one loads is left out: tabularx loads array.
+A command or environment the edit adds that the run does not define loads its package before `\begin{document}`, with a note. The package is the installation's provider of the name (`\toprule` loads booktabs). A column letter the run lacks is one its `\@testpach` does not test and no `\newcolumntype` made. Its package is the dialog's (the type menu's `siunitx` for `S`), else the provider of `\@testpach` (array, for `m`, `b`, `>{…}`). A package another added one loads is left out: tabularx loads array.
 
 ## image
 
@@ -166,7 +166,7 @@ On each frame of a document whose run defined `\includeonlyframes`: a lens "Comp
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/page-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/page-light.png" alt="Page layout: the page plugin in the playground" width="640"></picture>
 
-The page geometry the run computed: `\paperwidth`, `\textwidth`, `\oddsidemargin`, `\topmargin`, `\headheight`, `\headsep`, `\footskip`, `\marginparwidth` and the rest of LaTeX's page model, as the run ended. A length the run left open is an interval. The dialog draws its middle and says so. "Page layout…" is a lens on `\documentclass` and on geometry's calls, a link in the hover of geometry's keys, and a view on a sectioning command or a blank line.
+The page geometry the run computed: `\paperwidth`, `\textwidth`, `\oddsidemargin`, `\topmargin`, `\headheight`, `\headsep`, `\footskip`, `\marginparwidth` and the rest of LaTeX's page model, as the run ended. A length the run left open is an interval. The dialog draws its middle, with a note. "Page layout…" is a lens on `\documentclass` and on geometry's calls, a link in the hover of geometry's keys, and a view on a sectioning command or a blank line.
 
 The dialog draws the page to scale, both pages when the class is two-sided: the text block, header, footer and margin notes, each margin labelled in the chosen unit.
 
@@ -223,7 +223,7 @@ What the printer writes reads like the document's own LaTeX (`conventions.writin
 
 ## Managers
 
-The next four are managers. Each opens on a name of its type, focused on that name, or without a position from a sidebar (`satex/view` with `plugin` and no `position`). A manager is one searchable, sortable list. A record opens to its fields, a table and its actions. A field edit writes the source back, so the run sees it at once.
+The next six are managers. Each opens on a name of its type, focused on that name, or without a position from a sidebar (`satex/view` with `plugin` and no `position`). `labels` opens only at a position, `tagging` only without one. A manager is one searchable, sortable list. A record opens to its fields, a table and its actions. A field edit writes the source back, so the run sees it at once.
 
 ### glossary
 
@@ -249,6 +249,10 @@ A gutter icon stands on each kind's definition and each instance's `\begin`. It 
 ### labels
 
 Every `\label` the run met, with what it points at: the environment, the number the build wrote and a caption or title. Each shows where it stands and where it is referenced. Search by label, number, caption or file. Completing a reference's key (`\ref`, `\cref`, `\autoref`, any command reading a label) offers "Browse all labels…" last. It opens this list, and choosing a label writes it into the reference.
+
+### tagging
+
+The document's accessibility, from the main file. It opens from a lens and the hover of `\DocumentMetadata`, or as a manager. The first record edits the keys of `\DocumentMetadata`: tagging on or off, the PDF standard and the language. A document without the call gets one before `\documentclass`. The record also lists the loaded packages that do not support tagging. The second holds the PDF title. With tagging on, each figure has its alternative text or is marked as decoration, and each table has its header rows.
 
 ## forest
 
@@ -290,8 +294,8 @@ The editors are [VS Code](vscode.md), [IntelliJ](intellij.md) and any client of 
 | `tikz` | lens, actions, view | full | full | full | partial | partial |
 | `forest` | lens, actions, view | full | full | full | partial | partial |
 | `savebox` | hover, actions | full | full | full | full | full |
-| `history` | actions, view | full | full | full | partial | partial |
-| `glossary` | complete, view, manage | full | full | full | partial | partial |
+| `history` | actions, view, hover | full | full | full | partial | partial |
+| `glossary` | complete, view, manage, lens, hover | full | full | full | partial | partial |
 | `bibliography` | view, manage, lens, hover | full | full | full | partial | partial |
 | `index` | view, manage, lens, hover | full | full | full | partial | partial |
 | `theorem` | view, manage, lens | full | full | full | partial | partial |
@@ -300,7 +304,7 @@ The editors are [VS Code](vscode.md), [IntelliJ](intellij.md) and any client of 
 | `frame` | actions, view, lens | full | full | full | partial | partial |
 | `page` | lens, hover, view | full | full | full | partial | partial |
 | `font` | lens, actions, view | full | full | full | partial | partial |
-| `tagging` | lens, manage | full | full | full | partial | partial |
+| `tagging` | lens, manage, hover | full | full | full | partial | partial |
 | `class` | lens, view | full | full | full | partial | partial |
 | `comment_edit` | reuse | - | - | - | - | - |
 | `whitespace_edit` | reuse | - | - | - | - | - |

@@ -23,6 +23,7 @@ Settings, Tools, SaTeX.
 | --- | --- |
 | Path to satex | The binary. Empty uses `satex` on the `PATH`. |
 | Memory limit | Passed as `--max-memory`. Empty uses satex's own limit (`limits.memory`, see [configuration](configuration.md#configurable-limits-for-the-analysis)). |
+| Threads | Passed as `--threads` (`2`, 0 for no limit). OK restarts a running server. |
 
 ## Publishing
 

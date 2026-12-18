@@ -283,6 +283,7 @@ warning   correctness  C031    missing-dependency                package missing
 warning   correctness  C063    misspelled-magic-comment          misspelled magic comment                               
 warning   correctness  C064    package-call-error                a package command fails on some call                   
 warning   correctness  C061    package-load-order                package overrides an earlier one                       
+warning   correctness  C076    pdf-string-drops                  bookmark loses part of a heading                       
 warning   correctness  C058    pdfua-without-title               PDF/UA without a title                                 
 warning   correctness  C054    reference-name-mismatch           name does not match the label                          
 warning   correctness  C056    tagging-incompatible-package      package incompatible with tagging                      
@@ -663,6 +664,7 @@ exports           the names installed packages define, each with the package or 
 files             every file read, in the order it was opened                                                           
 gaps              constructs the run could not interpret, grouped by cause                                              
 letters           where a punctuation character becomes a letter or stops being one: what names are typeable where      
+library           every installed name and the run's keys, with their documentation                                     
 occurrences       package banners, passed options and other one-off events                                              
 options           the keys an environment or command's optional argument accepts                                        
 pgfkeys           pgfkeys defined at the end of the run and what each does                                              
@@ -749,7 +751,7 @@ Concretely:
   and the save stack, are tracked during the analysis. A value SaTeX cannot decide while running is `unknown`, and that spreads to everything computed from it.
 - **Transfer.** Every primitive has the effect associated with the [concrete TeX/eTeX semantics][concrete semantics]. 
 - **Branching.** We analyze every branch of a conditional if the test is not deterministic. This also applies transitively to macro-expansions.
-- **Soundness.** A construct is followed exactly, or its result is over-approximated and a diagnostic says so. SaTeX never picks one outcome to move on.
+- **Soundness.** A construct is followed exactly, or its result is over-approximated with a diagnostic. SaTeX never picks one outcome to move on.
 - **Termination.** Loops on unknown values are widened or summarized after a few passes. Every step is charged to the source line being read: past a line's budget in [`limits`][config] the expansion is cut and widened, and the run reads on. So every run ends.
 
 The [challenges page](doc/wiki/challenges.md#direction) states the direction of the work: the cost per TeX operation, close to pdfTeX's.

@@ -420,14 +420,14 @@ A small document executes hundreds of thousands of lines of library code.
 ```
 
 <table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>4.99994</code></td><td><code>4.99994</code></td><td>✓</td></tr>
+<tr><td><code>4.99994</code></td><td><code>4.99994<b>▢ tikz</b></code></td><td>✓</td></tr>
 </table>
 
 <details><summary>Computed text</summary>
 
 ```sh
 $ satex query typeset -f 05-packages.tex --set limits.seconds=60
-4:41  paragraph  4.99994
+4:41  paragraph  4.99994▢ tikz
 6:15  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed

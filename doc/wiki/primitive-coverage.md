@@ -14,7 +14,7 @@ Each primitive is modeled with one of three fidelities:
 
 - **exact**: satex reproduces the engine's behavior.
 - **approximated**: a sound over-approximation. The table says how.
-- **unsupported + diagnostic**: not modeled, but everything it could affect is widened and the run says so.
+- **unsupported + diagnostic**: not modeled, but everything it could affect is widened, with a diagnostic.
 
 Five answers in the **how** column repeat over many rows. They are written out once here and abbreviated in the table:
 
@@ -24,7 +24,7 @@ Five answers in the **how** column repeat over many rows. They are written out o
 - **scanned, answer unknown**: operands are scanned per the manual. The answer needs state satex does not build (regex captures, PDF pages, the page builder's marks, a clock, an RNG), so it widens to Unknown.
 - **the font's real tables**: read from a loaded font's real TFM or OpenType tables. Unknown once the font or its tables aren't resolved.
 
-A primitive that scans its operands and drops their effect with neither of the last two is a bug, not a fourth kind. satex never stays at "unsupported" without saying so ([Domains § Soundness invariant](domains.md#soundness-invariant)). Any found this way are fixed, not documented as sound, and listed separately below until they are.
+A primitive that scans its operands and drops their effect with neither of the last two is a bug, not a fourth kind. satex never leaves a construct "unsupported" without a diagnostic ([Domains § Soundness invariant](domains.md#soundness-invariant)). Any found this way are fixed, not documented as sound, and listed separately below until they are.
 
 ## TeX82 & eTeX ✓
 
