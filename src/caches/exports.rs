@@ -1,6 +1,7 @@
 //! What installed packages define and load, read off their text: proposals
 //! for `load.expect`, which a run then confirms.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -186,7 +187,9 @@ impl Exports {
     pub fn of(roots: &[PathBuf], cache: Option<&Path>, definers: &[String]) -> Exports {
         let stamps = crate::caches::distribution::stamps_for(roots, cache);
         let file = cache.map(|dir| {
-            let joined: String = roots.iter().map(|r| r.display().to_string()).collect();
+            // one file per set of definers: documents with other packages would replace each other's index
+            let mut joined: String = roots.iter().map(|r| r.display().to_string()).collect();
+            definers.iter().for_each(|d| _ = write!(joined, "\0{d}"));
             dir.join(format!("exports-v{VERSION}-{:08x}.postcard", crate::caches::format::digest(joined.as_bytes())))
         });
         if let Some(cached) = file
@@ -726,6 +729,37 @@ mod tests {
         let definers = ["def"].into_iter().collect();
         let (defined, _, _) = super::scan("\\def\\\t{}\\def\\\u{fffd}{}\\def\\ok{}", &definers);
         assert_eq!(defined, ["ok"]);
+    }
+
+    /// Intuition: what the index lists depends on the definers, so documents with other packages have
+    /// other indexes. The hole: both were one cache file, and each lint of one after the other read the
+    /// whole installation again (plain TeX's lint took 700 ms, not 7).
+    #[test]
+    fn two_sets_of_definers_keep_their_own_index() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/scratch/exports-test-{}", std::process::id()));
+        let (root, cache) = (dir.join("texmf"), dir.join("cache"));
+        std::fs::create_dir_all(root.join("tex")).unwrap();
+        std::fs::write(root.join("tex/p.sty"), "\\newcommand\\a{}\\def\\b{}").unwrap();
+        let of = |d: &[&str]| {
+            let d: Vec<String> = d.iter().map(|d| d.to_string()).collect();
+            super::Exports::of(std::slice::from_ref(&root), Some(&cache), &d)
+        };
+        let files = || {
+            let all = std::fs::read_dir(&cache).unwrap().flatten();
+            let mut all: Vec<_> = (all.filter(|e| e.file_name().to_string_lossy().starts_with("exports-")))
+                .map(|e| (e.path(), e.metadata().unwrap().modified().unwrap()))
+                .collect();
+            all.sort();
+            all
+        };
+        of(&["def"]);
+        of(&["def", "newcommand"]);
+        let written = files();
+        let again = of(&["def"]);
+        assert_eq!((files(), written.len()), (written, 2), "both stay, none is written again");
+        assert!(again.defines.contains_key("b") && !again.defines.contains_key("a"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
