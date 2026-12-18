@@ -2044,6 +2044,27 @@ fn a_framed_box_and_a_rule_keep_their_layout() {
     assert_eq!(bar, "bar 56.91 4.00", "{row}");
 }
 
+/// Intuition: `\colorbox` puts its text on a colored ground. Its rule lies under the text
+/// (`\color@block`), so it is that ground and no bar of its own.
+/// The hole: the rule was shown as a black block after the text. A `\rule` beside it stays a bar.
+#[test]
+fn a_colored_box_is_a_ground_under_its_text() {
+    if !crate::support::installed() {
+        return;
+    }
+    for package in ["xcolor", "color"] {
+        let body =
+            "Say \\colorbox{yellow}{yes\\rule{1cm}{2pt}}\\rule{2cm}{4pt} and \\fcolorbox{red}{green}{framed} now.";
+        let rows = typeset_rows(&format!("ground-{package}"), &format!("\\usepackage{{{package}}}"), body);
+        let row = paragraph(&rows, "framed");
+        let text = row["detail"].as_str().unwrap();
+        assert_eq!(text, "Say yes▬▬ and framed now.", "{package}: {row}");
+        let m: Vec<String> = marks(row).into_iter().filter(|m| m.contains("ground") || m.contains("frame")).collect();
+        let want = ["ground #ffff00", "groundend", "frame", "ground #00ff00", "groundend", "frameend"];
+        assert_eq!(m, want, "{package}: {row}");
+    }
+}
+
 /// A math script is marked from `^`/`_` to the end of its character or group.
 #[test]
 fn math_scripts_are_marked() {

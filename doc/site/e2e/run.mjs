@@ -16,7 +16,7 @@ import { refactor } from './kinds/refactor.mjs';
 import { move } from './kinds/move.mjs';
 import { menus } from './kinds/menus.mjs';
 import { crash } from './kinds/crash.mjs';
-import { gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken } from './kinds/editor.mjs';
+import { gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, treefocus, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken } from './kinds/editor.mjs';
 import { scratch } from './kinds/scratch.mjs';
 import { landing } from './kinds/landing.mjs';
 import { insert } from './kinds/insert.mjs';
@@ -43,7 +43,7 @@ const OUT = arg('out', join(ROOT, 'target/e2e', `${tier}-${stamp}`));
 mkdirSync(OUT, { recursive: true });
 ctx.out = OUT;
 const KNOWN = JSON.parse(readFileSync(new URL('known-red.json', import.meta.url), 'utf8'));
-const RUN = { ...KINDS, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
+const RUN = { ...KINDS, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, treefocus, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
 
 const picked = SCENARIOS.filter((sc) => only.length ? only.includes(sc.name)
   : (!areas.length || areas.includes(sc.area)) && (tier === 'full' || TIERS[tier].includes(sc.name)));

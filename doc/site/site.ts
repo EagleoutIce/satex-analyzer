@@ -80,15 +80,25 @@ interface Stream {
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && top!.classList.contains('open')) { set(false); menu.focus(); } });
   }
 
-  // Tabs: a tablist's buttons show the panel each controls.
-  for (const list of document.querySelectorAll<HTMLElement>('.examples > .tabs')) {
-    list.onclick = (e) => {
-      const tab = (e.target as Element).closest('[role=tab]');
-      if (!tab) return;
-      for (const t of list.children) {
+  // Tabs: a tablist's buttons show the panel each controls. One Tab stop, the arrows, Home and End move in it.
+  for (const list of document.querySelectorAll<HTMLElement>('.examples > .tabs, .contrast')) {
+    const tabs = [...list.querySelectorAll<HTMLElement>('[role=tab]')];
+    const pick = (tab: HTMLElement) => {
+      for (const t of tabs) {
         t.setAttribute('aria-selected', String(t === tab));
+        t.tabIndex = t === tab ? 0 : -1;
         document.getElementById(t.getAttribute('aria-controls')!)!.hidden = t !== tab;
       }
+    };
+    for (const t of tabs) t.tabIndex = t.getAttribute('aria-selected') === 'true' ? 0 : -1;
+    list.onclick = (e) => { const tab = (e.target as Element).closest<HTMLElement>('[role=tab]'); if (tab) pick(tab); };
+    list.onkeydown = (e) => {
+      const i = tabs.indexOf((e.target as Element).closest('[role=tab]') as HTMLElement), n = tabs.length;
+      const to = ({ ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 } as Record<string, number>)[e.key];
+      if (i < 0 || to == null || e.ctrlKey || e.altKey || e.metaKey) return;
+      e.preventDefault();
+      tabs[to]!.click();
+      tabs[to]!.focus();
     };
   }
   // The TeX tokenizer of the playground's editor, CodeMirror's stex mode. The landing
@@ -884,7 +894,7 @@ interface Stream {
     const cut = notes.findLastIndex((n) => /^vskip /.test(grid(n)));
     if (cut < 0) return marked;
     const left = notes.slice(0, cut).filter((n) => grid(n)), count = (re: RegExp) => left.filter((n) => re.test(grid(n))).length;
-    if (count(/^box /) !== count(/^boxend$/) || count(/^hide$/) !== count(/^show$/) || count(/^frame$/) !== count(/^frameend$/) || count(/^pose /) !== count(/^poseend$/)) return marked;
+    if (count(/^box /) !== count(/^boxend$/) || count(/^hide$/) !== count(/^show$/) || count(/^frame$/) !== count(/^frameend$/) || count(/^pose /) !== count(/^poseend$/) || count(/^ground /) !== count(/^groundend$/)) return marked;
     return notes.slice(0, cut).filter((n) => !grid(n)).join('') + marked.slice(notes.slice(0, cut).join('').length);
   }
   function notation(marked: string, sketches: Rec[] = [], picture: Rec | null = null) {
@@ -921,7 +931,7 @@ interface Stream {
     // a box of a set width in the line (a contents line's number, its page) is set that wide; leaders fill the rest
     let boxes = 0;
     // whether the box or cell open now set text yet: a fill before it pushes the text right, one after left
-    let inked = false, hidden = 0, framed = 0, posed = 0, bar: number[] | null = null, scripts = 0, eqno = 0, choices = 0, pick: string | null = null;
+    let inked = false, hidden = 0, framed = 0, posed = 0, grounds = 0, bar: number[] | null = null, scripts = 0, eqno = 0, choices = 0, pick: string | null = null;
     // glue that may stretch or shrink, with its spec (`.show-glue` marks it): infinite glue in a line also sets where the text sits
     const GLUE: Record<string, string> = { fill: 'infinite glue in the line', hskip: 'glue in the line', vskip: 'glue between lines', parskip: '\\parskip before the paragraph' };
     // the spans open now, innermost last: a box that ends inside a covered stretch (or the other way round) closes
@@ -954,6 +964,9 @@ interface Stream {
       // a box turned, scaled or mirrored (`\rotatebox`, `\scalebox`) about its baseline's left end
       if (mark.startsWith('pose ')) { posed++; return opens('pose', `<span class="ts-pose" style="${poseStyle(mark.slice(5).split(' ').map(Number))}">`); }
       if (mark === 'poseend') { if (!posed) return ''; posed--; return closes('pose'); }
+      // a colored ground under its text (`\colorbox`)
+      if (mark.startsWith('ground ')) { grounds++; return opens('ground', `<span class="ts-ground" title="a colored box" style="background: ${esc(mark.slice(7))}">`); }
+      if (mark === 'groundend') { if (!grounds) return ''; grounds--; return closes('ground'); }
       // the next bar's size, in pt
       if (mark.startsWith('bar ')) { bar = mark.slice(4).split(' ').map(parseFloat); return ''; }
       // text set while the drawing stood off the page: it keeps its space, not its ink (beamer's covered text)
@@ -1032,7 +1045,7 @@ interface Stream {
     const aligned = bare.startsWith('<span class="ts-boxto"') && bare.endsWith('\u0000') || html.includes('ts-leaders');
     if (picture) return sketchSvg(picture);
     // infinite glue at both ends of a line (`\hbox to\hsize{\hfil …\hfil}`): the line is centred by it
-    const done = stacked(html.replaceAll('\u0000', '') + '</span>'.repeat(open + 2 * table + boxes + hidden + framed + scripts + limits + eqno + 2 * choices));
+    const done = stacked(html.replaceAll('\u0000', '') + '</span>'.repeat(open + 2 * table + boxes + hidden + framed + posed + grounds + scripts + limits + eqno + 2 * choices));
     // a box the run did not show (a list's ▢) before the last fill: that fill ends the list, it centres nothing
     const ends = done.replace(/<i class="ts-glue ts-glue-(?:vskip|parskip)[^>]*><\/i>/g, '');
     if (/^<i class="ts-fill/.test(ends) && /<i class="ts-fill[^>]*><\/i>$/.test(ends) && !done.includes('class="ts-note"')) return `<span class="ts-fillrow">${done}</span>`;
@@ -2227,15 +2240,6 @@ interface Stream {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { line.innerHTML = typed(0, length(0)); effect(); line.classList.add('shows'); fit(); }
     // the claim rises in after .8s (style.css `rise`): the first line types as it appears, not unseen before
     else { line.innerHTML = ''; timer = setTimeout(() => run(0, 0, settle), 800); }
-  }
-  for (const [tabs, key] of [['.contrast', 'case'], ['.install-tabs', 'way']]) {
-    const row = document.querySelector(tabs);
-    row?.addEventListener('click', (e) => {
-      const b = (e.target as Element).closest('button');
-      if (!b) return;
-      for (const t of row.querySelectorAll<HTMLElement>('button')) t.setAttribute('aria-selected', String(t === b));
-      for (const c of row.parentElement!.querySelectorAll<HTMLElement>(`[data-${key}]:not(button)`)) c.hidden = c.dataset[key] !== b.dataset[key];
-    });
   }
 
   // The landing showcase: each figure fades in once it nears the viewport, its picture drifts a few

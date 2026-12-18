@@ -3238,8 +3238,8 @@
     const opens = own.filter((a) => !a.edit && /^satex\.open(Dialog|View)$/.test(a.command?.command ?? '') && !(views ?? []).some((v) => v.plugin === a.command.arguments?.[2]));
     const cv = circuitView(p);
     tools = [...(views ?? []).map((view) => ({ view, target: doc.uri })), ...cv ? [{ view: cv, target: doc.uri }] : [], ...opens.map((open) => ({ open: open.command })), ...own.filter((a) => a.edit).map((action) => ({ action }))];
-    // a title that names its action already (`Edit colour brand`) stands as it is
-    const verb = (v) => /^Edit\b/.test(v.title) ? '' : VIEW_VERB[v.plugin] ?? 'Edit', title = (v) => verb(v) ? v.title.replace(/^\p{Lu}(?!\p{Lu})/u, (c) => c.toLowerCase()) : v.title;
+    // a title that names its action already (`Edit colour brand`, `New tree`, `Compile only this frame`) stands as it is
+    const verb = (v) => /^(Edit|New|Compile)\b/.test(v.title) ? '' : VIEW_VERB[v.plugin] ?? 'Edit', title = (v) => verb(v) ? v.title.replace(/^\p{Lu}(?!\p{Lu})/u, (c) => c.toLowerCase()) : v.title;
     const label = (t) => t.view ? `${verb(t.view)} ${title(t.view)}…`.trim() : (t.open ?? t.action).title;
     const seen = new Set();
     return tools.map((t, i) => [label(t), t.view ? t.view.plugin : t.open ? 'dialog' : 'rewrite', i, !t.action]).filter(([l, , , w]) => !w || !seen.has(l) && seen.add(l));
@@ -5699,12 +5699,15 @@
 
   const past = self.satexStore.get('console-history', []).filter((x) => typeof x === 'string'); // the command line's history, kept
   let back = past.length;
+  /** The managers and what each lists: the type plugins with the `manage` feature. */
+  const MANAGED = [['glossary', 'glossary entries and acronyms'], ['bibliography', 'the databases the run read'], ['index', 'index terms'],
+    ['theorem', 'theorem-like environments'], ['tagging', 'accessibility: PDF title, language, alt texts']];
   /** The playground's own commands, next to satex's: language server edits in the editor. */
   const LOCAL = {
     rename: { about: 'rename the command or label at the cursor, in every file', run: (rest) => rest[0] ? renameTo(rest[0].replace(/^\\/, '')) : renameBox() },
     fix: { about: 'apply the safe fixes, of one rule if given', run: (rest) => fixAll(rest[0], false) },
-    'reset-view': { about: 'forget the kept view (panels, tabs, cursor places, zoom, dialog places); edits and settings stay', run: resetView },
-    manage: { about: 'open a manager: glossary, bibliography, index or theorem', run: (rest) => manage(rest[0] ?? 'glossary') },
+    'reset-view': { about: 'forget the kept view (panels, tabs, cursor places, zoom, PDF toggles, dialog places); edits, the theme and satex.yaml stay', run: resetView },
+    manage: { about: `open a manager: ${MANAGED.map(([m]) => m).join(', ')}`, run: (rest) => manage(rest[0] ?? 'glossary') },
   };
   /** A type plugin's manager: `satex/view` without a position. */
   /** `kept`: the search and open record a manager had before an Apply; `target` the file it manages. */
@@ -5737,7 +5740,7 @@
     if (past.at(-1) !== line) { past.push(line); self.satexStore.set('console-history', past.slice(-50)); }
     back = past.length;
     const a = words(line).filter((x) => x !== 'satex');
-    if (a[0] in LOCAL) return LOCAL[a[0]].run(a.slice(1));
+    if (Object.hasOwn(LOCAL, a[0])) return LOCAL[a[0]].run(a.slice(1));
     if (a[0] === 'explain' && a.length === 1) {
       const w = editor.word();
       if (!w?.[3]) return toast('Put the cursor on a command, or name one: explain \\cmd');
@@ -5749,9 +5752,10 @@
   // From `satex completions json`: the command tree, the config keys, the rule codes.
   // Commands that make no sense in a browser stay out of the list.
   const tree = manifest.completion, menu = $('play-complete');
-  const HIDE = new Set(['lsp', 'completions', 'install', 'cache', 'help']);
+  // no processes, no network and no machine here: `compile` starts tools, `updates` asks the package index, `new` writes to a folder the tree does not show, `gui` is the server itself
+  const HIDE = new Set(['lsp', 'completions', 'install', 'cache', 'help', 'gui', 'compile', 'updates', 'new']);
   const top = { ...tree.command, subcommands: [...tree.command.subcommands.filter((c) => !HIDE.has(c.name)),
-    ...Object.entries(LOCAL).map(([name, c]) => ({ name, about: c.about, args: [], subcommands: [] }))] };
+    ...Object.entries(LOCAL).map(([name, c]) => ({ name, about: c.about, args: [], subcommands: [], local: true }))] };
   let choices = [], chosen = 0, asking = 0;
   async function suggest() {
     const ticket = ++asking;
@@ -5780,6 +5784,7 @@
       items = rank(found, cur.replace(/^\\/, '')).map((i) => [`\\${i.label}`, i.detail]);
     } else if (node.name === 'fix') items = [...new Set((diagnostics[uri()] ?? []).filter((d) => d.fixes.some((f) => f.safety === 'safe')).map((d) => d.code))].map((c) => [c, manifest.rules[c]?.message]);
     else if (node.name === 'rename') items = [];
+    else if (node.name === 'manage') items = MANAGED.some(([m]) => toks.includes(m)) ? [] : MANAGED;
     else if (node.name === 'query' && !toks.some((t) => manifest.queries.includes(t))) items = manifest.queries.map((q) => [q, manifest.queryAbout?.[q] ?? 'query']);
     else items = node.subcommands.map((c) => [c.name, c.about]);
     const seen = new Set();
@@ -6005,6 +6010,17 @@
   /** `satex gui`: the project's other files (images, large data) by size, listed but never fetched: the build reads them on disk. */
   let localOthers = new Map();
   const FROZEN = 'frozen: read and analyzed, but no findings and no fixes (project.frozen in satex.yaml)';
+  /** The row of `boxes` that has the focus, as a function that focuses its rebuilt twin: a redraw drops the focus to the page. */
+  function focusKey(...boxes) {
+    const el = document.activeElement, box = boxes.find((b) => b.contains(el));
+    const key = box && ['name', 'folder', 'example'].map((k) => [k, el.closest(`[data-${k}]`)?.dataset[k]]).find(([, v]) => v != null);
+    if (!key) return null;
+    const act = el.closest('[data-act]')?.dataset.act;
+    return () => {
+      const row = [...box.querySelectorAll(`[data-${key[0]}]`)].find((r) => r.dataset[key[0]] === key[1] && !r.closest('.tact'));
+      (act && row?.querySelector(`[data-act=${act}]`) || row)?.focus({ preventScroll: true });
+    };
+  }
   function drawTree() {
     // a name being typed stays: findings arriving redraw the tree, which would blur the box and take half a name
     if (treeBox.querySelector('.renaming')) return;
@@ -6039,6 +6055,7 @@
         `${fileIcon(n)}<span class="tname">${escape(parts.at(-1))}</span>${root ? '<span class="rootmark" title="the root: runs and the language server read the project from here">root</span>' : ''}${cold ? ice : ''}${tally(n)}` +
         `<span class="tacts">${!root && rootable(n) ? tact('root', n) : ''}${tact('rename', n)}${tact('delete', n)}</span></div>`);
     }
+    const kept = focusKey(treeBox, examplesBox);
     treeBox.innerHTML = rows.join('');
     const examples = Object.keys(sampleTexts ?? {}).filter((n) => !shared.has(n));
     examplesBox.innerHTML = examples.map((n) => {
@@ -6046,11 +6063,14 @@
       return `<div class="file ex" role="listitem" tabindex="0" data-example="${escape(n)}"${!state.upload && n === state.example ? ' aria-current="true"' : ''} title="${escape(n)}${more ? ` and ${projects[n].join(', ')}` : ''}, in place of the project's files">` +
         `${fileIcon(n)}<span class="tname">${escape(n)}</span>${more ? `<span class="tmore">+${more}</span>` : ''}</div>`;
     }).join('');
+    kept?.();
   }
   function drawTabs() {
+    const kept = focusKey(tabs);
     tabs.innerHTML = state.open.map((n) => `<button role="tab" aria-selected="${n === state.file}" data-name="${escape(n)}"${n in state.ro ? ` class="ro" title="${escape(state.ro[n])}, read-only"` : ` title="${escape(n)}${n === state.root ? ', the root' : ''}"`}>` +
       `${escape(n)}${n === state.root ? '<span class="rootmark" title="the root: runs and the language server read the project from here">root</span>' : ''}<span class="x" role="button" aria-label="close ${escape(n)}" title="close"></span></button>`).join('');
     tabs.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    kept?.();
   }
   const redraw = () => { drawTabs(); drawTree(); };
   /** The command a sample comes with: plain lint unless the manifest says otherwise. */

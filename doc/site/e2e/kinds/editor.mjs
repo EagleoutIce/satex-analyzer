@@ -265,6 +265,19 @@ export async function namebox(p, sc) {
   return res;
 }
 
+/** `treefocus`: a file row holds the keyboard focus while the tree is drawn anew (findings arrive): the
+ * new row has it. Pins the focus falling to the page, so the next arrow key or Enter did nothing. */
+export async function treefocus(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} };
+  if (!await started(p) || !await example(p, 'hello.tex')) { res.fails.push('the playground did not start'); return res; }
+  await p.eval(`(window.heldRow = document.querySelector('#play-files-tree .file[data-name="hello.tex"]')).focus()`);
+  if (!await p.eval(`document.activeElement === window.heldRow`)) { res.fails.push('setup: the row takes no focus'); return res; }
+  if (!await p.until(`!window.heldRow.isConnected`, 120000)) { res.fails.push('setup: the findings drew no new tree'); return res; }
+  const at = await p.eval(`document.activeElement?.closest('#play-files-tree .file')?.dataset.name ?? document.activeElement?.tagName`);
+  if (at !== 'hello.tex') res.fails.push(`the focus after the findings: ${J(at)}`);
+  return res;
+}
+
 /** `deletemenu`: Delete in a file's context menu asks like the row's button does: the file stays and the row shows
  * "delete?", a second click deletes. Pins the menu removing the file at once. */
 export async function deletemenu(p, sc) {

@@ -1526,10 +1526,10 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       last = again ? null : { p, t: e.timeStamp };
       if (again) return edit(...p);
       dragging = true;
+      addEventListener('pointerup', () => { dragging = false; }, { once: true });
       select(p, e.shiftKey);
     });
     grid.addEventListener('pointerover', (e) => { const p = at(e); if (dragging && p && (p[0] !== focus[0] || p[1] !== focus[1])) select(p, true); });
-    addEventListener('pointerup', () => { dragging = false; });
     grid.addEventListener('keydown', (e) => {
       if (editing || !(e.target as Element).closest('td.sd-cell')) return;
       // a short row's missing cell stands for one cell

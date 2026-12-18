@@ -9,6 +9,7 @@
     const ws = words(line);
     if (ws[0]?.text === '$') ws.shift();
     let node = tree.command, waiting = null;
+    const path = ['satex'];
     for (const [i, w] of ws.entries()) {
       let hit;
       if (i === 0 && w.text === 'satex') hit = { kind: 'command', node, path: 'satex' };
@@ -20,8 +21,8 @@
         if (arg?.takes_value && !value.length) waiting = arg;
       } else {
         const sub = node.subcommands.find((c) => c.name === w.text);
-        if (sub) node = sub;
-        hit = sub ? { kind: 'command', node }
+        if (sub) { node = sub; path.push(sub.name); }
+        hit = sub ? { kind: 'command', node, path: path.join(' ') }
           : node.name === 'query' && tree.queries?.includes(w.text) ? { kind: 'query', node, value: w.text }
             : { kind: 'argument', node, arg: node.args.find((a) => a.positional), value: w.text };
       }
@@ -41,13 +42,13 @@
     // the page that documents it: a query its section, `satex lint` the lints, any other command the CLI page
     const root = new URL('.', document.querySelector('script[src*="cli"]')?.src ?? location.href).href;
     const docs = (kind, name) => kind === 'query' ? `wiki/queries.html#${name}` : /^satex (query|trace)\b/.test(name) ? `wiki/queries.html${name.endsWith('trace') ? '#trace' : ''}` : /^satex lint\b/.test(name) ? 'wiki/lints.html' : 'wiki/cli.html';
-    const head = (name, kind) => {
-      const href = kind === 'query' || kind === 'subcommand' ? new URL(docs(kind, name), root).href : null;
+    const head = (name, kind, own) => {
+      const href = !own && (kind === 'query' || kind === 'subcommand') ? new URL(docs(kind, name), root).href : null;
       return `<div class="cs-head">${href ? `<a href="${esc(href)}" title="its documentation"><b>${esc(name)}</b></a>` : `<b>${esc(name)}</b>`}<span class="cs-chip cs-k">${esc(kind)}</span></div>`;
     };
     const p = (text) => (text ? `<p>${esc(text).replace(/`([^`]+)`/g, '<code>$1</code>')}</p>` : '');
     const a = hit.arg;
-    if (hit.kind === 'command') return `<div class="cs-card">${head(hit.path ?? `satex ${hit.node.name}`, 'subcommand')}${p(hit.node.about)}</div>`;
+    if (hit.kind === 'command') return `<div class="cs-card">${head(hit.path ?? `satex ${hit.node.name}`, 'subcommand', hit.node.local)}${p(hit.node.about)}</div>`;
     if (hit.kind === 'query') return `<div class="cs-card">${head(hit.value, 'query')}${p(about[hit.value] ?? 'A query: `satex query --list` names them all.')}</div>`;
     if (!a) return '';
     const name = a.positional ? `<${(a.value_names ?? [a.id]).join(' ')}>` : [a.long && `--${a.long}`, a.short && `-${a.short}`].filter(Boolean).join(', ');

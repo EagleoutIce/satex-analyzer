@@ -1301,9 +1301,9 @@ body .pt-grid .pt-meta { display: flex; flex-wrap: wrap; gap: .3rem; align-items
 .pt-demo { margin-left: auto; font-weight: 600; white-space: nowrap; }
 .pt-plugin:has(.pt-head input:not(:checked)) :is(.pt-name, .pt-about) { opacity: .55; }
 .pt-settings .pt-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); margin: .6rem 0 1rem; }
-.contrast, .install-tabs { display: flex; flex-wrap: wrap; gap: var(--s8); margin: 0 0 var(--s16); }
-.contrast button, .install-tabs button { border-radius: var(--r-pill); padding: .3rem .9rem; background: var(--panel); border: 1px solid var(--border); color: var(--fg); font-size: .85rem; }
-.contrast button[aria-selected=true], .install-tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.contrast { display: flex; flex-wrap: wrap; gap: var(--s8); margin: 0 0 var(--s16); }
+.contrast button { border-radius: var(--r-pill); padding: .3rem .9rem; background: var(--panel); border: 1px solid var(--border); color: var(--fg); font-size: .85rem; }
+.contrast button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .case { margin: 0; } .case[hidden], .way[hidden] { display: none; } .case pre { margin: 0 0 var(--s16); }
 .views { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s16); } @media (max-width: 40rem) { .views { grid-template-columns: 1fr; } }
 .view { padding: var(--s12) var(--s16); border-radius: var(--r-card); font-size: .9rem; line-height: 1.45; } .view b { display: block; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; margin-bottom: .25rem; }
@@ -2050,6 +2050,8 @@ body.pdf-moving, body.pdf-moving * { cursor: grabbing !important; user-select: n
 /* turned about its baseline's left end: the box is one line high, its baseline .25em up */
 .typeset .ts-pose { display: inline-block; text-indent: 0; line-height: 1; white-space: nowrap; transform-origin: 0 .8em; }
 .typeset .ts-frame { display: inline-block; text-indent: 0; padding: 0 .25em; border: 1px solid currentColor; line-height: 1.2; }
+/* black on its ground as on the page, also in the dark theme; text with a color keeps it */
+.typeset .ts-ground { display: inline-block; text-indent: 0; padding: 0 3pt; line-height: 1.2; color: #000; }
 .typeset .ts-bar[style*="width"] { max-width: 100%; vertical-align: baseline; }
 .typeset .ts-sup, .typeset .ts-sub { font-size: calc(var(--m-script, .7) * 1em); line-height: 0; } .typeset .ts-sup { vertical-align: var(--m-sup, .518em); } .typeset .ts-sub { vertical-align: var(--m-sub, -.214em); }
 /* no medium or thick space in a script (tex.web § 764); a subscript and superscript stacked, the column's baseline the superscript's, its rows TeX's sup2 + sub2 apart */

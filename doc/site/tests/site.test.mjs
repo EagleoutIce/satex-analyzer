@@ -335,7 +335,10 @@ test("the console's hover (cli.js)", async () => {
   const format = { id: 'format', long: 'format', takes_value: true, possible_values: ['text', 'json'], defaults: ['text'], help: 'Output format' };
   const tree = { queries: ['labels'], command: { name: 'satex', args: [format], subcommands: [
     { name: 'lint', about: 'Lints the document', args: [fix, format], subcommands: [] },
-    { name: 'query', about: 'Asks the run', args: [format], subcommands: [] }] } };
+    { name: 'query', about: 'Asks the run', args: [format], subcommands: [] },
+    { name: 'cache', about: 'The caches', args: [], subcommands: [{ name: 'build', about: 'Builds the caches', args: [], subcommands: [] }] },
+    { name: 'build', about: 'Builds the document', args: [], subcommands: [] },
+    { name: 'fix', about: 'own', args: [], subcommands: [], local: true }] } };
   const line = '$ satex lint --fix --format json';
   const on = (word, off = 1) => at(tree, line, line.indexOf(word) + off);
   assert.equal(on('lint').kind, 'command');
@@ -346,6 +349,9 @@ test("the console's hover (cli.js)", async () => {
   assert.match(card(on('--format')), /one of <code>text<\/code> <code>json<\/code> · default <code>text<\/code>/);
   assert.equal(at(tree, 'satex query labels', 13).kind, 'query');
   assert.equal(at(tree, 'satex lint --nope', 12), null);
+  // a nested command is named by its whole path, not by a top-level command of the same name; the console's own commands link no page
+  assert.match(card(at(tree, 'satex cache build', 13)), /<b>satex cache build<\/b>.*Builds the caches/);
+  assert.doesNotMatch(card(at(tree, 'satex fix', 7)), /<a /);
 });
 
 // Intuition: a sketch's view holds everything it draws: a node text centred at x=0 reaches left of the run's box and

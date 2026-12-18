@@ -550,7 +550,8 @@ pub fn compact_trace(rows: &[Record], file: &str, source: &str) -> Vec<String> {
 /// `fill 0.0pt plus 1.0fill`. It marks `sub`/`sup` … `scriptend`,
 /// `hide` … `show` (text set off the page), `frame` … `frameend` (rules
 /// drawn around boxes), `pose A B C D N` … `poseend` (a box of `N` characters under a matrix,
-/// `\rotatebox`, `\scalebox`) and `bar W H` (a `\rule`'s size in pt).
+/// `\rotatebox`, `\scalebox`), `ground COLOR` … `groundend` (a `\colorbox`'s ground under its text)
+/// and `bar W H` (a `\rule`'s size in pt).
 /// `keys` lists the labels, references and citations of the user's files
 /// with the place in `detail` where each stands. `fonts` lists where the
 /// font changes, as [`font_styles`] names it.
@@ -798,8 +799,19 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         let [a, b, c, d] = m.map(|v| f64::from(v) / 1000.0);
         (from, to, format!("pose {a} {b} {c} {d} {}", to - from), "poseend")
     };
+    // a colored ground (`\colorbox`), inside the frame of the same text (`\fcolorbox`)
+    let ground = |&(from, to, state): &(u32, u32, Option<u16>)| {
+        // row 0 is a state the run did not know, and a color it cannot read is none
+        let color = &analysis.font_states.get(usize::from(state.filter(|&s| s != 0)?))?.color;
+        let rgb = if color.is_empty() { [0.0; 3] } else { crate::util::color::driver_rgb(color)? };
+        Some((from, to, format!("ground {}", crate::util::color::hex(rgb)), "groundend"))
+    };
+    let mut grounds: Vec<_> = text.backgrounds.iter().filter_map(ground).collect();
+    grounds.sort();
+    grounds.dedup();
     let spans: Vec<_> = (text.frames.iter().map(|f| (f.0, f.1, "frame".to_string(), "frameend")))
         .chain(text.poses.iter().map(pose))
+        .chain(grounds)
         .collect();
     let mut frame_ends = {
         let mut v: Vec<_> = spans.iter().rev().map(|s| (s.1, s.3, std::cmp::Reverse(s.0))).collect();
@@ -826,20 +838,28 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                 keys.push_back((ALIGN, mark.as_str().into()));
             }
             // a framed box ends: the rules that drew its frame are the frame
-            let mut framed = None;
+            let (mut framed, mut grounded) = (None, None);
             while let Some((end, mark, _)) = frame_ends.next_if(|e| e.0 as usize <= i) {
                 line.push(KEY);
                 keys.push_back((ALIGN, mark.into()));
                 framed = if mark == "frameend" { Some(end) } else { framed };
+                grounded = if mark == "groundend" { Some(end) } else { grounded };
             }
             // the rules at its place (a `\toprule`) and the marks set before them, in the order they were set
             loop {
                 let before = (line.len(), keys.len());
                 let held = aligns.peek().filter(|(_, a)| a.0.0 as usize <= i).map_or(u32::MAX, |(k, _)| *k as u32);
-                while let Some((&(at, rule, ..), _)) =
+                while let Some((&(at, rule, _, marks), _)) =
                     rules.next_if(|(r, e)| r.0 as usize <= i && r.3 <= held && !(e.is_some() && next == Some(*e)))
                 {
                     if framed == Some(at) && !matches!(rule, Rule::Bar(..)) {
+                        continue;
+                    }
+                    // the bar that takes no width (`\rlap`) at a ground's end is the ground
+                    let flat =
+                        |k: usize| matches!(text.align.get(k), Some((_, crate::analysis::facts::Align::BoxTo(0))));
+                    if grounded == Some(at) && matches!(rule, Rule::Bar(..)) && marks > 0 && flat(marks as usize - 1) {
+                        grounded = None;
                         continue;
                     }
                     rule_note(line, keys, rule);
