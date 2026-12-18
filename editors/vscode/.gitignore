@@ -5,6 +5,7 @@ bin/
 media/lengths.js
 media/snapshot.js
 media/views.js
+media/sketch.js
 media/bib.js
 media/dialogs.js
 media/satex.schema.json

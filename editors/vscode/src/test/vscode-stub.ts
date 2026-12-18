@@ -10,11 +10,18 @@ export class Uri {
     toString() { return `file://${this.fsPath}`; }
 }
 export class Position { constructor(readonly line: number, readonly character: number) {} }
-export class Range { constructor(readonly startLine: number, readonly startCharacter: number, readonly endLine: number, readonly endCharacter: number) {} }
+export class Range {
+    readonly start: Position; readonly end: Position;
+    constructor(a: number | Position, b: number | Position, c = 0, d = 0) {
+        [this.start, this.end] = typeof a === 'number' ? [new Position(a, b as number), new Position(c, d)] : [a, b as Position];
+    }
+}
 export class MarkdownString { isTrusted: unknown; constructor(readonly value: string) {} }
-export enum ViewColumn { Beside = -2 }
+export class CodeAction { command?: unknown; constructor(readonly title: string, readonly kind: unknown) {} }
+export const CodeActionKind = { RefactorRewrite: 'refactor.rewrite' };
+export enum ViewColumn { Beside = -2, One = 1 }
 /** What the test sees: pages, posts, edits, files. */
-export const seen = { html: [] as string[], posts: [] as any[], edits: [] as [string, string][], files: new Map<string, string>(), handler: undefined as undefined | ((m: any) => Promise<void>), messages: [] as string[] };
+export const seen = { html: [] as string[], posts: [] as any[], edits: [] as [string, string][], files: new Map<string, string>(), handler: undefined as undefined | ((m: any) => Promise<void>), messages: [] as string[], shown: [] as [string, number][], disposed: 0 };
 export class WorkspaceEdit {
     readonly list: [string, string][] = [];
     replace(uri: Uri, _r: unknown, text: string) { this.list.push([uri.fsPath, text]); }
@@ -24,11 +31,12 @@ export class WorkspaceEdit {
 const webview = { cspSource: 'csp', asWebviewUri: (u: Uri) => u, postMessage: async (m: unknown) => { seen.posts.push(m); return true; },
     onDidReceiveMessage: (h: (m: any) => Promise<void>) => { seen.handler = h; },
     set html(h: string) { seen.html.push(h); } };
-const doc = { uri: Uri.file('/p/main.tex'), getText: () => '' };
+export const doc = { uri: Uri.file('/p/main.tex'), version: 1, getText: () => '' };
 export const window = {
-    activeTextEditor: { document: doc, selection: new Range(0, 0, 0, 0) },
+    activeTextEditor: { document: doc, selection: Object.assign(new Range(0, 0, 0, 0), { active: new Position(0, 0) }) },
     visibleTextEditors: [] as unknown[],
-    createWebviewPanel: () => ({ webview, dispose: () => undefined }),
+    createWebviewPanel: () => ({ webview, onDidDispose: () => ({ dispose: () => undefined }), dispose: () => { seen.disposed++; } }),
+    showTextDocument: async (u: Uri, o: { selection: Range }) => { seen.shown.push([u.fsPath, o.selection.start.line]); },
     showWarningMessage: async (m: string) => { seen.messages.push(m); return undefined; },
     showInformationMessage: async (m: string) => { seen.messages.push(m); return undefined; },
 };

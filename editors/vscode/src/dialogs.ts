@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { execFile } from 'child_process';
 import * as path from 'path';
 import { LanguageClient } from 'vscode-languageclient/node';
-import { apply, Edits, page, panel } from './web';
+import { apply, Edits, offline, page, panel, RootLoad } from './web';
 
 type Pos = { line: number; character: number };
 type Range = { start: Pos; end: Pos };
@@ -28,8 +28,10 @@ export async function openDialog(context: vscode.ExtensionContext, client: Langu
     const editor = vscode.window.activeTextEditor;
     const uri = arg?.uri ?? editor?.document.uri.toString();
     const position = arg?.position ?? (editor ? { line: editor.selection.active.line, character: editor.selection.active.character } : undefined);
-    if (!client || !uri || !position) { return; }
-    // a failed request says so: the command never ends without a word
+    if (!client || !uri || !position) { return offline(!client); }
+    // of the text the server is asked about: typing while it answers counts as a change
+    const version = (await vscode.workspace.openTextDocument(vscode.Uri.parse(uri))).version;
+    // a failed request is reported: the command never ends without a word
     let failed = false;
     const view = await client.sendRequest<View | null>('satex/dialog', { textDocument: { uri }, position }).then(v => v, () => { failed = true; return null; });
     if (!view) {
@@ -45,6 +47,8 @@ export async function openDialog(context: vscode.ExtensionContext, client: Langu
     else if (file && /\.pdf$/i.test(file)) {
         const png = await pdfPage(file, context.globalStorageUri);
         image = png ? { url: web.asWebviewUri(png).toString(), kind: 'img' } : { url: null, kind: 'pdf' };
+        // the page is only for this dialog
+        if (png) { p.onDidDispose(() => void vscode.workspace.fs.delete(png).then(undefined, () => undefined)); }
     }
     web.html = page(context, web, ['lengths.js', 'dialogs.js'], `
 const pending = new Map(); let next = 0;
@@ -54,9 +58,15 @@ const host = (image) => ({ parent: document.body, apply: (state, op) => call({ t
   closed: () => vscode.postMessage({ type: 'closed' }), download: (file) => call({ type: 'download', file }), upload: (old, name, bytes) => call({ type: 'upload', old, name, bytes: [...bytes] }) });
 vscode.postMessage({ type: 'ready' });`, 'html, body { height: 100%; margin: 0; padding: 0; }');
     const doc = vscode.Uri.parse(uri);
+    // the root's loads of the last text the server printed: written with it
+    let roots: RootLoad[] = [];
     // the host's calls: the dialog's text from the server, the figure saved elsewhere or replaced by an upload beside it
     const calls: Record<string, (m: Message) => Thenable<unknown>> = {
-        apply: m => client.sendRequest('satex/dialogApply', { textDocument: { uri }, kind: view.kind, range: view.range, state: m.state, op: m.op }),
+        apply: async m => {
+            const r = await client.sendRequest<{ roots?: RootLoad[] } | null>('satex/dialogApply', { textDocument: { uri }, kind: view.kind, range: view.range, state: m.state, op: m.op });
+            roots = r?.roots ?? [];
+            return r;
+        },
         download: async m => {
             const to = m.file && await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(m.file) });
             if (to) { await vscode.workspace.fs.copy(vscode.Uri.file(m.file!), to, { overwrite: true }); }
@@ -77,6 +87,6 @@ vscode.postMessage({ type: 'ready' });`, 'html, body { height: 100%; margin: 0; 
             try { void web.postMessage({ id: m.id, result: await calls[m.type](m) }); }
             catch (e) { void web.postMessage({ id: m.id, error: String((e as Error).message ?? e) }); }
         }
-        if (m.type === 'commit' && m.edits && await apply(vscode.Uri.parse(uri), m.edits as Edits)) { p.dispose(); }
+        if (m.type === 'commit' && m.edits && await apply(vscode.Uri.parse(uri), m.edits as Edits, roots, version)) { p.dispose(); }
     });
 }

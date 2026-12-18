@@ -5,12 +5,12 @@ Static analysis for LaTeX and TeX documents, powered by [satex](https://github.c
 ## Features
 
 - Starts `satex lsp` over stdio for LaTeX, TeX and BibTeX files, at a lower priority and with a memory limit (`satex.server.maxMemory`).
-- A satex view in the activity bar: the findings of the open documents by rule, most severe first, and the actions below.
-- A status bar entry: what satex caches or analyzes (`caching pdftex kernel`), then its errors and warnings. A click opens the view. The kernel cache is built once on first use.
+- A satex view in the activity bar with the actions: widgets, Library, project settings, findings, caches, compile, trace and restart.
+- A status bar entry: what satex caches or analyzes (`caching pdftex kernel`), then its errors and warnings. A click shows the cache report while satex works, else the Problems view. The kernel cache is built once on first use.
 - Hovers are kept and answered at once, also while an edit is analyzed. The names a document uses most are prepared while satex is idle.
 - With LaTeX Workshop installed, satex offers once to turn its chktex linting off, so a finding is not reported twice.
 - `satex: Trace Expansion Here` (`satex.traceAtCursor`): traces what the selection, or the control sequence at the cursor, expands to at that position and shows the steps beside the editor.
-- The playground's widgets open beside the editor: a code lens above a table, figure, image, drawing or tree, the light bulb at the cursor, or `satex: Open Widget…` (`satex.openWidget`). It lists the widgets at the cursor (table, image, placement, color, length, drawing, tree), then the managers (glossary, bibliography, index, theorems), the Library and the Settings. Edits go through the editor's undo. The widgets follow the color theme.
+- The playground's widgets open beside the editor: a code lens above a table, figure, image, drawing or tree, the light bulb at the cursor, or `satex: Open Widget…` (`satex.openWidget`). It lists the widgets at the cursor (table, image, placement, color, length, drawing, tree), then the managers (glossary, bibliography, index, theorems, accessibility), the Library and the Settings. Edits go through the editor's undo. The widgets follow the color theme.
 - `satex: Library` (`satex.library`): the names in force at the end of the document and what the loaded packages' manuals document. Search them, and a click inserts one at the cursor.
 - `satex: Project Settings` (`satex.projectSettings`): every key of `satex.yaml`, with its description and default. An edit writes the key in place. With the YAML extension, `satex.yaml` also completes and checks against the schema.
 - With another copy of SaTeX installed, it warns once and offers to uninstall the other copy (`code --uninstall-extension <id>`). Two copies start two servers and two status items.
@@ -42,7 +42,7 @@ Every start problem shows a message with buttons that fix it. The output "satex"
 
 - **No satex binary runs here.** The extension tries `satex.path`, the bundled binary, then `satex` on the PATH, and skips one that does not run. On a musl system (Alpine) or with an older C library than the release needs, build it there with `cargo install satex-analyzer` and set `satex.path`.
 - **No hard memory cap.** In a container or WSL without a systemd user bus the server is capped with `ulimit -d` instead of a scope. Where neither works, its own budget `satex.server.maxMemory` still ends an analysis that grows past it.
-- **The server keeps stopping.** It is started again three times with growing pauses, then stays off with a message. `satex: Restart Server` starts it again.
+- **The server keeps stopping.** The client starts it again at once up to four times in three minutes, then three more times after growing pauses, then it stays off with a message. `satex: Restart Server` starts it again.
 - **No TeX distribution.** satex reads the packages of TeX Live, MiKTeX or MacTeX. Install one on the machine (or container) the extension runs on.
 
 ## Try it locally

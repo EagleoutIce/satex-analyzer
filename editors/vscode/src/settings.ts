@@ -3,7 +3,7 @@
 // the value the file sets; an edit writes the key in place.
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { inlineJson, page, panel } from './web';
+import { inlineJson, offline, page, panel } from './web';
 import { read, write, yamlValue } from './yaml';
 
 interface Schema { type?: string | string[]; description?: string; default?: unknown; enum?: unknown[]; properties?: Record<string, Schema>; 'x-example'?: string }
@@ -28,7 +28,7 @@ async function yamlOf(doc: vscode.Uri): Promise<vscode.Uri> {
 export async function settings(context: vscode.ExtensionContext): Promise<void> {
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
     const doc = vscode.window.activeTextEditor?.document.uri ?? (folder && vscode.Uri.joinPath(folder, 'satex.yaml'));
-    if (!doc) { return; }
+    if (!doc) { return offline(false); }
     const file = await yamlOf(doc);
     const schema = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, 'media', 'satex.schema.json'))).toString()) as Schema;
     const keys = leaves(schema.properties ?? {});

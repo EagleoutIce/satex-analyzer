@@ -2,14 +2,14 @@
 // loaded packages' manuals document, searchable; a click inserts its usage at the cursor.
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
-import { page, panel } from './web';
+import { offline, page, panel } from './web';
 
 /** A name as the scope and docs queries give it. */
 interface Name { name: string; tag?: string; package?: string; effective?: string; does?: string }
 
 async function query(client: LanguageClient, file: string, q: object): Promise<Record<string, unknown>[]> {
     const r = await client.sendRequest<{ records?: Record<string, unknown>[] }[] | null>('workspace/executeCommand',
-        { command: 'satex/query', arguments: [{ file, queries: [q] }] }).catch(() => null);
+        { command: 'satex/query', arguments: [{ file, queries: [q] }] });
     return r?.[0]?.records ?? [];
 }
 
@@ -38,10 +38,14 @@ export function usage(r: Name): string {
 
 export async function library(context: vscode.ExtensionContext, client: LanguageClient | undefined): Promise<void> {
     const editor = vscode.window.activeTextEditor;
-    if (!client || !editor) { return; }
+    if (!client || !editor) { return offline(!client); }
     const doc = editor.document;
     const p = panel(context, 'library', `Library: ${vscode.workspace.asRelativePath(doc.uri)}`);
-    const send = async (all: boolean) => p.webview.postMessage({ rows: (await names(client, doc.uri.fsPath, all)).map(r => ({ ...r, insert: usage(r) })) });
+    const send = async (all: boolean) => {
+        const rows = await names(client, doc.uri.fsPath, all).catch(() => undefined);
+        if (!rows) { void vscode.window.showInformationMessage('satex: the server did not answer; try again once the analysis ends.'); }
+        return p.webview.postMessage({ rows: (rows ?? []).map(r => ({ ...r, insert: usage(r) })) });
+    };
     p.webview.html = page(context, p.webview, [], `
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => '&#' + c.charCodeAt(0) + ';');
 document.body.innerHTML = '<div class="bar"><input id="q" placeholder="search names, usages, descriptions" autofocus><label><input id="all" type="checkbox"> internals</label><span id="n"></span></div><ul id="list"><li class="muted">Reading the names in force…</li></ul>';

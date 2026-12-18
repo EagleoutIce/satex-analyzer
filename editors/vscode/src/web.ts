@@ -1,5 +1,6 @@
 // One webview page for every widget: the shared scripts of media/ (copied from doc/site by
 // `npm run compile`), a nonce'd inline script, VS Code's theme through its CSS variables.
+import * as path from 'path';
 import * as vscode from 'vscode';
 
 /** A panel beside the editor; `roots` adds folders its images come from. */
@@ -21,10 +22,30 @@ export function page(context: vscode.ExtensionContext, web: vscode.Webview, scri
 /** Edits as a view or dialog sends them: TextEdits on `uri`, or a WorkspaceEdit's `{changes}`. */
 export type Edits = { range: vscode.Range; newText: string }[] | { changes: Record<string, { range: vscode.Range; newText: string }[]> };
 
-/** Applies `edits`; true once written. */
-export async function apply(uri: vscode.Uri, edits: Edits): Promise<boolean> {
+/** A package load the root's preamble gets beside an edit of an `\\input` file (src/lsp/snapshot.rs `RootLoad`). */
+export interface RootLoad { file: string; line: number; character: number; text: string }
+
+/** The file the run names `file` for `doc`: a relative name is looked up from its folder up to the workspace's. */
+export async function locate(doc: vscode.Uri, file: string): Promise<vscode.Uri> {
+    if (path.isAbsolute(file)) { return vscode.Uri.file(file); }
+    const top = vscode.workspace.getWorkspaceFolder(doc)?.uri.fsPath;
+    for (let dir = path.dirname(doc.fsPath); ; dir = path.dirname(dir)) {
+        const at = vscode.Uri.file(path.join(dir, file));
+        if (await vscode.workspace.fs.stat(at).then(() => true, () => false)) { return at; }
+        if (!top || dir === top || dir === path.dirname(dir)) { return vscode.Uri.file(path.join(top ?? path.dirname(doc.fsPath), file)); }
+    }
+}
+
+/** Applies `edits`, and the root's loads `roots` with them, as one undo step; true once written.
+ * With `version`, the document must still be that text: the edits' ranges are of it. */
+export async function apply(uri: vscode.Uri, edits: Edits, roots: RootLoad[] = [], version?: number): Promise<boolean> {
+    if (version !== undefined && (await vscode.workspace.openTextDocument(uri)).version !== version) {
+        void vscode.window.showWarningMessage('SaTeX: the text changed since this widget opened, so nothing was written. Open it again.');
+        return false;
+    }
     const edit = new vscode.WorkspaceEdit();
     const changes = Array.isArray(edits) ? { [uri.toString()]: edits } : edits.changes;
+    for (const r of roots) { edit.insert(await locate(uri, r.file), new vscode.Position(r.line, r.character), r.text); }
     for (const [file, list] of Object.entries(changes)) {
         for (const e of list) {
             edit.replace(vscode.Uri.parse(file), new vscode.Range(e.range.start.line, e.range.start.character, e.range.end.line, e.range.end.character), e.newText);
@@ -36,11 +57,11 @@ export async function apply(uri: vscode.Uri, edits: Edits): Promise<boolean> {
 /** The document the last hover card belongs to: the only file a card's link may edit. */
 let hovered: vscode.Uri | undefined;
 
-/** `hover` over `document`, its links free to run the two commands satex's cards need and no other. */
+/** `hover` over `document`, its links free to run the commands satex's cards need (src/lsp) and no other. */
 export function trust(document: vscode.TextDocument, hover: vscode.Hover | null | undefined): void {
     hovered = document.uri;
     for (const c of hover?.contents ?? []) {
-        if (c instanceof vscode.MarkdownString) { c.isTrusted = { enabledCommands: ['satex.openDialog', 'satex.applyEdit'] }; }
+        if (c instanceof vscode.MarkdownString) { c.isTrusted = { enabledCommands: ['satex.openDialog', 'satex.openView', 'satex.applyEdit'] }; }
     }
 }
 
@@ -56,3 +77,8 @@ export async function applyLink(uri: string, range: vscode.Range, newText: strin
 
 /** JSON for an inline script: no `</script>` can end it. */
 export const inlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
+
+/** Why a command did nothing: no server, else no editor to act on. */
+export function offline(noServer: boolean): void {
+    void vscode.window.showInformationMessage(noServer ? 'satex: the server is not running, see the output "satex".' : 'satex: open a LaTeX file first.');
+}

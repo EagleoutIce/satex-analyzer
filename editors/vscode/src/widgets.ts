@@ -14,7 +14,7 @@ export async function widgets(client: LanguageClient | undefined): Promise<void>
     const run = (command: string, ...args: unknown[]) => () => vscode.commands.executeCommand(command, ...args);
     const project: Pick[] = [
         { label: '', kind: vscode.QuickPickItemKind.Separator, run: async () => undefined },
-        ...MANAGERS.map(m => ({ label: `Manage ${m}`, run: run('satex.manage', m) })),
+        ...Object.entries(MANAGERS).map(([plugin, what]) => ({ label: `Manage ${what}`, run: run('satex.manage', plugin) })),
         { label: 'Library', description: 'the names in force', run: run('satex.library') },
         { label: 'Settings', description: 'satex.yaml', run: run('satex.projectSettings') },
     ];
@@ -26,16 +26,17 @@ export async function widgets(client: LanguageClient | undefined): Promise<void>
     qp.show();
     if (client && editor) {
         const doc = editor.document, at = editor.selection.active, position = { line: at.line, character: at.character };
+        let failed = 0;
         Promise.all([
-            views(client, doc, at).catch(() => []),
-            client.sendRequest<{ kind: string } | null>('satex/dialog', { textDocument: { uri: doc.uri.toString() }, position }).catch(() => null),
+            views(client, doc, at).catch(() => { failed++; return []; }),
+            client.sendRequest<{ kind: string } | null>('satex/dialog', { textDocument: { uri: doc.uri.toString() }, position }).catch(() => { failed++; return null; }),
         ]).then(([found, dialog]) => {
             const here: Pick[] = [];
             if (dialog) { here.push({ label: DIALOG[dialog.kind] ?? 'Edit…', description: 'at the cursor', run: run('satex.openDialog', { uri: doc.uri.toString(), position }) }); }
             here.push(...found.map(v => ({ label: entry(v), description: 'at the cursor', run: run('satex.openView', doc.uri, at, v.plugin) })));
             qp.items = [...here, ...project];
             qp.busy = false;
-            qp.placeholder = here.length ? 'Widgets at the cursor, then the project\'s' : 'No widget at the cursor: the project\'s';
+            qp.placeholder = here.length ? 'Widgets at the cursor, then the project\'s' : failed ? 'The server did not answer: the project\'s widgets' : 'No widget at the cursor: the project\'s';
         });
     }
     const pick = await new Promise<Pick | undefined>(done => {

@@ -14,9 +14,10 @@ import { Findings, Mode, moved, Range } from './findings';
 import { STALE, Status, Work } from './status';
 import { Steps, TraceEvent } from './steps';
 import { library } from './library';
+import { BuildFile, parseBuild, within } from './project';
 import { settings } from './settings';
-import { manage, openView, ViewActions } from './views';
-import { applyLink, trust } from './web';
+import { lightBulb, manage, openView } from './views';
+import { applyLink, offline, trust } from './web';
 import { widgets } from './widgets';
 
 const RELEASES = 'https://github.com/EagleoutIce/satex-analyzer/releases';
@@ -104,12 +105,13 @@ function runTrace(args: string[]): Promise<TraceEvent[]> {
 /** Trace what the selection (or the control sequence at the cursor) expands to here. */
 async function traceAtCursor(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
-    if (!editor) { return; }
+    if (!editor || !binaryPath) { return offline(!binaryPath); }
     const { selection, document } = editor;
     const range = selection.isEmpty ? document.getWordRangeAtPosition(selection.active, /\\([a-zA-Z@]+|.)/) : selection;
     const text = await vscode.window.showInputBox({ prompt: 'Text to inject at the cursor', value: range ? document.getText(range) : '' });
     if (!text) { return; }
     const { root, dir } = rootFile(editor);
+    await saveProject(dir);
     const at = `${path.relative(dir, document.uri.fsPath)}:${selection.start.line + 1}:${selection.start.character + 1}`;
     try {
         const events = await runTrace(['trace', '-f', root, '--inject', text, '--at', at, '--format', 'json']);
@@ -125,32 +127,36 @@ async function traceAtCursor(): Promise<void> {
     }
 }
 
-/** A file's findings as `satex compile --format lsp` writes them. */
-interface BuildFile { uri: string; diagnostics: unknown[] }
+/** Saves the dirty files of the project in `dir`, so a run reads what the editor shows. */
+async function saveProject(dir: string): Promise<void> {
+    await Promise.all(vscode.workspace.textDocuments.filter(d => d.isDirty && !d.isUntitled && within(dir, d.uri.fsPath)).map(d => d.save()));
+}
 
+let compiling = false;
 /** Build the root document and show the build's findings as diagnostics. */
 async function compile(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
-    if (!editor) { return; }
+    if (!editor || !binaryPath) { return offline(!binaryPath); }
+    if (compiling) { void vscode.window.showInformationMessage('satex: a build is running.'); return; }
     // A build runs the project's own code (its latexmkrc): only where the workspace is trusted.
     if (!vscode.workspace.isTrusted) {
         void vscode.window.showWarningMessage('satex: compile runs the project\'s latexmkrc; trust this workspace to build it.');
         return;
     }
     const { root, dir } = rootFile(editor);
+    compiling = true;
     buildDiagnostics.clear();
     build.clear();
     build.show(true);
-    const files = await new Promise<BuildFile[]>(resolve => {
+    const files = await saveProject(dir).then(() => new Promise<BuildFile[] | undefined>(resolve => {
         const child = spawn(binaryPath, ['compile', '-f', root, '--format', 'lsp'], { cwd: dir });
         let stdout = '';
         child.stdout.on('data', (data: Buffer) => { stdout += data.toString(); });
         child.stderr.on('data', (data: Buffer) => build.append(data.toString()));
-        child.on('error', error => { build.appendLine(String(error)); resolve([]); });
-        child.on('close', () => {
-            try { resolve(JSON.parse(stdout) as BuildFile[]); } catch { resolve([]); }
-        });
-    });
+        child.on('error', error => { build.appendLine(String(error)); resolve(undefined); });
+        child.on('close', () => resolve(parseBuild(stdout)));
+    })).finally(() => { compiling = false; });
+    if (!files) { void vscode.window.showErrorMessage('satex: the build gave no findings, see the output "satex build".'); return; }
     // The server's own conversion: the same ranges, severities and codes as its findings.
     const convert = client?.protocol2CodeConverter;
     for (const file of files) {
@@ -218,6 +224,7 @@ const errorHandler: ErrorHandler = {
 
 /** A start by hand: probe the caps again and forget earlier failures. */
 function restartServer(): void {
+    if (!client) { void offer('info', 'SaTeX has no server: fix `satex.path`, then reload the window.', 'path', 'reload'); return; }
     launcher.reset();
     shown.clear();
     void (client?.state === State.Stopped ? client.start() : client?.restart())?.catch(() => undefined);
@@ -257,7 +264,7 @@ async function harmonize(context: vscode.ExtensionContext): Promise<void> {
 /** Which kernel, class and package caches the active document's last analysis reused or rebuilt. */
 async function showCaches(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
-    if (!client || !editor) { return; }
+    if (!client || !editor) { return offline(!client); }
     // the list shows at once and fills when the server answers
     const qp = vscode.window.createQuickPick();
     Object.assign(qp, { title: `satex caches: ${path.basename(editor.document.uri.fsPath)}`, placeholder: 'reused caches load in milliseconds; rebuilt ones are kept for the next run', busy: true });
@@ -293,6 +300,34 @@ async function warnPeers(context: vscode.ExtensionContext, others: string[]): Pr
     await offer('info', 'SaTeX: reload the window to stop the removed copy.', 'reload');
 }
 
+/** The commands and the Actions view, there from the start: a window without a server still restarts, opens settings and says why. */
+function registerCommands(context: vscode.ExtensionContext): vscode.Disposable[] {
+    return [
+        trace, build, buildDiagnostics, steps,
+        vscode.window.registerTreeDataProvider('satex.actions', new Actions()),
+        command('satex.traceNext', () => steps.move(1)),
+        command('satex.tracePrevious', () => steps.move(-1)),
+        command('satex.tracePick', () => steps.pick()),
+        command('satex.traceClose', () => steps.clear()),
+        command('satex.traceAtCursor', traceAtCursor),
+        command('satex.compile', compile),
+        command('satex.focus', () => vscode.commands.executeCommand('workbench.actions.view.problems')),
+        command('satex.caches', showCaches),
+        // the table and image dialogs (src/lsp/dialogs.rs): `satex/dialog` in a webview
+        command('satex.openDialog', (arg) => openDialog(context, client, arg)),
+        command('satex.restart', restartServer),
+        command('satex.showOutput', () => serverLog.show(true)),
+        // type plugins' dialogs (color picker, length converter, drawing): the server's `satex/view` in a webview
+        command('satex.applyEdit', applyLink),
+        command('satex.openView', (uri?: vscode.Uri | string, at?: vscode.Position, plugin?: string) => openView(context, client, uri, at, plugin)),
+        command('satex.manage', (kind?: string) => manage(context, client, kind)),
+        command('satex.library', () => library(context, client)),
+        command('satex.projectSettings', () => settings(context)),
+        command('satex.openWidget', () => widgets(client)),
+        command('satex.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`))
+    ];
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     const others = peers(vscode.extensions.all, context.extension.id);
     if (others.length > 0) {
@@ -300,7 +335,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         // a local build gives way to the published extension
         if (yields(context.extension.id, others)) { return; }
     }
-    context.subscriptions.push(serverLog, vscode.workspace.onDidChangeConfiguration(configChanged));
+    context.subscriptions.push(serverLog, vscode.workspace.onDidChangeConfiguration(configChanged), ...registerCommands(context));
     const binary = await resolveBinary(context);
     if (!binary) { return; }
     binaryPath = binary;
@@ -333,6 +368,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                     trust(document, hover);
                     return hover;
                 },
+                provideCodeActions: (document, range, about, token, next) => lightBulb(client, document, range.start, next(document, range, about, token), token, about.only),
             },
         });
     // The server's commands (`satex/query`, `satex/style`) are registered once per window and run on
@@ -363,29 +399,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return d;
     }));
     context.subscriptions.push(
-        trace, build, buildDiagnostics, bar, edited, { dispose: () => { status = undefined; } }, steps,
-        command('satex.traceNext', () => steps.move(1)),
-        command('satex.tracePrevious', () => steps.move(-1)),
-        command('satex.tracePick', () => steps.pick()),
-        command('satex.traceClose', () => steps.clear()),
-        vscode.window.registerTreeDataProvider('satex.actions', new Actions()),
-        command('satex.traceAtCursor', traceAtCursor),
-        command('satex.compile', compile),
-        command('satex.focus', () => vscode.commands.executeCommand('workbench.actions.view.problems')),
-        command('satex.caches', showCaches),
-        // the table and image dialogs (src/lsp/dialogs.rs): `satex/dialog` in a webview
-        command('satex.openDialog', (arg) => openDialog(context, client, arg)),
-        command('satex.restart', restartServer),
-        command('satex.showOutput', () => serverLog.show(true)),
-        // type plugins' dialogs (color picker, length converter, drawing): the server's `satex/view` in a webview
-        command('satex.applyEdit', applyLink),
-        command('satex.openView', (uri?: vscode.Uri | string, at?: vscode.Position, plugin?: string) => openView(context, client, uri, at, plugin)),
-        vscode.languages.registerCodeActionsProvider(['latex', 'tex'].map(language => ({ language })), new ViewActions(() => client)),
-        command('satex.manage', (kind?: string) => manage(context, client, kind)),
-        command('satex.library', () => library(context, client)),
-        command('satex.projectSettings', () => settings(context)),
-        command('satex.openWidget', () => widgets(client)),
-        command('satex.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`)),
+        bar, edited, { dispose: () => { status = undefined; } },
         client.onNotification('satex/status', working),
         // a build run's findings (`run` said) before the build's last run: those a later run may change marked stale
         client.onNotification('satex/settled', async (p: { uri: string; diagnostics: never[] }) =>
