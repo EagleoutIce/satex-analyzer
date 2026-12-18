@@ -140,12 +140,14 @@ fn name<'a>(cx: &'a Cx, hit: &'a Hit) -> &'a str {
 /// The range of the name at the cursor.
 fn slot(cx: &Cx, hit: &Hit) -> Option<Range> {
     let typed = hit.typed.as_deref().unwrap_or(&cx.at.item.typed);
-    let from = cx.at.item.col + (cx.at.item.typed.chars().count() - typed.chars().count()) as u32;
-    let len = typed.chars().count() as u32;
+    let from = cx.at.item.col
+        + (crate::engine::source::columns(&cx.at.item.typed) - crate::engine::source::columns(typed)) as u32;
+    let len = crate::engine::source::columns(typed) as u32;
     let line = cx.doc.line(cx.pos.line);
     // the item ends at the cursor: the hover position is the word's end
     let to = from + len;
-    (from >= 1 && (to as usize) <= line.chars().count() + 1).then(|| super::range(cx.doc, cx.pos.line, from, to))
+    (from >= 1 && (to as usize) <= crate::engine::source::columns(line) + 1)
+        .then(|| super::range(cx.doc, cx.pos.line, from, to))
 }
 
 /// What writing a color into `slot` takes, as snapshots the view fills and the printer writes:
@@ -299,7 +301,7 @@ pub(super) fn document_colors(analysis: &Analysis, doc: &Text, path: &str) -> Ve
     let mut out: Vec<ColorInformation> = Vec::new();
     // one swatch per place: a range overlapping one taken already is the same color written once
     let mut add = |line: u32, text: &str, from: usize, to: usize, color| {
-        let at = |b| Position::new(line - 1, col_of_byte(text, b) - 1);
+        let at = |b| super::super::handlers::to_lsp(doc, Pos::new(line, col_of_byte(text, b)));
         let range = Range::new(at(from), at(to));
         let overlaps = |r: &Range| r.start.line == range.start.line && r.start < range.end && range.start < r.end;
         if from < to && !out.iter().any(|c| overlaps(&c.range)) {
@@ -317,7 +319,7 @@ pub(super) fn document_colors(analysis: &Analysis, doc: &Text, path: &str) -> Ve
     };
     for u in analysis.facts.color_uses.iter().filter(used).filter(|u| file(u.span.file)) {
         let text = doc.line(u.span.line);
-        let from = (u.span.col as usize).min(text.len());
+        let from = crate::engine::source::byte_of_col(text, u.span.col);
         // the reader stands past the call's argument: the name is the last one before it, else the next
         let Some(at) = super::super::handlers::word_before(text, from, &u.name)
             .or_else(|| super::super::handlers::word_after(text, from, &u.name))

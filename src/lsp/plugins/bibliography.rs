@@ -40,7 +40,7 @@ impl TypePlugin for Bibliography {
         Some((&["cite", "bibliography", "printbibliography", "addbibresource"], "Manage bibliography…"))
     }
     fn entry(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
-        self.manage(cx).map(|_| super::open_link(cx, "Manage bibliography…", self.name()))
+        self.has_manager(cx).then(|| super::open_link(cx, "Manage bibliography…", self.name()))
     }
     /// `thebibliography` (no `.bib` file): its manager, as on a `\bibitem`.
     fn lenses(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<lsp_types::CodeLens> {
@@ -53,6 +53,9 @@ impl TypePlugin for Bibliography {
         let mut v = self.manage(cx)?;
         v["sections"][0]["focus"] = json!(cx.at.item.typed.trim());
         Some(v)
+    }
+    fn has_manager(&self, cx: &Cx) -> bool {
+        !crate::linter::bibdb::databases(cx.analysis, &Sources::default()).1.is_empty() || thebibliography(cx).is_some()
     }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         let (loads, dbs) = crate::linter::bibdb::databases(cx.analysis, &Sources::default());

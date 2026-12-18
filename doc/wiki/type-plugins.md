@@ -31,6 +31,7 @@ widget       tagging          environment the run met                     PDF ta
 widget       class            environment the run met                     the class's options as its code declares th…  
 hover        units            dimen, glue, dimen register, skip register  a length in every unit, each value a click …  
 hover        overlay          overlay specification                       the slides of its frame the material shows …  
+hover        pretty           control sequence                            a definition's replacement text, one statem…  
 completion   keys             options, option key, pgf key, declared key  key list completion, family continuation an…  
 completion   language         code language                               listings languages and Pygments lexers, whe…  
 completion   listing          environment the run met                     a listing's literate sequences outside its …  
@@ -56,7 +57,7 @@ build        l3build                                                      the bu
 
 ## keys
 
-Key lists of pgfkeys, l3keys, kvoptions and xkeyval, and package options. Completion opens at `{`, `[`, `,` and `=` with nothing typed. A family (`/demo`) inserts `/demo/` and opens again on its keys (`family_continue`). Hover shows the key's handler kind, its initial or default value, where it was defined and the comment next to it. A key written twice in one list says which value wins: keyval runs the keys in order, so the later one. Its view ("Edit keys…") lists the same keys. A choice writes one at the cursor.
+Key lists of pgfkeys, l3keys, kvoptions and xkeyval, and package options. Completion opens at `{`, `[`, `,` and `=` with nothing typed. A family (`/demo`) inserts `/demo/` and opens again on its keys (`family_continue`). Hover shows the key's handler kind, its initial or default value, where it was defined and the comment next to it. A key written twice in one list says which value wins: keyval runs the keys in order, so the later one. Its view ("Edit keys…", a link in the hover) lists the same keys. A choice writes one at the cursor.
 
 ## units
 
@@ -268,6 +269,10 @@ A `forest` environment the run met: a lens "Edit tree…" on its `\begin` line a
 
 On a blank line of the document body, "Insert forest tree" writes a small tree and the view "New tree" starts one. Both add `\usepackage{forest}` when the run has no forest. The view sends the environment as a snapshot with its new body, and the printer writes it.
 
+## Outline actions
+
+Two code actions work on the text, not on a type, and have no setting. On a heading line, "Move ⟨name⟩ up" and "Move ⟨name⟩ down" swap the section with its neighbour of the same level, its subsections with it. On a line with `\input{file}`, "Inline ⟨file⟩" writes the file's text in place of the call. `\include` and `\subfile` are not offered: they set a page break and a preamble that the text does not keep.
+
 ## Incremental plugins
 
 An incremental plugin decides for one edit whether the last run still holds. It compares the text the run read with the new one, finds the one stretch they differ in, and asks the run's facts about it, never the text alone. Each mouth read of a line records where its comment began and which spaces it skipped (`Facts::lines`), merged over every read on every path. A plugin that says yes keeps the run: the rules run again, the diagnostics and their fixes, the outline, the lenses, inlays and colors are moved by the edit's offsets and published for the new version. Anything no plugin takes is analyzed again. `satex/caches` counts each reuse (`reused comment_edit 3`), the status bar shows it, and the server's log names it. The playground's Compile asks the same question (`satex/holds`): when the plugins keep the run for the text the PDF was built from and for the text now, pdfTeX reads neither edit, and the PDF shown stands without a build. `satex compile --watch` asks it too (`compile.skip`): an edit of the main file that the plugins keep the run for says `unchanged output, skipped` and builds nothing. A file the run opened past the mouth (`\openin`, which LaTeX's `\IfFileExists` does for each `\input` file, or `\pdfmdfivesum file`) is always built.
@@ -304,6 +309,7 @@ The editors are [VS Code](vscode.md), [IntelliJ](intellij.md) and any client of 
 | `frame` | actions, view, lens | full | full | full | partial | partial |
 | `page` | lens, hover, view | full | full | full | partial | partial |
 | `font` | lens, actions, view | full | full | full | partial | partial |
+| `pretty` | hover | full | full | full | full | full |
 | `tagging` | lens, manage, hover | full | full | full | partial | partial |
 | `class` | lens, view | full | full | full | partial | partial |
 | `comment_edit` | reuse | - | - | - | - | - |

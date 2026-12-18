@@ -1,6 +1,6 @@
 //! Code actions that read the file's outline: a section one place up or down among the sections of its level (its
 //! subsections with it, the blank lines between sections kept where they stand), and an `\input` file inlined (its
-//! last line end, and a `%` that kept it from being a space, dropped). The playground's moves across files are
+//! last line end, and a `%` that kept it from being a space, dropped). `\include` and `\subfile` are not offered: they set page breaks and a preamble. The playground's moves across files are
 //! doc/site/refactor.ts.
 use super::{Cx, put, rewrite};
 use lsp_types::CodeAction;
@@ -15,7 +15,7 @@ static HEAD: LazyLock<Regex> = LazyLock::new(|| {
 static STOP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^[ \t]*\\(?:end\s*\{document\}|appendix\b|backmatter\b|bibliography\s*\{|printbibliography\b|begin\s*\{thebibliography\}|printindex\b)").unwrap()
 });
-static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(input|include|subfile)\s*\{([^{}]*)\}").unwrap());
+static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(input)\s*\{([^{}]*)\}").unwrap());
 
 /// `text` with each comment blanked, same length.
 fn blank(text: &str) -> String {

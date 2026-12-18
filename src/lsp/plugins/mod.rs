@@ -26,6 +26,7 @@ mod language;
 pub(super) mod listing;
 mod overlay;
 mod page;
+mod pretty;
 mod savebox;
 mod sections;
 mod styles;
@@ -118,6 +119,11 @@ pub(super) trait TypePlugin: Sync {
     fn manage(&self, _cx: &Cx) -> Option<Json> {
         None
     }
+    /// Whether [`Self::manage`] has something to show, without building it: what a lens, hover
+    /// link or action tests. Must agree with `manage(cx).is_some()`.
+    fn has_manager(&self, cx: &Cx) -> bool {
+        self.manage(cx).is_some()
+    }
     /// Whole-document features: colors (`textDocument/documentColor`).
     fn colors(&self, _analysis: &Analysis, _doc: &Text, _path: &str) -> Vec<ColorInformation> {
         Vec::new()
@@ -168,6 +174,7 @@ pub(super) static PLUGINS: &[&dyn TypePlugin] = &[
     &frame::Frame,
     &page::Page,
     &font::Font,
+    &pretty::Pretty,
     &tagging::Tagged,
     &class::Class,
     &incremental::CommentEdit,
@@ -195,8 +202,14 @@ fn context<'a>(analysis: &'a Analysis, doc: &'a Text, path: &'a str, pos: Pos, a
     Cx { analysis, doc, path, pos, at }
 }
 
-/// The first plugin hover at `pos`: `at` from [`super::type_at::type_at`] at the end of the word.
-pub(super) fn hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, at: &At) -> Option<String> {
+/// The first plugin hover at `pos`, and the plugins' links beside it: `at` from [`super::type_at::type_at`] at the end of the word.
+pub(super) fn hover(
+    analysis: &Analysis,
+    doc: &Text,
+    path: &str,
+    pos: Pos,
+    at: &At,
+) -> (Option<String>, Option<String>) {
     let cx = context(analysis, doc, path, pos, at);
     let card = triggered(&cx).find_map(|(p, h)| p.hover(&cx, h));
     let mut links: Vec<String> = Vec::new();
@@ -205,11 +218,7 @@ pub(super) fn hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, at: &
             links.push(l);
         }
     }
-    match (card, links.is_empty()) {
-        (card, true) => card,
-        (Some(card), false) => Some(format!("{card}\n\n{}", links.join(" · "))),
-        (None, false) => Some(links.join(" · ")),
-    }
+    (card, (!links.is_empty()).then(|| links.join(" · ")))
 }
 
 /// The plugin items for `hit`, `None` when no enabled plugin takes it.
@@ -247,7 +256,7 @@ pub(super) fn actions(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
     if let Some((name, true)) = super::handlers::word_at(doc.line(pos.line), pos.col) {
         for p in on(analysis) {
             let Some((_, title)) = p.opened_by().filter(|(names, _)| names.contains(&name.as_str())) else { continue };
-            if p.manage(&cx).is_none() || out.iter().any(|o| o.title == title) {
+            if out.iter().any(|o| o.title == title) || !p.has_manager(&cx) {
                 continue;
             }
             let args = vec![json!(cx.uri().as_str()), json!(super::handlers::to_lsp(doc, pos)), json!(p.name())];
@@ -302,11 +311,13 @@ pub(super) fn inlays(analysis: &Analysis, doc: &Text, path: &str) -> Vec<InlayHi
 }
 
 pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLens> {
-    let mut out: Vec<CodeLens> = on(analysis).flat_map(|p| p.lenses(analysis, doc, path)).collect();
+    let mut out: Vec<CodeLens> =
+        super::dialogs::scoped(|| on(analysis).flat_map(|p| p.lenses(analysis, doc, path)).collect());
     // a manager's commands: a lens on the first call of each, when the manager has something to show
     for p in on(analysis) {
         let Some((names, title)) = p.opened_by() else { continue };
-        if manager(analysis, doc, path, p.name()).is_none() {
+        let at = no_types();
+        if !p.has_manager(&context(analysis, doc, path, Pos::new(1, 1), &at)) {
             continue;
         }
         let text = doc.body();
@@ -466,7 +477,8 @@ pub(super) fn blank(cx: &Cx, env: &str, package: &str) -> Option<New> {
     };
     let loaded = cx.analysis.defined(env);
     let preamble = if loaded { None } else { ensure_package(cx.analysis, cx.doc, package, "").ok().flatten() };
-    let end = super::handlers::to_lsp(cx.doc, Pos::new(line, cx.doc.line(line).chars().count() as u32 + 1));
+    let end =
+        super::handlers::to_lsp(cx.doc, Pos::new(line, crate::engine::source::columns(cx.doc.line(line)) as u32 + 1));
     Some(New { at: Range { start: point(line).start, end }, preamble })
 }
 
@@ -497,7 +509,8 @@ pub(super) fn lens(doc: &Text, path: &str, (line, col): (u32, u32), title: &str,
 pub(super) fn hover_types(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> At {
     let line = doc.line(pos.line);
     let at = crate::engine::source::byte_of_col(line, pos.col).min(line.len());
-    let rest = line[at..].chars().take_while(|c| !super::type_at::ENDS.contains(*c)).count() as u32;
+    let stop = line[at..].find(|c| super::type_at::ENDS.contains(c)).map_or(line.len(), |i| at + i);
+    let rest = crate::engine::source::columns(&line[at..stop]) as u32;
     let mut found = super::type_at::type_at(analysis, doc, path, Pos::new(pos.line, pos.col + rest));
     // a control sequence's name: the name a definition made (type_at reads no names)
     if let Some((name, true)) = super::handlers::word_at(line, pos.col) {
@@ -696,7 +709,7 @@ pub(super) fn color_presentations(
 /// register's value in every unit.
 pub(super) fn command_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, name: &str) -> Option<String> {
     let bare = crate::engine::tex::bare_name(name);
-    let typed = analysis.interner.lookup(bare).and_then(|sym| {
+    let typed = analysis.interner.lookup(bare).map(|sym| {
         let hits = Ty::of_meaning(&analysis.env.meaning(sym))
             .into_iter()
             .chain([Ty::Cs])
@@ -709,17 +722,16 @@ pub(super) fn command_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Po
     let none =
         At { hits: Vec::new(), place: None, item: super::type_at::Item { typed: name.to_string(), col: pos.col } };
     let cx = context(analysis, doc, path, pos, &none);
-    let links: Vec<String> = on(analysis)
+    let managers: Vec<String> = on(analysis)
         .filter_map(|p| {
             let (_, title) = p.opened_by().filter(|(n, _)| n.contains(&bare))?;
-            p.manage(&cx).map(|_| open_link(&cx, title, p.name()))
+            p.has_manager(&cx).then(|| open_link(&cx, title, p.name()))
         })
         .collect();
-    match (typed, links.is_empty()) {
-        (t, true) => t,
-        (Some(t), false) => Some(format!("{t}\n\n{}", links.join(" · "))),
-        (None, false) => Some(links.join(" · ")),
-    }
+    let (card, links) = typed.unwrap_or_default();
+    let managers = (!managers.is_empty()).then(|| managers.join(" · "));
+    let parts: Vec<String> = [card, links, managers].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 /// One argument of a call as written: its delimiter and the bytes inside it.

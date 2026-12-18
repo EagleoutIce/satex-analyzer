@@ -77,6 +77,9 @@ impl TypePlugin for Glossary {
         v["sections"][0]["focus"] = json!(cx.at.item.typed.trim());
         Some(v)
     }
+    fn has_manager(&self, cx: &Cx) -> bool {
+        !entries(cx).is_empty()
+    }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         let all = entries(cx);
         if all.is_empty() {

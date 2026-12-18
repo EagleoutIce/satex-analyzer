@@ -11,11 +11,18 @@ use crate::text::{Pos, Text};
 use crate::util::markdown::code;
 use std::path::Path;
 
-/// What the text under `pos` names, by its types, the most precise first.
-pub(super) fn typed_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<String> {
+/// What the text under `pos` names, by its types, the most precise first, else what `untyped`
+/// knows of it. The plugins' links stand under either.
+pub(super) fn typed_hover(
+    analysis: &Analysis,
+    doc: &Text,
+    path: &str,
+    pos: Pos,
+    untyped: impl FnOnce() -> Option<String>,
+) -> Option<String> {
     // the whole name: asked at its end
     let found = super::plugins::hover_types(analysis, doc, path, pos);
-    let plugin = super::plugins::hover(analysis, doc, path, pos, &found);
+    let (card, links) = super::plugins::hover(analysis, doc, path, pos, &found);
     let key = found.item.typed.trim();
     // what the run knows of the name, then what a plugin adds
     let own = found.hits.iter().find_map(|hit| {
@@ -31,7 +38,9 @@ pub(super) fn typed_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos)
             _ => None,
         }
     });
-    match (own, plugin) {
+    let own = own.or_else(|| if card.is_none() { untyped() } else { None });
+    let plugin: Vec<String> = card.into_iter().chain(links).collect();
+    match (own, (!plugin.is_empty()).then(|| plugin.join("\n\n"))) {
         (Some(own), Some(plugin)) => Some(format!("{own}\n\n---\n\n{plugin}")),
         (own, plugin) => own.or(plugin),
     }

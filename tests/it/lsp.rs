@@ -9719,3 +9719,82 @@ fn an_option_declared_as_a_key_is_declared() {
         assert!(md.contains("### Option") && !md.contains("not declared"), "{md}");
     }
 }
+
+/// One document for `columns_case`: a umlaut and a character outside the BMP stand before each
+/// name the answers point at. Line 0 sets the engine.
+fn columns_text(engine: &str) -> String {
+    format!(
+        "% !TeX program = {engine}\n\\documentclass{{article}}\n\\newcommand{{\\x}}{{Ö😀}}\\usepackage{{xcolor}}\n\\newcommand{{\\greet}}[2]{{#2, #1!}}\n\\begin{{document}}\n\\section{{A}}\\label{{Größe}}\n😀 Größe \\textcolor{{red}}{{x}}\n😀 \\ref{{Grö}}\n\\greet{{a}}{{Hi}}\n\\end{{document}}\n"
+    )
+}
+
+/// UTF-16 units of `s`: what an LSP column counts.
+fn units(s: &str) -> u64 {
+    s.encode_utf16().count() as u64
+}
+
+/// Intuition: satex columns are bytes under pdfLaTeX and characters under XeTeX and LuaTeX, an LSP
+/// column counts UTF-16 units. Pins the document link, the colour swatch and a label completion
+/// after an umlaut and an emoji, which were shifted by the difference, and the signature help with
+/// the caret before a closing brace, which was empty.
+fn columns_case(engine: &str) {
+    let text = columns_text(engine);
+    let (mut server, uri, _, dir) = open_loaded(&format!("cols-{engine}"), &text);
+    let line = |n: usize| text.lines().nth(n).unwrap();
+    let before = |n: usize, what: &str| units(&line(n)[..line(n).find(what).unwrap()]);
+    let id = server.request("textDocument/documentLink", json!({ "textDocument": { "uri": uri } }));
+    let links = server.response(id)["result"].clone();
+    let want = json!({ "line": 2, "character": before(2, "xcolor") });
+    assert!(links.as_array().unwrap().iter().any(|l| l["range"]["start"] == want), "{engine}: {want} in {links}");
+    let id = server.request("textDocument/documentColor", json!({ "textDocument": { "uri": uri } }));
+    let colors = server.response(id)["result"].clone();
+    let want = json!({ "line": 6, "character": before(6, "red") });
+    assert!(colors.as_array().unwrap().iter().any(|c| c["range"]["start"] == want), "{engine}: {want} in {colors}");
+    let caret = before(7, "}");
+    let items = complete(&mut server, &uri, 7, caret as u32);
+    let item = items.iter().find(|i| i["label"] == "Größe").unwrap_or_else(|| panic!("{engine}: {:?}", labels(&items)));
+    let range = &item["textEdit"]["range"];
+    assert_eq!(range["start"], json!({ "line": 7, "character": before(7, "Grö") }), "{engine}: {item}");
+    assert_eq!(range["end"]["character"], caret, "{engine}: {item}");
+    let id = server.request(
+        "textDocument/signatureHelp",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 8, "character": line(8).len() - 1 } }),
+    );
+    let help = server.response(id)["result"].clone();
+    assert_eq!(help["activeParameter"], 1, "{engine}: {help}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn columns_after_non_ascii_text_under_pdflatex() {
+    columns_case("pdflatex");
+}
+
+#[test]
+fn columns_after_non_ascii_text_under_lualatex() {
+    columns_case("lualatex");
+}
+
+/// Intuition: a manager's lens, hover link and action promise a manager with something in it, and
+/// the cheap test behind them (`has_manager`) must agree with the manager itself. Pins an index
+/// lens on `\printindex` with no `\index` entry and the lens missing with one.
+#[test]
+fn a_manager_lens_agrees_with_the_manager() {
+    let doc = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{makeidx}}\n\\makeindex\n\\begin{{document}}\n{body}\\printindex\n\\end{{document}}\n"
+        )
+    };
+    for (body, offered) in [("Text.\n", false), ("Text\\index{a}.\n", true)] {
+        let (mut server, uri, _, dir) = open_loaded(&format!("mgr-{offered}"), &doc(body));
+        let id = server.request("textDocument/codeLens", json!({ "textDocument": { "uri": uri } }));
+        let lenses = server.response(id)["result"].clone();
+        let has = lenses.as_array().unwrap().iter().any(|l| l["command"]["title"] == "Manage index…");
+        let id = server.request("satex/view", json!({ "textDocument": { "uri": uri }, "plugin": "index" }));
+        let manager = server.response(id)["result"].as_array().is_some_and(|v| !v.is_empty());
+        assert_eq!((has, manager), (offered, offered), "{lenses}");
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

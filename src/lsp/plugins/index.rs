@@ -37,7 +37,7 @@ impl TypePlugin for Index {
         occ.iter().filter(|o| o.kind == OccKind::Entry && Some(o.span.file) == file).map(|o| o.span.line).collect()
     }
     fn entry(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
-        self.manage(cx).map(|_| super::open_link(cx, "Manage index…", self.name()))
+        self.has_manager(cx).then(|| super::open_link(cx, "Manage index…", self.name()))
     }
     fn enabled(&self, cfg: &TypePlugins) -> bool {
         cfg.index.enabled
@@ -48,6 +48,9 @@ impl TypePlugin for Index {
         let key = parse(typed);
         v["sections"][0]["focus"] = json!(key.levels.iter().map(|l| l.shown(typed)).collect::<Vec<_>>().join(" › "));
         Some(v)
+    }
+    fn has_manager(&self, cx: &Cx) -> bool {
+        !uses(cx).is_empty()
     }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         let uses = uses(cx);

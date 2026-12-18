@@ -40,7 +40,7 @@ impl TypePlugin for Font {
         cfg.font.enabled
     }
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {
-        let Some((_, choices)) = here(cx) else { return Vec::new() };
+        let Some((_, choices)) = here(cx, false) else { return Vec::new() };
         choices
             .into_iter()
             // the machine's fonts stay in the view's list: hundreds of actions would bury the others
@@ -49,7 +49,7 @@ impl TypePlugin for Font {
             .collect()
     }
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
-        let (state, choices) = here(cx)?;
+        let (state, choices) = here(cx, true)?;
         let items = |g: &str| -> Vec<Json> {
             choices
                 .iter()
@@ -155,8 +155,9 @@ fn system_families() -> &'static [String] {
     })
 }
 
-/// The state and choices on the class's line, none elsewhere.
-fn here(cx: &Cx) -> Option<(State, Vec<Choice>)> {
+/// The state and choices on the class's line, none elsewhere. Without `all` the machine's
+/// and the math fonts (hundreds, each with edits and a sample) are left out.
+fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
     let parts = Parts::of(cx.analysis, cx.doc, cx.path)?;
     let class = parts.class.clone()?;
     (cx.doc.pos(class.0).line == cx.pos.line).then_some(())?;
@@ -197,10 +198,10 @@ fn here(cx: &Cx) -> Option<(State, Vec<Choice>)> {
         };
         let Some(detail) = detail else { continue };
         let nodes = font_nodes(cx, &parts, &state, &others(spec), spec, Set::Main);
-        let svg = crate::queries::preview::font_sample(a, name);
+        let svg = if all { crate::queries::preview::font_sample(a, name) } else { None };
         out.push(Choice { group: "Font", title: name.clone(), detail, on, edits: edits(a, doc, &nodes), svg });
     }
-    if state.unicode {
+    if state.unicode && all {
         let named: Vec<String> = fonts.iter().filter_map(|(_, v)| field(v, 1)).collect();
         for family in system_families().iter().filter(|f| !named.contains(f)) {
             let spec = [String::new(), family.clone()];
@@ -219,7 +220,7 @@ fn here(cx: &Cx) -> Option<(State, Vec<Choice>)> {
     }
     // the installation's math fonts: packages declaring math symbol fonts (pdfLaTeX), OpenType
     // fonts with a MATH table (unicode-math)
-    let mut math = crate::linter::shared::declared(a, "mathfont");
+    let mut math = if all { crate::linter::shared::declared(a, "mathfont") } else { Vec::new() };
     math.sort_by_key(|(name, _)| name.to_lowercase());
     let set = calls(doc.body(), "setmathfont", 0, parts.begin).pop();
     let set =

@@ -45,6 +45,10 @@ impl TypePlugin for Keys {
         }
     }
 
+    fn entry(&self, cx: &Cx, hit: &Hit) -> Option<String> {
+        self.view(cx, hit).map(|_| super::open_link(cx, "Edit keys…", self.name()))
+    }
+
     fn complete(&self, cx: &Cx, hit: &Hit) -> Option<Vec<CompletionItem>> {
         // a declared key's argument names the key (`\gls{⟨label⟩}`): the glossary plugin's
         if hit.names_key() {

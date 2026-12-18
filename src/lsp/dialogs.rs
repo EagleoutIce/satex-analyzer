@@ -36,6 +36,7 @@ impl Kind {
 }
 
 /// A table or figure in the text: its kind, byte extent, environment name or resolved file.
+#[derive(Clone)]
 struct Target {
     kind: Kind,
     start: usize,
@@ -45,8 +46,39 @@ struct Target {
     math: bool,
 }
 
+thread_local! {
+    /// The targets found inside [`scoped`]: one request asks for them once per lens kind.
+    static SCOPE: std::cell::RefCell<Option<Option<Vec<Target>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` so that every [`targets`] call in it shares one scan. Only for one request on one document.
+pub(super) fn scoped<R>(f: impl FnOnce() -> R) -> R {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            SCOPE.with(|s| *s.borrow_mut() = None);
+        }
+    }
+    SCOPE.with(|s| *s.borrow_mut() = Some(None));
+    let _clear = Clear;
+    f()
+}
+
 /// Every table and figure of the file at `path` the run met.
 fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
+    if let Some(found) = SCOPE.with(|s| s.borrow().as_ref().and_then(Clone::clone)) {
+        return found;
+    }
+    let found = scan(analysis, doc, path);
+    SCOPE.with(|s| {
+        if let Some(slot) = s.borrow_mut().as_mut() {
+            *slot = Some(found.clone());
+        }
+    });
+    found
+}
+
+fn scan(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
     let file = super::type_at::file_of(analysis, path);
     let mine = |i: u16| file == Some(i);
     let cfg = &analysis.settings.type_plugins;

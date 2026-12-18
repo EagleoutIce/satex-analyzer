@@ -61,7 +61,7 @@ pub fn completion(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Opti
         Place::Type => (model.types.iter().map(String::as_str).chain(COMMANDS).collect::<Vec<_>>(), "entry type"),
         Place::Field => (model.fields.iter().map(String::as_str).collect(), "field"),
     };
-    let start = to_lsp(doc, Pos::new(pos.line, pos.col - typed.chars().count() as u32));
+    let start = to_lsp(doc, Pos::new(pos.line, pos.col - crate::engine::source::columns(typed) as u32));
     let range = Range { start, end: to_lsp(doc, pos) };
     let lower = typed.to_lowercase();
     Some(

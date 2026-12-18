@@ -173,11 +173,11 @@ pub fn hover(analysis: &Analysis, doc: &Text, path: &str, position: Position) ->
         Some((name, true)) => {
             placed(analysis, command_hover(analysis, &name, active_at(analysis, &name, path, pos))?, &name, path, pos)
         }
-        _ => super::argument_hover::typed_hover(analysis, doc, path, pos).or_else(|| {
-            let (name, _) = word?;
+        _ => super::argument_hover::typed_hover(analysis, doc, path, pos, || {
+            let (name, _) = word.as_ref()?;
             (option_hover(analysis, doc, path, pos))
-                .or_else(|| load_hover(analysis, path, pos, &name))
-                .or_else(|| bib_style_hover(analysis, path, pos, &name))
+                .or_else(|| load_hover(analysis, path, pos, name))
+                .or_else(|| bib_style_hover(analysis, path, pos, name))
         })?,
     };
     Some(markdown_hover(markdown))
@@ -905,9 +905,9 @@ fn documented(analysis: &Analysis, record: &Record) -> Option<crate::knowledge::
 }
 
 /// The command whose argument the cursor is in, on its line: its name and
-/// how many arguments before it are complete.
-fn argument_of(line: &str, col: usize) -> Option<(String, u32)> {
-    let chars: Vec<char> = line.chars().take(col).collect();
+/// how many arguments before it are complete. `before` is the line up to the cursor.
+fn argument_of(before: &str) -> Option<(String, u32)> {
+    let chars: Vec<char> = before.chars().collect();
     let mut i = chars.len();
     // Out to the group the cursor is in.
     let mut depth = 0;
@@ -957,7 +957,8 @@ fn argument_of(line: &str, col: usize) -> Option<(String, u32)> {
 /// argument it is at, and what the comment above its definition says.
 pub fn signature_help(analysis: &Analysis, doc: &Text, position: Position) -> Option<lsp_types::SignatureHelp> {
     let pos = to_pos(doc, position);
-    let (name, done) = argument_of(doc.line(pos.line), pos.col as usize)?;
+    let line = doc.line(pos.line);
+    let (name, done) = argument_of(&line[..crate::engine::source::byte_of_col(line, pos.col)])?;
     let (records, _) = query::explain(analysis, std::slice::from_ref(&name), false).ok()?;
     let record = records.iter().find(|r| r.get("signature").and_then(Json::as_str).is_some_and(|s| !s.is_empty()))?;
     let label = format!("\\{name}{}", usage(record.get("signature").and_then(Json::as_str)?));
@@ -1587,7 +1588,7 @@ pub fn prepare_rename(
     let (name, is_command, col) = word_span(doc.line(pos.line), pos.col)?;
     let key = crate::queries::rename::target(analysis, path, Pos::new(pos.line, col), &name, is_command).ok()?;
     let start = Pos::new(pos.line, col + u32::from(is_command));
-    let end = Pos::new(pos.line, start.col + name.chars().count() as u32);
+    let end = Pos::new(pos.line, start.col + crate::engine::source::columns(&name) as u32);
     Some(PrepareRenameResponse::RangeWithPlaceholder {
         range: Range { start: to_lsp(doc, start), end: to_lsp(doc, end) },
         placeholder: key,
@@ -1689,7 +1690,7 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
     match super::directive::in_comment(before) {
         Some(super::directive::InComment::Names(mut items)) => {
             // the items replace the name typed from its backslash on
-            let typed = before.rsplit('\\').next().unwrap_or_default().chars().count() as u32 + 1;
+            let typed = crate::engine::source::columns(before.rsplit('\\').next().unwrap_or_default()) as u32 + 1;
             let range = Range { start: to_lsp(doc, Pos::new(pos.line, pos.col.saturating_sub(typed))), end: position };
             for it in &mut items {
                 let new_text = it.insert_text.take().unwrap_or_default();
@@ -1732,7 +1733,7 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
                     "}"
                 };
                 let range = Range {
-                    start: to_lsp(doc, Pos::new(pos.line, pos.col - typed.chars().count() as u32)),
+                    start: to_lsp(doc, Pos::new(pos.line, pos.col - crate::engine::source::columns(typed) as u32)),
                     end: to_lsp(doc, Pos::new(pos.line, pos.col + rest as u32)),
                 };
                 for it in items.iter_mut().filter(|i| i.text_edit.is_none() && i.insert_text.is_none()) {
@@ -1744,7 +1745,7 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
             // an editor's word would stop at them and filter the item out.
             if arg.open == '[' {
                 let typed = typed.rsplit('=').next().unwrap_or_default().trim_start();
-                let start = to_lsp(doc, Pos::new(pos.line, pos.col - typed.chars().count() as u32));
+                let start = to_lsp(doc, Pos::new(pos.line, pos.col - crate::engine::source::columns(typed) as u32));
                 let range = Range { start, end: position };
                 for it in items.iter_mut().filter(|i| i.text_edit.is_none()) {
                     let new_text = it.insert_text.take().unwrap_or_else(|| it.label.clone());
@@ -2150,7 +2151,7 @@ fn environment_items(analysis: &Analysis, doc: &Text, arg: &Arg, after: &str, po
             // behind them, on the next line, and no placeholder is added.
             let written = after[close as usize..].trim_start().starts_with(['{', '[']);
             let new_text = if written {
-                let end = Pos::new(pos.line, pos.col + after.chars().count() as u32);
+                let end = Pos::new(pos.line, pos.col + crate::engine::source::columns(after) as u32);
                 let at = to_lsp(doc, end);
                 it.additional_text_edits =
                     Some(vec![TextEdit { range: Range { start: at, end: at }, new_text: format!("\n\\end{{{env}}}") }]);
@@ -2176,7 +2177,7 @@ fn environment_items(analysis: &Analysis, doc: &Text, arg: &Arg, after: &str, po
         }
         if snippet && fresh {
             let range = Range {
-                start: to_lsp(doc, Pos::new(pos.line, pos.col - typed.chars().count() as u32)),
+                start: to_lsp(doc, Pos::new(pos.line, pos.col - crate::engine::source::columns(&typed) as u32)),
                 end: to_lsp(doc, Pos::new(pos.line, pos.col + close as u32)),
             };
             let new_text = format!("{env}}}\n\t$0\n\\end{{{env}}}");
@@ -2489,7 +2490,7 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
     }
     if typed.starts_with('/') {
         let dir = &typed[..typed.rfind('/').map_or(0, |i| i + 1)];
-        let start = to_lsp(doc, Pos::new(pos.line, pos.col - typed.chars().count() as u32));
+        let start = to_lsp(doc, Pos::new(pos.line, pos.col - crate::engine::source::columns(typed) as u32));
         let range = Range { start, end: to_lsp(doc, pos) };
         return below(dir, analysis.settings.conventions.completion.key_depth)
             .into_iter()
@@ -3409,7 +3410,7 @@ fn wrap_math(
     typed: &str,
     items: &mut [CompletionItem],
 ) {
-    let start = Pos::new(pos.line, pos.col.saturating_sub(typed.chars().count() as u32 + 1));
+    let start = Pos::new(pos.line, pos.col.saturating_sub(crate::engine::source::columns(typed) as u32 + 1));
     if !text_around(analysis, doc, file, start, pos) {
         return;
     }
@@ -3802,11 +3803,11 @@ pub fn document_links(analysis: &Analysis, doc: &Text, path: &str) -> Vec<lsp_ty
     for load in analysis.facts.loads.iter().filter(|l| analysis.file_name(l.span.file) == path) {
         let Some(file) = load.path.as_deref() else { continue };
         let text = doc.line(load.span.line);
-        let from = (load.span.col as usize).min(text.len());
+        let from = crate::engine::source::byte_of_col(text, load.span.col);
         let name = load.name.as_str();
         let Some(at) = word_before(text, from, name).or_else(|| word_after(text, from, name)) else { continue };
-        let line = load.span.line.saturating_sub(1);
-        let range = Range::new(Position::new(line, at as u32), Position::new(line, (at + name.len()) as u32));
+        let col = |b: usize| to_lsp(doc, Pos::new(load.span.line, crate::engine::source::col_of_byte(text, b)));
+        let range = Range::new(col(at), col(at + name.len()));
         if out.iter().any(|l| l.range == range) {
             continue;
         }
@@ -3873,9 +3874,9 @@ mod signature_tests {
 
     #[test]
     fn the_argument_the_cursor_is_in() {
-        assert_eq!(argument_of("\\greet{wor", 11), Some(("greet".into(), 0)));
-        assert_eq!(argument_of("x \\frac{a}{b", 13), Some(("frac".into(), 1)));
-        assert_eq!(argument_of("\\cmd[o]{a{b}c}{", 16), Some(("cmd".into(), 2)));
-        assert_eq!(argument_of("plain {text", 11), None);
+        assert_eq!(argument_of("\\greet{wor"), Some(("greet".into(), 0)));
+        assert_eq!(argument_of("x \\frac{a}{b"), Some(("frac".into(), 1)));
+        assert_eq!(argument_of("\\cmd[o]{a{b}c}{"), Some(("cmd".into(), 2)));
+        assert_eq!(argument_of("plain {text"), None);
     }
 }

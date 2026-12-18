@@ -93,7 +93,7 @@ pub(super) fn type_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
     let (before, after) = line.split_at(cut);
     let typed: String =
         before.chars().rev().take_while(|c| !ENDS.contains(*c)).collect::<Vec<_>>().into_iter().rev().collect();
-    let item = Item { col: pos.col - typed.chars().count() as u32, typed };
+    let item = Item { col: pos.col - crate::engine::source::columns(&typed) as u32, typed };
     let mut at = At { hits: Vec::new(), place: None, item };
     let code = uncommented(before);
     let lead = &before[..before.len() - at.item.typed.len()];
@@ -102,7 +102,7 @@ pub(super) fn type_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
     }
     if let Some(k) = overlay(analysis, doc, path, pos, &at.item) {
         let typed = at.item.typed[k + 1..].trim_end_matches('>').to_string();
-        at.item = Item { col: at.item.col + at.item.typed[..=k].chars().count() as u32, typed };
+        at.item = Item { col: at.item.col + crate::engine::source::columns(&at.item.typed[..=k]) as u32, typed };
         at.hits.push(Hit::of(Ty::Overlay));
         return at;
     }
@@ -148,7 +148,7 @@ fn overlay(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, item: &Item) -
         return None;
     }
     let file = file_of(analysis, path)?;
-    let col = item.col + item.typed[..=k].chars().count() as u32;
+    let col = item.col + crate::engine::source::columns(&item.typed[..=k]) as u32;
     let read = |line: u32, col: u32| analysis.facts.types.get(&Span { file, line, col }) == Some(&Ty::Overlay);
     if read(pos.line, col) {
         return Some(k);

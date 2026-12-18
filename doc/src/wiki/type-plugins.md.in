@@ -25,7 +25,7 @@ The tiles group the plugins by category. Each links to its section below and, wh
 
 ## keys
 
-Key lists of pgfkeys, l3keys, kvoptions and xkeyval, and package options. Completion opens at `{`, `[`, `,` and `=` with nothing typed. A family (`/demo`) inserts `/demo/` and opens again on its keys (`family_continue`). Hover shows the key's handler kind, its initial or default value, where it was defined and the comment next to it. A key written twice in one list says which value wins: keyval runs the keys in order, so the later one. Its view ("Edit keys…") lists the same keys. A choice writes one at the cursor.
+Key lists of pgfkeys, l3keys, kvoptions and xkeyval, and package options. Completion opens at `{`, `[`, `,` and `=` with nothing typed. A family (`/demo`) inserts `/demo/` and opens again on its keys (`family_continue`). Hover shows the key's handler kind, its initial or default value, where it was defined and the comment next to it. A key written twice in one list says which value wins: keyval runs the keys in order, so the later one. Its view ("Edit keys…", a link in the hover) lists the same keys. A choice writes one at the cursor.
 
 ## units
 
@@ -236,6 +236,10 @@ A `forest` environment the run met: a lens "Edit tree…" on its `\begin` line a
 - It writes only what changed. An untouched node keeps its text, spacing and comments. A new or moved node takes the spacing of the sibling before it. Content with a comma or a bracket goes in braces.
 
 On a blank line of the document body, "Insert forest tree" writes a small tree and the view "New tree" starts one. Both add `\usepackage{forest}` when the run has no forest. The view sends the environment as a snapshot with its new body, and the printer writes it.
+
+## Outline actions
+
+Two code actions work on the text, not on a type, and have no setting. On a heading line, "Move ⟨name⟩ up" and "Move ⟨name⟩ down" swap the section with its neighbour of the same level, its subsections with it. On a line with `\input{file}`, "Inline ⟨file⟩" writes the file's text in place of the call. `\include` and `\subfile` are not offered: they set a page break and a preamble that the text does not keep.
 
 ## Incremental plugins
 
