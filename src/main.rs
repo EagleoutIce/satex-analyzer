@@ -920,6 +920,17 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         true => body,
         false => body.trim_end_matches('\n').to_string(),
     };
+    // an empty table prints nothing: said beside it, so a pipe still reads no line
+    let empty = match (&output, &cli.command) {
+        (Output::Records(r), Some(Command::Query { name: Some(name), .. })) if text && r.is_empty() => {
+            Some(name.as_str())
+        }
+        (Output::Records(r), Some(Command::Trace { .. })) if text && r.is_empty() => Some("trace"),
+        _ => None,
+    };
+    if let Some(name) = empty {
+        anstream::eprintln!("{}", render::report(&format!("satex: `{name}` has no results here")));
+    }
     let (body, hint) = match output {
         Output::Done => (String::new(), None),
         Output::Records(records) => (rendered(&records, cli, links), None),

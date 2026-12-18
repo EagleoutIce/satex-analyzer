@@ -392,3 +392,23 @@ fn summary_with_no_config_reads_no_config_file() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("no_such_key"), "{stderr}");
 }
+
+/// Intuition: a query that finds nothing looked like one that did not run. It says so on stderr,
+/// and stdout stays empty for a pipe; JSON says it itself with `[]`.
+#[test]
+fn a_query_without_results_says_so_beside_its_output() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("empty-query");
+    std::fs::write(dir.join("main.tex"), "Hello\\bye\n").unwrap();
+    let ask = |extra: &[&str]| {
+        let args = [&["query", "pgfkeys", "-f", "main.tex"], extra].concat();
+        let out = crate::support::satex().args(args).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+        (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (stdout, stderr) = ask(&[]);
+    assert!(stdout.is_empty() && stderr.contains("`pgfkeys` has no results here"), "{stdout}{stderr}");
+    let (stdout, stderr) = ask(&["--format", "json"]);
+    assert!(stdout.trim() == "[]" && !stderr.contains("no results"), "{stdout}{stderr}");
+}
