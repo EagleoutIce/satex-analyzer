@@ -8,6 +8,7 @@ Maintained with `scripts/changelog.py` (`draft`, `check`, `links`, `release`, se
 ## Unreleased
 
 ## v0.2.10 (2026-12-17)
+- `perf` **Measured.** Against 0.2.9: 19% less CPU, edits build 1.4× as fast as with latexmk, 8% less time than 0.2.8.
 
 ### Playground
 
