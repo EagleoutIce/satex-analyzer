@@ -279,7 +279,9 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     }
     let wrote = Wrote::of(&work, main);
     let pdf = work.join(wrote.file("pdf"));
-    let (labels, keys) = if pdf.is_file() {
+    let log = std::fs::read_to_string(work.join(wrote.file("log"))).unwrap_or_default();
+    let gave = pdf.is_file() && !no_output(&log);
+    let (labels, keys) = if gave {
         // A page with pdf.js draws the pages itself, as they come into view (`pages: false`)
         if request["pages"].as_bool() != Some(false) {
             run(
@@ -327,7 +329,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         runs.extend(links.unwrap_or_default());
         (labels.0.unwrap_or_else(|_| json!([])), labels.1.unwrap_or_default())
     } else {
-        (pagelabels(&pdf), Vec::new())
+        (json!([]), Vec::new())
     };
     let mut pages: Vec<String> = std::fs::read_dir(&work)
         .map_err(|e| e.to_string())?
@@ -337,7 +339,6 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     // `page-2` before `page-10`: pdftocairo pads to the widest number, so length first.
     pages.sort_by_key(|n| (n.len(), n.clone()));
     let base = work.strip_prefix(root).unwrap_or(&work).to_string_lossy().into_owned();
-    let log = std::fs::read_to_string(work.join(wrote.file("log"))).unwrap_or_default();
     // What the build wrote beside the sources: the page shows each, the logs (BibTeX's too) as text.
     let sent: std::collections::HashSet<&str> = request["files"]
         .as_object()
@@ -358,12 +359,12 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         }
         outputs.push(json!({ "name": name, "size": entry.metadata().map(|m| m.len()).unwrap_or(0) }));
     }
-    let error = no_pdf_why(pdf.is_file(), &records, &out);
+    let error = no_pdf_why(gave, &records, &out);
     let answer = json!({
         "error": error,
         "key": key,
         "base": format!("{base}/"),
-        "pdf": pdf.is_file().then(|| wrote.file("pdf")),
+        "pdf": gave.then(|| wrote.file("pdf")),
         "synctex": Some(wrote.file("synctex.gz")).filter(|f| work.join(f).is_file()),
         "pages": pages,
         "pagelabels": labels,
@@ -380,6 +381,14 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     });
     std::fs::write(dir.join("answer.json"), answer.to_string()).map_err(|e| e.to_string())?;
     Ok(answer)
+}
+
+/// Whether TeX's log says the run wrote no PDF (a fatal error, tex.web § 93 as pdfTeX ends it, or no page,
+/// § 642). The folder may still hold one, of the build this one started from: those are not its pages.
+fn no_output(log: &str) -> bool {
+    log.lines().any(|l| {
+        l.starts_with("No pages of output.") || l.ends_with("==> Fatal error occurred, no output PDF file produced!")
+    })
 }
 
 /// Why a build has no PDF when no record says (a TeX error does): how `satex compile` ended. A
@@ -962,6 +971,22 @@ mod tests {
             assert_eq!(super::kept(&dir, "k").is_some(), kept);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A build starts from the last one's files, its PDF included, and TeX leaves that in place when it dies:
+    /// the page showed the old pages as the failed build's. A log without TeX's word (ConTeXt) is no proof.
+    #[test]
+    fn a_log_that_says_no_output_disowns_the_folders_pdf() {
+        let fatal = "! Emergency stop.\nl.3 \\input{gone}\n!  ==> Fatal error occurred, no output PDF file produced!\n";
+        for (log, none) in [
+            (fatal, true),
+            ("(./a.aux) )\nNo pages of output.\n", true),
+            ("! Undefined control sequence.\nOutput written on a.pdf (1 page, 9 bytes).\n", false),
+            ("mkiv lua stats  > runtime: 0.4 seconds\n", false),
+            ("", false),
+        ] {
+            assert_eq!(super::no_output(log), none, "{log}");
+        }
     }
 
     #[test]

@@ -448,6 +448,28 @@ fn the_first_build_of_a_folder_needs_the_users_click() {
     assert!(page().contains("\"trusted\":true"), "{}", page());
 }
 
+/// Intuition: a build that gives no PDF must not pass another's pages off as its own.
+/// The hole: a build reads the project's files, the PDF of an earlier build among them, and TeX that
+/// dies or sets no page leaves it in place: the page showed the old pages as this build's.
+#[test]
+fn a_build_without_pages_does_not_show_the_folders_pdf() {
+    let gui = Gui::start("fatal", &[("main.tex", ""), ("main.pdf", "%PDF-1.4 of last week")]);
+    let build = |body: &str| -> serde_json::Value {
+        let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let files = serde_json::json!({ "main.tex": text });
+        let ask = serde_json::json!({ "main": "main.tex", "files": files, "asked": true, "pages": false });
+        let answer = gui.page("POST", "/__satex/compile", &ask.to_string()).1;
+        let last = answer.lines().rev().find(|l| l.contains("\"records\"")).unwrap_or_else(|| panic!("{answer}"));
+        serde_json::from_str(last).unwrap_or_else(|e| panic!("{e}: {last}"))
+    };
+    for (body, says) in [("\\input{gone}", "no output PDF file produced"), ("", "No pages of output.")] {
+        let none = build(body);
+        assert!(none["log"].as_str().unwrap().contains(says), "{}", none["log"]);
+        assert!(none["pdf"].is_null() && none["words"].is_null(), "{} {}", none["pdf"], none["words"]);
+    }
+    assert_eq!(build("one")["pdf"], "main.pdf");
+}
+
 /// Intuition: the two page servers run programs, so they answer their own page only. `accept` is
 /// the one door both go through. The hole: the playground's server took a build from any web page
 /// the developer had open, and either server set memory aside for whatever length a head named.
