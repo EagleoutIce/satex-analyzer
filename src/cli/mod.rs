@@ -650,6 +650,18 @@ impl Command {
         if ok { Ok(()) } else { Err(format!("`--format {}` does not apply here. Try {hint}", format.as_str())) }
     }
 
+    /// The name an empty answer of this command is reported under (`query` names its own).
+    pub fn empty_name(&self) -> Option<&'static str> {
+        match self {
+            Command::Trace { .. } => Some("trace"),
+            Command::Updates => Some("updates"),
+            Command::Scope { .. } => Some("scope"),
+            Command::Tokens => Some("tokens"),
+            Command::Dependencies => Some("dependencies"),
+            _ => None,
+        }
+    }
+
     pub fn opaque_conditionals(&self) -> Vec<String> {
         match self {
             // Without a name the document's own switches are analyzed as

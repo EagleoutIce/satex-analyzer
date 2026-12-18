@@ -505,9 +505,9 @@ fn misspelled_magic_comment(report: &mut Report) {
             let col = |word: &str| col_of(line, line.find(word).unwrap_or(0));
             let known = prefixes.iter().any(|p| p.eq_ignore_ascii_case(head));
             let fix = match known {
-                false => crate::linter::correctness::closest(head, &prefixes).map(|p| (head, p.to_string())),
+                false => crate::util::nearest::closest(head, &prefixes).map(|p| (head, p.to_string())),
                 true if !keys.iter().any(|k| k.eq_ignore_ascii_case(key)) => {
-                    crate::linter::correctness::closest(key, &keys).map(|k| (key, k.to_string()))
+                    crate::util::nearest::closest(key, &keys).map(|k| (key, k.to_string()))
                 }
                 true => None,
             };

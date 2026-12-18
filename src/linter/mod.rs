@@ -838,7 +838,7 @@ impl Kept {
 fn warn_unknown_off(off: &[String]) {
     let codes: Vec<String> = all().map(|r| r.code.to_string()).collect();
     for name in off.iter().filter(|n| !codes.contains(n) && !numbers().iter().any(|(num, c)| num == n || c == n)) {
-        let hint = match correctness::closest(name, &codes) {
+        let hint = match crate::util::nearest::closest(name, &codes) {
             Some(near) => format!("did you mean `{near}`?"),
             None => "see `satex lint --rules`".into(),
         };

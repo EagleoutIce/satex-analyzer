@@ -53,7 +53,10 @@ pub fn run(
     let name = name.ok_or("expected a query name. Try --list")?;
     let query = known(name, text.is_some(), prefix.is_some(), for_)?;
     let filter = parse_filter(filter)?;
-    let kept = |found: Vec<Record>| Ok(Output::Records(found.into_iter().filter(|r| filter.accepts(r)).collect()));
+    let kept = |found: Vec<Record>| {
+        super::known_fields(&filter, &found, "record")?;
+        Ok(Output::Records(found.into_iter().filter(|r| filter.accepts(r)).collect()))
+    };
     match (query, text, for_) {
         (Query::Produces, Some(text), _) => return kept(query::produces(context.analysis, context.source, text)),
         (Query::Pgfkeys, ..) => return kept(query::pgfkeys(context.analysis, prefix)),

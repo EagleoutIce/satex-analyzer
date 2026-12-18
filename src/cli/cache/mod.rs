@@ -10,6 +10,9 @@ pub mod archive;
 pub mod background;
 pub mod build;
 
+/// What a cache command says when no folder can be found: the cause and the way out.
+pub(crate) const NO_DIRECTORY: &str = "no cache directory: no home folder is known. Set cache.dir or SATEX_CACHE";
+
 /// The cache directory in effect: `cache.dir:`/`--set cache.dir=...`, or the
 /// platform default.
 fn directory(cfg: &Config) -> Option<std::path::PathBuf> {
@@ -107,19 +110,19 @@ pub fn export(
     json: bool,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err("no cache directory".into()) };
+    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
     archive::export(&directory, target, filter, json, out)
 }
 
 /// `satex cache import`: unpack an archive into the cache directory.
 pub fn import(cfg: &Config, source: &std::path::Path, json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err("no cache directory".into()) };
+    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
     archive::import(&directory, source, json, out)
 }
 
 /// `satex cache clear`: delete every cache satex keeps.
 pub fn clear(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err("no cache directory".into()) };
+    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
     // What the directory held before, so the report can say what was freed.
     let size = |dir: &std::path::Path| -> u64 {
         std::fs::read_dir(dir)
@@ -156,7 +159,7 @@ const SECTIONS: [&str; 5] = ["rest", "vertices", "edges", "definitions", "expans
 
 /// `satex cache show`: each package's cache files, largest first, with their variants.
 pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err("no cache directory".into()) };
+    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => Some(entries),
         // nothing was cached yet
@@ -272,7 +275,7 @@ pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write)
 }
 
 pub fn stop(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err("no cache directory".into()) };
+    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
     let running = background::stop(&directory)?;
     if json {
         let _ = writeln!(
@@ -293,7 +296,7 @@ pub fn stop(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String
 
 /// `satex cache prune`: apply the size and staleness pruning now.
 pub fn prune(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
-    let Some(directory) = directory(cfg) else { return Err("no cache directory".into()) };
+    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
     let pruned = crate::analysis::machine::prune_caches(&directory, cfg.limits.cache_size.as_u64());
     if json {
         let text = serde_json::to_string_pretty(&serde_json::json!({

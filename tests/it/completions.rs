@@ -14,6 +14,7 @@ fn run(home: &Path, shell: &str, args: &[&str]) -> Output {
         .env("HOME", home)
         .env("SHELL", shell)
         .env_remove("XDG_CONFIG_HOME")
+        .env_remove("ZDOTDIR")
         .current_dir(home)
         .output()
         .unwrap_or_else(|e| panic!("failed to run satex {args:?}: {e}"))
@@ -82,4 +83,24 @@ fn the_command_tree_names_each_flag_with_its_help() {
     let format = tree["command"]["args"].as_array().unwrap().iter().find(|a| a["long"] == "format").expect("--format");
     assert!(format["possible_values"].as_array().unwrap().iter().any(|v| v == "json"), "{format}");
     assert!(format["defaults"].as_array().unwrap().iter().any(|v| v == "text"), "{format}");
+}
+
+/// Intuition: zsh reads its startup file from `$ZDOTDIR` when that is set. Bug pinned: the hook
+/// went to `~/.zshrc`, which such a zsh never reads.
+#[test]
+fn install_follows_zdotdir() {
+    let home = scratch("zdotdir");
+    let zdot = home.join("zsh");
+    std::fs::create_dir_all(&zdot).unwrap();
+    let out = crate::support::satex()
+        .args(["completions", "install", "zsh"])
+        .env("PATH", home.join("bin"))
+        .env("HOME", &home)
+        .env("ZDOTDIR", &zdot)
+        .current_dir(&home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(std::fs::read_to_string(zdot.join(".zshrc")).unwrap().contains("COMPLETE=zsh satex"));
+    assert!(!home.join(".zshrc").exists());
 }

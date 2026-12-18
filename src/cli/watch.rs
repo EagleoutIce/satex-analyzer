@@ -123,20 +123,31 @@ pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
     if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(());
     }
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temporary = path.with_file_name(format!(".{name}.satex-{}.tmp", std::process::id()));
     std::fs::write(&temporary, text)?;
     std::fs::rename(&temporary, path).inspect_err(|_| drop(std::fs::remove_file(&temporary)))
 }
 
-/// Each `--output FORMAT=FILE` written with the findings.
-pub fn write_outputs(outputs: &[(Format, PathBuf)], records: &[Record], analysis: &Analysis, group: bool) {
+/// Each `--output FORMAT=FILE` written with the findings. The error names the last file that failed,
+/// the others are still written.
+pub fn write_outputs(
+    outputs: &[(Format, PathBuf)],
+    records: &[Record],
+    analysis: &Analysis,
+    group: bool,
+) -> Result<(), String> {
+    let mut failed = Ok(());
     for (format, path) in outputs {
         let text = document(*format, records, analysis, group, Links(false));
         if let Err(e) = write_if_changed(path, &text) {
-            anstream::eprintln!("satex: {}: {e}", path.display());
+            failed = Err(format!("{}: {e}", path.display()));
         }
     }
+    failed
 }
 
 /// The identity of a finding for what is new and what is gone.
@@ -301,7 +312,9 @@ pub fn lint(
                 Round::Done(analysis, records) => {
                     (code, rounds) = (0, rounds + 1);
                     let seconds = started.elapsed().as_secs_f64();
-                    write_outputs(args.outputs, &records, &analysis, args.group);
+                    if let Err(e) = write_outputs(args.outputs, &records, &analysis, args.group) {
+                        anstream::eprintln!("satex: {e}");
+                    }
                     let (new, gone) = (
                         records.iter().filter(|r| !last.iter().any(|l| key(l) == key(r))).collect::<Vec<_>>(),
                         last.iter().filter(|l| !records.iter().any(|r| key(r) == key(l))).collect::<Vec<_>>(),

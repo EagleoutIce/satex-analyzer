@@ -25,13 +25,14 @@ Every command reads the same layers: built-in defaults, the global config, each 
 - Results go to stdout. Progress, notes, early findings and the one-line package cache summary go to stderr.
 - `--format` names what a command prints. A command given a format it cannot print stops with an error that names the ones it can. `satex cache` and its subcommands print text or json. `completions`, `lsp` and `gui` print text only.
 - Progress shows only in text format, on a terminal.
+- A note on why an answer is empty goes to stderr in every format, so stdout stays what a program reads.
 - Every command that analyzes a document says on stderr how many package caches it reused or built.
 - The first-start question about background caches comes only when stdin, stdout and stderr are terminals. `satex cache`, `lsp`, `gui` and `completions` never ask. `install`, `query` and `trace -i` read the terminal themselves, so they do not ask either.
 
 ### Exit codes
 
 - `0`: the command ran. Findings, and a failed `compile`, still exit 0.
-- `1`: the command could not run. The message on stderr starts with `satex:`.
+- `1`: the command could not run, or a file asked for with `--output` could not be written. The message on stderr is `satex: MESSAGE`, on a terminal `error MESSAGE`.
 - `2`: the command line did not parse.
 
 ## The build view of `satex compile`
@@ -58,7 +59,7 @@ The look follows the terminal, as the `supports-unicode`, `supports-color` and `
 
 ## Shell completion
 
-`satex completions install` sets completion up for the current shell (bash, zsh or fish). It adds one line to the shell's startup file, and running it again changes nothing.
+`satex completions install` sets completion up for the current shell (bash, zsh or fish). It adds one line to the shell's startup file (`$ZDOTDIR/.zshrc` for zsh when `ZDOTDIR` is set), and running it again changes nothing.
 
 `satex completions <shell>` prints a completion script to stdout. The shell can be `bash`, `zsh`, `fish`, `elvish` or `powershell`.
 

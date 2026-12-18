@@ -222,7 +222,7 @@ pub(crate) fn respelled(analysis: &crate::analysis::machine::Analysis, file: &st
     }
     let roots = &analysis.distribution.roots;
     let names = crate::caches::distribution::names_with(roots, "tex", &format!(".{extension}"));
-    super::correctness::closest(stem, &names).filter(|n| *n != stem).map(str::to_string)
+    crate::util::nearest::closest(stem, &names).filter(|n| *n != stem).map(str::to_string)
 }
 
 /// Each package or class missing here whose name is near an installed one's.

@@ -36,7 +36,7 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
 
     let (targets, unknown) = match packages.is_empty() {
         true => missing(context, &manager),
-        false => (named(&manager, packages, json, out), Vec::new()),
+        false => (named(&manager, packages), Vec::new()),
     };
     // a file the document loads that is not here and no package of the distribution ships
     if !unknown.is_empty() {
@@ -47,7 +47,13 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
             false => eprintln!("satex: {said}"),
         }
     }
+    if targets.is_empty() && !packages.is_empty() {
+        return Err("none of the named packages is a package of this distribution".into());
+    }
     if targets.is_empty() {
+        if json {
+            return print_json(out, &targets, &[], None);
+        }
         let _ = writeln!(out, "every package the document loads is installed");
         return Ok(Output::Done);
     }
@@ -90,7 +96,7 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
     if blocked {
         return Err("the installation tree is not writable, and satex does not elevate".into());
     }
-    if !options.yes && !confirm(out)? {
+    if !options.yes && !confirm()? {
         let _ = writeln!(out, "nothing was installed");
         return Ok(Output::Done);
     }
@@ -114,7 +120,7 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
         results.push((name.clone(), done));
     }
     if json {
-        return print_json(out, &targets, &plan, Some(&results));
+        print_json(out, &targets, &plan, Some(&results))?;
     }
     match failed {
         0 => Ok(Output::Done),
@@ -137,13 +143,11 @@ fn main_root(analysis: &crate::analysis::machine::Analysis) -> String {
 /// The packages the user named, less those the distribution has no package
 /// for: a name that is no package of this distribution is said so, not
 /// handed to the manager.
-fn named(manager: &Manager, packages: &[String], json: bool, out: &mut impl Write) -> Vec<Target> {
+fn named(manager: &Manager, packages: &[String]) -> Vec<Target> {
     let mut targets = Vec::new();
     for name in packages {
         if !manager.knows(name) {
-            if !json {
-                let _ = writeln!(out, "{} `{name}` is no package of this distribution", render::label("unknown"));
-            }
+            eprintln!("satex: `{name}` is no package of this distribution");
             continue;
         }
         targets.push(Target { wanted: name.clone(), package: name.clone() });
@@ -179,12 +183,11 @@ fn missing(context: &Context, manager: &Manager) -> (Vec<Target>, Vec<String>) {
 
 /// Ask before changing the machine.  Without a terminal there is nobody to
 /// ask, so `--yes` has to say it.
-fn confirm(out: &mut impl Write) -> Result<bool, String> {
+fn confirm() -> Result<bool, String> {
     if !crate::util::progress::terminal(std::io::stdin()) {
         return Err("not a terminal: pass --yes to install without asking".into());
     }
-    let _ = write!(out, "install these? [y/N] ");
-    let _ = out.flush();
+    eprint!("install these? [y/N] ");
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
     Ok(matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes"))

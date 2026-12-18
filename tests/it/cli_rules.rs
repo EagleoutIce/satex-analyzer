@@ -394,7 +394,7 @@ fn summary_with_no_config_reads_no_config_file() {
 }
 
 /// Intuition: a query that finds nothing looked like one that did not run. It says so on stderr,
-/// and stdout stays empty for a pipe; JSON says it itself with `[]`.
+/// and stdout stays what a program reads: nothing for a pipe, `[]` as JSON.
 #[test]
 fn a_query_without_results_says_so_beside_its_output() {
     if !crate::support::installed() {
@@ -410,5 +410,55 @@ fn a_query_without_results_says_so_beside_its_output() {
     let (stdout, stderr) = ask(&[]);
     assert!(stdout.is_empty() && stderr.contains("`pgfkeys` has no results here"), "{stdout}{stderr}");
     let (stdout, stderr) = ask(&["--format", "json"]);
-    assert!(stdout.trim() == "[]" && !stderr.contains("no results"), "{stdout}{stderr}");
+    assert!(stdout.trim() == "[]" && stderr.contains("no results"), "{stdout}{stderr}");
+}
+
+/// Intuition: a flag that does nothing must not do it silently. Bug pinned: `--stats` on a command
+/// without an analysis printed nothing at all.
+#[test]
+fn accounting_flags_on_a_command_without_analysis_are_told() {
+    let out = crate::support::satex().args(["--stats", "--timings", "completions", "bash"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--stats has no effect") && err.contains("--timings has no effect"), "{err}");
+}
+
+/// Intuition: the reason an answer is empty is for the person, so it stays on stderr in every
+/// format and stdout stays the empty JSON list. Bug pinned: `--format json` dropped the reason.
+#[test]
+fn an_empty_slice_says_why_also_in_json() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("empty-json");
+    let out = crate::support::satex()
+        .args(["slice", "\\nosuchname", "--list", "--format", "json", "-f", "main.tex"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(stderr.contains("names nothing"), "{stderr}");
+    assert_eq!(stdout.trim(), "[]", "{stdout}");
+}
+
+/// Intuition: a findings file CI uploads must exist, or the run fails. Bug pinned: a missing
+/// folder printed one line and exited 0.
+#[test]
+fn lint_output_creates_its_folder_and_fails_when_it_cannot_write() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("lint-output");
+    let ok = crate::support::satex()
+        .args(["lint", "-f", "main.tex", "--output", "json=out/new/lint.json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(dir.join("out/new/lint.json").is_file(), "{}", String::from_utf8_lossy(&ok.stderr));
+    std::fs::write(dir.join("blocked"), "").unwrap();
+    let bad = crate::support::satex()
+        .args(["lint", "-f", "main.tex", "--output", "json=blocked/lint.json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(!bad.status.success(), "{}", String::from_utf8_lossy(&bad.stderr));
 }

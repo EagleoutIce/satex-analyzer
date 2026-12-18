@@ -206,7 +206,7 @@ pub fn prepare(
     progress: &mut dyn FnMut(&str),
 ) -> Result<Vec<Prepared>, String> {
     let directory =
-        cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir).ok_or("no cache directory")?;
+        cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir).ok_or(super::NO_DIRECTORY)?;
     let base = directory.join("index");
     std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
     // Nothing configured or named: prepare what ordinary runs on this

@@ -365,7 +365,7 @@ pub fn run(
         Some(_) => std::env::var_os("SATEX_BACKGROUND_LOCK").is_some(),
         None => default_dir(cfg),
     };
-    let dir = cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir).ok_or("no cache directory")?;
+    let dir = cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir).ok_or(super::NO_DIRECTORY)?;
     let dir = std::path::absolute(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let Some(lock) = try_lock(&file(&dir, "run")).map_err(|e| e.to_string())? else {

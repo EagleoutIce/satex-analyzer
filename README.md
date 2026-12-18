@@ -141,7 +141,7 @@ Limits:
           What this run may hold at once, as written by `ulimit`: 512M, 4GiB, 0 for no limit
 
       --threads <N>
-          Threads used for program discovery
+          Threads any parallel work may use, 0 lets satex choose
 
 Output:
   -v, --verbose...

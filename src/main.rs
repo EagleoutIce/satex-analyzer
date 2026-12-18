@@ -79,7 +79,7 @@ struct Cli {
     #[arg(long, global = true, value_name = "SIZE", help_heading = "Limits")]
     max_memory: Option<bytesize::ByteSize>,
 
-    /// Threads used for program discovery
+    /// Threads any parallel work may use, 0 lets satex choose.
     #[arg(long, global = true, value_name = "N", help_heading = "Limits")]
     threads: Option<usize>,
 
@@ -296,7 +296,11 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
 fn completion_file(home: &std::path::Path, shell: &str) -> Option<(std::path::PathBuf, &'static str)> {
     match shell {
         "bash" => Some((home.join(".bashrc"), "source <(COMPLETE=bash satex)")),
-        "zsh" => Some((home.join(".zshrc"), "source <(COMPLETE=zsh satex)")),
+        // zsh reads `$ZDOTDIR/.zshrc` when that is set
+        "zsh" => {
+            let dir = std::env::var_os("ZDOTDIR").filter(|d| !d.is_empty()).map_or(home.to_path_buf(), Into::into);
+            Some((dir.join(".zshrc"), "source <(COMPLETE=zsh satex)"))
+        }
         "fish" => Some((home.join(".config/fish/completions/satex.fish"), "COMPLETE=fish satex | source")),
         _ => None,
     }
@@ -434,6 +438,14 @@ fn run() -> Result<(), String> {
         && !cli.version
     {
         command.check_format(cli.format)?;
+    }
+    // accounting flags on a command that analyzes nothing would print nothing: told, not ignored
+    if cli.command.as_ref().is_some_and(|c| !c.needs_analysis() && !matches!(c, Command::Cache { .. })) {
+        for (given, flag) in [(cli.stats, "--stats"), (cli.timings, "--timings"), (cli.stats_json, "--stats-json")] {
+            if given {
+                eprintln!("satex: {flag} has no effect here: the command runs no analysis");
+            }
+        }
     }
     if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, .. }) = &cli.command
     {
@@ -748,6 +760,8 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     // A build runs on a sketch, the analysis after it: only where a logged message needs a
     // finding, and no stored explanation of that log has inputs as they are now.
     let mut compiled = None;
+    // a `--output` file that could not be written fails the run after the findings are shown
+    let mut written: Result<(), String> = Ok(());
     // The checkpoints the run leaves are written after the findings are said.
     let mut deferred = None;
     let analysis = if let Some(Command::Compile { system, incremental, view, watch, tui, no_tui, .. }) = &cli.command {
@@ -868,6 +882,17 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     let mut output = match compiled {
         Some((built, analyzed)) => satex::cli::compile::explained(built, &analysis, analyzed),
         None if matches!(cli.command, Some(Command::Updates)) => satex::cli::updates::run(&analysis, &cfg)?,
+        // the text form ends with the environment: the JSON object gets it as a key
+        None if matches!(cli.command, Some(Command::Summary { .. })) && cli.format == Format::Json => {
+            let mut buf = Vec::new();
+            let output = cli.command().run(&context, &mut buf)?;
+            let mut summary: serde_json::Value = serde_json::from_slice(&buf).map_err(|e| e.to_string())?;
+            let project =
+                satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build);
+            summary["environment"] = environment_json(&cfg, &project);
+            let _ = writeln!(out, "{}", serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?);
+            output
+        }
         None => cli.command().run(&context, &mut out)?,
     };
     satex::util::progress::finish();
@@ -909,7 +934,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         records.extend(open);
     }
     if let (Output::Lint(records), Some(Command::Lint { output: files, .. })) = (&output, &cli.command) {
-        satex::cli::watch::write_outputs(files, records, &analysis, !cli.no_group());
+        written = satex::cli::watch::write_outputs(files, records, &analysis, !cli.no_group());
     }
     let end = match &output {
         Output::Lint(_) if text => render::lint_end(&analysis),
@@ -922,10 +947,8 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     };
     // an empty table prints nothing: said beside it, so a pipe still reads no line
     let empty = match (&output, &cli.command) {
-        (Output::Records(r), Some(Command::Query { name: Some(name), .. })) if text && r.is_empty() => {
-            Some(name.as_str())
-        }
-        (Output::Records(r), Some(Command::Trace { .. })) if text && r.is_empty() => Some("trace"),
+        (Output::Records(r), Some(Command::Query { name: Some(name), .. })) if r.is_empty() => Some(name.as_str()),
+        (Output::Records(r), Some(command)) if r.is_empty() => command.empty_name(),
         _ => None,
     };
     if let Some(name) = empty {
@@ -958,8 +981,12 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let _ = out.flush();
         anstream::eprintln!("{}", render::report(&format!("satex: {verdict}")));
     }
-    if let Some(hint) = hint.filter(|_| text) {
-        let _ = writeln!(out, "{}", safe(&render::footer(&hint)));
+    // stdout stays what a program reads: outside text the hint goes to stderr
+    if let Some(hint) = hint {
+        match text {
+            true => drop(writeln!(out, "{}", safe(&render::footer(&hint)))),
+            false => anstream::eprintln!("{}", render::report(&format!("satex: {hint}"))),
+        }
     }
     if !owns_gaps {
         let _ = write!(out, "{}", safe(&unfollowed));
@@ -997,7 +1024,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let _held = satex::util::progress::hold(satex::cli::board::aside);
         satex::cli::compile::watch(&context, system, &mut show, false, true)?;
     }
-    Ok(())
+    written
 }
 
 /// The profile in force for this run: `--profile`, then `profile:` already
@@ -1064,7 +1091,7 @@ fn configure(cli: &Cli, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), 
         cfg.limits.memory = memory;
     }
     if let Some(threads) = cli.threads {
-        cfg.limits.threads = threads.max(1);
+        cfg.limits.threads = threads;
     }
     if let Some(steps) = cli.max_steps {
         cfg.limits.steps = steps;
@@ -1304,7 +1331,7 @@ fn overview_json(
     let commit = env!("SATEX_COMMIT");
     let plugins: serde_json::Map<String, serde_json::Value> =
         plugin_rows().into_iter().map(|(kind, items)| (kind.as_str().to_string(), serde_json::json!(items))).collect();
-    serde_json::json!({
+    let mut overview = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "commit": if commit.is_empty() { None } else { Some(commit) },
         "built": env!("SATEX_BUILD_TIME"),
@@ -1322,8 +1349,21 @@ fn overview_json(
         }).collect::<serde_json::Map<_, _>>(),
         "stubs": cfg.stubs.keys().collect::<Vec<_>>(),
         "configuration": layers.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-        "installation": installation_summary(cfg, project),
         "profile": cfg.profile.map(|p| p.as_str()),
+    });
+    if let (Some(all), serde_json::Value::Object(environment)) =
+        (overview.as_object_mut(), environment_json(cfg, project))
+    {
+        all.extend(environment);
+    }
+    overview
+}
+
+/// Where the run looked, as `environment_text` shows it: the installation, the search paths and
+/// the output folder.
+fn environment_json(cfg: &Config, project: &satex::project::build_files::Project) -> serde_json::Value {
+    serde_json::json!({
+        "installation": installation_summary(cfg, project),
         "paths": effective_paths(cfg, project).into_iter().map(|e| serde_json::json!({
             "variable": e.variable,
             "value": e.raw,
@@ -1534,6 +1574,14 @@ mod tests {
         assert_eq!(super::config_flags(&cli), ["--no-packages", "--set", "a.b=1", "--max-steps", "9"]);
         let plain = super::Cli::parse_from(["satex", "gui"]);
         assert!(super::config_flags(&plain).is_empty());
+    }
+
+    /// Intuition: `limits.threads` documents 0 as "satex chooses", so the flag must pass it on.
+    /// Bug pinned: `--threads 0` was raised to 1 thread.
+    #[test]
+    fn threads_zero_stays_zero() {
+        let cli = super::Cli::parse_from(["satex", "--no-config", "--threads", "0", "tokens"]);
+        assert_eq!(super::configure(&cli, Some("")).unwrap().0.limits.threads, 0);
     }
 
     /// A `--set` before the subcommand stays when another follows it. Bug pinned:

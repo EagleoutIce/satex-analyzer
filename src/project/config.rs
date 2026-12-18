@@ -4067,10 +4067,19 @@ impl Config {
         // `key+` appends to a list, as in a satex.yaml (`merge_value`)
         let (keys, append) = migrated.strip_suffix('+').map_or((migrated.as_str(), false), |k| (k, true));
         for key in keys.split('.') {
-            slot = slot
-                .as_mapping_mut()
-                .and_then(|map| map.get_mut(key))
-                .ok_or_else(|| format!("no option `{migrated}` in {FILE_NAME}"))?;
+            // the options where the path stops: the next step for a typo
+            let known: Vec<String> = slot
+                .as_mapping()
+                .map(|map| map.keys().filter_map(|k| k.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            slot = slot.as_mapping_mut().and_then(|map| map.get_mut(key)).ok_or_else(|| {
+                let next = match crate::util::nearest::closest(key, &known) {
+                    Some(near) => format!(". Did you mean `{near}`?"),
+                    None if known.is_empty() => String::new(),
+                    None => format!(". Options there: {}", known.join(", ")),
+                };
+                format!("no option `{migrated}` in {FILE_NAME}{next}")
+            })?;
         }
         match (append, slot, parsed) {
             (true, Value::Sequence(list), Value::Sequence(more)) => list.extend(more),
@@ -4842,6 +4851,16 @@ mod tests {
         assert!(!cfg.load.packages);
         assert!(!cfg.cache.index.auto);
         assert!(!cfg.cache.enabled);
+    }
+
+    /// Intuition: a typo in `--set` is fixed from the options where the path stops. Bug pinned:
+    /// `limits.memry` was answered with no option to try instead.
+    #[test]
+    fn set_names_the_options_where_an_unknown_path_stops() {
+        let e = Config::default().set("limits.memry", "1G").unwrap_err();
+        assert!(e.ends_with("Did you mean `memory`?"), "{e}");
+        let e = Config::default().set("limits.xyzzy", "1").unwrap_err();
+        assert!(e.contains("Options there:") && e.contains("memory"), "{e}");
     }
 
     fn write(dir: &Path, name: &str, text: &str) {
