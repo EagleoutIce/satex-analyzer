@@ -6832,13 +6832,15 @@ fn compile_only_this_frame() {
     assert_eq!(frames, [3, 10, 16], "{lenses}");
     let views = at(&mut server, &uri, "satex/view", 4, 3);
     let view = views.as_array().unwrap().iter().find(|v| v["plugin"] == "frame").expect("frame view").clone();
+    // the lens opens this view: one title for both, so a menu lists it once
+    assert_eq!(view["title"], "Compile only this frame", "{view}");
     assert_eq!(view["compile"]["label"], "frame1", "{view}");
     let out = applied(SLIDES, &uri, &view["compile"]["edit"], &[]);
     assert!(out.contains("\\includeonlyframes{frame1}\n\\begin{document}"), "{out}");
     assert!(out.contains("\\begin{frame}[label=frame1]{Steps}"), "{out}");
     let actions = at(&mut server, &uri, "textDocument/codeAction", 12, 5);
     let act = (actions.as_array().unwrap().iter())
-        .find(|a| a["title"].as_str().is_some_and(|t| t.starts_with("Compile only this frame")))
+        .find(|a| a["title"].as_str().is_some_and(|t| t.starts_with("Add \\includeonlyframes")))
         .unwrap_or_else(|| panic!("{actions}"))
         .clone();
     let out = applied(SLIDES, &uri, &act["edit"], &[]);
@@ -6847,7 +6849,7 @@ fn compile_only_this_frame() {
     // options without a label: one is added to them
     let actions = at(&mut server, &uri, "textDocument/codeAction", 17, 3);
     let act = (actions.as_array().unwrap().iter())
-        .find(|a| a["title"].as_str().is_some_and(|t| t.starts_with("Compile only this frame")))
+        .find(|a| a["title"].as_str().is_some_and(|t| t.starts_with("Add \\includeonlyframes")))
         .unwrap_or_else(|| panic!("{actions}"))
         .clone();
     let out = applied(SLIDES, &uri, &act["edit"], &[]);

@@ -74,11 +74,26 @@ pub fn bp(text: &str) -> Option<f64> {
     Some(n * per)
 }
 
-/// A number as written: no trailing zeros, at most two decimals.
+/// A length in bp as written: no trailing zeros, at most two decimals.
 pub fn num(x: f64) -> String {
-    let s = format!("{:.2}", (x * 100.0).round() / 100.0);
+    decimals(x, 2)
+}
+
+/// A factor or an angle as written: the five decimals a TeX length keeps (tex.web § 103), so
+/// `scale=0.004` is not written as 0.
+fn real(x: f64) -> String {
+    decimals(x, 5)
+}
+
+fn decimals(x: f64, n: usize) -> String {
+    let s = format!("{x:.n$}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
+}
+
+/// A number TeX could read: Rust's parser takes `nan` and `inf` too.
+fn finite(v: &str) -> Option<f64> {
+    v.trim().parse().ok().filter(|x: &f64| x.is_finite())
 }
 
 /// The `\includegraphics` at the start of `s` and the offset past it.
@@ -124,23 +139,23 @@ fn read(img: &mut Image) {
                 _ => img.unread.push(key.clone()),
             },
             "clip" => img.clip = v.is_empty() || v == "true",
-            "angle" => match v.trim().parse() {
-                Ok(a) => {
+            "angle" => match finite(v) {
+                Some(a) => {
                     img.angle = Some(a);
                     angle_at = Some(k);
                 }
-                Err(_) => img.unread.push(key.clone()),
+                None => img.unread.push(key.clone()),
             },
             "width" => img.width = Some(v.clone()),
             "height" => img.height = Some(v.clone()),
-            "scale" => match v.trim().parse() {
-                Ok(x) => img.scale = Some(x),
-                Err(_) => img.unread.push(key.clone()),
+            "scale" => match finite(v) {
+                Some(x) => img.scale = Some(x),
+                None => img.unread.push(key.clone()),
             },
             "keepaspectratio" => img.keepaspectratio = v.is_empty() || v == "true",
             "alt" => img.alt = Some(v.clone()),
-            "decodearray" => match v.split_whitespace().map(str::parse).collect::<Result<Vec<f64>, _>>() {
-                Ok(d) if !d.is_empty() && d.len() % 2 == 0 => img.decode = Some(d),
+            "decodearray" => match v.split_whitespace().map(finite).collect::<Option<Vec<f64>>>() {
+                Some(d) if !d.is_empty() && d.len() % 2 == 0 => img.decode = Some(d),
                 _ => img.unread.push(key.clone()),
             },
             _ => {}
@@ -178,11 +193,11 @@ pub fn options(img: &Image) -> Vec<(String, String)> {
                 img.clip && crop.is_some() || img.clip && img.unread.iter().any(|u| u == "trim" || u == "viewport"),
             ),
             "angle" if img.unread.iter().any(|u| u == "angle") => return None,
-            "angle" => img.angle.filter(|a| *a != 0.0).map(num),
+            "angle" => img.angle.filter(|a| *a != 0.0).map(real),
             "width" => img.width.clone().filter(|w| !w.trim().is_empty()),
             "height" => img.height.clone().filter(|w| !w.trim().is_empty()),
             "scale" if img.unread.iter().any(|u| u == "scale") => return None,
-            "scale" => img.scale.filter(|s| *s != 1.0).map(num),
+            "scale" => img.scale.filter(|s| *s != 1.0).map(real),
             "keepaspectratio" => flag(img.keepaspectratio && img.width.is_some() && img.height.is_some()),
             "alt" => img.alt.clone().filter(|a| !a.trim().is_empty()),
             "decodearray" if img.unread.iter().any(|u| u == "decodearray") => return None,
@@ -190,7 +205,7 @@ pub fn options(img: &Image) -> Vec<(String, String)> {
                 .decode
                 .as_ref()
                 .filter(|d| !d.is_empty())
-                .map(|d| d.iter().map(|x| num(*x)).collect::<Vec<_>>().join(" ")),
+                .map(|d| d.iter().map(|x| real(*x)).collect::<Vec<_>>().join(" ")),
             _ => return None,
         })
     };
@@ -201,8 +216,9 @@ pub fn options(img: &Image) -> Vec<(String, String)> {
             None => out.push((k.clone(), v.clone())),
             Some(Some(nv)) => {
                 // a flag stays as written (`clip`, `clip=true`), a crop in its units while it is the same
+                let write = if ["trim", "viewport"].contains(&k.as_str()) { num } else { real };
                 let same = |v: &str| {
-                    v.split_whitespace().map(|x| bp(x).map(num)).collect::<Option<Vec<_>>>().map(|l| l.join(" "))
+                    v.split_whitespace().map(|x| bp(x).map(write)).collect::<Option<Vec<_>>>().map(|l| l.join(" "))
                 };
                 let keep = (nv.is_empty() && (v.is_empty() || v == "true")) || same(v).is_some_and(|s| s == nv);
                 out.push((k.clone(), if keep { v.clone() } else { nv }));
@@ -310,6 +326,27 @@ mod tests {
         let mut fresh = parse("\\includegraphics{a.png}", None).unwrap().0;
         fresh.decode = Some(vec![0.2, 1.0, 0.0, 0.8, 0.0, 1.0]);
         assert_eq!(emit(&fresh), "\\includegraphics[decodearray=0.2 1 0 0.8 0 1]{a.png}");
+    }
+
+    /// A typed factor reaches the document as typed. Before, two decimals were kept: 0.004 became
+    /// `scale=0`, a figure of no size, and 0.333 to 0.334 was no change at all.
+    #[test]
+    fn a_small_scale_and_angle_keep_their_decimals() {
+        let mut img = round("\\includegraphics[angle=0.004, scale=0.333]{a}", None);
+        assert_eq!(emit(&img), "\\includegraphics[angle=0.004, scale=0.333]{a}");
+        (img.angle, img.scale) = (Some(-0.0375), Some(0.334));
+        assert_eq!(emit(&img), "\\includegraphics[angle=-0.0375, scale=0.334]{a}");
+        img.scale = Some(0.1 + 0.2);
+        assert_eq!(emit(&img), "\\includegraphics[angle=-0.0375, scale=0.3]{a}");
+    }
+
+    /// `nan` and `inf` are no numbers to TeX: kept as written, as a macro's value is.
+    #[test]
+    fn a_value_that_is_no_number_is_kept() {
+        let text = "\\includegraphics[angle=nan, scale=inf, decodearray=0 NaN]{a}";
+        let (img, _) = parse(text, None).unwrap();
+        assert_eq!((img.angle, img.scale, &img.decode), (None, None, &None));
+        assert_eq!(emit(&img), text);
     }
 
     #[test]

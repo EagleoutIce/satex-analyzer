@@ -31,7 +31,7 @@ impl TypePlugin for History {
         &[Ty::Cs]
     }
     fn features(&self) -> &'static [&'static str] {
-        &["actions", "view"]
+        &["actions", "view", "hover"]
     }
     fn enabled(&self, cfg: &TypePlugins) -> bool {
         cfg.history.enabled

@@ -32,7 +32,7 @@ impl TypePlugin for Tagged {
         &[]
     }
     fn features(&self) -> &'static [&'static str] {
-        &["lens", "manage"]
+        &["lens", "manage", "hover"]
     }
     fn enabled(&self, cfg: &TypePlugins) -> bool {
         cfg.tagging.enabled

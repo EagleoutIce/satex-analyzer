@@ -26,7 +26,7 @@ impl TypePlugin for Glossary {
         &[Ty::Key(KeyKind::Declared)]
     }
     fn features(&self) -> &'static [&'static str] {
-        &["complete", "view", "manage"]
+        &["complete", "view", "manage", "lens", "hover"]
     }
     fn enabled(&self, cfg: &TypePlugins) -> bool {
         cfg.glossary.enabled

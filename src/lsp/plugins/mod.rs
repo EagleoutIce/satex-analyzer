@@ -871,3 +871,30 @@ pub(super) fn field(cx: &Cx, name: &str, value: &str, from: usize, to: usize, te
     // the value is TeX in running text: the client refuses what breaks it (doc/site/dialogs.js `check`)
     json!({ "name": name, "value": value, "long": value.len() > 40, "check": ["tex"], "edit": edit_of(cx.path, vec![put(cx.doc, from, to, template)]) })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plugin with commands of its own (`opened_by`) shows a lens, a hover link and a manager for them, so it
+    /// lists all three: the wiki's support table and `satex query type-plugins` read the list. The glossary
+    /// left out its lens and its hover, tagging its hover.
+    #[test]
+    fn a_manager_with_commands_lists_its_lens_and_hover() {
+        for p in PLUGINS.iter().filter(|p| p.opened_by().is_some()) {
+            for f in ["lens", "hover", "manage"] {
+                assert!(p.features().contains(&f), "{} does not list {f}", p.name());
+            }
+        }
+    }
+
+    /// Every listed feature is one the support table knows, or it counts for no editor.
+    #[test]
+    fn every_listed_feature_is_rated() {
+        for (name, features) in plugin_features() {
+            for f in features.iter().filter(|f| !["reuse", "build"].contains(f)) {
+                assert!(RENDERS.iter().any(|(k, _)| k == f), "{name}: {f} is not in RENDERS");
+            }
+        }
+    }
+}

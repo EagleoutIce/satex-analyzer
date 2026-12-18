@@ -16,6 +16,8 @@ use serde_json::{Value as Json, json};
 pub(super) struct Frame;
 
 const COMMAND: &str = "includeonlyframes";
+/// The lens and the view it opens: one title, so a menu that lists both shows it once.
+const TITLE: &str = "Compile only this frame";
 
 impl TypePlugin for Frame {
     fn name(&self) -> &'static str {
@@ -38,23 +40,22 @@ impl TypePlugin for Frame {
     }
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {
         setup(cx.analysis, cx.doc, cx.path, cx.pos.line)
-            .map(|s| rewrite(cx, format!("Compile only this frame ({})", s.label), s.edits))
+            .map(|s| rewrite(cx, format!("Add \\{COMMAND}{{{}}}", s.label), s.edits))
             .into_iter()
             .collect()
     }
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
         let s = setup(cx.analysis, cx.doc, cx.path, cx.pos.line)?;
-        let title = format!("Compile only frame {}", s.label);
         let note = match s.added {
             true => format!("The frame has no label: `label={}` is added to its options.", s.label),
             false => format!("`\\{COMMAND}{{{}}}` before `\\begin{{document}}` leaves the other frames out.", s.label),
         };
         Some(json!({
-            "title": title,
+            "title": TITLE,
             "compile": { "engine": "pdflatex", "label": s.label, "lines": [s.lines.0, s.lines.1], "edit": edit_of(cx.path, s.edits.clone()) },
             "sections": [
                 { "kind": "text", "markdown": note },
-                { "kind": "actions", "items": [{ "title": title, "edits": s.edits }] },
+                { "kind": "actions", "items": [{ "title": TITLE, "edits": s.edits }] },
             ],
         }))
     }
@@ -68,7 +69,7 @@ impl TypePlugin for Frame {
             .map(|(b, _)| {
                 let at = super::super::handlers::to_lsp(doc, Pos::new(b.span.line, 1));
                 let command = Command {
-                    title: "Compile only this frame".into(),
+                    title: TITLE.into(),
                     command: "satex.openView".into(),
                     arguments: Some(vec![json!(uri.as_str()), json!(at), json!("frame")]),
                 };
