@@ -7,8 +7,36 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
-- `perf` **Typing beside long PDFs.** Pages out of view are skipped, so typing beside a long PDF lags less.
-- `perf` **Builds of long PDFs.** A finished build blocks the page less than half as long: only changed pages are read again.
+- `fix` **Failed builds.** When a build gave no PDF, an older PDF in the folder was shown as its result. [`58d7e08`](https://github.com/EagleoutIce/satex-analyzer/commit/58d7e08)
+- `fix` **Image dialog.** Small values were lost: `scale=0.004` was written as `scale=0`. [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833)
+- `fix` **Colored boxes.** Typeset showed a `\colorbox` as a black block after its text. [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f)
+- `fix` **Frame menu.** "Compile only this frame" was listed twice. [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833)
+- `fix` **Menu titles.** Two entries read "Edit new tree…" and "Edit compile only frame 3…". [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833)
+- `fix` **Lost focus.** The file tree and the tabs lost the keyboard focus whenever new findings arrived. [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f)
+- `fix` **Console.** Typing `constructor` raised an error, and `compile`, `new`, `updates` and `gui` were offered though they cannot run there. [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f)
+- `fix` **Console hover.** `satex cache build` was explained as `satex build`. [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f)
+- `perf` **Typing beside long PDFs.** Pages out of view are skipped, so typing beside a long PDF lags less. [`8a495d6`](https://github.com/EagleoutIce/satex-analyzer/commit/8a495d6)
+- `perf` **Builds of long PDFs.** A finished build blocks the page less than half as long: only changed pages are read again. [`d25eeb6`](https://github.com/EagleoutIce/satex-analyzer/commit/d25eeb6)
+
+### Command line
+
+- `fix` **Empty queries.** `satex query` and `satex trace` printed nothing at all when they found nothing. [`a0abf12`](https://github.com/EagleoutIce/satex-analyzer/commit/a0abf12)
+
+### VS Code
+
+- `fix` **Hover links.** "Manage bibliography…", "Definition history…" and "Page layout…" in a hover did nothing. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
+- `fix` **Missing packages.** A widget used in an `\input` file did not load the package its code needs. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
+- `fix` **Managers.** A click on a listed use did nothing, and a new index term was not inserted. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
+- `fix` **Stale widgets.** A widget left open while you typed wrote its edit to the wrong place. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
+- `fix` **Light bulb.** Widgets were listed twice, and a busy server held back the quick fixes. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
+- `fix` **Unsaved files.** Compile and trace read the files on disk without the unsaved changes. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
+- `fix` **Silent commands.** Commands did nothing when the server was missing or a build failed. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
+- `feat` **Accessibility manager.** `satex: Manage…` and `satex: Open Widget…` open it. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
+
+### IntelliJ
+
+- `fix` **Settings.** A new path or memory limit only took effect after restarting the IDE. [`23ff7d0`](https://github.com/EagleoutIce/satex-analyzer/commit/23ff7d0)
+- `feat` **Threads.** The settings limit the server's threads, 2 by default. [`23ff7d0`](https://github.com/EagleoutIce/satex-analyzer/commit/23ff7d0)
 
 ## v0.2.10 (2026-12-17)
 - `perf` **Measured.** Against 0.2.9: 19% less CPU, edits build 1.4× as fast as with latexmk, 8% less time than 0.2.8.
@@ -314,7 +342,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Release steps.** Release steps are repeatable and honest.
 - `fix` **Wrong settings.** A `satex.yaml` setting of the wrong type is named and dropped alone.
 - `fix` **Small memory limits.** A memory limit too small to run is a sentence.
-- `fix` **Missing TeX.** `satex compile` without TeX on the PATH says so.
+- `fix` **Missing TeX.** `satex compile` without TeX on the PATH reports that TeX is missing.
 - `fix` **Cache details.** `satex cache show NAME` of an uncached package names only that package.
 - `fix` **Clear output.** The inspection commands print what they mean.
 - `fix` **Spaces in names.** A document with a space in its file name no longer raises "Missing \begin{document}".
@@ -724,7 +752,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 - `fix` **First package.** A package a fix loads goes right after `\documentclass` when there is none yet.
 - `fix` **Lone packages.** A package analyzed alone is read like a loaded one.
-- `fix` **Recursion findings.** No "recursion that never stops" where the texts do not say so.
+- `fix` **Recursion findings.** No "recursion that never stops" for recursion that ends.
 - `fix` **Private names.** A library's private name is used where a text names it.
 - `fix` **Package findings.** Package and class files get no document-only findings.
 - `fix` **Dead definitions.** No dead-definition for a definition `\meaning` reads or an empty declaration.
@@ -850,7 +878,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Frozen templates.** `satex new` freezes the provider's fetched files.
 - `fix` **Run verdict.** The verdict names where the run gave up.
 - `fix` **Input rule.** An empty stdin reads the folder's root documents.
-- `fix` **Unknown filters.** A lint filter on a field no finding has says so.
+- `fix` **Unknown filters.** A lint filter on an unknown field is reported.
 - `fix` **Flags and config.** `--format` is checked everywhere.
 - `fix` **Column numbers.** Under pdfTeX a column counts bytes.
 - `fix` **Line and column.** CSV and Markdown findings carry line and column.
@@ -997,7 +1025,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Joined conditionals.** No false loops after a joined `\fi`. [`0da79ed`](https://github.com/EagleoutIce/satex-analyzer/commit/0da79ed) [`71c673d`](https://github.com/EagleoutIce/satex-analyzer/commit/71c673d)
 - `fix` **Typed numbers.** Numbers keep their type through pgfmath, and copies of one number compare equal. [`4536f7f`](https://github.com/EagleoutIce/satex-analyzer/commit/4536f7f) [`cde8a60`](https://github.com/EagleoutIce/satex-analyzer/commit/cde8a60) [`4084ec7`](https://github.com/EagleoutIce/satex-analyzer/commit/4084ec7)
 - `fix` **Float lists.** Float lists keep their names, and scans over unknown text no longer end paths early. [`29bd2bb`](https://github.com/EagleoutIce/satex-analyzer/commit/29bd2bb) [`93e8242`](https://github.com/EagleoutIce/satex-analyzer/commit/93e8242) [`9336d57`](https://github.com/EagleoutIce/satex-analyzer/commit/9336d57) [`601f0a7`](https://github.com/EagleoutIce/satex-analyzer/commit/601f0a7)
-- `fix` **Fallback runs.** A build that falls back to an earlier run says so in its report. [`57a6b6b`](https://github.com/EagleoutIce/satex-analyzer/commit/57a6b6b)
+- `fix` **Fallback runs.** The report names a build that fell back to an earlier run. [`57a6b6b`](https://github.com/EagleoutIce/satex-analyzer/commit/57a6b6b)
 - `fix` **Number parsers.** Number parsers on unknown values finish.
 - `fix` **Quantity errors.** No false pgfmath errors around siunitx `\qty`. [`da70671`](https://github.com/EagleoutIce/satex-analyzer/commit/da70671)
 - `fix` **Impossible branches.** No crash when every branch of a choice is ruled out. [`bf50fd5`](https://github.com/EagleoutIce/satex-analyzer/commit/bf50fd5)
