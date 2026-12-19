@@ -1,6 +1,6 @@
 # Changelog
 
-Newest first, fixes first in each group. Every entry has a badge: `feat` a feature, `fix` a bug fix, `perf` speed, `docs` documentation.
+Every entry has a badge: `feat` a feature, `fix` a bug fix, `perf` speed, `docs` documentation.
 An entry that matters only on some TeX Live versions has a second badge naming them, such as `TL 2019` or `TL ≤ 2022`.
 
 ## Unreleased
