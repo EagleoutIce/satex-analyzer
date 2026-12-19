@@ -618,6 +618,13 @@ declare global {
    * running text at its paragraph's last character). Null for a mark where no paragraph is. */
   function insertSpot(text: string, t: InsTarget, flow: boolean, float = false): { at: number; mode: InsMode } | null {
     if (t.caret != null) {
+      // behind `\end{document}` TeX reads nothing, and the preamble sets no block: the body's end or its start
+      const code = blank(text), begin = /\\begin\s*\{document\}/.exec(code), end = code.search(/\\end\s*\{document\}/);
+      if (end >= 0 && t.caret > end) {
+        const last = text.slice(0, end).trimEnd().length;
+        return flow ? null : { at: last, mode: 'after' };
+      }
+      if (begin && !flow && t.caret < begin.index + begin[0].length) return { at: lineEnd(text, begin.index), mode: 'after' };
       // a block never splits a group (a macro's argument, `\greet{wo|rld}`) nor stands in a box: it goes after the
       // line the group or box closes on; a box in a group and a group in a box, each left in turn
       let out = t.caret;

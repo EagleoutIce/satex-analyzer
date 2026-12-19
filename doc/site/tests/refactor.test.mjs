@@ -235,6 +235,19 @@ test('insert: figures in a float, one edit, no load of their own', () => {
   assert.ok(paired(pic.out));
 });
 
+// Intuition: nothing behind `\end{document}` is typeset and the preamble sets no block, yet a fresh text leaves the caret
+// at the file's end. Pins a table written there, unseen in the PDF and with no widget opened.
+test('insert: the caret outside the body writes inside it', () => {
+  const end = insert(DOC, 'table', { caret: DOC.length }).out;
+  assert.match(end, /Second one\.\n\n\\begin\{table\}[^]*\\end\{table\}\n\\end\{document\}\n$/);
+  const start = insert(DOC, 'itemize', { caret: DOC.indexOf('graphicx') }).out;
+  assert.match(start, /\\begin\{document\}\n\n\\begin\{itemize\}[^]*\\end\{itemize\}\n\n\\section\{Intro\}/);
+  assert.equal(R.insertSpot(DOC, { caret: DOC.length }, true), null, 'a mark needs a paragraph');
+  assert.deepEqual(R.insertSpot('a part\n', { caret: 6 }, false), { at: 6, mode: 'caret' }, 'a file with no document environment');
+  const noted = DOC.replace('Second one.', '% \\end{document}\nSecond one.'), at = noted.indexOf('Second one.') + 11;
+  assert.deepEqual(R.insertSpot(noted, { caret: at }, false), { at, mode: 'caret' }, 'one in a comment ends nothing');
+});
+
 // Intuition: a blank place between paragraphs (PE.blankPlace's offset) takes blocks only; a mark of the running text
 // (footnote, citation) needs a paragraph. Pins a footnote written into empty space between paragraphs.
 test('insert: blank place takes blocks, marks need a paragraph', () => {
