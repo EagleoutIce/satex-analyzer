@@ -7,6 +7,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Page layout dialog.** Changing one margin rewrote all of them and dropped options like `includefoot`. [`d716bd4`](https://github.com/EagleoutIce/satex-analyzer/commit/d716bd4)
+- `fix` **Colour dialog.** It showed colours with an umlaut in their name as grey and changed `rgb` definitions to `HTML` when nothing was edited. [`d716bd4`](https://github.com/EagleoutIce/satex-analyzer/commit/d716bd4) [`48aeebe`](https://github.com/EagleoutIce/satex-analyzer/commit/48aeebe)
 - `fix` **Keys in the PDF.** The arrow keys got stuck at `\%` and other escaped characters, and dragged nodes with an `inner sep` or a minimum size landed in the wrong place. [`b78fbfd`](https://github.com/EagleoutIce/satex-analyzer/commit/b78fbfd)
 - `fix` **Files.** A renamed file kept its old name in some commands, a deleted example file came back on reload, and a running build could not be stopped. [`b78fbfd`](https://github.com/EagleoutIce/satex-analyzer/commit/b78fbfd)
 - `fix` **Build results.** An older PDF shown after a failed build was not marked as old, and a finished PDF build could hang for minutes. [`58d7e08`](https://github.com/EagleoutIce/satex-analyzer/commit/58d7e08) [`2393998`](https://github.com/EagleoutIce/satex-analyzer/commit/2393998)
@@ -28,6 +30,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Lua errors.** `satex compile` did not list errors of Lua code in a LuaLaTeX build. [`412bdcf`](https://github.com/EagleoutIce/satex-analyzer/commit/412bdcf)
+- `fix` **Settings.** Values outside their documented range, such as `unit: furlong`, were accepted without a warning. [`7ea03cf`](https://github.com/EagleoutIce/satex-analyzer/commit/7ea03cf)
 - `fix` **Formats after an update.** A prepared format of another TeX Live version made `satex compile` end without a PDF. [`1bdd38b`](https://github.com/EagleoutIce/satex-analyzer/commit/1bdd38b)
 - `fix` **Piped documents.** `satex lint -f -` missed errors that the same text gave as a file. [`5d8aff4`](https://github.com/EagleoutIce/satex-analyzer/commit/5d8aff4)
 - `fix` **Number errors.** Register numbers, category codes and character codes out of their range were not reported. [`5bfff68`](https://github.com/EagleoutIce/satex-analyzer/commit/5bfff68)
