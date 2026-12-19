@@ -15,12 +15,30 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Lost focus.** The file tree and the tabs lost the keyboard focus whenever new findings arrived. [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f)
 - `fix` **Console.** Typing `constructor` raised an error, and `compile`, `new`, `updates` and `gui` were offered though they cannot run there. [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f)
 - `fix` **Console hover.** `satex cache build` was explained as `satex build`. [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f)
+- `fix` **Contents lines.** A click on a contents line in Typeset went to `\tableofcontents` instead of the heading. [`9618b0b`](https://github.com/EagleoutIce/satex-analyzer/commit/9618b0b)
+- `fix` **List margins.** Typeset drew list items without their left margin. [`7db3e1c`](https://github.com/EagleoutIce/satex-analyzer/commit/7db3e1c)
+- `fix` **Lost letters.** Typeset dropped `\ss`, `\ae`, `\oe` and `\o` in the default encoding, and showed `\textendash` as `{`. [`7db3e1c`](https://github.com/EagleoutIce/satex-analyzer/commit/7db3e1c)
+- `fix` **Turned pictures.** The drawing editor ignored `rotate`, `xscale`, `yscale`, `x` and `y`, so a drag wrote wrong coordinates. [`5764e4e`](https://github.com/EagleoutIce/satex-analyzer/commit/5764e4e)
 - `perf` **Typing beside long PDFs.** Pages out of view are skipped, so typing beside a long PDF lags less. [`8a495d6`](https://github.com/EagleoutIce/satex-analyzer/commit/8a495d6)
 - `perf` **Builds of long PDFs.** A finished build blocks the page less than half as long: only changed pages are read again. [`d25eeb6`](https://github.com/EagleoutIce/satex-analyzer/commit/d25eeb6)
 
 ### Command line
 
 - `fix` **Empty queries.** `satex query` and `satex trace` printed nothing at all when they found nothing. [`a0abf12`](https://github.com/EagleoutIce/satex-analyzer/commit/a0abf12)
+- `fix` **Install failures.** `satex install --format json` exited 0 when a package failed to install. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `fix` **Install names.** `satex install` with an unknown name claimed every package was installed. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `fix` **Report files.** `satex lint --output` exited 0 when a file could not be written, and did not create its folder. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `fix` **Threads.** `--threads 0` meant one thread instead of as many as fit. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `fix` **Zsh completion.** `satex completions install` ignored `ZDOTDIR`. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `feat` **Option typos.** An unknown `--set` option names the nearest one. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `feat` **Summary environment.** `satex summary --format json` contains the environment. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+
+### Editors
+
+- `fix` **Umlauts and emoji.** Links, color swatches and completions were shifted on lines with umlauts or emoji. [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
+- `fix` **Signature help.** Nothing was shown with the cursor right before a closing brace. [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
+- `fix` **Inline file.** Inlining an `\include` or `\subfile` changed the document. [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
+- `perf` **Managers.** Hovers and code lenses no longer build the whole bibliography or index manager just to offer a link. [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
 
 ### VS Code
 
@@ -37,6 +55,11 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 - `fix` **Settings.** A new path or memory limit only took effect after restarting the IDE. [`23ff7d0`](https://github.com/EagleoutIce/satex-analyzer/commit/23ff7d0)
 - `feat` **Threads.** The settings limit the server's threads, 2 by default. [`23ff7d0`](https://github.com/EagleoutIce/satex-analyzer/commit/23ff7d0)
+
+### Benchmarks
+
+- `fix` **Slow measurement.** Published times were up to 45% too high: the benchmark switched on counters that normal runs do not use. [`9aa0de1`](https://github.com/EagleoutIce/satex-analyzer/commit/9aa0de1)
+- `perf` **Package index.** Documents with different packages no longer rebuild each other's index of package contents. [`3c27ddf`](https://github.com/EagleoutIce/satex-analyzer/commit/3c27ddf)
 
 ## v0.2.10 (2026-12-17)
 - `perf` **Measured.** Against 0.2.9: 19% less CPU, edits build 1.4× as fast as with latexmk, 8% less time than 0.2.8.
