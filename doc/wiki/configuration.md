@@ -174,6 +174,11 @@ conventions:  # how TeX is usually written, where the text alone does not say
     unit: cm  # the unit of a new TikZ coordinate, column width or margin: cm, mm, pt, in or bp
       #! affects: output
       #! example: `unit: mm`
+      #! option: cm: centimetres
+      #! option: mm: millimetres
+      #! option: pt: TeX points, 72.27 to the inch
+      #! option: in: inches
+      #! option: bp: big points, 72 to the inch
     decimals: 1  # the decimals such a length is written with
       #! affects: output
   lines:  # how long a source line is
@@ -1194,6 +1199,9 @@ playground:  # what only the web playground reads
   math_inline: \(  # the inline math delimiters typing into the PDF or Typeset view writes: \( (LaTeX's), $, or auto (the document's most used)
     #! affects: output
     #! example: `math_inline: $` types `$x$`, `math_inline: auto` the document's most used
+    #! option: \(: LaTeX's own
+    #! option: $: TeX's own
+    #! option: auto: the ones the document uses most
   smart_scripts: true  # typing `_` or `^` into math in the PDF or Typeset view opens a group a space or operator closes
     #! affects: output
     #! example: `x_42` types `x_{42}`

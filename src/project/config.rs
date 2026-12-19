@@ -4114,7 +4114,7 @@ impl Config {
             (false, slot, parsed) => *slot = parsed,
         }
         let source = self.source.take();
-        *self = serde_yaml_ng::from_value(tree).map_err(|e| format!("{migrated}: {e}"))?;
+        *self = read_checked(tree).map_err(|e| format!("{migrated}: {e}"))?;
         self.source = source;
         Ok(())
     }
@@ -4206,7 +4206,7 @@ impl Config {
         let mut value = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
         merge_value(&mut value, &incoming);
         let source = self.source.take();
-        *self = serde_yaml_ng::from_value(value).map_err(|e| format!("{}: {e}", path.display()))?;
+        *self = read_checked(value).map_err(|e| format!("{}: {e}", path.display()))?;
         self.source = source.or_else(|| Some(path.to_path_buf()));
         Ok(())
     }
@@ -4397,7 +4397,7 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
     let fits = |incoming: &serde_yaml_ng::Value| {
         let mut candidate = base.clone();
         merge_value(&mut candidate, incoming);
-        serde_yaml_ng::from_value::<Config>(candidate.clone()).map(|_| candidate).map_err(|e| e.to_string())
+        read_checked(candidate.clone()).map(|_| candidate)
     };
     // An unknown (or removed) key is dropped with a warning naming it; the
     // rest of the file applies.
@@ -4552,6 +4552,37 @@ struct Documented {
     options: Vec<(String, String)>,
 }
 
+/// The config `tree` holds, each value within the `#! range:` and among the `#! option:`s the reference `satex.yaml`
+/// gives its key: what the reference promises is what loads. `Err` says what the first other value must be.
+fn read_checked(tree: serde_yaml_ng::Value) -> Result<Config, String> {
+    use serde_yaml_ng::Value;
+    static BOUNDS: std::sync::LazyLock<Vec<(String, Documented)>> = std::sync::LazyLock::new(|| {
+        let about = documented_keys(include_str!("../../satex.yaml"));
+        let mut bounds: Vec<_> =
+            about.into_iter().filter(|(_, d)| d.range.is_some() || !d.options.is_empty()).collect();
+        bounds.sort_by(|a, b| a.0.cmp(&b.0));
+        bounds
+    });
+    let config: Config = serde_yaml_ng::from_value(tree).map_err(|e| e.to_string())?;
+    // a value's own spelling, whichever of them was read
+    let read = serde_yaml_ng::to_value(&config).map_err(|e| e.to_string())?;
+    for (path, doc) in BOUNDS.iter() {
+        let Some(value) = path.split('.').try_fold(&read, |v, key| v.get(key)) else { continue };
+        if let (Some((lo, hi)), Some(n)) = (doc.range, value.as_f64())
+            && !(lo..=hi).contains(&n)
+        {
+            return Err(format!("{n} is outside {lo} to {hi}"));
+        }
+        let items = value.as_sequence().map_or(std::slice::from_ref(value), Vec::as_slice);
+        let other = items.iter().filter_map(Value::as_str).find(|v| !doc.options.iter().any(|(o, _)| o == v));
+        if let Some(other) = other.filter(|_| !doc.options.is_empty()) {
+            let names: Vec<&str> = doc.options.iter().map(|(o, _)| o.as_str()).collect();
+            return Err(format!("`{other}` is none of {}", names.join(", ")));
+        }
+    }
+    Ok(config)
+}
+
 fn documented_keys(documented: &str) -> std::collections::HashMap<String, Documented> {
     let mut about: std::collections::HashMap<String, Documented> = Default::default();
     let (mut path, mut last): (Vec<(usize, String)>, Option<String>) = (Vec::new(), None);
@@ -4687,6 +4718,9 @@ pub fn schema(documented: &str) -> serde_json::Value {
                 }
                 out["items"]["enumDescriptions"] = json!(descriptions);
             } else {
+                if out["enum"].is_null() {
+                    out["enum"] = json!(names);
+                }
                 out["enumDescriptions"] = json!(descriptions);
             }
         }
@@ -4903,6 +4937,31 @@ mod tests {
         assert!(e.ends_with("Did you mean `memory`?"), "{e}");
         let e = Config::default().set("limits.xyzzy", "1").unwrap_err();
         assert!(e.contains("Options there:") && e.contains("memory"), "{e}");
+    }
+
+    /// Intuition: a range or a list of values in the reference is what a setting takes, in a file and in `--set`. Pins
+    /// `ligature: 11`, `unit: furlong` and `math_inline: bogus`, all read without a word.
+    #[test]
+    fn a_value_outside_its_documented_range_is_refused() {
+        let checked = |c: &Config| read_checked(serde_yaml_ng::to_value(c).unwrap());
+        assert!(checked(&Config::default()).is_ok(), "{:?}", checked(&Config::default()).err());
+        for (key, bad, good) in [
+            ("conventions.quotes.ligature", "11", "4"),
+            ("conventions.lengths.unit", "furlong", "mm"),
+            ("playground.math_inline", "bogus", "$"),
+            ("playground.typeset_layers", "[boxes, nope]", "[boxes]"),
+        ] {
+            let e = Config::default().set(key, bad).unwrap_err();
+            assert!(e.starts_with(key) && (e.contains("outside") || e.contains("none of")), "{e}");
+            Config::default().set(key, good).unwrap();
+        }
+        // in a file the one setting is left out, the rest applies
+        let dir = std::env::temp_dir().join("satex-config-range-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        write(&dir, "satex.yaml", "conventions:\n  quotes:\n    ligature: 11\n  lengths:\n    unit: mm\n");
+        let (cfg, _) = Config::discover_layers(&dir);
+        assert_eq!((cfg.conventions.quotes.ligature, cfg.conventions.lengths.unit.as_str()), (3, "mm"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn write(dir: &Path, name: &str, text: &str) {

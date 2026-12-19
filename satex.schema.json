@@ -207,6 +207,11 @@
         "background": {
           "default": "ask",
           "description": "prepare kernels and packages in a background process: ask, yes or no. Only your own config sets it. Unset: ask once",
+          "enum": [
+            "ask",
+            "yes",
+            "no"
+          ],
           "enumDescriptions": [
             "ask once, on the first run in a terminal or in the editor",
             "prepare caches in a low-priority background process",
@@ -1383,6 +1388,20 @@
             "unit": {
               "default": "cm",
               "description": "the unit of a new TikZ coordinate, column width or margin: cm, mm, pt, in or bp",
+              "enum": [
+                "cm",
+                "mm",
+                "pt",
+                "in",
+                "bp"
+              ],
+              "enumDescriptions": [
+                "centimetres",
+                "millimetres",
+                "TeX points, 72.27 to the inch",
+                "inches",
+                "big points, 72 to the inch"
+              ],
               "type": "string",
               "x-affects": [
                 "output"
@@ -6373,6 +6392,11 @@
             "scope": {
               "default": "both",
               "description": "where to look",
+              "enum": [
+                "body",
+                "preamble",
+                "both"
+              ],
               "enumDescriptions": [
                 "after \\begin{document}",
                 "before it, and the document's own packages",
@@ -7945,6 +7969,16 @@
         "math_inline": {
           "default": "\\(",
           "description": "the inline math delimiters typing into the PDF or Typeset view writes: \\( (LaTeX's), $, or auto (the document's most used)",
+          "enum": [
+            "\\(",
+            "$",
+            "auto"
+          ],
+          "enumDescriptions": [
+            "LaTeX's own",
+            "TeX's own",
+            "the ones the document uses most"
+          ],
           "type": "string",
           "x-affects": [
             "output"
@@ -7954,6 +7988,11 @@
         "pdf_zoom": {
           "default": "actual",
           "description": "the PDF's zoom when no zoom was chosen before",
+          "enum": [
+            "width",
+            "page",
+            "actual"
+          ],
           "enumDescriptions": [
             "the page as wide as the pane",
             "the whole page in view",
@@ -8038,6 +8077,11 @@
         "theme": {
           "default": "site",
           "description": "the editor's colors",
+          "enum": [
+            "site",
+            "light",
+            "dark"
+          ],
           "enumDescriptions": [
             "as the site, light or dark",
             "always light",
