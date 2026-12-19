@@ -49,12 +49,21 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Report files.** `satex lint --output` exited 0 when a file could not be written, and did not create its folder. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `fix` **Threads.** `--threads 0` meant one thread instead of as many as fit. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `fix` **Zsh completion.** `satex completions install` ignored `ZDOTDIR`. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `fix` **ConTeXt builds.** `satex compile` ran pdflatex on ConTeXt documents. [`514ba79`](https://github.com/EagleoutIce/satex-analyzer/commit/514ba79)
+- `fix` **ConTeXt findings.** Lua and MetaPost code got typography findings, and project files were read as LaTeX. [`514ba79`](https://github.com/EagleoutIce/satex-analyzer/commit/514ba79)
+- `fix` **Wrong branch.** A macro called again with another letter could be given the result of its earlier calls. [`ced230f`](https://github.com/EagleoutIce/satex-analyzer/commit/ced230f)
+- `fix` **Expansion limit.** Text cut at `limits.expansion_tokens` counted as complete, and its rest ran as code. [`97d7903`](https://github.com/EagleoutIce/satex-analyzer/commit/97d7903)
+- `fix` **Undefined names.** An undefined command inside a number or a test ended the reading too early. [`97d7903`](https://github.com/EagleoutIce/satex-analyzer/commit/97d7903)
 - `feat` **Option typos.** An unknown `--set` option names the nearest one. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `feat` **Shorter output.** The output no longer explains which `satex` command to run next. [`b9643b5`](https://github.com/EagleoutIce/satex-analyzer/commit/b9643b5)
 - `feat` **Summary environment.** `satex summary --format json` contains the environment. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `perf` **Macro calls.** A macro called in the document text takes 19 to 38 % less work. [`9d8ccda`](https://github.com/EagleoutIce/satex-analyzer/commit/9d8ccda)
+- `perf` **Built names.** A `\csname` inside another takes 27 % less work. [`e073a5d`](https://github.com/EagleoutIce/satex-analyzer/commit/e073a5d)
 
 ### Editors
 
+- `fix` **Jumps in packages.** A jump from an opened package or `latex.ltx` found nothing at first, or took minutes. [`759c4f6`](https://github.com/EagleoutIce/satex-analyzer/commit/759c4f6)
+- `fix` **ConTeXt hover.** Commands were explained as LaTeX's. [`514ba79`](https://github.com/EagleoutIce/satex-analyzer/commit/514ba79)
 - `fix` **Umlauts and emoji.** Links, color swatches and completions were shifted on lines with umlauts or emoji. [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
 - `fix` **Signature help.** Nothing was shown with the cursor right before a closing brace. [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
 - `fix` **Inline file.** Inlining an `\include` or `\subfile` changed the document. [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
