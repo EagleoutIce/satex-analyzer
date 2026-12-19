@@ -520,7 +520,9 @@ impl<'a> Machine<'a> {
             asked.resize(UNWRITTEN, None);
         }
         let at = (Rc::as_ptr(m) as u64 >> 4) ^ u64::from(sym.0) << 7 ^ u64::from(span.line) << 3 ^ u64::from(span.col);
-        let slot = &mut asked[at.wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize >> (64 - UNWRITTEN.trailing_zeros())];
+        // shifted before it is narrowed: `usize` has 32 bits in the browser
+        let at = at.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - UNWRITTEN.trailing_zeros());
+        let slot = &mut asked[at as usize];
         if slot.as_ref().is_some_and(|(body, s, at)| Rc::ptr_eq(body, m) && (*s, *at) == (sym, span)) {
             return;
         }
