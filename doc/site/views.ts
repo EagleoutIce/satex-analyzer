@@ -1079,8 +1079,11 @@ const satexViews = (() => {
     for (let k = 0; k < nodes.length; k++) for (const e of dag) rank.set(e.to, Math.max(rank.get(e.to)!, rank.get(e.from)! + 1));
     const per = new Map<number, MNode[]>();
     for (const n of nodes) per.set(rank.get(n.name)!, [...(per.get(rank.get(n.name)!) ?? []), n]);
+    // boxes side by side are as far apart as the widest label needs (a letter about 0.19cm, the box's inner sep, a gap)
+    const widest = Math.max(0, ...nodes.map((n) => Math.max(...(n.label || n.name).split('\\\\').map((l) => plain(l).length)))) * 0.19 + 1, sideways = dir === 'LR' || dir === 'RL';
+    const [high, wide] = sideways ? [spacing, Math.max(spacing, widest)] : [Math.max(spacing, widest), spacing];
     for (const [r, row] of per) row.forEach((n, i) => {
-      const across = (i - (row.length - 1) / 2) * spacing, along = r * spacing;
+      const across = (i - (row.length - 1) / 2) * high, along = r * wide;
       [n.x, n.y] = ({ TD: [across, -along], BT: [across, along], LR: [along, -across], RL: [-along, -across] } as Record<string, [number, number]>)[dir] ?? [across, -along];
     });
     return nodes;
@@ -1390,8 +1393,10 @@ const satexViews = (() => {
     const own = () => live().flatMap((i) => (i.type === 'node' ? [i] : i.type === 'matrix' ? i.cells!.filter((c) => !c.deleted) : []));
     const said = new Map<string, string>(state.items.flatMap((i) => i.cells ?? [i]).filter((i) => i.name).map((i): [string, string] => [i.name, i.label]));
     const mats = () => new Set(live().filter((i) => i.type === 'matrix').map((m) => m.name));
+    // the names of statements deleted here: the last run still has their nodes
+    const gone = () => new Set(state.items.filter((i) => i.deleted && i.type === 'node').map((i) => i.name));
     // the nodes the run made that no statement here edits: read-only where the run placed them
-    const fixed = () => [...run.values()].filter((n) => n.x != null && !mats().has(n.name) && !own().some((o) => o.name === n.name)) as Item[];
+    const fixed = () => [...run.values()].filter((n) => n.x != null && !gone().has(n.name) && !mats().has(n.name) && !own().some((o) => o.name === n.name)) as Item[];
     const nodes = (): Item[] => [...own(), ...fixed().map((n) => ({ ...n, fixed: true, label: said.get(n.name) ?? n.name }))];
     const touch = (n: Item) => { n.dirty = true; if (n.parent) n.parent.dirty = true; };
     const lookOf = (n: Item) => [...style, ...expand(n.opts ?? [])];

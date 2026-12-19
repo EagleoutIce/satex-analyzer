@@ -245,6 +245,13 @@ test("the canvas's model beyond nodes and arrows (views.js `drawing`)", async ()
   const rep = D.parse('\n  \\node (s) at (0,0) {Old};\n  \\draw (0,0) -- (1,1);\n');
   D.importMermaid(rep, 'graph TD\n  s[New] --> t[T]', 2, true);
   assert.deepEqual(D.parse(D.emit(rep)).items.map((i) => i.type), ['code', 'node', 'node', 'edge'], 'the path stays, the old node goes');
+  // boxes of one row clear each other, whatever their labels (tester, 2026-12-19: two boxes overlapped)
+  for (const dir of ['TD', 'LR']) {
+    const far = { items: [], tail: '\n' };
+    D.importMermaid(far, `graph ${dir}\n  A[Start here] --> B[Second long node]\n  A --> C[Third long node]`, 2);
+    const [a, b, c] = ['A', 'B', 'C'].map((n) => far.items.find((i) => i.name === n));
+    assert.ok(dir === 'TD' ? Math.abs(b.x - c.x) > 3.5 && a.y - b.y === 2 : b.x - a.x > 3.5 && Math.abs(b.y - c.y) === 2, `${dir}: ${[a, b, c].map((n) => [n.x, n.y])}`);
+  }
 
   // 6. a relative node dragged: the smallest edit of its placement
   const size = () => [1, 0.6];
