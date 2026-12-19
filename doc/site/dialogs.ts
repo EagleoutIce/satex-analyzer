@@ -177,7 +177,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
 /* the selection's floating bar */
 /* the selection's tools: a row of their own above the grid, never over its cells */
 .sd-selbar { position: sticky; left: 0; z-index: 5; display: flex; width: max-content; max-width: 100%; flex-wrap: wrap; margin: 0 0 .4rem; gap: .15rem; align-items: center; padding: .2rem; background: var(--c-bg); border: 1px solid var(--c-border); border-radius: 10px; box-shadow: 0 8px 24px -8px rgb(0 0 0 / .3); transition: opacity .12s, transform .12s var(--ease); white-space: nowrap; }
-.sd-selbar[hidden] { display: flex; opacity: 0; transform: translateY(4px); pointer-events: none; }
+/* hidden it keeps its height: !important over the page's own [hidden] rule */
+.sd-selbar[hidden] { display: flex !important; visibility: hidden; opacity: 0; transform: translateY(4px); pointer-events: none; }
 .sd-selbar svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .sd-selbar .sd-sep { width: 1px; align-self: stretch; background: var(--c-border); margin: .1rem .15rem; }
 /* the typeset preview: as LaTeX sets the table */
@@ -682,6 +683,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     // the options shown, each with its index in all of them
     const rowsNow = () => get().map((o, i) => ({ o, i })).filter(({ o }) => !skip(o));
     const put = (i: number, text: string | null) => { const l = [...get()]; if (text == null) l.splice(i, 1); else l[i] = text; set(l); };
+    const near = (i: number, d: number) => { const rows = rowsNow(); return rows[rows.findIndex((r) => r.i === i) + d]!.i; };
     const swap = (i: number, j: number) => { const l = [...get()]; [l[i], l[j]] = [l[j], l[i]]; set(l); commit(); draw(); };
     const input = (value: string | null | undefined, attrs: Record<string, any>, on: (v: string, e: HTMLInputElement) => void) => {
       const e = h('input', { class: 'tv-input', value: value ?? '', spellcheck: 'false', ...attrs });
@@ -727,8 +729,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const val = h('div', { class: 'sd-prop-val' }, widget(k, v, (nv: string | null) => { put(i, keyText(k, nv)); }));
       return h('div', { class: 'sd-prop', 'data-key': k }, h('code', { title: o }, k), val,
         h('span', { class: 'sd-prop-btns' },
-          btn('↑', `Move ${k} up`, () => swap(i, prev!), prev == null),
-          btn('↓', `Move ${k} down`, () => swap(i, next!), next == null),
+          btn('↑', `Move ${k} up`, () => swap(i, near(i, -1)), prev == null),
+          btn('↓', `Move ${k} down`, () => swap(i, near(i, 1)), next == null),
           btn('×', `Remove ${k}`, () => { put(i, null); commit(); draw(); })));
     }
     // a key added that needs a value first: written with its first value, among the others once the row loses focus
@@ -743,7 +745,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       }));
       const r = h('div', { class: 'sd-prop sd-prop-pending', 'data-key': k }, h('code', { title: `${k}: give it a value` }, k), val,
         h('span', { class: 'sd-prop-btns' }, btn('×', `Drop ${k}`, () => { if (at != null) put(at, null); waiting = waiting.filter((w) => w !== k); draw(); })));
-      r.addEventListener('focusout', (e) => { if (at != null && !r.contains(e.relatedTarget as Node)) draw(); });
+      r.addEventListener('focusout', (e) => {
+        if (at == null || r.contains(e.relatedTarget as Node)) return;
+        // this row alone is written anew: the focus may have left by a press on another row's button, and a replaced one gets no click
+        const rows = rowsNow(), j = rows.findIndex((x) => x.i === at);
+        if (j < 0) return;
+        r.replaceWith!(row(rows[j]!, rows[j - 1]?.i, rows[j + 1]?.i));
+        box.querySelectorAll<HTMLButtonElement>('.sd-prop:not(.sd-prop-pending)')[j - 1]?.querySelector<HTMLButtonElement>('[title$=" down"]')?.removeAttribute('disabled');
+      });
       return r;
     }
     const add = input('', { list: `${uid}-k`, placeholder: `${label}: a key…`, 'aria-label': label }, () => add.classList.remove('sd-bad'));
@@ -760,7 +769,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       add.value = '';
       commit();
       draw();
-      box.querySelector('.sd-prop-pending:last-of-type input, .sd-prop-pending:last-of-type select')?.focus();
+      [...box.querySelectorAll('.sd-prop-pending')].pop()?.querySelector('input, select')?.focus();
     };
     add.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); take(); } });
     const addRow = h('div', { class: 'sd-prop-add' }, add, h('button', { type: 'button', class: 'tv-button sd-ghost', onclick: take, title: 'Add the key (Enter)' }, 'Add'));
@@ -881,13 +890,36 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     ...[...tex.matchAll(/\\(?:color|textcolor)\{([A-Za-z]+)\}/g)].map((m) => `color:${m[1]}`), /\$/.test(tex) ? 'font-style:italic' : ''].filter(Boolean).join(';');
   const blank = (): TCell => ({ text: '', span: 1, spec: '' });
   const balanced = (t: string) => { let d = 0; for (const m of t.replace(/\\./g, '').matchAll(/[{}]/g)) if ((d += m[0] === '{' ? 1 : -1) < 0) return false; return d === 0; };
-  const MR = /^\\multirow\s*\{(\d+)\}\s*\{([^{}]*)\}\s*\{([\s\S]*)\}$/;
-  /** A cell's `\multirow{n}{width}{text}`: [n, width, text] when it is one. */
-  const multirow = (c: TCell): [number, string, string] | null => { const m = c.text.trim().match(MR); return m && balanced(m[3]!) ? [+m[1]!, m[2]!, m[3]!] : null; };
+  const GROUP = String.raw`\s*\{(?:[^{}]|\{[^{}]*\})*\}`, OPT = String.raw`(?:\s*\[[^\]]*\])?`, GAP = String.raw`(?:\s|%[^\n]*\n)*`;
+  /** A command that stands between rows; the server reads the rules into `before`, the others into the next cell's text. */
+  const BETWEEN = String.raw`\\(?:(?:end(?:first)?head|end(?:last)?foot|hline|newpage)(?![A-Za-z@])|(?:(?:top|mid|bottom)rule|addlinespace|(?:no)?pagebreak)(?![A-Za-z@])${OPT}|specialrule(?:${GROUP}){3}|(?:cline|cmidrule|morecmidrules|noalign|arrayrulecolor|SetRow)(?![A-Za-z@])${OPT}(?:\s*\([^)]*\))?${GROUP}|rowcolor(?![A-Za-z@])${OPT}${GROUP}(?:\[[^\]]*\]){0,2})`;
+  const LEAD = new RegExp(`^(?:${GAP}${BETWEEN})+${GAP}`);
+  /** longtable's section ends keep their place when rows move; a row's colour goes with its row. */
+  const isMark = (x: string) => /^\\end(first|last)?(head|foot)/.test(x), isOwn = (x: string) => /^\\(rowcolor|SetRow)/.test(x);
+  /** What opens a cell's text and is none of it (`\endhead`, `\rowcolor{gray}`), as written. */
+  const lead = (c?: TCell) => c?.text.match(LEAD)?.[0] ?? '';
+  const leads = (r: TRow) => lead(r.cells[0]).match(new RegExp(`%[^\\n]*|${BETWEEN}`, 'g')) ?? [];
+  const bare = (c: TCell) => c.text.slice(lead(c).length);
+  const MULTI = new RegExp(String.raw`^\\multicolumn\s*\{\s*(\d+)\s*\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}\s*\{([\s\S]*)\}\s*$`);
+  /** Moves the row's `lead` to `before`, so its first cell can be merged, aligned or displaced; a `\multicolumn` behind it becomes the span it is. */
+  function lift(row: TRow) {
+    const c = row.cells[0], l = lead(c);
+    if (!c || !l) return row;
+    const items = leads(row), m = bare(c).match(MULTI);
+    row.before.push(...items);
+    row.cells[0] = m && balanced(m[3]!) ? { text: m[3]!, span: +m[1]!, spec: m[2]! } : { ...c, text: bare(c) };
+    return row;
+  }
+  const wide = (r: TRow) => !!lead(r.cells[0]) && MULTI.test(bare(r.cells[0]!));
+  /** A row of one `\caption`: no columns, the column edits leave it. */
+  const solo = (r: TRow) => r.cells.length === 1 && /^\s*\\caption\b/.test(bare(r.cells[0]!));
+  const MR = /^(\\multirow\s*(?:\[[^\]]*\])?)\s*\{(\d+)\}(\s*(?:\[[^\]]*\])?\s*(?:\{[^{}]*\}|\*|=)\s*(?:\[[^\]]*\])?)\s*\{([\s\S]*)\}$/;
+  /** A cell's `\multirow[pos]{n}[struts]{width}[move]{text}`: [n, text, its text rewritten for another n and text] when it is one. */
+  const multirow = (c: TCell): [number, string, (n: number, t: string) => string] | null => { const m = bare(c).trim().match(MR); return m && balanced(m[4]!) ? [+m[2]!, m[4]!, (n, t) => `${m[1]}{${n}}${m[3]}{${t}}`] : null; };
   const rowsOf = (c: TCell) => multirow(c)?.[0] ?? 1;
-  const inner = (c: TCell) => multirow(c)?.[2] ?? c.text;
-  const setInner = (c: TCell, t: string) => { const m = multirow(c); c.text = m ? `\\multirow{${m[0]}}{${m[1]}}{${t}}` : t; };
-  const setRows = (c: TCell, n: number) => { const m = multirow(c), t = inner(c); c.text = n > 1 ? `\\multirow{${n}}{${m?.[1] ?? '*'}}{${t}}` : t; };
+  const inner = (c: TCell) => multirow(c)?.[1] ?? bare(c);
+  const setInner = (c: TCell, t: string) => { const m = multirow(c); c.text = lead(c) + (m ? m[2](m[0], t) : t); };
+  const setRows = (c: TCell, n: number) => { const m = multirow(c), t = inner(c); c.text = lead(c) + (n > 1 ? m?.[2](n, t) ?? `\\multirow{${n}}{*}{${t}}` : t); };
   const width = (row: TRow) => row.cells.reduce((n, c) => n + Math.max(1, c.span), 0);
   /** The index of the cell covering column `col`, and the column it starts at. */
   function cellAt(row: TRow, col: number): [number, number] {
@@ -939,13 +971,28 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     pad(row, c1 + 1);
     const [i0] = cellAt(row, c0), [i1] = cellAt(row, c1);
     if (i0 === i1) return row.cells[i0]!;
+    if (!i0) lift(row);
     const parts = row.cells.slice(i0, i1 + 1);
     const cell = { text: parts.map(inner).filter((t) => t.trim()).join(' '), span: parts.reduce((n, c) => n + Math.max(1, c.span), 0), spec: parts[0]!.spec || 'c' };
     row.cells.splice(i0, i1 - i0 + 1, cell);
     return cell;
   }
+  /** The partial rules (`\cline{a-b}`, `\cmidrule(lr){a-b}`) of table `s`, each range (1-based) renumbered by `fix`;
+   * a rule whose range `fix` makes null goes. */
+  function partial(s: Tbl, fix: (a: number, b: number) => [number, number] | null) {
+    const redo = (x: string) => x.replace(/(\\(?:cline|cmidrule)(?:\s*\[[^\]]*\])?(?:\s*\([^)]*\))?\s*)\{\s*(\d+)\s*-\s*(\d+)\s*\}/g, (_, head, a, b) => { const r = fix(+a, +b); return r ? `${head}{${r[0]}-${r[1]}}` : ''; });
+    const all = (list: string[]) => list.map(redo).filter((x) => x.trim());
+    for (const r of s.rows) {
+      r.before = all(r.before);
+      const l = lead(r.cells[0]);
+      if (l) r.cells[0]!.text = redo(l) + bare(r.cells[0]!);
+    }
+    s.after = all(s.after);
+  }
   const T = {
-    injected, alignOf, injectStyle,
+    injected, alignOf, injectStyle, partial, isMark, isOwn,
+    /** What stands between row `r` and the one above, what the server left in its first cell included. */
+    between: (r: TRow) => [...r.before, ...leads(r)],
     multirow, rowsOf, inner, setInner, layout, normalize, cellAt, width, RULES,
     /** The cell at row `r`, column `c` to write into: a short row (TeX ends it at its `\\` with fewer cells than
      * columns) gets empty cells up to it, an `&` each; `n` the cells it had, for `unpad`. Null outside the table. */
@@ -963,6 +1010,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     },
     /** Merges the block: a row span is a `\multicolumn`, a column span a `\multirow`, a block both. */
     merge(s: Tbl, rect: Rect) {
+      s.rows.filter(wide).forEach(lift);
       const [r0, c0, r1, c1] = normalize(s, rect);
       if (r0 === r1 && c0 === c1) return false;
       const texts: string[] = [];
@@ -972,13 +1020,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       }
       for (let r = r0; r <= r1; r++) {
         const cell = c1 > c0 ? mergeRow(s, s.rows[r]!, c0, c1) : s.rows[r]!.cells[cellAt(s.rows[r]!, c0)[0]]!;
-        cell.text = r === r0 ? texts.join(' ') : '';
+        cell.text = lead(cell) + (r === r0 ? texts.join(' ') : '');
         if (r === r0) setRows(cell, r1 - r0 + 1);
       }
       return true;
     },
     /** Splits every merged cell in the block. */
     split(s: Tbl, rect: Rect) {
+      s.rows.filter(wide).forEach(lift);
       const [r0, c0, r1, c1] = normalize(s, rect);
       for (let r = r0; r <= r1; r++) {
         const row = s.rows[r]!;
@@ -991,6 +1040,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     },
     /** Aligns the block: whole columns by their spec, else each cell by a `\multicolumn{n}{a}`. */
     align(s: Tbl, rect: Rect, a: string) {
+      s.rows.filter(wide).forEach(lift);
       const [r0, c0, r1, c1] = normalize(s, rect);
       if (r0 === 0 && r1 === s.rows.length - 1) {
         for (let c = c0; c <= c1; c++) { const col = s.cols[c]!; if (['l', 'c', 'r', 'S'].includes(col.align) || !col.align) { col.align = a; col.arg = ''; } }
@@ -998,7 +1048,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         return;
       }
       for (let r = r0; r <= r1; r++) {
-        const row = s.rows[r]!;
+        const row = c0 ? s.rows[r]! : lift(s.rows[r]!);
         for (let i = cellAt(row, c0)[0]; i >= 0 && i <= cellAt(row, c1)[0]; i++) {
           const cell = row.cells[i]!;
           cell.spec = cell.spec ? cell.spec.replace(/[lcr]/, a) : a;
@@ -1013,9 +1063,18 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     insertRow(s: Tbl, at: number): void {
       const rule = at === s.rows.length && s.rows.length && !s.rows.at(-1)!.end;
       if (rule) s.rows.at(-1)!.end = '\\\\';
-      s.rows.splice(at, 0, { before: [], inline: false, cells: s.cols.map(blank), end: '\\\\', comment: '', raw: '' });
+      // a \multirow over the place grows, the new row's cells as wide as it
+      const over = [...new Set(layout(s)[at])].filter((o) => o && o.r < at), cells: TCell[] = [];
+      for (const o of over) setRows(s.rows[o.r]!.cells[o.i]!, rowsOf(s.rows[o.r]!.cells[o.i]!) + 1);
+      for (let c = 0; c < s.cols.length; c += cells.at(-1)!.span) { const o = over.find((x) => x.c === c); cells.push(o && o.span > 1 ? { text: '', span: o.span, spec: s.rows[o.r]!.cells[o.i]!.spec } : blank()); }
+      const row: TRow = { before: [], inline: false, cells, end: '\\\\', comment: '', raw: '' }, next = s.rows[at];
+      s.rows.splice(at, 0, row);
+      if (!next) return;
       // a rule ends the row above it (`\toprule` the table's top): it stays there, above the new row
-      if (s.rows[at + 1]?.before.length) [s.rows[at].before, s.rows[at + 1].before] = [s.rows[at + 1].before, []];
+      if (leads(next).some(isMark)) lift(next);
+      row.before = next.before.filter((x) => !isOwn(x));
+      next.before = next.before.filter(isOwn);
+      if (row.before.length) [row.inline, next.inline] = [next.inline, false];
     },
     deleteRows(s: Tbl, r0: number, r1: number) {
       if (r1 - r0 + 1 >= s.rows.length) return false;
@@ -1025,15 +1084,27 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         const o = map[r0]?.[c];
         if (o && o.r < r0 && o.c === c) setRows(s.rows[o.r]!.cells[o.i]!, Math.max(1, o.rows - (Math.min(r1, o.r + o.rows - 1) - r0 + 1)));
       }
-      const gone = s.rows.splice(r0, r1 - r0 + 1);
-      if (s.rows[r0]) s.rows[r0]!.before = [...gone[0]!.before, ...s.rows[r0]!.before.filter((x) => !gone[0]!.before.includes(x))];
-      else s.after = [...gone.at(-1)!.before.filter((x) => !RULES.includes(x)), ...s.after];
+      // one that starts here and reaches below goes on there, its text with it
+      const next = s.rows[r1 + 1];
+      for (const o of new Set(next && map[r1 + 1])) {
+        const [i, at] = o && o.r >= r0 && o.r <= r1 ? cellAt(next!, o.c) : [-1, 0], to = next?.cells[i];
+        if (!to || at !== o!.c || Math.max(1, to.span) !== o!.span || inner(to).trim()) continue;
+        const from = s.rows[o!.r]!.cells[o!.i]!, n = rowsOf(from) - (r1 + 1 - o!.r);
+        to.text = lead(to) + (n > 1 ? multirow(from)![2](n, inner(from)) : inner(from));
+      }
+      for (const r of s.rows.slice(r0, r1 + 2)) if (leads(r).some(isMark)) lift(r);
+      const gone = s.rows.splice(r0, r1 - r0 + 1), top = gone[0]!.before.filter((x) => !isOwn(x)), marks = gone.slice(1).flatMap((r) => r.before.filter(isMark));
+      if (s.rows[r0]) s.rows[r0]!.before = [...top, ...marks, ...s.rows[r0]!.before.filter((x) => !top.includes(x))];
+      else s.after = [...top.filter((x) => !RULES.includes(x)), ...marks, ...s.after];
       return true;
     },
     insertCol(s: Tbl, at: number): void {
       s.cols.splice(at, 0, { align: 'l', arg: '', pre: '', post: '' });
       s.seps.splice(Math.max(1, Math.min(at, s.cols.length - 1)), 0, '');
+      partial(s, (a, b) => [a > at ? a + 1 : a, b > at ? b + 1 : b]);
       for (const r of s.rows) {
+        if (solo(r)) continue;
+        if (!at || wide(r)) lift(r);
         const [i, start] = cellAt(r, at);
         if (i < 0) { if (width(r) === at || at === 0) r.cells.splice(at === 0 ? 0 : r.cells.length, 0, blank()); }
         else if (start === at) r.cells.splice(i, 0, blank());
@@ -1042,12 +1113,15 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     },
     deleteCols(s: Tbl, c0: number, c1: number) {
       if (c1 - c0 + 1 >= s.cols.length) return false;
+      for (const r of s.rows) if (!solo(r) && (!c0 || wide(r))) lift(r);
       for (let c = c1; c >= c0; c--) {
+        // a partial rule over this column alone goes, one reaching over it shrinks
+        partial(s, (a, b) => a === c + 1 && b === c + 1 ? null : [a > c + 1 ? a - 1 : a, b > c ? b - 1 : b]);
         s.cols.splice(c, 1);
         s.seps.splice(c === s.cols.length ? c : c + 1, 1);
         for (const r of s.rows) {
           const [i] = cellAt(r, c);
-          if (i < 0) continue;
+          if (i < 0 || solo(r)) continue;
           if (r.cells[i]!.span > 1) r.cells[i]!.span--; else r.cells.splice(i, 1);
         }
       }
@@ -1056,16 +1130,29 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     moveRow(s: Tbl, r: number, d: number) {
       const b = r + d;
       if (b < 0 || b >= s.rows.length) return false;
-      for (const k of ['cells', 'raw', 'comment'] as const) [s.rows[r]![k], s.rows[b]![k]] = [s.rows[b]![k], s.rows[r]![k]] as [never, never];
+      const [x, y] = [s.rows[r]!, s.rows[b]!], map = layout(s);
+      if ([...map[r]!, ...map[b]!].some((o) => o && o.rows > 1)) return false;
+      for (const row of [x, y]) if (leads(row).some(isMark)) lift(row);
+      for (const k of ['cells', 'raw', 'comment'] as const) [x[k], y[k]] = [y[k], x[k]] as [never, never];
+      const own = [x, y].map((row) => row.before.filter(isOwn));
+      [x, y].forEach((row, k) => { row.before = [...row.before.filter((i) => !isOwn(i)), ...own[1 - k]!]; });
       return true;
     },
     moveCol(s: Tbl, a: number, d: number) {
       const b = a + d;
       if (b < 0 || b >= s.cols.length) return false;
-      const pairs = s.rows.map((r) => [cellAt(r, a), cellAt(r, b)]);
-      if (pairs.some(([[i], [j]], k) => i >= 0 && j >= 0 && (s.rows[k]!.cells[i]!.span > 1 || s.rows[k]!.cells[j]!.span > 1))) return false;
+      const rows = s.rows.filter((r) => !solo(r));
+      if (rows.some((r) => { const p = wide(r) ? lift({ ...r, before: [], cells: [...r.cells] }) : r; return [a, b].some((c) => (p.cells[cellAt(p, c)[0]]?.span ?? 1) > 1); })) return false;
       [s.cols[a], s.cols[b]] = [s.cols[b]!, s.cols[a]!];
-      s.rows.forEach((r, k) => { const [[i], [j]] = pairs[k]!; if (i >= 0 && j >= 0) [r.cells[i], r.cells[j]] = [r.cells[j]!, r.cells[i]!]; });
+      for (const r of rows) {
+        if (cellAt(r, Math.min(a, b))[0] < 0) continue;
+        if (!a || !b || wide(r)) lift(r);
+        pad(r, Math.max(a, b) + 1);
+        const [i] = cellAt(r, a), [j] = cellAt(r, b);
+        [r.cells[i], r.cells[j]] = [r.cells[j]!, r.cells[i]!];
+      }
+      // a partial rule under one of the two alone goes with it
+      partial(s, (x, y) => x !== y ? [x, y] : x === a + 1 ? [b + 1, b + 1] : x === b + 1 ? [a + 1, a + 1] : [x, y]);
       return true;
     },
     /** 'format': `&`s lined up, one space around; 'compact': no padding. Every row is written anew. */
@@ -1126,17 +1213,18 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     toJSON(s: Tbl) {
       return {
         format: 'satex-table', columns: s.cols.map((c) => ({ align: c.align, ...(c.arg ? { arg: c.arg } : {}) })), header: T.header(s),
-        rows: s.rows.map((r) => r.cells.map((c) => ({ text: T.plain(inner(c)), tex: c.text, ...(c.span > 1 ? { span: c.span } : {}), ...(c.spec ? { spec: c.spec } : {}) }))),
+        rows: s.rows.map((r) => r.cells.map((c) => ({ text: T.plain(inner(c)), tex: bare(c), ...(c.span > 1 ? { span: c.span } : {}), ...(c.spec ? { spec: c.spec } : {}) }))),
       };
     },
     /** Replaces the rows (and columns, from JSON) by `rows` of cells; rules stay where they stood. */
     fill(s: Tbl, rows: TCell[][], cols: Partial<TCol>[] | null = null): void {
       const n = Math.max(1, cols?.length ?? 0, ...rows.map((r) => r.reduce((k, c) => k + Math.max(1, c.span ?? 1), 0)));
-      const old = s.rows, lastEnd = old.at(-1)?.end ?? '\\\\';
+      const old = s.rows.map(lift), lastEnd = old.at(-1)?.end ?? '\\\\';
       s.rows = rows.map((cells, k) => ({ before: old[k]?.before ?? [], inline: old[k]?.inline ?? false, cells, end: k < rows.length - 1 ? '\\\\' : lastEnd || '\\\\', comment: '', raw: '' }));
       for (const r of s.rows) pad(r, n);
       const kept = s.cols;
       s.cols = Array.from({ length: n }, (_, k) => cols?.[k] ? { align: cols[k].align ?? 'l', arg: cols[k].arg ?? '', pre: kept[k]?.pre ?? '', post: kept[k]?.post ?? '' } : kept[k] ?? { align: 'l', arg: '', pre: '', post: '' });
+      partial(s, (a, b) => a > n ? null : [a, Math.min(b, n)]);
       const outer = [s.seps[0] ?? '', s.seps.at(-1) ?? ''];
       s.seps = Array.from({ length: n + 1 }, (_, k) => k === 0 ? outer[0] : k === n ? outer[1] : s.seps[k] ?? '');
     },
@@ -1171,7 +1259,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       T.fill(s, rows.map((r) => r.map((v) => ({ text: T.tex(v.trim()), span: 1, spec: '' }))));
       return true;
     },
-    /** Pastes `grid` (rows of TeX) with its top left at (r, c), growing the table as needed. */
+    /** Pastes `grid` (rows of TeX) with its top left at (r, c), growing the table as needed; a merged cell it has text
+     * for beyond the first cell is split. */
     paste(s: Tbl, r: number, c: number, grid: string[][]) {
       while (s.rows.length < r + grid.length) T.insertRow(s, s.rows.length);
       const w = Math.max(...grid.map((g) => g.length));
@@ -1179,8 +1268,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       grid.forEach((g, i) => g.forEach((v, j) => {
         const row = s.rows[r + i]!;
         pad(row, c + j + 1);
-        const [k, start] = cellAt(row, c + j);
-        if (k >= 0 && start === c + j) setInner(row.cells[k]!, v);
+        const o = layout(s)[r + i]![c + j]!;
+        if (o.r !== r + i || o.c !== c + j) { if (!v.trim()) return; T.split(s, [o.r, o.c, o.r, o.c]); }
+        setInner(row.cells[cellAt(row, c + j)[0]]!, v);
       }));
     },
     numeric: (t: string) => /^\s*[+\-−]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?\s*$/.test(t),
@@ -1340,6 +1430,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     function draw() {
       const s = t(), map = T.layout(s), n = s.cols.length;
+      // a delete or an undo may leave the selection past the table
+      [anchor, focus] = [anchor, focus].map(inside) as [number[], number[]];
       for (const b of styleSeg.children) b.setAttribute('aria-pressed', String(b.dataset.style === T.styleOf(s)));
       convert.textContent = tabularray() ? '→ tabular' : '→ tblr';
       convert.title = tabularray() ? 'Write the table as tabular (refused where tabular cannot say the same)' : `Write the table as tabularray's tblr: columns as colspec, spans as \\SetCell${pkg('tabularray')}`;
@@ -1359,7 +1451,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         const out = h('span', { class: 'sd-wout', hidden: true });
         g.onpointerdown = (e: PointerEvent) => {
           e.preventDefault(); e.stopPropagation();
-          const line = (ctx.linewidth as number | undefined) ?? 345 * 72 / 72.27, k = t().cols.indexOf(c), start = WIDTH.includes(c.align) ? PE.widthBp(c.arg, line) ?? 85 : Math.max(28, ...t().rows.map((r) => (T.cellAt(r, k)[0] >= 0 ? r.cells[T.cellAt(r, k)[0]]!.text.length : 0) * 5)), x0 = e.clientX;
+          const line = (ctx.linewidth as number | undefined) ?? 345 * 72 / 72.27, k = t().cols.indexOf(c), start = WIDTH.includes(c.align) ? PE.widthBp(c.arg, line) ?? 85 : Math.max(28, ...t().rows.map((r) => (T.cellAt(r, k)[0] >= 0 ? T.inner(r.cells[T.cellAt(r, k)[0]]!).length : 0) * 5)), x0 = e.clientX;
           const was = WIDTH.includes(c.align) ? c.arg : null, align = c.align, pre = c.pre;
           let text: string | null = null;
           g.setPointerCapture(e.pointerId);
@@ -1407,7 +1499,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const rows: HTMLElement[] = [];
       // grid columns a clean \multirow takes in the rule rows below its first
       const taken = s.rows.map(() => new Set<number>());
-      const clean = (o: Slot) => { for (let j = 1; j < o.rows; j++) { const r = s.rows[o.r + j], [i, at] = T.cellAt(r, o.c); if (i < 0 || at !== o.c || Math.max(1, r.cells[i].span) !== o.span || r.cells[i].text.trim()) return false; } return true; };
+      const clean = (o: Slot) => { for (let j = 1; j < o.rows; j++) { const r = s.rows[o.r + j], [i, at] = T.cellAt(r, o.c); if (i < 0 || at !== o.c || Math.max(1, r.cells[i].span) !== o.span || T.inner(r.cells[i]).trim()) return false; } return true; };
       const skip = s.rows.map(() => new Set<number>());
       map.forEach((line, k) => line.forEach((o, c) => {
         if (!o || o.r !== k || o.c !== c || o.rows < 2 || !clean(o)) return;
@@ -1441,39 +1533,40 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
           tds.push(h('td', { class: 'sd-cell sd-missing' + (sel ? ' sel' : '') + (k === focus[0] && at === focus[1] ? ' cur' : ''), colspan: 2, tabindex: -1, role: 'gridcell', 'aria-selected': String(sel), 'data-r': k, 'data-c': at, title: 'no cell here yet: type to add it' }, h('span', { class: 'sd-ph' }, '·')));
         }
         const del = s.rows.length > 1 ? h('button', { type: 'button', class: 'sd-del', title: `Remove row ${k + 1}`, 'aria-label': `remove row ${k + 1}`, onclick: () => { change((s) => T.deleteRows(s, k, k)); select([Math.min(k, t().rows.length - 1), focus[1]]); } }, '−') : null;
-        const others = r.before.filter((x) => !RULES.includes(x)).map((x) => h('span', { class: 'sd-chip', title: x }, x.length > 24 ? x.slice(0, 22) + '…' : x));
+        const others = T.between(r).filter((x) => !RULES.includes(x)).map((x) => h('span', { class: 'sd-chip', title: x }, x.length > 24 ? x.slice(0, 22) + '…' : x));
         rows.push(h('tr', { class: 'sd-data' }, h('td', { class: 'sd-rh' }, h('span', { class: 'sd-gut' }, ruleSel(k), h('span', { class: 'sd-n' }, String(k + 1)), del ?? h('span'))), tds, vbar(n, 'td'), h('td', { class: 'sd-chips' }, others)));
       });
       const after = s.after.filter((x) => !RULES.includes(x)).map((x) => h('span', { class: 'sd-chip', title: x }, x));
       rows.push(ruleRow(s.rows.length, new Set()), h('tr', { class: 'sd-end' }, h('td', { class: 'sd-rh' }, h('span', { class: 'sd-gut' }, ruleSel(s.rows.length))), h('td', { colspan: 2 * n + 1, class: 'sd-muted sd-endtxt' }, after.length ? after : ''), h('td')));
       // a redraw keeps a focused cell focused: keys typed next reach the grid, not the page's body
-      const held = !editing && !!document.activeElement?.closest?.('td.sd-cell') && grid.contains(document.activeElement);
+      const act = document.activeElement, inGrid = !editing && grid.contains(act), held = inGrid && !!act!.closest('td.sd-cell');
+      const ctl = inGrid && !held ? act!.getAttribute('aria-label') : null;
       grid.replaceChildren(h('thead', {}, head), h('tbody', {}, rows));
       if (held) cellEl(focus)?.focus({ preventScroll: true });
+      else if (ctl) [...grid.querySelectorAll<HTMLElement>('[aria-label]')].find((e) => e.ariaLabel === ctl)?.focus({ preventScroll: true });
       preview();
-      placeBar();
+      fillBar();
     }
     const cellEl = ([r, c]: number[]) => grid.querySelector(`td.sd-cell[data-r="${r}"][data-c="${c}"]`) ?? (() => { const o = T.layout(t())[r]?.[c]; return o && grid.querySelector(`td.sd-cell[data-r="${o.r}"][data-c="${o.c}"]`); })();
+    const inside = ([r, c]: number[]) => [Math.max(0, Math.min(t().rows.length - 1, r!)), Math.max(0, Math.min(t().cols.length - 1, c!))];
     /** Moves the selection: `to` the new focus, the anchor stays when `extend`. */
     function select(to: number[], extend = false) {
-      const s = t();
-      to = [Math.max(0, Math.min(s.rows.length - 1, to[0])), Math.max(0, Math.min(s.cols.length - 1, to[1]))];
-      focus = to;
+      focus = to = inside(to);
       if (!extend) anchor = to;
       draw();
       cellEl(focus)?.focus({ preventScroll: false });
     }
-    // the selection's actions, floating at its top right
-    function placeBar() {
-      const s = t(), [r0, c0, r1, c1] = rect(), one = r0 === r1 && c0 === c1;
-      const first = cellEl([r0, c0]), last = cellEl([r1, c1]);
+    /** Shows or hides the bar. Focus events do only this: a press moves the focus, and a button replaced or moved between
+     * press and release gets no click. Hidden it keeps its height. */
+    function showBar() {
       // the cells' bar: focus on a cell or the bar, or nothing of the grid focused and the pointer over it; a column's
       // fields (type, width, `>{…}`) select no cell
       const act = document.activeElement, mine = !!act?.closest('td.sd-cell') || bar.contains(act);
-      const shown = !!first && !!last && !editing && (mine || !wrap.contains(act) && wrap.matches(':hover'));
-      bar.hidden = !shown;
-      // hidden it keeps its buttons and so its height: shown at a first press, it moved the grid under the pointer
-      if (!shown && bar.childElementCount || !s.rows.length) return;
+      bar.hidden = !!editing || !cellEl(focus) || !(mine || !wrap.contains(act) && wrap.matches(':hover'));
+    }
+    /** The selection's actions, written anew as the selection or the table changes. */
+    function fillBar() {
+      const s = t(), [r0, c0, r1, c1] = rect(), one = r0 === r1 && c0 === c1, at = [...bar.children].indexOf(document.activeElement!);
       const map = T.layout(s);
       let merged = false;
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const o = map[r][c]; if (o && (o.span > 1 || o.rows > 1 || T.rowsOf(s.rows[o.r].cells[o.i]) > 1)) merged = true; }
@@ -1490,9 +1583,11 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         b(SVG('<path d="M5 3v10M11 3v10"/><path d="M8 6v4" stroke-width="2"/>'), `Delete ${cols > 1 ? `columns ${c0 + 1}–${c1 + 1}` : `column ${c0 + 1}`}`, () => { change((s) => T.deleteCols(s, c0, c1)) || note('A table needs at least one column'); select([r0, Math.min(c0, t().cols.length - 1)]); }, cols === s.cols.length),
         b(SVG('<path d="M4 4l8 8M12 4l-8 8"/>'), 'Clear the cells (Delete)', () => change((s) => T.clear(s, [r0, c0, r1, c1]))),
       );
+      if (at >= 0) { const again = bar.children[at] as HTMLButtonElement; (again.disabled ? cellEl(focus) : again)?.focus({ preventScroll: true }); }
+      showBar();
     }
-    wrap.addEventListener('focusout', () => setTimeout(placeBar, 0));
-    wrap.addEventListener('focusin', () => placeBar());
+    wrap.addEventListener('focusout', () => setTimeout(showBar, 0));
+    wrap.addEventListener('focusin', showBar);
 
     // editing in place: Enter, F2, a double click or typing opens the cell's TeX
     function edit(r: number, c: number, seed: string | null = null) {
@@ -1510,7 +1605,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const write = () => { T.setInner(cell, input.value); f.refresh(); };
       if (seed != null) write();
       input.oninput = write;
-      const finish = (keep: boolean, move?: string) => {
+      const finish = (keep: boolean, move?: string, left = false) => {
         if (editing?.done) return;
         editing!.done = true;
         if (!keep) T.setInner(cell, was);
@@ -1518,6 +1613,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         f.refresh();
         f.history.hold(false);
         editing = null;
+        // the focus went elsewhere, maybe by a press on a button here: only this cell is written anew, nothing under the pointer
+        if (left) { const x = T.inner(cell); td!.replaceChildren(x || h('span', { class: 'sd-ph' }, '·')); return preview(); }
         anchor = focus = [o.r, o.c];
         if (move) { const nx = move === 'down' ? [o.r + T.rowsOf(cell), o.c] : move === 'right' ? [o.r, o.c + Math.max(1, cell.span)] : [o.r, o.c - 1]; select(nx); }
         else { draw(); cellEl(focus)?.focus(); }
@@ -1529,7 +1626,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         else if (e.key === 'Tab') { e.preventDefault(); finish(true, e.shiftKey ? 'left' : 'right'); }
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
       };
-      input.onblur = () => { if (editing && !editing.done) finish(true); };
+      input.onblur = () => { if (editing && !editing.done) finish(true, undefined, document.hasFocus()); };
     }
     const at = (e: Event): [number, number] | null => { const td = (e.target as Element).closest?.<HTMLElement>('td.sd-cell'); return td ? [+td.dataset.r!, +td.dataset.c!] : null; };
     let dragging = false, last: { p: [number, number]; t: number } | null = null;
@@ -1555,7 +1652,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (step && e.altKey) {
         e.preventDefault();
         const ok = step[0] ? change((s) => T.moveRow(s, focus[0], step[0])) : change((s) => T.moveCol(s, focus[1], step[1]));
-        if (ok === false) return note(step[0] ? 'No row there' : 'A merged cell spans the columns: split it first');
+        const what = step[0] ? 'row' : 'column', to = focus[step[0] ? 0 : 1]! + (step[0] || step[1])!;
+        if (ok === false) return note(to < 0 || to >= (step[0] ? s.rows : s.cols).length ? `No ${what} there` : `A merged cell spans the ${what}s: split it first`);
         anchor = focus = [focus[0] + step[0], focus[1] + step[1]];
         return select(focus);
       }
@@ -1595,10 +1693,10 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     function preview() {
       const s = t(), map = T.layout(s), n = s.cols.length, html = (x: string) => esc(T.plain(x)).replace(/\^\{?(\w+)\}?/g, '<sup>$1</sup>');
       const rule = (items: string[]) => { const m = items.find((x) => RULES.includes(x)); return m === '\\toprule' || m === '\\bottomrule' ? '1.2px' : m === '\\midrule' ? '.7px' : m === '\\hline' ? '.5px' : ''; };
-      const cl = (items: string[]) => { const out = new Set(); for (const x of items) { const m = x.match(/^\\c(?:mid)?rule(?:\([^)]*\))?\{(\d+)-(\d+)\}/); if (m) for (let c = +m[1] - 1; c < +m[2]; c++) out.add(c); } return out; };
+      const cl = (items: string[]) => { const out = new Set(); for (const x of items) { const m = x.match(/^\\c(?:line|midrule)(?:\[[^\]]*\])?(?:\([^)]*\))?\{(\d+)-(\d+)\}/); if (m) for (let c = +m[1] - 1; c < +m[2]; c++) out.add(c); } return out; };
       const vb = (k: number) => s.seps[k]?.includes('|') ? '.5px solid' : '';
       const body = s.rows.map((r, k) => {
-        const top = rule(r.before), part = cl(r.before);
+        const items = T.between(r), top = rule(items), part = cl(items);
         let col = 0;
         const tds = r.cells.map((c) => {
           const span = Math.max(1, c.span), at = col;

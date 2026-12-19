@@ -585,30 +585,20 @@ declare global {
     if (at2) return [at2, at2, `\n${amp} \\\\`, 1];
     return [end, end, ` \\\\\n${amp}`, 4];
   }
-  /** The partial rules (`\cline{a-b}`, `\cmidrule(lr){a-b}`) of table `s`, each range (1-based) renumbered by `fix`;
-   * a rule whose range `fix` makes null goes. */
-  function partial(s: any, fix: (a: number, b: number) => [number, number] | null) {
-    const re = /\\(cline|cmidrule)(\s*\([^)]*\))?\s*\{(\d+)-(\d+)\}/g;
-    const redo = (list: string[]) => list.map((x) => x.replace(re, (_, name, trim = '', a, b) => {
-      const r = fix(+a, +b);
-      return r ? `\\${name}${trim}{${r[0]}-${r[1]}}` : '';
-    })).filter((x) => x.trim());
-    for (const r of s.rows) r.before = redo(r.before);
-    s.after = redo(s.after);
-  }
   /** Rows `a` and `a + 1` swapped (their cells already): a rule goes with the row above it (`row \\\\ \\hline`), as its
-   * row end (`\\\\[2pt]`) does; the rules over the first row and under the last stay at the table's edges. */
-  function rulesSwap(s: any, a: number) {
+   * row end (`\\\\[2pt]`) does; the rules over the first row and under the last stay at the table's edges, as do those
+   * at a longtable's section end (`\\hline \\endhead`). */
+  function rulesSwap(T: any, s: any, a: number) {
     const A = s.rows[a], B = s.rows[a + 1], C = s.rows[a + 2];
-    if (C) [B.before, C.before] = [C.before, B.before];
+    const part = (r: any, own: boolean) => r.before.filter((x: string) => T.isOwn(x) === own);
+    if (C && ![B, C].some((r) => T.between(r).some(T.isMark))) [B.before, C.before] = [[...part(C, false), ...part(B, true)], [...part(B, false), ...part(C, true)]];
     if (A.end && B.end) [A.end, B.end] = [B.end, A.end];
     return true;
   }
   /** Columns `a` and `a + 1` swapped (their cells and specs already): an inner rule (`|`, `@{…}`) goes with the column
-   * left of it, the table's outer edges stay; a one-column `\\cline`/`\\cmidrule` follows its column. */
+   * left of it, the table's outer edges stay. */
   function sepsSwap(s: any, a: number) {
     if (a + 2 < s.cols.length) [s.seps[a + 1], s.seps[a + 2]] = [s.seps[a + 2], s.seps[a + 1]];
-    partial(s, (x, y) => x === y && x === a + 1 ? [a + 2, a + 2] : x === y && x === a + 2 ? [a + 1, a + 1] : [x, y]);
     return true;
   }
   /** Whether page point (x, y) is within the reach of the table whose extent is `b`: its label row above, the gutter
@@ -636,25 +626,17 @@ declare global {
         const like = s.cols[op.at > 0 ? op.at - 1 : 0];
         T.insertCol(s, op.at);
         if (like) Object.assign(s.cols[op.at], { align: like.align, arg: like.arg });
-        // a rule over the place grows, one after it moves right
-        partial(s, (a, b) => [a > op.at ? a + 1 : a, b > op.at ? b + 1 : b]);
       }
       return true;
     }
     if (op.act === 'delete') {
       if (row) return T.deleteRows(s, op.at, op.at);
-      if (!T.deleteCols(s, op.at, op.at)) return false;
-      // a rule over the deleted column alone goes, one reaching over it shrinks, one after it moves left
-      const K = op.at + 1;
-      partial(s, (a, b) => a === K && b === K ? null : [a > K ? a - 1 : a, b >= K ? b - 1 : b]);
-      return true;
+      return T.deleteCols(s, op.at, op.at);
     }
     const to = op.to ?? -1, d = Math.sign(to - op.at);
     if (to < 0 || to >= n || !d) return false;
     const was = JSON.stringify(s), back = () => { Object.assign(s, JSON.parse(was)); return false; };
-    // a `\multirow` stands over rows: a row move into or out of it is refused, as the dialog's column move across a span is
-    const tall = (k: number) => T.layout(s)[k]?.some((o: { rows: number }) => o.rows > 1);
-    for (let k = op.at; k !== to; k += d) if (row ? tall(k) || tall(k + d) || !T.moveRow(s, k, d) || !rulesSwap(s, Math.min(k, k + d)) : !T.moveCol(s, k, d) || !sepsSwap(s, Math.min(k, k + d))) return back();
+    for (let k = op.at; k !== to; k += d) if (row ? !T.moveRow(s, k, d) || !rulesSwap(T, s, Math.min(k, k + d)) : !T.moveCol(s, k, d) || !sepsSwap(s, Math.min(k, k + d))) return back();
     return true;
   }
   /** A structural token of the source: `{`, `}`, a command's option `[` and `]`, `$`, `$$`, `&`, `#`, `_`, `^`, `par` (a blank line), `%` (a comment),

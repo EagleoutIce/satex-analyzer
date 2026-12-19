@@ -3,6 +3,11 @@
 //   builds with no more errors than before, one Ctrl+Z gives it back.
 // `table`: `text`, the table dialog at `at` (+`k`): Apply untouched writes nothing (or the same text); the cell
 //   holding `cell` set to `to` and applied changes only that cell (`want` the text after).
+// `press`: `text`, the table dialog at `at`; each of `acts` by mouse: `cell` clicked (`to` another, with Shift; `type`d over),
+//   the button whose title starts with `button` pressed, which must not move under the pointer; `rows` the grid then.
+//   A select changed in the grid keeps the focus.
+// `options`: the key=value editor with `keys` on a dialog of its own: `add`ed, its value `type`d, then the button `button` of
+//   another row pressed by mouse: `want` the options then.
 // `big`: `text` of many pages (`pages` at least): built, the last page's word `word` clicked in Type mode, `keys`
 //   typed: they land in the source (`contains`) within `ms`.
 // `screen`: `width` x `height`, `theme`, widget `widget` at `at` opened: no page-wide horizontal scroll, the dialog
@@ -81,6 +86,52 @@ async function table(p, sc, res) {
   if (t1 !== sc.want(t0)) res.fails.push(`after the edit: ${J(t1.slice(t1.indexOf('\\begin{tabular}'), t1.indexOf('\\end{document}')))}`);
 }
 
+async function press(p, sc, res) {
+  await start(p, sc);
+  const dlg = `document.querySelector('dialog.sd-dialog[open]')`;
+  if (!await p.until(`(self.__e2eOpen ??= self.satexOpen(${J({ widget: 'table', at: sc.at, k: 1 })}).then((v) => (self.__e2eOpen = null, v))) && ${dlg}?.contains(document.activeElement) && document.activeElement.matches('td.sd-cell')`, 120000)) throw new Error('the table dialog did not open on a cell');
+  await p.until(`!${dlg}.getAnimations({ subtree: true }).length`, 5000);
+  const at = (find) => p.eval(`(() => { const e = ${find}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  const cell = (text) => at(`[...${dlg}.querySelectorAll('td.sd-cell')].find((c) => c.textContent.trim() === ${J(text)})`);
+  const grid = () => p.eval(`[...${dlg}.querySelectorAll('tr.sd-data')].map((r) => [...r.querySelectorAll('td.sd-cell')].map((c) => c.textContent.trim()).join(' '))`);
+  const ev = (type, [x, y], modifiers = 0) => p.s('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers });
+  // moved there, pressed, the focus events done, released: what a hand does
+  const click = async (xy, shift) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) { await ev(type, xy, shift ? 8 : 0); await sleep(120); } };
+  for (const a of sc.acts) {
+    for (const [text, shift] of [[a.cell, false], [a.to, true]]) if (text) { const xy = await cell(text); if (!xy) { res.fails.push(`no cell ${text} in ${J(await grid())}`); return; } await click(xy, shift); }
+    for (const k of a.type ?? '') await p.key(k);
+    // the answer to the last edit is in: a line more in `Written as` moves the centred dialog
+    await p.until(`(() => { const x = ${dlg}.querySelector('.sd-tex'); return !x.classList.contains('sd-stale') && x.textContent.split('\\\\\\\\').length - 1 === ${dlg}.querySelectorAll('tr.sd-data').length; })()`, 10000);
+    const find = `[...${dlg}.querySelectorAll('button')].find((b) => (b.title || b.dataset.title || '').startsWith(${J(a.button)}) && !b.disabled)`, xy = await at(find);
+    if (!xy) { res.fails.push(`no button ${a.button}`); return; }
+    await ev('mouseMoved', xy); await sleep(120);
+    const hit = await p.eval(`${find}.contains(document.elementFromPoint(${xy}))`);
+    await ev('mousePressed', xy); await sleep(120);
+    const now = await at(find);
+    await ev('mouseReleased', xy); await sleep(150);
+    if (!hit) res.fails.push(`${a.button}: covered`);
+    if (!now || Math.abs(now[0] - xy[0]) > 1 || Math.abs(now[1] - xy[1]) > 1) res.fails.push(`${a.button}: pressed at ${xy}, then at ${now}`);
+    const rows = await grid();
+    if (J(rows) !== J(a.rows)) res.fails.push(`${a.button}: ${J(rows)}, want ${J(a.rows)}`);
+  }
+  const kept = await p.eval(`(() => { const s = ${dlg}.querySelector('select[aria-label="column 1 type"]'); s.focus(); s.value = 'c'; s.dispatchEvent(new Event('change', { bubbles: true })); return document.activeElement !== s && document.activeElement.ariaLabel; })()`);
+  if (kept !== 'column 1 type') res.fails.push(`after a column type change the focus is on ${J(kept)}`);
+  await p.shot(`${sc.name}.png`);
+  await p.eval(`${dlg}.remove()`);
+}
+
+async function options(p, sc, res) {
+  await start(p, sc);
+  await p.eval(`(() => { let l = ${J(sc.options)}; self.__options = () => l; const d = document.createElement('dialog'); d.id = 'e2e-options'; document.body.append(d);
+    d.append(satexDialogs.properties({ get: () => l, set: (x) => { l = x; }, keys: ${J(sc.keys)} })); d.showModal(); d.querySelector('.sd-prop-add input').focus(); })()`);
+  for (const k of [...sc.add, 'Enter', ...sc.type]) await p.key(k);
+  const [x, y] = await p.eval(`(() => { const r = [...document.querySelectorAll('#e2e-options button')].find((b) => b.ariaLabel === ${J(sc.button)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) { await p.s('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 }); await sleep(120); }
+  const got = await p.eval('__options()');
+  if (J(got) !== J(sc.want)) res.fails.push(`${J(got)}, want ${J(sc.want)}`);
+  await p.eval(`document.getElementById('e2e-options').remove()`);
+}
+
 async function big(p, sc, res) {
   await start(p, sc);
   const t0 = Date.now(), b = await build(p, 600000);
@@ -123,7 +174,7 @@ async function screen(p, sc, res) {
   if (rows > 12) res.fails.push(`the title bar wraps: its items ${rows} px apart`);
 }
 
-const CHECKS = { insert, table, big, screen };
+const CHECKS = { insert, table, press, options, big, screen };
 export async function robust(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   try { await CHECKS[sc.check](p, sc, res); }

@@ -143,3 +143,148 @@ test('the hover reach of a table includes the gutter and band of its controls', 
   assert.ok(reach(b, 250, 505 + 25), 'column ×: under the table');
   assert.ok(!reach(b, 200 - 70, 500) && !reach(b, 250, 505 + 40) && !reach(b, 250, 500 - 30));
 });
+
+/** Rows `Title` over all columns, a \multirow{2} `Grp` over the next two, `x y z`. */
+const tall = (mr = '\\multirow{2}{*}{Grp}') => ({ ...grid(), rows: [row([cell('Title', 3, 'c')], ['\\toprule']), row([cell(mr), cell('a'), cell('1')]), row([cell(''), cell('b'), cell('2')]), row([cell('x'), cell('y'), cell('z')])] });
+
+// Intuition: a \multirow counts rows from its own: a row moved out of it, into it or through it leaves the count on
+// other rows. Pins Alt+Up/Down (T.moveRow) that did so silently, also for the spellings with options or a bare `*`.
+test('a row move into, out of or through a \\multirow is refused', () => {
+  for (const mr of ['\\multirow{2}{*}{Grp}', '\\multirow[c]{2}{*}{Grp}', '\\multirow{2}*{Grp}', '\\multirow{2}{*}[-2pt]{Grp}', '\\rowcolor{gray} \\multirow{2}{2cm}{Grp}']) {
+    const s = tall(mr), was = JSON.stringify(s);
+    for (const [r, d] of [[1, 1], [0, 1], [3, -1], [2, 1]]) assert.equal(T.moveRow(s, r, d), false, `${mr}: ${r} by ${d}`);
+    assert.equal(JSON.stringify(s), was);
+    // a count changed keeps the options
+    T.deleteRows(s, 2, 2); T.insertRow(s, 2);
+    assert.equal(T.inner(s.rows[1].cells[0]), 'Grp');
+  }
+  const s = tall('\\multirow[c]{2}{*}[-2pt]{Grp}');
+  T.insertRow(s, 2);
+  assert.equal(s.rows[1].cells[0].text, '\\multirow[c]{3}{*}[-2pt]{Grp}');
+});
+
+// Intuition: a row inserted inside a merged cell joins it, as a column does; deleting the merged cell's first row leaves
+// the cell to the rows it still has. Pins the \multirow that then ended a row early, and the label lost with its row.
+test('rows inserted into and deleted from a \\multirow', () => {
+  const s = tall();
+  T.insertRow(s, 2);
+  assert.deepEqual(texts(s), ['Title', '\\multirow{3}{*}{Grp} a 1', '  ', ' b 2', 'x y z']);
+  T.insertRow(s, 1); T.insertRow(s, 5);
+  assert.equal(T.rowsOf(s.rows[2].cells[0]), 3, 'a row above or below it is none of its own');
+  T.deleteRows(s, 2, 2);
+  assert.equal(s.rows[2].cells[0].text, '\\multirow{2}{*}{Grp}');
+  T.deleteRows(s, 2, 2);
+  assert.equal(s.rows[2].cells[0].text, 'Grp');
+  // a block: the new row's cell is as wide as the block
+  const b = { ...grid(), rows: [row([cell('\\multirow{2}{*}{B}', 2, 'c'), cell('1')]), row([cell('', 2, 'c'), cell('2')])] };
+  T.insertRow(b, 1);
+  assert.deepEqual(b.rows[1].cells, [cell('', 2, 'c'), cell('')]);
+});
+
+// Intuition: longtable's \endhead stands between rows; the server leaves it in the next row's first cell. It is no
+// text of that cell: typing there keeps it, and edits that wrap or displace the cell put it before the row.
+// Pins `x` typed over `\endhead\n1` (the repeated header gone) and `\multicolumn{2}{c}{\endhead 1 2}`.
+test('\\endhead and \\rowcolor are no text of the first cell', () => {
+  const long = (first = '\\endhead\n1') => ({ ...grid(), rows: [row([cell('A'), cell('B'), cell('C')], ['\\hline']), row([cell(first), cell('2'), cell('3')], ['\\hline']), row([cell('4'), cell('5'), cell('6')])] });
+  let s = long();
+  assert.equal(T.inner(s.rows[1].cells[0]), '1');
+  T.setInner(s.rows[1].cells[0], 'x');
+  assert.equal(s.rows[1].cells[0].text, '\\endhead\nx');
+  T.clear(s, [1, 0, 1, 2]);
+  assert.equal(s.rows[1].cells[0].text, '\\endhead\n');
+  for (const [head, rest] of [['\\endfirsthead\n\\hline\n', 'A'], ['\\endfoot % foot\n  \\hline \\endlastfoot\n', '{\\bf x}'], ['\\rowcolor[gray]{.9}[0pt][0pt] ', 'x'], ['\\endhead ', '[1]']]) {
+    const c = cell(head + rest);
+    assert.equal(T.inner(c), rest);
+    T.setInner(c, 'y');
+    assert.equal(c.text, `${head}y`);
+  }
+  assert.equal(T.inner(cell('\\hlinewd x')), '\\hlinewd x', 'a longer name is another command');
+  // in front of the row for what wraps or moves its first cell
+  for (const [f, want] of [[(s) => T.merge(s, [1, 0, 1, 1]), '1 2 3'], [(s) => T.align(s, [1, 0, 1, 0], 'r'), '1 2 3'], [(s) => T.insertCol(s, 0), ' 1 2 3'], [(s) => T.deleteCols(s, 0, 0), '2 3'], [(s) => T.moveCol(s, 0, 1), '2 1 3']]) {
+    f(s = long());
+    assert.deepEqual([s.rows[1].before, texts(s)[1]], [['\\hline', '\\endhead'], want]);
+  }
+  // a \multicolumn behind it is the span it is, a \caption row has no columns
+  s = long('\\endhead\n\\multicolumn{3}{c}{Wide}'); s.rows[1].cells.length = 1;
+  s.rows[2].cells = [cell('\\caption{C}')];
+  T.insertCol(s, 1);
+  assert.deepEqual([s.rows[1].cells, s.rows[2].cells], [[cell('Wide', 4, 'c')], [cell('\\caption{C}')]]);
+});
+
+// Intuition: the head of a longtable ends where it ended: rows move, come and go around \endhead with the rule over it;
+// a row's colour goes with the row. Pins the mark moved into the head with its row, or deleted with it.
+test('section ends keep their place, a row colour its row', () => {
+  const long = () => ({ ...grid(), rows: [row([cell('A'), cell('B'), cell('C')]), row([cell('\\endhead\n\\rowcolor{red} 1'), cell('2'), cell('3')], ['\\hline']), row([cell('4'), cell('5'), cell('6')])] });
+  const seen = (s) => s.rows.map((r) => [...T.between(r), T.inner(r.cells[0])].join(' '));
+  for (const move of [(s, r, d) => T.moveRow(s, r, d), (s, r, d) => op(T, s, { what: 'row', act: 'move', at: r, to: r + d })]) {
+    let s = long();
+    assert.ok(move(s, 1, 1));
+    assert.deepEqual(seen(s), ['A', '\\hline \\endhead 4', '\\rowcolor{red} 1']);
+    s = long();
+    assert.ok(move(s, 1, -1));
+    assert.deepEqual(seen(s), ['\\rowcolor{red} 1', '\\hline \\endhead A', '4']);
+  }
+  let s = long();
+  T.insertRow(s, 1);
+  assert.deepEqual(seen(s), ['A', '\\hline \\endhead ', '\\rowcolor{red} 1', '4']);
+  T.deleteRows(s, 0, 2);
+  assert.deepEqual(seen(s), ['\\endhead 4']);
+  s = long();
+  T.deleteRows(s, 1, 2);
+  assert.deepEqual(s.after, ['\\endhead', '\\bottomrule']);
+  s = long();
+  T.importText(s, 'a,b\nc,d\ne,f');
+  assert.deepEqual(seen(s), ['a', '\\hline \\endhead \\rowcolor{red} c', 'e']);
+});
+
+// Intuition: \cline and \cmidrule name columns by number, in the dialog as in the PDF's controls. Pins the dialog's
+// column edits (T.*, not tableOp) that left `\cline{2-3}` on the old columns, past the table's end after a delete.
+test('partial rules follow the dialog\'s column edits', () => {
+  const s = grid();
+  s.rows[1].before = ['\\cline{2-3}', '\\cmidrule[1pt](lr){1-1}'];
+  T.insertCol(s, 0);
+  assert.deepEqual(s.rows[1].before, ['\\cline{3-4}', '\\cmidrule[1pt](lr){2-2}']);
+  T.deleteCols(s, 2, 3);
+  assert.deepEqual(s.rows[1].before, ['\\cmidrule[1pt](lr){2-2}']);
+  assert.ok(T.moveCol(s, 1, -1));
+  assert.deepEqual(s.rows[1].before, ['\\cmidrule[1pt](lr){1-1}']);
+  const im = grid();
+  im.rows[1].before = ['\\cline{1-3}', '\\cline{3-3}'];
+  T.importText(im, 'a,b\nc,d');
+  assert.deepEqual(im.rows[1].before, ['\\cline{1-2}']);
+});
+
+// Intuition: what is copied from one cell is one cell: a decimal comma or a name's comma is no column break. Pins `1,5` pasted
+// into two cells, and our own copy of `a, b` split on the way back. Lines of CSV still part into cells.
+test('a pasted value with a comma stays one cell', () => {
+  assert.deepEqual(T.pasted('1,5'), [['1,5']]);
+  assert.deepEqual(T.pasted('1,5\r\n'), [['1,5']]);
+  assert.deepEqual(T.pasted('a, b\nc, d', true), [['a, b'], ['c, d']]);
+  assert.deepEqual(T.pasted('1,5\t2'), [['1,5', '2']]);
+  assert.deepEqual(T.pasted('a,b\nc,d'), [['a', 'b'], ['c', 'd']]);
+});
+
+// Intuition: pasted text always lands somewhere visible: over a merged cell one value fills it, a block splits it.
+// Pins values dropped under a \multicolumn and written, unseen, under a \multirow.
+test('paste over merged cells loses nothing', () => {
+  let s = tall();
+  T.paste(s, 1, 0, [['G']]);
+  assert.equal(s.rows[1].cells[0].text, '\\multirow{2}{*}{G}');
+  T.paste(s, 1, 0, [['p', 'q'], ['r', 's']]);
+  assert.deepEqual(texts(s), ['Title', 'p q 1', 'r s 2', 'x y z']);
+  T.paste(s, 0, 0, [['1', '2', '3']]);
+  assert.equal(texts(s)[0], '1 2 3');
+  // a merged cell's own copy has blanks where it covers: it stays merged
+  s = tall();
+  T.paste(s, 1, 0, T.parseCSV(T.toCSV(s, '\t', [1, 0, 2, 2], true)));
+  assert.deepEqual(s, tall());
+});
+
+// Intuition: a short row (`x \\`) has no second cell; moving its column takes the text along. Pins text left under
+// another column's heading.
+test('a column move takes a short row\'s cell along', () => {
+  const s = grid();
+  s.rows[1].cells = [cell('d')];
+  assert.ok(T.moveCol(s, 0, 1));
+  assert.deepEqual(texts(s), ['b a c', ' d', 'h g i']);
+});
