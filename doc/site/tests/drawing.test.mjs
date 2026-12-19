@@ -392,3 +392,16 @@ test('a statement after a macro call without `;` is its own', () => {
   assert.equal(emit(parse(body)), body, 'untouched: as written');
   for (const one of ['\\foreach \\x in {1,2} \\node (n) at (\\x,0) {x};', '\\draw[red] \\pic {x};', '\\def\\x{1} \\node (n) at (0,0) {x};']) assert.deepEqual(kinds(one), [`code:${one}`]);
 });
+
+// Intuition: the grid is a help to the eye: a step typed as 0.000001 drew a line each, tens of millions of them, and the
+// tab ran out of memory. The lines drawn stay few and stay on the step's multiples.
+test('drawing: a tiny grid step draws few lines', () => {
+  const { gridGap } = self.satexViews.drawing;
+  for (const step of [1e-9, 0.000001, 0.001, 0.1, 0.5, 1, 100]) {
+    const gap = gridGap(step, 20), times = gap / step;
+    assert.ok(20 / gap <= 200 + 1e-6, `${step}: ${20 / gap} lines`);
+    assert.ok(Math.abs(Math.log10(times) - Math.round(Math.log10(times))) < 1e-9, `${step}: on its multiples`);
+  }
+  assert.equal(gridGap(0.5, 20), 0.5, 'a usual step as typed');
+  assert.equal(gridGap(0, 20), 0, 'off');
+});

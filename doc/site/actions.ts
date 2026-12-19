@@ -834,8 +834,8 @@ declare global {
   /** Tree `f` with preset `p` on (its key in `for tree`) and the preset's styles in a `\forestset` above `\begin{document}`
    * once, as the forest widget writes them; one undo step. A file without `\begin{document}` is told the styles it lacks. */
   function toPreset(ctx: PaCtx, f: Rec, p: string) {
-    const FOREST = self.satexViews.forest, P = FOREST.PRESETS[p], t = f.t, ft = FOREST.forTree(t.pre), now = ft ? FOREST.splitTop(t.pre.slice(...ft)) : [];
-    FOREST.setForTree(t, [...now.filter((k: string) => k !== P.every), P.every].join(', '));
+    const FOREST = self.satexViews.forest, P = FOREST.PRESETS[p], t = f.t;
+    FOREST.setPreset(t, p);
     FOREST.settle(t);
     const edits: PaEdit[] = [{ from: f.from, to: f.to, now: FOREST.emit(t) }], begin = ctx.text.search(/^[ \t]*\\begin\s*\{document\}/m);
     if (!ctx.all.includes(`${P.every}/.style`)) {

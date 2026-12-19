@@ -1324,6 +1324,10 @@ const satexViews = (() => {
   // the canvas grid each viewer chose: its step in cm (0: none) and whether drags snap to it
   const GRID_KEY = 'satex.canvas.grid';
   const gridPref = (step: number): Rec => { try { return { step, snap: true, ...JSON.parse(localStorage.getItem(GRID_KEY) ?? '{}') }; } catch { return { step, snap: true }; } };
+  /** The gap of the grid lines drawn for step `step` over `size` cm: the step, or the power of ten times it that keeps them
+   * under GRID_LINES (finer ones run into one gray, and a tiny step would fill the tab's memory). Drags snap to the step. */
+  const GRID_LINES = 200;
+  const gridGap = (step: number, size: number) => (step > 0 ? step * 10 ** Math.max(0, Math.ceil(Math.log10(size / step / GRID_LINES))) : 0);
   const TRASH = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M6 2h4M2.5 4h11M4 4l.7 9.2a1 1 0 0 0 1 .8h4.6a1 1 0 0 0 1-.8L12 4M6.5 6.5v5M9.5 6.5v5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 
   function drawing(s: Rec, view: Rec, ctx: ViewCtx) {
@@ -1683,9 +1687,10 @@ const satexViews = (() => {
         svg.setAttribute('viewBox', `${box[0]} ${-box[1] - box[3]} ${box[2]} ${box[3]}`);
       }
       const lines: string[] = [];
-      if (step()) {
-        for (let x = box[0]; x <= box[0] + box[2] + 1e-9; x += step()) lines.push(`M${x} ${-box[1]}V${-box[1] - box[3]}`);
-        for (let y = box[1]; y <= box[1] + box[3] + 1e-9; y += step()) lines.push(`M${box[0]} ${-y}H${box[0] + box[2]}`);
+      const gap = gridGap(step(), Math.max(box[2], box[3]));
+      if (gap) {
+        for (let x = box[0]; x <= box[0] + box[2] + 1e-9; x += gap) lines.push(`M${x} ${-box[1]}V${-box[1] - box[3]}`);
+        for (let y = box[1]; y <= box[1] + box[3] + 1e-9; y += gap) lines.push(`M${box[0]} ${-y}H${box[0] + box[2]}`);
       }
       const defs = svgEl('defs'), out = [svgEl('path', { class: 'tv-grid', d: lines.join('') || 'M0 0' }), defs];
       const base = stroke(pathStyle), lw = cm(pic.get('line width'));
@@ -2676,8 +2681,10 @@ const satexViews = (() => {
       template: '\n  for tree={fm feature}\n  [Car, fm abstract [Body, fm mandatory] [Engine, fm mandatory, fm alternative [Electric] [Gas]] [Extras, fm optional, fm or [Radio] [Navigation]]]\n  \\node[fm constraints] at ([yshift=-4mm]current bounding box.south) {Navigation requires Electric};\n',
     },
   };
+  /** The keys preset `p` sets on single nodes. */
+  const presetKeys = (p: string): string[] => Object.values({ ...PRESETS[p].node, ...PRESETS[p].group } as Record<string, string[]>).flat().filter(Boolean);
   /** The preset a tree uses: one whose keys it writes, else null. */
-  const presetOf = (t: Tree): string | null => Object.keys(PRESETS).find((p) => t.pre.includes(PRESETS[p].every) || /fm (mandatory|optional|alternative|or)\b/.test(treeEmit(t))) ?? null;
+  const presetOf = (t: Tree): string | null => Object.keys(PRESETS).find((p) => forTreeKeys(t).includes(PRESETS[p].every) || order(t.root).some((n) => n.opts.some((o) => presetKeys(p).includes(o.trim())))) ?? null;
   /** A node's choice in option set `set` of preset `p` ('' none). */
   const optOf = (p: string, n: TNode, set: string) => { const all = { ...PRESETS[p].node, ...PRESETS[p].group }[set] as string[]; return all.find((k) => k && n.opts.includes(k)) ?? ''; };
   /** Sets a node's choice in option set `set`: the set's other keys go, the chosen one is added. */
@@ -2693,6 +2700,13 @@ const satexViews = (() => {
     const lines = list.map((c) => c.trim()).filter(Boolean), node = lines.length ? `\n  \\node[fm constraints] at ([yshift=-4mm]current bounding box.south) {${lines.join(' \\\\ ')}};` : '';
     t.post = CONSTR.test(t.post) ? t.post.replace(CONSTR, node) : node + t.post;
   }
+  /** Turns preset `p` on, or ('') all off: their keys leave `for tree` and the nodes, the constraints they style go. */
+  function setPreset(t: Tree, p: string) {
+    const off = Object.keys(PRESETS).filter((x) => x !== p), every = Object.values(PRESETS).map((x: Rec) => x.every), keys = off.flatMap(presetKeys);
+    setForTree(t, [...forTreeKeys(t).filter((k) => !every.includes(k.trim())), ...p ? [PRESETS[p].every] : []].join(', '));
+    for (const n of order(t.root)) if (n.opts.some((o) => keys.includes(o.trim()))) { n.opts = n.opts.filter((o) => !keys.includes(o.trim())); n.dirty = true; }
+    if (!p) setConstraints(t, []);
+  }
   /** Leaves side by side, each `width(n)` wide, parents centered over their children, a level per row. */
   function treeLayout(root: TNode, width: (n: TNode) => number = () => 1) {
     const out: { n: TNode; x: number; y: number; g?: SVGElement }[] = [];
@@ -2707,7 +2721,7 @@ const satexViews = (() => {
     walk(root, 0);
     return out;
   }
-  const forestFns = { splitTop, head, parse: treeParse, emit: treeEmit, settle, fresh, outlineIn, outlineOut, move, forTree, setForTree, layout: treeLayout, PRESETS, presetOf, optOf, setOpt: setPresetOpt, addChild, addSibling, remove, shift, constraintsOf, setConstraints, parentOf,
+  const forestFns = { splitTop, head, parse: treeParse, emit: treeEmit, settle, fresh, outlineIn, outlineOut, move, forTree, setForTree, layout: treeLayout, PRESETS, presetOf, optOf, setOpt: setPresetOpt, setPreset, addChild, addSibling, remove, shift, constraintsOf, setConstraints, parentOf,
     FEATURE_PAIRS, featureMark, featureOf, featuresIn, setFeature, nextFeature, featureToggles, featureName, valOf, setKey, edgeLabel, setEdgeLabel, nameFor, linksOf, link, unlink, whereLevel, setWhereLevel, forTreeKeys, forTreeToggle };
 
   function forest(s: Rec, view: Rec, ctx: ViewCtx) {
@@ -2916,10 +2930,7 @@ const satexViews = (() => {
       form.append(choice('level', levels.map(String), String(level), (k) => { level = +k; }, Object.fromEntries(levels.map((l) => [String(l), l ? `level ${l}` : 'level 0 (root)']))),
         field(`level ${level} keys`, w ? t.pre.slice(...w.keys) : '', (v: string) => setWhereLevel(t, level, v)));
       // a preset: its keys on every node, its styles written with the tree
-      form.append(choice('preset', ['', ...Object.keys(PRESETS)], fm ?? '', (p) => {
-        const f = forTree(t.pre), now = f ? splitTop(t.pre.slice(...f)) : [], every = Object.values(PRESETS).map((x: Rec) => x.every);
-        setForTree(t, [...now.filter((k) => !every.includes(k)), ...p ? [PRESETS[p].every] : []].join(', '));
-      }, { '': 'none (plain forest)' }));
+      form.append(choice('preset', ['', ...Object.keys(PRESETS)], fm ?? '', (p) => setPreset(t, p), { '': 'none (plain forest)' }));
       const rest = t.pre.trim();
       if (rest && !(ft && rest.replace(/^for\s+tree\s*=\s*\{[\s\S]*\}\s*,?$/, '') === '')) form.append(el('pre', 'tv-kept', esc(rest)));
       if (fm) form.append(el('h4', 'tv-h', 'Cross-tree constraints'), field('one per line', constraintsOf(t).join('\n'), (v: string) => setConstraints(t, v.split('\n')), ['balanced'], true));
@@ -4360,6 +4371,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { followRows, rowsWin, rowsOf, complete: { rank, scattered, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { followRows, rowsWin, rowsOf, complete: { rank, scattered, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;

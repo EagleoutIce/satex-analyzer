@@ -87,6 +87,17 @@ test("Typing into a forest node in the PDF", async () => {
   // the tree's `[` is no option of `\begin`: its node text may be typed
   for (const [a, b] of PE.treeNodes(doc, at)) if (!/,/.test(doc.slice(a, b))) assert.equal(PE.editable(doc, a, b, []), null, doc.slice(a, b));
 });
+// Intuition: "none (plain forest)" makes a plain tree: a node key left behind kept the preset on, and Apply wrote its
+// styles again. The tree's own keys stay.
+test('A preset switched off leaves a plain tree', () => {
+  const t = F.parse('\nfor tree={draw, fm feature}\n[A, fm or, red [B, fm mandatory, fm abstract][C]]\n  \\node[fm constraints] at (0,0) {B requires C};\n');
+  F.setPreset(t, '');
+  assert.equal(F.presetOf(t), null);
+  assert.equal(F.emit(t), '\nfor tree={draw}\n[A, red [B][C]]\n');
+  F.setPreset(t, 'feature model');
+  assert.equal(F.emit(t), '\nfor tree={draw, fm feature}\n[A, red [B][C]]\n');
+  assert.equal(F.presetOf(F.parse('\n[fm or [B]]\n')), null, 'a node\'s text is no key');
+});
 // The feature-model preset: per node mandatory or optional and abstract, per group alternative or or, the
 // constraints a node after the tree lists; it is on for a tree that uses its keys, and its styles compile.
 test("The feature-model preset", async () => {
