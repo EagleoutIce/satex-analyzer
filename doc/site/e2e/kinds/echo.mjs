@@ -23,6 +23,7 @@ let fails = [], log = () => {}, first = null;
 const fresh = async () => {
   if (first) { const p = first; first = null; return p; }
   const p = await page(ctx.cdp, ctx.url, ctx.out);
+  ctx.opened?.(p);
   if (!await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) throw new Error('the playground did not start');
   return p;
 };
@@ -561,7 +562,11 @@ export const CASES = {
   // a person's pace: builds land between the keys (the open-paragraph branch, then the paragraph the build sets)
   'pdf-new-para-slow': () => newPara('pdf-new-para-slow', 160),
   // the screenshot of 2026-11-21: `\(\sum \)` typed into a new paragraph, the caret on the sum's row, the editor alike
-  'pdf-math-caret': () => mathCaret('pdf-math-caret', 60),
+  // text typed in a later paragraph, then in an earlier one, before any build lands (tester, 2026-12-19)
+ 'pdf-two-paras': () => twoParas('pdf-two-paras'),
+ // Ctrl+X on a selection of the PDF did nothing (tester, 2026-12-19)
+ 'pdf-cut': () => cutOnPage('pdf-cut'),
+ 'pdf-math-caret': () => mathCaret('pdf-math-caret', 60),
   'pdf-math-caret-slow': () => mathCaret('pdf-math-caret-slow', 400),
   'pdf-macro-comma': () => macroComma('pdf-macro-comma', ['x', 'y']),
   'pdf-macro-comma-space': () => macroComma('pdf-macro-comma-space', [' ', 'x']),
@@ -855,6 +860,69 @@ async function ttEcho(name) {
   log('caret', x0, x1);
   if (x0 == null || x1 == null || Math.abs(x1 - x0) > 3) fails.push(`${name}: the caret moved ${x0?.toFixed(1)} -> ${x1?.toFixed(1)} when the build landed`);
   await p.shot(name + '.png', { x: w[0] - 200, y: w[1] - 15, width: 420, height: 50 }, 3);
+  await p.close();
+}
+
+/** Two paragraphs typed in before a build: only their own rows are set again, and a click still finds the word under it.
+ * Pinned: all between the two edits was echoed as typed text, the paragraphs run together, and a click on `closes`
+ * put the caret into `Finally`. */
+async function twoParas(name) {
+  const T = '\\documentclass{article}\n\\begin{document}\nThe quick brown fox jumps over the lazy dog while the sun sets slowly behind the distant hills.\n\nA second paragraph begins here and talks about cats, which are quite different from dogs in many ways.\n\nFinally a third paragraph closes the short article with a few calm words.\n\\end{document}\n';
+  const p = await open(T, 'play-pdf');
+  await p.eval(`document.getElementById('pdf-compile').click()`);
+  if (!await compiled(p, 'closes')) { fails.push(name + ': no build'); return p.close(); }
+  await sleep(800);
+  if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
+  await sleep(400);
+  // no build lands from here on: its request is never answered (a blocked one would be a failed build)
+  await p.eval(`(() => { const go = self.fetch; self.fetch = (u, ...o) => /__satex\\/compile/.test(String(u?.url ?? u)) ? new Promise(() => {}) : go(u, ...o); })()`);
+  /** A click at the end of page word `w`: the caret after it in the source. */
+  const at = async (w) => {
+    const b = await wordBox(p, w), want = (await p.eval('satexHealth().text')).indexOf(w, 40) + w.length;
+    await p.mouse(b[2] - 0.5, (b[1] + b[3]) / 2);
+    if (!await p.until(`satexPdfCaret()?.own === ${want}`, 3000)) fails.push(`${name}: a click after ${w}: caret at ${await p.eval('satexPdfCaret()?.own')}, want ${want}`);
+  };
+  await at('article');
+  await type(p, ' cc', 25);
+  await at('brown');
+  await type(p, ' aa', 25);
+  await sleep(400);
+  const ts = (await echoes(p)).map((q) => q.t.trim());
+  log('echo', J(ts));
+  for (const w of ['second', 'talks', 'Finally', 'closes']) if (ts.some((t) => t.includes(w))) fails.push(`${name}: ${w} is echoed as typed text`);
+  for (const w of ['aa', 'cc']) if (!ts.some((t) => t.includes(w))) fails.push(`${name}: ${w} is not shown`);
+  await p.shot(name + '.png', await p.eval(`(() => { const r = document.querySelector('#play-pdf .pdf-page').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: Math.min(r.height, 400) }; })()`));
+  await at('closes');
+  await p.close();
+}
+
+/** Ctrl+X on words selected in the PDF takes their source out of the text and onto the clipboard, and one undo brings it back. */
+async function cutOnPage(name) {
+  const T = '\\documentclass{article}\n\\begin{document}\nThe quick brown fox jumps over the lazy dog.\n\\end{document}\n';
+  const p = await open(T, 'play-pdf');
+  await p.eval(`document.getElementById('pdf-compile').click()`);
+  if (!await compiled(p, 'jumps')) { fails.push(name + ': no build'); return p.close(); }
+  await sleep(800);
+  if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
+  await sleep(400);
+  const b = await wordBox(p, 'brown'), end = T.indexOf('brown') + 5;
+  await p.mouse(b[2] - 0.5, (b[1] + b[3]) / 2);
+  if (!await p.until(`satexPdfCaret()?.own === ${end}`, 3000)) fails.push(`${name}: the caret is not after brown`);
+  // what the cut puts on the clipboard, read off its event (the last listener)
+  await p.eval(`addEventListener('cut', (e) => { self.__cut = e.clipboardData.getData('text/plain'); })`);
+  const press = async (key, vk, modifiers, commands = []) => {
+    const k = { key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
+    await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k, commands }); await p.s('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
+  };
+  for (let i = 0; i < 5; i++) await press('ArrowLeft', 37, 8);
+  await sleep(200);
+  await press('x', 88, 2, ['cut']);
+  const want = T.replace('brown', '');
+  if (!await p.until(`satexHealth().text === ${J(want)}`, 3000)) fails.push(`${name}: after Ctrl+X: ${J((await p.eval('satexHealth().text')).slice(40, 100))}`);
+  const cut = await p.eval('self.__cut');
+  if (cut !== 'brown') fails.push(`${name}: the clipboard holds ${J(cut)}`);
+  await press('z', 90, 2, ['undo']);
+  if (!await p.until(`satexHealth().text === ${J(T)}`, 3000)) fails.push(`${name}: one undo does not bring the words back`);
   await p.close();
 }
 

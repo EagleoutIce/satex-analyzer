@@ -8583,11 +8583,11 @@
     const [w, h] = pageSize(img);
     pdfUnder(img.parentElement, PE.bands(e.words).map((b) => `<span class="pdf-echo pdf-erased" style="${pdfPlace((b.l - 0.5) / w, (b.t - 0.5) / h, (b.r - b.l + 1) / w, (b.d - b.t + 2) / h)};background:${pdfRgb(pdfColours(img, b.l - 12, b.t, b.r + 12, b.d)?.paper)}"></span>`).join(''));
   }
-  document.addEventListener('copy', (e) => {
+  for (const type of /** @type {const} */ (['copy', 'cut'])) document.addEventListener(type, (e) => {
     if (!pdfSel || pdfSel.of !== pdf?.wordList || getSelection()?.toString() || !(document.activeElement === pdfTypeIn || document.activeElement === document.body)) return;
     e.preventDefault();
     e.clipboardData.setData('text/plain', pdfSelText());
-    toast('Copied the source of the selection');
+    if (type === 'cut') pdfSelErase(); else toast('Copied the source of the selection');
   });
   /** The source of a point on a page opened in the editor, `word` (a word box) selected in its line when found there.
    * A word the line does not spell under a reference (its number) follows the reference, unless `follow` is false. */
@@ -12759,12 +12759,13 @@
     const page = (n) => pdfImg(n), base = pdfImg(c.page), b = base?.__build ?? pdf;
     if (!pdfBuiltText(b) || b.slice || !b.wordList || !base?.naturalWidth) return false;
     let B = pdfBuiltText(b), d1 = 0, qb = Infinity;
-    // edits the build lacks in paragraphs before the caret's: the build's text taken with them, its offsets from the
+    // edits the build lacks in other paragraphs than the caret's: the build's text taken with them, its offsets from the
     // caret's paragraph on moved by what they add, so the change laid out is the caret paragraph's own (one change
-    // from the first edit to the caret spans paragraph breaks and drops the words between)
+    // from the first edit to the last spans paragraph breaks and sets all between as one paragraph)
     {
       const ends = (t) => [...t.matchAll(/\n[ \t]*\n/g)].map((m) => m.index + m[0].length), ge = ends(g.text), be = ends(B), n = ge.filter((e) => e <= g.at).length;
-      if (n && ge.length === be.length && PE.changed(B, g.text)[0] < ge[n - 1]) { qb = be[n - 1]; d1 = ge[n - 1] - qb; B = g.text.slice(0, ge[n - 1]) + B.slice(qb); }
+      const [a, z] = [ge[n - 1] ?? 0, ge[n] ?? g.text.length], [p, s] = PE.changed(B, g.text);
+      if (ge.length === be.length && (p < a || g.text.length - s > z)) { qb = be[n - 1] ?? 0; d1 = a - qb; B = g.text.slice(0, a) + B.slice(qb, be[n]) + g.text.slice(z); }
     }
     const dl = g.text.length - B.length;
     let [P, S] = PE.changed(B, g.text);

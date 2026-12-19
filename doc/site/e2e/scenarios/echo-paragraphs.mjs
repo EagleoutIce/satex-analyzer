@@ -6,6 +6,8 @@ export default [
   { kind: 'echo', name: 'newpara-pdf', case: 'pdf-new-para' },
   { kind: 'echo', name: 'newpara-pdf-slow', case: 'pdf-new-para-slow' },
   { kind: 'echo', name: 'newpara-editor', case: 'pdf-editor-para' },
+  { kind: 'echo', name: 'two-paras', case: 'pdf-two-paras' },
+  { kind: 'echo', name: 'pdf-cut', case: 'pdf-cut' },
   { kind: 'echo', name: 'arrows-pdf', case: 'pdf-arrows' },
   // the PDF caret and the editor's agree while `\(\sum \)` is typed into a new paragraph, before and after builds land
   { kind: 'echo', name: 'math-caret-pdf', case: 'pdf-math-caret' },
