@@ -1049,7 +1049,9 @@ interface Stream {
     // a box the run did not show (a list's ▢) before the last fill: that fill ends the list, it centres nothing
     const ends = done.replace(/<i class="ts-glue ts-glue-(?:vskip|parskip)[^>]*><\/i>/g, '');
     if (/^<i class="ts-fill/.test(ends) && /<i class="ts-fill[^>]*><\/i>$/.test(ends) && !done.includes('class="ts-note"')) return `<span class="ts-fillrow">${done}</span>`;
-    return (aligned ? '<i class="ts-row" hidden></i>' : '') + done;
+    // text after the last box: that box does not end the line (CSS's `:last-child` sees no text)
+    const tail = !boxes && done.includes('ts-boxto') && !bare.endsWith('\u0000') ? '<i hidden></i>' : '';
+    return (aligned ? '<i class="ts-row" hidden></i>' : '') + done + tail;
   }
   /** One typeset paragraph as a row of the view's grid: the source line in the gutter, one rail per
    * environment it stands in, then its text. `depth` adds the levels of a folded file around it. */
@@ -1117,7 +1119,7 @@ interface Stream {
     const ind = self.satexLayers?.indentOf(r);
     return `<p class="ts${r.heading ? ` ts-h ts-${esc(r.heading)}` : ''}${r.footnote ? ' ts-foot' : ''}${r.held ? ' ts-held' : ''}"${r.env ? ` data-env="${esc(r.env)}" title="set in ${esc(r.env)}"` : ''}${r.just && r.just !== 'justified' ? ` data-just="${esc(r.just)}"` : ''}` +
       `${k != null ? ` data-k="${k}"` : ''} data-path="${esc(r.path ?? '')}" data-line="${r.line}"${last > r.line ? ` data-last="${last}"` : ''} data-col="${r.col}" data-plain="${esc(r.detail ?? '')}"${r.lines?.length ? ` data-lines="${esc(JSON.stringify(r.lines))}"` : ''}` +
-      ` style="--depth: ${d}${typeof r.skip === 'number' && !r.heading ? `; --skip: ${Math.max(r.skip, 0)}pt` : ''}${ind != null && !r.heading ? `; --indent: ${Math.max(ind, 0)}pt` : ''}">` +
+      ` style="--depth: ${d}${typeof r.skip === 'number' && !r.heading ? `; --skip: ${Math.max(r.skip, 0)}pt` : ''}${ind != null && !r.heading ? `; --indent: ${Math.max(ind, 0)}pt` : ''}${typeof r.margin === 'number' && !r.heading ? `; --margin: ${Math.max(r.margin, 0)}pt` : ''}">` +
       `<span class="ts-at"${last > r.line ? ` title="lines ${r.line}–${last}"` : ''}>${r.line ?? ''}</span><span class="ts-rails" aria-hidden="true"></span>` +
       `<span class="ts-text">${switches(r)}${choiceSpaces((r.causes ?? []).filter((c: Rec) => c.on != null).reduce((h: string, c: Rec) => { const ref = splitKind(c.test || c.parted || c.mark); return h.replaceAll(`<span class="ts-choice" data-on="${esc(c.on)}">`, `<span class="ts-choice${ref ? ' ts-ref' : ''}" data-on="${esc(c.on)}" title="${esc(ref ? maybeTip(c) : choiceTip(c))}">`); },
         notation(withKeys(r.marked ?? r.detail ?? '', r.keys, r.fonts, r.align, r.ligatures, r.lines), r.sketches, r.sketch)))}</span>` +

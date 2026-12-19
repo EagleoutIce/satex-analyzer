@@ -2737,17 +2737,23 @@
   };
   const tsWords = (text) => [...text.matchAll(/[\p{L}\p{N}]+/gu)];
   /** The words of a paragraph's view text, split where math meets text (pdfedit.ts `units`). */
-  const tsUnits = (text, math) => self.satexPdfEdit.units(text, math);
-  /** tsUnits of a paragraph's view text, the math taken from its row's characters where the view shows them as they are. */
-  const tsViewWords = (text, row) => { const chars = row ? rowChars(row) : [], at = chars.length ? text.indexOf(chars.map((c) => c.c).join('')) : -1; return tsUnits(text, (i) => at >= 0 && !!chars[i - at]?.math); };
+  const tsUnits = (text, math, cut) => self.satexPdfEdit.units(text, math, cut);
+  /** tsUnits of a paragraph's view text, the math and the fill between words taken from its row's characters (`chars`)
+   * where the view shows them as they are. */
+  const tsViewWords = (text, row, chars = row ? rowChars(row) : []) => {
+    const at = chars.length ? text.indexOf(chars.map((c) => c.c).join('')) : -1, fills = new Set((row?.align ?? []).filter((a) => a.mark.startsWith('fill')).map((a) => a.at));
+    return tsUnits(text, (i) => at >= 0 && !!chars[i - at]?.math, (i) => at >= 0 && fills.has(i - at));
+  };
   /** The paragraph `p` of the view as the run set it: its row of `typesetRows`. */
   const tsRowsBy = new WeakMap();
   const tsRowOf = (p) => {
     if (!typesetRows) return undefined;
     // by place, once per run's rows: a search of all rows per paragraph is quadratic in the document
     let by = tsRowsBy.get(typesetRows);
-    if (!by) { by = new Map(); for (const r of typesetRows) { const k = `${r.line}|${r.col}|${r.path ?? ''}`; if (!by.has(k)) by.set(k, r); } tsRowsBy.set(typesetRows, by); }
-    return by.get(`${p.dataset.line}|${p.dataset.col}|${p.dataset.path}`);
+    if (!by) { by = new Map(); for (const r of typesetRows) { const k = `${r.line}|${r.col}|${r.path ?? ''}`; if (by.has(k)) by.get(k).push(r); else by.set(k, [r]); } tsRowsBy.set(typesetRows, by); }
+    // several paragraphs of one place (the contents' lines): the one of this text
+    const rows = by.get(`${p.dataset.line}|${p.dataset.col}|${p.dataset.path}`);
+    return rows?.find((r) => (r.detail ?? '') === p.dataset.plain) ?? rows?.[0];
   };
   /** The Page layout widget at its Page numbers, the numbering in force at line `line` (1-based) of `file` picked (a page
    * number clicked). A line of an included file counts as its `\\input` line in the root. */
@@ -2798,7 +2804,8 @@
     range.setStart(box, 0);
     range.setEnd(pos.offsetNode, pos.offset);
     const idx = range.toString().length, all = box.textContent, words = tsViewWords(all, row);
-    let w = words.find((m) => m.index <= idx && idx <= m.index + m[0].length);
+    // where two words meet (a contents line's number and title), a click at the start of a text is in the second
+    let w = pos.offset === 0 && words.find((m) => m.index === idx) || words.find((m) => m.index <= idx && idx <= m.index + m[0].length);
     // past a word's trailing punctuation (`world!|`): the word with it, the caret after it (caretPut: after a macro's call
     // where its body set the punctuation)
     const punct = !w && words.findLast((m) => m.index + m[0].length < idx && /^[^\p{L}\p{N}\s]+$/u.test(all.slice(m.index + m[0].length, idx)));
@@ -2814,10 +2821,13 @@
     }
     // the same word's occurrences before it in the view and in the run's row: the j-th is the one clicked
     const chars = rowOrigins(row), whole = (ws) => ws.filter((m) => m[0] === (punct || w)[0]).map((m) => m.index);
-    const j = whole(words).indexOf(w.index), seen = whole(tsUnits(chars.map((ch) => ch.c).join(''), (i) => !!chars[i]?.math));
+    const j = whole(words).indexOf(w.index), seen = whole(tsViewWords(chars.map((ch) => ch.c).join(''), row, chars));
     const at = seen[Math.min(j, seen.length - 1)];
     if (at == null) return toast(`“${w[0]}” has no source place in the run`);
     const ch = chars[at], file = Object.keys(state.texts).find((n) => ch.path.endsWith(n));
+    // a contents line: its title is written at the heading (the PDF's entry, by the .toc line)
+    const list = ch.lib?.source === 'build' && /\.(toc|lof|lot)$/.test(ch.lib.file) && ch.lib, entry = list && pdfEntry(list, [0, 0, 0, 0, 0, w[0]]);
+    if (entry) return caretPut(where, entry.file, entry.line, w[0], idx - w.index, () => 0, () => null, false, entry.span);
     if (!file) return toast(`Not typed here: “${w[0]}” is set from ${ch.path.split('/').pop() || 'code'} outside your files`);
     if (ch.made) return madeOpen(file, ch, { view: 'ts', pt: { left: e.clientX, bottom: e.clientY + 8 } });
     // on a line, the occurrences before it read there
@@ -11682,7 +11692,7 @@
    * `.lot` the build wrote, one `\contentsline` a line, so the n-th entry (PE.entries) is where its text is written:
    * the short title if there is one. Typing goes there, never into the build's file. */
   function pdfEntry(box, word) {
-    const all = PE.entries({ ...state.texts, [state.file]: editor.text() }, pdf.root ?? state.file, box.file.slice(-3)), bare = word[5].normalize('NFKC').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    const all = PE.entries({ ...state.texts, [state.file]: editor.text() }, pdf?.root ?? state.root ?? state.file, box.file.slice(-3)), bare = word[5].normalize('NFKC').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
     const has = (e) => PE.spans((e[0] === state.file ? editor.text() : state.texts[e[0]]).slice(e[1], e[2]), bare).length > 0;
     // the entry of its line, else the nearest one spelling the word (a `.toc` with a line before its entries)
     const e = [all[box.line - 1], ...all.map((x, i) => [x, Math.abs(i - box.line + 1)]).sort((p, q) => p[1] - q[1]).map(([x]) => x)].find((x) => x && has(x));

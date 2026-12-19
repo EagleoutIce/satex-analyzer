@@ -2801,6 +2801,8 @@ pre.out-block:hover .out-meta { opacity: .85; }
 #typeset-body:not(.ts-show-parskip) p.ts[style*="--skip"] { margin-top: 0; }
 /* the first line's indent is the run's: \parindent, none after \noindent or a heading */
 #typeset-body.ts-show-indent p.ts[style*="--indent"] .ts-text { text-indent: var(--indent); }
+/* every line's start: a list's margin (\parshape), \leftskip */
+#typeset-body.ts-show-indent p.ts[style*="--margin"] .ts-text { padding-left: var(--margin); }
 #typeset-body.ts-show-baselineskip .ts-text { line-height: 1.2; }
 #typeset-body:not(.ts-show-colors) .ts-text span[style*="color"] { color: inherit !important; }
 #typeset-body:not(.ts-show-fonts) :is(.ts-bf, .ts-it, .ts-sl, .ts-sc, .ts-sf, .ts-tt) { font: inherit; font-variant: normal; }

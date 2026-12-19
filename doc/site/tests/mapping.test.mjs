@@ -245,6 +245,8 @@ test('units: words split where math meets text', () => {
   const t = 'Let x42Generally go', math = (i) => i >= 4 && i < 7;
   assert.deepEqual(E.units(t, math).map((m) => [m[0], m.index]), [['Let', 0], ['x42', 4], ['Generally', 7], ['go', 17]]);
   assert.deepEqual(E.units('a b', () => false).map((m) => m[0]), ['a', 'b']);
+  // a contents line: its number, title and page run into one another, with fill between them
+  assert.deepEqual(E.units('1Quokkas1', () => false, (i) => i === 1 || i === 8).map((m) => [m[0], m.index]), [['1', 0], ['Quokkas', 1], ['1', 8]]);
 });
 // Intuition: a click on a formula's glyph finds the characters it was read from: letters and digits pair with their
 // own, control words with symbols, and what the page adds (an equation's number) with nothing. Pins clicks on math that

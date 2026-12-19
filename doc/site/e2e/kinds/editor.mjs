@@ -278,6 +278,27 @@ export async function treefocus(p, sc) {
   return res;
 }
 
+/** `tslist`: the Typeset view of a contents list and nested lists, with no PDF built yet: each list level stands further
+ * right than the one around it (a label's box once pushed its item to the right edge), and a click on the contents line
+ * opens its heading ("has no source place in the run", then the line of `\\tableofcontents`). */
+export async function tslist(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} };
+  if (!await started(p) || !await example(p, 'hello.tex')) { res.fails.push('the playground did not start'); return res; }
+  await (await import('../engine.mjs')).setText(p, '\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{Quokkas}\nPlain paragraph.\n\\begin{itemize}\n\\item Outer wombat\n\\begin{itemize}\n\\item Inner numbat\n\\end{itemize}\n\\end{itemize}\n\\end{document}\n');
+  await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
+  // the middle of the first character of word `w` in the view
+  const at = (w) => p.until(`(() => { const k = document.createTreeWalker(document.querySelector('#typeset-body'), NodeFilter.SHOW_TEXT); for (let n; n = k.nextNode();) { const i = n.data.indexOf(${J(w)}), r = document.createRange(); if (i < 0) continue; r.setStart(n, i); r.setEnd(n, i + 1); const q = r.getBoundingClientRect(); if (q.width) return [q.x + q.width / 2, q.y + q.height / 2]; } return null; })()`, 120000);
+  const words = ['Plain', 'wombat', 'numbat'], xs = [];
+  for (const w of words) xs.push((await at(w))?.[0]);
+  res.info.xs = xs;
+  if (!(xs[0] + 8 < xs[1] && xs[1] + 8 < xs[2] && xs[2] < xs[0] + 250)) res.fails.push(`the list levels stand at ${J(xs)}`);
+  const toc = await p.until(`[...document.querySelectorAll('#typeset-body p.ts')].some((e) => e.dataset.plain === '1Quokkas1')`, 120000) && await at('Quokkas');
+  if (!toc) { res.fails.push('setup: no contents line'); return res; }
+  for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: toc[0], y: toc[1], button: 'left', clickCount: 1 });
+  if (!await p.until(`/section\\{Quokkas/.test(document.querySelector('#play-editor .cm-activeLine')?.textContent ?? '')`, 10000)) { await p.shot(`${sc.name}.png`); res.fails.push(`the click on the contents line: ${J(await p.eval(`document.querySelector('#play-editor .cm-activeLine')?.textContent`))}`); }
+  return res;
+}
+
 /** `deletemenu`: Delete in a file's context menu asks like the row's button does: the file stays and the row shows
  * "delete?", a second click deletes. Pins the menu removing the file at once. */
 export async function deletemenu(p, sc) {

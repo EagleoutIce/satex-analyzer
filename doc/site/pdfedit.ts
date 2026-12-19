@@ -134,7 +134,7 @@ declare global {
       glyphsAt(text: string, from: number, to: number, glyphs: string[]): ([number, number, boolean] | null)[];
       changed(was: string, now: string, by?: number): [number, number];
       offsetAt(text: string, p: { line: number; character: number }): number;
-      units(text: string, math: (i: number) => boolean): (string[] & { index: number })[];
+      units(text: string, math: (i: number) => boolean, cut?: (i: number) => boolean): (string[] & { index: number })[];
       paragraph(text: string, at: number): [number, number];
       nearest(words: Word[], x: number, y: number): number;
       bands(words: Word[]): Flat[];
@@ -1557,11 +1557,12 @@ declare global {
     return Math.min(i + Math.max(0, p.character), e < 0 ? text.length : e);
   }
   /** The words of a paragraph's text in the view, split where math meets text (`$x_{42}$Generally`: `x42`, `Generally`):
-   * `math(i)` says whether character `i` is set in math. Each a match-like `[word]` with its `index`. */
-  function units(text: string, math: (i: number) => boolean): (string[] & { index: number })[] {
+   * `math(i)` says whether character `i` is set in math, `cut(i)` whether a gap no character shows stands before it (the
+   * fill before a contents line's page). Each a match-like `[word]` with its `index`. */
+  function units(text: string, math: (i: number) => boolean, cut: (i: number) => boolean = () => false): (string[] & { index: number })[] {
     return [...text.matchAll(/[\p{L}\p{N}]+/gu)].flatMap((m) => {
       const out: (string[] & { index: number })[] = [];
-      for (let s = 0, i = 1; i <= m[0].length; i++) if (i === m[0].length || math(m.index + i) !== math(m.index + i - 1)) { out.push(Object.assign([m[0].slice(s, i)], { index: m.index + s })); s = i; }
+      for (let s = 0, i = 1; i <= m[0].length; i++) if (i === m[0].length || cut(m.index + i) || math(m.index + i) !== math(m.index + i - 1)) { out.push(Object.assign([m[0].slice(s, i)], { index: m.index + s })); s = i; }
       return out;
     });
   }

@@ -36,6 +36,7 @@ export default [
   // sweep 2026-12-15: findings arriving while a file name was typed redrew the tree and committed half the name
   { kind: 'namebox', name: 'name-box-survives-findings', steps: 'hello.tex; New file…, type half a name before the first findings arrive: the box keeps it, Enter adds the whole name' },
   // sweep 2026-12-18: every redraw of the tree dropped the keyboard focus to the page
+  { kind: 'tslist', name: 'typeset-lists-and-contents', steps: 'a contents list and nested lists in Typeset, no PDF built: the levels step to the right, a click on the contents line opens its heading' },
   { kind: 'treefocus', name: 'tree-focus-survives-findings', steps: 'hello.tex; focus its row in the file tree before the first findings arrive: the row keeps the focus' },
   // sweep 2026-12-15: the menu's Delete removed a file at once, the row's button asked first
   { kind: 'deletemenu', name: 'delete-menu-asks', steps: 'thesis.tex; context menu of chapter.tex, Delete: the file stays, its row asks "delete?"; click it: gone' },
