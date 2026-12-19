@@ -338,10 +338,12 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     return done;
   }
 
-  /** Several bundles: all downloads start at once, the files and caches join the tree in order. */
+  /** Several bundles: all downloads start at once, and their files join the tree together once the last is in. A message
+   * handled between two would analyze a package without what it loads (forest without tikz: minutes, then the stack or
+   * the memory ran out). */
   async function bundles(base: string, entries: Entry[], given: (Uint8Array | undefined)[] = []): Promise<RunResult> {
     const downloads = entries.map((entry, i) => obtain(base, entry, given[i]));
-    downloads.forEach((d) => d.catch(() => {})); // one failing fails the call, the others are not left unhandled
+    await Promise.all(downloads); // one failing fails the call; from here on nothing waits for a message's turn
     const ids: string[] = [];
     for (const [i, entry] of entries.entries()) {
       const id = await unpack(entry, downloads[i]);

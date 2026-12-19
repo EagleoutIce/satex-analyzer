@@ -1006,11 +1006,20 @@
     for (const [el, [target, of, cls]] of shownOf) el.classList.toggle(cls, target !== uri() || (of !== null && sent !== undefined && of !== sent) || typedSincePush || pending || down);
   }
   /** Whether files beside the texts changed (a package landed) since the last analysis asked for: then every document runs again, not only the edited ones. */
-  let filesChanged = false;
+  let filesChanged = false, awaited = false;
   function analyze(files = false) {
     dirty = false;
     filesChanged ||= files;
     if (!boot?.started) return; // before the first start: it analyzes once up, an instance booted now would be thrown away
+    if (awaited) return markStale();
+    // a package the project needs is on its way, in the background too: the run starts once it is in (or failed). With a part
+    // of them (forest without tikz) it is never shown, takes minutes, and can end the analyzer
+    const flying = flyingOf(wanted_(named(projectTexts()), state.kernel, true));
+    if (flying.length) {
+      [awaited, filesChanged] = [true, true];
+      awaitPackages(flying).finally(() => { awaited = false; analyze(); });
+      return markStale();
+    }
     if (running > 0) { analysisQueued = true; markStale(); return; }
     checking();
     // the shown file (through its root) runs before every other one
@@ -5953,7 +5962,7 @@
     // with the bundles a run of this root lacked last visit: else its first run finds them absent and runs again
     await fetchPackages([...new Set([...wanted_(names), ...lackedBefore()])].filter((id) => PACKAGES.has(id) && !fetchedPackages.has(id)));
     // what the project needs and a background load still fetches
-    const loading = wanted_(names, state.kernel, true).filter((id) => inFlight.has(id) || background.has(id));
+    const loading = flyingOf(wanted_(names, state.kernel, true));
     if (loading.length) await awaitPackages(loading);
     if (stale()) return false;
     store();
@@ -6614,6 +6623,8 @@
   /** `quiet`: in the background, after the open document's first run; the status line stays the analysis'. */
   let quietLoads = 0;
   const background = new Set();
+  /** Of `ids`, those being fetched now. */
+  const flyingOf = (ids) => ids.filter((id) => inFlight.has(id) || background.has(id));
   /** packages.txt's first section, after the open document's first run: a batch at a time while the page is idle, so a switch waits for one batch at most. */
   /** The status line at rest: a package the document names still downloading keeps it from ready; the common
    * packages fetched ahead, so another example opens at once, only say so beside it. */
@@ -14831,7 +14842,8 @@
     const texts = projectTexts();
     prefetched = prefetched.then(async () => {
       if (k !== state.kernel) await loadKernel(k);
-      const ids = wanted_(named(texts), k).filter((id) => !fetchedPackages.has(id));
+      // those a background load still fetches too: a check on a part of what a package needs tells nothing
+      const ids = unlanded(wanted_(named(texts), k, true));
       // the check may have run before the files were there: it runs again, the server sees them at once
       if (ids.length && await fetchPackages(ids)) await recheck();
     }).catch(() => {});
@@ -15020,7 +15032,7 @@
   async function land(ids) {
     const fresh = ids.filter((id) => !fetchedPackages.has(id));
     if (fresh.length && !await fetchPackages(fresh)) return false;
-    const flying = ids.filter((id) => inFlight.has(id) || background.has(id));
+    const flying = flyingOf(ids);
     if (flying.length) await awaitPackages(flying);
     return !unlanded(ids).length;
   }

@@ -90,6 +90,21 @@ console.log('worker.test.mjs: ok');
   assert.equal(asked, 0, 'a kept bundle is read from the store');
   assert.deepEqual(second.read('/texmf.bundle/x.sty').data, body);
 
+  // a set of packages lands whole: the tree holds none while one is still on its way. Pins forest analyzed without tikz
+  // under load: the run took minutes and ended the analyzer (2026-12-19)
+  {
+    const other = { ...entry, id: 'pdftex/y', bundle: entry.bundle.replace('-x-', '-y-'), files: [['/texmf.bundle/y.sty', body.length]] }, was = globalThis.fetch;
+    let arrive;
+    globalThis.fetch = async (url) => { if (String(url).includes('-y-')) await new Promise((r) => { arrive = r; }); return new Response(gz); };
+    const pair = SatexEngine(createSatex, () => {}, { bundle: async () => null, keepBundle: async () => {} }), load = pair.bundles('/', [entry, other]);
+    await settle();
+    assert.equal(pair.read('/texmf.bundle/x.sty').data, null, 'the first waits for the second');
+    arrive();
+    await load;
+    for (const f of ['x', 'y']) assert.deepEqual(pair.read(`/texmf.bundle/${f}.sty`).data, body);
+    globalThis.fetch = was;
+  }
+
   // a damaged copy in the store is dropped and fetched again
   const bad = new Uint8Array(gz); bad[bad.length - 9] ^= 1;
   kept.set(entry.bundle, bad);
