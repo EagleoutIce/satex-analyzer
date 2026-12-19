@@ -43,7 +43,7 @@ pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), S
 
     let row = |name: &str| render::label(&format!("{name:<11}"));
     let kernel = match kernels.is_empty() {
-        true => "none for this satex build: the next run or `satex cache build` builds it".to_string(),
+        true => "none for this satex build: the next run builds it".to_string(),
         false => kernels
             .iter()
             .map(|(name, bytes)| format!("{name} {} ({})", render::good("cached"), bytesize::ByteSize(*bytes)))
@@ -80,7 +80,7 @@ pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), S
         let more = prepares.len().saturating_sub(SHOWN);
         let _ = writeln!(
             out,
-            "  {}{} stored, {}\n  {}`satex cache build` builds {} packages: {}{}",
+            "  {}{} stored, {}\n  {}{} packages: {}{}",
             row("packages"),
             packages.0,
             bytesize::ByteSize(packages.1),
@@ -286,7 +286,7 @@ pub fn stop(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String
     } else {
         let _ = writeln!(
             out,
-            "{} {}. `satex cache build --background` resumes it",
+            "{} {}",
             render::label("background"),
             if running { "stops after the package it is on" } else { "was not running, and will not start" }
         );

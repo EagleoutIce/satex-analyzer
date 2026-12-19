@@ -950,7 +950,7 @@ fn label(text: &str) -> String {
     for c in text.chars() {
         match c {
             '#' | '"' | '\\' | '<' | '>' | '&' => {
-                let _ = write!(out, "#{};", c as u32);
+                let _ = write!(out, "#{};", c as u32); // not prose
             }
             c => out.push(c),
         }

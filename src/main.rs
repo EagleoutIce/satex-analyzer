@@ -509,9 +509,6 @@ fn run() -> Result<(), String> {
         let _ = write!(out, "{text}");
         if cli.version {
             completion_hints();
-        } else if !matches!(cli.format, Format::Json) {
-            // a bare `satex`: where to go next
-            let _ = writeln!(out, "\nnext: satex lint FILE · satex compile FILE · satex --help");
         }
         return Ok(());
     }
@@ -1590,6 +1587,37 @@ mod tests {
     fn every_set_keeps_both_levels() {
         let words = ["--set", "a=1", "lint", "--set=b=2", "--", "--set", "c"].map(String::from);
         assert_eq!(super::every_set(words.into_iter(), vec!["b=2".into()]), ["a=1", "b=2"]);
+    }
+
+    /// A message that names a command (`satex query --list`) names one that exists: a renamed
+    /// command or option would leave such a hint behind.
+    #[test]
+    fn commands_named_in_messages_exist() {
+        use clap::{Parser, error::ErrorKind};
+        let mut files = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let (mut named, mut faults) = (0, Vec::new());
+        while let Some(path) = files.pop() {
+            if path.is_dir() {
+                files.extend(std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                for command in
+                    line.split('`').skip(1).step_by(2).filter(|c| c.starts_with("satex ") && !c.contains('{'))
+                {
+                    named += 1;
+                    let parsed = super::Cli::try_parse_from(command.split(' ')).map(|_| ());
+                    if let Err(e) = parsed
+                        && matches!(e.kind(), ErrorKind::UnknownArgument | ErrorKind::InvalidSubcommand)
+                    {
+                        faults.push(format!("{}: `{command}`", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(named > 10, "found only {named} commands: the search is broken");
+        assert!(faults.is_empty(), "no such command:\n{}", faults.join("\n"));
     }
 
     /// `--help` is short sentences: no `;` or `—` joins two clauses.

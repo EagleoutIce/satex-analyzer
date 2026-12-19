@@ -789,7 +789,7 @@ fn precision_line(records: &[&Record]) -> String {
         "{} {}",
         heading("precision"),
         label(&format!(
-            "{} withheld as the run approximated or left parts unread ({}). `satex lint --filter category=precision` shows them",
+            "{} withheld as the run approximated or left parts unread ({}) · `--filter category=precision`",
             plural(records.len(), "finding"),
             rules.join(", ")
         ))
@@ -902,27 +902,15 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let fixable = |applicability: &str| {
         records.iter().filter(|r| r.get("applicability").and_then(Json::as_str) == Some(applicability)).count()
     };
-    let command = |c: &str| subject(&format!("`{c}`"));
-    let fixes = match (fixable("safe"), fixable("unsafe")) {
-        (0, 0) => String::new(),
-        (0, n) => format!("{n} with {}", command("satex lint --fix --unsafe-fixes")),
-        (n, 0) => format!("{n} with {}", command("satex lint --fix")),
-        (n, m) => format!("{n} with {}, {m} more with {}", command("satex lint --fix"), command("--unsafe-fixes")),
-    };
-    // on a terminal: `295 fixable (--fix, --unsafe-fixes)`
-    let keys = match (fixable("safe"), fixable("unsafe")) {
+    // `295 fixable (--fix, --unsafe-fixes)`
+    let (safe, more) = (fixable("safe"), fixable("unsafe"));
+    let keys = match (safe, more) {
         (_, 0) => "--fix",
         (0, _) => "--unsafe-fixes",
         _ => "--fix, --unsafe-fixes",
     };
-    match (fixes.is_empty(), tty) {
-        (true, _) => {}
-        (false, true) => {
-            let _ = write!(out, "{}", label(&format!(" · {} fixable ({keys})", fixable("safe") + fixable("unsafe"))));
-        }
-        (false, false) => {
-            let _ = write!(out, "\n{} {fixes}", label("fixable:"));
-        }
+    if safe + more > 0 {
+        let _ = write!(out, "{}", label(&format!(" · {} fixable ({keys})", safe + more)));
     }
     out.push('\n');
     out
@@ -1978,7 +1966,7 @@ pub fn gaps(analysis: &crate::analysis::machine::Analysis) -> String {
         let _ = writeln!(out, "  {} {count}× first at {file}:{line}", label(&code));
     }
     if records.len() > SHOWN {
-        let _ = writeln!(out, "  {}", footer(&format!("`satex query gaps` lists {} more", records.len() - SHOWN)));
+        let _ = writeln!(out, "  {}", footer(&format!("… +{}", records.len() - SHOWN)));
     }
     out
 }

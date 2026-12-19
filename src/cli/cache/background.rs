@@ -135,7 +135,7 @@ pub fn offer(
     if choice == Background::Yes {
         match start(cfg, &dir, exe) {
             Ok(Some(_)) => {
-                let line = "satex: preparing caches in the background (`satex cache` shows how far)";
+                let line = "satex: preparing caches in the background";
                 let _ = match crate::util::progress::terminal(std::io::stderr()) {
                     true => writeln!(out, "{}", crate::cli::render::report(line)),
                     false => writeln!(out, "{line}"),
@@ -386,7 +386,7 @@ pub fn run(
     }
     if file(&dir, "stop").exists() {
         set_state(&dir, "stopped");
-        let _ = writeln!(out, "stopped: `satex cache stop` was given");
+        let _ = writeln!(out, "stopped");
         return Ok(());
     }
     set_state(&dir, "started");
