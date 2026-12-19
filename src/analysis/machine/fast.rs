@@ -113,6 +113,12 @@ pub(crate) struct Lists {
     /// Operations given back whose records are owed, by their place in `events`.
     #[serde(skip)]
     noted: Vec<(usize, crate::engine::tex::Sym, Span)>,
+    /// What the `\expandafter`s being expanded hold back, as [`Machine::held`] has it.
+    #[serde(skip)]
+    held: Vec<(Token, Option<Token>)>,
+    /// A name formed gets its meaning only once the run commits: the run reads none before.
+    #[serde(skip)]
+    assigns: bool,
     /// The next operation is read at a command's head, where nothing gives it back first.
     #[serde(skip)]
     command: bool,
@@ -134,9 +140,44 @@ enum Event {
     Ended(End),
     /// A name read for its value.
     Reference(crate::engine::tex::Sym, Span),
+    /// The token begins a quantity of the kind.
+    Scans(Token, &'static str),
+    /// A `\csname` formed a name.
+    Formed(Box<Formed>),
 }
 
+/// What [`Machine::finish_csname`] takes, and the tokens each `\expandafter` in flight held back.
+#[derive(Clone)]
+struct Formed {
+    name: String,
+    at: Option<Span>,
+    files: Vec<crate::engine::tex::FileId>,
+    written_from: Option<usize>,
+    span: Span,
+    /// The token after it, which says what `\ifx` forms the name for.
+    next: Option<Token>,
+    held: Vec<(Token, Option<Token>)>,
+}
+
+/// Where a scan stood: the lists, [`Lists::base`], the braces read, whether the run assigns, and how
+/// many events, lists ended and operations given back it owed.
+type Mark = (Vec<List>, usize, i64, bool, [usize; 3]);
+
 impl Lists {
+    fn mark(&self) -> Mark {
+        let owed = [self.events.len(), self.retired.len(), self.noted.len()];
+        (self.stack.clone(), self.base, self.align, self.assigns, owed)
+    }
+
+    /// Nothing read or expanded since `mark` happened.
+    fn rewind(&mut self, mark: Mark) {
+        let [events, retired, noted] = mark.4;
+        (self.stack, self.base, self.align, self.assigns) = (mark.0, mark.1, mark.2, mark.3);
+        self.events.truncate(events);
+        self.retired.truncate(retired);
+        self.noted.truncate(noted);
+    }
+
     /// Everything before `end` is read: lists read out go, as before TeX pushes a list (tex.web § 325).
     fn cut(&mut self, end: Cur) {
         // Mostly the list read is the one on top.
@@ -410,14 +451,11 @@ impl Machine<'_> {
             return Kind::No;
         }
         // In a document: an engine input's text and an ambient name are read as their source,
-        // and what a name is formed or tested for is a fact of the full machine's
+        // and what a name is tested for is a fact of the full machine's
         // ([`crate::analysis::observe`]), as are a case's arms.
         if !self.unrecorded
             && (self.env.tagged(s)
-                || matches!(
-                    b.meaning,
-                    Meaning::Primitive(P::Csname | P::If(Cond::Csname | Cond::Defined | Cond::Case))
-                ))
+                || matches!(b.meaning, Meaning::Primitive(P::If(Cond::Csname | Cond::Defined | Cond::Case))))
         {
             return Kind::No;
         }
@@ -560,6 +598,8 @@ impl Machine<'_> {
         lists.events.clear();
         lists.noted.clear();
         lists.retired.clear();
+        lists.held.clear();
+        lists.assigns = false;
         (lists, real)
     }
 
@@ -745,7 +785,7 @@ impl Machine<'_> {
         let Some((t, ends)) = self.fast_next() else { return false };
         // Each token's kind is looked up once: the run hands it on to what expands it.
         let mut kind = self.fast_kind(t);
-        if matches!(kind, Kind::Plain | Kind::Stores(_) | Kind::No) {
+        if matches!(kind, Kind::Plain | Kind::Stores(_) | Kind::No) || (head && self.forms_at_head(&kind)) {
             return false;
         }
         // The calls whose text is read out end before the command, as in the main loop's read.
@@ -787,6 +827,7 @@ impl Machine<'_> {
                 };
                 match &kind {
                     Kind::Macro(_) if head && worth.is_none() => break,
+                    kind if head && self.forms_at_head(kind) => break,
                     Kind::Macro(m) if head || !m.protected => {}
                     // `\the` read straight from an `\edef` body leaves its text unexpanded (tex.web
                     // § 478): the body's scan takes it, so a run goes on only up to it.
@@ -810,7 +851,7 @@ impl Machine<'_> {
                     (lists.stack, lists.base, lists.align, steps) = (stack, base, align, read);
                     lists.events.truncate(events);
                     lists.noted.clear();
-                    lists.gave_back = false;
+                    (lists.gave_back, lists.assigns) = (false, false);
                 }
                 break;
             }
@@ -854,6 +895,11 @@ impl Machine<'_> {
         true
     }
 
+    /// Whether the operation forms a name at a command's head, the full machine's in a document.
+    fn forms_at_head(&self, kind: &Kind) -> bool {
+        !self.unrecorded && matches!(kind, Kind::Csname)
+    }
+
     /// Whether the operation `kind`, whose text lies at `cur`, may read operands and give them back
     /// ([`Machine::fast_give_back`]): they go back in a list of their own. At a command's head it is the
     /// first of its run, or a lone run goes back in front of it, so the command begins where its token
@@ -883,6 +929,7 @@ impl Machine<'_> {
     /// Whether a run has read or stacked enough: the full machine's budgets check between runs.
     fn fast_full(&self, lists: &Lists, steps: u64) -> bool {
         steps >= lists.room
+            || lists.assigns
             || match lists.record {
                 false => lists.stack.len() >= RUN_DEPTH,
                 true => self.input.len() + lists.stack.len() >= FULL_DEPTH,
@@ -1172,6 +1219,19 @@ impl Machine<'_> {
                     self.reference(sym, span);
                     continue;
                 }
+                Event::Scans(t, what) => {
+                    self.probe_scans(t, what);
+                    continue;
+                }
+                Event::Formed(formed) => {
+                    let Formed { name, at, files, written_from, span, next, held } = *formed;
+                    let below = self.held.len();
+                    self.held.extend(held);
+                    self.name_slot = written_from.zip(at);
+                    self.finish_csname(Ok(name), at.unwrap_or(span), files, None, span, next);
+                    self.held.truncate(below);
+                    continue;
+                }
             };
             let Some(sym) = self.fast_sym(t) else { continue };
             // What a read from a list leaves ([`Machine::read`]).
@@ -1277,7 +1337,9 @@ impl Machine<'_> {
                     Kind::No | Kind::Stores(_) => false,
                     kind => {
                         pre.push(a);
+                        lists.held.push((a, Some(b)));
                         let done = self.fast_expand(lists, &kind, b, c2, pre, steps, level + 1);
+                        lists.held.pop();
                         if done {
                             *steps += 2;
                             // `a` goes back in front of what `b` gave.
@@ -1847,16 +1909,37 @@ impl Machine<'_> {
         let Some((name, at, files, written_from)) = self.fast_name(lists, steps, &mut taken) else {
             return self.fast_give_back(lists, t, taken, steps);
         };
-        self.name_slot = written_from.zip(at);
-        let Some(made) = self.finish_csname(Ok(name), at.unwrap_or(t.span), files, None, t.span) else {
-            unreachable!("a whole name leaves its token")
+        let made = if lists.record {
+            // Behind `\ifx` the token after it says what the name is for: perhaps the full machine's to read.
+            let top = lists.stack.len() - 1;
+            let next = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos }).map(|(t, _)| *t);
+            let held = lists.held.last().or(self.held.last()).map(|h| h.0);
+            if next.is_none() && held.is_some_and(|h| matches!(self.fast_kind(h), Kind::Cond(P::If(Cond::IfX)))) {
+                return self.fast_give_back(lists, t, taken, steps);
+            }
+            // Its notes wait for their place among the records, what it assigns with them. Given back here
+            // it would belong to no call: its last token may end the text of the call that writes it.
+            let sym = self.intern(&name);
+            lists.assigns |= !self.surely_bound(sym);
+            let formed = Formed { name, at, files, written_from, span: t.span, next, held: lists.held.clone() };
+            lists.events.push(Event::Formed(Box::new(formed)));
+            Token::new(Tok::Cs(sym), at.unwrap_or(t.span))
+        } else {
+            self.name_slot = written_from.zip(at);
+            self.finish_csname(Ok(name), at.unwrap_or(t.span), files, None, t.span, None)
+                .expect("a whole name leaves its token")
         };
         lists.recycle(taken.toks);
         lists.push_made(pre, &[made]);
         true
     }
 
-    /// `\ifnum` or `\ifodd` at `t`: whether it holds, its operands read. `None`: given back whole.
+    /// Whether `sym` surely has one meaning, so that a `\csname` which forms it assigns nothing.
+    fn surely_bound(&self, sym: crate::engine::tex::Sym) -> bool {
+        let open = |m: &Meaning| matches!(m, Meaning::Undefined | Meaning::Unknown);
+        self.env.peek(sym.0).is_some_and(|b| b.certain && b.may.is_none() && !open(&b.meaning))
+    }
+
     /// A test that reads operands at `t`: `\ifnum`, `\ifodd`, `\if`, `\ifcat`. `None`: given back whole.
     fn fast_operand_test(
         &mut self,
@@ -2011,7 +2094,7 @@ impl Machine<'_> {
 
     /// [`Machine::fast_read`] with the token left in its list, and the place behind it.
     fn fast_reach(&mut self, lists: &mut Lists, steps: &mut u64) -> Option<(Token, Cur)> {
-        loop {
+        while !lists.assigns {
             let top = lists.stack.len() - 1;
             let (&t, cur) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })?;
             match self.fast_kind(t) {
@@ -2032,6 +2115,7 @@ impl Machine<'_> {
                 }
             }
         }
+        None
     }
 
     /// The meaning of `t` as TeX code reads it: in a document the read is logged ([`Env::read_meaning`]).
@@ -2082,8 +2166,8 @@ impl Machine<'_> {
             }
         };
         // What the number's first token is read as ([`Machine::scan_int`]).
-        if !self.unrecorded {
-            self.probe_scans(t, "number");
+        if lists.record {
+            lists.events.push(Event::Scans(t, "number"));
         }
         // § 442: `'` octal, `"` hexadecimal digits (`A`-`F` of category 11 or 12).
         let radix = match t.tok {
@@ -2389,7 +2473,17 @@ impl Machine<'_> {
         let (mut name, mut files, mut at, mut at_written, mut written_from) =
             (String::with_capacity(NAME_ROOM), Vec::new(), None, false, None);
         let depth = crate::engine::commands::enter_csname();
+        let mut before: Option<(Mark, Rc<Vec<crate::analysis::machine::CondFrame>>, u64, usize, u64)> = None;
         let ended = loop {
+            let top = lists.stack.len() - 1;
+            if lists.record
+                && before.is_none()
+                && let Some((&x, _)) = get(&lists.stack, Cur { f: top, i: lists.stack[top].pos })
+                && !matches!(x.tok, Tok::Chr(_, cat) if cat != Catcode::Active)
+                && !matches!(self.fast_kind(x), Kind::Plain)
+            {
+                before = Some((lists.mark(), Rc::clone(&self.conds), *steps, taken.toks.len(), taken.again));
+            }
             let Some(x) = self.fast_read(lists, steps, taken) else { break false };
             match x.tok {
                 Tok::Chr(c, cat) if cat != Catcode::Active => {
@@ -2413,6 +2507,13 @@ impl Machine<'_> {
             }
         };
         crate::engine::commands::leave_csname(depth);
+        // The full machine reads a name with unknown text once per spelling: it counts the calls as they stand.
+        if !ended && let Some((mark, conds, read, len, again)) = before {
+            lists.rewind(mark);
+            *self.conds = conds;
+            (*steps, taken.again) = (read, again);
+            taken.toks.truncate(len);
+        }
         ended.then_some((name, at, files, written_from))
     }
 

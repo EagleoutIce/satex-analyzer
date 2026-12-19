@@ -85,9 +85,9 @@ pub fn slot(m: &mut Machine, name: &str, from: usize, at: Span) {
     m.out.facts.slots.entry(at).or_insert(prefix);
 }
 
-/// A `\csname…\endcsname` just formed `name`.
-pub fn csname(m: &mut Machine, name: &str, span: Span) {
-    let role = role(m, span);
+/// A `\csname…\endcsname` just formed `name`, `next` behind it where the input stands elsewhere.
+pub fn csname(m: &mut Machine, name: &str, span: Span, next: Option<Token>) {
+    let role = role(m, span, next);
     m.note_csname(span, role);
     // `\let\x=\csname…\endcsname` reads the name like a use: cleveref's
     // `\cref@getref` takes `\r@⟨label⟩@cref` this way.
@@ -844,7 +844,7 @@ pub fn environment_closed(m: &mut Machine, inner: Option<Rc<str>>, span: Span) {
 
 /// What the command an `\expandafter` held back does with the name: only a
 /// `\csname` that `\expandafter` expanded directly is its operand.
-fn role(m: &mut Machine, span: Span) -> CsnameRole {
+fn role(m: &mut Machine, span: Span, next: Option<Token>) -> CsnameRole {
     let primitive = |m: &Machine, token: Token| token.cs().and_then(|sym| m.env.meaning(sym).prim());
     let mut frames = m.held.iter().rev().copied();
     let Some((held, target)) = frames.next() else { return CsnameRole::Use };
@@ -856,7 +856,7 @@ fn role(m: &mut Machine, span: Span) -> CsnameRole {
         Some(Primitive::Let { future: false, .. }) => CsnameRole::Let,
         // The operand the name is compared with follows `\endcsname`.
         Some(Primitive::If(Cond::IfX)) => {
-            let next = m.peek();
+            let next = next.or_else(|| m.peek());
             match next.and_then(|t| primitive(m, t)) {
                 Some(Primitive::Relax) => CsnameRole::Test,
                 _ => CsnameRole::Use,

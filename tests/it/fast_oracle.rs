@@ -1110,3 +1110,50 @@ fn replayed_generated_sections_report_what_their_runs_report() {
     let differing = kept_effects_differ("blind", &doc(r"\usepackage{blindtext}", &"\\Blinddocument\n".repeat(3)), "");
     assert_eq!(differing, None);
 }
+
+/// Intuition: inside an operation a `\csname` that spells a defined name leaves its token at once, and
+/// what it notes waits for its place among the records. Names here are spelled by calls, digits and
+/// arguments in `\edef`, in a number and in another name, held back by `\expandafter`, undefined at
+/// first, registers, colours and labels, or unknown behind a call or a test: such a name is read again
+/// per spelling. Pinned: a note in another order, with another role, or left out; a step; an open test.
+#[test]
+fn names_formed_inside_operations_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = r"\usepackage{xcolor}\definecolor{mine}{rgb}{1,0,0}\newcount\n \n=4 \def\ab{AB}\def\p{b}\def\b{B}
+\def\c#1{\csname a#1\endcsname}\expandafter\def\csname v1\endcsname{one}\expandafter\let\csname k\endcsname\n";
+    let body = r"\def\go#1{\edef\x{\c\p\c{\csname p\endcsname}\csname v\number1\endcsname\c{new#1}}\x
+\ifnum\csname k\endcsname<5 a\else b\fi \number\csname k\endcsname\relax
+\edef\y{\expandafter\string\csname v1\endcsname\expandafter\expandafter\expandafter\string\csname\p\endcsname}\y
+\edef\z{\expandafter\ifx\csname ab\endcsname\relax\else d\fi\csname\expandafter\string\csname p\endcsname\endcsname}\z
+\expandafter\def\csname v#1\endcsname{two}\expandafter\let\csname w#1\expandafter\endcsname\csname v#1\endcsname
+\expandafter\ifx\csname u#1\endcsname\relax e\else f\fi \expandafter\ifx\csname v1\endcsname\relax g\else h\fi
+\expandafter\ifx\csname m#1\expandafter\endcsname\csname v1\endcsname i\else j\fi \edef\t{\csname n#1\endcsname\csname n#1\endcsname}
+\number\expandafter\ifx\csname o#1\endcsname\relax 1\else 2\fi\relax \ifnum\expandafter\ifx\csname q#1\endcsname\ab 1\else 2\fi>1 k\fi
+\csname w#1\endcsname\csname label\endcsname{l#1}\textcolor{mine}{x}\unknown}
+\def\unknown{\edef\r{\pdfuniformdeviate 2 }\csname v\p\r\endcsname
+\expandafter\ifx\csname v\p\r\endcsname\relax a\else b\fi \edef\x{\csname\p v\c\p\r\endcsname}\x
+\csname v\ifnum\n<5 \p\else q\fi\r\endcsname \edef\x{\csname v\iftrue\p\r\else q\fi\endcsname}\x}
+\go1\go1\go2\go{n} \csname a\romannumeral\ifnum\csname k\endcsname=4 0 \fi b\endcsname";
+    agree("inner-names", &doc(pre, body));
+}
+
+/// Intuition: `\ifdim` and `\the` read dimensions inside an operation: registers, signs, fractions and the
+/// `pt` behind the digits, whose letters are read again for each unit asked for. Other units, spaces and
+/// calls in between are the full machine's. Pinned: a step, a value or a token off by one.
+#[test]
+fn dimensions_inside_operations_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = r"\newdimen\d \d=3pt \newdimen\e \e=-5.25pt \newcount\n \n=4 \def\u{pt}";
+    let body = r"\def\go#1{\ifdim\d>\e a\else b\fi \ifdim\d<0pt a\else b\fi \ifdim\d<0.001pt\relax a\else b\fi
+\ifdim#1pt<2.5pt a\else b\fi \ifdim-\d=-3.0pt a\else b\fi \ifdim\d=3PT a\else b\fi \ifdim\d>1em a\else b\fi
+\ifdim 2cm>\d c\fi \ifdim\d = 3 pt a\else b\fi \ifdim\d<12\u a\else b\fi \ifdim\d<16383.99999pt a\else b\fi
+\edef\x{\the\d:\the\e:\ifdim\the\d<\the\e\space a\else b\fi}\x
+\edef\y{\ifdim\d<\ifnum\n<5 1\else 2\fi pt a\else b\fi\ifdim.333333333333333333333pt<,5pt c\fi}\y
+\advance\d by 0.7pt \e=-\d}
+\go1\go1\go2\go3";
+    agree("inner-dimensions", &doc(pre, body));
+}

@@ -768,13 +768,14 @@ impl Machine<'_> {
     /// expansion produces (tex.web § 372). This keeps `\expandafter\endcsname`.
     pub(super) fn build_csname(&mut self, span: Span) {
         let (name, at, files, spelled) = self.scan_csname_at(span, false);
-        if let Some(token) = self.finish_csname(name, at, files, spelled, span) {
+        if let Some(token) = self.finish_csname(name, at, files, spelled, span, None) {
             self.unread(token);
         }
     }
 
     /// What `\csname` leaves once its name is read (tex.web § 372): the name's token, an
     /// undefined name made `\relax`. `None`: it put back what it leaves itself.
+    /// `next`: the token after it, where the input does not stand there yet.
     pub(crate) fn finish_csname(
         &mut self,
         name: Result<String, crate::analysis::machine::Gapped>,
@@ -782,9 +783,10 @@ impl Machine<'_> {
         files: Vec<crate::engine::tex::FileId>,
         spelled: Option<Vec<String>>,
         span: Span,
+        next: Option<Token>,
     ) -> Option<Token> {
         if let Some(names) = spelled {
-            names.iter().for_each(|name| crate::analysis::observe::csname(self, name, span));
+            names.iter().for_each(|name| crate::analysis::observe::csname(self, name, span, next));
             let token = self.one_of_spelled(&names, &crate::analysis::machine::one_of_names_text(&names), at);
             {
                 self.unread(token);
@@ -814,7 +816,7 @@ impl Machine<'_> {
         }
         let sym = self.intern(&name);
         self.last_named_cs = Some(sym);
-        crate::analysis::observe::csname(self, &name, span);
+        crate::analysis::observe::csname(self, &name, span, next);
         if let Some((from, at)) = self.name_slot.take() {
             crate::analysis::observe::slot(self, &name, from, at);
         }
