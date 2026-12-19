@@ -5563,6 +5563,19 @@ fn parts_are_sections_of_the_outline() {
     assert_eq!(keys(&analysis, OccKind::Section), ["Theory", "Intro"]);
 }
 
+/// Intuition: the outline shows a heading as the page does. Pins the characters LaTeX has to
+/// escape: `\&` in a heading was dropped as a command, and `R\&D` even lost its `R`.
+#[test]
+fn an_outline_title_keeps_its_escaped_characters() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        "\\documentclass{article}\n\\begin{document}\n\\section{R\\&D costs 5\\% \\#1 a\\_b \\$2 \\{c\\}}\nx\n\\section{\\& more}\nx\n\\end{document}\n",
+    );
+    assert_eq!(keys(&analysis, OccKind::Section), ["R&D costs 5% #1 a_b $2 {c}", "& more"]);
+}
+
 /// An alignment's rows go onto the enclosing list, so its cells reach the
 /// page as placed text, not as box contents, and end a block of the page
 /// (tex.web §§ 800-812).

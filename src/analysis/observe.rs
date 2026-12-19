@@ -1138,7 +1138,8 @@ fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str) {
     // (`\numberline{1}`) or as text before a command (`I\hspace{1em}`, a
     // part's). A leading command's argument with text after it is part of
     // that prefix; `\protect` is gone once shipped.
-    let first_cs = title.iter().position(|t| t.cs().is_some());
+    let command = |t: &Token| t.cs().is_some() && escaped(m, t).is_none();
+    let first_cs = title.iter().position(command);
     let mut start = match first_cs {
         Some(k)
             if k > 0 && title[..k].iter().all(|t| matches!(t.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other))) =>
@@ -1147,13 +1148,17 @@ fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str) {
         }
         _ => 0,
     };
-    while title.get(start).is_some_and(|t| t.cs().is_some()) {
+    while title.get(start).is_some_and(command) {
         let rest = |end: usize| title[end..].iter().any(|t| !t.is_cat(Catcode::Space));
         let prefix = group_span(&title, start + 1)
             .filter(|(g, end)| characters(g).chars().all(|c| c.is_ascii_digit() || c == '.') || rest(*end));
         start = prefix.map_or(start + 1, |(_, end)| end);
     }
-    let key = characters(&title[start.min(title.len())..]).trim().to_string();
+    // `\&` and its like are the characters they set
+    let spelled: Vec<Token> = (title[start.min(title.len())..].iter())
+        .map(|t| escaped(m, t).map_or(*t, |c| Token { tok: Tok::Chr(c, Catcode::Other), ..*t }))
+        .collect();
+    let key = characters(&spelled).trim().to_string();
     if !key.is_empty() {
         m.occurrence(OccKind::Section, key, Some(level), span);
     }
@@ -1755,6 +1760,13 @@ fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) {
         literal(m, at, text.clone());
     }
     m.occurrence(OccKind::Pdf, text, Some(detail.to_string()), at);
+}
+
+/// The character an escape sets: `\&`, `\%`, `\$`, `\#`, `\_`, `\{` and `\}`, the ones
+/// LaTeX defines because the bare character is syntax.
+fn escaped(m: &Machine, t: &Token) -> Option<char> {
+    let mut name = m.out.interner.name(t.cs()?).trim_end().chars();
+    name.next().filter(|c| "&%$#_{}".contains(*c) && name.next().is_none())
 }
 
 /// The characters of an expanded argument: a control sequence that survived
