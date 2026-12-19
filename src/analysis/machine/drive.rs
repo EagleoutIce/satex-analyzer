@@ -179,8 +179,8 @@ impl<'a> Machine<'a> {
         }
         // Every run starts here, on whatever thread its caller has. The stack's backstop
         // counts from here ([`Machine::nested_out`]).
-        crate::project::config::on_stack(self.cfg.limits.stack, || {
-            let outer = std::mem::replace(&mut self.stack_base, stack_here());
+        crate::project::config::on_stack(self.cfg.limits.stack, |base| {
+            let outer = std::mem::replace(&mut self.stack_base, base);
             self.drive(Unit::Command, |_| false);
             self.stack_base = outer;
         });

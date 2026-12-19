@@ -3863,14 +3863,41 @@ fn read_config_value(path: &Path) -> Result<serde_yaml_ng::Value, String> {
 
 /// `run` with at least half of `stack` (`limits.stack`) free: on a fresh stack of that size where
 /// the thread's has less, in place otherwise. The thread stays the caller's, with its thread-locals.
-pub fn on_stack<R>(stack: bytesize::ByteSize, run: impl FnOnce() -> R) -> R {
+/// `run` gets where its use of the stack counts from.
+pub fn on_stack<R>(stack: bytesize::ByteSize, run: impl FnOnce(usize) -> R) -> R {
     let bytes = stack.as_u64() as usize;
     #[cfg(not(target_os = "emscripten"))]
-    let run = || stacker::maybe_grow(bytes / 2, bytes, run);
-    // The playground has one stack.
+    return stacker::maybe_grow(bytes / 2, bytes, || run(stack_here()));
     #[cfg(target_os = "emscripten")]
-    let _ = bytes;
-    run()
+    {
+        let _ = bytes;
+        on_one_stack(run)
+    }
+}
+
+/// [`on_stack`] where no stack can be added, the playground: a run inside another (a question answered at a
+/// pause) counts from where the outermost began. A browser's worker has 500 KB for its calls whatever the linker
+/// gave the program, and one run takes up to 300 before it is cut.
+#[cfg(any(test, target_os = "emscripten"))]
+fn on_one_stack<R>(run: impl FnOnce(usize) -> R) -> R {
+    thread_local!(static OUTERMOST: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) });
+    struct Restore(Option<usize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OUTERMOST.set(self.0);
+        }
+    }
+    let outer = Restore(OUTERMOST.get());
+    let base = outer.0.unwrap_or_else(stack_here);
+    OUTERMOST.set(Some(base));
+    run(base)
+}
+
+/// Where the stack is now: the address of a local.
+#[inline(always)]
+pub(crate) fn stack_here() -> usize {
+    let marker = 0u8;
+    std::hint::black_box(std::ptr::addr_of!(marker)) as usize
 }
 
 impl Limits {
@@ -4705,6 +4732,21 @@ pub fn schema(documented: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: a browser's worker has one small stack, so a run started inside another shares its
+    /// allowance. With one of its own each, two nested runs pass the 500 KB a worker has ("Maximum call
+    /// stack size exceeded"). The next run after both starts afresh.
+    #[test]
+    fn runs_nested_on_one_stack_share_the_allowance() {
+        let (outer, inner) = on_one_stack(|outer| (outer, std::hint::black_box(on_one_stack(|inner| inner))));
+        assert_eq!(inner, outer);
+        let deeper = std::hint::black_box([0u8; 4096]);
+        let next = on_one_stack(|base| base);
+        assert!(next.abs_diff(stack_here()) < 4096 * 4, "{next} {}", deeper.len());
+        assert!(std::panic::catch_unwind(|| on_one_stack(|_| -> usize { panic!("an abandoned run") })).is_err());
+        let fresh = std::thread::spawn(|| on_one_stack(|base| base.abs_diff(stack_here()))).join().unwrap();
+        assert!(fresh < 4096 * 4, "{fresh}");
+    }
 
     /// The setup answer is written into a hand-kept file: comments and other
     /// keys stay, an existing `cache:` block gets the key (or its line

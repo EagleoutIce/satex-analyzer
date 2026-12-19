@@ -54,7 +54,7 @@ use crate::engine::tex::{
 };
 use crate::plugins::Plugins;
 use crate::project::build_files::Project;
-use crate::project::config::Config;
+use crate::project::config::{Config, stack_here};
 use crate::util::timing::{Phase, Timings};
 use explore::Choice;
 
@@ -2023,13 +2023,6 @@ impl Accum {
     pub(crate) fn shape(&self) -> (usize, bool) {
         (self.depth, self.done)
     }
-}
-
-/// Where the stack is now: the address of a local.
-#[inline(always)]
-fn stack_here() -> usize {
-    let marker = 0u8;
-    std::hint::black_box(std::ptr::addr_of!(marker)) as usize
 }
 
 /// Prefix for the names under which registers addressed by number are kept.
@@ -7557,6 +7550,13 @@ mod cover_tests {
         assert_eq!(len, None, "a text holding itself has no length bound");
         // Nested one level more per pass, past the bound: no cover, no crash.
         let mut nested = one;
+        for c in 0..usize::from(m.limits.meaning_set) + 4 {
+            let other = char::from(b'c' + (c % 20) as u8);
+            nested = m.one_of(vec![Rc::from([nested, chr(other)]), Rc::from([chr(other)])], Default::default());
+        }
+        assert!(m.cover(&[&[nested]]).is_none());
+    }
+
     /// Intuition: where paths joined, `\a` is one of several texts, and one may call `\a` by way of a macro `\r`. An `\edef` that
     /// expands each text must end there too: what the inner call yields is unknown text. Pins the browser's
     /// "Maximum call stack size exceeded" on forest read before the packages it loads (2026-12-19).
@@ -7593,13 +7593,6 @@ mod cover_tests {
             }
         };
         std::thread::Builder::new().stack_size(2 << 20).spawn(run).expect("a thread").join().expect("no panic");
-    }
-
-        for c in 0..usize::from(m.limits.meaning_set) + 4 {
-            let other = char::from(b'c' + (c % 20) as u8);
-            nested = m.one_of(vec![Rc::from([nested, chr(other)]), Rc::from([chr(other)])], Default::default());
-        }
-        assert!(m.cover(&[&[nested]]).is_none());
     }
 
     /// Intuition: a repetition (`text*`, a join of loop passes) is a one-of
