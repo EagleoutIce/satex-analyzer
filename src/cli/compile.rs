@@ -607,7 +607,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     });
     let status = match chosen {
         // each reads its own configuration and reruns as the document needs
-        "arara" => build("arara", &["--verbose"], file, &dir)?,
+        // never `--verbose`: arara then leaves each tool's input open, and TeX waits at its `?` for ever
+        "arara" => build("arara", &[], file, &dir)?,
         "tectonic" => {
             build("tectonic", &["-X", "compile", "--synctex", "--keep-logs", "--keep-intermediates"], file, &dir)?
         }
@@ -1083,6 +1084,7 @@ fn own(
     for _ in 0..passes.max(1) {
         ran += 1;
         let pass_started = std::time::Instant::now();
+        let log_before = file_stamp(&at.join(format!("{job}.log")));
         if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
             args.extend(named.iter().map(|p| p.to_string()).chain([format!("-fmt={}", d.linked(&keep).display())]));
         }
@@ -1131,8 +1133,10 @@ fn own(
         // mylatexformat replays the preamble's \openout at \begin{document} and can break there (an
         // \openout under \if, glossaries' \makeglossaries): an error a plain run has not. The format
         // is unusable then, and the pass runs again on the preamble itself.
-        // the proof's case in a pass, should a body ever break what an empty one does not
-        if let Some(d) = dump.take_if(|_| formatted && log.contains(BROKEN)) {
+        // the proof's case in a pass, should a body ever break what an empty one does not.
+        // A pass that wrote no log ended as the engine read the format: the same holds.
+        let silent = file_stamp(&at.join(format!("{job}.log"))) == log_before;
+        if let Some(d) = dump.take_if(|_| formatted && (silent || log.contains(BROKEN))) {
             d.refuse();
             args.retain(|a| !a.starts_with("-fmt=") && a != PROGNAME);
             continue;
@@ -2185,8 +2189,17 @@ const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 ";
 
 /// How formats are made: another way makes the old ones, and what was built from them, stale.
+/// The engine is part of it: a format is the image of one executable, and any other (another TeX
+/// Live in `PATH`, an update in place) stops on it before it opens a log.
 fn format_way() -> u64 {
-    hash([CARRY, SKIP, STATE].concat().as_bytes())
+    let engine = crate::project::paths::which("pdftex").ok().and_then(|p| p.canonicalize().ok());
+    let engine = engine.map(|p| format!("{} {}", p.display(), file_stamp(&p))).unwrap_or_default();
+    hash([CARRY, SKIP, STATE, &engine].concat().as_bytes())
+}
+
+/// A file's size and time, empty for one that is not there.
+pub(super) fn file_stamp(path: &Path) -> String {
+    std::fs::metadata(path).map(|m| format!("{} {:?}", m.len(), m.modified().ok())).unwrap_or_default()
 }
 
 /// Read between mylatexformat and the preamble: the dump keeps what the preamble left.

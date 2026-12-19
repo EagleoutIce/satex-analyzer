@@ -196,8 +196,18 @@ fn own_cache(dir: &std::path::Path) -> std::path::PathBuf {
 
 /// satex's own build (`--system satex`) in `dir`, explained by rules only: its findings and stderr.
 fn satex_build(dir: &std::path::Path, main: &str) -> (Vec<serde_json::Value>, String) {
+    satex_build_under(dir, main, None)
+}
+
+/// [`satex_build`], with `path` as its `PATH` where given.
+fn satex_build_under(
+    dir: &std::path::Path,
+    main: &str,
+    path: Option<std::ffi::OsString>,
+) -> (Vec<serde_json::Value>, String) {
     let out = crate::support::satex()
         .env("SATEX_CACHE", own_cache(dir))
+        .envs(path.map(|p| ("PATH", p)))
         .args(["compile", "-f", main, "--format", "json", "--system", "satex"])
         .args(["--set", "limits.seconds=0", "--set", "compile.explain=false"])
         .current_dir(dir)
@@ -1397,6 +1407,46 @@ fn a_main_file_with_a_space_dumps_its_format() {
     std::fs::write(dir.join("my doc.tex"), doc("Two.")).unwrap();
     let (rows, said) = satex_build(&dir, "my doc.tex");
     assert!(rows.iter().all(|r| r["severity"] != "error") && said.contains("-fmt="), "{rows:?}\n{said}");
+}
+
+/// A format is the image of one engine: TeX stops on another's before it opens a log. A format the
+/// engine refuses costs the build one pass, never its PDF, and another `pdftex` in `PATH` (a second
+/// TeX Live) has formats of its own. Pins the build that gave neither PDF nor log after a change of
+/// TeX Live, whose files the old format's key still found unchanged.
+#[test]
+#[cfg(unix)]
+fn a_format_of_another_engine_never_costs_the_build() {
+    if !crate::support::installed()
+        || ["pdflatex", "pdftotext"].iter().any(|t| satex::project::paths::which(t).is_err())
+        || !found(&["mylatexformat.ltx"])
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-engine"));
+    let doc = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    std::fs::write(dir.join("e.tex"), doc("One.")).unwrap();
+    satex_build(&dir, "e.tex");
+    dumped_in_cache(&dir, "e");
+    for format in std::fs::read_dir(own_cache(&dir).join("formats")).unwrap().flatten() {
+        std::fs::write(format.path().join("e.fmt"), "no format of this engine").unwrap();
+    }
+    std::fs::write(dir.join("e.tex"), doc("Two.")).unwrap();
+    let (rows, said) = satex_build(&dir, "e.tex");
+    assert!(said.contains("-fmt=") && rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
+    assert!(pdf_text(&dir.join("e.pdf")).contains("Two."), "{said}");
+    // another engine in front of the first: none of its formats is there yet
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = satex::project::paths::which("pdftex").unwrap();
+    std::fs::write(bin.join("pdftex"), format!("#!/bin/sh\nexec '{}' \"$@\"\n", real.display())).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bin.join("pdftex"), mode).unwrap();
+    std::fs::write(dir.join("e.tex"), doc("Three.")).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
+    );
+    let (_, said) = satex_build_under(&dir, "e.tex", Some(path.unwrap()));
+    assert!(!said.contains("-fmt=") && !said.contains("unusable"), "{said}");
 }
 
 /// A preamble's `filecontents` writes its file with an `\\immediate\\openout`, which mylatexformat

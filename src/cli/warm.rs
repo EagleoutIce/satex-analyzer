@@ -61,8 +61,7 @@ fn minute() -> u64 {
 /// The format file a command loads (`-fmt=PATH`), by size and time: a dump in between is another format.
 fn format_stamp(command: &[String]) -> String {
     let fmt = command.iter().find_map(|a| a.strip_prefix("-fmt="));
-    let meta = fmt.and_then(|f| std::fs::metadata(format!("{f}.fmt")).ok());
-    meta.map(|m| format!("{} {:?}", m.len(), m.modified().ok())).unwrap_or_default()
+    fmt.map(|f| super::compile::file_stamp(Path::new(&format!("{f}.fmt")))).unwrap_or_default()
 }
 
 /// Whether process `pid` waits in a pipe's open.
