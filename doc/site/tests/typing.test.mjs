@@ -93,6 +93,18 @@ test('Backspace and Delete at escapes', () => table([
 ]));
 
 // Intuition: verbatim takes every character as it is and keeps its closer and, inline, its one line.
+// an arrow key steps over what one key wrote: the caret stuck in front of `\%`
+test('arrow keys: a character written as a command is one step', () => {
+  for (const one of ['\\%', '\\&', '\\#', '\\_', '\\{', '\\}', '\\$', '\\textasciicircum{}', '\\textbackslash{}', '\\"u', "\\'{e}", '\\`a', 'a', 'é', '😀']) {
+    const text = `x${one}y`, end = 1 + one.length;
+    assert.equal(self.satexPdfEdit.charStep(text, 1, false), end, `right over ${one}`);
+    assert.equal(self.satexPdfEdit.charStep(text, end, true), 1, `left over ${one}`);
+  }
+  // a line break, then a percent sign: two steps
+  assert.equal(self.satexPdfEdit.charStep('a\\\\\\%', 5, true), 3);
+  // a formula's delimiter is no character
+  assert.equal(self.satexPdfEdit.charStep('\\(x\\)', 0, false), 1);
+});
 test('verbatim: keys as typed, closer kept', () => table([
   ['a \\verb|x{y| b', 10, 'Backspace', 'a \\verb|x|y| b'],
   ['a \\verb|x{y| b', 8, 'Backspace', 'a \\verb||x{y| b'],

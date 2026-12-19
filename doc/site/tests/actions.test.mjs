@@ -558,6 +558,10 @@ test('relative placement: the move from the keys alone', () => {
   assert.ok(near(T.placeDelta(['below=of run'], 'below=1.5cm of run, xshift=-3mm', [1, 1]), [-0.3 * bp, 0.5 * bp]));
   assert.ok(near(T.placeDelta(['above right=1cm and 2cm of a'], 'above right=1.5cm and 1cm of a'), [-1 * bp, -0.5 * bp]));
   assert.equal(T.placeDelta(['right=of a'], 'right=of b'), null, 'another node');
+  // a border-to-border gap is guessed only where the border is the default one
+  for (const keys of [[], ['draw'], ['draw=red!50', 'blue'], ['right=2cm of a', 'font=\\Large']]) assert.ok(T.plainBorder(keys, ''), String(keys));
+  for (const keys of [['inner sep=1cm'], ['minimum width=3cm'], ['circle'], ['scale=2'], ['box'], ['text width=3cm'], ['draw', 'shape=ellipse']]) assert.ok(!T.plainBorder(keys, ''), String(keys));
+  assert.ok(!T.plainBorder([], '\\begin{tikzpicture}[every node/.style={scale=2}]'));
   assert.equal(T.placeDelta(['right=of a'], 'below=of a'), null, 'another side');
   assert.equal(T.placeDelta(['draw'], 'right=of a'), null, 'not placed before');
 });

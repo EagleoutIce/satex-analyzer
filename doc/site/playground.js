@@ -877,7 +877,9 @@
     if (state.upload || !sampleTexts || draftsBack) return;
     if (editor && state.file && !(state.file in state.ro)) state.texts[state.file] = editor.text();
     const texts = Object.fromEntries(Object.entries(state.texts).filter(([n, t]) => !(n in state.ro) && t !== sampleTexts[n]));
-    try { if (Object.keys(texts).length) localStorage.setItem(DRAFTS, JSON.stringify({ texts, lists: state.lists, build: BUILD })); else localStorage.removeItem(DRAFTS); } catch {}
+    // a file deleted from an example stays deleted
+    const deleted = Object.entries(state.lists).some(([ex, list]) => [ex, ...(projects[ex] ?? [])].some((n) => !list.includes(n)));
+    try { if (Object.keys(texts).length || deleted) localStorage.setItem(DRAFTS, JSON.stringify({ texts, lists: state.lists, build: BUILD })); else localStorage.removeItem(DRAFTS); } catch {}
   }
   /** The build the page came from: a hash of its manifest, which names every shipped file by content. */
   const BUILD = (() => { let h = 0x811c9dc5; const t = $('satex-play').textContent; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return (h >>> 0).toString(36); })();
@@ -1225,7 +1227,9 @@
       v.dispatch(v.state.update(v.state.replaceSelection(unit), { scrollIntoView: true, userEvent: 'input' }));
       return true;
     };
-    return view.keymap.of([{ key: 'Tab', run: (v) => first(v, () => indent(v)) || indent(v), shift: (v) => !v.state.readOnly && (own('Mod-[', v), true) }]);
+    // said to a screen reader too: Tab alone never leaves (WCAG 2.1.2)
+    const leave = view.EditorView.contentAttributes.of({ 'aria-description': 'Tab indents. Escape, then Tab leaves the editor.' });
+    return [leave, view.keymap.of([{ key: 'Tab', run: (v) => first(v, () => indent(v)) || indent(v), shift: (v) => !v.state.readOnly && (own('Mod-[', v), true) }])];
   }
 
   async function codemirror(parent, text) {
@@ -1601,7 +1605,9 @@
       const rest = doc.slice(line.to + 1), m = re.exec(rest);
       if (!m || /\\begin\s*\{/.test(rest.slice(0, m.index).replace(/(^|[^\\])%.*$/gm, '$1'))) return false;
       const a = line.to + 1 + m.index, b = Math.min(doc.length, a + m[0].length + 1);
-      v.dispatch({ changes: [{ from, insert: '}' }, { from: a, to: b }], selection: { anchor: from + 1 }, userEvent: 'input.type' });
+      // over the `}` the editor closed the `{` with
+      const closed = doc[from] === '}' ? 1 : 0;
+      v.dispatch({ changes: [{ from, to: from + closed, insert: '}' }, { from: a, to: b }], selection: { anchor: from + 1 }, userEvent: 'input.type' });
       return true;
     };
     // shortcut: text edit or playground action
@@ -5516,6 +5522,8 @@
   function argv() {
     let a = words(args.value);
     if (a[0] === 'satex') a = a.slice(1);
+    // help is of no document: it takes a command's name only
+    if (a[0] === 'help') return ['--color', 'always', ...a];
     // Records render as tables and cards rather than as text.
     if (['query', 'explain', 'scope', 'controls'].includes(a[0]) && !a.some((x) => x.startsWith('--format'))) a.push('--format', 'json');
     if (!a.some((x) => x === '-f' || x.startsWith('--file'))) a.push('-f', state.root ?? (state.file in state.ro ? manifest.sample : state.file));
@@ -5902,9 +5910,10 @@
     delete diagnostics[uri(name)];
   }
   const encode = (text) => new TextEncoder().encode(text);
-  /** The project's texts into the worker's file system, which a new language server boots from. */
-  const store = (names = state.files, removed = []) => post({ type: 'project', dir: state.dir, removed,
-    files: Object.fromEntries(names.filter((n) => n in state.texts && !(n in state.ro)).map((n) => [n, encode(state.texts[n])])) });
+  /** The project's texts into the worker's file system, which a new language server boots from. A run that looked for a
+   * file added or removed here runs again with the next analysis. */
+  const store = (names = state.files, removed = []) => { filesChanged = true; post({ type: 'project', dir: state.dir, removed,
+    files: Object.fromEntries(names.filter((n) => n in state.texts && !(n in state.ro)).map((n) => [n, encode(state.texts[n])])) }); };
   const OPEN_AT_START = 16;
   /** The project's files the text of `root` inputs by name, theirs too. */
   function inputsOf(root, seen = new Set()) {
@@ -6411,7 +6420,7 @@
   }
   const valid = (name, old = null) => {
     if (!name || name === old) return false;
-    if (/^\/|(^|\/)\.\.?(\/|$)|\/$/.test(name)) return toast('A name inside the project: no leading /, no . or .. parts'), false;
+    if (/^\/|\/\/|(^|\/)\.\.?(\/|$)|\/$/.test(name)) return toast('A name inside the project: no leading /, no empty, . or .. parts'), false;
     if (name in state.texts && !(name in state.ro)) return toast(`${name} is already in the project`), false;
     return true;
   };
@@ -6481,13 +6490,19 @@
   }
   /** The project's references to a file (`\input{chapter}`, `\bibliography{refs}`), renamed with it. */
   function relink(from, to) {
-    const strip = (n) => n.replace(/\.(tex|bib)$/, '');
-    const same = (arg) => arg === from || (strip(arg) === strip(from) && strip(from) !== from);
+    // any command may name a file in full; these find it by its stem, with the extension they add
+    const ext = from.match(/\.[^./]+$/)?.[0] ?? '', stem = ext ? from.slice(0, -ext.length) : from;
+    const adds = { '.tex': 'input|include|includeonly|subfile|InputIfFileExists|externaldocument', '.bib': 'bibliography', '.sty': 'usepackage|RequirePackage|RequirePackageWithOptions', '.cls': 'documentclass|LoadClass|LoadClassWithOptions',
+      ...Object.fromEntries(['.pdf', '.png', '.jpg', '.jpeg', '.eps'].map((e) => [e, 'includegraphics'])) }[ext];
+    const byStem = new RegExp(`^(?:${adds ?? '(?!)'})$`), short = to.endsWith(ext) ? to.slice(0, to.length - ext.length) : to;
     let n = 0;
+    const names = (cs, arg) => { const a = arg.trim().replace(/^\.\//, ''); return a === from ? to : a === stem && byStem.test(cs) ? short : null; };
     for (const name of state.files) {
       if (data(name) || !(name in state.texts)) continue;
-      const text = state.texts[name].replace(/(\\(?:input|include|includeonly|subfile|bibliography|addbibresource|InputIfFileExists)\s*\{)([^}]*)\}/g, (m, cs, list) =>
-        cs + list.split(',').map((arg) => { const a = arg.trim(); if (!same(a)) return arg; n++; return arg.replace(a, a === from ? to : strip(to)); }).join(',') + '}');
+      const text = state.texts[name]
+        .replace(/(\\([A-Za-z@]+)\*?\s*(?:\[[^\][]*\]\s*)*(?:\{[A-Za-z]+\}\s*)?\{)([^{}]*)(?=\})/g, (m, before, cs, list) =>
+          before + list.split(',').map((arg) => { const now = names(cs, arg); if (now === null) return arg; n++; return arg.replace(arg.trim(), () => now); }).join(','))
+        .replace(/(\\(input)[ \t]+)([^\s{}\\%]+)/g, (m, before, cs, arg) => { const now = names(cs, arg); if (now === null) return m; n++; return before + (/\s/.test(now) ? `{${now}}` : now); });
       if (text === state.texts[name]) continue;
       if (name === state.file) editor.set(text); else state.texts[name] = text;
       if (opened.has(uri(name)) && name !== state.file) lsp('textDocument/didChange', { textDocument: { uri: uri(name), version: ++version }, contentChanges: [{ text }] }, true);
@@ -7130,7 +7145,13 @@
         pdfSummary = data.error ? '' : `${what} in ${data.cached ? 'cache' : secs(performance.now() - start)}`;
         const gen = ++pdfGen, built = { ...data, gen, slice, root, dir, text: pdfSent, texts: pdfSentAll, version: pdfSentVersion, sets: sets.join('\n') };
         if (data.parts) pdfParts.set(data.parts, { built });
-        const land = () => pdfOpen(built).then((view) => {
+        const land = async () => {
+          // no PDF and no pages of this project shown: the folder's older PDF, said to be that, unless it is damaged
+          if (!built.pdf && built.older && !(pdf && pdf.root === root && pdf.dir === dir && pdfViewer && !pdf.slice)) {
+            Object.assign(built, { pdf: built.older, kept: true, folder: true });
+            if (!await pdfOpen(built)) Object.assign(built, { pdf: null, kept: false, folder: false });
+          }
+          const view = await pdfOpen(built);
           // a newer build came first: this one is never shown; its view stays open while a newer build of the same PDF
           // (from the cache) is handed it too
           if (gen !== pdfGen) { if (view !== pdfViewer && pdfOpening?.v !== view) pdfClose(view); for (const url of Object.values(built.blobs ?? {})) URL.revokeObjectURL(/** @type {string} */ (url)); return; }
@@ -7155,7 +7176,7 @@
           pdfLoaded(!data.error && !(data.records ?? []).some((r) => r.severity === 'error'));
           // a failed request may be the server gone: say so plainly
           if (data.error && !TEX) probeServer().then((up) => { if (!up) { pdfStatus.innerHTML = `needs ${GUI}`; toast('Compiling needs satex gui'); } });
-        });
+        };
         // a build that replaces the pages shown lands whole, its records and words in (pdfPart): the layers and words
         // of the pages never lack between. The first build of a project shows at once, its PDF opens meanwhile
         if (data.parts && pdf && pdf.root === root && pdf.dir === dir) { pdfParts.get(data.parts).land = land; pdfOpen(built); } else land();
@@ -7215,7 +7236,7 @@
     pdfLoaded(true);
   }
   /** What of a build is its pages': the PDF, the texts it shows, where SyncTeX and the words place things on it. */
-  const PDF_PAGES = ['pdf', 'text', 'texts', 'boxes', 'wordList', 'linkList', 'pagekeys', 'pagelabels', 'dpi', 'pages'];
+  const PDF_PAGES = ['pdf', 'folder', 'text', 'texts', 'boxes', 'wordList', 'linkList', 'pagekeys', 'pagelabels', 'dpi', 'pages'];
   /** The files query of the root's last run: `{file, records}`. */
   var rootFiles = null; // var: a run may publish before this line
   /** The files the analysis saw the root read past its kernel (from its class on) and its fonts: the browser's
@@ -7287,6 +7308,11 @@
       const bar = document.createElement('p');
       bar.className = 'pdf-owner pdf-wait-bar';
       bar.append(el);
+      if (pdfBusy) {
+        const stop = Object.assign(document.createElement('button'), { type: 'button', className: 'small pdf-stop', textContent: 'Stop', title: 'Stop this build. The pages of the last one stay' });
+        stop.onclick = () => { pdfStop(); $('play-pdf').classList.remove('pdf-running'); $('pdf-zip').removeAttribute('aria-disabled'); pdfStatus.textContent = 'stopped'; };
+        bar.append(' ', stop);
+      }
       pdfBody.prepend(bar);
     }
     el.textContent = text;
@@ -7652,6 +7678,8 @@
     return { on, show, mark };
   })();
   /** Whether the PDF is looked at, in the pane or in its own tab. */
+  /** Whose pages stand under a build that gave none. */
+  const pdfWhose = () => pdf.folder ? 'of an older PDF in the folder' : 'the last build\'s';
   const pdfWatched = () => !$('play-pdf').hidden || pdfPop.on();
   /** The build `pdf` in the pane. `keep`: a new build of the shown project replaces the last one's pages in place:
    * the page list and each page's element stay, with the last image and the layers on it, until the page's new image
@@ -7667,7 +7695,7 @@
     // the title line: what the build gave, its views, its files as one zip
     $('play-pdf').classList.toggle('pdf-is-slice', !!pdf.slice);
     pdfStatus.innerHTML = (pdf.slice ? '<b class="pdf-badge" title="Only what the cursor\'s line needs, built alone. Its lines are not the file\'s.">slice</b> ' : '') + (pdf.error ? `<span class="x-err" title="${escape(pdf.error)}">${escape(pdf.error)}</span>`
-      : `${pdf.kept ? '<span class="x-err">no PDF</span> <span class="muted">· the pages are the last build\'s</span>' : pdf.pdf ? `${plural(pages.length, 'page')} <a class="pdf-open" href="${file(pdf.pdf)}" target="_blank" rel="noopener" title="open ${escape(pdf.pdf)} in a new tab" aria-label="open ${escape(pdf.pdf)}">&#x2197;</a>` : '<span class="x-err">no PDF</span>'}`
+      : `${pdf.kept ? `<span class="x-err">no PDF</span> <span class="muted">· the pages are ${pdfWhose()}</span>` : pdf.pdf ? `${plural(pages.length, 'page')} <a class="pdf-open" href="${file(pdf.pdf)}" target="_blank" rel="noopener" title="open ${escape(pdf.pdf)} in a new tab" aria-label="open ${escape(pdf.pdf)}">&#x2197;</a>` : '<span class="x-err">no PDF</span>'}`
       + [errors && `<span class="x-err">${plural(errors, 'error')}</span>`, records.length - errors && plural(records.length - errors, 'warning')].filter(Boolean).map((t, i) => (i ? ', ' : ' · ') + t).join('') + `${pdfSummary ? ` <span class="muted">· ${escape(pdfSummary)}</span>` : ''}`);
     const zip = /** @type {HTMLAnchorElement} */ ($('pdf-zip'));
     zip.hidden = !pdf.base;
@@ -7827,7 +7855,7 @@
     const off = pdf.browser && texKept().off && /File `[^']+' not found|Emergency stop/.test(text) ? '<button type="button" class="small" data-do="download">Allow downloads and compile</button>' : '';
     const what = rec ? `${rec.message} (${rec.line ? `${rec.path}:${rec.line}` : rec.path})` : bang ? `${bang[1]}${at ? ` (line ${at[1]})` : ''}` : pdf.error ?? `the build stopped${status ? ` (exit ${status})` : ''}`;
     const undo = pdfLastType && state.file === pdfLastType.file && pdfLastType.after === editor.text() ? '<button type="button" class="small" data-do="undo">Undo typing since the last good build</button>' : '';
-    return `<p class="pdf-head pdf-fail x-err" role="alert"><span>${pdfDated() ? '<b>The last build, of an older text:</b> ' : ''}${pdf.error && rec ? `${escape(pdf.error)}: ` : status || !gave ? 'The build failed: ' : 'TeX stopped at an error: '}${escape(what)}${pdf.kept ? '. The pages below are the last build\'s' : ''}</span> ${off}${undo}${pdf.note ? `<span class="pdf-fail-note muted">${pdf.note}</span>` : ''}</p>`;
+    return `<p class="pdf-head pdf-fail x-err" role="alert"><span>${pdfDated() ? '<b>The last build, of an older text:</b> ' : ''}${pdf.error && rec ? `${escape(pdf.error)}: ` : status || !gave ? 'The build failed: ' : 'TeX stopped at an error: '}${escape(what)}${pdf.kept ? `. The pages below are ${pdfWhose()}` : ''}</span> ${off}${undo}${pdf.note ? `<span class="pdf-fail-note muted">${pdf.note}</span>` : ''}</p>`;
   }
   /** The builds after a widget wrote a table (pdfWrote): an error they end with shows at the table, saying whether
    * the change broke it or it was there before; without its place on a page, at the head of the pages. Each build's
@@ -10265,7 +10293,10 @@
    * its statement, the key as the ghost's caption, positioning's load when the file lacks it; null where none can be the
    * reference or the file cannot load positioning (then it keeps its `at` or shifts). */
   function tikzRel(p, dx, dy, text) {
-    const refs = tikzSeen.list.filter((q) => q !== p && q.n.kind === 'node' && q.n.name && q.n.pic === p.n.pic && q.page === p.page && q.n.from < p.n.from);
+    // only between borders known to stand at the words' box: any other node moves by its coordinate, which is exact
+    const plain = (q) => TM.plainBorder(TM.keysAt(text.slice(q.n.from, q.n.to), q.n.i) ?? [], text);
+    if (!plain(p)) return null;
+    const refs = tikzSeen.list.filter((q) => q !== p && q.n.kind === 'node' && q.n.name && q.n.pic === p.n.pic && q.page === p.page && q.n.from < p.n.from && plain(q));
     const lib = refs.length && PA.libEdit(text, docTexts(), [], 'positioning');
     if (!lib || 'line' in lib) return null;
     const frame = (q, x = 0, y = 0) => ({ l: q.l - TIKZ_SEP + x, r: q.r + TIKZ_SEP + x, t: q.t - TIKZ_SEP + y, d: q.d + TIKZ_SEP + y }), c = [p.c[0] + dx, p.c[1] + dy];
@@ -14214,8 +14245,8 @@
         // in math the slots of `_{…}` and `^{…}` are stops (pdfedit.ts slotStep): `^{}|` Left is `^{|}`
         const slot = PE.slotStep(text, c.at, step);
         if (slot != null) { c.at = slot; pdfCaretDraw(); return; }
-        // one character as the reader sees it (pdfedit.ts cluster): never into an emoji's surrogate pair
-        const to = PE.cluster(text, c.at, step < 0), [a, b] = step < 0 ? [to, c.at] : [c.at, to];
+        // one character as the reader sees it (pdfedit.ts charStep): never into an emoji's surrogate pair or a `\%`
+        const to = PE.charStep(text, c.at, step < 0), [a, b] = step < 0 ? [to, c.at] : [c.at, to];
         // the caret stays where typing may go: text or math, not a key, a name or markup
         const why = pdfWhy(text, a, b) ?? pdfWhy(text, to, to);
         // at a command argument's end Right leaves the command, at its start Left leaves before it
@@ -15209,6 +15240,13 @@
     if (upMenu.hidden) return;
     const r = e.currentTarget.getBoundingClientRect();
     Object.assign(upMenu.style, { left: `${Math.max(4, Math.min(r.left, innerWidth - upMenu.offsetWidth - 8))}px`, top: `${r.bottom + 4}px` });
+    upMenu.querySelector('[role=menuitem]:not([hidden])').focus();
+  };
+  upMenu.onkeydown = (e) => {
+    const rows = [...upMenu.querySelectorAll('[role=menuitem]')].filter((b) => !b.hidden), i = rows.indexOf(document.activeElement), n = rows.length;
+    const to = { ArrowDown: (i + 1) % n, ArrowUp: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); rows[to].focus(); }
+    if (e.key === 'Escape') { e.stopPropagation(); upMenu.hidden = true; $('play-upload').focus(); }
   };
   upMenu.onclick = (e) => { const b = e.target.closest('[data-pick]'); if (!b) return; upMenu.hidden = true; if (b.dataset.pick === 'new') newFile(); else if (b.dataset.pick === 'config') newConfig(); else if (b.dataset.pick === 'document') newDocument(); else $(`play-${b.dataset.pick}`).click(); };
 

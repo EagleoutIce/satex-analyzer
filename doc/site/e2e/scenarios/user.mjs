@@ -55,7 +55,7 @@ export default [
     expect: [{ has: /\\greet\{world\} \\\(x\\\)\n/ }],
     steps: 'hello.tex; type ` \\(x\\)` after \\greet{world} in the editor: the editor closes the `(` of `\\(` with `)`, the text becomes `\\(x\\))` (completion Enter on `\\(\\alp` gives `\\(\\alpha)`)' },
   { kind: 'user', name: 'u-begin-end-typed', do: [{ editor: '\\greet{world}' }, { type: '\n\\begin{center}\nmid\n\\end{center}' }, { wait: 600 }],
-    expect: [{ once: '\\end{center}' }],
+    expect: [{ once: '\\end{center}' }, { has: /mid\n\\end\{center\}(?!\})/ }],
     steps: 'hello.tex; after \\greet{world} type \\begin{center}, Enter, mid, Enter, \\end{center} as one writes it: the editor\'s own \\end{center} stays besides the typed one, the file ends with a stray \\end{center} after \\end{document}' },
   { kind: 'user', name: 'u-pdf-dblclick-word', pdf: true, source: PAPER, word: { word: 'bold' },
     do: [{ pdf: 'bold', at: 'mid', clicks: 2 }, { wait: 400 }],

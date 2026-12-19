@@ -466,8 +466,11 @@ fn a_build_without_pages_does_not_show_the_folders_pdf() {
         let none = build(body);
         assert!(none["log"].as_str().unwrap().contains(says), "{}", none["log"]);
         assert!(none["pdf"].is_null() && none["words"].is_null(), "{} {}", none["pdf"], none["words"]);
+        // it is offered as what it is
+        assert_eq!(none["older"], "main.pdf");
     }
-    assert_eq!(build("one")["pdf"], "main.pdf");
+    let one = build("one");
+    assert!(one["pdf"] == "main.pdf" && one["older"].is_null(), "{} {}", one["pdf"], one["older"]);
 }
 
 /// Intuition: the two page servers run programs, so they answer their own page only. `accept` is

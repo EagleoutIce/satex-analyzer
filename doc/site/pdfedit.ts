@@ -69,6 +69,7 @@ declare global {
       typed(text: string, at: number, c: string, inline?: string, smart?: boolean, fresh?: [number, number] | null): [number, number, string, number];
       erased(text: string, at: number, back: boolean, fresh?: [number, number] | null): [number, number];
       cluster(text: string, at: number, back: boolean): number;
+      charStep(text: string, at: number, back: boolean): number;
       checked(text: string, edit: [number, number, string, number?], o?: object): string | null;
       naming(text: string, at: number, fresh?: [number, number] | null): boolean;
       entries(texts: Record<string, string>, root: string, kind: string): [string, number, number, number][];
@@ -976,6 +977,16 @@ declare global {
       if (back ? from < at && at <= to : from <= at && at < to) return back ? from : to;
     }
     return back ? Math.max(0, at - 1) : Math.min(text.length, at + 1);
+  }
+  // a character written as a command: `\%`, `\textasciicircum{}`, an accent with its letter (`\"u`, `\'{e}`); no `\(`, no `\\`
+  const WRITTEN = String.raw`\\(?:text(?:backslash|asciitilde|asciicircum)\{\}|["'^~=.${'`'}](?:\{[A-Za-z]\}|[A-Za-z])|[^A-Za-z@\\()[\]])`;
+  const WRITTEN_HERE = new RegExp(WRITTEN, 'y'), WRITTEN_BEFORE = new RegExp(String.raw`(?:^|[^\\])(?:\\\\)*(${WRITTEN})$`);
+  /** The offset one step of an arrow key goes to: past a character, or past the whole command that writes one. */
+  function charStep(text: string, at: number, back: boolean): number {
+    if (verbatimAt(text, at)) return cluster(text, at, back);
+    if (back) { const m = WRITTEN_BEFORE.exec(text.slice(Math.max(0, at - 24), at)); return m ? at - m[1].length : cluster(text, at, true); }
+    WRITTEN_HERE.lastIndex = at;
+    return at + (WRITTEN_HERE.exec(text)?.[0].length ?? cluster(text, at, false) - at);
   }
   function erased(text: string, at: number, back: boolean, fresh: [number, number] | null = null): [number, number] {
     const v = verbatimAt(text, at);
@@ -2177,7 +2188,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
+  self.satexPdfEdit = { listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, charStep, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag
@@ -2846,6 +2857,12 @@ declare global {
     const fix: [number, number] = [h ? atX(plain ? dist[1] : grid(gx)) : mid(ref, 0) - mid(b, 0), v ? atY(plain ? dist[0] : grid(gy)) : mid(ref, 1) - mid(b, 1)];
     return { text: `${[v, h].filter(Boolean).join(' ')}=${val}of ${name}`, fix };
   }
+  // the keys that leave a node's border at its text and the default `inner sep`; a style's name, a shape or a size may move it
+  const BORDER_KEPT = /^(?:draw|fill|text|color|font|name|label|pin|opacity|(?:draw|fill|text) opacity|rounded corners|sharp corners|solid|dashed|dotted|thin|thick|very (?:thin|thick)|line width|at|above|below|left|right|(?:above|below|base|mid) (?:left|right)|[xy]shift|node distance|on grid)$/;
+  /** Whether a node with the keys `keys` in the file `text` has the default border: one `draw`n beside its words' box. */
+  function plainBorder(keys: string[], text: string): boolean {
+    return !/every (?:node|\w+ node)|\bnodes\s*=/.test(text) && keys.every((k) => BORDER_KEPT.test(k.split('=')[0]!.trim()) || /^[a-z]+(?:![\d.]+(?:![a-z]+)?)*$/.test(k.trim()) && /!|^(?:red|green|blue|cyan|magenta|yellow|black|gray|white|darkgray|lightgray|brown|lime|olive|orange|pink|purple|teal|violet)$/.test(k.trim()));
+  }
   /** How far (page bp, y down) a node moves from positioning keys `was` to `now` (`right=2cm of a, xshift=1mm`) beside the
    * same node on the same side: exact, as TikZ measures both from the same borders; null when they differ. */
   function placeDelta(was: string[], now: string, dist: [number, number] = [1, 1]) {
@@ -2894,7 +2911,7 @@ declare global {
     return stmt.slice(0, a) + stmt.slice(p.t[1] + 1);
   }
   self.satexTikzMove = { nodes, move, len, cm, posOn, clipped, snap, edges, shapeOf, shape, looks, flip, retext, tipOf, tip, tipEnds, tipSpec, tipVary, tipParts, label,
-    SHAPES: SHAPE_LIST, library, keysAt, current, set, segOf, route, bend, inout, looseness, segPath, addEdge, named, fresh, bendAdd, bendMove, isBend, bendRemove, bendCurve, withKeys, picOrdinal, picAt, sizers, snapSize, picOpts, picSet, snapAngle, angle, unlabel, relation, placing, place, placeDelta, dependents, convention, setConvention, written };
+    SHAPES: SHAPE_LIST, library, keysAt, current, set, segOf, route, bend, inout, looseness, segPath, addEdge, named, fresh, bendAdd, bendMove, isBend, bendRemove, bendCurve, withKeys, picOrdinal, picAt, sizers, snapSize, picOpts, picSet, snapAngle, angle, unlabel, relation, placing, place, placeDelta, plainBorder, dependents, convention, setConvention, written };
 })();
 
 // References switched from the pages: a reference's printed number is no text to type into. Where its key stands in

@@ -367,7 +367,9 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         "key": key,
         "base": format!("{base}/"),
         "pdf": gave.then(|| wrote.file("pdf")),
-        "synctex": Some(wrote.file("synctex.gz")).filter(|f| work.join(f).is_file()),
+        // the folder's PDF of an earlier build: shown as that when the page has no pages of its own
+        "older": (!gave && request["at"].is_null() && pdf.is_file()).then(|| wrote.file("pdf")),
+        "synctex": Some(wrote.file("synctex.gz")).filter(|f| gave && work.join(f).is_file()),
         "pages": pages,
         "pagelabels": labels,
         "pagekeys": keys,
