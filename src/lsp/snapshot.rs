@@ -594,7 +594,9 @@ fn node_edits(text: &str, at: usize, n: &Node) -> Vec<Edit> {
             None => {}
         }
     }
-    if let Some((s, e)) = n.body_at
+    // a text node is its body: the page counts in UTF-16 units, `body_at` in bytes
+    let body_at = if n.kind == Kind::Text { Some((0, n.text.len())) } else { n.body_at };
+    if let Some((s, e)) = body_at
         && text[at + s..at + e] != n.body
     {
         out.push(tight(text, at + s, at + e, &n.body));
@@ -1356,6 +1358,12 @@ mod tests {
             ..Node::default()
         };
         assert_eq!(print_one(&d, &name), "% before\n\\color{red!40} x\nafter\n");
+        // letters of several bytes: the whole text goes, whatever the page counted (its tail stayed, 2026-12-19)
+        for body_at in [None, Some((0, 6)), Some((0, 1))] {
+            let d = doc("\\color{Ärgerü} x");
+            let name = Node { range: Some(span(&d, 16, 24)), text: "Ärgerü".into(), body_at, ..name.clone() };
+            assert_eq!(print_one(&d, &name), "% before\n\\color{red!40} x\nafter\n");
+        }
         let mut own = read(&d, 9, &[], true).unwrap();
         own.args[0] = Arg::text('[', "HTML");
         own.args[1].text = "FF0000".into();

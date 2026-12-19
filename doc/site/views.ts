@@ -674,7 +674,7 @@ const satexViews = (() => {
           const { own, define, def } = s.apply.nodes, value = typedSpec();
           // an argument with no new text (`\textcolor`'s body, a definition's name) stays
           const args = (n: Rec, texts: Rec) => ({ ...n, args: n.args.map((a: Rec, i: number) => ({ ...a, text: texts[i] ?? a.text })) });
-          print(def ? [args(def, { 2: model, 3: spec })] : own ? [args(own, [model, spec])] : [args(define, [s.apply.name, model, spec]), { ...s.apply.nodes.name, body: s.apply.name }]);
+          print(def ? [args(def, { 2: model, 3: value })] : own ? [args(own, [model, value])] : [args(define, [s.apply.name, model, value]), { ...s.apply.nodes.name, body: s.apply.name }]);
         };
         foot = footer(box, ctx, { status: said, apply: writeIt, H: hist, tools: true }).el;
       }
@@ -2300,7 +2300,7 @@ const satexViews = (() => {
   };
   function circuit(s: Rec, _view: Rec, ctx: ViewCtx) {
     const env = /^(\\begin\{circuitikz\}(?:\s*\[[^\]]*\])?)([^]*?)(\\end\{circuitikz\})$/.exec(s.text ?? '');
-    let st = cParse(env ? env[2]! : '\n'), sel: CPart | null = null, tool = 'select', drag: Rec | null = null;
+    let st = cParse(env ? env[2]! : '\n'), sel: CPart | null = null, was = '', tool = 'select', drag: Rec | null = null;
     const H = self.satexDialogs?.history?.(() => st, (v: typeof st) => { st = v; sel = null; draw(); });
     const parts = () => st.stmts.flatMap((x) => x.parts ?? []);
     const owner = (p: CPart) => st.stmts.find((x) => x.parts?.includes(p))!;
@@ -2323,12 +2323,19 @@ const satexViews = (() => {
     const trash = el('button', 'tv-button tv-danger sd-icon', 'Delete');
     trash.type = 'button';
     trash.title = 'Delete the selected part (Del)';
-    const remove = () => { if (!sel) return; const o = owner(sel); o.parts = o.parts!.filter((q) => q !== sel); o.dirty = true; sel = null; H?.settle(); draw(); };
+    const remove = () => {
+      if (!sel) return;
+      // wires at a gate's anchors stay where they end: its name is gone
+      if (sel.name) for (const q of parts()) for (const e of ['a', 'b'] as const) { const r = q[e]; if (q !== sel && typeof r === 'string' && r.split('.')[0] === sel.name) { q[e] = where(r).map((v) => +v.toFixed(2)); touch(q); } }
+      const o = owner(sel); o.parts = o.parts!.filter((q) => q !== sel); o.dirty = true; sel = null; H?.settle(); draw();
+    };
     trash.onclick = remove;
     bar.append(modes, ...(H?.controls?.() ?? []), trash);
     const svg = svgEl('svg', { class: 'tv-canvas', role: 'img', 'aria-label': 'circuit', tabindex: '0' }) as SVGSVGElement;
     const side = el('div', 'tv-inspect'), status = el('span', 'tv-muted');
     const at = (e: { clientX: number; clientY: number }) => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(svg.getScreenCTM()!.inverse()); return [q.x, -q.y]; };
+    // the visible area stays put while a part is dragged: grown under the pointer, it ran away with the part
+    let area: number[] | null = null;
     /** A pointer's grid point (half a cm), or a gate's anchor near it. */
     const snap = ([x, y]: number[]): CPt => {
       for (const g of parts().filter((q) => q.name)) for (const k of Object.keys(PORTS[g.kind.split(' ')[0]!] ?? {})) { const w = where(`${g.name}.${k}`); if (Math.hypot(w[0]! - x!, w[1]! - y!) < 0.2) return `${g.name}.${k}`; }
@@ -2366,6 +2373,7 @@ const satexViews = (() => {
     };
     svg.onpointerup = () => {
       const f = drag?.fresh as CPart | undefined;
+      area = null;
       // a click without a drag places no part between two points
       if (f && JSON.stringify(f.a) === JSON.stringify(f.b)) { st.stmts.pop(); sel = null; }
       drag = null;
@@ -2373,12 +2381,14 @@ const satexViews = (() => {
       draw();
     };
     svg.onkeydown = (e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); remove(); } };
-    function draw() {
-      for (const b of modes.querySelectorAll<HTMLElement>('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
+    function draw(fields = true) {
+      for (const b of modes.querySelectorAll<HTMLElement>('[data-tool]')) { b.setAttribute('aria-pressed', String(b.dataset.tool === tool)); b.classList.toggle('on', b.dataset.tool === tool); }
+      status.textContent = cBody(st) === was ? 'no changes' : 'changes to apply';
       trash.disabled = !sel;
       const pts = parts().flatMap((p) => [where(p.a), ...p.b ? [where(p.b)] : []]);
       const xs = [0, 8, ...pts.map((p) => p[0]!)], ys = [0, 5, ...pts.map((p) => p[1]!)];
-      const [x0, x1, y0, y1] = [Math.floor(Math.min(...xs)) - 1, Math.ceil(Math.max(...xs)) + 1, Math.floor(Math.min(...ys)) - 1, Math.ceil(Math.max(...ys)) + 1];
+      const [x0, x1, y0, y1] = drag && area ? area as [number, number, number, number] : [Math.floor(Math.min(...xs)) - 1, Math.ceil(Math.max(...xs)) + 1, Math.floor(Math.min(...ys)) - 1, Math.ceil(Math.max(...ys)) + 1];
+      area = [x0, x1, y0, y1];
       svg.setAttribute('viewBox', `${x0} ${-y1} ${x1 - x0} ${y1 - y0}`);
       let grid = '';
       for (let x = x0; x <= x1; x++) grid += `M${x} ${-y1}V${-y0}`;
@@ -2406,7 +2416,8 @@ const satexViews = (() => {
         out.push(g);
       });
       svg.replaceChildren(...out);
-      inspect();
+      // a field being typed in stays: built anew it loses the focus
+      if (fields) inspect();
     }
     /** The selected part's fields: its kind among those placed alike, label, gate name, other options. */
     function inspect() {
@@ -2414,7 +2425,7 @@ const satexViews = (() => {
       const p = sel, kinds = PARTS.filter((k) => k[2] === placeOf(p.kind));
       const row = (label: string, input: HTMLElement) => { const r = el('label', 'tv-field', esc(label)); r.append(input); return r; };
       const kind = el('select', 'tv-input', kinds.map(([k, l]) => `<option value="${esc(k)}"${k === p.kind ? ' selected' : ''}>${esc(l)} (${esc(k)})</option>`).join(''));
-      const text = (v: string, set: (v: string) => void, hint: string) => { const i = el('input', 'tv-input'); i.value = v; i.placeholder = hint; i.oninput = () => { set(i.value); touch(p); draw(); }; i.onchange = () => H?.settle(); return i; };
+      const text = (v: string, set: (v: string) => void, hint: string) => { const i = el('input', 'tv-input'); i.value = v; i.placeholder = hint; i.oninput = () => { set(i.value); touch(p); draw(false); }; i.onchange = () => H?.settle(); return i; };
       kind.onchange = () => { p.kind = kind.value; touch(p); H?.settle(); draw(); };
       side.replaceChildren(el('div', 'tv-h', 'Part'), row('kind', kind), row(p.name ? 'text' : 'label', text(p.label, (v) => { p.label = v; }, p.name ? '' : '$R_1$, 10k')),
         ...p.name ? [row('name', text(p.name, (v) => { const was = p.name; p.name = v.replace(/[^\w-]/g, ''); for (const q of parts()) for (const e of ['a', 'b'] as const) { const r = q[e]; if (typeof r === 'string' && r.startsWith(`${was}.`)) { q[e] = p.name + r.slice(was!.length); touch(q); } } }, 'G1'))] : [],
@@ -2432,6 +2443,7 @@ const satexViews = (() => {
     if (!/\\usepackage(\[[^\]]*\])?\{[^}]*\bcircuitikz\b/.test(s.preamble ?? '')) panel.append(el('div', 'tv-muted', 'Writing adds \\usepackage{circuitikz}.'));
     main.append(svg, panel);
     root.append(bar, main, foot);
+    was = cBody(st);
     draw();
     return root;
   }
@@ -3839,7 +3851,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
 @media (max-width: 560px) { .tv-field { grid-template-columns: 1fr; gap: .15rem; } .tv-field > .sd-err { grid-column: auto; } }
 @media (max-width: 560px) { .tv-color { grid-template-columns: 1fr; } .tv-pick { max-width: 16rem; } }
 .tv-draw { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: .5rem; min-width: min(40rem, 100%); height: min(calc(90vh - 6rem), 48rem); } .tv-tools { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
-.tv-draw-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 24rem); gap: .7rem; min-height: 0; }
+.tv-circuit .tv-modes { flex-wrap: wrap; } .tv-draw-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 24rem); gap: .7rem; min-height: 0; }
 .tv-draw-main > .tv-canvas { height: 100%; max-height: none; min-height: 16rem; }
 .tv-draw-side { display: flex; flex-direction: column; gap: .5rem; overflow: auto; min-height: 0; padding-right: .2rem; } .tv-draw-side .tv-inspector { grid-template-columns: 1fr; }
 .tv-draw-side .tv-h { margin: .3rem 0 0; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--tv-muted); font-weight: 650; }
@@ -3848,7 +3860,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
 .tv-style-new { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .3rem; } .tv-style-new input { flex: 1 1 7rem; min-width: 0; } .tv-style-new select { flex: 0 1 11rem; min-width: 0; } .tv-draw-side .tv-input { font-size: .82rem; } .tv-styles[open], .tv-draw-side > .tv-mermaid[open] { display: grid; gap: .35rem; }
 .tv-group { display: grid; gap: .3rem; } .tv-button.tv-on:disabled { opacity: 1; cursor: default; border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .tv-beside { display: flex; gap: .2rem; } .tv-beside .tv-button { min-width: 2rem; padding: 0 .4rem; }
-@media (max-width: 760px) { .tv-draw { height: auto; } .tv-draw-main { grid-template-columns: 1fr; } .tv-draw-side { overflow: visible; } .tv-draw-main > .tv-canvas { height: auto; max-height: 55vh; } }
+@media (max-width: 760px) { .tv-draw { height: auto; } .tv-draw-main { grid-template-columns: minmax(0, 1fr); } .tv-draw-side { overflow: visible; } .tv-draw-main > .tv-canvas { height: auto; max-height: 55vh; } }
 .tv-muted { color: var(--tv-muted); font-size: .78rem; } .tv-sel { align-items: center; min-height: 2rem; } .tv-sel input { flex: 1; font-size: .88rem; }
 .tv-canvas { width: 100%; max-height: 55vh; background: var(--tv-sunk); border: 1px solid var(--tv-border); border-radius: 8px; overflow: hidden; clip-path: inset(0 round 8px); touch-action: none; color: var(--tv-fg); font-family: ui-sans-serif, system-ui, sans-serif; }
 .tv-grid { stroke: var(--tv-border); stroke-width: .01; fill: none; }

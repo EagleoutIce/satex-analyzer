@@ -9976,7 +9976,7 @@
       if (!(await pdfWrite(target, d.node, body, { history: false }))) return false;
       // a package loaded above the table moves it down
       const at = { ...d.node.range.start, line: d.node.range.start.line + rows() - n0 };
-      d.node = { ...d.node, text: body, body_at: [0, body.length], range: { start: at, end: { line: at.line, character: at.character + body.length } } };
+      d.node = { ...d.node, text: body, body_at: undefined, range: { start: at, end: { line: at.line, character: at.character + body.length } } };
       // written once: the package is loaded, later sends rewrite only the letter
       delete d.node.package;
       // the next build says at the table when it fails (pdfWroteNote), against the build shown before the drag
