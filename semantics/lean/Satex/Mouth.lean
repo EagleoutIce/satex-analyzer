@@ -344,7 +344,7 @@ theorem prepareLine_eq (s : State) (line : List CharCode) :
     prepareLine s line = prepareWith (s.intPar "endlinechar") line := rfl
 
 -- source: tex.web § 357 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7480, § 362 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7563
--- source: SaTeX `next_token`, `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs
+-- source: SaTeX `next_token`, `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs
 -- source: SaTeX `Mouth::next_with` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/tex.rs
 def amouth (a : AState) : Bool → List AInput → Option (Token × List AInput × Bool)
   | fe, .toks _ [] :: rest => amouth a fe rest

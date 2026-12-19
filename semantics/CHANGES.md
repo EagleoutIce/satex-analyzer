@@ -3,6 +3,42 @@
 Coordination log for the three semantics jobs. Newest first. Core names are
 stable once published; a change to one is announced here first.
 
+## Concrete half back in step (2026-12-19)
+
+* Concrete: `ScanUnit.px`, `PxAbsent` and `Engine.px`. `physicalUnits` takes the engine:
+  `px`, `nd` and `nc` exist in pdfTeX and LuaTeX only.
+* Concrete: `ScanDimen.missing` (§ 446, a dimension without a number). `Decimal.digits` reports
+  "Number too big" and caps the number (§ 445).
+* Concrete: `DefBody.badParam`, `DefBodyX.badParam` (§ 479: `#3` in a macro of one parameter).
+  The statement of `abody_sound` is unchanged, it has one more case.
+  `defOps_sound` now also uses `Classical.choice`: `raise` prints with Lean's `String.toList`, which does.
+* Concrete: the unit `em` or `ex` reads the font after its keyword, as § 455 does.
+* Concrete: the file header lists the known gaps. No rule carried the mark OPEN it spoke of.
+* `primitives.tsv`: `\partokenname` is open. It was filed under `\show…`, which changes nothing.
+* The links to the Rust code name the files `exec.rs`, `mode.rs` and `machine.rs` were split into.
+
+## Abstract half in step with the code (2026-12-19)
+
+* Abstract: `AVal.join` keeps up to `limits.value_set` numbers while all are
+  exact (`numBound`), `limits.interval_set` once one is a range.
+* Abstract: `AVal.widen` follows `widen_slot`. A box widens dimension by
+  dimension, glue goes to `top`. Both took the bounded hull before, whose
+  chains ended only by the round count. `AValInWord` therefore also asks that
+  the dimensions of a box lie in the 32-bit word, so `aval_widen_sound` has
+  one more hypothesis for boxes. `AVal.widen` no longer takes `Limits`.
+* Abstract: new `expandToken`, `expandMembers` (`expand_members`, scan.rs).
+  Soundness: `Expands`, `expands_walk`, `expandMembers_sound`.
+* Abstract: new `foldWiden`, the values `callSummaryRust` assigns. Soundness:
+  `foldWiden_sound` (it covers every recorded run and no other, D4).
+* Soundness: new `passOrder_wf` (passes that are not counted, `pass_bound`),
+  `fast_is_plain` (the fast tier) and `replay_eq` (kept effects). The last two
+  assume of the Rust what their hypotheses say.
+* Removed, nothing used them: `AbsOps`, `callSummarySound` and `mayRunSound`
+  (both were `summaryHavoc`), `loopHead_rounds` (`loopRounds_le`), and of the
+  generic layer `γ_join`, `γ_top`, `join_mono`, `Sound` with its `sound_*`
+  lemmas, `loopAbs` with its lemmas (`loopHead` is the one loop).
+* The main theorem's statement is unchanged.
+
 ## Reader round (2026-11-18)
 
 * Abstract: `AInput.γ` pins a file level exactly (`f = f'`), so `eofSeen`,

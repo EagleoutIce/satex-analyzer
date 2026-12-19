@@ -228,8 +228,8 @@ abovewithdelims	Exec.operands	tex.web §§ 1151–1186	over
 accent	Exec.material,Exec.hmaterialInV	tex.web §§ 1122–1125	over
 adjdemerits	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 adjustspacing	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
-advance	Exec.advance	tex.web §§ 1236–1240 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078; SaTeX `arithmetic` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
-afterassignment	Exec.afterassignment	tex.web § 1269 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+advance	Exec.advance	tex.web §§ 1236–1240 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078; SaTeX `arithmetic` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs	exact
+afterassignment	Exec.afterassignment	tex.web § 1269 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
 aftergroup	Exec.aftergroup	tex.web § 1271 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23490; SaTeX `pop_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs	exact
 alignmark	Exec.illegal	LuaTeX manual, "Macros"; tex.web § 1045	exact
 aligntab	Exec.alignTab	LuaTeX manual, "Macros"; tex.web § 1128	exact
@@ -289,14 +289,14 @@ currentgrouplevel	Internal.groupLevel,Exec.illegal	etex_man § 3	exact
 currentgrouptype	Internal.groupType,Exec.illegal	etex_man § 3	exact
 currentifbranch	Internal.ifBranch,Exec.illegal	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3408; SaTeX `last_item` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/commands.rs	exact
 currentiflevel	Internal.ifLevel,Exec.illegal	etex_man § 3	exact
-currentiftype	Internal.ifType,Exec.illegal	pdftex.web https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L38626; SaTeX `if_type` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+currentiftype	Internal.ifType,Exec.illegal	pdftex.web https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L38626; SaTeX `if_type` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/conditionals.rs	exact
 day	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 deadcycles	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 def	Exec.def_	tex.web § 1218	exact
 defaulthyphenchar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 defaultskewchar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 deferred	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
-delcode	Exec.code,Internal.code	tex.web § 1232 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23040; SaTeX `assign_char_code` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+delcode	Exec.code,Internal.code	tex.web § 1232 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23040; SaTeX `assign_char_code` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/codes.rs	exact
 delimiter	Exec.operands	tex.web §§ 1151–1186	over
 delimiterfactor	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 delimitershortfall	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
@@ -332,12 +332,12 @@ efcode	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
 elapsedtime	Internal.unknowable,Exec.illegal	pdfTeX manual	over
 else	Expand.elseOr	tex.web § 510	exact
 emergencystretch	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
-end	Exec.end_,Exec.endEject,Exec.endInHorizontal	tex.web § 1054 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20477; SaTeX `par` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	over
+end	Exec.end_,Exec.endEject,Exec.endInHorizontal	tex.web § 1054 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20477; SaTeX `par` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs	over
 endL	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 endR	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 endcsname	Exec.endcsname	tex.web § 1135	exact
 endgroup	Exec.endgroup,Exec.endgroupBottom,Exec.endgroupWrong	tex.web § 1069	exact
-endinput	Expand.endinput,Next.endFile	tex.web § 378 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7807; tex.web § 362 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7563; SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs	exact
+endinput	Expand.endinput,Next.endFile	tex.web § 378 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7807; tex.web § 362 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7563; SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/load.rs	exact
 endlinechar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 endlocalcontrol	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
 eqno	Exec.eqno,Exec.eqnoEnd	tex.web § 1140	over
@@ -350,7 +350,7 @@ etoksapp	Exec.toksApp	LuaTeX manual, "Token lists"	exact
 etokspre	Exec.toksApp	LuaTeX manual, "Token lists"	exact
 everycr	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
 everydisplay	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
-everyeof	Exec.toksPar,Internal.toksPar	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L933; SaTeX `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs	exact
+everyeof	Exec.toksPar,Internal.toksPar	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L933; SaTeX `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs	exact
 everyhbox	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
 everyjob	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
 everymath	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
@@ -375,7 +375,7 @@ firstmarks	Expand.marksClass	etex_man § 3.12	over
 firstvalidlanguage	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 fixupboxesmode	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 floatingpenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
-font	Exec.fontDef,Internal.curFont	tex.web §§ 1257–1260 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23346; SaTeX `font_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+font	Exec.fontDef,Internal.curFont	tex.web §§ 1257–1260 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23346; SaTeX `font_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs	exact
 fontchardp	Internal.unknowable,Exec.illegal	etex_man § 3	over
 fontcharht	Internal.unknowable,Exec.illegal	etex_man § 3	over
 fontcharic	Internal.unknowable,Exec.illegal	etex_man § 3	over
@@ -429,7 +429,7 @@ ifabsnum	Expand.ifTrue,Expand.ifFalse,Test.num	pdfTeX manual, "\ifpdfabsnum"	exa
 ifcase	Expand.ifcase	tex.web § 509	exact
 ifcat	Expand.ifTrue,Expand.ifFalse,Test.cats	tex.web §§ 501–508	exact
 ifcondition	Expand.ifTrue,Expand.ifFalse,Test.condition	LuaTeX manual, "Conditions"	over
-ifcsname	Expand.ifTrue,Expand.ifFalse,Test.csname	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4771; SaTeX `scan_csname_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+ifcsname	Expand.ifTrue,Expand.ifFalse,Test.csname	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4771; SaTeX `scan_csname_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs	exact
 ifdefined	Expand.ifTrue,Expand.ifFalse,Test.defined	etex_man § 3.6	exact
 ifdim	Expand.ifTrue,Expand.ifFalse,Test.dim	tex.web §§ 501–508	exact
 ifeof	Expand.ifTrue,Expand.ifFalse,Test.eof	tex.web §§ 501–508	exact
@@ -453,15 +453,15 @@ ifvoid	Expand.ifTrue,Expand.ifFalse,Test.box	tex.web §§ 501–508	exact
 ifx	Expand.ifTrue,Expand.ifFalse,Test.ifx	tex.web § 507 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9840; SaTeX `Primitive` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	exact
 ignoreligaturesinfont	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 ignoreprimitiveerror	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
-ignorespaces	Exec.ignorespaces	tex.web § 1045 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377; SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+ignorespaces	Exec.ignorespaces	tex.web § 1045 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377; SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
 immediate	Exec.immediate	tex.web § 1375	exact
 immediateassigned	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
 immediateassignment	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
 indent	Exec.startPar	tex.web §§ 1088–1093; pdfTeX manual	exact
 initcatcodetable	Exec.lua	LuaTeX manual, "Lua related primitives", "Catcode tables"	over
-input	Expand.input,Expand.inputMissing,Expand.inputPrompt,FileName.braced	tex.web § 526 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10201; tex.web § 516 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10017; tex.ch (TeX Live) https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.ch#L4808; SaTeX `read_file_name_quoted` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+input	Expand.input,Expand.inputMissing,Expand.inputPrompt,FileName.braced	tex.web § 526 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10201; tex.web § 516 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10017; tex.ch (TeX Live) https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.ch#L4808; SaTeX `read_file_name_quoted` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs	exact
 inputlineno	Internal.inputLineNo,Exec.illegal	tex.web §§ 416–424	exact
-insert	Exec.insert,Exec.egroupList	tex.web § 1099 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21197; tex.web § 1100 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21213; SaTeX `group_closed` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	exact
+insert	Exec.insert,Exec.egroupList	tex.web § 1099 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21197; tex.web § 1100 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21213; SaTeX `group_closed` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs	exact
 insertht	Internal.unknowable,Exec.illegal	LuaTeX manual	over
 insertpenalties	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 interactionmode	Exec.alter,Internal.interactionMode	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3752; tex.web § 1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23255	exact
@@ -508,10 +508,10 @@ localbrokenpenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 localinterlinepenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 localleftbox	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
 localrightbox	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
-long	Exec.prefix_,Exec.prefixLong	tex.web § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; tex.web § 1213 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22759; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+long	Exec.prefix_,Exec.prefixLong	tex.web § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; tex.web § 1213 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22759; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
 looseness	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
-lower	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853; SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	exact
-lowercase	Exec.caseShift	tex.web § 1289 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23622; SaTeX `case_shift` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+lower	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853; SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/boxes.rs	exact
+lowercase	Exec.caseShift	tex.web § 1289 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23622; SaTeX `case_shift` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/codes.rs	exact
 lpcode	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
 luabytecode	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 luabytecodecall	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
@@ -565,18 +565,18 @@ mathsurroundskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
 maxdeadcycles	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 maxdepth	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 mdfivesum	Expand.convertOther	pdfTeX/XeTeX/LuaTeX manuals	over
-meaning	Expand.meaning	tex.web § 296 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L6320; etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3052; SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+meaning	Expand.meaning	tex.web § 296 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L6320; etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3052; SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs	exact
 medmuskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
 message	Exec.message	tex.web § 1279	exact
 middle	Exec.middle,Exec.rightExtra	tex.web §§ 1191–1192; etex.ch	exact
 mkern	Exec.operands	tex.web §§ 1057–1061, 1105	over
 month	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
-moveleft	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853; SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	exact
-moveright	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853; SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	exact
+moveleft	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853; SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/boxes.rs	exact
+moveright	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853; SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/boxes.rs	exact
 mskip	Exec.operands	tex.web §§ 1057–1061, 1105	over
 muexpr	Internal.expr,ScanExpr.ok,ScanExpr.overflow	etex_man § 3.5	exact
 multiply	Exec.scale	tex.web §§ 1236–1240	exact
-muskip	Exec.register,Internal.register	tex.web § 413 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8345; tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902; tex.web § 1236 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+muskip	Exec.register,Internal.register	tex.web § 413 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8345; tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902; tex.web § 1236 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs	exact
 muskipdef	Exec.shorthandDef	tex.web § 1224	exact
 mutoglue	Internal.muToGlue,Exec.illegal	etex_man § 3	exact
 newlinechar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
@@ -601,7 +601,7 @@ omit	Exec.alignment	tex.web §§ 768–812	over
 openin	Exec.openin	tex.web § 1275	exact
 openout	Exec.write,Exec.immediate,WriteCmd.openNow,WriteCmd.closeNow	tex.web §§ 1351–1374	over
 or	Expand.elseOr	tex.web § 510	exact
-outer	Exec.prefix_,Exec.prefixLong	tex.web § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; tex.web § 1213 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22759; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+outer	Exec.prefix_,Exec.prefixLong	tex.web § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; tex.web § 1213 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22759; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
 output	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
 outputbox	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 outputmode	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
@@ -627,7 +627,7 @@ pagestretch	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	t
 pagetopoffset	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 pagetotal	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 pagewidth	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
-par	Exec.parEnd,Exec.parOther	tex.web §§ 1094–1096 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21147; SaTeX `end_graf` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	over
+par	Exec.parEnd,Exec.parOther	tex.web §§ 1094–1096 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21147; SaTeX `end_graf` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/paragraph.rs	over
 pardir	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
 pardirection	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 parfillskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
@@ -638,7 +638,7 @@ parshapeindent	Internal.parshapeLength,Exec.illegal	etex_man § 3	exact
 parshapelength	Internal.parshapeLength,Exec.illegal	etex_man § 3	exact
 parskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
 partokencontext	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
-partokenname	Exec.showCmd	tex.web §§ 1291–1298; etex_man § 3.11	over
+partokenname	-	partoken.ch (TeX Live 2022); SaTeX `sync_par` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/assign.rs	open
 patterns	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 pausing	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 pdfadjustinterwordglue	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
@@ -795,15 +795,15 @@ pretolerance	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 prevdepth	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 prevgraf	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 primitive	Expand.primitive	pdfTeX manual, "\pdfprimitive"	exact
-protected	Exec.prefix_,Exec.prefixLong	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L2754; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+protected	Exec.prefix_,Exec.prefixLong	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L2754; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
 protrudechars	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 protrusionboundary	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
 pxdimen	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 quitvmode	Exec.startPar	tex.web §§ 1088–1093; pdfTeX manual	exact
 radical	Exec.operands	tex.web §§ 1151–1186	over
-raise	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853; SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	exact
+raise	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853; SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/boxes.rs	exact
 randomseed	Internal.unknowable,Exec.illegal	pdfTeX manual	over
-read	Exec.read,Exec.readTerminalFatal,Exec.readTerminal	tex.web §§ 482–486, 1225 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9444; SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+read	Exec.read,Exec.readTerminalFatal,Exec.readTerminal	tex.web §§ 482–486, 1225 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9444; SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs	exact
 readline	Exec.readline,Exec.readlineEof,Exec.readlineTerminalFatal,Exec.readlineTerminal	etex_man § 3.2	exact
 relax	Exec.relax	tex.web § 1045	exact
 relpenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
@@ -822,14 +822,14 @@ savepos	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
 savinghyphcodes	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 savingvdiscards	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 scantextokens	Expand.scantokens	LuaTeX manual, "\scantextokens"	exact
-scantokens	Expand.scantokens	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4613; SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+scantokens	Expand.scantokens	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4613; SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
 scriptfont	Exec.famFont,Internal.famFont	tex.web §§ 415, 1234	exact
 scriptscriptfont	Exec.famFont,Internal.famFont	tex.web §§ 415, 1234	exact
 scriptscriptstyle	Exec.mathStyle	tex.web § 1169	exact
 scriptspace	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 scriptstyle	Exec.mathStyle	tex.web § 1169	exact
 scrollmode	Exec.interaction	tex.web § 1265	exact
-setbox	Exec.setbox	tex.web § 1241 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23181; tex.web § 1269 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473; SaTeX `scan_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	exact
+setbox	Exec.setbox	tex.web § 1241 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23181; tex.web § 1269 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473; SaTeX `scan_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs	exact
 setfontid	Exec.setFontId	LuaTeX manual, "\setfontid"	exact
 setlanguage	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 setrandomseed	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
@@ -849,7 +849,7 @@ showstream	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 showthe	Exec.showCmd	tex.web §§ 1291–1298; etex_man § 3.11	over
 showtokens	Exec.showCmd	tex.web §§ 1291–1298; etex_man § 3.11	over
 skewchar	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
-skip	Exec.register,Internal.register	tex.web § 413 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8345; tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902; tex.web § 1236 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+skip	Exec.register,Internal.register	tex.web § 413 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8345; tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902; tex.web § 1236 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs	exact
 skipdef	Exec.shorthandDef	tex.web § 1224	exact
 spacefactor	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 spaceskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
@@ -920,7 +920,7 @@ unpenalty	Exec.operands	tex.web §§ 1057–1061, 1105	over
 unskip	Exec.operands	tex.web §§ 1057–1061, 1105	over
 unvbox	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 unvcopy	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
-uppercase	Exec.caseShift	tex.web § 1289 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23622; SaTeX `case_shift` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	exact
+uppercase	Exec.caseShift	tex.web § 1289 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23622; SaTeX `case_shift` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/codes.rs	exact
 useboxresource	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
 useimageresource	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
 vadjust	Exec.vadjust	tex.web §§ 1097–1100	exact
@@ -928,7 +928,7 @@ valign	Exec.alignment	tex.web §§ 768–812	over
 variablefam	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 vbadness	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 vbox	Exec.box,BeginBox.open_	tex.web §§ 1079–1086	over
-vcenter	Exec.vcenter,Exec.egroupList	tex.web § 1167 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22111; SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs	exact
+vcenter	Exec.vcenter,Exec.egroupList	tex.web § 1167 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22111; SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs	exact
 vfil	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 vfill	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 vfilneg	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
@@ -945,7 +945,7 @@ wd	Exec.boxDim,Internal.boxDim	tex.web §§ 420, 1247	exact
 widowpenalties	Exec.penalties,Internal.penalties	etex_man § 3.13	exact
 widowpenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 wordboundary	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
-write	Exec.write,Exec.immediate,WriteCmd.writeNow,WriteCmd.writeLater	tex.web §§ 1350–1374 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L24682; SaTeX `write_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs	over
+write	Exec.write,Exec.immediate,WriteCmd.writeNow,WriteCmd.writeLater	tex.web §§ 1350–1374 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L24682; SaTeX `write_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs	over
 xdef	Exec.edef	tex.web § 1218	exact
 xleaders	Exec.leaders,ScanBox.rule,BoxEnd.leaders	tex.web § 1078	over
 xspaceskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact

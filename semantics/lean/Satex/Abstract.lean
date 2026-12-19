@@ -20,16 +20,7 @@ import Satex.Core
 namespace Satex.Abstract
 open Satex
 
-/-! ## 0. Domain interface
-
-`AbsOps C A`: the operations a domain `A` over concrete objects `C` has.
-Job 3 bundles them with their laws into `Soundness.AbsDom`. -/
-
-structure AbsOps (C A : Type) where
-  le : A → A → Prop
-  join : A → A → A
-  top : A
-  γ : A → C → Prop
+/-! ## 0. Orders and limits -/
 
 /-- The order every domain here can fall back on: inclusion of meanings. -/
 def semLe {C A : Type} (γ : A → C → Prop) (a b : A) : Prop := ∀ c, γ a c → γ b c
@@ -54,7 +45,11 @@ whenever all its members agree, and narrows on each arm. Relational domains
 two unknowns, and they cost far more per join. A small set of intervals
 (`limits.interval_set`) keeps disjoint cases apart before taking the hull.
 Widening jumps a moving bound to the word's end, so a chain changes at most
-twice (`widen_chain_changes_le_two`). -/
+twice (`widen_chain_changes_le_two`).
+
+The Rust `Num` also keeps a bit for "not 0" (`nz`), which tells `\ifnum` a
+value next to 0 from 0 itself. The model leaves it out: it is finer, and a
+join or widening keeps it only when both sides exclude 0. -/
 
 structure Itv where
   lo : Int
@@ -411,13 +406,20 @@ def hullGlue : List GlueHull → Option GlueHull
   | [] => none
   | g :: gs => some (gs.foldl GlueHull.join g)
 
+/-- How many numbers a set may keep: `limits.value_set` while all are exact,
+`limits.interval_set` once one is a range. Exact members decide a test one
+by one, ranges that pile up rarely do. -/
+def numBound (L : Limits) (ms : List Itv) : Nat :=
+  if ms.all (fun i => i.lo == i.hi) then L.valueSet else L.intervalSet
+
 /-- `Value::join` and the meaning half of `env::join`: bounded union, past
-the bound the hull; kinds that differ give `top`. -/
+the bound the hull; kinds that differ give `top`. Lists stand for sets: the
+Rust drops double members, so its bound is reached later (finer). -/
 def AVal.join (L : Limits) : AVal → AVal → AVal
   | .meanings a, .meanings b =>
     if (a ++ b).length ≤ L.meaningSet then .meanings (a ++ b) else .top
   | .ints a, .ints b =>
-    if (a ++ b).length ≤ L.intervalSet then .ints (a ++ b)
+    if (a ++ b).length ≤ numBound L (a ++ b) then .ints (a ++ b)
     else (match hullItv (a ++ b) with
       | some i => .ints [i]
       | none => .ints [])
@@ -432,18 +434,20 @@ def AVal.join (L : Limits) : AVal → AVal → AVal
   | _, _ => .top
 
 /-- Widening at a loop head (`widen_slot`): numbers widen each moving bound
-to the word, text keeps only its class, meanings that differ go to `top`.
-Glue and box values take `AVal.join`, a bounded hull, not `top`: they have
-no widening, so their chains end only by the round count (`loopRounds_le`). -/
-def AVal.widen (L : Limits) : AVal → AVal → AVal
+to the word, a box does so dimension by dimension (`widen_fields`), text
+keeps only its class. Glue goes to `top`: code rarely tests a glue that a
+loop moves, so five widened intervals would cost more than they tell.
+Meanings go to `top` too, where the Rust keeps a hull of their texts. Every
+kind has a widening, so no chain needs the round count to end. -/
+def AVal.widen : AVal → AVal → AVal
   | .ints a, .ints b =>
     (match hullItv a, hullItv (a ++ b) with
     | some p, some q => .ints [p.widen q]
     | _, _ => .ints (a ++ b))
   | .toks a, .toks b => .toks [AText.hull (a ++ b)]
-  | a, b => match AVal.join L a b with
-    | .meanings _ => .top
-    | j => j
+  | .box v w h d, .box v' w' h' d' =>
+    .box (v || v') (w.widen (w.join w')) (h.widen (h.join h')) (d.widen (d.join d'))
+  | _, _ => .top
 
 /-! ## 7. Argument types: the `Ty` lattice (src/analysis/roles.rs)
 
@@ -944,6 +948,46 @@ def expandWith (havoc : AState → AState) (a : AState) (r : CsRef) : List AStat
 /-- The sound havoc for unknown code: every location may hold anything. -/
 def havocAll (a : AState) : AState := { a with eqtb := fun _ => .top }
 
+/-! ### Joined texts in an expanding scan: `expand_members`
+
+Intuition. After a join `\a` may stand for one of several texts. An `\edef`
+that may not part into a path per text expands each text on its own and
+keeps the set of results. A text may lead back to its own name: with `\a` one
+of `x` and `y\a`, the results are `x`, `yx`, `yyx` and so on without end. So
+a name met again inside its own expansion becomes unknown text, and so does
+one nested deeper than a bound (`limits.meaning_set`).
+
+Alternatives. The depth bound alone also ends, but a text that names `\a`
+twice doubles the work per level. Dropping the repeated name ends too, but
+it is unsound: it keeps `x` and loses `yx` (`Expands` reaches both).
+
+Left out: macros with arguments and expandable primitives. There the Rust
+runs the text alone and takes unknown text if it reads past its end. The
+Rust keeps the results as one nested token, the model multiplies them out. -/
+
+/-- The texts a joined token may stand for, `none` if it does not expand. -/
+abbrev JoinedTexts := Token → Option (List TokList)
+
+/-- One choice from each list, joined to one text. -/
+def oneOfEach : List (List AText) → List AText
+  | [] => [[]]
+  | xs :: rest => xs.flatMap (fun x => (oneOfEach rest).map (x ++ ·))
+
+/-- One token expanded, inside the expansions `opened`, at most `depth` deeper. -/
+def expandToken (texts : JoinedTexts) : Nat → List Token → Token → List AText
+  | 0, _, t => if (texts t).isSome then [AText.any TClass.any] else [[.tok t]]
+  | depth + 1, opened, t =>
+    match texts t with
+    | none => [[.tok t]]
+    | some ms =>
+      if opened.contains t then [AText.any TClass.any]
+      else ms.flatMap (fun m => oneOfEach (m.map (expandToken texts depth (t :: opened))))
+
+/-- A text expanded: every text an `\edef` may store for it. -/
+def expandMembers (texts : JoinedTexts) (depth : Nat) (opened : List Token) (ts : TokList) :
+    List AText :=
+  oneOfEach (ts.map (expandToken texts depth opened))
+
 /-! ## 12. Loops: k passes, widening, the forced summary
 
 Intuition. A loop runs `k` joining passes. A head still growing is widened,
@@ -954,7 +998,13 @@ would need a finite-height lattice, which token lists are not.
 
 `loopHead` mirrors explore.rs: each round joins the pass into the head;
 from round `widenAfter` the join is widened; a head still growing at
-`2·widenAfter` widened rounds is summarized. `fuel` makes it structural. -/
+`2·widenAfter` passes is summarized. `fuel` makes it structural.
+
+Two rules of the Rust are not in `loopHead`. A pass that begins with strictly
+less left to read is not counted (`pass_bound`), so a loop over a known list
+runs exactly to its end. It still ends, by `passOrder_wf` in Soundness. And a
+head is summarized only once its loop is registered (`paths.loops`). Until
+then the step budget alone ends it. -/
 
 def loopHead (L : Limits) (join widen : AState → AState → AState)
     (grows : AState → AState → Bool) (body : AState → AState)
@@ -998,29 +1048,37 @@ def summaryHavoc (writes : List Loc) (a : AState) : AState :=
 
 /-! ## 13. Call summaries (src/analysis/machine/calls.rs)
 
-The Rust takes a call met with unknown operands after `call_summary_after`
-recorded runs as the join of those runs' writes. Sound only when the runs
-cover every run of the call; `callSummarySound` is the model's summary. -/
+Intuition. A parser that reads unknown text one token at a time would run its
+body without end. After `call_summary_after` recorded runs the next call with
+unknown operands is not run: it gets the join of the recorded writes, widened.
 
-/-- What calls.rs computes: the recorded writes, joined and widened. -/
-def callSummaryRust (L : Limits) (runs : List (List (Loc × AVal))) (a : AState) : AState :=
-  let locs := runs.foldl (fun (acc : List Loc) (r : List (Loc × AVal)) => acc ++ r.map Prod.fst) []
+`foldWiden_sound` is what that gives: every recorded run is covered. It is not
+enough for a run that was not recorded. The Rust narrows the gap by running
+the body for real when a name the runs read has changed, when a write holds
+their arguments' tokens, or when a run left code or grew a list. The gap that
+stays is D4 in mapping.md. The summary with no gap is `summaryHavoc`: every
+location any run may write holds anything. It is sound for every body
+(`summaryHavoc_sound`), but pgfmath would lose each number it computes. -/
+
+/-- The recorded writes of one location, joined and widened. -/
+def foldWiden (v : AVal) (rest : List AVal) : AVal := rest.foldl AVal.widen v
+
+/-- What calls.rs computes: every location a recorded run wrote gets its
+widened writes. A run that did not write it left the old value. -/
+def callSummaryRust (runs : List (List (Loc × AVal))) (a : AState) : AState :=
+  let locs := runs.flatMap (fun (r : List (Loc × AVal)) => r.map Prod.fst)
   locs.foldl (fun (s : AState) (l : Loc) =>
-    let vs := runs.map (fun (r : List (Loc × AVal)) => match r.find? (fun w => w.1 == l) with
-      | some w => w.2
-      | none => s.eqtb l)
-    match vs with
-    | v :: rest => s.assign false l (rest.foldl (AVal.widen L) v)
+    match runs.map (fun (r : List (Loc × AVal)) =>
+        ((r.find? (fun w => w.1 == l)).map Prod.snd).getD (a.eqtb l)) with
+    | v :: rest => s.assign false l (foldWiden v rest)
     | [] => s) a
-
-/-- Sound: every location any run of the call may write holds anything. -/
-def callSummarySound (writes : List Loc) (a : AState) : AState := summaryHavoc writes a
 
 /-! ## 14. Code a join makes unknown: `may_run` (src/analysis/machine.rs)
 
-Pending code joined into unknown text may run. Sound: every location the
-code may write holds its old value or anything. -/
-def mayRunSound (writes : List Loc) (a : AState) : AState := summaryHavoc writes a
+Pending code joined into unknown text may run. The sound transfer is
+`summaryHavoc` again, over every location that code may write. The Rust finds
+them by reading the code, `limits.may_run_depth` macros deep, and reports when
+there was more. -/
 
 /-! ## 15. assume_compiles
 

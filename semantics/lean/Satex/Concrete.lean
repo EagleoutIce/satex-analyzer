@@ -12,7 +12,21 @@ over the token stream (§§ 402–486); the main loop is small-step.
 Rules are exact unless their comment says **[over]**: then the rule admits
 every outcome the engine may produce where SaTeX models only an effect
 (typesetting, PDF, Lua, the clock), so it over-approximates. A situation
-with no rule (marked OPEN) is a gap of this formalisation, never a claim.
+with no rule is a gap of this formalisation, never a claim.
+
+Gaps, each with what TeX does:
+* "Bad register code", "Bad character code" and their relatives (§§ 433–437):
+  an error, then 0.
+* "Use of \x doesn't match" (§ 398), "Argument of \x has an extra }" (§ 395),
+  a runaway argument (§ 396) and `\outer` in skipped or scanned text (§ 336).
+* A parameter text with a tenth or misnumbered parameter, or with `}` before
+  its `{` (§§ 475–476).
+* "Missing ) inserted for expression" (etex.ch).
+* `\partokenname` renames the `\par` of an empty line, `parToken` is fixed.
+* A name `\let` to `#` starts a parameter in a definition (§§ 474, 477 ask
+  `cur_cmd`, the Rust `means_align_mark`). `ParamText` and `DefBody` ask the token.
+* The `^^^^` notation of XeTeX and LuaTeX. A byte order mark, which web2c drops
+  at the start of a file, is taken to be gone from `State.vfs`.
 
 `E : Engine` holds the facts that come from outside the token stream: file
 resolution, font metrics, the operand grammar of scan-only primitives.
@@ -36,6 +50,10 @@ structure Engine where
   loadFont : String → Scaled → Option (Nat → Scaled)
   /-- The design size a font file states (§ 568 `font_dsize`). -/
   designSize : String → Scaled := fun _ => 10 * 65536
+  /-- The parameter behind the unit `px`: `pdfpxdimen` in pdfTeX, `pxdimen` in
+  LuaTeX. TeX and XeTeX have neither `px` nor the new didot `nd` and cicero
+  `nc`, so one field decides all three units. -/
+  px : Option String := none
   /-- Whether a loaded font has a character (`\iffontchar`, etex_man § 3.10). -/
   hasChar : Nat → CharCode → Bool
   /-- Operand grammar of a primitive SaTeX scans but does not run. -/
@@ -111,7 +129,8 @@ def unitRatio : String → Option (Nat × Nat)
   | "nd" => some (685, 642) | "nc" => some (1370, 107)
   | _ => none
 
-def physicalUnits : List String := ["pt", "in", "pc", "cm", "mm", "bp", "dd", "cc", "nd", "nc"]
+def physicalUnits (E : Engine) : List String :=
+  ["pt", "in", "pc", "cm", "mm", "bp", "dd", "cc"] ++ (if E.px.isSome then ["nd", "nc"] else [])
 
 /-- `nx_plus_y` (§ 105) with bound `maxDimen`. -/
 def nxPlusY (n x y : Int) : Option Int :=
@@ -199,7 +218,7 @@ def printCs (s : State) (r : CsRef) : List CharCode :=
 
 /-- `sprint_cs` (§ 263): no trailing space (`\string`). -/
 -- source: tex.web § 263 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L5618
--- source: SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs
 def sprintCs (s : State) (r : CsRef) : List CharCode :=
   match r with
   | .active c => [c]
@@ -230,7 +249,7 @@ def matchChr : List ParamItem → CharCode → CharCode
 
 /-- The parameter text (§ 294): `#n` with its own parameter character. -/
 -- source: tex.web § 294 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L6289
--- source: SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs
 def showParams (s : State) (m : Macro) : List CharCode :=
   let rec go (k : Nat) : List ParamItem → List CharCode
     | [] => []
@@ -253,7 +272,7 @@ def hexOf (n : Nat) : List CharCode :=
 (§ 1261, § 472). -/
 -- source: tex.web § 1261 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23422
 -- source: tex.web § 472 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9276
--- source: SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs
 def fontNameText (s : State) (f : Nat) : List CharCode :=
   match nth? s.fonts f with
   | some ft => strCodes ft.name ++
@@ -263,7 +282,7 @@ def fontNameText (s : State) (f : Nat) : List CharCode :=
 /-- `print_meaning` (§ 296) through `print_cmd_chr` (§ 227). -/
 -- source: tex.web § 296 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L6320
 -- source: etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3052
--- source: SaTeX `macro_head` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `macro_head` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs
 def meaningText (s : State) (m : Meaning) : List CharCode :=
   match m with
   | .undefined => strCodes "undefined"
@@ -318,7 +337,7 @@ def _root_.Satex.Meaning.expandable : Meaning → Bool
 /-- § 358: the marker turns a token into `notExpanded` only if its meaning
 is expandable when the marker is read. -/
 -- source: tex.web § 358 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7503
--- source: SaTeX `read_noexpanded` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs
+-- source: SaTeX `read_noexpanded` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs
 def meaningTok (s : State) : Token → Meaning
   | .char c k => .char c k
   | .cs r => s.meaningOf r
@@ -359,7 +378,7 @@ def ifxEq (m n : Meaning) (primId : String → String := id) : Bool :=
 control sequence that is no character as code 256 and category 16. A
 noexpanded active character counts as itself. -/
 -- source: tex.web § 506 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9814
--- source: SaTeX `meaning_of` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `meaning_of` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/tests.rs
 def charCat (s : State) (t : Token) : Nat × Nat :=
   match t, meaningTok s t with
   | .noexp (.active c), .prim "notexpanded:" _ => (c, 13)   -- § 506
@@ -402,7 +421,7 @@ def unsaveAux (eqtb : Loc → Entry) (ins : TokList) :
 /-- `end_token_list` on every used-up token list on top, except a `v`
 template (§ 390). -/
 -- source: tex.web § 390 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7978
--- source: SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs
+-- source: SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/expand.rs
 def popDone : List InputLevel → List InputLevel
   | .toks k [] :: rest => if k = .vTemplate then .toks k [] :: rest else popDone rest
   | l => l
@@ -621,7 +640,7 @@ inductive Next : State → Token → State → Prop
   `\scantextokens` one), `\everyeof` comes first, the file still open with
   a fake empty line. -/
   -- source: etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L933
-  -- source: SaTeX `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs
+  -- source: SaTeX `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs
   | everyEof {s s' : State} {f : FileLevel} {rest : List InputLevel} {t : Token} {st : MouthState} :
       s.input = .file f :: rest →
       LineTok s.catOf f.state f.cur none st [] →
@@ -635,7 +654,7 @@ inductive Next : State → Token → State → Prop
 /-- The input yields no token any more (§ 360): every level is used up. -/
 inductive Drained : State → Prop
   -- source: tex.web § 360 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7522
-  -- source: SaTeX `end_input` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs
+  -- source: SaTeX `end_input` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/load.rs
   | empty {s : State} : s.input = [] → Drained s
   | tokEnd {s : State} {k : TokListKind} {rest : List InputLevel} :
       s.input = .toks k [] :: rest → Drained { s with input := rest } → Drained s
@@ -845,7 +864,7 @@ def theText (s : State) : IVal → TokList
   | .glue g => strToks (printSpec g "pt")
   | .mu g => strToks (printSpec g "mu")
   | .toks t => t
-  | .font f => [.cs (.name ("font" ++ toString f))]   -- `font_id_text`, see OPEN
+  | .font f => [.cs (.name ("font" ++ toString f))]   -- `font_id_text`, a name of its own: the model keeps no `\font` name
 
 /-- Codes the tables accept (§ 1232). -/
 def codeMax (E : Engine) : CodeTable → Int
@@ -880,7 +899,7 @@ def lineNo (s : State) : Nat :=
   go s.input
 
 -- source: pdftex.web https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L38626
--- source: SaTeX `if_type` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `if_type` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/conditionals.rs
 def _root_.Satex.IfOp.code : IfOp → Int
   | .charIf => 0 | .catIf => 1 | .num => 2 | .dim => 3 | .odd => 4 | .vmode => 5
   | .hmode => 6 | .mmode => 7 | .inner => 8 | .void => 9 | .hboxIf => 10
@@ -925,7 +944,7 @@ def otherChar (c : Char) : Token := .char c.toNat .other
 /-- Lines of a `\scantokens` pseudo file (etex.ch `pseudo_start`): no line
 for an empty text, none after a final `\newlinechar`. -/
 -- source: etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4613
--- source: SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs
 def splitLines (nl : Int) (cs : List CharCode) : List (List CharCode) :=
   let rec go (cur : List CharCode) : List CharCode → List (List CharCode)
     | [] => if cur = [] then [] else [cur.reverse]
@@ -968,7 +987,7 @@ def alterModeOk (n : String) (s : State) : Bool :=
 
 /-- `cur_cmd = left_brace`: `{` or an implicit `\bgroup` (§ 403). -/
 -- source: tex.web § 403 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8189
--- source: SaTeX `scan_left_brace` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `scan_left_brace` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs
 def leftBraceTok (s : State) (t : Token) : Bool :=
   match meaningTok s t with | .char _ .bgroup => true | _ => false
 
@@ -1025,7 +1044,7 @@ def muError (e : Bool) (s : State) : State := if e then raise "Incompatible glue
 /-- `\read`'s line (§ 483): an unmatched `}` ends it, the rest of the line
 is dropped. The tokens kept, and whether that happened. -/
 -- source: tex.web § 483 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9465
--- source: SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
 def cutUnmatched : Int → TokList → TokList × Bool
   | _, [] => ([], false)
   | d, t :: ts =>
@@ -1313,7 +1332,8 @@ inductive Fraction (E : Engine) : State → List Nat → State → Prop
 inductive Decimal (E : Engine) : State → Token → Nat → Nat → State → Prop
   | digits {s s1 s2 s3 : State} {t : Token} {d n : Nat} {ds : List Nat} :
       isDigitTok 10 t = some d → DigitsNoSpace E s d n s1 →
-      PointFraction E s1 ds s2 → s3 = s2 → Decimal E s t n (roundDecimals ds) s3
+      PointFraction E (if Int.ofNat n > infinity then raise "Number too big" s1 else s1) ds s2 → s3 = s2 →
+      Decimal E s t (min n infinity.toNat) (roundDecimals ds) s3
   | point {s s1 : State} {t : Token} {ds : List Nat} :
       (t = otherChar '.' ∨ t = otherChar ',') → Fraction E s ds s1 →
       Decimal E s t 0 (roundDecimals ds) s1
@@ -1335,7 +1355,7 @@ inductive PointFraction (E : Engine) : State → List Nat → State → Prop
       PointFraction E s ds s2
 
 /-- The unit after a number (§§ 453–459) for the magnitude `i + f/2^16`, in
-tex.web's order: `fil` (if `inf`), an internal quantity, `em`/`ex` (not `mu`),
+tex.web's order: `fil` (if `inf`), an internal quantity, `em`/`ex`/`px` (not `mu`),
 `mu` (only `mu`), `true` and a physical unit. The value is `none` on
 arith_error (§ 453, § 105); `scan_dimen` reports it at `attach_sign`. -/
 inductive ScanUnit (E : Engine) : Bool → Bool → State → Nat → Nat → Option Int × Nat → State → Prop
@@ -1368,12 +1388,20 @@ inductive ScanUnit (E : Engine) : Bool → Bool → State → Nat → Nat → Op
       FilAbsent E inf s s1 → NotInternal E s1 s2 → Keyword E s2 "em".toList [] true s3 →
       OptSpace E s3 s4 →
       ScanUnit E inf false s i f
-        (nxPlusY (Int.ofNat i) (curFontParam s2 6) (tdiv (curFontParam s2 6 * Int.ofNat f) 65536), 0) s4
+        (nxPlusY (Int.ofNat i) (curFontParam s3 6) (tdiv (curFontParam s3 6 * Int.ofNat f) 65536), 0) s4
   | ex {s s1 s2 s3 s4 s5 : State} {inf : Bool} {i f : Nat} :
       FilAbsent E inf s s1 → NotInternal E s1 s2 → Keyword E s2 "em".toList [] false s3 →
       Keyword E s3 "ex".toList [] true s4 → OptSpace E s4 s5 →
       ScanUnit E inf false s i f
-        (nxPlusY (Int.ofNat i) (curFontParam s3 5) (tdiv (curFontParam s3 5 * Int.ofNat f) 65536), 0) s5
+        (nxPlusY (Int.ofNat i) (curFontParam s4 5) (tdiv (curFontParam s4 5 * Int.ofNat f) 65536), 0) s5
+  /-- `px` (pdftex.web § 455): the engine's pixel dimension, an internal unit. -/
+  -- source: SaTeX `scan_unit_of` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/scan.rs
+  | px {s s1 s2 s3 s4 s5 s6 : State} {inf : Bool} {i f : Nat} {p : String} :
+      FilAbsent E inf s s1 → NotInternal E s1 s2 → Keyword E s2 "em".toList [] false s3 →
+      Keyword E s3 "ex".toList [] false s4 → E.px = some p → Keyword E s4 "px".toList [] true s5 →
+      OptSpace E s5 s6 →
+      ScanUnit E inf false s i f
+        (nxPlusY (Int.ofNat i) (s5.intAt (.dimPar p)) (tdiv (s5.intAt (.dimPar p) * Int.ofNat f) 65536), 0) s6
   /-- `mu` (§ 456); without it "Illegal unit of measure (mu inserted)". -/
   -- source: tex.web § 456 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8987
   -- source: SaTeX `scan_unit_of` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/scan.rs
@@ -1386,10 +1414,10 @@ inductive ScanUnit (E : Engine) : Bool → Bool → State → Nat → Nat → Op
   -- source: tex.web § 457 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9000
   -- source: tex.web § 458 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9009
   -- source: SaTeX `scan_unit_of` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/scan.rs
-  | physical {s s1 s2 s3 s4 s5 s6 : State} {inf tr : Bool} {i f : Nat} {u : Option String} :
+  | physical {s s1 s2 s3 s4' s4 s5 s6 : State} {inf tr : Bool} {i f : Nat} {u : Option String} :
       FilAbsent E inf s s1 → NotInternal E s1 s2 → Keyword E s2 "em".toList [] false s3 →
-      Keyword E s3 "ex".toList [] false s4 → Keyword E s4 "true".toList [] tr s5 →
-      UnitKw E (physicalUnits ++ ["sp"]) (if tr then (prepMag s5).1 else s5) u s6 →
+      Keyword E s3 "ex".toList [] false s4' → PxAbsent E s4' s4 → Keyword E s4 "true".toList [] tr s5 →
+      UnitKw E (physicalUnits E ++ ["sp"]) (if tr then (prepMag s5).1 else s5) u s6 →
       ScanUnit E inf false s i f
         (let m := (prepMag s5).2
          let p := magAdjust m tr i f
@@ -1405,6 +1433,11 @@ inductive ScanUnit (E : Engine) : Bool → Bool → State → Nat → Nat → Op
 inductive FilAbsent (E : Engine) : Bool → State → State → Prop
   | notInf {s : State} : FilAbsent E false s s
   | absent {s s1 : State} : Keyword E s "fil".toList [] false s1 → FilAbsent E true s s1
+
+/-- `px` was looked for and is absent, or the engine has no such unit. -/
+inductive PxAbsent (E : Engine) : State → State → Prop
+  | noUnit {s : State} : E.px = none → PxAbsent E s s
+  | absent {s s1 : State} : E.px ≠ none → Keyword E s "px".toList [] false s1 → PxAbsent E s s1
 
 /-- The next non-blank token is no internal quantity (§ 455); it goes back. -/
 inductive NotInternal (E : Engine) : State → State → Prop
@@ -1467,6 +1500,14 @@ inductive ScanDimen (E : Engine) : Bool → Bool → State → Int × Nat → St
       Signs E s neg t s1 → (t = otherChar '\'' ∨ t = otherChar '"' ∨ t = otherChar '`') →
       ScanInt E (backInput t s1) n s2 → ScanUnit E inf mu s2 n.natAbs 0 r s3 →
       ScanDimen E inf mu s (dimVal (neg != decide (n < 0)) r.1, r.2) (dimState r.1 s3)
+
+  /-- No number at all (§ 448 calls `scan_int`, § 446): "Missing number", and
+  the 0 still takes a unit, so `\dimen0=x` gives two errors. -/
+  | missing {s s1 s2 : State} {inf mu neg : Bool} {t : Token} {r : Option Int × Nat} :
+      Signs E s neg t s1 → internalTok s1 t = false → isDigitTok 10 t = none →
+      (∀ c ∈ ['.', ',', '\'', '"', '`'], t ≠ otherChar c) →
+      ScanUnit E inf mu (missingNum t s1) 0 0 r s2 →
+      ScanDimen E inf mu s (dimVal neg r.1, r.2) (dimState r.1 s2)
 
 /-- `scan_glue` (§ 461). An internal glue is the whole value; an internal
 dimension or a constant is the width, `plus` and `minus` may follow. -/
@@ -1853,7 +1894,7 @@ group as a `\pdfstrcmp`-style balanced text: no `\relax` skipping. -/
 inductive GeneralText (E : Engine) : Bool → State → TokList → State → Prop
   -- source: tex.web § 403 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8189
   -- source: tex.web § 473 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9292
-  -- source: SaTeX `read_general_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `read_general_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs
   | plain {s s1 s2 : State} {bal : Bool} {b : Token} {ts : TokList} :
       XNonRelax E s b s1 → leftBraceTok s1 b = true → BodyRaw s1 0 ts s2 → GeneralText E bal s ts s2
   /-- "Missing { inserted" (§ 403): the token is read again inside. -/
@@ -1916,7 +1957,7 @@ the name an expanded balanced text (`scan_file_name_braced`). -/
 -- source: tex.web § 516 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10017
 -- source: tex.ch (TeX Live) https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.ch#L1669
 -- source: tex.ch (TeX Live) https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.ch#L4808
--- source: SaTeX `read_file_name_quoted` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `read_file_name_quoted` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
 inductive FileName (E : Engine) : State → List CharCode → State → Prop
   | start {s s1 s2 : State} {t : Token} {n : List CharCode} :
       XNonBlank E s t s1 → leftBraceTok s1 t = false →
@@ -1994,7 +2035,7 @@ inductive Test (E : Engine) : IfOp → State → Bool → State → Prop
   /-- etex.ch: the name is looked up, never entered, also after a missing
   `\endcsname`. -/
   -- source: etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4771
-  -- source: SaTeX `scan_csname_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `scan_csname_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs
   | csname {s s1 : State} {n : List CharCode} {ok : Bool} :
       CsName E { s with inCsname := s.inCsname + 1 } [] n ok s1 →
       Test E .csname s (match s1.meaningOf (.name (nameOf n)) with
@@ -2030,7 +2071,7 @@ inductive Expand (E : Engine) : State → State → Prop
   text with the arguments substituted. -/
   -- source: tex.web § 389 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7938
   -- source: tex.web § 390 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7978
-  -- source: SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs
+  -- source: SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/expand.rs
   | call {s s1 s2 : State} {t : Token} {m : Macro} {args : List TokList} :
       Next s t s1 → meaningTok s1 t = .call m →
       MatchParams m.long s1 (if m.braceDelim then m.params ++ [.tok m.brace] else m.params) args s2 →
@@ -2098,7 +2139,7 @@ inductive Expand (E : Engine) : State → State → Prop
         | .char c _ => [c]
         | .outParam _ => [])) s2)
   -- source: tex.web § 296 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L6320
-  -- source: SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `meaning_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs
   | meaning {s s1 s2 : State} {t u : Token} :
       Next s t s1 → cmdOf s1 t = some (.convert .meaning) → Next s1 u s2 →
       Expand E s (pushToks .inserted (strToks (meaningText s2 (meaningTok s2 u))) s2)
@@ -2195,7 +2236,7 @@ inductive Expand (E : Engine) : State → State → Prop
   that wants a line ends, even one `\input` opens later (§ 362). -/
   -- source: tex.web § 362 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7563
   -- source: tex.web § 378 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7807
-  -- source: SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs
+  -- source: SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/load.rs
   | endinput {s s1 : State} {t : Token} :
       Next s t s1 → cmdOf s1 t = some .endinput →
       Expand E s { s1 with forceEof := true }
@@ -2285,7 +2326,7 @@ inductive RToken : State → CsRef → State → Prop
 inductive ParamText : State → Nat → List ParamItem → Option Token → State → Prop
   -- source: tex.web § 474 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9336
   -- source: tex.web § 476 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9357
-  -- source: SaTeX `make_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `make_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs
   | brace {s s1 : State} {n : Nat} {t : Token} :
       Next s t s1 → t.isBgroup = true → ParamText s n [] none s1
   | arg {s s1 s2 s3 : State} {n : Nat} {c : CharCode} {ps : List ParamItem} {b : Option Token} :
@@ -2300,7 +2341,7 @@ inductive ParamText : State → Nat → List ParamItem → Option Token → Stat
       ParamText s1 n ps b s2 → ParamText s n (.tok t.stored :: ps) b s2
 
 /-- Replacement text, unexpanded (§ 477, § 479): `##` is one `#`, `#k` an
-argument. -/
+argument, and any other `#` an error that keeps it as a character. -/
 inductive DefBody : Nat → State → Nat → TokList → State → Prop
   | close {np : Nat} {s s1 : State} {t : Token} : Next s t s1 → t.isEgroup = true → DefBody np s 0 [] s1
   | closeInner {np : Nat} {s s1 s2 : State} {d : Nat} {ts : TokList} {t : Token} :
@@ -2313,6 +2354,13 @@ inductive DefBody : Nat → State → Nat → TokList → State → Prop
   | argRef {np : Nat} {s s1 s2 s3 : State} {d k : Nat} {ts : TokList} {c : CharCode} :
       Next s (.char c .param) s1 → Next s1 (.char (48 + k) .other) s2 → 1 ≤ k → k ≤ np →
       DefBody np s2 d ts s3 → DefBody np s d (.outParam k :: ts) s3
+  /-- "Illegal parameter number" (§ 479): `#` stays as a character and the
+  token after it is read again. -/
+  | badParam {np : Nat} {s s1 s2 s3 : State} {d : Nat} {ts : TokList} {c : CharCode} {t : Token} :
+      Next s (.char c .param) s1 → Next s1 t s2 → (∀ c', t ≠ .char c' .param) →
+      (∀ k, 1 ≤ k → k ≤ np → t ≠ .char (48 + k) .other) →
+      DefBody np (raise "Illegal parameter number in definition" (backInput t s2)) d ts s3 →
+      DefBody np s d (.char c .param :: ts) s3
   | tok {np : Nat} {s s1 s2 : State} {d : Nat} {ts : TokList} {t : Token} :
       Next s t s1 → t.isBgroup = false → t.isEgroup = false →
       (match t with | .char _ .param => False | _ => True) →
@@ -2335,6 +2383,13 @@ inductive DefBodyX (E : Engine) : Nat → State → Nat → TokList → State �
   | argRef {np : Nat} {s s1 s2 s3 : State} {d k : Nat} {ts : TokList} {c : CharCode} :
       XPiece E s (.tok (.char c .param)) s1 → XPiece E s1 (.tok (.char (48 + k) .other)) s2 →
       1 ≤ k → k ≤ np → DefBodyX E np s2 d ts s3 → DefBodyX E np s d (.outParam k :: ts) s3
+  /-- "Illegal parameter number" (§ 479): `#` stays as a character and the
+  token after it is read again. -/
+  | badParam {np : Nat} {s s1 s2 s3 : State} {d : Nat} {ts : TokList} {c : CharCode} {t : Token} :
+      XPiece E s (.tok (.char c .param)) s1 → XPiece E s1 (.tok t) s2 → (∀ c', t ≠ .char c' .param) →
+      (∀ k, 1 ≤ k → k ≤ np → t ≠ .char (48 + k) .other) →
+      DefBodyX E np (raise "Illegal parameter number in definition" (backInput t s2)) d ts s3 →
+      DefBodyX E np s d (.char c .param :: ts) s3
   | tok {np : Nat} {s s1 s2 : State} {d : Nat} {ts : TokList} {t : Token} :
       XPiece E s (.tok t) s1 → t.isBgroup = false → t.isEgroup = false →
       (match t with | .char _ .param => False | _ => True) →
@@ -2373,7 +2428,7 @@ def trapVal : Val → Val
 Glue: the new spec `h` is normalized and kept; the old one's component wins
 only with a higher order and nonzero. -/
 -- source: tex.web § 1239 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23143
--- source: SaTeX `arithmetic` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `arithmetic` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs
 def advanceVal (a b : Val) : Val :=
   match a, b with
   | .int x, .int y => .int (wrap32 (x + y))
@@ -2429,7 +2484,7 @@ def depthAfter : Int → TokList → Int
 inductive ReadLines (s : State) : Int → List (List CharCode) → TokList → ReadStream → Bool → Prop
   -- source: tex.web § 483 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9465
   -- source: tex.web § 486 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9507
-  -- source: SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
   | line {d : Int} {l : List CharCode} {ls : List (List CharCode)} {ts : TokList} :
       TokLine s.catOf .newLine (prepareLine s l) ts →
       ((cutUnmatched d ts).2 = true ∨ depthAfter d ts = 0) →
@@ -2456,13 +2511,13 @@ def endWriteToken : Token := .cs (.name "frozen\\endwrite")
 /-- Stream numbers of `\write` (§ 1350): negative is 17 (log only), above
 15 is 16 (terminal and log). -/
 -- source: tex.web § 1350 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L24682
--- source: SaTeX `write_stream` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `write_stream` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
 def streamNo (n : Int) : Nat := if n < 0 then 17 else if n > 15 then 16 else n.toNat
 
 /-- Where the text goes (§ 1370): an open stream, else the log (17) or
 the terminal and log (16). -/
 -- source: tex.web § 1370 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L24846
--- source: SaTeX `write_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+-- source: SaTeX `write_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
 def writeStream (s : State) (n : Int) : Int :=
   let j := streamNo n
   if j < 16 ∧ (s.writeOpen j).isSome then j else if j = 17 then 17 else 16
@@ -2479,7 +2534,7 @@ inductive WriteCmd (E : Engine) : Bool → State → Token → State → Prop
   follow. Mode 0 during the expansion and an unbalanced text are OPEN. -/
   -- source: tex.web § 1352 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L24702
   -- source: tex.web § 1370 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L24846
-  -- source: SaTeX `write_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `write_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
   | writeNow {s s1 s2 s3 s4 : State} {t : Token} {n : Int} {raw ts : TokList} :
       cmdOf s t = some .write → ScanInt E s n s1 → GeneralText E false s1 raw s2 →
       ExpandedText E (pushToks .write ([.char 123 .bgroup] ++ raw ++ [.char 125 .egroup, endWriteToken]) s2) ts s3 →
@@ -2537,7 +2592,7 @@ def normalParagraph (s : State) : State :=
 /-- `end_graf` (§ 1096): in a paragraph, the empty list goes, a nonempty
 one becomes the lines `is`, appended to the enclosing list. -/
 -- source: tex.web § 1096 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21177
--- source: SaTeX `end_graf` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+-- source: SaTeX `end_graf` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/paragraph.rs
 def endGraf (is : List Item) (s : State) : State :=
   if s.mode = { kind := .horizontal, inner := false } then
     let s1 := match s.nest with
@@ -2548,7 +2603,7 @@ def endGraf (is : List Item) (s : State) : State :=
 
 /-- `\fam := -1` on entering math (§ 1139, § 1145). -/
 -- source: tex.web § 1139 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21720
--- source: SaTeX `math_shift_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+-- source: SaTeX `math_shift_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
 def famReset (s : State) : State := eqDefine s (.intPar "fam") (.int (-1))
 
 /-- The mode of the list below the current one. -/
@@ -2559,7 +2614,7 @@ def outerMode (s : State) : Mode :=
 
 /-- "Check that another `$` follows" (§ 1197). -/
 -- source: tex.web § 1197 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22470
--- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+-- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/math.rs
 def dollarCheck (s : State) (u : Token) : State :=
   match meaningTok s u with
   | .char _ .mathShift => s
@@ -2568,7 +2623,7 @@ def dollarCheck (s : State) (u : Token) : State :=
 /-- The display goes into the enclosing list (§ 1199), then
 `resume_after_display` (§ 1200) without its optional space. -/
 -- source: tex.web § 1200 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22526
--- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+-- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/math.rs
 def resumeAfterDisplay (s : State) : State :=
   pushNest { kind := .horizontal, inner := false } (unsave (appendItem .box s)).1
 
@@ -2599,7 +2654,7 @@ inductive BoxSpec (E : Engine) : State → State → Prop
 /-- Where a finished box goes (§ 1075 `box_end`). -/
 inductive BoxEnd (E : Engine) : BoxContext → BoxVal → State → State → Prop
   -- source: tex.web § 1075 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20873
-  -- source: SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/boxes.rs
   | shift {s : State} {d : Scaled} {b : BoxVal} :
       BoxEnd E (.shift d) b s (match b with
         | .void => s | .hbox _ _ _ => appendItem .box s | .vbox _ _ _ => appendItem .vbox s)
@@ -2637,7 +2692,7 @@ inductive BeginBox (E : Engine) : BoxContext → State → Token → State → P
       BoxEnd E ctx (boxAt s1 n.toNat) s1 s2 → BeginBox E ctx s t s2
   /-- **[over]** `\lastbox` (§ 1080): the last box of the list, any size. -/
   -- source: tex.web § 1080 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20962
-  -- source: SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs
   | lastbox {s s1 : State} {ctx : BoxContext} {t : Token} {b : BoxVal} :
       cmdOf s t = some (.boxCmd "lastbox") → s.mode.kind ≠ .math →
       (tailItem s = some .box → ∃ w h d, b = .hbox w h d) →
@@ -2660,7 +2715,7 @@ inductive BeginBox (E : Engine) : BoxContext → State → Token → State → P
   an `\hbox` in a list of vertical mode is an `adjusted_hbox_group`; a
   vertical box starts with `normal_paragraph`. -/
   -- source: tex.web § 1083 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21009
-  -- source: SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs
   | open_ {s s1 s2 s3 : State} {ctx : BoxContext} {t b : Token} {n : String} {g : GroupCode} :
       cmdOf s t = some (.boxCmd n) → boxKind n = some g →
       BoxSpec E s s1 → XNonRelax E s1 b s2 → leftBraceTok s2 b = true →
@@ -2672,7 +2727,7 @@ inductive BeginBox (E : Engine) : BoxContext → State → Token → State → P
       BeginBox E ctx s t s3
 
 -- source: tex.web § 1084 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21034
--- source: SaTeX `scan_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+-- source: SaTeX `scan_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs
 def isRuleTok (s : State) (t : Token) : Bool :=
   match meaningTok s t with
   | .prim n (.material _ _) => n == "hrule" || n == "vrule"
@@ -2689,7 +2744,7 @@ inductive ScanBox (E : Engine) : BoxContext → State → State → Prop
       XNonRelax E s t s1 → isBoxCmd (cmdOf s1 t) = true → BeginBox E ctx s1 t s2 → ScanBox E ctx s s2
   /-- A rule in a leaders context (§ 1084): `\leaders\hrule`. -/
   -- source: tex.web § 1084 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21034
-  -- source: SaTeX `scan_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `scan_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs
   | rule {s s1 s2 s3 : State} {t : Token} :
       XNonRelax E s t s1 → isRuleTok s1 t = true → RuleSpec E s1 s2 →
       BoxEnd E .leaders .void s2 s3 → ScanBox E .leaders s s3
@@ -2713,7 +2768,7 @@ def charOfMeaning : Meaning → Option CharCode
 /-- `\let`'s right side (§ 1221): spaces, an optional `=`, one optional space. -/
 inductive LetRhs : State → Token → State → Prop
   -- source: tex.web § 1221 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22838
-  -- source: SaTeX `primitive_let` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `primitive_let` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs
   | plain {s s1 : State} {t : Token} :
       Next s t s1 → spacerTok s1 t = false → t ≠ .char 61 .other → LetRhs s t s1
   | eq {s s1 s2 : State} {t : Token} :
@@ -2773,7 +2828,7 @@ inductive Exec (E : Engine) : State → State → Prop
   /-- The run read past its last file (§ 360): in batch and nonstop mode
   "*** (job aborted, no legal \end found)". -/
   -- source: tex.web § 360 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7522
-  -- source: SaTeX `end_input` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs
+  -- source: SaTeX `end_input` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/load.rs
   | noInput {s : State} : Drained s → s.interaction ≤ 1 →
       Exec E s (fatalError "*** (job aborted, no legal \\end found)" s)
   /-- **[over]** Otherwise TeX prompts with `*`: any line comes. -/
@@ -2787,7 +2842,7 @@ inductive Exec (E : Engine) : State → State → Prop
       Head s t s1 → s.pending.prefixes ≠ 0 → (isSpacer (meaningTok s1 t) ∨ isRelax (cmdOf s1 t)) → Exec E s s1
   /-- "You can't use a prefix with …" (§ 1212). -/
   -- source: tex.web § 1212 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22751
-  -- source: SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs
   | prefixBad {s s1 : State} {t : Token} :
       Head s t s1 → s.pending.prefixes ≠ 0 → assignmentMeaning (meaningTok s1 t) = false →
       ¬ (isSpacer (meaningTok s1 t) ∨ isRelax (cmdOf s1 t)) →
@@ -2806,7 +2861,7 @@ inductive Exec (E : Engine) : State → State → Prop
   /-- `\ignorespaces` (§ 1045): the next non-blank token runs next
   (`goto reswitch`), a `\noexpand`ed one as `\relax`, so it keeps its marker. -/
   -- source: tex.web § 1045 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377
-  -- source: SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs
   | ignorespaces {s s1 s2 : State} {t u : Token} :
       HeadNP s t s1 → cmdOf s1 t = some .ignorespaces → XNonBlank E s1 u s2 →
       Exec E s (pushToks .backedUp [u] s2)
@@ -2848,7 +2903,7 @@ inductive Exec (E : Engine) : State → State → Prop
   `\relax` while the number is read. -/
   -- source: tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902
   -- source: tex.web § 436 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8653
-  -- source: SaTeX `font_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `font_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
   | shorthandDef {s s1 s2 s3 s4 : State} {t : Token} {k : RegKind} {cl : Nat} {r : CsRef} {n : Int} :
       Head s t s1 → cmdOf s1 t = some (.shorthandDef k cl) → RToken s1 r s2 →
       OptEquals E (define s2 (pfxGlobal s2) (.meaning r) (.meaning (.prim "relax" .relax))) s3 →
@@ -2858,13 +2913,13 @@ inductive Exec (E : Engine) : State → State → Prop
         (if cl = 1 then .chardef n.toNat else if cl = 2 then .mathchardef n.toNat else .reg k n.toNat)))
   /-- `\count n = v` and relatives (§ 1224); glue passes `trap_zero_glue` (§ 1236). -/
   -- source: tex.web § 1236 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078
-  -- source: SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs
   | register {s s1 s2 s3 s4 : State} {t : Token} {k : RegKind} {n : Int} {v : Val} :
       Head s t s1 → cmdOf s1 t = some (.register k) → k ≠ .box →
       ScanInt E s1 n s2 → 0 ≤ n → n.toNat ≤ E.maxReg → OptEquals E s2 s3 → Value E k s3 v s4 →
       Exec E s (assignTo s4 (.reg k n.toNat) (trapVal v))
   -- source: tex.web § 1236 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078
-  -- source: SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs
   | regMeaning {s s1 s2 s3 : State} {t : Token} {k : RegKind} {i : Nat} {v : Val} :
       Head s t s1 → meaningTok s1 t = .reg k i → k ≠ .box →
       OptEquals E s1 s2 → Value E k s2 v s3 → Exec E s (assignTo s3 (.reg k i) (trapVal v))
@@ -2896,7 +2951,7 @@ inductive Exec (E : Engine) : State → State → Prop
   /-- `\catcode`, `\lccode`, … (§ 1232): an invalid code is an error and 0;
   only `\delcode` takes negative values. -/
   -- source: tex.web § 1232 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23040
-  -- source: SaTeX `assign_char_code` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `assign_char_code` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/codes.rs
   | code {s s1 s2 s3 s4 : State} {t : Token} {tab : CodeTable} {c v : Int} :
       Head s t s1 → cmdOf s1 t = some (.codeTable tab) → ScanInt E s1 c s2 →
       0 ≤ c → c.toNat ≤ charMax E → OptEquals E s2 s3 → ScanInt E s3 v s4 →
@@ -2905,7 +2960,7 @@ inductive Exec (E : Engine) : State → State → Prop
   /-- `\uppercase`, `\lowercase` (§§ 1285–1289): characters and active
   characters (`t < cs_token_flag + single_base`). -/
   -- source: tex.web § 1289 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23622
-  -- source: SaTeX `case_shift` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `case_shift` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/codes.rs
   | caseShift {s s1 s2 : State} {t : Token} {up : Bool} {ts : TokList} :
       HeadNP s t s1 → cmdOf s1 t = some (.caseShift up) → GeneralText E false s1 ts s2 →
       Exec E s (backList (ts.map fun u => match u with
@@ -2920,7 +2975,7 @@ inductive Exec (E : Engine) : State → State → Prop
   actual size are shared (§ 1260); a font not found is an error (§ 561). -/
   -- source: tex.web § 1257 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23346
   -- source: tex.web § 1260 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23404
-  -- source: SaTeX `font_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `font_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
   | fontDef {s s1 s2 s3 s4 s5 : State} {t : Token} {r : CsRef} {n : List CharCode} {size : Scaled} :
       Head s t s1 → cmdOf s1 t = some .fontDef → RToken s1 r s2 →
       OptEquals E (define s2 (pfxGlobal s2) (.meaning r) (.meaning (.font 0))) s3 →
@@ -2966,7 +3021,7 @@ inductive Exec (E : Engine) : State → State → Prop
   /-- `\read n to \cs` (§ 1225, §§ 482–486). -/
   -- source: tex.web § 1225 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22927
   -- source: tex.web § 482 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9444
-  -- source: SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs
+  -- source: SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
   | read {s s1 s2 s3 s4 : State} {t : Token} {n : Int} {b : Bool} {r : CsRef} {ls : List (List CharCode)}
       {ts : TokList} {st : ReadStream} {e : Bool} :
       Head s t s1 → cmdOf s1 t = some (.readCmd false) → ScanInt E s1 n s2 →
@@ -3035,7 +3090,7 @@ inductive Exec (E : Engine) : State → State → Prop
   empty and `\deadcycles` is 0. **[over]** The page and `\deadcycles` are
   not modelled, so with an empty list either outcome may come. -/
   -- source: tex.web § 1054 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20477
-  -- source: SaTeX `par` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `par` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
   | end_ {s s1 : State} {t : Token} :
       HeadNP s t s1 → cmdOf s1 t = some .endCmd → s1.mode = { kind := .vertical, inner := false } →
       (s1.nest.head?.map ListState.items) = some [] →
@@ -3154,7 +3209,7 @@ inductive Exec (E : Engine) : State → State → Prop
   that `\hbox{` opened, before its `\everyhbox`. -/
   -- source: tex.web § 1241 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23181
   -- source: tex.web § 1269 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473
-  -- source: SaTeX `scan_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `scan_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs
   | setbox {s s1 s2 s3 s4 : State} {t : Token} {n : Int} :
       Head s t s1 → cmdOf s1 t = some (.mode "setbox") → ScanInt E s1 n s2 → 0 ≤ n → n.toNat ≤ E.maxReg →
       OptEquals E s2 s3 →
@@ -3167,7 +3222,7 @@ inductive Exec (E : Engine) : State → State → Prop
   /-- `\raise`, `\lower` (not in vertical mode), `\moveleft`, `\moveright`
   (only there) (§ 1073). -/
   -- source: tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853
-  -- source: SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `box_end` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/boxes.rs
   | shift {s s1 s2 s3 : State} {t : Token} {n : String} {d : Int × Nat} :
       HeadNP s t s1 → cmdOf s1 t = some (.mode n) →
       ((n = "raise" ∨ n = "lower") ∧ s1.mode.kind ≠ .vertical ∨
@@ -3180,7 +3235,7 @@ inductive Exec (E : Engine) : State → State → Prop
       HeadNP s t s1 → cmdOf s1 t = some (.mode "shipout") → ScanBox E .shipout s1 s2 → Exec E s s2
   /-- `\vcenter` in math (§ 1167), with `normal_paragraph`. -/
   -- source: tex.web § 1167 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22111
-  -- source: SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs
   | vcenter {s s1 s2 s3 : State} {t b : Token} :
       HeadNP s t s1 → cmdOf s1 t = some (.boxCmd "vcenter") → s1.mode.kind = .math →
       BoxSpec E s1 s2 → XNonRelax E (newSaveLevel .vcenter none s2) b s3 → leftBraceTok s3 b = true →
@@ -3188,7 +3243,7 @@ inductive Exec (E : Engine) : State → State → Prop
   /-- `\insert n {`, `\vadjust {` (§ 1099): the group opens, then the
   brace, then `normal_paragraph`. -/
   -- source: tex.web § 1099 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21197
-  -- source: SaTeX `group_closed` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `group_closed` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
   | insert {s s1 s2 s3 : State} {t b : Token} {n : Int} :
       HeadNP s t s1 → cmdOf s1 t = some (.mode "insert") → ScanInt E s1 n s2 →
       XNonRelax E (newSaveLevel .insert none s2) b s3 → leftBraceTok s3 b = true →
@@ -3201,7 +3256,7 @@ inductive Exec (E : Engine) : State → State → Prop
   **[over]** The lines it breaks into are any items. -/
   -- source: tex.web § 1094 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21147
   -- source: tex.web § 1096 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21177
-  -- source: SaTeX `par` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `par` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
   | parEnd {s s1 : State} {t : Token} {is : List Item} :
       HeadNP s t s1 → cmdOf s1 t = some (.mode "par") → s1.mode = { kind := .horizontal, inner := false } →
       Exec E s (endGraf is s1)
@@ -3300,7 +3355,7 @@ inductive Exec (E : Engine) : State → State → Prop
   size and the lines. -/
   -- source: tex.web § 1085 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21051
   -- source: tex.web § 1086 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21064
-  -- source: SaTeX `group_closed` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `group_closed` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
   | egroupBox {s s1 s2 : State} {t : Token} {c : CharCode} {ctx : BoxContext} {g : GroupCode}
       {b : BoxVal} {is : List Item} :
       HeadNP s t s1 → meaningTok s1 t = .char c .egroup →
@@ -3314,7 +3369,7 @@ inductive Exec (E : Engine) : State → State → Prop
   insert and vcenter first end their paragraph (`end_graf`). -/
   -- source: tex.web § 1100 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21213
   -- source: tex.web § 1168 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22117
-  -- source: SaTeX `group_closed` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `group_closed` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
   | egroupList {s s1 : State} {t : Token} {c : CharCode} {is : List Item} :
       HeadNP s t s1 → meaningTok s1 t = .char c .egroup →
       (topGroup s1 = .math ∨ topGroup s1 = .insert ∨ topGroup s1 = .vcenter ∨
@@ -3361,7 +3416,7 @@ inductive Exec (E : Engine) : State → State → Prop
       Exec E s (newGraf true (backInput t s1))
   -- source: tex.web § 1138 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21702
   -- source: tex.web § 1139 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21720
-  -- source: SaTeX `math_shift_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `math_shift_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
   | mathInline {s s1 s2 : State} {t u : Token} {c : CharCode} :
       HeadNP s t s1 → meaningTok s1 t = .char c .mathShift → s1.mode.kind = .horizontal →
       Next s1 u s2 → (s1.mode.inner = true ∨ (match meaningTok s2 u with | .char _ .mathShift => False | _ => True)) →
@@ -3371,7 +3426,7 @@ inductive Exec (E : Engine) : State → State → Prop
   (§ 1145); `\predisplaysize`, `\displaywidth`, `\displayindent` are set
   at the new level to values the lines decide, `\fam` to -1. -/
   -- source: tex.web § 1145 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21755
-  -- source: SaTeX `math_shift_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `math_shift_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
   | mathDisplay {s s1 s2 : State} {t u : Token} {c d : CharCode} {is : List Item} {w l i : Scaled} :
       HeadNP s t s1 → meaningTok s1 t = .char c .mathShift → s1.mode = { kind := .horizontal, inner := false } →
       Next s1 u s2 → meaningTok s2 u = .char d .mathShift →
@@ -3384,7 +3439,7 @@ inductive Exec (E : Engine) : State → State → Prop
          let s3 := eqDefine s3 (.dimPar "displaywidth") (.int l)
          eqDefine s3 (.dimPar "displayindent") (.int i))))
   -- source: tex.web § 1194 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22404
-  -- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/math.rs
   | mathEnd {s s1 : State} {t : Token} {c : CharCode} :
       HeadNP s t s1 → meaningTok s1 t = .char c .mathShift → s1.mode = { kind := .math, inner := true } →
       topGroup s1 = .mathShift → (outerMode s1 ≠ { kind := .math, inner := false }) →
@@ -3395,7 +3450,7 @@ inductive Exec (E : Engine) : State → State → Prop
   -- source: tex.web § 1194 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22404
   -- source: tex.web § 1197 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22470
   -- source: tex.web § 1200 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22526
-  -- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/math.rs
   | displayEnd {s s1 s2 s3 : State} {t u : Token} {c : CharCode} :
       HeadNP s t s1 → meaningTok s1 t = .char c .mathShift → s1.mode = { kind := .math, inner := false } →
       topGroup s1 = .mathShift → XNext E (popNest s1) u s2 →
@@ -3404,7 +3459,7 @@ inductive Exec (E : Engine) : State → State → Prop
   required, the number's group goes, then the display ends in the same
   step. -/
   -- source: tex.web § 1194 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22404
-  -- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `close_math` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/math.rs
   | eqnoEnd {s s1 s2 s3 : State} {t u : Token} {c : CharCode} :
       HeadNP s t s1 → meaningTok s1 t = .char c .mathShift → s1.mode = { kind := .math, inner := true } →
       topGroup s1 = .mathShift → outerMode s1 = { kind := .math, inner := false } →
@@ -3417,7 +3472,7 @@ inductive Exec (E : Engine) : State → State → Prop
   /-- `\eqno`, `\leqno` in display math (§ 1140). **[over]** placement. -/
   -- source: tex.web § 1140 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21725
   -- source: tex.web § 1142 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21740
-  -- source: SaTeX `math_shift_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs
+  -- source: SaTeX `math_shift_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs
   | eqno {s s1 : State} {t : Token} :
       HeadNP s t s1 → cmdOf s1 t = some (.mode "eqno") → s1.mode = { kind := .math, inner := false } →
       topGroup s1 = .mathShift →

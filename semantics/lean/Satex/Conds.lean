@@ -81,7 +81,7 @@ theorem cmdOf_eq (s : State) (t : Token) : Concrete.cmdOf s t = cmdOfM (Concrete
 
 /-- `pass_text` (§ 494): skip to the `\fi`, `\else` or `\or` of level `l`.
 `fuel` makes it total.
-source: tex.web § 494 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `Machine::pass_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs -/
+source: tex.web § 494 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `Machine::pass_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/values.rs -/
 def apass : Nat → GState → Nat → Option (FiCode × GState)
   | 0, _, _ => none
   | fuel + 1, g, l =>

@@ -11,8 +11,8 @@ every abstract step charges it, and at zero the run is cut to a state that
 covers everything. So precision may be lost but never soundness, and the
 run always ends (`satex_sound_and_terminating`).
 
-Part 1 is domain-independent: orders, the loop with k passes and a summary,
-simulation, the budget. Part 2 instantiates it with the domains and
+Part 1 is domain-independent: orders, simulation, the budget, shortcuts that
+claim equal results. Part 2 instantiates it with the domains and
 transfers of `Satex.Abstract` against `Satex.Concrete`'s `Step`: one lemma
 per transfer, then the run theorem by family (section 8). What is still a
 hypothesis: semantics/PROOF-STATUS.md. Plain core Lean 4, no mathlib.
@@ -54,140 +54,6 @@ structure AbsDom (C A : Type) where
   join_r : ∀ a b, le b (join a b)
   le_top : ∀ a, le a top
   γ_mono : ∀ a b, le a b → ∀ c, γ a c → γ b c
-
-namespace AbsDom
-variable {C A : Type} (D : AbsDom C A)
-
-/-- The join over-approximates the union. -/
-theorem γ_join (a b : A) (c : C) (h : D.γ a c ∨ D.γ b c) : D.γ (D.join a b) c := by
-  cases h with
-  | inl h => exact D.γ_mono _ _ (D.join_l a b) c h
-  | inr h => exact D.γ_mono _ _ (D.join_r a b) c h
-
-theorem γ_top (hfull : ∃ a, ∀ c, D.γ a c) (c : C) : D.γ D.top c := by
-  obtain ⟨a, ha⟩ := hfull
-  exact D.γ_mono _ _ (D.le_top a) c (ha c)
-
-/-- The join is the least upper bound when `le` says so. -/
-theorem join_mono (a a' b b' : A)
-    (hlub : ∀ x y z, D.le x z → D.le y z → D.le (D.join x y) z)
-    (ha : D.le a a') (hb : D.le b b') : D.le (D.join a b) (D.join a' b') :=
-  hlub _ _ _ (D.le_trans _ _ _ ha (D.join_l a' b')) (D.le_trans _ _ _ hb (D.join_r a' b'))
-
-/-! ## Transfer functions -/
-
-/-- Local soundness of an abstract transfer `f` for a concrete step relation. -/
-def Sound (f : A → A) (Step : C → C → Prop) : Prop :=
-  ∀ a c c', D.γ a c → Step c c' → D.γ (f a) c'
-
-/-- An undecided conditional: each arm runs, the results join at `\fi`. -/
-theorem sound_fork (ft ff : A → A) (St Sf : C → C → Prop)
-    (ht : D.Sound ft St) (hf : D.Sound ff Sf) :
-    D.Sound (fun a => D.join (ft a) (ff a)) (fun c c' => St c c' ∨ Sf c c') := by
-  intro a c c' hc hs
-  cases hs with
-  | inl h => exact D.γ_join _ _ _ (Or.inl (ht a c c' hc h))
-  | inr h => exact D.γ_join _ _ _ (Or.inr (hf a c c' hc h))
-
-/-- A decided conditional follows one arm exactly. -/
-theorem sound_decided (ft ff : A → A) (St Sf : C → C → Prop) (b : Bool)
-    (ht : D.Sound ft St) (hf : D.Sound ff Sf) :
-    D.Sound (if b then ft else ff) (if b then St else Sf) := by
-  cases b
-  · exact hf
-  · exact ht
-
-/-- Sequencing. -/
-theorem sound_comp (f g : A → A) (S T : C → C → Prop)
-    (hf : D.Sound f S) (hg : D.Sound g T) :
-    D.Sound (fun a => g (f a)) (fun c c'' => ∃ c', S c c' ∧ T c' c'') := by
-  intro a c c'' hc hs
-  obtain ⟨c', h1, h2⟩ := hs
-  exact hg _ _ _ (hf a c c' hc h1) h2
-
-/-- Moving up the lattice keeps a transfer sound (widening, `Unknown`). -/
-theorem sound_weaken (f g : A → A) (S : C → C → Prop)
-    (hf : D.Sound f S) (hle : ∀ a, D.le (f a) (g a)) : D.Sound g S := by
-  intro a c c' hc hs
-  exact D.γ_mono _ _ (hle a) c' (hf a c c' hc hs)
-
-/-- The summary `top` is sound for any step. -/
-theorem sound_top (S : C → C → Prop) (hfull : ∃ a, ∀ c, D.γ a c) :
-    D.Sound (fun _ => D.top) S := by
-  intro _ _ c' _ _
-  exact D.γ_top hfull c'
-
-/-! ## Loops: k joining passes, then one summary -/
-
-/-- `k` passes that join each round into the head's state; a round that adds
-nothing is the fixpoint. After `k` growing rounds the summary is taken. -/
-def loopAbs (f : A → A) (stable : A → A → Bool) (summary : A → A) : Nat → A → A
-  | 0, a => summary a
-  | k + 1, a =>
-    if stable (D.join a (f a)) a then a
-    else loopAbs f stable summary k (D.join a (f a))
-
-/-- The loop result covers its entry and is a post-fixpoint of the body. -/
-theorem loopAbs_post (f : A → A) (stable : A → A → Bool) (summary : A → A)
-    (hstable : ∀ x y, stable x y = true → D.le x y)
-    (hsum_ext : ∀ a, D.le a (summary a))
-    (hsum_post : ∀ a, D.le (f (summary a)) (summary a)) :
-    ∀ k a, D.le a (D.loopAbs f stable summary k a) ∧
-      D.le (f (D.loopAbs f stable summary k a)) (D.loopAbs f stable summary k a) := by
-  intro k
-  induction k with
-  | zero => intro a; exact ⟨hsum_ext a, hsum_post a⟩
-  | succ k ih =>
-    intro a
-    simp only [loopAbs]
-    by_cases h : stable (D.join a (f a)) a = true
-    · simp only [h, ↓reduceIte]
-      exact ⟨D.le_refl a, D.le_trans _ _ _ (D.join_r a (f a)) (hstable _ _ h)⟩
-    · simp only [h, Bool.false_eq_true, ↓reduceIte]
-      obtain ⟨h1, h2⟩ := ih (D.join a (f a))
-      exact ⟨D.le_trans _ _ _ (D.join_l a (f a)) h1, h2⟩
-
-/-- Every number of concrete passes from a state in `γ a` ends in the
-`γ` of the loop's result. -/
-theorem loopAbs_sound (f : A → A) (stable : A → A → Bool) (summary : A → A)
-    (Body : C → C → Prop) (hf : D.Sound f Body)
-    (hstable : ∀ x y, stable x y = true → D.le x y)
-    (hsum_ext : ∀ a, D.le a (summary a))
-    (hsum_post : ∀ a, D.le (f (summary a)) (summary a))
-    (k : Nat) (a : A) (c c' : C) (hc : D.γ a c) (hrun : Star Body c c') :
-    D.γ (D.loopAbs f stable summary k a) c' := by
-  have hp := D.loopAbs_post f stable summary hstable hsum_ext hsum_post k a
-  induction hrun with
-  | refl => exact D.γ_mono _ _ hp.1 _ hc
-  | tail _ hbc ih =>
-    exact D.γ_mono _ _ hp.2 _ (hf _ _ _ ih hbc)
-
-/-- The summary `top` meets the summary conditions. -/
-theorem top_summary (f : A → A) :
-    (∀ a : A, D.le a ((fun _ : A => D.top) a)) ∧
-      (∀ a : A, D.le (f ((fun _ : A => D.top) a)) ((fun _ : A => D.top) a)) :=
-  ⟨fun a => D.le_top a, fun _ => D.le_top (f D.top)⟩
-
-/-- The loop runs at most `k` passes plus one summary. -/
-def loopPasses (f : A → A) (stable : A → A → Bool) : Nat → A → Nat
-  | 0, _ => 1
-  | k + 1, a =>
-    if stable (D.join a (f a)) a then 1
-    else 1 + loopPasses f stable k (D.join a (f a))
-
-theorem loopPasses_le (f : A → A) (stable : A → A → Bool) :
-    ∀ k a, D.loopPasses f stable k a ≤ k + 1 := by
-  intro k
-  induction k with
-  | zero => intro a; exact Nat.le_refl 1
-  | succ k ih =>
-    intro a
-    simp only [loopPasses]
-    by_cases h : stable (D.join a (f a)) a = true
-    · simp only [h, ↓reduceIte]; omega
-    · simp only [h, Bool.false_eq_true, ↓reduceIte]; have := ih (D.join a (f a)); omega
-
-end AbsDom
 
 /-! ## Simulation: the abstract run covers every concrete run -/
 
@@ -259,6 +125,43 @@ theorem run_length_le_budget (AStep : A → A → Prop) (μ : A → Nat)
 
 end Sim
 
+
+/-! ## Shortcuts that claim equal results
+
+Intuition. The fast tier (src/analysis/machine/fast.rs) runs several steps at
+once over known tokens, and a kept effect (calls.rs, `limits.call_memo_steps`)
+replays the writes of an equal run. Neither approximates, so neither has a `γ`: each must
+give what the plain run gives. Proving the fast tier sound as a second
+interpreter would double every lemma of this file. It is enough that each of
+its moves is a run of plain steps, which holds because it commits at token
+boundaries only. Both hypotheses are assumed of the Rust, not proven. -/
+
+section Shortcuts
+
+/-- Any mix of plain and fast moves is a plain run. -/
+theorem fast_is_plain {C : Type} {Step Fast : C → C → Prop}
+    (hf : ∀ a b, Fast a b → Star Step a b) {a b : C}
+    (h : Star (fun x y => Step x y ∨ Fast x y) a b) : Star Step a b := by
+  induction h with
+  | refl => exact Star.refl
+  | tail _ hbc ih => exact hbc.elim (Star.tail ih) (fun h => Star.trans ih (hf _ _ h))
+
+/-- A replay: the recorded run's writes `ws`, everything else as it stands. -/
+def replay {K V : Type} [DecidableEq K] (ws : List K) (recorded now : K → V) : K → V :=
+  fun l => if l ∈ ws then recorded l else now l
+
+/-- A run that reads only `rs` and writes only `ws` may be replayed wherever
+`rs` holds what it held then. One name missing from `rs` breaks it. -/
+theorem replay_eq {K V : Type} [DecidableEq K] (run : (K → V) → K → V) (rs ws : List K)
+    (hw : ∀ s l, l ∉ ws → run s l = s l)
+    (hr : ∀ s s', (∀ l, l ∈ rs → s l = s' l) → ∀ l, l ∈ ws → run s l = run s' l)
+    {was now : K → V} (h : ∀ l, l ∈ rs → was l = now l) : replay ws (run was) now = run now := by
+  funext l
+  by_cases hl : l ∈ ws
+  · simp only [replay, hl, ↓reduceIte]; exact hr _ _ h l hl
+  · simp only [replay, hl, ↓reduceIte]; exact (hw now l hl).symm
+
+end Shortcuts
 
 /-! # The domains and transfers of `Satex.Abstract` -/
 
@@ -556,27 +459,24 @@ theorem hull_sound (xs : List AText) (x : AText) (p : TokList) (hx : x ∈ xs)
   obtain ⟨it, hit, ha⟩ := text_admits x p hp t ht
   exact (fold_text_cover xs {}).2 x hx it hit t ha
 
+/-- A member of either side is a member of the union. -/
+theorem mem_either {α β : Type} {Q : α → β → Prop} {xs ys : List α}
+    (h : (∃ i n, i ∈ xs ∧ Q i n) ∨ ∃ i n, i ∈ ys ∧ Q i n) : ∃ i n, i ∈ xs ++ ys ∧ Q i n := by
+  rcases h with ⟨i, n, hi, hq⟩ | ⟨i, n, hi, hq⟩
+  · exact ⟨i, n, List.mem_append.mpr (Or.inl hi), hq⟩
+  · exact ⟨i, n, List.mem_append.mpr (Or.inr hi), hq⟩
+
 theorem join_sound_meanings (L : Limits) (xs ys : List AMeaning) (v : Val)
     (h : (AVal.meanings xs).γ v ∨ (AVal.meanings ys).γ v) :
     (AVal.join L (.meanings xs) (.meanings ys)).γ v := by
-  have hm : ∃ a m, a ∈ xs ++ ys ∧ v = .meaning m ∧ a.γ m := by
-    rcases h with h | h
-    · obtain ⟨a, m, hi, hv, hn⟩ := γ_meanings.mp h
-      exact ⟨a, m, List.mem_append.mpr (Or.inl hi), hv, hn⟩
-    · obtain ⟨a, m, hi, hv, hn⟩ := γ_meanings.mp h
-      exact ⟨a, m, List.mem_append.mpr (Or.inr hi), hv, hn⟩
+  have hm : ∃ a m, a ∈ xs ++ ys ∧ v = .meaning m ∧ a.γ m := mem_either h
   simp only [AVal.join]
   exact ite_prop (P := fun r => AVal.γ r v) (fun _ => γ_meanings.mpr hm) (fun _ => γ_topv v)
 
 theorem join_sound_ints (L : Limits) (xs ys : List Itv) (v : Val)
     (h : (AVal.ints xs).γ v ∨ (AVal.ints ys).γ v) :
     (AVal.join L (.ints xs) (.ints ys)).γ v := by
-  have hm : ∃ i n, i ∈ xs ++ ys ∧ v = .int n ∧ i.γ n := by
-    rcases h with h | h
-    · obtain ⟨i, n, hi, hv, hn⟩ := γ_ints.mp h
-      exact ⟨i, n, List.mem_append.mpr (Or.inl hi), hv, hn⟩
-    · obtain ⟨i, n, hi, hv, hn⟩ := γ_ints.mp h
-      exact ⟨i, n, List.mem_append.mpr (Or.inr hi), hv, hn⟩
+  have hm : ∃ i n, i ∈ xs ++ ys ∧ v = .int n ∧ i.γ n := mem_either h
   simp only [AVal.join]
   refine ite_prop (P := fun r => AVal.γ r v) (fun _ => γ_ints.mpr hm) (fun _ => ?_)
   obtain ⟨i, n, hi, hv, hn⟩ := hm
@@ -587,12 +487,7 @@ theorem join_sound_ints (L : Limits) (xs ys : List Itv) (v : Val)
 theorem join_sound_glues (L : Limits) (xs ys : List GlueHull) (v : Val)
     (h : (AVal.glues xs).γ v ∨ (AVal.glues ys).γ v) :
     (AVal.join L (.glues xs) (.glues ys)).γ v := by
-  have hm : ∃ i g, i ∈ xs ++ ys ∧ v = .glue g ∧ i.γ g := by
-    rcases h with h | h
-    · obtain ⟨i, g, hi, hv, hn⟩ := γ_glues.mp h
-      exact ⟨i, g, List.mem_append.mpr (Or.inl hi), hv, hn⟩
-    · obtain ⟨i, g, hi, hv, hn⟩ := γ_glues.mp h
-      exact ⟨i, g, List.mem_append.mpr (Or.inr hi), hv, hn⟩
+  have hm : ∃ i g, i ∈ xs ++ ys ∧ v = .glue g ∧ i.γ g := mem_either h
   simp only [AVal.join]
   refine ite_prop (P := fun r => AVal.γ r v) (fun _ => γ_glues.mpr hm) (fun _ => ?_)
   obtain ⟨i, g, hi, hv, hn⟩ := hm
@@ -603,12 +498,7 @@ theorem join_sound_glues (L : Limits) (xs ys : List GlueHull) (v : Val)
 theorem join_sound_toks (L : Limits) (xs ys : List AText) (v : Val)
     (h : (AVal.toks xs).γ v ∨ (AVal.toks ys).γ v) :
     (AVal.join L (.toks xs) (.toks ys)).γ v := by
-  have hm : ∃ x p, x ∈ xs ++ ys ∧ v = .toks p ∧ AText.γ x p ∧ balanced p = true := by
-    rcases h with h | h
-    · obtain ⟨x, p, hi, hv, hn⟩ := γ_toks.mp h
-      exact ⟨x, p, List.mem_append.mpr (Or.inl hi), hv, hn⟩
-    · obtain ⟨x, p, hi, hv, hn⟩ := γ_toks.mp h
-      exact ⟨x, p, List.mem_append.mpr (Or.inr hi), hv, hn⟩
+  have hm : ∃ x p, x ∈ xs ++ ys ∧ v = .toks p ∧ AText.γ x p ∧ balanced p = true := mem_either h
   simp only [AVal.join]
   refine ite_prop (P := fun r => AVal.γ r v) (fun _ => γ_toks.mpr hm) (fun _ => ?_)
   obtain ⟨x, p, hx, hv, hp, hb⟩ := hm
@@ -666,6 +556,7 @@ sound for every value TeX can hold: counts and dimensions are words. -/
 /-- Every member interval lies in the word. -/
 def AValInWord : AVal → Prop
   | .ints ms => ∀ i, i ∈ ms → i.inWord
+  | .box _ w h d => w.inWord ∧ h.inWord ∧ d.inWord
   | _ => True
 
 theorem inWord_iff (i : Itv) : i.inWord ↔ Itv.le i Itv.word := by
@@ -688,14 +579,15 @@ theorem hullItv_inWord {l : List Itv} {j : Itv} (h : hullItv l = some j)
     exact (inWord_iff _).mpr (foldl_join_le _ t y ((inWord_iff _).mp (hw y (List.mem_cons_self ..)))
       (fun i hi => (inWord_iff _).mp (hw i (List.mem_cons_of_mem _ hi))))
 
-theorem widen_other (L : Limits) (a b : AVal) (v : Val) (hjoin : (AVal.join L a b).γ v) :
-    (match AVal.join L a b with | .meanings _ => AVal.top | j => j).γ v := by
-  revert hjoin; cases AVal.join L a b <;> intro h <;> first | exact True.intro | exact h
+/-- Widening toward the join covers the join. -/
+theorem widen_join_le {a b : Itv} (ha : a.inWord) (hb : b.inWord) :
+    Itv.le (a.join b) (a.widen (a.join b)) :=
+  (Itv.le_widen a (a.join b) ha ((inWord_iff _).mpr
+    (itv_join_lub _ _ _ ((inWord_iff _).mp ha) ((inWord_iff _).mp hb)))).2
 
 /-- `AVal.widen_sound` (CHANGES item 2): widening covers both sides. -/
-theorem aval_widen_sound (L : Limits) (a b : AVal) (ha : AValInWord a) (hb : AValInWord b) (v : Val)
-    (h : a.γ v ∨ b.γ v) : (AVal.widen L a b).γ v := by
-  have hjoin := aval_join_sound L a b v h
+theorem aval_widen_sound (a b : AVal) (ha : AValInWord a) (hb : AValInWord b) (v : Val)
+    (h : a.γ v ∨ b.γ v) : (AVal.widen a b).γ v := by
   cases a <;> cases b
   case ints.ints xs ys =>
     simp only [AVal.widen]
@@ -703,12 +595,7 @@ theorem aval_widen_sound (L : Limits) (a b : AVal) (ha : AValInWord a) (hb : AVa
       rcases List.mem_append.mp hi with e | e
       · exact ha i e
       · exact hb i e
-    have hm : ∃ i n, i ∈ xs ++ ys ∧ v = .int n ∧ i.γ n := by
-      rcases h with h | h
-      · obtain ⟨i, n, hi, hv, hn⟩ := γ_ints.mp h
-        exact ⟨i, n, List.mem_append.mpr (Or.inl hi), hv, hn⟩
-      · obtain ⟨i, n, hi, hv, hn⟩ := γ_ints.mp h
-        exact ⟨i, n, List.mem_append.mpr (Or.inr hi), hv, hn⟩
+    have hm : ∃ i n, i ∈ xs ++ ys ∧ v = .int n ∧ i.γ n := mem_either h
     split
     · rename_i p q hp hq
       obtain ⟨i, n, hi, hv, hn⟩ := hm
@@ -721,17 +608,61 @@ theorem aval_widen_sound (L : Limits) (a b : AVal) (ha : AValInWord a) (hb : AVa
     · exact γ_ints.mpr hm
   case toks.toks xs ys =>
     simp only [AVal.widen]
-    have hm : ∃ x p, x ∈ xs ++ ys ∧ v = .toks p ∧ AText.γ x p ∧ balanced p = true := by
-      rcases h with h | h
-      · obtain ⟨x, p, hi, hv, hn⟩ := γ_toks.mp h
-        exact ⟨x, p, List.mem_append.mpr (Or.inl hi), hv, hn⟩
-      · obtain ⟨x, p, hi, hv, hn⟩ := γ_toks.mp h
-        exact ⟨x, p, List.mem_append.mpr (Or.inr hi), hv, hn⟩
+    have hm : ∃ x p, x ∈ xs ++ ys ∧ v = .toks p ∧ AText.γ x p ∧ balanced p = true := mem_either h
     obtain ⟨x, p, hx, hv, hp, hb⟩ := hm
     exact γ_toks.mpr ⟨_, p, List.mem_singleton.mpr rfl, hv, hull_sound _ x p hx hp hb, hb⟩
-  all_goals first
-    | exact True.intro
-    | (simp only [AVal.widen]; exact widen_other L _ _ v hjoin)
+  case box.box mv w h' d mv' w' k' d' =>
+    simp only [AVal.widen]
+    rcases γ_box.mp (join_sound_box {} _ _ _ _ _ _ _ _ v h) with hv | ⟨x, y, z, hk, hx, hy, hz⟩
+    · exact γ_box.mpr (Or.inl hv)
+    · exact γ_box.mpr (Or.inr ⟨x, y, z, hk, Itv.γ_mono (widen_join_le ha.1 hb.1) hx,
+        Itv.γ_mono (widen_join_le ha.2.1 hb.2.1) hy, Itv.γ_mono (widen_join_le ha.2.2 hb.2.2) hz⟩)
+  all_goals exact True.intro
+
+/-- A widening stays in the word. -/
+theorem widen_inWord {p q : Itv} (h : p.inWord) : (p.widen q).inWord := by
+  obtain ⟨h1, h2⟩ := h
+  constructor
+  · rcases Itv.wlo_cases p.lo q.lo with e | e <;> simp only [Itv.widen, e]
+    · exact h1
+    · exact Int.le_refl _
+  · rcases Itv.whi_cases p.hi q.hi with e | e <;> simp only [Itv.widen, e]
+    · exact h2
+    · exact Int.le_refl _
+
+theorem aval_widen_inWord (a b : AVal) (ha : AValInWord a) (hb : AValInWord b) :
+    AValInWord (AVal.widen a b) := by
+  cases a <;> cases b
+  case ints.ints xs ys =>
+    simp only [AVal.widen]
+    split
+    · rename_i p q hp _
+      intro i hi
+      rw [List.mem_singleton.mp hi]
+      exact widen_inWord (hullItv_inWord hp ha)
+    · intro i hi
+      rcases List.mem_append.mp hi with e | e
+      · exact ha i e
+      · exact hb i e
+  case box.box => exact ⟨widen_inWord ha.1, widen_inWord ha.2.1, widen_inWord ha.2.2⟩
+  all_goals exact True.intro
+
+/-- What a call summary covers: every recorded run's value, whatever the
+order of the runs. It says nothing of a run that was not recorded (D4). -/
+theorem foldWiden_sound : ∀ (rest : List AVal) (v : AVal), AValInWord v →
+    (∀ x, x ∈ rest → AValInWord x) → ∀ x, x ∈ v :: rest → ∀ c, x.γ c → (foldWiden v rest).γ c
+  | [], v, _, _, x, hx, c, hc => by rw [List.mem_singleton.mp hx] at hc; exact hc
+  | y :: rest, v, hv, hr, x, hx, c, hc => by
+    have hy := hr y (List.mem_cons_self ..)
+    have ih := foldWiden_sound rest (v.widen y) (aval_widen_inWord v y hv hy)
+      (fun z hz => hr z (List.mem_cons_of_mem _ hz))
+    rcases List.mem_cons.mp hx with e | hx
+    · subst e
+      exact ih _ (List.mem_cons_self ..) c (aval_widen_sound _ y hv hy c (Or.inl hc))
+    · rcases List.mem_cons.mp hx with e | hx
+      · subst e
+        exact ih _ (List.mem_cons_self ..) c (aval_widen_sound v _ hv hy c (Or.inr hc))
+      · exact ih x (List.mem_cons_of_mem _ hx) c hc
 
 /-! ## 4. Assignment and groups (§§ 268–284)
 
@@ -1729,7 +1660,94 @@ theorem text_meaning_body {lg ou pr : Bool} {body : AText} {m : Meaning}
   obtain ⟨mc, e, hp, _, _, _, _, hb⟩ := h
   exact ⟨mc, e, hp, hb⟩
 
+/-! ### Joined texts in an expanding scan
+
+`expandMembers` ends by construction: it recurses on its depth. So only
+covering needs a proof. TeX's side is `Expands`, where each occurrence of a
+joined name picks its text anew. That is more than one run can do, since a
+name has one meaning at a time, so it covers the runs too. -/
+
+/-- The finite expansions of a text (§ 477). -/
+inductive Expands (texts : JoinedTexts) : TokList → TokList → Prop where
+  | nil : Expands texts [] []
+  | keep {t : Token} {ts out : TokList} : texts t = none → Expands texts ts out →
+      Expands texts (t :: ts) (t :: out)
+  | call {t : Token} {ms : List TokList} {m ts out out' : TokList} : texts t = some ms → m ∈ ms →
+      Expands texts m out → Expands texts ts out' → Expands texts (t :: ts) (out ++ out')
+
+/-- What § 473 gives: a joined name is no brace and its texts are balanced. -/
+def TextsBalanced (texts : JoinedTexts) : Prop :=
+  ∀ t ms, texts t = some ms → t.isBgroup = false ∧ t.isEgroup = false ∧
+    ∀ m, m ∈ ms → walk 0 m = some 0
+
+/-- Expansion keeps the brace depth, so the unknown text of a cut, which
+holds balanced text only, is wide enough. -/
+theorem expands_walk {texts : JoinedTexts} (hb : TextsBalanced texts) {ts out : TokList}
+    (h : Expands texts ts out) : ∀ n, walk n out = walk n ts := by
+  induction h with
+  | nil => intro n; rfl
+  | keep _ _ ih => intro n; simp only [walk, ih]
+  | call ht hm _ _ ih1 ih2 =>
+    intro n
+    obtain ⟨h1, h2, h3⟩ := hb _ _ ht
+    have hs := walk_shift _ 0 n 0 ((ih1 0).trans (h3 _ hm))
+    simp only [Nat.zero_add] at hs
+    rw [walk_append, hs]
+    simp only [walk, h1, h2, Bool.false_eq_true, ↓reduceIte, Option.bind_some, ih2]
+
+theorem unknown_covers {p : TokList} (h : walk 0 p = some 0) : AText.γ (AText.any TClass.any) p :=
+  ⟨p, [], (List.append_nil p).symm, ⟨fun _ _ => Or.inl rfl, (fun h => by simp at h),
+    (fun _ h => by simp at h), (bal_walk 0 p).mpr h⟩, rfl⟩
+
+theorem oneOfEach_cons {xs : List AText} {rest : List (List AText)} {x y : AText} {p q : TokList}
+    (hx : x ∈ xs) (hp : x.γ p) (hy : y ∈ oneOfEach rest) (hq : y.γ q) :
+    ∃ z, z ∈ oneOfEach (xs :: rest) ∧ z.γ (p ++ q) :=
+  ⟨x ++ y, List.mem_flatMap.mpr ⟨x, hx, List.mem_map.mpr ⟨y, hy, rfl⟩⟩, atext_γ_append _ _ _ _ hp hq⟩
+
+/-- Every text TeX may store is covered, at every depth and inside any open
+expansions: cutting sooner is never wrong, only coarser. -/
+theorem expandMembers_sound {texts : JoinedTexts} (hb : TextsBalanced texts) {ts out : TokList}
+    (h : Expands texts ts out) :
+    ∀ depth opened, ∃ x, x ∈ expandMembers texts depth opened ts ∧ x.γ out := by
+  induction h with
+  | nil => intro _ _; exact ⟨[], List.mem_singleton.mpr rfl, rfl⟩
+  | @keep t ts out ht _ ih =>
+    intro depth opened
+    obtain ⟨y, hy, hq⟩ := ih depth opened
+    refine oneOfEach_cons (x := [.tok t]) (p := [t]) ?_ ⟨[t], [], rfl, rfl, rfl⟩ hy hq
+    cases depth <;> simp [expandToken, ht]
+  | @call t ms m ts out out' ht hm h1 _ ih1 ih2 =>
+    intro depth opened
+    obtain ⟨y, hy, hq⟩ := ih2 depth opened
+    have hcut := unknown_covers ((expands_walk hb h1 0).trans ((hb _ _ ht).2.2 m hm))
+    cases depth with
+    | zero =>
+      exact oneOfEach_cons (x := AText.any TClass.any) (by simp [expandToken, ht]) hcut hy hq
+    | succ depth =>
+      by_cases ho : opened.contains t = true
+      · refine oneOfEach_cons (x := AText.any TClass.any) ?_ hcut hy hq
+        simp only [expandToken, ht, ho, ↓reduceIte]
+        exact List.mem_singleton.mpr rfl
+      · obtain ⟨x, hx, hp⟩ := ih1 depth (t :: opened)
+        refine oneOfEach_cons (x := x) ?_ hp hy hq
+        simp only [expandToken, ht, ho, Bool.false_eq_true, ↓reduceIte]
+        exact List.mem_flatMap.mpr ⟨m, hm, hx⟩
+
 /-! ## 7. Loop heads: k passes, widening, the forced summary -/
+
+/-- Why uncounted passes do not break termination. A pass either is counted,
+at most `cap` times, or leaves the count and begins with less left to read.
+A counted pass may read more again: the count decides first. -/
+def PassOrder (cap : Nat) (next now : Nat × Nat) : Prop :=
+  (now.1 < cap ∧ next.1 = now.1 + 1) ∨ (next.1 = now.1 ∧ next.2 < now.2)
+
+theorem passOrder_wf (cap : Nat) : WellFounded (PassOrder cap) := by
+  refine Subrelation.wf (r := InvImage (Prod.Lex (· < ·) (· < ·)) (fun p => (cap - p.1, p.2)))
+    (fun {q p} h => ?_) (InvImage.wf _ (Prod.lex Nat.lt_wfRel Nat.lt_wfRel).wf)
+  rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
+  · exact Prod.Lex.left _ _ (by omega)
+  · show Prod.Lex _ _ (cap - q.1, q.2) (cap - p.1, p.2)
+    rw [h1]; exact Prod.Lex.right _ h2
 
 /-- The state a round of `loopHead` joins into the head. -/
 def headJoin (L : Limits) (join widen : AState → AState → AState) (body : AState → AState)
@@ -1796,13 +1814,6 @@ theorem loopHead_sound (L : Limits) (join widen : AState → AState → AState)
   induction hrun with
   | refl => exact hp.1 _ ha
   | tail _ hbc ih => exact hp.2 _ (hbody _ _ _ ih hbc)
-
-/-- The never-hang half of a loop: at most `fuel + 1` rounds (job 2's
-`loopRounds_le`), whatever the precision. -/
-theorem loopHead_rounds (L : Limits) (join widen : AState → AState → AState)
-    (grows : AState → AState → Bool) (body : AState → AState) (fuel passes : Nat) (a : AState) :
-    loopRounds L join widen grows body fuel passes a ≤ fuel + 1 :=
-  loopRounds_le L join widen grows body fuel passes a
 
 /-! ## 8. Global theorems
 
