@@ -646,6 +646,7 @@ jobs:
         run: |
           lychee --config lychee.toml --offline --no-progress \
             --remap "https://github\.com/EagleoutIce/satex-analyzer/blob/main/([^#]*)(#.*)? file://$PWD/\$1" \
+            --remap "https://eagleoutice\.github\.io/satex-analyzer/wiki/([a-z][a-z-]*)(#.*)? file://$PWD/doc/wiki/\$1.md" \
             *.md doc/**/*.md
 
       # Web links: a pull request checks the pages it changes, main and a manual run every page.
@@ -667,6 +668,7 @@ jobs:
           status=0
           timeout -s INT 600 lychee --config lychee.toml --cache --max-cache-age 1d --no-progress \
             --remap "https://github\.com/EagleoutIce/satex-analyzer/blob/main/([^#]*)(#.*)? file://$PWD/\$1" \
+            --remap "https://eagleoutice\.github\.io/satex-analyzer/wiki/([a-z][a-z-]*)(#.*)? file://$PWD/doc/wiki/\$1.md" \
             --remap '^https://mirrors\.ctan\.org/(.*)$ https://ctan.net/$1' \
             "${pages[@]}" || status=$?
           if (( status == 124 )); then echo "::warning::the web link check ran out of its ten minutes: the rest is checked next run"; exit 0; fi
