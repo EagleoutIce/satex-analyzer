@@ -53,6 +53,16 @@ test('unwrap: the float goes, the content stays', () => {
   assert.equal(edit(w, [R.unwrap(w, R.wrapTarget(w, w.indexOf('\\node')).float).edit]), PIC);
 });
 
+// Intuition: a subfigure and its caption work in a float only, so such a figure offers no unwrap. Pins the three errors
+// of the build after one (tester, 2026-12-19).
+test('unwrap: none for a figure of subfigures', () => {
+  const sub = 'A\n\\begin{figure}\n  \\begin{subfigure}{3cm}\n    \\includegraphics{a}\\caption{One}\n  \\end{subfigure}\n  \\caption{Both}\n\\end{figure}\nB';
+  const groups = (text, word) => self.satexPageActions.plugins.find((k) => k.name === 'refactor-float').groups({ kind: 'source', at: text.indexOf(word) }, { text, all: text });
+  const labels = (text, word) => groups(text, word).flatMap((g) => g.items.map((i) => i.label));
+  assert.deepEqual(labels(sub, 'Both'), []);
+  assert.deepEqual(labels(sub.replaceAll('subfigure', 'minipage'), 'Both'), ['Unwrap the figure']);
+});
+
 // Intuition: inline and display math swap their delimiters, an environment wraps the body on its own lines, and the
 // way back gives the text again. Pins `\\[2pt]` read as a display's start and `\$` as math.
 test('math: inline, display and equation into each other', () => {

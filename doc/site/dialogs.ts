@@ -1988,6 +1988,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (got?.url && got.kind !== null) {
         picture = h('img', { src: got.url, alt: s().file, draggable: 'false' });
         picture.addEventListener('load', () => { nat ??= [(picture as HTMLImageElement).naturalWidth, (picture as HTMLImageElement).naturalHeight]; framed(); sync(); }, { once: true });
+        // shown before anything is waited for: the frame may come while the channels are read
+        stage.replaceChildren(picture);
         if (!vector) model = colorModel(new Uint8Array(await fetch(got.url).then((r) => r.arrayBuffer()).catch(() => new ArrayBuffer(0))));
       } else {
         const [w, hh] = nat ?? [400, 300];
@@ -2107,7 +2109,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         h('div', { class: 'sd-chips', role: 'group', 'aria-label': 'placement letters' }, letters.map(([c, what]: string[]) => h('button', {
           type: 'button', class: 'sd-letter', 'aria-pressed': String(on.includes(c)), onclick: () => toggle(c),
         }, h('b', {}, c), h('span', { html: md(what) })))),
-        h('p', { class: 'sd-muted' }, on ? `Writes [${on}]. The order of the letters does not matter. LaTeX always tries here, top, bottom, then a float page.`
+        h('p', { class: 'sd-muted' }, on.includes('H') ? `Writes [${on}]. The ${view.state.env} stays exactly here and never moves.`
+          : on ? `Writes [${on}]. The order of the letters does not matter. ${/[a-z]/.test(on) ? 'LaTeX tries those set in the order here, top, bottom, float page.' : 'LaTeX adds the default letters.'}`
           : `No letters set. LaTeX uses ${ctx.default ? `the default [${ctx.default}]` : 'its default'} for this ${view.state.env}.`),
       );
     }

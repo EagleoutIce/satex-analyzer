@@ -36,7 +36,7 @@ declare global {
       blank(text: string): string; envs(text: string): RfSpan[]; group(text: string, at: number): number;
       wrapTarget(text: string, at: number, end?: number): (RfSpan & { float: RfSpan | null }) | null;
       wrap(text: string, t: RfSpan, labels: string, alt?: string | null): { edit: PaEdit; caret: number };
-      unwrap(text: string, f: RfSpan): { edit: PaEdit; dropped: string[] };
+      subfloats(text: string, f: RfSpan): boolean; unwrap(text: string, f: RfSpan): { edit: PaEdit; dropped: string[] };
       slug(s: string): string; firstWords(text: string, t: RfSpan): string;
       mathAt(text: string, at: number, end?: number): RfMath | null; rows(body: string): string[]; targets(m: RfMath): string[];
       mathTo(text: string, m: RfMath, to: string): string; mathEdit(text: string, m: RfMath, to: string): PaEdit; needsAms(to: string): boolean;
@@ -171,6 +171,8 @@ declare global {
     const a = pre ? from - /[ \t]*$/.exec(text.slice(0, from))![0].length : from, b = post ? to + /^[ \t]*/.exec(text.slice(to))![0].length : to;
     return { edit: { from: a, to: b, now: out }, caret: a + out.indexOf(cap) + cap.length };
   }
+  /** Whether float `f` holds `subfigure`s or `subtable`s (subcaption): they and their captions work in a float only. */
+  const subfloats = (text: string, f: RfSpan) => envs(text).some((e) => e.from > f.from && e.to < f.to && /^sub(figure|table)\*?$/.test(e.env!));
   /** Float `f` removed, its content kept one level out: its `\centering`, `\caption` and `\label` go (`dropped` names them). */
   function unwrap(text: string, f: RfSpan) {
     const b = blank(text), dropped: string[] = [], cuts: [number, number][] = [];
@@ -694,7 +696,7 @@ declare global {
   /** The link call around `at`, or the first whose URL is `url`. */
   const linkAt = (text: string, at: number | null, url?: string) => links(text).find((l) => at != null ? l.from <= at && at <= l.to : text.slice(...l.url) === url) ?? null;
 
-  self.satexRefactor = { links, linkAt, defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
+  self.satexRefactor = { subfloats, links, linkAt, defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
 
   // ---------------------------------------------------------------- the plugins
   const PA = self.satexPageActions, R = self.satexRefactor, TARGETS = ['source', 'block', 'tikz-node', 'tikz-label', 'tikz-edge', 'forest-node', 'table-column'];
@@ -719,14 +721,14 @@ declare global {
         items.push(w.env === 'includegraphics'
           ? { label: 'Wrap in a figure…', hint: 'alt text', run: () => PA.ask(ctx.x, ctx.y, R.firstWords(ctx.text, w), 'the image\'s alt text, read aloud in its place', (v) => go(v), true) }
           : { label: `Wrap in a ${w.kind}`, hint: w.env, run: () => go(null) });
-      } else {
+      } else if (!R.subfloats(ctx.text, w.float)) {
         items.push({ label: `Unwrap the ${w.float.env!.replace(/\*$/, '')}`, hint: 'keeps its content', run: () => {
           const r = R.unwrap(ctx.text, w.float!);
           ctx.write([r.edit]);
           if (r.dropped.length) ctx.toast(`Removed ${r.dropped.join(' ')}`);
         } });
       }
-      return [{ title: 'Refactor', items }];
+      return items.length ? [{ title: 'Refactor', items }] : [];
     },
   });
   PA.register({
