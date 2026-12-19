@@ -2521,7 +2521,13 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
     let mut lines = log.lines().peekable();
     let mut missing = false;
     while let Some(line) = lines.next() {
+        // ConTeXt of TeX Live 2025 says what is wrong above the place: `! Undefined control sequence`
+        let above = line
+            .strip_prefix("! ")
+            .filter(|_| lines.peek().and_then(|l| context_error(l)).is_some_and(|(.., message)| message.is_empty()));
+        let line = if above.is_some() { lines.next().unwrap_or(line) } else { line };
         if let Some((path, number, message)) = context_error(line) {
+            let message = above.unwrap_or(message);
             // Lua's reason stands below
             let mut below = std::iter::once(message).chain(lines.by_ref());
             let reason = below.find(|l| !l.trim().is_empty()).unwrap_or_default();
@@ -2845,6 +2851,16 @@ mod tests {
         assert_eq!(got[0].col, Some("Hello world, see \\cite{k}. ".len() as u64 + 1));
         assert_eq!(stopped_at("l.7 a}", 7), Some(2));
         assert_eq!(stopped_at("l.7 ...long \\x", 7), None);
+    }
+
+    /// Intuition: one mistake is one finding. Pins ConTeXt of TeX Live 2025, whose message stands on
+    /// the line above the place: it was an error without a line, and the place one without a message.
+    #[test]
+    fn a_context_error_said_above_its_place_is_one() {
+        let log = "! Undefined control sequence\ntex error       > tex error on line 3 in file ./a.tex: \n\n<line 3.3> \n    \\no\n\n1     \\starttext\n3 >>  \\no\n";
+        let found = parse_log(log, Path::new("/d"));
+        let said: Vec<_> = found.iter().map(|l| (l.line, l.col, l.message.as_str())).collect();
+        assert_eq!(said, [(Some(3), Some(1), "Undefined control sequence")]);
     }
 
     /// ConTeXt words its errors its own way, and Lua's reason stands a line below. The two logs are
