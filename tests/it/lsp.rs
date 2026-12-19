@@ -1052,6 +1052,32 @@ fn open_file(server: &mut Server, dir: &std::path::Path, name: &str) -> (String,
     (uri, published)
 }
 
+/// Without ConTeXt's kernel the server knows no more of `\section` than its name, and says so. Pins: the
+/// hover told LaTeX's `\section` and that it typesets `[`, a component was called read by no document, and
+/// nothing in the editor said that the document was not understood.
+#[test]
+fn a_context_document_is_told_what_is_unknown() {
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-context-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), "\\starttext\n\\section[sec:a]{One}\n\\stoptext\n").unwrap();
+    std::fs::write(dir.join("part.tex"), "\\startcomponent part\nText.\n\\stopcomponent\n").unwrap();
+    for name in ["main.tex", "part.tex"] {
+        let mut server = serve(&dir, false);
+        let (uri, published) = open_file(&mut server, &dir, name);
+        let found = published["params"]["diagnostics"].as_array().unwrap();
+        let codes: Vec<&str> = found.iter().filter_map(|d| d["code"].as_str()).collect();
+        assert_eq!(codes, ["context-kernel"], "{name}: {found:?}");
+        if name == "main.tex" {
+            let at = json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": 2 } });
+            let id = server.request("textDocument/hover", at);
+            let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+            assert!(hover.contains("Not known") && !hover.contains("Typesets"), "{hover}");
+        }
+        server.shutdown();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A `\begin{` completion adds its `\end` when only a comment or a word after a space follows the cursor.
 #[test]
 fn begin_completion_closes_before_trailing_text() {

@@ -1,0 +1,11 @@
+% !TeX program = context
+\enablemode[draft]
+\startmode[draft]
+  \setupheadertexts[Draft]
+\stopmode
+\starttext
+\doifmodeelse{draft}{A draft.}{Final.}
+\startnotmode[draft]
+Not typeset.
+\stopnotmode
+\stoptext

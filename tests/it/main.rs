@@ -54,6 +54,7 @@ mod compile;
 #[cfg(unix)]
 mod completions;
 mod compliance_matrix;
+mod context;
 mod corpus;
 mod counterexamples;
 mod crash;

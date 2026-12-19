@@ -1,0 +1,11 @@
+\startsetups[title:block]
+  \blank[big]
+  {\bfc A title}
+\stopsetups
+\startbuffer[demo]
+Text 100% kept & raw_text.
+\stopbuffer
+\starttext
+\setups[title:block]
+\getbuffer[demo]
+\stoptext

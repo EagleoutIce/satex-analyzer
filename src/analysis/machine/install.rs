@@ -348,13 +348,14 @@ impl<'a> Machine<'a> {
         let Some(kernel_file) = kernel.source() else {
             if kernel == crate::plugins::Kernel::Context {
                 self.diagnose(
-                    Severity::Info,
+                    Severity::Unsupported,
                     "context-kernel",
                     Span::default(),
-                    "ConTeXt support is experimental: its kernel is not interpreted, so only \
-                     the engine primitives are known here"
+                    "ConTeXt's kernel is not interpreted: what its commands do, which characters are \
+                     special and what the document defines are unknown here"
                         .into(),
                 );
+                return false;
             }
             self.run_without_format();
             return false;

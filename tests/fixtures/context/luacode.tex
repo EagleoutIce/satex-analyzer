@@ -1,0 +1,8 @@
+\starttext
+\startluacode
+  local n = 3
+  for i = 1, n do context("%s ", i) end
+  if n ~= 3 then context("no #1 % & _") end
+\stopluacode
+\ctxlua{context("from Lua")} and \cldcontext{1 + 1}.
+\stoptext

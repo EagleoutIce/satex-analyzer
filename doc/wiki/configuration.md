@@ -1692,14 +1692,14 @@ A plugin picks a default from the machine, the installation and the build files.
 | provider | `texlive`, `miktex`, `tectonic` | the locator on `PATH` (`kpsewhich`, `tectonic`), else well-known install paths. `texmf.kpsewhich: false` and `texmf.fallback: false` make the machine look TeX-less (`no-format`, `initex`). |
 | platform | `linux`, `macos`, `windows` | the build target |
 | engine | `tex`, `pdftex`, `luatex`, or `xetex` | `latexmkrc` (`$pdf_mode`), `% !TeX program` |
-| kernel | `latex2e`, `plain`, `context`, or `none` | `latex2e` default, ConTeXt from `% !TeX program = context` or `\starttext` |
+| kernel | `latex2e`, `plain`, `context`, or `none` | `latex2e` default, ConTeXt from `% !TeX program = context`, or where a line starts with `\starttext`, `\usemodule` or a project file's `\startproduct`, `\startcomponent`, … before any `\documentclass` |
 | output | `pdf`, `dvi`, `ps`, or `html` | `$pdf_mode`, decides what `\includegraphics` resolves to |
 | build system | `latexmk`, `make`, `tectonic`, or `arara` | the build file beside the document |
 | tools | `biber`, `bibtex`, `makeindex`, `xindy`, `makeglossaries`, … | the commands the document uses (`plugins.tools`) |
 | magic | `% !TeX`, `% !BIB`, `% arara:` | the leading comment block, only narrows a default |
 | discovery | root candidates, own classes and packages, build files, bibliographies | a scan like git's (`.gitignore` respected) |
 
-- **Engines.** TeX, e-TeX and pdfTeX are modelled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modelled. ConTeXt is **experimental** too: its kernel is not interpreted, so `undefined-control-sequence` is off.
+- **Engines.** TeX, e-TeX and pdfTeX are modelled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modelled. ConTeXt is **experimental** too: its kernel is not interpreted. Nothing is reported about such a document's text or commands, and every run of it ends as incomplete (`context-kernel`). `satex compile` builds it with `context`.
 - **Lua.** `\directlua`/`\latelua` are read as strings, not run. Literal `require`/`dofile` are dependencies, and unconditional `tex.print` of literals is read back in. Anything else is a `lua-output` gap. Catcode tables and `\luaescapestring` are interpreted, so `ltluatex`, `luacode` and expl3's Lua bridge run from source.
 - **l3build.** A `build.lua` runs in a sandboxed `texlua` (else its plain assignments are read). Its source dirs are searched, `.ins`/`.dtx` pairs read through docstrip, and `typesetexe`/`stdengine` pick the engine. `l3build:` in `satex.yaml` says which build files to look for (`files`), which `--config` files to read after it (`config`), and overrides the `module`, the test patterns (`tests`) and the check engines (`engines`). `checks: true` analyzes the regression tests as documents too. A build file that runs longer than `seconds` is stopped, and only its plain assignments are read. Empty values keep what the bundle says.
 - **depp.** Every file read maps to its TeX Live package by TDS path. With depp loaded or its file present, `missing-dependency` and `unused-dependency` compare against it. Rules: `depp.rules`, `depp.renames`, `depp.file`.

@@ -1,0 +1,8 @@
+\define\Satz{A fixed text}
+\define[2]\Pair{(#1, #2)}
+\def\plain#1{<#1>}
+\unexpanded\def\guarded#1{[#1]}
+\definehighlight[important][style=bold]
+\starttext
+\Satz\ and \Pair{a}{b} and \plain{x} and \guarded{y}, \important{z}.
+\stoptext

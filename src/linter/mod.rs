@@ -868,7 +868,11 @@ fn lint_kept(
     laps.lap("index");
     let mut raised: crate::fixed::HashSet<usize> = crate::fixed::HashSet::default();
     warn_unknown_off(&analysis.settings.lint_off);
+    // Of a kernel satex does not read (ConTeXt) only the files' text is known: not what is verbatim,
+    // which characters are special or what a command does.
+    let unread = analysis.plugins.kernel.is_experimental();
     let rules: Vec<&Rule> = all()
+        .filter(|rule| !unread || rule.needs() <= Needs::Text)
         .filter(|rule| wanted(rule) && !analysis.settings.lint_off.iter().any(|c| c == rule.code || c == rule.number()))
         .collect();
     // The rules get the run's `limits.seconds` again: those past it are not run, and said so.

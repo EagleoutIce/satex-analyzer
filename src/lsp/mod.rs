@@ -1441,12 +1441,18 @@ impl Engine {
             (published, candidates)
         });
         let own = handlers::path_uri(&path.display().to_string());
-        if let Some(own) = published.iter_mut().find(|p| orphan && p.uri == own) {
+        // Which files a document reads, and what it does, is not known without its kernel (ConTeXt).
+        let unread = analysis.facts.diagnostics.iter().find(|d| d.code == "context-kernel");
+        let note = match unread {
+            Some(d) => Some((d.code, d.message.to_string())),
+            None => orphan.then(|| ("unreachable-file", "No root document reads this file.".to_string())),
+        };
+        if let Some((own, (code, message))) = published.iter_mut().find(|p| p.uri == own).zip(note) {
             own.diagnostics.push(lsp_types::Diagnostic {
                 severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
-                code: Some(lsp_types::NumberOrString::String("unreachable-file".into())),
+                code: Some(lsp_types::NumberOrString::String(code.into())),
                 source: Some("satex".into()),
-                message: "No root document reads this file.".into(),
+                message,
                 ..Default::default()
             });
         }

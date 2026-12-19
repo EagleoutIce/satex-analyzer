@@ -87,15 +87,12 @@ impl Kernel {
     }
 
     /// The kernel a source asks for.  ConTeXt wraps the body in
-    /// `\starttext`/`\stoptext` and loads modules with `\usemodule`
-    /// (ConTeXt reference, "Document structure"); none of the three is a
-    /// LaTeX2e command, so one of them settles it.  A Texinfo manual starts
-    /// with `\input texinfo`, which texi2dvi runs on plain TeX.
+    /// `\starttext`/`\stoptext`, a project's files in pairs of their own, and loads modules with
+    /// `\usemodule` (ConTeXt reference, "Document structure"). None is a LaTeX2e command, so one
+    /// that opens a line settles it, unless `\documentclass` came first: that document only shows
+    /// it.  A Texinfo manual starts with `\input texinfo`, which texi2dvi runs on plain TeX.
     pub fn detect(source: &str) -> Option<Kernel> {
-        let context = ["\\starttext", "\\stoptext", "\\startcomponent", "\\usemodule"]
-            .iter()
-            .any(|marker| source.contains(marker));
-        if context {
+        if Self::opening(source).is_some_and(|name| name != LATEX_OPENING) {
             return Some(Kernel::Context);
         }
         // `\bye` ends a plain TeX document and is no LaTeX2e command
@@ -104,7 +101,30 @@ impl Kernel {
         let plain = texinfo || source.contains("\\bye") && !source.contains("\\documentclass");
         plain.then_some(Kernel::Plain)
     }
+
+    /// The first command at the start of a line that only one of ConTeXt and LaTeX opens a file with.
+    fn opening(source: &str) -> Option<&str> {
+        source.lines().find_map(|line| {
+            let name = line.trim_start().strip_prefix('\\')?;
+            let name = &name[..name.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(name.len())];
+            (name == LATEX_OPENING || CONTEXT_OPENINGS.contains(&name)).then_some(name)
+        })
+    }
+
+    /// Whether `source` is a ConTeXt file typeset on its own: a text or a product. Components and
+    /// environments are read through their product.
+    pub fn is_context_document(source: &str) -> bool {
+        match Self::opening(source) {
+            Some("starttext" | "startproduct") => true,
+            Some("usemodule") => source.contains("\\starttext"),
+            _ => false,
+        }
+    }
 }
+
+const LATEX_OPENING: &str = "documentclass";
+const CONTEXT_OPENINGS: [&str; 6] =
+    ["starttext", "startproduct", "startproject", "startcomponent", "startenvironment", "usemodule"];
 
 /// Everything decided about a run's surroundings before the document is
 /// read: [`Provider`], [`Platform`], the [`Engine`], the [`Kernel`], the
@@ -306,7 +326,10 @@ impl Plugins {
             .iter()
             .find(|m| m.key.eq_ignore_ascii_case("TeX program"))
             .and_then(|m| Engine::from_program(&m.value))
-            .unwrap_or(Engine::PdfTeX)
+            .unwrap_or(match Kernel::detect(source) {
+                Some(Kernel::Context) => Engine::LuaTeX,
+                _ => Engine::PdfTeX,
+            })
     }
 
     /// What the source itself says: magic comments, and — since they name the
@@ -353,9 +376,19 @@ impl Plugins {
     /// the ConTeXt commands in the body or a `\bye` do.
     /// A configured kernel wins over both.
     pub fn read_kernel(&mut self, cfg: &Config, source: &str) {
-        if cfg.kernel.is_some() {
-            return;
+        if cfg.kernel.is_none() {
+            self.sniff_kernel(source);
         }
+        // `context` runs its own engine, whatever runs LaTeX here.
+        if self.kernel == Kernel::Context && cfg.engine.is_none() {
+            self.engine = Engine::LuaTeX;
+            self.program = Kernel::Context.as_str().to_string();
+            self.sources.retain(|(kind, _)| *kind != Kind::Engine);
+            self.sources.push((Kind::Engine, "kernel"));
+        }
+    }
+
+    fn sniff_kernel(&mut self, source: &str) {
         let named = self
             .magic
             .iter()

@@ -599,11 +599,6 @@ fn reaches_test(
 }
 
 fn undefined_control_sequences(report: &mut Report) {
-    // Under ConTeXt satex knows the primitives and nothing else, so every
-    // ConTeXt command would look undefined, so it reports none at all.
-    if report.analysis.plugins.kernel == crate::plugins::Kernel::Context {
-        return;
-    }
     // A class or package file that never loaded may define any name: a
     // name the run never defines is then only maybe undefined.
     let unread = (report.analysis.facts.diagnostics.iter())

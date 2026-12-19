@@ -596,6 +596,11 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let path = analysis.file_name(analysis.main_file).to_string();
         let sites = super::unreached::sites(analysis, &path, name);
         if sites.is_empty() {
+            if analysis.plugins.kernel.is_experimental() {
+                // satex's own line is of LaTeX's command, not of this kernel's
+                let kernel = "Not known: ConTeXt's kernel is not interpreted.";
+                return Some(format!("### {}\n\n{kernel}\n\n", code(&format!("\\{name}"))));
+            }
             // a name only a file the run writes holds (`\indexentry`): satex's own line
             let does = query::describe(name)?;
             return Some(format!("### {}\n\n{does}\n\n", code(&format!("\\{name}"))));
@@ -766,7 +771,9 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
 /// What the document's call of `name` at `at` in `path` typesets: other
 /// calls belong to their own hovers (Explain lists them all).
 fn typesets(analysis: &Analysis, name: &str, path: &str, at: Pos) -> String {
-    let Some(sym) = analysis.interner.lookup(name) else { return String::new() };
+    // what follows a command of a kernel satex does not read may be its argument
+    let read = !analysis.plugins.kernel.is_experimental();
+    let Some(sym) = analysis.interner.lookup(name).filter(|_| read) else { return String::new() };
     let mut calls: Vec<crate::engine::tex::Span> = analysis
         .facts
         .expansions

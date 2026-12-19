@@ -563,6 +563,11 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         true => engine.program(),
         false => analysis.plugins.program.as_str(),
     };
+    // `context` picks its engine and reruns itself, and writes beside the document.
+    let context_run = analysis.plugins.kernel == crate::plugins::Kernel::Context;
+    let context_program = context_run.then(|| at_home(crate::project::paths::which("context").ok()));
+    let program = context_program.as_deref().unwrap_or(program);
+    let out_dir = out_dir.filter(|_| !context_run);
     // Knuth's `tex` writes DVI only: pdfTeX runs the same plain format and writes PDF.
     let program = if program == "tex" { "pdftex" } else { program };
     let installed = |p: &str| crate::project::paths::which(p).is_ok();
@@ -577,6 +582,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         "auto" if dir.join("Tectonic.toml").is_file() && installed("tectonic") => "tectonic",
         // a latexmkrc is the project's own build, else satex's build does latexmk's work, faster
         "auto" if latex && configured && installed("latexmk") => "latexmk",
+        "satex" if context_run => "engine",
         "auto" if latex => "satex",
         "auto" => "engine",
         "engine" => "engine",
@@ -734,6 +740,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             preamble = dumped;
             status
         }
+        "engine" if context_run => build(program, &["--nonstopmode"], file, &dir)?,
         // The engine alone: again while the log asks for a rerun, as
         // LaTeX's cross-references need.
         _ => {
@@ -2492,6 +2499,19 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
     status
 }
 
+/// `context` in the distribution's own folder, where the one `found` on the `PATH` is a link to it:
+/// LuaMetaTeX looks for its files beside the path it was called by and does not follow a link there.
+pub fn at_home(found: Option<PathBuf>) -> String {
+    let mut path = found.unwrap_or_else(|| "context".into());
+    // the last link names the engine (`context -> luametatex`), which then runs without `context`
+    while let Some(to) = std::fs::read_link(&path).ok().map(|to| path.with_file_name(to))
+        && to.file_name() == path.file_name()
+    {
+        path = to;
+    }
+    path.display().to_string()
+}
+
 /// The errors (`file:line: message`, as `-file-line-error` writes them) and
 /// the LaTeX, class and package warnings of a log, each with the file TeX
 /// was reading: the innermost `(file` the log opened and has not closed.
@@ -2499,7 +2519,21 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
     let mut out = Vec::new();
     let mut files: Vec<PathBuf> = Vec::new();
     let mut lines = log.lines().peekable();
+    let mut missing = false;
     while let Some(line) = lines.next() {
+        if let Some((path, number, message)) = context_error(line) {
+            // Lua's reason stands below
+            let mut below = std::iter::once(message).chain(lines.by_ref());
+            let reason = below.find(|l| !l.trim().is_empty()).unwrap_or_default();
+            let col = context_stop(lines.clone().take(CONTEXT_LINES), number);
+            let (path, message) = (Some(dir.join(path)), reason.trim().to_string());
+            out.push(Logged { path, line: Some(number), col, error: true, message });
+            continue;
+        }
+        if let Some((error, message)) = context_unplaced(line, &mut missing) {
+            out.push(Logged { path: None, line: None, col: None, error, message });
+            continue;
+        }
         if let Some((path, number, message)) = file_line_error(line) {
             let mut message = message.to_string();
             // A package error goes on in lines that start with `(package)`.
@@ -2563,6 +2597,55 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
     out
 }
 
+/// How far below its message ConTeXt shows the text an error stopped in.
+const CONTEXT_LINES: usize = 40;
+
+/// ConTeXt's `tex error > tex error on line 3 in file ./main.tex: Undefined control sequence`, and
+/// `lua error > …`, whose message follows on the next line.
+fn context_error(line: &str) -> Option<(&str, u64, &str)> {
+    let (_, said) = line.split_once(" error ")?;
+    let (_, said) = said.split_once("> ")?;
+    let (kind, place) = said.split_once(" error on line ")?;
+    let (number, rest) = place.split_once(" in file ")?;
+    let (path, message) = rest.split_once(':')?;
+    (kind.chars().all(|c| c.is_ascii_alphabetic())).then_some((path, number.parse().ok()?, message.trim()))
+}
+
+/// What ConTeXt says without a line: a module it did not find, MetaPost's error, and the references
+/// it lists as `missing` at its end. Whether it is an error, and the message.
+fn context_unplaced(line: &str, missing: &mut bool) -> Option<(bool, String)> {
+    let (kind, said) = line.split_once("> ")?;
+    let said = said.trim();
+    match kind.trim_end() {
+        "modules" => {
+            let name = said.strip_prefix('\'')?.strip_suffix("' is not found")?;
+            Some((false, format!("Module `{name}' not found")))
+        }
+        "metafun" => said.strip_prefix("log > error: ").map(|e| (true, format!("MetaPost: {e}"))),
+        "references" if said == "start missing references" || said == "stop missing references" => {
+            *missing = said.starts_with("start");
+            None
+        }
+        "references" if *missing => {
+            let (_, name) = said.strip_suffix(']')?.rsplit_once('[')?;
+            Some((false, format!("Reference `{name}' undefined")))
+        }
+        _ => None,
+    }
+}
+
+/// The column ConTeXt stopped at: below `<line 3.2>` (file level 3, line 2) stands the text read
+/// without its indentation, and `2 >>  …` is the whole source line.
+fn context_stop<'a>(mut lines: impl Iterator<Item = &'a str>, number: u64) -> Option<u64> {
+    lines.by_ref().find(|l| l.starts_with("<line ") && l.trim_end().ends_with(&format!(".{number}>")))?;
+    let read = lines.next()?.trim_start();
+    let source =
+        lines.find_map(|l| l.strip_prefix(&format!("{number} >>"))).map(|l| l.strip_prefix("  ").unwrap_or(l))?;
+    let indent = source.chars().take_while(|c| c.is_whitespace()).count();
+    let cut = read.is_empty() || !source.trim_start().starts_with(read);
+    (!cut).then(|| stopped_after(&format!("{}{read}", " ".repeat(indent))))
+}
+
 /// `./chapter.tex:12: Undefined control sequence.`
 fn file_line_error(line: &str) -> Option<(&str, u64, &str)> {
     let (head, message) = line.split_once(": ")?;
@@ -2592,13 +2675,15 @@ fn track_files(line: &str, dir: &Path, files: &mut Vec<PathBuf>) {
 /// stopped, on the control sequence it is at. None when the text is cut short (`...`).
 fn stopped_at(context: &str, line: u64) -> Option<u64> {
     let read = context.strip_prefix(&format!("l.{line} "))?;
-    if read.starts_with("...") {
-        return None;
-    }
+    (!read.starts_with("...")).then(|| stopped_after(read))
+}
+
+/// The column of the last token of `read`.
+fn stopped_after(read: &str) -> u64 {
     let n = read.chars().count();
     let word = read.chars().rev().take_while(|c| c.is_ascii_alphabetic() || *c == '@').count();
     let control = word > 0 && read.chars().rev().nth(word) == Some('\\');
-    Some(if control { n - word } else { n.max(1) } as u64)
+    (if control { n - word } else { n.max(1) }) as u64
 }
 
 /// A message without its numbers: the same message of another build, whose lines and pages moved.
@@ -2760,6 +2845,58 @@ mod tests {
         assert_eq!(got[0].col, Some("Hello world, see \\cite{k}. ".len() as u64 + 1));
         assert_eq!(stopped_at("l.7 a}", 7), Some(2));
         assert_eq!(stopped_at("l.7 ...long \\x", 7), None);
+    }
+
+    /// ConTeXt words its errors its own way, and Lua's reason stands a line below. The two logs are
+    /// LuaMetaTeX's (TeX Live 2026). Pins: a failed ConTeXt build had no error with a place.
+    #[test]
+    fn a_context_error_is_where_context_stopped() {
+        let log = "tex error       > tex error on line 2 in file ./mid.tex: Undefined control sequence\n<line 3.2> \n    \
+                   Before \\notacommand\n     after.\n1     \\starttext\n2 >>    Before \\notacommand after.\n";
+        let got = parse_log(log, Path::new("/d"));
+        assert_eq!((got.len(), got[0].line, got[0].error), (1, Some(2), true), "{got:?}");
+        assert_eq!(got[0].message, "Undefined control sequence");
+        assert_eq!(got[0].col, Some("  Before \\".len() as u64), "{got:?}");
+        let log = "lua error       > lua error on line 5 in file ./luae.tex:\n\n\
+                   token call, execute: [ctxlua]:3: attempt to index a nil value (local 'x')\nstack traceback:\n";
+        let got = parse_log(log, Path::new("/d"));
+        assert_eq!((got.len(), got[0].line), (1, Some(5)), "{got:?}");
+        assert!(got[0].message.contains("attempt to index a nil value"), "{got:?}");
+    }
+
+    /// ConTeXt ends with success though a module or a reference is missing, and gives MetaPost's
+    /// error no line. Pins: a build that missed its module was said to have no problem.
+    #[test]
+    fn what_context_says_without_a_line_is_said() {
+        let log = "modules         > 'nosuch' is not found\nmetafun         > log > error: Improper 'addto'\n\
+                   references      > start missing references\nreferences      >    1  [][fig:no]\n\
+                   references      > stop missing references\nreferences      > 3 [a]\n";
+        let got = parse_log(log, Path::new("/d"));
+        let said: Vec<_> = got.iter().map(|g| (g.error, g.message.as_str(), code_of(&g.message))).collect();
+        assert_eq!(
+            said,
+            [
+                (false, "Module `nosuch' not found", Some("unresolved-file")),
+                (true, "MetaPost: Improper 'addto'", None),
+                (false, "Reference `fig:no' undefined", Some("undefined-reference")),
+            ]
+        );
+    }
+
+    /// `/usr/local/bin/context` is often a link into TeX Live, where `context` is a link to its
+    /// engine: called by the first, ConTeXt finds no files, called as the engine it is no `context`.
+    #[cfg(unix)]
+    #[test]
+    fn context_is_called_in_its_own_folder() {
+        let dir = std::env::temp_dir().join(format!("satex-at-home-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("live")).unwrap();
+        std::fs::write(dir.join("live/luametatex"), "").unwrap();
+        std::os::unix::fs::symlink("luametatex", dir.join("live/context")).unwrap();
+        std::os::unix::fs::symlink(dir.join("live/context"), dir.join("context")).unwrap();
+        let got = at_home(Some(dir.join("context")));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, dir.join("live/context").display().to_string());
+        assert_eq!(at_home(None), "context");
     }
 
     #[test]
