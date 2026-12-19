@@ -236,9 +236,9 @@ test('blankPlace: empty page space mapped to the source', () => {
   const row = (line, base, l = 72, r = 500) => ({ t: base - 8, d: base + 2, base, l, r, line });
   const rows = [row(2, 100, 72, 200), row(3, 130, 87), row(4, 142, 72, 300), row(6, 160, 87, 250), row(8, 200, 200, 300), row(10, 230, 87, 120)];
   const off = (s) => t.indexOf(s);
-  assert.deepEqual(E.blankPlace(t, rows, 400, 141), { kind: 'end', row: 2 }, 'right of a line: its end');
-  assert.deepEqual(E.blankPlace(t, rows, 50, 141), { kind: 'start', row: 2 });
-  assert.deepEqual(E.blankPlace(t, rows, 100, 136), { kind: 'near', row: 2 }, 'between lines of one paragraph: the nearer');
+  assert.deepEqual(E.blankPlace(t, rows, 400, 141), { kind: 'end', row: 2, line: 4 }, 'right of a line: its end, the menu names its paragraph');
+  assert.deepEqual(E.blankPlace(t, rows, 50, 141), { kind: 'start', row: 2, line: 4 });
+  assert.deepEqual(E.blankPlace(t, rows, 100, 136), { kind: 'near', row: 2, line: 4 }, 'between lines of one paragraph: the nearer');
   const a = E.blankPlace(t, rows, 100, 115);
   assert.deepEqual([a.kind, a.at, a.caret], ['new', off('\nFirst'), off('\nFirst') + 2], 'under a heading: right after its line');
   assert.equal(a.ghost.x, 72, 'no indent after a heading');
@@ -249,7 +249,7 @@ test('blankPlace: empty page space mapped to the source', () => {
   assert.equal(E.blankPlace(t, rows, 100, 300).at, off('Third.') + 6, 'below the last line: after its paragraph');
   const c = E.blankPlace(t, rows.slice(1), 100, 60);
   assert.deepEqual([c.kind, c.at, c.caret], ['new', off('First'), off('First')], 'above an indented first line: before it');
-  assert.deepEqual(E.blankPlace(t, rows.slice(2), 100, 60), { kind: 'near', row: 0 }, 'above a continued paragraph: its line');
+  assert.deepEqual(E.blankPlace(t, rows.slice(2), 100, 60), { kind: 'near', row: 0, line: 4 }, 'above a continued paragraph: its line');
   // SyncTeX's line of a paragraph is often the blank line ending it, or \end{document}: the paragraph before
   assert.equal(E.blankPlace(t, rows.map((r) => r.line === 6 ? { ...r, line: 5 } : r.line === 10 ? { ...r, line: 11 } : r), 100, 300).at, off('Third.') + 6);
   assert.equal(E.blankPlace(t, [row(5, 130, 87), row(6, 160, 87)], 100, 150).at, off('line two.') + 9, 'the blank line after the first paragraph names it');
@@ -284,7 +284,7 @@ test('blankPlace: below a footnote, the note\'s end', () => {
   const word = (s, l, base) => [1, l, base - 8, l + 30, base, s];
   const body = { t: 92, d: 102, base: 100, l: 72, r: 300, line: 3, words: [word('There', 72, 100), word('know?!1', 250, 100)] };
   const note = { t: 692, d: 700, base: 698, l: 80, r: 200, line: 3, words: [word('1Foobar', 80, 698), word('chicken!!', 130, 698)] };
-  assert.deepEqual(E.blankPlace(t, [body, note], 150, 720), { kind: 'end', row: 1 }, 'below the note: its end');
+  assert.deepEqual(E.blankPlace(t, [body, note], 150, 720), { kind: 'end', row: 1, line: 3 }, 'below the note: its end');
   const p = E.blankPlace(t, [body, note], 150, 300);
   assert.equal(p.kind, 'new', 'below the body text, above the note: a new paragraph');
   assert.equal(E.blankPlace(t, [body, { ...note, words: [word('Other', 80, 698)] }], 150, 720).kind, 'new', 'a row of other text: no note');

@@ -82,6 +82,7 @@ declare global {
       scan(text: string, from: number, to: number, st: object, out?: { s: number; e: number; t: string }[]): { math: string; groups: [number, string][] };
       start(): object;
       mathAt(text: string, at: number, kind: string, inline?: string): [number, number, string, number];
+      listPar(text: string, at: number): [number, number] | null;
       callAround(text: string, at: number): { name: string; from: number; open: number; close: number } | null;
       styleAt(text: string, at: number): { it: boolean | null; bf: boolean | null; tt: boolean | null; size: number | null };
       leave(text: string, at: number, step: number): number | null;
@@ -876,6 +877,11 @@ declare global {
     // the space typed after a `\` (to keep it off the next word) goes once the name is a control symbol
     // `\[` or `\(` outside math opens a formula: its closer comes with it, the caret inside (never a lone opener)
     if (lone(text, at) && (c === '[' || c === '(') && !scan(text, 0, at - 1, start()).math) return [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), c === '[' ? '[\\]' : '(\\)', 1];
+    // a formula's own closer typed by hand (`\)`): past the one that came with its opener, the typed `\` gone
+    if (lone(text, at) && (c === ')' || c === ']') && scan(text, 0, at - 1, start()).math === (c === ')' ? '\\(' : '\\[')) {
+      const to = at + (text[at] === ' ' && fr(at) ? 1 : 0), end = text.indexOf(`\\${c}`, to);
+      if (end >= 0) return [at - 1, to, '', end - to + 2];
+    }
     if (lone(text, at)) return letter ? [at, at, c, 1] : [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), c, 1];
     // its own space, never one of the text's: a letter typed then renames only what was typed
     if (c === '\\') return [at, at, '\\ ', 1];
@@ -890,6 +896,11 @@ declare global {
     if (c === '}' && blanks && fr(at) && fr(at + blanks)) return [at, at + blanks, '', 1];
     const st = scan(text, 0, at, start());
     if (!st.math) {
+      // a further argument of a command typed here: `\href{…}{`, `\includegraphics[…]{`
+      const call = c === '{' ? /\\[A-Za-z@]+\*?(?:\[[^[\]{}\n]*\]|\{(?:[^{}\n]|\{[^{}\n]*\})*\})+$/.exec(text.slice(Math.max(0, at - 400), at)) : null;
+      if (call && fr(at - call[0].length)) return [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), '{}', 1];
+      // the second `$` of a closing `$$`: the display formula is left already
+      if (c === '$' && text.startsWith('\\]', at - 2) && fr(at - 1)) return [at, at, '', 0];
       if (c !== '$') { const body = escaped(c); return [at, at, body, body.length]; }
       const open = inline === '$' || inline === '\\(' ? inline : inlineOf(text);
       // `$ $`, not `$$`: TeX reads `$$` as display math; the space goes with the first character typed
@@ -922,6 +933,9 @@ declare global {
     }
     const empty = st.math === '$' && text[at - 1] === '$' && text.startsWith(' $', at);
     if (c === '$') {
+      // `$$` typed in text: the empty formula its first `$` opened becomes a display one
+      const opened = empty ? 1 : text.startsWith('\\(\\)', at - 2) ? 2 : 0;
+      if (opened && fr(at - 1)) return [at - opened, at + 2, '\\[\\]', 2];
       if (empty) return [at, at, '', 2];
       for (const close of ['$', '\\)', '\\]']) if (text.startsWith(close, at)) return [at, at, '', close.length];
       // elsewhere in inline math: past the formula's closer
@@ -1028,15 +1042,25 @@ declare global {
     if (list && !rest.trim()) { const item = `\n\\item${list === 'description' ? '[]' : ''} `; return [at, at, item, item.length]; }
     return [at, at, br, br.length];
   }
-  /** The list environment (`itemize`, `enumerate`, `description`) innermost around offset `at`, from its `\\begin`
-   * after its first `\\item`, else null: the environments opened and not closed before `at`. */
-  function listAt(text: string, at: number): string | null {
+  /** The environments open at offset `at`, outermost first. */
+  function envsAt(text: string, at: number): string[] {
     const open: string[] = [];
     for (const m of text.slice(0, at).matchAll(/(?<!\\)%[^\n]*|\\(begin|end)\s*\{([^{}]*)\}/g)) {
       if (!m[1]) continue;
       if (m[1] === 'begin') open.push(m[2]!); else if (open.at(-1) === m[2]) open.pop();
     }
-    const env = open.at(-1) ?? '';
+    return open;
+  }
+  /** A new paragraph's indent and gap at `at`, in the text's size, where a LaTeX list sets them (ltlists `\listparindent`
+   * 0; size10.clo `\parsep` 4, 2 and 0 pt by depth), else null: the page's own. */
+  function listPar(text: string, at: number): [number, number] | null {
+    const lists = envsAt(text, at).filter((e) => /^(itemize|enumerate|description|quote)$/.test(e)), last = envsAt(text, at).at(-1);
+    return lists.length && last === lists.at(-1) ? [0, [0.4, 0.2][lists.length - 1] ?? 0] : null;
+  }
+  /** The list environment (`itemize`, `enumerate`, `description`) innermost around offset `at`, from its `\\begin`
+   * after its first `\\item`, else null: the environments opened and not closed before `at`. */
+  function listAt(text: string, at: number): string | null {
+    const env = envsAt(text, at).at(-1) ?? '';
     if (!/^(itemize|enumerate|description)$/.test(env)) return null;
     const b = text.lastIndexOf(`\\begin{${env}}`, at);
     return /\\item(?![A-Za-z@])/.test(text.slice(b, at)) ? env : null;
@@ -2001,19 +2025,19 @@ declare global {
     const left = Math.min(...rs.map((r) => r.l)), skip = med(rs.slice(1).map((r, i) => r.base - rs[i]!.base).filter((d) => d > 4 && d < 30), 12);
     const indent = med(rs.map((r) => r.l - left).filter((d) => d > 3 && d < 40), 15);
     const on = rs.find((r) => y >= r.t && y <= r.d);
-    if (on) return { kind: x > on.r ? 'end' : x < on.l ? 'start' : 'near', row: rows.indexOf(on) };
+    if (on) return { kind: x > on.r ? 'end' : x < on.l ? 'start' : 'near', row: rows.indexOf(on), line: src(on.line) };
     const i = rs.findLastIndex((r) => r.d < y), above = rs[i];
     let below = rs[i + 1];
     // a note's row (noteRow): a click below one goes to that row's end, never to a new paragraph in the body
     const note = (r: typeof rs[0]) => { const [a, b] = para(r); return notes(text, a, b).some((n) => noteRow(text.slice(...n), (r.words ?? []).map((w) => w[5]))); };
-    const near = (r: typeof rs[0]) => ({ kind: 'near', row: rows.indexOf(r) });
+    const near = (r: typeof rs[0]) => ({ kind: 'near', row: rows.indexOf(r), line: src(r.line) });
     if (!above) {
       // above the page's first line: a new paragraph before it where one starts there (a heading, an indented line)
       if (!(heading(below!) || below!.l - left > 3)) return near(below!);
       const p0 = para(below!)[0];
       return { kind: 'new', at: p0, body: '\n\n', caret: p0, ghost: { x: left + indent, base: below!.base - skip, h: below!.d - below!.t } };
     }
-    if (note(above)) return { kind: 'end', row: rows.indexOf(above) };
+    if (note(above)) return { kind: 'end', row: rows.indexOf(above), line: src(above.line) };
     // the notes under the body text are no part of its paragraph's lines: a click above them is below the body
     if (below && note(below)) below = undefined;
     // between two lines of one paragraph: its nearest line
@@ -2153,7 +2177,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
+  self.satexPdfEdit = { listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

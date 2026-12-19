@@ -10926,8 +10926,8 @@
     const [from, to, what] = SCR.block(file === state.file ? editor.text() : state.texts[file], line);
     return { kind: 'block', block: { file, from, to, what } };
   }
-  /** Empty space between paragraphs at page point `pt`: where the blank-space rules (PE.blankPlace) start a new
-   * paragraph, for Insert; null on a line or with Insert off. */
+  /** Empty space at page point `pt`, for Insert: between paragraphs, where the blank-space rules (PE.blankPlace) start a
+   * new one; beside a line or between two of a paragraph, that paragraph. Null on a word or with Insert off. */
   function pdfPlaceAt(pt) {
     if (!pt || pdf?.slice || !pdf?.boxes || !PA.on('insert', configSet) || pdfWordUnder(pt[0], pt[1], pt[2]) || pdfSiteAt(pt[0], pt[1], pt[2])) return null;
     const rows = pdfRows(pt[0]);
@@ -10936,7 +10936,7 @@
     if (!(file in state.texts) || file in state.ro || !/\.(tex|ltx)$/.test(file)) return null;
     const text = file === state.file ? editor.text() : state.texts[file], p = PE.blankPlace(text, rows.filter((r) => r.file === file), pt[1], pt[2]);
     // named by the line the new paragraph goes after, not the nearest row (a table's row inside its float)
-    return p?.kind === 'new' ? { kind: 'place', file, place: p.at, line: text.slice(0, p.at).split('\n').length } : null;
+    return p?.kind === 'new' ? { kind: 'place', file, place: p.at, line: text.slice(0, p.at).split('\n').length } : p ? scratchBlock(file, p.line) : null;
   }
   pdfBody.addEventListener('contextmenu', (e) => {
     // a selection on the page: its source span takes the menu (Format, Color, Font, Size, Refactor), as the editor's does
@@ -12965,9 +12965,10 @@
       // margin by under 3 em, its gap what baselines further apart than a line add; else 1.5 em and none
       const med = (xs) => xs.length ? xs.sort((p, q) => p - q)[xs.length >> 1] : null;
       const lines = [...Map.groupBy(pdfImgWords(img), (v) => Math.round(v[4]))].sort((p, q) => p[0] - q[0]).map(([y, ws]) => [y, Math.min(...ws.map((v) => v[1])), Math.max(...ws.map((v) => v[3]))]);
-      const indent = med(lines.map(([, x]) => x - left).filter((d) => d > 1 && d < 3 * f.size)) ?? 1.5 * f.size;
+      const inList = PE.listPar(g.text, g.at);
+      const indent = inList ? inList[0] * f.size : med(lines.map(([, x]) => x - left).filter((d) => d > 1 && d < 3 * f.size)) ?? 1.5 * f.size;
       // the gap only between a paragraph's short last row and an indented first row after it (a heading's is no parskip)
-      const parskip = Math.max(med(lines.slice(1).filter(([, x], i) => Math.abs(x - left - indent) < 1 && lines[i][2] < right - 2 * f.size).map(([y], i, all) => y - lines[lines.indexOf(all[i]) - 1][0] - skip).filter((d) => d > -0.5 && d < 2 * skip)) ?? 0, 0);
+      const parskip = inList ? inList[1] * f.size : Math.max(med(lines.slice(1).filter(([, x], i) => Math.abs(x - left - indent) < 1 && lines[i][2] < right - 2 * f.size).map(([y], i, all) => y - lines[lines.indexOf(all[i]) - 1][0] - skip).filter((d) => d > -0.5 && d < 2 * skip)) ?? 0, 0);
       // the paragraph's rows after A's as the page set them, each its words (the first after a word space)
       const later = [];
       // (up to a break the source forces, `\\par` or `\\\\`: TeX never runs a line on over one, nor takes words back)
@@ -13657,6 +13658,13 @@
     const ghost = Object.assign(document.createElement('span'), { className: 'pdf-caret-ghost', textContent: names.reduceRight((inner, n) => `\\${n}{${inner}}`, '…') });
     Object.assign(ghost.style, { left: el.style.left, top: el.style.top });
     el.after(ghost);
+    // words in its way (the row above the caret's): in the margin beside the caret's row, never over the text
+    const img = pdfImg(c.page), r = ghost.getBoundingClientRect(), o = img?.getBoundingClientRect();
+    if (!o?.width || el.parentElement !== img.parentElement) return;
+    const k = pageSize(img)[0] / o.width, [l, t, b] = [(r.left - o.left) * k, (r.top - o.top) * k, (r.bottom - o.top) * k], words = pdfImgWords(img);
+    if (!words.some((v) => v[1] < l + r.width * k && v[3] > l && v[2] < b && v[4] > t)) return;
+    const row = (el.getBoundingClientRect().top - o.top) * k, right = Math.max(...words.filter((v) => v[2] < row + 12 && v[4] > row - 2).map((v) => v[3]), l);
+    Object.assign(ghost.style, { left: `${(right / k + 8) / o.width * 100}%`, transform: 'none' });
   }
   function pdfCaretDraw() {
     const t0 = performance.now();
@@ -14845,7 +14853,7 @@
       // those a background load still fetches too: a check on a part of what a package needs tells nothing
       const ids = unlanded(wanted_(named(texts), k, true));
       // the check may have run before the files were there: it runs again, the server sees them at once
-      if (ids.length && await fetchPackages(ids)) await recheck();
+      if (ids.length && await land(ids)) await recheck();
     }).catch(() => {});
   }
 

@@ -684,3 +684,40 @@ test('the text area is the page\'s, whatever its lines are', () => {
   assert.deepEqual(round(E.textBlock([...items, foot])), { l: 217, r: 478, t: 127, d: 702.6 });
   assert.equal(E.textBlock([]), null);
 });
+
+// Intuition: LaTeX typed by hand in the PDF is the LaTeX meant. Pins what testers typed on 2026-12-19: `\(y\) by hand` kept
+// the words in the formula, `\href{u}{t}` escaped its second argument, and `$$x$$` set plain text between two empty formulas.
+test('a formula and a command typed by hand', () => {
+  const E = self.satexPdfEdit, body = '\\begin{document}\nSome words here.\n\\end{document}\n';
+  const type = (keys, o = {}) => {
+    let t = body, at = t.indexOf(' here'), fresh = null;
+    for (const c of keys) {
+      const e = E.key(t, at, c, { smart: true, ...o, fresh });
+      assert.ok(Array.isArray(e), `${c} refused: ${e}`);
+      const [a, b, s, step] = e;
+      fresh = E.grow(fresh, a, b, s.length); t = t.slice(0, a) + s + t.slice(b); at = a + step;
+    }
+    return t.slice(t.indexOf('words') + 5, t.indexOf(' here'));
+  };
+  for (const [keys, want] of [
+    [' \\(y\\) by hand', ' \\(y\\) by hand'], [' \\[ z=1 \\] after', ' \\[ z=1 \\] after'], [' \\(a+b\\)', ' \\(a+b\\)'], [' \\(x_2\\) so', ' \\(x_{2}\\) so'],
+    [' \\textcolor{red}{word} and', ' \\textcolor{red}{word} and'], [' \\href{http://a.b}{link}.', ' \\href{http://a.b}{link}.'],
+    [' $$x+y$$ end', ' \\[x+y\\] end'], [' $x$ end', ' \\(x\\) end'], [' a {b}', ' a \\{b\\}'], [' \\% {b}', ' \\% \\{b\\}'],
+  ]) assert.equal(type(keys), want, keys);
+  assert.equal(type(' $$x$$ end', { inline: '$' }), ' \\[x\\] end');
+});
+
+// Intuition: a new paragraph in a list is not indented and stands closer than on the page. Pins the preview's jump when
+// the build landed (tester, 2026-12-19).
+test('a new paragraph in a list takes the list\'s indent and gap', () => {
+  const PE = self.satexPdfEdit, t = 'a\n\\begin{itemize}\n\\item one\n\\begin{enumerate}\n\\item two\n\\begin{tabular}{l}x\\end{tabular}\n\\end{enumerate}\n\\end{itemize}\nb', at = (w) => PE.listPar(t, t.indexOf(w));
+  assert.deepEqual(['a', 'one', 'two', 'x', 'b'].map(at), [null, [0, 0.4], [0, 0.2], null, null]);
+});
+// Intuition: the page's script calls the modules through globals no check follows, so a helper left out of a module's
+// list fails only when a person types. Pins `PE.listPar is not a function` (2026-12-19).
+test('every helper the page calls on the PDF editing module is there', () => {
+  const PE = self.satexPdfEdit, page = readFileSync(new URL('playground.js', SITE), 'utf8');
+  const called = new Set([...page.matchAll(/\bPE\.(\w+)/g)].map((m) => m[1]));
+  assert.ok(called.size > 20, `${called.size} helpers found`);
+  assert.deepEqual([...called].filter((n) => !(n in PE)), []);
+});
