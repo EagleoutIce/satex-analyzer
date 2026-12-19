@@ -4592,6 +4592,39 @@ fn color_plugin_with_xcolor() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Intuition: the picker changes the color and nothing else. On a definition it rewrites model and spec, never the name
+/// (every use would point at an undefined color), and at a use the text the color applies to stays. Pins
+/// `\definecolor[rgb]{…}{}{}` and `\textcolor[rgb]{…}{}`, both written by an Apply of 2026-12-19.
+#[test]
+fn color_plugin_keeps_what_it_does_not_change() {
+    let text = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{brand}{rgb}{0,0.5,0.5}\n\\colorlet{soft}{brand!40}\n\\begin{document}\n\\textcolor{brand}{words}\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("color-keeps", text, &[]);
+    let mut view = |line: usize, name: &str| {
+        at(&mut server, &uri, "satex/view", line as u32, col(text, line, name, 1))[0]["sections"][0].clone()
+    };
+    let (def, let_, used) = (view(2, "brand"), view(3, "soft"), view(5, "brand"));
+    // a definition: the name is no place for another color's name
+    assert!(def["pick"].is_null() && let_["pick"].is_null() && !used["pick"].is_null(), "{def} {let_} {used}");
+    // `\colorlet`'s value is an expression: nothing to write `{model}{spec}` into
+    assert!(let_["apply"].is_null(), "{let_}");
+    let mut write = |mut node: Value, first: usize| {
+        (node["args"][first]["text"], node["args"][first + 1]["text"]) = (json!("HTML"), json!("FF0000"));
+        let id = server.request(
+            "satex/dialogApply",
+            json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "nodes": [node] }),
+        );
+        let out = server.response(id)["result"].clone();
+        applied(text, &uri, &json!({ "changes": { &uri: out["edits"] } }), &[])
+    };
+    let defined = write(def["apply"]["nodes"]["def"].clone(), 2);
+    assert_eq!(defined, text.replace("{rgb}{0,0.5,0.5}", "{HTML}{FF0000}"));
+    let own = used["apply"]["nodes"]["own"].clone();
+    assert_eq!(own["args"][2]["text"], "words", "the view keeps it: {own}");
+    assert_eq!(write(own, 0), text.replace("\\textcolor{brand}", "\\textcolor[HTML]{FF0000}"));
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// A `\definecolor`'s spec converts to another model. Red: the name a `\definecolor` defines
 /// has no color type at the cursor yet (no slot, no use), so no plugin triggers there.
 #[test]

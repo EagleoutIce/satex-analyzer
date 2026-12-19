@@ -86,7 +86,9 @@ impl TypePlugin for Color {
         let defined = palette(cx.analysis, cx.path, cx.pos);
         let models: Vec<&str> =
             if x { vec!["HTML", "rgb", "RGB", "cmyk", "gray", "hsb"] } else { vec!["rgb", "cmyk", "gray"] };
-        let writes = slot.map(|r| writes(cx, r));
+        let writes = slot.and_then(|r| writes(cx, r));
+        // a definition's name is no place to write another color's name: that renames the color
+        let pick = slot.filter(|_| !at_definition(cx));
         let sections = vec![json!({
             "kind": "color",
             "name": name,
@@ -95,7 +97,7 @@ impl TypePlugin for Color {
             // xcolor reads `a!40!b` in a name's place
             "expressions": x,
             "defined": defined,
-            "pick": slot,
+            "pick": pick,
             "apply": writes,
         })];
         Some(json!({ "title": format!("Edit colour {name}"), "sections": sections }))
@@ -153,13 +155,23 @@ fn slot(cx: &Cx, hit: &Hit) -> Option<Range> {
 /// What writing a color into `slot` takes, as snapshots the view fills and the printer writes:
 /// `name`, the slot's text; with xcolor, `own`, the xcolor command whose first argument the slot
 /// is (its `[model]` and `{spec}`); else `define`, a `\definecolor{name}{model}{spec}` before
-/// `\begin{document}` (xcolor loaded when the run defines none) and `name`, the fresh name.
-fn writes(cx: &Cx, slot: Range) -> Json {
+/// `\begin{document}` (xcolor loaded when the run defines none) and `name`, the fresh name. On the
+/// name a `\definecolor` defines, `def`, that command: its `{model}{spec}` are rewritten. `None`
+/// on a name another command defines (`\colorlet`), whose value is no model and spec.
+fn writes(cx: &Cx, slot: Range) -> Option<Json> {
     let doc = cx.doc;
     let (from, to) = (doc.offset(to_pos(doc, slot.start)), doc.offset(to_pos(doc, slot.end)));
     let name = from.zip(to).map(|(a, b)| snapshot::text(doc, a, b));
     let x = xcolor(cx.analysis);
     let place = cx.at.place.as_ref();
+    if at_definition(cx) {
+        let def = place.filter(|p| matches!(p.cmd.as_str(), "definecolor" | "providecolor"));
+        let def = def.and_then(|p| snapshot::read(doc, doc.offset(p.at)?, &[], true));
+        // `[type]{name}{model}{spec}`
+        let def = def.filter(|n| n.args.len() == 4 && n.args[1..].iter().all(|a| a.open == '{'))?;
+        let name = def.args[1].text.trim();
+        return Some(json!({ "title": format!("Change {name}"), "name": name, "nodes": { "name": name, "def": def } }));
+    }
     let own = place.filter(|p| p.open == '{' && p.nth() == 0 && x && by_color_package(cx.analysis, &p.cmd));
     // the command with its `[model]` as text, its `{spec}` the slot's group, closing right after it
     let own = own.and_then(|p| doc.offset(p.at)).and_then(|at| {
@@ -168,7 +180,7 @@ fn writes(cx: &Cx, slot: Range) -> Json {
         (n.args.get(1)?.inner.map(|(_, e)| at + e) == to).then_some(n)
     });
     if let Some(own) = own {
-        return json!({ "title": "Write here", "nodes": { "name": name, "own": own } });
+        return Some(json!({ "title": "Write here", "nodes": { "name": name, "own": own } }));
     }
     let fresh = fresh_name(cx.analysis, &cx.cfg().color.name);
     let at = preamble_end(doc).map(|line| Position { line, character: 0 });
@@ -176,7 +188,16 @@ fn writes(cx: &Cx, slot: Range) -> Json {
         package: Some(Package { name: "xcolor".into(), options: String::new() }),
         ..Node::call("definecolor", &["", "", ""], at)
     });
-    json!({ "title": format!("Define {fresh}"), "name": fresh, "nodes": { "name": name, "define": define } })
+    Some(json!({ "title": format!("Define {fresh}"), "name": fresh, "nodes": { "name": name, "define": define } }))
+}
+
+/// Whether the cursor is on the name a color command defines.
+fn at_definition(cx: &Cx) -> bool {
+    cx.at.place.as_ref().is_some_and(|p| {
+        p.open == '{'
+            && p.nth() == 0
+            && matches!(p.cmd.as_str(), "definecolor" | "providecolor" | "xdefinecolor" | "colorlet")
+    })
 }
 
 /// The LSP line of `\begin{document}`, where a definition goes before.
@@ -428,7 +449,7 @@ pub(super) fn presentations(
     let cx = super::Cx { analysis, doc, path, pos, at: &at };
     let Some(hit) = at.hits.iter().find(|h| Color.wants(h)) else { return Vec::new() };
     let Some(slot) = slot(&cx, hit) else { return Vec::new() };
-    let w = writes(&cx, slot);
+    let Some(w) = writes(&cx, slot) else { return Vec::new() };
     let rgb = [color.red, color.green, color.blue].map(f64::from);
     let (model, spec) = specs(rgb, xcolor(analysis)).into_iter().next().unwrap_or_default();
     // the snapshots filled as the picker fills them: the command's, else a definition and the name
@@ -438,7 +459,12 @@ pub(super) fn presentations(
         Some(n)
     };
     let name = w["name"].as_str().unwrap_or_default();
-    let nodes = match node("own", &[model, &spec]) {
+    let def = || {
+        let mut n: Node = serde_json::from_value(w["nodes"]["def"].clone()).ok()?;
+        n.args.iter_mut().skip(2).zip([model, &spec]).for_each(|(a, t)| a.text = t.to_string());
+        Some(n)
+    };
+    let nodes = match node("own", &[model, &spec]).or_else(def) {
         Some(own) => vec![own],
         None => vec![node("define", &[name, model, &spec]), node("name", &[]).map(|n| Node { body: name.into(), ..n })]
             .into_iter()

@@ -1652,6 +1652,8 @@
         return Object.assign(document.createElement('span'), { className: 'cm-wmark' + (more ? ' cm-wmark-more' : ''), innerHTML: icon, title: this.items.map((x) => MANAGERS.has(x.kind) ? `Open the ${x.kind}` : x.title).join('\n') + (more ? '\nclick: choose' : '') });
       }
     }
+    /** The color name, expression or spec written at `from`. */
+    const colorAt = (doc, from) => /^[^{}[\];=\\]*/.exec(doc.sliceString(from, doc.lineAt(from).to))[0].trim();
     /** The widgets per line: `{kind, title, key, open}` from the lenses and the color swatches. */
     let widgetMemo = [null, null, null];
     const widgetsOf = (s) => {
@@ -1663,7 +1665,7 @@
         const kind = c.command === 'satex.openView' ? c.arguments[2] : /table/i.test(c.title) ? 'table' : /placement/i.test(c.title) ? 'float' : 'image';
         add(from, { kind, title: c.title.replace('…', ''), key: `${kind}:${c.title}`, open: () => c.command === 'satex.openView' ? openViews(c.arguments[1], c.arguments[2]) : openDialog(c.arguments?.[0]?.position ?? { line, character: 0 }) });
       });
-      s.field(swatchField).between(0, s.doc.length, (from, _, d) => d.spec.widget && add(from, { kind: 'color', css: d.spec.widget.css, title: `Pick color ${d.spec.widget.css}`, key: `color:${from}`, open: (v) => openViews(position(v.state.doc, from), 'color') }));
+      s.field(swatchField).between(0, s.doc.length, (from, _, d) => d.spec.widget && add(from, { kind: 'color', css: d.spec.widget.css, from, to: from + colorAt(s.doc, from).length, title: `Edit colour ${colorAt(s.doc, from)}`, key: `color:${from}`, open: (v) => openViews(position(v.state.doc, from), 'color') }));
       const set = st.RangeSet.of([...lines].sort((a, b) => a[0] - b[0]).map(([n, items]) => new WidgetMark(items).range(s.doc.line(n).from)));
       widgetMemo = [s.field(lensField), s.field(swatchField), set];
       return set;
@@ -1906,8 +1908,11 @@
     const leftStates = new Map();
     let shownKey = '', textOf = { doc: null, text: '' };
     return {
-      /** The widgets of a 0-based line: `[{title, open}]`. */
-      lineWidgets: (n) => widgetsAt(ev.state, ev.state.doc.line(n + 1).from).map((x) => ({ title: x.title, open: () => x.open(ev) })),
+      /** The widgets of a 0-based line, of its colors the one at character `ch` where one stands there: `[{title, open}]`. */
+      lineWidgets: (n, ch) => {
+        const line = ev.state.doc.line(n + 1), all = widgetsAt(ev.state, line.from), at = line.from + ch, here = all.find((x) => x.kind === 'color' && x.from <= at && at <= x.to);
+        return all.filter((x) => !here || x.kind !== 'color' || x === here).map((x) => ({ title: x.title, open: () => x.open(ev) }));
+      },
       prefs: () => { ev.dispatch({ effects: prefs.reconfigure(prefsOf()) }); scheme(); },
       // one string per document state (CodeMirror's is immutable): the page asks for the text dozens of times per key
       text: () => { const d = doc(); if (textOf.doc !== d) textOf = { doc: d, text: d.toString() }; return textOf.text; },
@@ -3701,7 +3706,7 @@
    * menu opened without them, so they stand at its end: no row moves away from the pointer. */
   function menuItems(x, y, w, p, answers, late) {
     // each widget the line offers (the gutter mark's choices): the worker names the same dialogs, said once
-    const widgets = editor.lineWidgets(p.line).map((x) => [`${x.title}…`, '', x.open]);
+    const widgets = editor.lineWidgets(p.line, p.character).map((x) => [`${x.title}…`, '', x.open]);
     const told = (answers?.[1] ?? []).filter((r) => !widgets.some((x) => x[0] === r[0]));
     const [renamable, rows] = late || !answers ? [false, []] : [answers[0], told];
     const found = findingsAt(p.line, p.character).map(([d]) => d);

@@ -667,9 +667,10 @@ const satexViews = (() => {
           const same = model === 'name' ? closest(rgb(), s.defined) : named();
           if (same && s.pick) return same.name === s.name ? ctx.apply([]) : writeName(same.name);
           // the snapshots filled: the command's `[model]{spec}`, else a definition and its name in place
-          const { own, define } = s.apply.nodes, spec = SPEC[model](rgb());
-          const args = (n: Rec, texts: Rec) => ({ ...n, args: n.args.map((a: Rec, i: number) => ({ ...a, text: texts[i] })) });
-          print(own ? [args(own, [model, spec])] : [args(define, [s.apply.name, model, spec]), { ...s.apply.nodes.name, body: s.apply.name }]);
+          const { own, define, def } = s.apply.nodes, spec = SPEC[model](rgb());
+          // an argument with no new text (`\textcolor`'s body, a definition's name) stays
+          const args = (n: Rec, texts: Rec) => ({ ...n, args: n.args.map((a: Rec, i: number) => ({ ...a, text: texts[i] ?? a.text })) });
+          print(def ? [args(def, { 2: model, 3: spec })] : own ? [args(own, [model, spec])] : [args(define, [s.apply.name, model, spec]), { ...s.apply.nodes.name, body: s.apply.name }]);
         };
         foot = footer(box, ctx, { status: said, apply: writeIt, H: hist, tools: true }).el;
       }
@@ -701,7 +702,7 @@ const satexViews = (() => {
         }));
         const w = foot.querySelector('.tv-primary');
         const same = !expr && s.pick && (model === 'name' ? closest(c, s.defined) : named());
-        if (w) w.textContent = expr ? `Write ${expr}` : same ? (same.name === s.name ? `Keep ${s.name}` : `Write ${same.name}`) : s.apply.edits.length > 1 ? `Define ${s.apply.name} as ${model} ${SPEC[model](c)}` : `Write [${model}]{${SPEC[model](c)}}`;
+        if (w) w.textContent = expr ? `Write ${expr}` : same ? (same.name === s.name ? `Keep ${s.name}` : `Write ${same.name}`) : s.apply.nodes.define ? `Define ${s.apply.name} as ${model} ${SPEC[model](c)}` : `Write [${model}]{${SPEC[model](c)}}`;
       }
       draw();
       return box;

@@ -312,7 +312,7 @@ declare global {
     }
     return c;
   }
-  /** A `\definecolor` spec as rgb: models HTML, rgb, RGB, gray, cmy(k). */
+  /** A `\definecolor` spec as rgb: models HTML, rgb, RGB, gray, cmy(k), hsb. */
   function spec(model: string, v: string): number[] | null {
     const n = v.split(',').map((x) => +x.trim());
     if (model === 'HTML' && /^[0-9A-Fa-f]{6}$/.test(v.trim())) return rgb(`#${v.trim()}`);
@@ -320,6 +320,7 @@ declare global {
     if (model === 'RGB' && n.length === 3) return n.map((x) => x / 255);
     if (model === 'gray' && n.length === 1) return [n[0]!, n[0]!, n[0]!];
     if (model === 'cmyk' && n.length === 4) return n.slice(0, 3).map((x) => (1 - x) * (1 - n[3]!));
+    if (model === 'hsb' && n.length === 3) return [5, 3, 1].map((i) => { const k = (i + n[0]! * 6) % 6; return n[2]! * (1 - n[1]! * Math.max(0, Math.min(k, 4 - k, 1))); });
     if (model === 'cmy' && n.length === 3) return n.map((x) => 1 - x);
     return null;
   }

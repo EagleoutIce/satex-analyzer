@@ -137,8 +137,8 @@ test('libraries, colors, mixes, cuts', () => {
   assert.ok('edit' in PA.libEdit(commented, commented, [], 'shapes.arrows'), 'a comment loads nothing');
   assert.deepEqual(PA.libEdit('\\section{A}\n', doc + '\\section{A}', [], 'shapes.symbols'), { line: '\\usetikzlibrary{shapes.symbols}' }, 'chapter.tex: the line to add');
   assert.ok(!('have' in PA.libEdit(doc, doc, [], 'arrows')), 'arrows is not arrows.meta');
-  const c = PA.colors('\\definecolor{accent}{HTML}{0B3D91}\n\\colorlet{soft}{accent!20}\n\\definecolor{g}{rgb}{0,0.5,0}', null);
-  assert.deepEqual(c.doc, [['accent', '#0b3d91'], ['soft', '#ced8e9'], ['g', '#008000']]);
+  const c = PA.colors('\\definecolor{accent}{HTML}{0B3D91}\n\\colorlet{soft}{accent!20}\n\\definecolor{g}{rgb}{0,0.5,0}\n\\definecolor{h}{hsb}{0.6,0.8,0.9}', null);
+  assert.deepEqual(c.doc, [['accent', '#0b3d91'], ['soft', '#ced8e9'], ['g', '#008000'], ['h', '#2e77e6']]);
   assert.ok(c.base.some(([n]) => n === 'red') && !c.more.length, 'xcolor\'s base colors without the run');
   const f = PA.colors('', { colors: [{ name: 'red', hex: '#ff0000' }, { name: 'Maroon', hex: '#af3235' }] });
   assert.deepEqual([f.base, f.more], [[['red', '#ff0000']], [['Maroon', '#af3235']]], 'the run\'s colors');
