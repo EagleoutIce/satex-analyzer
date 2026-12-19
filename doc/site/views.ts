@@ -2863,14 +2863,20 @@ const satexViews = (() => {
       };
       svg.replaceChildren(...out);
     }
-    /** The selected node's toolbar beside it over the canvas (left of it at the canvas' right edge); none while an edge or line is selected. */
+    /** The selected node's toolbar over the canvas: above, below, right or left of it, the first place that covers no other
+     * node; none while an edge or line is selected. */
     function placeBar() {
       const g = svg.querySelector('.tv-node.on');
       bar.hidden = !g || edge != null || line != null;
       if (bar.hidden || !stage.isConnected) return;
-      const r = g!.getBoundingClientRect(), box = stage.getBoundingClientRect(), right = r.right - box.left + 4;
-      bar.style.left = `${right + bar.offsetWidth > box.width ? Math.max(0, r.left - box.left - 4 - bar.offsetWidth) : right}px`;
-      bar.style.top = `${r.top - box.top + r.height / 2}px`;
+      const r = g!.getBoundingClientRect(), box = stage.getBoundingClientRect(), w = bar.offsetWidth, h = bar.offsetHeight;
+      const others = [...svg.querySelectorAll('.tv-node:not(.on)')].map((o) => o.getBoundingClientRect());
+      const x = Math.max(box.left, Math.min(r.left + r.width / 2 - w / 2, box.right - w)), y = r.top + r.height / 2 - h / 2;
+      const places = [[x, r.top - h - 4], [x, r.bottom + 4], [r.right + 4, y], [r.left - w - 4, y]].filter(([a, b]) => a! >= box.left && a! + w <= box.right && b! >= box.top && b! + h <= box.bottom);
+      const covered = ([a, b]: number[]) => others.filter((o) => o.left < a! + w && o.right > a! && o.top < b! + h && o.bottom > b!).length;
+      const [a, b] = places.sort((p, q) => covered(p) - covered(q))[0] ?? [x, r.bottom + 4];
+      bar.style.left = `${a! - box.left}px`;
+      bar.style.top = `${b! - box.top}px`;
     }
     function draw() {
       drawTree();
@@ -3873,7 +3879,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
 .tv-mermaid summary { cursor: pointer; font-size: .82rem; color: var(--tv-muted); } .tv-mermaid textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; margin: .4rem 0; }
 .tv-tree-edge { stroke: currentColor; stroke-width: .02; } .tv-tree-link path:not(.tv-hit) { stroke-dasharray: .08 .05; } .tv-edge text.tv-edge-label { font: .22px var(--serif, Georgia, serif); }
 .tv-forest-stage { position: relative; } .tv-forest-stage > .tv-canvas { display: block; height: clamp(8rem, 30vh, 22rem); }
-.tv-forest-bar { position: absolute; transform: translateY(-50%); display: flex; gap: 2px; padding: 2px; z-index: 2; background: var(--tv-bg); border: 1px solid var(--tv-border); border-radius: 6px; box-shadow: 0 2px 6px rgb(0 0 0 / .18); }
+.tv-forest-bar { position: absolute; display: flex; gap: 2px; padding: 2px; z-index: 2; background: var(--tv-bg); border: 1px solid var(--tv-border); border-radius: 6px; box-shadow: 0 2px 6px rgb(0 0 0 / .18); }
 .tv-forest-bar[hidden] { display: none; } .tv-forest-bar .tv-tool { min-width: 1.6rem; height: 1.5rem; padding: 0 .3rem; font-size: .8rem; line-height: 1; border: 0; border-radius: 4px; background: transparent; color: var(--tv-fg); cursor: pointer; }
 .tv-forest-bar .tv-tool:hover:not(:disabled), .tv-forest-bar .tv-tool:focus-visible { background: color-mix(in srgb, var(--tv-accent) 18%, transparent); } .tv-forest-bar .tv-tool:disabled { opacity: .4; cursor: default; } .tv-node.dirty rect { stroke: var(--tv-accent); }
 .tv-forest { height: auto; grid-template-rows: none; }
