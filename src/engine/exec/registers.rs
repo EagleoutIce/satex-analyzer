@@ -15,6 +15,18 @@ impl Machine<'_> {
         if (0..=self.max_register()).contains(&index) { vec![index] } else { vec![0] }
     }
 
+    /// The register a scanned number names. tex.web § 433: past the last it is "Bad register code",
+    /// and register zero is used.
+    pub(super) fn register_number(&mut self, n: i64, span: Span) -> i64 {
+        let most = self.max_register();
+        if (0..=most).contains(&n) {
+            return n;
+        }
+        let text = format!("bad register code ({n}), which must be between 0 and {most}. 0 is used");
+        self.diagnose(Severity::Warning, "bad-register-code", span, text);
+        0
+    }
+
     /// The one register a scanned number names, when it names only one.
     pub(super) fn one_register(&mut self, kind: RegKind, index: i64) -> Option<Sym> {
         (0..=self.max_register()).contains(&index).then(|| self.register_sym(kind, index))
@@ -613,18 +625,10 @@ impl Machine<'_> {
         self.abs_exact = None;
         self.abs_from = None;
         let target = match index {
-            Some(n) if self.one_register(kind, n).is_none() => {
-                // tex.web § 433: "Bad register code", register zero is used.
-                let most = self.max_register();
-                self.diagnose(
-                    Severity::Warning,
-                    "bad-register-code",
-                    span,
-                    format!("bad register code ({n}), which must be between 0 and {most}. 0 is used"),
-                );
-                Some(self.register_sym(kind, 0))
+            Some(n) => {
+                let n = self.register_number(n, span);
+                self.one_register(kind, n)
             }
-            Some(n) => self.one_register(kind, n),
             None => None,
         };
         let spread = spread.flatten();
@@ -823,11 +827,8 @@ impl Machine<'_> {
             self.abs = None;
             self.abs_exact = None;
             self.abs_from = None;
+            let index = index.map(|n| self.register_number(n, token.span));
             let target = index.and_then(|n| self.one_register(kind, n));
-            let spread = match index {
-                Some(n) if target.is_none() => Some(vec![Num::range(n.min(0), n.max(0))]),
-                _ => spread,
-            };
             return Some((target, target, kind, spread));
         }
         let sym = self.read_cs()?;

@@ -727,12 +727,9 @@ impl Machine<'_> {
         let found = loop {
             match self.pass_outer(false, span, base) {
                 // tex.web § 500: "Extra \or", and the skip goes on.
-                Some((Primitive::Or, mark)) => self.diagnose(
-                    Severity::Warning,
-                    "extra-else",
-                    mark,
-                    "\\or in a conditional that is no \\ifcase".into(),
-                ),
+                Some((Primitive::Or, mark)) => {
+                    self.diagnose(Severity::Warning, "extra-else", mark, "Extra \\or".into())
+                }
                 found => break found,
             }
         };
@@ -1020,7 +1017,7 @@ impl Machine<'_> {
             Some(CondLimit::Or) | None => false,
         };
         if extra {
-            self.diagnose(Severity::Warning, "extra-else", span, "\\else or \\or after the arm it may end".into());
+            self.diagnose(Severity::Warning, "extra-else", span, format!("Extra \\{}", if or { "or" } else { "else" }));
             return;
         }
         if let Some(frame) = self.conds.last() {
@@ -1029,7 +1026,12 @@ impl Machine<'_> {
         match Rc::make_mut(&mut self.conds).last_mut() {
             None => {
                 // tex.web § 510: "Extra \else", ignored.
-                self.diagnose(Severity::Warning, "extra-else", span, "\\else or \\or outside a conditional".into())
+                self.diagnose(
+                    Severity::Warning,
+                    "extra-else",
+                    span,
+                    format!("Extra \\{}", if or { "or" } else { "else" }),
+                )
             }
             Some(frame) => {
                 let at = frame.at;

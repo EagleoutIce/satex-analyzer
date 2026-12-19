@@ -832,3 +832,44 @@ fn capitalized(message: &str) -> String {
     }
     text
 }
+
+#[cfg(test)]
+mod tests {
+    /// Intuition: an engine error reaches the user only when its kind is registered, as TeX's own
+    /// or as satex's. A kind in no list is raised and never shown. Pins "Bad register code",
+    /// "Missing ) inserted" and a missing font, all found by the run and all dropped.
+    #[test]
+    fn every_warning_the_run_raises_has_a_registered_kind() {
+        use crate::analysis::machine::{ENGINE_ERRORS, ENGINE_WARNINGS, TEX_ERRORS};
+        // satex's own, each with a rule or a note that reads it
+        let own = [
+            "argument-ends-in-unknown",
+            "missing-end",
+            "no-format",
+            "preload-unreadable",
+            "stalled-line-skipped",
+            "too-many-errors",
+        ];
+        let raised = regex::Regex::new(r#"Severity::Warning,\s*"([a-z-]+)""#).unwrap();
+        let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let (mut seen, mut lost) = (0, Vec::new());
+        while let Some(folder) = folders.pop() {
+            for path in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for kind in raised.captures_iter(&text).map(|c| c[1].to_string()) {
+                    seen += 1;
+                    let known = TEX_ERRORS.iter().any(|(k, _)| *k == kind)
+                        || [&ENGINE_ERRORS[..], &ENGINE_WARNINGS[..], &own[..]].iter().any(|l| l.contains(&&*kind));
+                    if !known {
+                        lost.push(format!("{}: {kind}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(seen > 20 && lost.is_empty(), "{seen} seen, in no list: {lost:#?}");
+    }
+}

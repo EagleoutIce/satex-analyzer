@@ -7,6 +7,7 @@ impl Machine<'_> {
         self.abs = None;
         self.abs_exact = None;
         let code = self.scan_number();
+        let code = self.char_num(code, span);
         let parts = self.take_index();
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
@@ -252,6 +253,15 @@ impl Machine<'_> {
         self.abs_exact = None;
         let cat = self.scan_number();
         let cat_abs = self.abs.take();
+        // tex.web § 1232, as for the other codes ([`Machine::assign_char_code`])
+        let cat = cat.map(|n| match (0..=15).contains(&n) {
+            true => n,
+            false => {
+                let text = format!("invalid code ({n}) for \\catcode, which takes at most 15. 0 is used");
+                self.diagnose(Severity::Warning, "invalid-code", span, text);
+                0
+            }
+        });
         self.abs_exact = None;
         let catcode = cat.and_then(|n| Catcode::from_u8(n as u8));
         // A cut dropped the text the operands stood in: the assignment is the

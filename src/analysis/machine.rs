@@ -4170,7 +4170,8 @@ pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 17] = [
     ("extra-alignment-tab", Some("Extra alignment tab has been changed to \\cr")),
     ("misplaced-tab", Some("Misplaced alignment tab character &")),
     ("extra-endcsname", Some("Extra \\endcsname")),
-    ("extra-else", Some("Extra \\else")),
+    // tex.web § 510: the message names the token
+    ("extra-else", None),
     ("extra-fi", Some("Extra \\fi")),
     ("too-many-braces", Some("Too many }'s")),
     ("script-outside-math", Some("Missing $ inserted")),
@@ -4219,7 +4220,7 @@ const ENGINE_WARNINGS: [&str; 8] = [
 /// raised like [`TEX_ERRORS`] where the path is TeX's, a note otherwise.
 /// The arithmetic ones (tex.web §§ 445, 448, 1236, 1240 and e-TeX's
 /// expressions) leave the limit, or the register as it was.
-const ENGINE_ERRORS: [&str; 17] = [
+const ENGINE_ERRORS: [&str; 20] = [
     // tex.web § 484: "*** (cannot \read from terminal in nonstop modes)"
     "terminal-read-fatal",
     // tex.web § 336: "Incomplete \if...", "Forbidden control sequence found"
@@ -4239,6 +4240,12 @@ const ENGINE_ERRORS: [&str; 17] = [
     "capacity-exceeded",
     "illegal-in-mode",
     "invalid-code",
+    // tex.web §§ 433-437: "Bad register code", "Bad number", "Bad mathchar"
+    "bad-register-code",
+    // etex.ch: "Missing ) inserted for expression"
+    "missing-paren",
+    // tex.web § 561
+    "font-not-loadable",
     "misnumbered-parameter",
     // tex.web § 428 and e-TeX's `\unless`: "You can't use `...' after \the"
     "misused-command",
@@ -4794,8 +4801,7 @@ fn read_out(f: &Frame) -> bool {
     }
 }
 
-/// The name of a source read from no file.
-pub(crate) const NO_FILE: &str = "<input>";
+pub(crate) use crate::project::overlay::NO_FILE;
 /// The macros being expanded, outermost first, each with its call's vertex.
 type Calls = Rc<Vec<(Sym, NodeId)>>;
 /// The document made for a package or class analyzed alone (`load.alone`).

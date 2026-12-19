@@ -4189,3 +4189,29 @@ fn typeset_unknown_digits_keep_the_box_width_bounded() {
     assert!(!raised("wide") && !raised("narrow"), "the width lies in 5pt..26pt: {found:?}");
     assert!(raised("five") && raised("one"), "five digits and one digit both happen: {found:?}");
 }
+
+/// tex.web checks each code, register and stream number and goes on with 0: the run reports the
+/// same error, whichever command read the number. Pins "Bad register code", a `\catcode` above 15,
+/// an `\uccode` of no character and the `\or` named `\else`, none of them shown before.
+#[test]
+fn a_number_out_of_its_range_is_tex_s_error() {
+    for (text, error) in [
+        (r"\count32768=1 ", "Bad register code (32768)"),
+        (r"\skip-1=1pt ", "Bad register code (-1)"),
+        (r"\advance\count32768 by 1 ", "Bad register code (32768)"),
+        (r"\chardef\a=256 ", "Bad character code (256)"),
+        ("\\mathchardef\\a=\"8001 ", "Bad mathchar (32769)"),
+        (r"\catcode`a=99 ", "Invalid code (99)"),
+        (r"\lccode`a=300 ", "Invalid code (300)"),
+        (r"\uccode300=1 ", "Bad character code (300)"),
+        (r"\closein16 ", "Bad number (16)"),
+        (r"\count1=\numexpr(1+2\relax", "Missing ) inserted for expression"),
+        (r"\iftrue\or\fi", "Extra \\or"),
+        (r"\iffalse\else\else\fi", "Extra \\else"),
+        (r"\or", "Extra \\or"),
+    ] {
+        let analysis = analyze(text);
+        let raised: Vec<_> = analysis.facts.raised.iter().map(|r| r.text.as_str()).collect();
+        assert!(raised.iter().any(|r| r.starts_with(error)), "{text}: {raised:?}");
+    }
+}

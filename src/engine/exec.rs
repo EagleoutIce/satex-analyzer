@@ -165,6 +165,10 @@ impl Machine<'_> {
     fn scan_stream(&mut self, by: Sym, span: Span) -> Option<i64> {
         self.abs_from = None;
         if let Some(n) = self.scan_number() {
+            if four_bit(n) != n {
+                let text = format!("Bad number ({n}), which must be between 0 and 15. 0 is used");
+                self.diagnose(Severity::Warning, "bad-register-code", span, text);
+            }
             return Some(four_bit(n));
         }
         let from = self.abs_from.take();
