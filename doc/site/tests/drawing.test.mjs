@@ -282,7 +282,20 @@ test("the canvas's model beyond nodes and arrows (views.js `drawing`)", async ()
   // scaled: the text's coordinates written back as they were
   const sc = D.parse('\n  \\node (a) at (1,2) {A};\n');
   Object.assign(sc.items[0], { x: 3, y: 4, dirty: true });
-  assert.equal(D.emit(sc, 2), '\n  \\node (a) at (1.5,2) {A};\n');
+  assert.equal(D.emit(sc, D.picXf(D.picOptions('scale=2').list)), '\n  \\node (a) at (1.5,2) {A};\n');
+  // a turned or stretched picture: a drag's canvas place is written back through the inverse of rotate, xscale, yscale, x, y
+  // (the picture-level keys were once ignored, so a drag wrote the canvas coordinates as text coordinates)
+  const back = (opts, x, y) => { const n = D.parse('\n  \\node (a) at (0,0) {A};\n'); Object.assign(n.items[0], { x, y, dirty: true }); return D.emit(n, D.picXf(D.picOptions(opts).list)); };
+  assert.equal(back('rotate=90', 0, 1), '\n  \\node (a) at (1,0) {A};\n');
+  assert.equal(back('xscale=2', 3, 4), '\n  \\node (a) at (1.5,4) {A};\n');
+  assert.equal(back('yscale=-1', 3, 4), '\n  \\node (a) at (3,-4) {A};\n');
+  assert.equal(back('x=2cm, y=0.5cm', 4, 1), '\n  \\node (a) at (2,2) {A};\n');
+  // `0` on the way to `0.5` sent every node to the origin for good
+  assert.deepEqual(D.picXf(D.picOptions('scale=0').list), [1, 0, 0, 1]);
+  // TikZ scales where a matrix stands, never its own spacing: `row sep` is the distance on the canvas
+  const pair = D.parse('\n  \\node (a) at (0,0) {A};\n  \\node (b) at (1,0) {B};\n');
+  pair.items[1].x = 2;
+  assert.match(D.toMatrix(pair, pair.items, 'm', D.picXf(D.picOptions('scale=2').list)).matrix.opts.join(), /column sep=\{2cm,between origins\}/);
 });
 test("drawing 2", async () => {
   const D = self.satexViews.drawing;

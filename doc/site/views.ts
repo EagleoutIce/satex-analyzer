@@ -923,18 +923,38 @@ const satexViews = (() => {
     }
     return { items, tail: body.slice(from) };
   }
-  // `at` only where the text had one or a drag put one: a relative node stays relative; `k` the picture's scale
-  const nodeText = (n: Item, k = 1) => {
-    const at = n.place?.shift ? ` at (${n.place.of})` : n.at ? ` at (${fmt(n.x / k)},${fmt(n.y / k)})` : '';
+  /** A picture's transform as `[a, b, c, d]` (x' = ax + by, y' = cx + dy): where its text's coordinates land on the canvas. */
+  type Xf = [number, number, number, number];
+  const ID: Xf = [1, 0, 0, 1];
+  const fwd = (m: Xf, x: number, y: number): [number, number] => [m[0] * x + m[1] * y, m[2] * x + m[3] * y];
+  const back = (m: Xf, x: number, y: number): [number, number] => { const det = m[0] * m[3] - m[1] * m[2] || 1; return [(m[3] * x - m[1] * y) / det, (m[0] * y - m[2] * x) / det]; };
+  /** The picture's `scale`, `xscale`, `yscale`, `rotate` (each applies to the ones before it, as TikZ does) and `x`, `y` unit lengths. */
+  const picXf = (list: [string, string, string][]): Xf => {
+    const num = (v: string) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : null);
+    let m: Xf = ID;
+    for (const [key, v] of list) {
+      const t = num(v);
+      // 0 is a factor half typed (`0.5`): it would put every node at the origin for good
+      if (t == null || (t === 0 && key !== 'rotate') || !['scale', 'xscale', 'yscale', 'rotate'].includes(key)) continue;
+      const r = key === 'rotate' ? (t * Math.PI) / 180 : 0, o: Xf = key === 'rotate' ? [Math.cos(r), -Math.sin(r), Math.sin(r), Math.cos(r)] : [key === 'yscale' ? 1 : t, 0, 0, key === 'xscale' ? 1 : t];
+      m = [m[0] * o[0] + m[1] * o[2], m[0] * o[1] + m[1] * o[3], m[2] * o[0] + m[3] * o[2], m[2] * o[1] + m[3] * o[3]];
+    }
+    const unit = (key: string) => { const v = list.find(([k]) => k === key)?.[1]; return v && /^[-\d.]/.test(v) ? cm(v) || 1 : 1; };
+    const [ux, uy] = [unit('x'), unit('y')];
+    return [m[0] * ux, m[1] * uy, m[2] * ux, m[3] * uy];
+  };
+  // `at` only where the text had one or a drag put one: a relative node stays relative; `k` the picture's transform
+  const nodeText = (n: Item, k: Xf = ID) => {
+    const [tx, ty] = back(k, n.x, n.y), at = n.place?.shift ? ` at (${n.place.of})` : n.at ? ` at (${fmt(tx)},${fmt(ty)})` : '';
     return n.coordinate ? `\\coordinate (${n.name})${at};` : `\\node${n.opts.length ? `[${n.opts.join(', ')}]` : ''} (${n.name})${at} {${n.label}};`;
   };
   const cellText = (c: Item) => (c.opts.length || c.named ? `|${c.opts.length ? `[${c.opts.join(', ')}]` : ''}${c.named ? `${c.opts.length ? ' ' : ''}(${c.name})` : ''}| ` : '') + c.label;
-  const matrixText = (m: Item, k = 1, indent = '  ') => {
+  const matrixText = (m: Item, k: Xf = ID, indent = '  ') => {
     const cs = m.cells!, rows = Math.max(...cs.map((c) => c.row)) + 1, cols = Math.max(...cs.map((c) => c.col)) + 1;
     const grid = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => cs.find((x) => x.row === r && x.col === c && !x.deleted)));
     // a row ends at its last node: no empty cells after it
     const lines = grid.map((r) => `${indent}  ${r.slice(0, r.findLastIndex(Boolean) + 1).map((c) => (c ? cellText(c) : '')).join(' & ')} \\\\`);
-    return `\\matrix (${m.name}) [${m.opts.join(', ')}]${m.at ? ` at (${fmt(m.x / k)},${fmt(m.y / k)})` : ''} {\n${lines.join('\n')}\n${indent}};`;
+    return `\\matrix (${m.name}) [${m.opts.join(', ')}]${m.at ? ` at (${back(k, m.x, m.y).map(fmt).join(',')})` : ''} {\n${lines.join('\n')}\n${indent}};`;
   };
   const end = (name: string, at?: string) => `(${name}${at ? `.${at}` : ''})`;
   /** A bend makes a curve only on a `to` path: an arrow with one is written with `to`. */
@@ -948,7 +968,7 @@ const satexViews = (() => {
    * The body again: untouched statements as they were, edited and new ones written out. One
    * moved to another layer is written where it stood, out of its block and into one of its own.
    */
-  function emit({ items, tail }: Parsed, k = 1) {
+  function emit({ items, tail }: Parsed, k: Xf = ID) {
     const indent = items.find((i) => i.lead.includes('\n'))?.lead.split('\n').pop() ?? '  ';
     const stmt = (i: Item) => i.type === 'matrix' ? matrixText(i, k, indent) : i.type === 'node' ? nodeText(i, k) : edgeText(i);
     const text = (i: Item) => {
@@ -974,8 +994,9 @@ const satexViews = (() => {
    * The nodes in a grid as one `matrix of nodes`, centers kept: equal steps between origins, the
    * matrix anchored at its first node. Null, with why, when they are not in a grid.
    */
-  function toMatrix(state: Parsed, nodes: Item[], name: string, k = 1): { why?: string; matrix?: Item } {
+  function toMatrix(state: Parsed, nodes: Item[], name: string, k: Xf = ID): { why?: string; matrix?: Item } {
     if (nodes.length < 2) return { why: 'needs two nodes or more' };
+    if (k[1] || k[2]) return { why: 'the picture is turned' };
     if (nodes.some((n) => n.coordinate || n.cell || n.layer !== 'main' || /&|\\\\/.test(n.label))) return { why: 'only plain nodes on the main layer' };
     const axis = (vs: number[]) => {
       const u = [...new Set(vs.map((v) => +v.toFixed(3)))].sort((a, b) => a - b);
@@ -1314,7 +1335,7 @@ const satexViews = (() => {
     // the styles the picture's options define
     const picStyles = () => pic.list.flatMap(([key, v]) => { const m = key.match(STYLE_DEF); return m ? [{ name: m[1]!, body: v, key: m[0] }] : []; });
     // the picture's options as the canvas applies them
-    let style: string[], pathStyle: string[], distance: (number | null)[], k = 0, font: string, tipDefault: string, onGrid: boolean;
+    let style: string[], pathStyle: string[], distance: (number | null)[], k: Xf | null = null, font: string, tipDefault: string, onGrid: boolean;
     // the document's styles (`\tikzset{box/.style={…}}`) as edited here, each a key of a defining call's snapshot (`R.defs`)
     let docStyles: Rec[] = (R.keys ?? []).filter((x: Rec) => x.style).map((x: Rec) => ({ name: x.name, body: x.body ?? '', orig: x.body ?? '', ...x.style }));
     // a style's keys by name: the run's, the document's as edited, the picture's own
@@ -1328,16 +1349,16 @@ const satexViews = (() => {
       // the picture's own keys reach every path, as its `every path` style does
       pathStyle = expand(['every path', ...pic.list.filter(([key]) => !STYLE_DEF.test(key)).map((e) => e[2]), ...['every path/.style', 'every path/.append style'].flatMap((key) => opts(pic.get(key)))]);
       distance = apart(pic.get('node distance'));
-      const k1 = +(pic.get('scale') ?? 1) || 1;
-      // the text's coordinates stay; where they land changes with the scale
-      if (k && k1 !== k) for (const it of state.items) if (it.at && (it.type === 'node' || it.type === 'matrix')) { it.x *= k1 / k; it.y *= k1 / k; }
+      const k1 = picXf(pic.list);
+      // the text's coordinates stay; where they land changes with the transform
+      if (k && k1.some((v, i) => v !== k![i])) for (const it of state.items) if (it.at && (it.type === 'node' || it.type === 'matrix')) [it.x, it.y] = fwd(k1, ...back(k, it.x, it.y));
       k = k1;
       font = pic.get('font') ?? '';
       tipDefault = pic.get('>') || '';
       onGrid = pic.get('on grid') != null;
     };
     applyPic();
-    for (const it of state.items) if (it.at && (it.type === 'node' || it.type === 'matrix')) { it.x *= k; it.y *= k; }
+    for (const it of state.items) if (it.at && (it.type === 'node' || it.type === 'matrix')) [it.x, it.y] = fwd(k!, it.x, it.y);
     // the keys that change a node's size: not where it stands
     const lookKey = (list?: string[]) => list?.filter((o) => !placement(o) && !['xshift', 'yshift', 'node distance'].includes(kv(o)[0])).join();
     for (const it of state.items) for (const n of it.cells ?? [it]) n.orig = lookKey(n.opts);
@@ -1474,7 +1495,7 @@ const satexViews = (() => {
     matrix.type = 'button';
     matrix.title = 'Write the nodes, laid out in a grid, as one matrix of nodes';
     matrix.onclick = () => {
-      const r = toMatrix(state, own().filter((n) => !n.cell), fresh('m'), k);
+      const r = toMatrix(state, own().filter((n) => !n.cell), fresh('m'), k!);
       hint = r.why ? `Convert to matrix: ${r.why}` : `matrix (${r.matrix!.name}) made of ${r.matrix!.cells.length} nodes${(R.libraries ?? []).includes('matrix') ? '' : ', loads the matrix library'}`;
       sel = null;
       draw(true);
@@ -1582,7 +1603,7 @@ const satexViews = (() => {
         } else {
           // a node TikZ puts at the origin, unplaced: a drag gives it `at`
           it.x = snap(tx); it.y = snap(ty); it.at = true;
-          hint = `at (${fmt(it.x / k)}, ${fmt(it.y / k)})`;
+          hint = `at (${back(k!, it.x, it.y).map(fmt).join(', ')})`;
         }
         touch(n);
         draw();
@@ -1650,7 +1671,7 @@ const satexViews = (() => {
       const all = nodes(), by = new Map(all.map((n) => [n.name, n]));
       if (refit || !box) {
         const xs = all.flatMap((n) => [n.x - size(n)[0] / 2, n.x + size(n)[0] / 2]), ys = all.flatMap((n) => [n.y - size(n)[1] / 2, n.y + size(n)[1] / 2]);
-        for (const it of live()) for (const [x, y] of it.path ?? []) { xs.push(x * k); ys.push(y * k); }
+        for (const it of live()) for (const [x, y] of it.path ?? []) { const [px, py] = fwd(k!, x, y); xs.push(px); ys.push(py); }
         if (ink) { xs.push(ink.box[0]!, ink.box[2]!); ys.push(ink.box[1]!, ink.box[3]!); }
         const lo = [Math.min(0, ...xs) - 1, Math.min(0, ...ys) - 1], hi = [Math.max(4, ...xs) + 1, Math.max(2, ...ys) + 1];
         let b = [Math.floor(lo[0]), Math.floor(lo[1]), Math.ceil(hi[0]) - Math.floor(lo[0]), Math.ceil(hi[1]) - Math.floor(lo[1])];
@@ -1670,7 +1691,7 @@ const satexViews = (() => {
       const base = stroke(pathStyle), lw = cm(pic.get('line width'));
       // what the run drew of the statements kept as code, else (no run yet) their plain paths
       if (ink) out.push(ink.el);
-      for (const it of live()) if (it.path && !ink?.of.has(it)) out.push(svgEl('polyline', { class: 'tv-path', points: it.path.map(([x, y]) => `${x * k},${-y * k}`).join(' ') }));
+      for (const it of live()) if (it.path && !ink?.of.has(it)) out.push(svgEl('polyline', { class: 'tv-path', points: it.path.map(([x, y]) => { const [px, py] = fwd(k!, x, y); return `${px},${-py}`; }).join(' ') }));
       const shown = (i: Item) => !hidden.has(layerOf(i));
       // in layer order, each layer in the text's order
       const items = [...live().filter((i) => i.type === 'edge'), ...all].map((i, n): [Item, number] => [i, n]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([i]) => i);
@@ -2084,7 +2105,7 @@ const satexViews = (() => {
     };
     const writeIt = () => {
       // the server prints the picture's snapshot with its body and options, tikz loaded when the run lacks it
-      const node = { ...structuredClone(s.node), body: emit(state, k) }, keys = pic.keys(), a = node.args.find((x: Rec) => x.keys);
+      const node = { ...structuredClone(s.node), body: emit(state, k!) }, keys = pic.keys(), a = node.args.find((x: Rec) => x.keys);
       if (picDirty && a) a.keys = keys; else if (picDirty && keys.length) node.args.unshift({ ...S.keys('['), keys });
       return S.write(ctx, [node, ...preamble()], (m) => { status.textContent = m; });
     };
@@ -4339,6 +4360,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { followRows, rowsWin, rowsOf, complete: { rank, scattered, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { followRows, rowsWin, rowsOf, complete: { rank, scattered, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;
