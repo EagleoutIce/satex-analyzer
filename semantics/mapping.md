@@ -75,8 +75,8 @@ Line numbers and statuses are of 26ef7ce (2026-11-04, branch `getting-sound`). T
 | `expandWith` | macro call with meaning-set split (`limits.meaning_splits`) | a set left unsplit runs `may_run` over its macros (2026-11-04). **deviates** for `top`: Rust havocs nothing, reported as Assumption `unknown-text-run` (D11) |
 | `loopHead`, `loopRounds`, `loopRounds_le` | loop heads, explore.rs:946-1124 (`widen_after`, `paths.loops`) | same in shape. The Rust summarizes a diverging head only when its loop is registered (`paths.loops`, explore.rs:1069-1124); otherwise it goes on, and only the line budget ends it (`Machine::charge`, analysis/machine/stepping.rs:385) |
 | `summaryHavoc` | `Machine::summarize`, explore.rs:1452, via `Env::widen` with `Reach::Havoc`, env.rs:1226 | **deviates** (D2, D3, D5). Levels and save entries: the model makes written locations' levels unknown and leaves `touched` (P5). The Rust keeps the level per slot and restores to the value TeX gives or unknown digits (`semantics::model_deviations::group_ends_restore_after_open_groups_and_summaries`) |
-| `callSummaryRust` vs `callSummarySound` | `summarize_call`, `apply_summary`, analysis/machine/calls.rs:635, 197 | **deviates** (D4) |
-| `mayRunSound` | `Machine::may_run`, machine.rs (also via `widen_conditional`, engine/exec/conditionals.rs:745) | coarser since 2026-11-04 for registers, parameters, codes, `\gdef`/`\xdef`, built names. **deviates** past `limits.may_run_depth` (reported) and for `\let` targets (D6 e) |
+| `callSummaryRust` vs `summaryHavoc` | `summarize_call`, `apply_summary`, analysis/machine/calls.rs:635, 197 | **deviates** (D4) |
+| `summaryHavoc` | `Machine::may_run`, machine.rs (also via `widen_conditional`, engine/exec/conditionals.rs:745) | coarser since 2026-11-04 for registers, parameters, codes, `\gdef`/`\xdef`, built names. **deviates** past `limits.may_run_depth` (reported) and for `\let` targets (D6 e) |
 | `WriteCmd.writeLater`, `WriteCmd.openLater`, `WriteCmd.closeLater`, `BoxEnd.shipout` | `write_stream`, exec.rs; `open_or_close`, commands.rs; `defer`, `ship_pending`, `join_pending`, machine.rs | Rust finer: a whatsit keeps its stream and unexpanded text in `Pending` (path state, a set of lists), and `\shipout`, an output-less page (§ 1023) and `\end` run them in the environment then (§§ 1370, 1374). The model's shipout adds any output (sound, coarser). **deviates**: whatsits wait in one queue per path, not in the box they were appended to: one in a box never shipped is written at the next shipout, one in a box shipped later (a float held back) early |
 | `dropErrors`, `DropSound` | `certain_error`, analysis/machine/drive.rs:767; `retract`, machine.rs:5591 | same: drops only paths whose error comes from library code (`own_file` keeps document errors). A refuted run's diagnostics are retracted (explore.rs:812), also for a cycle ended by `no_arm`, which is a run (R2-2) |
 
@@ -108,6 +108,9 @@ Each lets the Rust lose a concrete outcome the model keeps.
   only a third run would write are not written. `relate` (calls.rs:226)
   goes further and maps the runs' text to this call's numbers. Sound only
   if two runs determine every run.
+  Fixed 2026-12-19: a call whose argument characters, or whose range of an unknown
+  number, no recorded run had is run (`args_alike`). Before, `\ifx#1c` took the arm
+  of the earlier calls.
 - **D5. Loop summaries keep what no pass moved.** explore.rs:1426,
   env.rs:2117-2170 (`widen_slot` with `Reach::Havoc`). Same pattern as D4:
   documented ("bounds no pass moved stay") and backed by one more run of

@@ -263,6 +263,22 @@ fn the_rust_names_lean_cites_exist() {
     );
 }
 
+/// The site links each Lean name in the first column of `mapping.md` and fails on one that is gone.
+/// Pins two theorems removed from the model while their rows stayed, which broke the site's build.
+#[test]
+fn the_lean_names_the_mapping_lists_exist() {
+    let lean: String = files("semantics/lean/Satex", "lean").into_values().collect();
+    let code = regex::Regex::new(r"`\.?([\w.]+)`").expect("a pattern");
+    let mapping = repo("semantics/mapping.md");
+    let rows = mapping.lines().filter(|l| l.starts_with("| `")).filter_map(|l| l.split('|').nth(1));
+    let names: BTreeSet<&str> =
+        rows.flat_map(|c| code.captures_iter(c).map(|c| c.get(1).expect("a name").as_str())).collect();
+    assert!(names.len() > 50, "only {} names were read", names.len());
+    let words: BTreeSet<&str> = lean.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '\'').collect();
+    let gone: Vec<_> = names.iter().filter(|n| !words.contains(n.rsplit('.').next().unwrap_or(n))).collect();
+    assert!(gone.is_empty(), "mapping.md lists Lean names that are gone: {gone:?}");
+}
+
 #[test]
 fn every_row_names_lean_rules() {
     let lean = repo("semantics/lean/Satex/Concrete.lean");
