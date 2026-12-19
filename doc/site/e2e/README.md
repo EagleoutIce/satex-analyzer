@@ -15,7 +15,9 @@ scripts/e2e.sh full --area math,clicks
 scripts/e2e.sh full --only caption,bold --repeat 3
 ```
 
-`scripts/e2e.sh` starts a server on the first free port of 8472–8479, waits until it answers, runs `run.mjs` and stops the server by its PID. With a server already running, call the runner directly:
+`scripts/e2e.sh` starts a server on the first free port of 8472–8479, waits until it answers, runs `run.mjs` and stops the server by its PID. Where 12 GiB are free for the job it starts two servers (`E2E_JOBS`), each with a browser of its own, and shares the scenarios out between them, the dearest first by the last run's seconds (`target/e2e/times.json`). On one server a build one page asks for can stop another page's, and only the newest builds are kept. `perf` always uses one. A slot of `lock2.sh` is capped at 9G, which holds one page: `CAP_MEM=14G target/scratch/lock2.sh scripts/e2e.sh quick` runs two. Only the kinds in `run.mjs` `SIDE_BY_SIDE` run beside others, the rest alone afterwards.
+
+With a server already running, call the runner directly:
 
 ```sh
 node doc/site/e2e/run.mjs --port 8472 --tier quick
@@ -28,12 +30,15 @@ node doc/site/e2e/run.mjs --port 8472 --tier quick
 | `--area a,b` | the scenarios of these areas (file names in `scenarios/`) |
 | `--repeat N` | N rounds; a scenario that passes in one and fails in another is `FLAKY` |
 | `--out DIR` | the run's directory, default `target/e2e/<tier>-<time>/` |
-| `--port N`, `--url U` | the server, default `http://127.0.0.1:8472/play/` |
+| `--port N[,M…]`, `--url U` | the server, default `http://127.0.0.1:8472/play/`; several ports share the scenarios |
 
 | environment | meaning |
 |---|---|
 | `CHROME` | the browser binary, else `chromium`, `google-chrome` or rod's download |
 | `E2E_SERVER` | the server binary for `scripts/e2e.sh`, default `target/playground/satex-playground` |
+| `E2E_SITE` | the built site `scripts/e2e.sh` checks (`smoke.mjs`) and serves, default `target/site` |
+| `E2E_JOBS` | how many servers and browsers `scripts/e2e.sh` runs side by side, default 2 where 12 GiB are free for the job, else 1 |
+| `E2E_LIMIT_S` | the longest one scenario may take, default 300 in quick, else 1800. At the limit the run names the scenario, ends and exits 1 |
 | `E2E_SETTLE=1` | typing scenarios wait for the first run to end before the click |
 | `E2E_SITE_SRC` | serve the page's own scripts and style from this `doc/site` (a work copy's), the rest from the server |
 | `E2E_WARM_MS` | how long to wait for a fresh server to build its TeX caches, default 30 min |
@@ -69,6 +74,8 @@ Each run writes `results.md`, `results.json`, a screenshot per failure and, when
 | `engine.mjs` | the scenario kinds of the PDF and Typeset views: `type` (default), `click`, `tint`, `ts`, `select`, `col`, `forest`, `shift`, `complete`, `dbl`, `bare` |
 | `crash.mjs` | no browser: the crash shapes of `tests/it/crash.rs` on the wasm build under node (`SATEX_CRASH_SHAPES=DIR scripts/t.sh crash::hostile`, then `node doc/site/e2e/crash.mjs target/site/play DIR`). Exit 1 on a stack overflow, an abort or a panic |
 | `kinds/*.mjs` | `foot`, `echo`, `paper`, `follow`, `tikz`, `crash`, `user` (a person's actions as a list, invariants after each: scenarios/user.mjs), `big` (a generated book of hundreds of pages: keys while it is analyzed, the build landing, layers and images only near the view, a scroll, a dropped build that frees the server: scenarios/big.mjs), `offline` (every example analyzed and built by the browser's pdfTeX, the compile server blocked: no request leaves the site: scenarios/cold-start.mjs), `swap` (a build's pages replacing the shown ones under the keys, every frame sampled: no page blank, dimmed or made anew, no older build after a newer one, no scroll, no layer gone or dimmed, also across a build that gives no PDF: scenarios/swap.mjs) |
+| `smoke.mjs` | no browser: the built wasm must find one undefined command. `scripts/e2e.sh` runs it first and runs no scenario when it fails |
+| `guard.mjs` | what ends a scenario early: a stopped analyzer, a crashed tab, the limit |
 | `scenarios/<area>.mjs` | the scenarios of one area; `sources.mjs` the documents they share |
 | `scenarios/index.mjs` | all areas, the tiers, unique names |
 | `fixtures/titles/` | title pages of ten classes |
@@ -89,6 +96,9 @@ A typing scenario names the word to click, where the caret must land in the sour
 - Bounds tolerate load: waits are long (a cold kernel cache takes minutes), timing bounds live in the perf tier.
 - Every frame of every scenario checks that no overlay shows over a page whose image is not drawn.
 - The `swap` scenarios sample every frame while builds land under typed keys (`kinds/swap.mjs` `judge`); `E2E_DUMPFRAMES=1` writes their frames and a screenshot every 100 ms.
+- A stop of the analyzer (`satexCrashes()`) ends the scenario within about a second and is its failure, also when every check held. The `crash` kind, which stops it on purpose, is left out.
+- A crashed tab fails its scenario at once ("the tab crashed"). A page takes 3 to 4 GB, and in a job with a memory cap the kernel kills it at the cap.
+- A page whose renderer froze answers nothing, and no DevTools command has a time limit: `guard.mjs` limits the scenario as a whole.
 - A failure says what was expected, what was seen and where (source offsets with context, client px), with a screenshot.
 
 ## Adding a scenario

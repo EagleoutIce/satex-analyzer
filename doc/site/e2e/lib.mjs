@@ -185,7 +185,15 @@ export async function page(cdp, url, outDir) {
   const { browserContextId } = await cdp.send('Target.createBrowserContext');
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-  const s = (method, params) => cdp.send(method, params, sessionId);
+  // a crashed tab (the kernel kills one when memory runs out) answers nothing: each command to it fails at once instead
+  let gone;
+  const crashed = new Promise((_, bad) => { gone = () => bad(Object.assign(new Error('the tab crashed (out of memory? journalctl -k | grep -i oom)'), { dead: true })); });
+  cdp.on('Inspector.targetCrashed', (_p, sid) => { if (sid === sessionId) gone(); });
+  cdp.on('Target.targetCrashed', (p) => { if (p.targetId === targetId) gone(); });
+  crashed.catch(() => {});
+  const s = (method, params) => Promise.race([cdp.send(method, params, sessionId), crashed]);
+  await s('Inspector.enable');
+  await cdp.send('Target.setDiscoverTargets', { discover: true });
   const errors = [];
   cdp.on('Runtime.exceptionThrown', (p, sid) => { if (sid === sessionId) errors.push(p.exceptionDetails?.exception?.description?.split('\n')[0] ?? p.exceptionDetails?.text); });
   const consoleLog = [];
@@ -214,7 +222,7 @@ export async function page(cdp, url, outDir) {
   if (process.env.E2E_SITE_SRC) await siteFrom(cdp, s, sessionId, process.env.E2E_SITE_SRC);
   await s('Page.navigate', { url });
   const api = {
-    s, errors, consoleLog, workerLog, t0,
+    s, errors, consoleLog, workerLog, t0, crashed,
     /** The step vocabulary (page.mjs) on this page: targets, conditions and actions as data. */
     drv: driver(s),
     /** Blocks `urls` too, for the page and every worker, those running and those to come. */

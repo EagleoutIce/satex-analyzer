@@ -126,6 +126,8 @@ function analyse(frames, keyTimes, sc, ins, marker) {
   return r;
 }
 
+/** A text with every single line break as a space; `UNWRAP` is the same function for the page. */
+const unwrap = (t) => t.replace(/(?<!\n)[ \t]*\n[ \t]*(?!\n)/g, ' '), UNWRAP = `(${unwrap})`;
 async function typeScenario(p, sc) {
   const res = { name: sc.name, kind: 'type', fails: [], perf: [], info: {} };
   await load(p, sc);
@@ -259,7 +261,8 @@ async function typeScenario(p, sc) {
   const geo = sc.fit ? await p.eval(`self.__geo`) : null;
   if (sc.fit) { const c = await p.eval(`(() => { const r = document.querySelector('#play-pdf .pdf-caret')?.getBoundingClientRect(); return r && [r.left, r.top]; })()`); if (c) await p.shot(`${sc.name}-typed.png`, { x: Math.max(0, c[0] - 380), y: c[1] - 40, width: 480, height: 90 }); }
   // the printer writes each key into the source: how long until the last one landed
-  if (plan) { const got = await p.until(`satexHealth().text === ${J(plan.text)}`, 45000); res.info.writeMs = got ? Date.now() - typedAt : -1; }
+  // (a line break smart wrap put in for a typed space counts as that space, as `same` below compares them)
+  if (plan) { const got = await p.until(`((x, y) => x === y || ${UNWRAP}(x) === ${UNWRAP}(y))(satexHealth().text, ${J(plan.text)})`, 45000); res.info.writeMs = got ? Date.now() - typedAt : -1; }
   else { await p.until(`satexHealth().text !== ${J(base)} && !satexHealth().due`, 20000); }
   const settled = await settle(p);
   await sleep(500);
@@ -292,7 +295,7 @@ async function typeScenario(p, sc) {
   res.info.toast = toast.slice(0, 160); res.info.console = logs.slice(-3);
   if (res.info.writeMs > (sc.writeMs ?? 200)) res.perf.push(`source write lag: the last key reached the source ${res.info.writeMs} ms after it was typed`);
   // a single line break is a space to TeX: smart wrap (on by default) may break a typed line; a blank line still counts
-  const same = (x, y) => x === y || x.replace(/(?<!\n)[ \t]*\n[ \t]*(?!\n)/g, ' ') === y.replace(/(?<!\n)[ \t]*\n[ \t]*(?!\n)/g, ' ');
+  const same = (x, y) => x === y || unwrap(x) === unwrap(y);
   if (plan) {
     if (!same(text, plan.text)) res.fails.push(`source: ${diff(plan.text, text)}${toast ? ` (toast: ${J(toast.slice(0, 120))})` : ''}${logs.length ? ` (console: ${J(logs.slice(-2))})` : ''}`);
     if (c1 && c1.at !== plan.at) res.fails.push(`caret offset ${c1.at}, want ${plan.at}`);

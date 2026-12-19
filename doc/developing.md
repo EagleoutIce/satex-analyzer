@@ -62,6 +62,7 @@ scripts/test-tier.sh fast latex:: join::  # only tests whose name contains a fil
 scripts/test-tier.sh fast -- --nocapture  # libtest arguments after --
 ```
 
+A filter that names no test fails, in `scripts/t.sh` too.
 The tests run in parallel shards, `SHARDS` processes of `THREADS` threads, balanced by `tests/times.txt`.
 Each shard gets its own `target/scratch/lock2.sh` slot when that script exists.
 Run the tier script itself outside a slot, or it runs all shards in its own.
