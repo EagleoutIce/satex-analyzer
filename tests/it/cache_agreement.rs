@@ -193,8 +193,8 @@ fn colors_a_package_defines_are_reported_cached_or_not() {
 
 /// A preamble interpreted as the project's format, so the diagnostics it
 /// raises are the kernel build's and not the document's. The count is
-/// exact: three bad `\lccode`s, whether the kernel was interpreted or
-/// installed from its cache.
+/// exact: three bad `\lccode`s, each two errors of pdfTeX (the character and the code),
+/// whether the kernel was interpreted or installed from its cache.
 const PRELOAD: &str = "\\lccode\"2019=\"2019\n\\lccode\"201C=\"201C\n\\lccode\"201D=\"201D\n";
 
 #[test]
@@ -210,7 +210,7 @@ fn what_the_kernel_build_diagnosed_is_reported_on_both_paths() {
     let installed = analyze(&dir, PLAIN, &with);
     assert!(built.format.as_ref().is_some_and(|f| !f.cached), "the first run interpreted the kernel");
     assert!(installed.format.as_ref().is_some_and(|f| f.cached), "the second run installed it");
-    // Three from the preload, whether the kernel was interpreted here or
+    // Two for each line of the preload, whether the kernel was interpreted here or
     // installed from its cache.
     let from_preload = |a: &Analysis| {
         a.facts
@@ -219,8 +219,8 @@ fn what_the_kernel_build_diagnosed_is_reported_on_both_paths() {
             .filter(|d| d.code == "invalid-code" && a.file_name(d.span.file).ends_with("preload.tex"))
             .count()
     };
-    assert_eq!(from_preload(&built), 3, "{:?}", rows(&built));
-    assert_eq!(from_preload(&installed), 3, "{:?}", rows(&installed));
+    assert_eq!(from_preload(&built), 6, "{:?}", rows(&built));
+    assert_eq!(from_preload(&installed), 6, "{:?}", rows(&installed));
     assert_eq!(count_of(&installed, "invalid-code"), count_of(&built, "invalid-code"));
     same_rows(&built, &installed, "a preloaded format");
 }
