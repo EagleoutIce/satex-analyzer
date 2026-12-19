@@ -115,8 +115,10 @@
 
   const percent = (now, before) => before ? (now - before) / before * 100 : null;
   /** What every percentage of the page compares: `get` over the documents of `kernel` both releases read to the end (those
-   * both ran, where there are none), as [this release, the one before]: the sum, or the `largest`. Null: nothing to compare. */
-  function compared(now, before, kernel, get, largest = false) {
+   * both ran, where there are none), as [this release, the one before]: the sum, or the `largest`. Null: nothing to compare,
+   * as for a `time` measured another way (entries without `timing` ran with satex's token counters on). */
+  function compared(now, before, kernel, get, largest = false, time = false) {
+    if (time && before && now.timing !== before.timing) return null;
     const both = before ? now.runs.filter(r => r.kernel === kernel).map(r => [r, runOf(before, r.doc, kernel)]).filter(([a, b]) => b && get(a) != null && get(b) != null) : [];
     const read = both.filter(([a, b]) => a.end && b.end), among = read.length ? read : both;
     return among.length ? [0, 1].map(k => among.map(p => get(p[k])).reduce((a, b) => largest ? Math.max(a, b) : a + b)) : null;
@@ -128,8 +130,8 @@
     const total = METRICS[metric][0] === "Peak memory" ? Math.max(0, ...docsNow.map(r => value(r, metric))) : sum(now, docsNow);
     const box = html("div", "bench-card");
     box.append(html("small", "", title), html("b", "", docsNow.length ? METRICS[metric][2](total) : "-"));
-    const pair = compared(now, before, kernel, r => value(r, metric), metric === "peak");
-    const delta = html("span", "delta", before ? "no earlier value" : "first release");
+    const pair = compared(now, before, kernel, r => value(r, metric), metric === "peak", metric === "wall");
+    const delta = html("span", "delta", before ? (metric === "wall" && now.timing !== before.timing ? `measured differently in ${before.version}` : "no earlier value") : "first release");
     if (pair) {
       const pct = percent(...pair) ?? 0;
       delta.textContent = Math.abs(pct) < 0.5 ? `unchanged vs ${before.version}` : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}% vs ${before.version}`;
@@ -154,7 +156,7 @@
       tr.append(html("td", "", k), html("td", "", String(runs.length)), html("td", "", `${runs.filter(r => r.end).length} of ${runs.length}`));
       for (const [, get, f, lower] of cols) {
         const all = runs.map(get).filter(v => v != null), td = html("td", "", f(all.length ? all.reduce((a, b) => a + b) : null));
-        const pair = compared(now, before, k, get);
+        const pair = compared(now, before, k, get, false, lower && f === seconds);
         if (pair) td.append(deltaTag(percent(...pair), lower));
         tr.append(td);
       }
@@ -306,11 +308,11 @@
       tr.append(html("td", "", e.version), html("td", "", e.date), html("td", "", e.commit));
       for (const [, m, lower] of ROWS) {
         const v = total(e, kernel, m);
-        const pair = compared(e, before, kernel, r => m === "rules" ? r.stats?.rules : value(r, m), m === "peak" || m === "rules");
+        const pair = compared(e, before, kernel, r => m === "rules" ? r.stats?.rules : value(r, m), m === "peak" || m === "rules", m === "wall");
         const [now, b] = pair ?? [v, null];
         const td = html("td", v == null ? "no" : "");
         if (v == null) td.textContent = "-";
-        else if (view === "delta") { const d = deltaTag(percent(now, b), lower); td.append(b == null || !d.textContent ? html("span", "delta", b == null ? "first" : "same") : d); }
+        else if (view === "delta") { const d = deltaTag(percent(now, b), lower); td.append(b == null || !d.textContent ? html("span", "delta", b == null ? (before ? "-" : "first") : "same") : d); }
         else { td.append(METRICS[m]?.[2] ? METRICS[m][2](v) : fmt(v)); if (b != null) td.append(deltaTag(percent(now, b), lower)); }
         tr.append(td);
       }
@@ -365,6 +367,7 @@
   function draw() {
     const kernel = $("b-kernel").value, i = +$("b-version").value;
     $("b-note").textContent = (data.length === 1 ? `One release so far (${data[0].version}). The charts fill in as releases are benchmarked.` : `${data.length} releases, ${docs.length} documents.`)
+      + (data.some(e => !e.timing) && data.at(-1).timing ? ` Times up to ${data.findLast(e => !e.timing).version} include counters a normal run does not have, so they are too high and not compared with later ones.` : "")
       + (worse.length ? ` ${data.at(-1).version} got worse than the version before: ${worse.join("; ")}.` : "");
     releases(kernel); cards(kernel, i); engines(i); phases(kernel); stages(kernel, i); charts(kernel); table(i); csv(i);
   }
