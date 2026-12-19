@@ -2247,7 +2247,9 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
 /// control sequences it reads.
 fn test_text(analysis: &Analysis, site: Span) -> (String, Vec<String>) {
     let Some(cond) = analysis.facts.conditionals.iter().find(|c| c.at == site) else { return Default::default() };
-    let Ok(source) = std::fs::read_to_string(analysis.file_name(site.file)) else { return Default::default() };
+    let Ok(source) = crate::project::overlay::read_to_string(Path::new(analysis.file_name(site.file))) else {
+        return Default::default();
+    };
     let Some(row) = source.lines().nth((site.line as usize).saturating_sub(1)) else { return Default::default() };
     let end = cond
         .test_end
@@ -3093,7 +3095,7 @@ pub fn slice(analysis: &Analysis, names: &[String], at: Option<&At>, direction: 
         if analysis.graph.vertices.iter().any(|v| v.span.file == file && v.span.line == a.line) {
             return None;
         }
-        let text = std::fs::read_to_string(analysis.file_name(file)).ok()?;
+        let text = crate::project::overlay::read_to_string(Path::new(analysis.file_name(file))).ok()?;
         let lines: Vec<&str> = text.lines().collect();
         let region = balanced_lines(&lines, &BTreeSet::from([a.line]));
         let code = |l: &u32| {
@@ -3456,7 +3458,9 @@ fn whole_inputs(
         });
         let Some((file, at)) = whole else { return lines };
         if let std::collections::btree_map::Entry::Vacant(e) = texts.entry(at.file) {
-            let Ok(text) = std::fs::read_to_string(analysis.file_name(at.file)) else { return lines };
+            let Ok(text) = crate::project::overlay::read_to_string(Path::new(analysis.file_name(at.file))) else {
+                return lines;
+            };
             e.insert(text.lines().map(str::to_string).collect());
         }
         lines.remove(&file);
@@ -3490,7 +3494,7 @@ fn standalone(analysis: &Analysis, text: &str, inlined: &BTreeMap<FileId, BTreeS
         if !local(&path) || written(&path) || !seen.insert(relative.clone()) {
             continue;
         }
-        let Ok(contents) = std::fs::read_to_string(&path) else { continue };
+        let Ok(contents) = crate::project::overlay::read_to_string(&path) else { continue };
         let name = relative.to_string_lossy();
         let _ = writeln!(
             head,
@@ -3877,7 +3881,9 @@ fn kept_lines(
     let mut out = BTreeMap::new();
     for (file, lines) in wanted {
         if let std::collections::btree_map::Entry::Vacant(e) = texts.entry(file) {
-            let Ok(text) = std::fs::read_to_string(analysis.file_name(file)) else { continue };
+            let Ok(text) = crate::project::overlay::read_to_string(Path::new(analysis.file_name(file))) else {
+                continue;
+            };
             e.insert(text.lines().map(str::to_string).collect());
         }
         let text: Vec<&str> = texts[&file].iter().map(String::as_str).collect();
@@ -7241,7 +7247,7 @@ fn literal_source(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> 
         let body = if id == analysis.main_file && !source.is_empty() {
             source
         } else {
-            match std::fs::read_to_string(analysis.file_name(id)) {
+            match crate::project::overlay::read_to_string(Path::new(analysis.file_name(id))) {
                 Ok(content) => {
                     read = content;
                     &read

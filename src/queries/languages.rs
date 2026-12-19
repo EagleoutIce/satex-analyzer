@@ -45,7 +45,7 @@ fn declared(path: &std::path::Path) -> Declared {
     if let Some(found) = READ.lock().ok().and_then(|r| r.get(path).cloned()) {
         return found;
     }
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let text = crate::project::overlay::read_to_string(path).unwrap_or_default();
     let mut out = Vec::new();
     for (at, _) in text.match_indices("definelanguage") {
         let lead = &text[..at];

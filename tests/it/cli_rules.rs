@@ -107,6 +107,37 @@ fn dash_names_stdin() {
     assert!(stdout.contains("<input>") && !stdout.contains("chap.tex"), "{stdout}");
 }
 
+/// Intuition: where the text comes from changes no answer. Pins rules and queries that read the document again
+/// by its name, which stdin had no file for: an argument left open was an error of latex.ltx there.
+/// A fix alone differs: it edits a file, and piped text has none.
+#[test]
+fn a_piped_document_is_judged_as_its_file() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-piped"));
+    let text = "\\documentclass{article}\n\\begin{document}\nHi \\textbf{never closed\n\nMore.\n\\end{document}\n";
+    std::fs::write(dir.join("r.tex"), text).unwrap();
+    let of = |name: &str, stdin: Stdio| {
+        let out = crate::support::satex()
+            .args(["lint", "--format", "json", "-f", name])
+            .current_dir(&dir)
+            .stdin(stdin)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout).replace(dir.to_str().unwrap(), "").replace("<input>", "r.tex");
+        let mut rows: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for row in rows.as_array_mut().into_iter().flatten().filter_map(|r| r.as_object_mut()) {
+            ["fix", "edits", "applicability"].iter().for_each(|k| drop(row.remove(*k)));
+        }
+        rows
+    };
+    let file = of("r.tex", Stdio::null());
+    assert_eq!(of("-", std::fs::File::open(dir.join("r.tex")).unwrap().into()), file);
+    assert!(file.to_string().contains("raised-error"), "{file}");
+}
+
 /// A stdin left open and silent gets one note on stderr instead of an
 /// unexplained wait, and closing it then reads the root. Bug pinned: a run
 /// started from a pipe that never closes hung without a word.

@@ -603,6 +603,9 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         (Some(text), Some(at)) => Some(inject(cli, &mut source, text, at)?),
         _ => None,
     };
+    if cli.file.is_none() && cli.command().needs_source() {
+        satex::project::overlay::set(Path::new(satex::project::overlay::NO_FILE), source.clone());
+    }
     let (mut cfg, _layers) = configure(cli, Some(&source))?;
     if let Some((file, from, to)) = injected {
         cfg.trace_file = file;

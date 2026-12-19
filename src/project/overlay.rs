@@ -102,9 +102,13 @@ fn push(path: &Path, probe: bool, own: bool, print: impl FnOnce() -> u64) {
     }
 }
 
-/// Whether the overlay holds no file.
+/// The name of a document read from no file. Its text is in the overlay under it (`satex -f -`), so
+/// what reads the document by its name finds it.
+pub const NO_FILE: &str = "<input>";
+
+/// Whether the overlay holds no file. [`NO_FILE`] is none: what is kept for a document has its text.
 pub fn is_empty() -> bool {
-    FILES.with_borrow(|files| files.is_empty())
+    FILES.with_borrow(|files| files.keys().all(|k| k.ends_with(NO_FILE)))
 }
 
 /// Notes that a run looked for `path`, a file of the build: only the
