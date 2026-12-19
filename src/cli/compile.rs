@@ -2553,6 +2553,19 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             out.push(Logged { path: None, line: None, col: None, error, message });
             continue;
         }
+        if let Some((chunk, number, message)) = lua_error(line)
+            && let Some(end) = lines.clone().take_while(|l| !l.is_empty()).position(|l| l.starts_with(LUA_ENDS))
+        {
+            let below: Vec<&str> = lines.by_ref().take(end + 1).collect();
+            // a Lua file's own line, else the line TeX read the code in
+            let (path, line) = match chunk.ends_with(".lua") {
+                true => (Some(dir.join(chunk)), Some(number)),
+                false => (files.last().cloned(), below.iter().find_map(|l| context_line(l))),
+            };
+            let col = below.iter().find_map(|l| stopped_at(l, line?)).filter(|_| !chunk.ends_with(".lua"));
+            out.push(Logged { path, line, col, error: true, message: format!("Lua: {message}") });
+            continue;
+        }
         if let Some((path, number, message)) = file_line_error(line) {
             let mut message = message.to_string();
             // A package error goes on in lines that start with `(package)`.
@@ -2614,6 +2627,26 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
         track_files(line, dir, &mut files);
     }
     out
+}
+
+/// How LuaTeX closes every error of Lua code, below its reason, the traceback and the text read.
+const LUA_ENDS: &str = "The lua interpreter ran into a problem";
+
+/// `[\directlua]:1: attempt to call a nil value` or `./tools.lua:3: …`: the chunk, its line and the reason.
+fn lua_error(line: &str) -> Option<(&str, u64, &str)> {
+    let (head, message) = line.split_once(": ")?;
+    let (chunk, number) = head.rsplit_once(':')?;
+    Some((chunk, number.parse().ok()?, message))
+}
+
+/// The line of `l.12 \foo`, the text TeX stopped in.
+fn context_line(context: &str) -> Option<u64> {
+    context.strip_prefix("l.")?.split_once(' ')?.0.parse().ok()
+}
+
+/// Whether a log names an error.
+pub(super) fn has_error(log: &str, dir: &Path) -> bool {
+    parse_log(log, dir).iter().any(|l| l.error)
 }
 
 /// How far below its message ConTeXt shows the text an error stopped in.
@@ -2837,6 +2870,28 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: Lua code fails with no `!` in the log: its reason stands above, TeX's line below. Pins a LuaLaTeX build
+    /// that "failed without a TeX error in the log", and a traceback read as errors of their own.
+    #[test]
+    fn a_lua_error_is_one_error_at_the_line_tex_read() {
+        let end = "The lua interpreter ran into a problem, so the\nremainder of this lua chunk will be ignored.\n";
+        let log = format!(
+            "(./a.tex\n[\\directlua]:1: boom\nstack traceback:\n\t[C]: in function 'error'\n\t./t.lua:3: in function 'f'\n\t[\\directlua]:1: in main chunk.\nl.9 \\directlua{{error(\"boom\")}}\n                             \n{end}\n[\\directlua]:1: unexpected symbol near <eof>.\nl.12 \\directlua{{ local x = }}\n            \n{end}\n./t.lua:3: bad\nstack traceback:\n\t[C]: in ?\nl.14 x\n  \n{end}\n[1]:2: no error\n"
+        );
+        let got: Vec<_> =
+            parse_log(&log, Path::new("/d")).into_iter().map(|l| (l.path, l.line, l.error, l.message)).collect();
+        let at =
+            |file: &str, line, message: &str| (Some(Path::new("/d").join(file)), Some(line), true, message.to_string());
+        assert_eq!(
+            got,
+            [
+                at("./a.tex", 9, "Lua: boom"),
+                at("./a.tex", 12, "Lua: unexpected symbol near <eof>."),
+                at("./t.lua", 3, "Lua: bad")
+            ]
+        );
+    }
 
     #[test]
     fn a_log_gives_its_errors_and_warnings_where_they_arose() {

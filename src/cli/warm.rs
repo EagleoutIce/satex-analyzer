@@ -310,7 +310,7 @@ pub fn take(
         }
     }
     // web2c exits 1 once TeX's history is past warnings (tex.web § 76): an error in the log
-    let failed = std::fs::read_to_string(log).is_ok_and(|l| l.lines().any(|l| l.starts_with("! ")));
+    let failed = std::fs::read_to_string(log).is_ok_and(|l| super::compile::has_error(&l, dir));
     Some(std::os::unix::process::ExitStatusExt::from_raw(i32::from(failed) << 8))
 }
 

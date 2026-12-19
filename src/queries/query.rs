@@ -5912,6 +5912,8 @@ fn reference_link(source: &str, name: &str) -> String {
         "The eTeX manual" => texdoc("etex_man"),
         "interface3" => texdoc("interface3"),
         "The keyval and l3keys documentation" => texdoc("keyval"),
+        "The LuaTeX reference manual" => texdoc("luatex"),
+        "The docstrip manual" => texdoc("docstrip"),
         _ => texdoc("source2e"),
     }
 }
