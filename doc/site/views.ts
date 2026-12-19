@@ -552,6 +552,10 @@ const satexViews = (() => {
       const specOf = (m: string, c: Rgb) => m === 'name' ? closest(c, s.defined)?.name ?? '' : SPEC[m](c);
       const parse = (m: string, text: string): Rgb | null => m === 'name' ? s.defined.find((d: Rec) => d.name === text.trim())?.rgb ?? null : PARSE[m]?.(text) ?? null;
       let hsb = toHsb(start), model = s.models[0];
+      // the model and spec the source has: opened on them, an untouched dialog writes the same text
+      const { def, own } = s.apply?.nodes ?? {}, [inModel, inSpec] = def ? [def.args[2]?.text, def.args[3]?.text] : own?.args[0]?.open === '[' ? [own.args[0].text, own.args[1]?.text] : [];
+      const opened = inModel && s.models.includes(inModel.trim()) && s.rgb && !!parse(inModel.trim(), inSpec ?? '');
+      if (opened) model = inModel.trim();
       const rgb = () => fromHsb(hsb);
       // the saturation/brightness square and the hue strip
       const pick = el('div', 'tv-pick');
@@ -592,7 +596,8 @@ const satexViews = (() => {
       };
       spec.onchange = () => { const c = parse(model, spec.value); if (c) { hsb = toHsb(c); draw(); settle(); } };
       // the text typed is written as typed, where it says the color shown (cmyk has many spellings of one color)
-      const typedSpec = () => { const c = model !== 'HTML' && model !== 'name' ? parse(model, spec.value) : null; return c && hex(c) === hex(rgb()) ? spec.value.trim() : SPEC[model](rgb()); };
+      if (opened) spec.value = inSpec.trim();
+      const typedSpec = () => { const c = model !== 'name' && !spec.value.trim().startsWith('#') ? parse(model, spec.value) : null; return c && hex(c) === hex(rgb()) ? spec.value.trim() : SPEC[model](rgb()); };
       // what does not read goes back to the color shown
       spec.onblur = () => { if (!parse(model, spec.value)) { spec.value = specOf(model, rgb()); spec.classList.remove('tv-bad'); spec.title = ''; } };
       // a color from anywhere on the screen (EyeDropper), else the system's picker
@@ -706,7 +711,7 @@ const satexViews = (() => {
         }));
         const w = foot.querySelector('.tv-primary');
         const same = !expr && s.pick && (model === 'name' ? closest(c, s.defined) : named());
-        if (w) w.textContent = expr ? `Write ${expr}` : same ? (same.name === s.name ? `Keep ${s.name}` : `Write ${same.name}`) : s.apply.nodes.define ? `Define ${s.apply.name} as ${model} ${SPEC[model](c)}` : `Write [${model}]{${SPEC[model](c)}}`;
+        if (w) w.textContent = expr ? `Write ${expr}` : same ? (same.name === s.name ? `Keep ${s.name}` : `Write ${same.name}`) : s.apply.nodes.define ? `Define ${s.apply.name} as ${model} ${typedSpec()}` : `Write [${model}]{${typedSpec()}}`;
       }
       draw();
       return box;
@@ -3005,14 +3010,9 @@ const satexViews = (() => {
   // margins; geometry's keys, typearea's DIV and BCOR, `\newgeometry` around a part, set in the
   // server's snapshots (snapshot.js), which the server prints
   const ONE_IN = 4736286; // 1in in sp (TeXbook p. 57)
-  /** geometry's keys by what they set: a changed group drops its keys and writes its own. */
+  /** geometry's paper keys: another paper drops them and writes its own. */
   const GEOMETRY: Record<string, string[]> = {
     paper: ['paper', 'papername', 'paperwidth', 'paperheight', 'papersize', 'landscape', 'portrait'],
-    margins: ['margin', 'hmargin', 'vmargin', 'left', 'right', 'inner', 'outer', 'lmargin', 'rmargin', 'top', 'bottom', 'tmargin', 'bmargin',
-      'textwidth', 'textheight', 'width', 'height', 'hscale', 'vscale', 'scale', 'body', 'total', 'text', 'hmarginratio', 'vmarginratio', 'marginratio', 'ratio',
-      'hcentering', 'vcentering', 'centering', 'bindingoffset', 'lines', 'includehead', 'includefoot', 'includeheadfoot', 'includemp', 'includeall', 'ignorehead', 'ignorefoot', 'ignoreheadfoot', 'ignoremp', 'ignoreall'],
-    head: ['headheight', 'head', 'headsep', 'footskip', 'foot', 'nohead', 'nofoot', 'noheadfoot'],
-    marginpar: ['marginparwidth', 'marginpar', 'marginparsep', 'nomarginpar'],
   };
   /** The page as edited, from the view: body margins in sp (an interval's middle), the lengths the run left open. */
   function pageOf(s: Rec): PageState {
@@ -3075,6 +3075,53 @@ const satexViews = (() => {
     .filter(([, ks]) => ks.some((k) => typeof (a as Rec)[k] === 'number' ? Math.abs((a as Rec)[k] - (b as Rec)[k]) > 1 : (a as Rec)[k] !== (b as Rec)[k])).map(([g]) => g);
   /** geometry's keys of `groups` dropped (papers by name too) and set anew in `node`. */
   const regroup = (s: Rec, node: SnapNode, groups: string[], keys: Record<string, string[][]>) => self.satexSnapshot.setKeys(node, groups.flatMap((g) => GEOMETRY[g]!).concat(groups.includes('paper') ? (s.papers ?? []).map((p: Rec) => p.name) : []), groups.flatMap((g) => keys[g]!) as [string, string | null][]);
+  // a page side's own keys, the keys that set it with its opposite, and those that set the axis another way
+  const AXES = [
+    { sides: [['left', 'inner', 'lmargin'], ['right', 'outer', 'rmargin']], both: ['hmargin', 'margin'],
+      other: ['textwidth', 'width', 'hscale', 'hmarginratio', 'hcentering', 'includemp', 'includeall'] },
+    { sides: [['top', 'tmargin'], ['bottom', 'bmargin']], both: ['vmargin', 'margin'],
+      other: ['textheight', 'height', 'vscale', 'lines', 'vmarginratio', 'vcentering'] },
+  ];
+  // the keys that set both axes by the body: one margin written beside them moves the other axis too
+  const BODY = ['scale', 'body', 'total', 'text', 'marginratio', 'ratio', 'centering'];
+  /** Sets in geometry's call `node` what `st` changed over `st0` of the margins, the header's lengths and the notes': a
+   * side left alone keeps its key and the keys that say how it is measured (`includehead`). A side not written as one
+   * (a ratio, a text size) is written with its opposite, as it would move. */
+  function setMargins(node: SnapNode, st0: PageState, st: PageState, twoside: boolean, len: (sp: number) => string): SnapNode {
+    const S = self.satexSnapshot, l = S.list(node)!, has = (ks: string[]) => l.some((k) => ks.includes(k.key));
+    const b0 = pageBox(st0, twoside), b = pageBox(st, twoside), moved = (x: number, y: number) => Math.abs(x - y) > 1;
+    const lengths = ([['headheight', 'headheight', 'head'], ['headsep', 'headsep'], ['footskip', 'footskip', 'foot'], ['mpwidth', 'marginparwidth', 'marginpar'], ['mpsep', 'marginparsep']] as const);
+    const zeroed = ['nohead', 'nofoot', 'noheadfoot', 'nomarginpar'], changed = lengths.filter(([k]) => moved(st0[k] as number, st[k] as number));
+    // `nohead` and its like set several lengths to 0: gone, each of them is written
+    const write = changed.length && has(zeroed) ? lengths : changed;
+    S.setKeys(node, changed.length ? zeroed : [], write.map(([k, ...names]) => [names.find((n) => has([n])) ?? names[0]!, len(st[k] as number)]));
+    const on = (ks: string[], off: string[]) => { const k = l.filter((x) => ks.includes(x.key) || off.includes(x.key)).at(-1); return !!k && ks.includes(k.key) && k.value !== 'false'; };
+    const head = on(['includehead', 'includeheadfoot', 'includeall'], ['ignorehead', 'ignoreheadfoot', 'ignoreall']), foot = on(['includefoot', 'includeheadfoot', 'includeall'], ['ignorefoot', 'ignoreheadfoot', 'ignoreall']);
+    const bound = moved(st.bcor, st0.bcor) || (st.bcor > 1 && !has(['bindingoffset']));
+    // each side as geometry measures it: past the binding, outside a header or footer counted to the body
+    const at = (x: PageState, box: PageState) => [[box.left - x.bcor, box.right], [box.top - (head ? x.headheight + x.headsep : 0), box.bottom - (foot ? x.footskip : 0)]];
+    const was = at(st0, b0), now = at(st, b), fresh = !node.range || st.mode !== st0.mode, turned = [0, 1].map((i) => fresh || (!i && moved(st.bcor, st0.bcor)) || [0, 1].some((j) => moved(was[i]![j]!, now[i]![j]!)));
+    if (!turned.some(Boolean)) return node;
+    const body = has(BODY);
+    AXES.forEach(({ sides, both, other }, i) => {
+      if (!turned[i] && !body) return;
+      const alone = !fresh && !body && !has(other), write = sides.map((names, j) => !alone || moved(was[i]![j]!, now[i]![j]!) || !has([...names, ...both]));
+      // `includeall` gone, what it says of the header and footer stays
+      if (!i && has(['includeall'])) S.setKeys(node, [], [['includeheadfoot', '']]);
+      S.setKeys(node, alone ? [] : other, []);
+      sides.forEach((names, j) => {
+        if (!write[j]) return;
+        const own = l.filter((k) => names.includes(k.key)).at(-1), name = own?.key ?? (i ? names[0]! : names[twoside ? 1 : 0]!);
+        // a key for both sides after it would win: it goes behind that one
+        const last = !!own && l.slice(l.indexOf(own)).some((k) => both.includes(k.key));
+        S.setKeys(node, last ? names : names.filter((n) => n !== name), []);
+        S.setKeys(node, [], [[name, len(now[i]![j]!)]]);
+      });
+      if (!alone) S.setKeys(node, i ? ['vmargin'] : ['hmargin'], []);
+    });
+    S.setKeys(node, [...(body ? BODY : []), ...(st.bcor > 1 ? [] : ['bindingoffset'])], bound && st.bcor > 1 ? [['bindingoffset', len(st.bcor)]] : []);
+    return node;
+  }
   /** The snapshots that write `st` over the view's `s` as it opened (`st0`): geometry or typearea for the whole document, `\newgeometry` around a part. */
   function pageNodes(s: Rec, st0: PageState, st: PageState, len: (sp: number) => string) {
     const S = self.satexSnapshot, two = !!s.twoside, out: SnapNode[] = [];
@@ -3094,7 +3141,10 @@ const satexViews = (() => {
         if (!S.same(k, s.koma)) out.push(k);
         groups = groups.filter((g) => g !== 'margins');
       }
-      if (groups.length) out.push(regroup(s, structuredClone(s.geometry.global), groups, keys));
+      if (groups.length) {
+        const g = regroup(s, structuredClone(s.geometry.global), groups.filter((k) => k === 'paper'), keys);
+        out.push(groups.some((k) => k !== 'paper') ? setMargins(g, groups.includes('margins') ? st0 : { ...st0, left: st.left, right: st.right, top: st.top, bottom: st.bottom, div: st.div, bcor: st.bcor, mode: st.mode }, st, two, len) : g);
+      }
     }
     // columns are class options: in the class's snapshot, typearea's when that is it
     if (st.columns && st.columns !== st0.columns && s.columns?.class) {

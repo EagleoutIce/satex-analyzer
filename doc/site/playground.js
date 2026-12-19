@@ -7310,7 +7310,8 @@
       bar.append(el);
       if (pdfBusy) {
         const stop = Object.assign(document.createElement('button'), { type: 'button', className: 'small pdf-stop', textContent: 'Stop', title: 'Stop this build. The pages of the last one stay' });
-        stop.onclick = () => { pdfStop(); $('play-pdf').classList.remove('pdf-running'); $('pdf-zip').removeAttribute('aria-disabled'); pdfStatus.textContent = 'stopped'; };
+        // the build an edit still asks for is of the same text: it would start at once
+        stop.onclick = () => { pdfStop(); clearTimeout(pdfAuto.timer); pdfAuto.want = false; pdfAuto.asked++; $('play-pdf').classList.remove('pdf-running'); $('pdf-zip').removeAttribute('aria-disabled'); pdfStatus.textContent = 'stopped'; };
         bar.append(' ', stop);
       }
       pdfBody.prepend(bar);
@@ -8279,7 +8280,7 @@
     // the click that ends a drag over the words selected them: no caret, no jump
     if (performance.now() - pdfSelEnd < 400) { e.preventDefault(); return; }
     pdfSelOff();
-    if (e.target.closest('.pdf-owner button')) { compile(); return; }
+    if (e.target.closest('.pdf-owner button:not(.pdf-stop)')) { compile(); return; }
     const menu = e.target.closest('.pdf-col-more');
     if (menu) { e.preventDefault(); pdfColMenuOpen(menu); return; }
     const op = e.target.closest('.pdf-tab-op');

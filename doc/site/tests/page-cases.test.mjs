@@ -29,10 +29,10 @@ test("page layout", async () => {
   assert.deepEqual([st0.left, st0.right, st0.top, st0.bottom].map((v) => Math.abs(v - two[0]) < 2), [true, true, true, true], 'margin=2cm on all sides');
   assert.equal(st0.paper, 'letterpaper', '21.59 x 27.94 cm is letter, not custom');
   assert.deepEqual(P.pageNodes(s, st0, structuredClone(st0), len), [], 'nothing changed, nothing sent');
-  // a wider left margin: the margin group set anew, the text narrower
+  // a wider left margin: its key alone, the others as written
   const wide = { ...structuredClone(st0), left: Math.round(3 * cm) };
   const [w] = P.pageNodes(s, st0, wide, len);
-  assert.deepEqual([w.range, pairs(w)], [here, ['left=3cm', 'right=2cm', 'top=2cm', 'bottom=2cm']]);
+  assert.deepEqual([w.range, pairs(w)], [here, ['margin=2cm', 'left=3cm']]);
   assert.deepEqual(pairs(s.geometry.global), ['margin=2cm'], 'the view keeps its snapshot as opened');
   // another paper: its name, the margins kept as written
   const a4 = { ...structuredClone(st0), paper: 'a4paper', pw: 39158276, ph: 55380990 };
@@ -42,6 +42,17 @@ test("page layout", async () => {
   const [ng, rg] = P.pageNodes(s, st0, part, len);
   assert.deepEqual([ng.name, ng.at, ng.range, pairs(ng), rg.name, rg.at, rg.args], ['newgeometry', at(3), null,
     ['left=3cm', 'right=2cm', 'top=2cm', 'bottom=2cm', 'headheight=0.42cm', 'headsep=0.88cm', 'footskip=1.05cm', 'marginparwidth=2.28cm', 'marginparsep=0.39cm'], 'restoregeometry', at(5), []]);
+  // the bottom margin 1 cm larger: every key it does not change stays, an opposite side no key fixes is written too
+  for (const [opts, want] of [
+    ['top=2cm,bottom=2cm,includefoot', 'top=2cm,bottom=1.95cm,includefoot'], ['top=2cm,bottom=2cm,foo=bar', 'top=2cm,bottom=3cm,foo=bar'],
+    ['hmargin=3cm,vmargin=2cm,heightrounded', 'hmargin=3cm,vmargin=2cm,heightrounded,bottom=3cm'], ['bmargin=1cm,margin=2cm', 'margin=2cm,bmargin=3cm'],
+    ['left=2cm,textheight=20cm', 'left=2cm,top=2cm,bottom=3cm'], ['scale=0.8', 'left=2cm,right=2cm,top=2cm,bottom=3cm'], ['left=2cm', 'left=2cm,top=2cm,bottom=3cm'],
+  ]) {
+    const v = { ...s, geometry: { ...s.geometry, global: read('usepackage', opts, 'geometry') } }, v0 = P.pageOf(v);
+    assert.equal(pairs(P.pageNodes(v, v0, { ...structuredClone(v0), bottom: Math.round(3 * cm) }, len)[0]).join(), want, opts);
+  }
+  // a header length alone: no margin is written
+  assert.deepEqual(pairs(P.pageNodes(s, st0, { ...structuredClone(st0), headsep: Math.round(cm) }, len)[0]), ['margin=2cm', 'headsep=1cm']);
   // without geometry: the new calls load it with `pass`, the layout elsewhere kept
   const pass = { name: 'geometry', options: 'pass' };
   const bare = { ...s, geometry: { ...s.geometry, loaded: false, package: pass } };

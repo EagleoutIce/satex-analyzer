@@ -308,6 +308,14 @@ export default [
       { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
     steps: 'a class that does not exist; Compile: no PDF; Commands; a real class, Compile: the pages shown (was: the commands stayed)' },
+  // tester 2026-12-19: a build that never ends is stopped, and no other of the same text starts in its place
+  { kind: 'user', name: 'u-stop-build', source: '\\documentclass{article}\n\\begin{document}\n\\def\\a{\\a}\\a\n\\end{document}\n',
+    do: [{ do: { press: { sel: '.side-tabs [data-panel=play-pdf]' } } }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
+      { until: { sel: '#play-pdf .pdf-stop' }, ms: 60000 }, { do: { press: { sel: '#play-pdf .pdf-stop' } } }, { wait: 2500 },
+      { js: "if (document.querySelector('#pdf-status').textContent !== 'stopped') throw new Error('not stopped: ' + document.querySelector('#pdf-status').textContent)" },
+      { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
+      { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
+    steps: 'a macro that calls itself; Compile, Stop: the build ends and stays ended; a good text, Compile: its page is shown (was: Stop started the same build again)' },
   // the PDF's structure tree: each element with its role and text, a click shows its place
   { kind: 'user', name: 'u-tags', pdf: true, word: { word: 'First' }, source: '\\DocumentMetadata{tagging=on,lang=en}\n\\documentclass{article}\n\\begin{document}\n\\section{First <i>part</i>}\nA paragraph of words.\n\\newpage\nOn the second page.\n\\end{document}\n',
     do: [{ do: { press: { sel: '#pdf-views [data-view=tags]' } } }, { until: { sel: '#pdf-body > .pdf-tags:not([hidden]) details[data-page="2"]' }, ms: 15000 },
