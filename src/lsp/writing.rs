@@ -71,14 +71,16 @@ fn written(body: &str) -> String {
     out
 }
 
-fn balanced(t: &str) -> bool {
-    let mut depth = 0i32;
+/// Whether the braces of `t` match, escaped ones left out.
+pub(super) fn balanced(t: &str) -> bool {
+    let (mut depth, mut escaped) = (0i32, false);
     for c in t.chars() {
         depth += match c {
-            '{' => 1,
-            '}' => -1,
+            '{' if !escaped => 1,
+            '}' if !escaped => -1,
             _ => 0,
         };
+        escaped = c == '\\' && !escaped;
         if depth < 0 {
             return false;
         }

@@ -387,7 +387,7 @@ fn value_text(v: &str, open: char) -> String {
             b'}' => depth -= 1,
             _ => {}
         }
-        depth == 0 && (c == b',' || c == b'=' || (open == '[' && c == b']'))
+        depth == 0 && (c == b',' || c == b'=' || (open == '[' && matches!(c, b'[' | b']')))
     });
     if splits || v.is_empty() || v != v.trim() { format!("{{{v}}}") } else { v.to_string() }
 }
@@ -462,7 +462,7 @@ pub fn form(nodes: &[Node], fills: &[Fill]) -> Json {
 pub(super) type Edit = (usize, usize, String);
 
 /// The edits of a key list from `was` (in `text[list]`) to `keys`: values changed in place,
-/// removed runs cut with their separator, added keys after the last item in the list's style.
+/// removed runs cut with their separator, added keys where they stand in `keys`, in the list's style.
 fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Vec<Edit> {
     let (open, keys) = (a.open, a.keys.as_deref().unwrap_or_default());
     let bare = |k: &Key| a.bare.contains(&k.key);
@@ -502,7 +502,6 @@ fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Ve
         }
         kept.push(m);
     }
-    let added: Vec<String> = (0..keys.len()).filter(|&j| !used[j]).map(|j| fresh(&keys[j])).collect();
     // the list's separator: what follows its first comma up to the next item, comments dropped
     let lone = if bib { ",\n  " } else { ", " };
     let sep = was.windows(2).next().map_or(lone.to_string(), |w| {
@@ -512,7 +511,7 @@ fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Ve
     // kept keys moved (graphicx reads them in order): the list written again in its separator
     let moved = kept.iter().flatten().zip(kept.iter().flatten().skip(1)).any(|(a, b)| a > b);
     if moved || kept.iter().all(Option::is_none) {
-        if was.is_empty() && added.is_empty() {
+        if was.is_empty() && keys.is_empty() {
             return Vec::new();
         }
         let (from, to) = was.first().map_or((list.start, list.end), |f| (f.from, was[was.len() - 1].to));
@@ -536,9 +535,16 @@ fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Ve
         };
         out.push((from, to, String::new()));
     }
-    if !added.is_empty() {
-        let last = was.iter().zip(&kept).rfind(|(_, m)| m.is_some()).map_or(list.start, |(i, _)| i.to);
-        out.push((last, last, format!("{sep}{}", added.join(&sep))));
+    for j in (0..keys.len()).filter(|&j| !used[j]) {
+        // after the key before it that is written, else before the first one
+        let before = (0..j).rev().find_map(|i| kept.iter().position(|m| *m == Some(i)));
+        out.push(match before {
+            Some(k) => (was[k].to, was[k].to, format!("{sep}{}", fresh(&keys[j]))),
+            None => {
+                let first = kept.iter().position(Option::is_some).map_or(list.start, |k| was[k].from);
+                (first, first, format!("{}{sep}", fresh(&keys[j])))
+            }
+        });
     }
     out
 }
@@ -1287,6 +1293,21 @@ mod tests {
         assert_eq!(edits_of(&d, &n).unwrap().iter().map(|e| e.2.as_str()).collect::<Vec<_>>(), ["180"]);
         n.args[0].keys.as_mut().unwrap().swap(2, 3);
         assert!(print_one(&d, &n).contains("[trim=1cm 2 3 4,clip,width=3cm,angle=180]{fig}"));
+    }
+
+    /// A new key lands where the edited list has it, before or between the written ones: graphicx reads
+    /// `angle, width` and `width, angle` as two sizes. Before, every new key went to the end.
+    #[test]
+    fn a_new_key_stands_where_the_list_has_it() {
+        let key = |k: &str, v: &str| Key { key: k.into(), value: Some(v.into()) };
+        let (d, mut n) = opened("\\includegraphics[width=3cm,page=2]{fig}", &[0]);
+        let keys = n.args[0].keys.as_mut().unwrap();
+        keys.insert(1, key("height", "1cm"));
+        keys.insert(0, key("angle", "90"));
+        keys[1].value = Some("4cm".into());
+        assert!(print_one(&d, &n).contains("[angle=90,width=4cm,height=1cm,page=2]{fig}"), "{}", print_one(&d, &n));
+        n.args[0].keys.as_mut().unwrap().remove(1);
+        assert!(print_one(&d, &n).contains("[angle=90,height=1cm,page=2]{fig}"), "{}", print_one(&d, &n));
     }
 
     /// The tree dialog: the environment's body set, its bracket tree no argument, only the

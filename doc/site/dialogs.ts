@@ -195,11 +195,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
 .sd-import textarea { min-height: 5rem; font: 12px/1.4 ui-monospace, monospace; resize: vertical; }
 @media (prefers-reduced-motion: reduce) { dialog.pop[open], .sd *, .sd-selbar { animation: none !important; transition: none !important; } }
 /* image */
-.sd-stage { position: relative; display: inline-block; touch-action: none; user-select: none; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px; max-width: 100%; overflow: hidden; border-radius: 6px; }
+.sd-stage { position: relative; display: inline-block; touch-action: none; user-select: none; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px; max-width: calc(100% - 16px); margin: 8px; border-radius: 6px; }
 .sd-stage img, .sd-stage .sd-ph { display: block; max-width: 100%; max-height: 52vh; }
 .sd-ph { display: grid; place-items: center; text-align: center; color: var(--c-muted); border: 1px dashed var(--c-border); padding: 1rem; box-sizing: border-box; }
-.sd-crop { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / .45); outline: 1px solid #fff; cursor: move; }
+.sd-crop { position: absolute; outline: 1px solid #fff; cursor: move; }
+/* the shade around the crop is cut at the stage, the handles on its edge are not */
+.sd-shade { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; } .sd-shade > div { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / .45); }
 .sd-h { position: absolute; width: 14px; height: 14px; background: #fff; border: 1px solid #000; border-radius: 3px; transform: translate(-50%, -50%); }
+.sd-h::after { content: ''; position: absolute; inset: -6px; }
 .sd-prev-box { display: grid; place-items: center; min-height: 9rem; background: var(--c-sunk); border-radius: 8px; overflow: hidden; padding: .5rem; }
 .sd-prev-crop { overflow: hidden; position: relative; outline: 1px solid var(--c-border); }
 .sd-prev-crop > * { position: absolute; display: block; max-width: none; max-height: none; }
@@ -208,6 +211,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
 .sd-quad, .sd-form { display: grid; gap: .35rem .55rem; align-items: center; margin: .25rem 0 .35rem; }
 .sd-quad { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); }
 .sd-form { grid-template-columns: max-content minmax(0, 1fr); }
+.sd-form > .sd-err { grid-column: 1 / -1; margin: 0; } .sd-err.sd-soft { color: var(--warning, var(--vscode-editorWarning-foreground, #8a5a00)); }
 .sd-quad > label, .sd-form > label { color: var(--c-muted); font-size: .85em; text-align: right; }
 .sd-quad .sd-num, .sd-form > input, .sd-form > select { width: 100%; box-sizing: border-box; }
 .sd-inl { display: inline-flex; gap: .4rem; align-items: center; }
@@ -533,8 +537,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
    * `{edits, notes, state?}` for the state `get()` returns now; `change(op)` asks again after `delay` ms
    * (an `op` at once), so typing asks once. `apply()` commits the answer to the latest state: at once
    * when it is in, else when it lands (a pending ask flushed first), so Apply works before the first
-   * answer and never writes an older state. `told()` follows every step: `waiting`, `wanted`, `error`. */
-  function applier({ get, set, ask, commit, delay = 120, told = () => {} }: { get: () => unknown; set: (state: any) => void; ask: (op?: unknown) => Promise<Rec | undefined> | Rec | undefined; commit: (edits: unknown) => void; delay?: number; told?: (a: Applier) => void }): Applier {
+   * answer and never writes an older state. `told()` follows every step: `waiting`, `wanted`, `error`.
+   * While `wrong()` says something, Apply writes nothing. */
+  function applier({ get, set, ask, commit, delay = 120, told = () => {}, wrong = () => '' }: { get: () => unknown; set: (state: any) => void; ask: (op?: unknown) => Promise<Rec | undefined> | Rec | undefined; commit: (edits: unknown) => void; delay?: number; told?: (a: Applier) => void; wrong?: () => string }): Applier {
     const key = () => JSON.stringify(get());
     let result: Rec | null = null, answered: string | null = null, timer: ReturnType<typeof setTimeout> | 0 = 0, queued: unknown = undefined, seq = 0, open = 0;
     const api: Applier = {
@@ -544,16 +549,20 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       change(op?: unknown) {
         clearTimeout(timer || undefined);
         queued = op;
-        return new Promise<boolean>((done) => { timer = setTimeout(() => run(op).then(done), op ? 0 : delay); });
+        const asked = new Promise<boolean>((done) => { timer = setTimeout(() => run(op).then(done), op ? 0 : delay); });
+        told(api);
+        return asked;
       },
       apply() {
-        api.wanted = true;
+        api.wanted = !wrong();
+        if (!api.wanted) return told(api);
         if (timer) { clearTimeout(timer); run(queued); } else if (!open && api.waiting) run();
         settle();
       },
       cancel() { api.wanted = false; clearTimeout(timer); timer = 0; seq++; told(api); },
     };
     const settle = () => {
+      api.wanted &&= !wrong();
       if (api.wanted && !api.waiting) { api.wanted = false; commit(result!.edits); } else if (api.wanted && !timer && !open) run();
       told(api);
     };
@@ -582,8 +591,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const tex = h('pre', { class: 'sd-tex', 'aria-label': 'the TeX written' });
     const notes = h('div', { class: 'sd-note', role: 'status' });
     const hist = history(() => view.state, (st: Rec) => { view.state = st; render.redraw(); refresh(); });
+    const wrong: () => string = render.wrong ?? (() => '');
     const life = applier({
-      get: () => view.state,
+      get: () => view.state, wrong,
       // the server's state for an untouched widget (fields filled in) is how it opened, no edit
       set: (st: Rec) => { const clean = !hist.dirty; view.state = st; render.redraw(); if (clean) hist.rebase(); },
       ask: (op?: unknown) => host.apply(view.state, op),
@@ -592,8 +602,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         if (l.result) tex.textContent = l.result.text ?? '';
         else if (!tex.textContent) tex.textContent = 'waiting for the analysis…';
         tex.classList.toggle('sd-stale', l.waiting);
-        notes.textContent = l.error || (l.wanted ? 'waiting for the analysis… Apply writes when it answers' : [...(l.result?.notes ?? []), ...(render.lint?.() ?? [])].join('; '));
+        notes.textContent = wrong() || l.error || (l.wanted ? 'waiting for the analysis… Apply writes when it answers' : [...(l.result?.notes ?? []), ...(render.lint?.() ?? [])].join('; '));
         p?.apply.setAttribute('aria-busy', String(l.wanted));
+        if (p) p.apply.disabled = !!wrong();
         if (!l.waiting) hist.settle();
       },
     });
@@ -770,12 +781,16 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   const texText = (text: unknown) => String(text).replace(/[\\&%$#_{}~^]/g, (c) => ({ '\\': '\\textbackslash{}', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}' })[c] ?? `\\${c}`);
   /** The pieces of `text` outside `$…$` (even) and inside (odd); escaped characters stay where they are. */
   const mathSplit = (text: unknown) => String(text).split(/((?<!\\)\$(?:\\.|[^$\\])*\$)/s);
-  /** The first thing that breaks `text` as TeX in running text (a field the user types TeX in), else ''. */
-  function texIssue(text: string) {
+  /** The first thing that breaks `text` as any argument, else ''. */
+  function argIssue(text: string) {
     if (!balanced(text)) return 'the braces { } do not match';
     const bare = String(text).replace(/\\./gs, '');
-    if (bare.includes('%')) return '% starts a comment: the rest of the line is lost';
-    if (bare.includes('#')) return '# is a macro parameter here';
+    return bare.includes('%') ? '% starts a comment: the rest of the line is lost' : bare.includes('#') ? '# is a macro parameter here' : '';
+  }
+  /** The first thing that breaks `text` as TeX in running text (a field the user types TeX in), else ''. */
+  function texIssue(text: string) {
+    const arg = argIssue(text), bare = String(text).replace(/\\./gs, '');
+    if (arg) return arg;
     if (bare.includes('&')) return '& separates table cells';
     if ((bare.match(/\$/g) ?? []).length % 2) return 'a $ opens math that never closes';
     if (/[_^]/.test(mathSplit(text).filter((_, k) => k % 2 === 0).join('').replace(/\\./gs, ''))) return '_ and ^ work in math only';
@@ -1088,9 +1103,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       return lines.join('\n');
     },
     /** Rows of fields from CSV, TSV or `;`-separated text (the separator guessed from the first line). */
-    parseCSV(text: string): string[][] {
+    parseCSV(text: string, by = ''): string[][] {
       const first = text.split('\n')[0]!;
-      const sep = first.includes('\t') ? '\t' : (first.split(';').length > first.split(',').length ? ';' : ',');
+      const sep = by || (first.includes('\t') ? '\t' : (first.split(';').length > first.split(',').length ? ';' : ','));
       const rows: string[][] = [[]];
       let f = '', quoted = false;
       for (let i = 0; i < text.length; i++) {
@@ -1105,6 +1120,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       while (rows.length > 1 && rows.at(-1)!.every((x) => x === '')) rows.pop();
       return rows;
     },
+    /** The cells of a clipboard: cells are copied with tabs, so one line without any is one value (`1,5`, `Smith, J.`). */
+    pasted: (text: string, own = false) => T.parseCSV(text.replace(/\r?\n$/, ''), own || !/\n./.test(text) ? '\t' : ''),
     /** The table as JSON: columns, header rows, each cell's text and TeX (with its span). */
     toJSON(s: Tbl) {
       return {
@@ -1567,7 +1584,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       e.preventDefault();
       const own = e.clipboardData!.getData('text/x-satex-cells'), text = own || e.clipboardData!.getData('text/plain');
       if (!text) return;
-      const rows = T.parseCSV(text.replace(/\n$/, '')).map((r) => r.map((v) => own ? v : T.tex(v)));
+      const rows = T.pasted(text, !!own).map((r) => r.map((v) => own ? v : T.tex(v)));
       const [r0, c0] = rect();
       change((s) => T.paste(s, r0, c0, rows));
       anchor = [r0, c0]; focus = [r0 + rows.length - 1, c0 + Math.max(...rows.map((r) => r.length)) - 1];
@@ -1651,7 +1668,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
    * white to `rgb` by `strength`, `invert` swaps each pair; a colour of a gray image is its own luminance. */
   const DECODE = {
     invert: (n: number) => Array(n / 2).fill([1, 0]).flat(),
-    tint: (n: number, rgb: number[], strength: number) => (n === 2 ? [0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!] : rgb).flatMap((c) => [0, Math.round((1 - strength * (1 - c)) * 100) / 100]),
+    tint: (n: number, rgb: number[], strength: number) => (n === 2 ? [0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!] : rgb).flatMap((c) => [0, Math.round((1 - strength * (1 - c)) * 1000) / 1000]),
     /** The preset `d` is, with its colour: invert, tint, custom or none. */
     of: (d?: number[] | null): [string, number[]?] => !d?.length ? ['none'] : d.every((x, i) => x === (i % 2 ? 0 : 1)) ? ['invert'] : d.every((x, i) => i % 2 || x === 0) ? ['tint', d.length === 6 ? [d[1], d[3], d[5]] : [d[1], d[1], d[1]]] : ['custom'],
   };
@@ -1674,16 +1691,53 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     r.addEventListener('input', fill);
     return Object.assign(r, { fill });
   };
-  /** What is wrong with a size typed as a plain length (words and numbers only), else ''. `width=5` is a TeX error (no unit),
-   * `\textwidth-2cm` or `\dimexpr…` has a command and is left to TeX. */
-  const plainLength = (v: string) => /^[-+.,\w\s]+$/.test(v) ? self.satexLengths.check(v) || (self.satexLengths.parts(v)?.unit ? '' : self.satexLengths.MESSAGE) : '';
+  const unbraced = (v: string) => v.replace(/[{}]/g, '').trim();
+  /** What is wrong with `v` as a size, else ''. `width=5` is a TeX error (no unit); `\textwidth-2cm` or `\dimexpr…` has a
+   * command and is left to TeX, `!` is graphicx's natural size. */
+  const sizeIssue = (v: string) => {
+    const bare = unbraced(v), L = self.satexLengths;
+    return argIssue(v) || (/[[\]]/.test(v) ? 'a size has no brackets [ ]' : !v.trim() || bare === '!' || bare.includes('\\') && !L.parts(bare) ? '' : bare ? L.check(bare) : L.MESSAGE);
+  };
+  /** What is wrong with the image's fields: `[field, message, whether it stops Apply]`. What breaks the run or leaves no
+   * figure stops it, unless the document had it so already (`was`); a negative size is legal and only named. */
+  function imageIssues(st: ImgState, was?: ImgState): [keyof ImgState, string, boolean][] {
+    const out: [keyof ImgState, string, boolean][] = [], L = self.satexLengths;
+    const add = (k: keyof ImgState, m: string, stops = true) => { if (m) out.push([k, m, stops && (!was || JSON.stringify(st[k]) !== JSON.stringify(was[k]))]); };
+    const sign = (k: keyof ImgState, n?: number | null) => n === 0 ? add(k, 'a size of 0 hides the figure') : n! < 0 && add(k, 'negative: the figure is turned over and covers the text before it', false);
+    const large = (bp: number) => L.check(`${bp.toFixed(2)}bp`);
+    const t = st.trim ?? [0, 0, 0, 0], [w, hh] = st.natural ? [st.natural[0]! - t[0]! - t[2]!, st.natural[1]! - t[1]! - t[3]!] : [1, 1];
+    add('trim', st.trim && Math.min(w, hh) <= 0 ? 'the crop leaves nothing of the figure' : [...t, w, hh].map(large).find(Boolean) ?? '');
+    for (const k of ['width', 'height'] as const) {
+      const v = st[k] ?? '', m = sizeIssue(v);
+      if (m) add(k, m); else sign(k, L.parts(unbraced(v))?.n);
+    }
+    const big = st.scale != null && large(st.scale * Math.max(w, hh, 1));
+    if (big) add('scale', big); else sign('scale', st.scale);
+    add('alt', argIssue(st.alt ?? ''));
+    return out;
+  }
+  /** The trim `t` after the handle `d` (`n`, `se`, …) or the whole frame (`move`) is dragged by `dx`, `dy` bp, in whole bp; at least
+   * 1 bp of the figure stays, and an edge not dragged keeps its value (`1cm` is 28.35 bp). */
+  function dragged(d: string, t: number[], dx: number, dy: number, [W, H]: number[]) {
+    let [l, b, r, tp] = t as [number, number, number, number];
+    if (d === 'move') { const mx = Math.max(-l, Math.min(r, dx)), my = Math.max(-tp, Math.min(b, dy)); l += mx; r -= mx; tp += my; b -= my; }
+    else {
+      if (d.includes('w')) l = Math.min(Math.max(0, l + dx), W! - r - 1);
+      if (d.includes('e')) r = Math.min(Math.max(0, r - dx), W! - l - 1);
+      if (d.includes('n')) tp = Math.min(Math.max(0, tp + dy), H! - b - 1);
+      if (d.includes('s')) b = Math.min(Math.max(0, b - dy), H! - tp - 1);
+    }
+    return [l, b, r, tp].map((x, i) => x === t[i] ? x : Math.round(x));
+  }
   let filters = 0;
   function image(view: DlgView, host: DlgHost) {
     const s = () => view.state as ImgState;
     const ctx = view.context ?? {};
     const main = h('div');
     const side = h('div');
-    const f = frame(view, host, 'Edit image', { main, side, sub: s().file, redraw: () => sync(), foot: 'Your crop, rotation, size and tint go into the \\includegraphics options.' });
+    const was = clone(s());
+    let wrong = '';
+    const f = frame(view, host, 'Edit image', { main, side, sub: s().file, redraw: () => sync(), wrong: () => wrong, foot: 'Your crop, rotation, size and tint go into the \\includegraphics options.' });
     let nat = s().natural; // [w, h] bp
     let model: string | null = null; // the raster's channels, null for a PDF or an unread file
     const vector = /\.(pdf|eps|ps|mps)$/i.test(ctx.path ?? s().file);
@@ -1691,6 +1745,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const crop = h('div', { class: 'sd-crop' });
     const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((d) => h('div', { class: 'sd-h', 'data-d': d, style: `cursor:${d}-resize` }));
     crop.append(...handles);
+    const hole = h('div'), shade = h('div', { class: 'sd-shade' }, hole);
     const prevBox = h('div', { class: 'sd-prev-box' });
     // the tint's live preview: decodearray's linear map per channel as an SVG filter
     const fid = `sd-decode-${++filters}`;
@@ -1703,29 +1758,38 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     let picture: HTMLImageElement | HTMLElement | null = null;
     const note = h('p', { class: 'sd-note', role: 'status' });
     const say = (m: string) => { note.textContent = m; };
-    const num = (i: number, label: string) => [h('label', { for: `sd-trim-${i}-${fid}` }, label), h('input', { id: `sd-trim-${i}-${fid}`, type: 'number', step: '1', class: 'sd-num', 'data-k': 'trim', 'data-i': i, oninput: (e: Event) => { const st = s(); st.trim ??= [0, 0, 0, 0]; st.trim[i] = Number.isFinite(+(e.target as HTMLInputElement).value) ? +(e.target as HTMLInputElement).value : 0; st.clip = true; sync(); } })];
-    const angle = slider({ min: -180, max: 180, step: 1, 'aria-label': 'angle', oninput: (e: Event) => setAngle(+(e.target as HTMLInputElement).value) });
-    const angleNum = h('input', { type: 'number', step: 'any', class: 'sd-num', 'aria-label': 'angle in degrees', oninput: (e: Event) => setAngle(+(e.target as HTMLInputElement).value) });
-    const setAngle = (a: number) => { s().angle = a ? ((a % 360) + 540) % 360 - 180 : null; sync(); };
-    const lengthNote = (input: HTMLElement, key: string, v: string) => {
-      const bad = plainLength(v);
-      input.classList.toggle('sd-bad', !!bad);
-      input.setAttribute('aria-invalid', String(!!bad));
-      say(bad ? `${key}: ${bad}` : '');
+    // each field's input, the message under it, and how the state shows in it
+    const shown: (() => void)[] = [], fields: [keyof ImgState, HTMLInputElement][] = [];
+    const says = (k: keyof ImgState) => h('p', { class: 'sd-err', role: 'alert', id: `sd-${k}-e-${fid}`, 'data-e': k });
+    /** Ties `i` to the state: typing sets it, and a change from elsewhere (a drag, undo) shows, in the focused field too. */
+    const bind = <T extends HTMLElement, V>(k: keyof ImgState, i: T, read: (v: string) => V, get: () => V, set: (v: V) => void, text: (v: V) => string = (v) => String(v ?? '')) => {
+      const e = i as unknown as HTMLInputElement;
+      fields.push([k, e]);
+      e.setAttribute('aria-describedby', `sd-${k}-e-${fid}`);
+      e.addEventListener('input', () => { set(read(e.value)); sync(); });
+      shown.push(() => { if (document.activeElement !== e || read(e.value) !== get()) e.value = text(get()); });
+      return i;
     };
+    const num = (i: number, label: string) => [h('label', { for: `sd-trim-${i}-${fid}` }, label), bind('trim', h('input', { id: `sd-trim-${i}-${fid}`, type: 'number', step: 'any', class: 'sd-num', 'data-k': 'trim', 'data-i': i }),
+      (v) => +v || 0, () => s().trim?.[i] ?? 0, (v) => { const st = s(); (st.trim ??= [0, 0, 0, 0])[i] = v; st.clip = true; }, fmt)];
+    const angle = slider({ min: -180, max: 180, step: 1, 'aria-label': 'angle', oninput: (e: Event) => setAngle(+(e.target as HTMLInputElement).value) });
+    const turned = (a: number) => a ? ((a % 360) + 540) % 360 - 180 || null : null;
+    const angleNum = bind('angle', h('input', { type: 'number', step: 'any', class: 'sd-num', 'aria-label': 'angle in degrees' }), (v) => turned(+v), () => s().angle || null, (v) => { s().angle = v; }, (v) => fmt(v ?? 0));
+    const setAngle = (a: number) => { s().angle = turned(a); sync(); };
     const lenInput = (key: 'width' | 'height', presets: string[]) => {
-      const input = h('input', { class: 'sd-len', id: `sd-${key}-${fid}`, list: `sd-${key}-l-${fid}`, 'aria-label': key, placeholder: 'natural', oninput: (e: Event) => { const v = (e.target as HTMLInputElement).value; s()[key] = v || null; sync(); lengthNote(input, key, v); } });
+      const input = bind(key, h('input', { class: 'sd-len', id: `sd-${key}-${fid}`, list: `sd-${key}-l-${fid}`, 'aria-label': key, placeholder: 'natural' }), (v) => v || null, () => s()[key] || null, (v) => { s()[key] = v; });
       return [input, h('datalist', { id: `sd-${key}-l-${fid}` }, presets.map((p) => h('option', { value: p }))), texField(input)];
     };
     const [wIn, wList, wBox] = lenInput('width', ['\\linewidth', '0.8\\linewidth', '0.5\\linewidth', '\\textwidth', '5cm']);
     const [hIn, hList, hBox] = lenInput('height', ['\\textheight', '0.3\\textheight', '4cm']);
-    const scale = h('input', { type: 'number', step: '0.05', min: '0', class: 'sd-num', id: `sd-scale-${fid}`, placeholder: '1', oninput: (e: Event) => { const v = (e.target as HTMLInputElement).value; s().scale = v ? +v : null; sync(); } });
+    const scale = bind('scale', h('input', { type: 'number', step: 'any', class: 'sd-num', id: `sd-scale-${fid}`, placeholder: '1' }), (v) => v ? +v : null, () => s().scale ?? null, (v) => { s().scale = v; });
     const keep = h('input', { type: 'checkbox', role: 'switch', onchange: (e: Event) => { s().keepaspectratio = (e.target as HTMLInputElement).checked; sync(); } });
     const clip = h('input', { type: 'checkbox', role: 'switch', onchange: (e: Event) => { s().clip = (e.target as HTMLInputElement).checked; sync(); } });
     const order = h('select', { id: `sd-order-${fid}`, onchange: (e: Event) => { s().size_first = (e.target as HTMLSelectElement).value === 'upright'; sync(); } },
       h('option', { value: 'rotated' }, 'the rotated figure (angle, then width)'), h('option', { value: 'upright' }, 'the upright figure (width, then angle)'));
     const unread = h('p', { class: 'sd-note' });
-    const alt = h('textarea', { class: 'sd-alt', rows: 2, 'aria-label': 'alternative text', placeholder: 'What the figure shows', oninput: (e: Event) => { s().alt = (e.target as HTMLTextAreaElement).value; f.refresh(); } });
+    const alt = h('textarea', { class: 'sd-alt', rows: 2, 'aria-label': 'alternative text', placeholder: 'What the figure shows' });
+    bind('alt', alt, (v) => v, () => s().alt ?? '', (v) => { s().alt = v; });
     const pad = h('input', { type: 'number', step: '1', value: '0', class: 'sd-num', 'aria-label': 'padding in bp', title: 'Space to keep around the content, in bp. A negative value cuts into it.' });
     // crop to content: the box of the pixels that differ from the background, read from the rendered figure
     const fit = h('button', { type: 'button', title: 'Trim the empty margins of the rendered figure', onclick: () => {
@@ -1772,6 +1836,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     // the file: replaced by an upload (written to the project, its path into the text), or downloaded
     const replace = host.upload && picker({ accept: '.png,.jpg,.jpeg,.pdf,.eps,image/png,image/jpeg,application/pdf', label: 'Replace…', title: 'A new PNG, JPEG, PDF or EPS in place of this figure', onfile: async (fl) => {
       if (!/\.(png|jpe?g|pdf|eps)$/i.test(fl.name)) return say(`${fl.name}: graphicx reads PNG, JPEG, PDF or EPS here.`);
+      if (wrong) return say(wrong);
       if (fl.size > 50 * 2 ** 20) return say(`${fl.name} is larger than 50 MiB.`);
       try {
         const got = await host.upload!(ctx.path, fl.name, new Uint8Array(await fl.arrayBuffer()));
@@ -1797,14 +1862,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       row(h('span', { class: 'sd-chip sd-file', title: ctx.path ?? '' }, s().file, ...[(ctx.path ?? s().file).match(/\.(\w+)$/)?.[1]].filter(Boolean).map((x) => h('span', { class: 'sd-fmt', title: `the file the run reads is a ${x.toUpperCase()}` }, x.toUpperCase()))), ctx.path ? download : null),
       ...(replace ? [replace] : []),
       h('h4', {}, 'Crop ', h('span', { class: 'sd-unit' }, 'trim, bp')),
-      h('div', { class: 'sd-quad' }, ...num(0, 'left'), ...num(2, 'right'), ...num(3, 'top'), ...num(1, 'bottom')),
+      h('div', { class: 'sd-quad' }, ...num(0, 'left'), ...num(2, 'right'), ...num(3, 'top'), ...num(1, 'bottom')), says('trim'),
       row(fit, h('label', { class: 'sd-inl', title: 'Space to keep around the content, in bp. A negative value cuts into it.' }, 'padding', pad)),
       row(h('label', { class: 'sd-inl' }, clip, 'clip'), h('button', { type: 'button', class: 'sd-ghost', style: 'margin-left:auto', onclick: () => { s().trim = null; s().clip = false; say(''); sync(); } }, 'Reset crop')),
       h('h4', {}, 'Rotate ', h('span', { class: 'sd-unit' }, 'degrees, counterclockwise')),
       row(h('button', { type: 'button', title: 'Rotate 90° counterclockwise', onclick: () => setAngle((s().angle ?? 0) + 90) }, '⟲ 90°'), h('button', { type: 'button', title: 'Rotate 90° clockwise', onclick: () => setAngle((s().angle ?? 0) - 90) }, '⟳ 90°'), angleNum),
-      angle,
+      angle, says('angle'),
       h('h4', {}, 'Size'),
-      h('div', { class: 'sd-form' }, ...field('width', wBox, wIn.id), ...field('height', hBox, hIn.id), ...field('scale', scale), ...field('applies to', order)),
+      h('div', { class: 'sd-form' }, ...field('width', wBox, wIn.id), says('width'), ...field('height', hBox, hIn.id), says('height'), ...field('scale', scale), says('scale'), ...field('applies to', order)),
       wList, hList,
       h('label', { class: 'sd-inl', title: 'Fit inside both width and height and keep the proportions' }, keep, 'keep aspect ratio'),
       h('p', { class: 'sd-muted' }, 'Key order matters. angle=90,width=3cm makes the rotated figure 3cm wide. width=3cm,angle=90 makes it 3cm high.'),
@@ -1813,16 +1878,18 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       h('div', { class: 'sd-form sd-tint' }, h('label', {}, 'colour'), tintColor, h('label', {}, 'strength'), h('div', { class: 'sd-row', style: 'margin:0;flex-wrap:nowrap' }, strength, strengthOut)),
       tintWhy,
       // graphicx's `alt` key, where the run defines it: what a tagged PDF reads out in place of the figure
-      ...(ctx.alt ? [h('h4', {}, 'Alternative text ', h('span', { class: 'sd-unit' }, 'alt')), alt,
+      ...(ctx.alt ? [h('h4', {}, 'Alternative text ', h('span', { class: 'sd-unit' }, 'alt')), alt, says('alt'),
         h('p', { class: 'sd-muted' }, ctx.tagging ? 'Tagging is on: screen readers read this out in place of the figure. Without it, the file name is read.' : 'Used once the document turns tagging on (\\DocumentMetadata{tagging=on}).')] : []),
       note, unread,
     );
+    /** The crop frame, once the figure has its size: before, all handles lie on one point and a press takes the wrong one. */
+    const framed = () => stage.append(shade, crop);
     // the figure: a raster as it is, a PDF's first page as the host renders it
     (async () => {
       const got = ctx.path ? await host.image(ctx.path).catch(() => null) : null;
       if (got?.url && got.kind !== null) {
         picture = h('img', { src: got.url, alt: s().file, draggable: 'false' });
-        picture.addEventListener('load', () => { nat ??= [(picture as HTMLImageElement).naturalWidth, (picture as HTMLImageElement).naturalHeight]; sync(); }, { once: true });
+        picture.addEventListener('load', () => { nat ??= [(picture as HTMLImageElement).naturalWidth, (picture as HTMLImageElement).naturalHeight]; framed(); sync(); }, { once: true });
         if (!vector) model = colorModel(new Uint8Array(await fetch(got.url).then((r) => r.arrayBuffer()).catch(() => new ArrayBuffer(0))));
       } else {
         const [w, hh] = nat ?? [400, 300];
@@ -1831,29 +1898,35 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       }
       fit.disabled = picture.tagName !== 'IMG';
       if (fit.disabled) fit.title = 'Needs the rendered figure';
-      stage.replaceChildren(picture, crop);
+      if (picture.tagName !== 'IMG') { stage.replaceChildren(picture); framed(); }
       sync();
     })();
     /** Display pixels per bp. */
     const k = () => (picture?.getBoundingClientRect().width || 1) / (nat?.[0] || 1);
     function sync() {
       const st = s(), [l, b, r, tp] = st.trim ?? [0, 0, 0, 0];
-      for (const i of side.querySelectorAll('input[data-k=trim]')) if (document.activeElement !== i) i.value = fmt((st.trim ?? [0, 0, 0, 0])[+i.dataset.i]);
-      if (document.activeElement !== angleNum) angleNum.value = fmt(st.angle ?? 0);
+      for (const show of shown) show();
       angle.value = String(st.angle ?? 0);
       angle.fill();
-      if (document.activeElement !== wIn) wIn.value = st.width ?? '';
-      if (document.activeElement !== hIn) hIn.value = st.height ?? '';
-      if (document.activeElement !== scale) scale.value = String(st.scale ?? '');
       keep.checked = !!st.keepaspectratio;
       clip.checked = !!st.clip;
       order.value = st.size_first ? 'upright' : 'rotated';
-      if (document.activeElement !== alt) (alt as HTMLTextAreaElement).value = st.alt ?? '';
+      // a number field holding no number (`1e`) has no value to check
+      const found = [...fields.filter(([, i]) => i.validity.badInput).map(([k]): [keyof ImgState, string, boolean] => [k, 'a number', true]), ...imageIssues(st, was)];
+      for (const e of side.querySelectorAll('[data-e]')) {
+        const m = found.find(([k]) => k === e.dataset.e);
+        e.textContent = m?.[1] ?? '';
+        e.classList.toggle('on', !!m);
+        e.classList.toggle('sd-soft', m?.[2] === false);
+      }
+      for (const [k, i] of fields) { const bad = found.some(([x, , stops]) => x === k && stops); i.classList.toggle('sd-bad', bad); i.setAttribute('aria-invalid', String(bad)); }
+      const stop = found.find(([, , stops]) => stops);
+      wrong = stop ? `${stop[0] === 'trim' ? 'crop' : stop[0]}: ${stop[1]}` : '';
       unread.textContent = st.unread?.length ? `Kept as written, not shown here: ${st.unread.join(', ')}.` : '';
       // tint: the preset the array is, the reason it cannot apply, the preview's filter
       const [mode, rgb] = DECODE.of(st.decode), blocked = tintBlocked();
       const ui = DECODE.tint(channels() || 6, rgbOf(tintColor.value), +strength.value / 100);
-      if (mode === 'tint' && ![tintColor, strength].includes(document.activeElement as HTMLInputElement) && ui.join() !== st.decode!.join()) { tintColor.value = hexOf(rgb!); strength.value = '100'; }
+      if (mode === 'tint' && ui.join() !== st.decode!.join()) { tintColor.value = hexOf(rgb!); strength.value = '100'; }
       strength.fill();
       strengthOut.textContent = `${strength.value}%`;
       for (const b of tintSeg.querySelectorAll('[data-tint]')) { b.setAttribute('aria-pressed', String(b.dataset.tint === mode)); b.disabled = b.dataset.tint !== 'none' && !!blocked; if (b.disabled) b.title = blocked; }
@@ -1864,9 +1937,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       funcs.forEach((fn, c) => { const [lo, hi] = d ? (d.length === 2 ? d : d.slice(2 * c, 2 * c + 2)) : [0, 1]; fn.setAttribute('type', 'linear'); fn.setAttribute('slope', String(hi - lo)); fn.setAttribute('intercept', String(lo)); });
       const look = d && !blocked ? `url(#${fid})` : '';
       if (picture?.tagName === 'IMG') picture.style.filter = look;
-      if (picture && nat) {
+      if (crop.parentNode && nat) {
         const q = k(), W = nat[0] * q, H = nat[1] * q;
-        Object.assign(crop.style, { left: `${l * q}px`, top: `${tp * q}px`, width: `${Math.max(0, W - (l + r) * q)}px`, height: `${Math.max(0, H - (b + tp) * q)}px` });
+        for (const e of [crop, hole]) Object.assign(e.style, { left: `${l * q}px`, top: `${tp * q}px`, width: `${Math.max(0, W - (l + r) * q)}px`, height: `${Math.max(0, H - (b + tp) * q)}px` });
         const pos: Record<string, number[]> = { nw: [0, 0], n: [.5, 0], ne: [1, 0], e: [1, .5], se: [1, 1], s: [.5, 1], sw: [0, 1], w: [0, .5] };
         for (const hd of handles) { const [x, y] = pos[hd.dataset.d!]!; Object.assign(hd.style, { left: `${x * 100}%`, top: `${y * 100}%` }); }
         preview(l, b, r, tp, look);
@@ -1897,21 +1970,18 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     });
     stage.addEventListener('pointermove', (e) => {
       if (!drag) return;
-      const q = k(), dx = (e.clientX - drag.x) / q, dy = (e.clientY - drag.y) / q, [W, H] = nat as [number, number];
-      let [l, b, r, tp] = drag.t;
-      const d = drag.d;
-      if (d === 'move') { const mx = Math.max(-l, Math.min(r, dx)), my = Math.max(-tp, Math.min(b, dy)); l += mx; r -= mx; tp += my; b -= my; }
-      if (d.includes('w')) l = Math.min(Math.max(0, l + dx), W - r - 1);
-      if (d.includes('e')) r = Math.min(Math.max(0, r - dx), W - l - 1);
-      if (d.includes('n')) tp = Math.min(Math.max(0, tp + dy), H - b - 1);
-      if (d.includes('s')) b = Math.min(Math.max(0, b - dy), H - tp - 1);
-      s().trim = [l, b, r, tp].map((x) => Math.round(x));
+      const q = k(), now = dragged(drag.d, drag.t, (e.clientX - drag.x) / q, (e.clientY - drag.y) / q, nat!);
+      // nothing moved: a press beside a handle, or the whole figure's frame, is no crop
+      if (now.join() === (s().trim ?? [0, 0, 0, 0]).join()) return;
+      s().trim = now;
       s().clip = true;
       sync();
     });
     const end = () => { drag = null; };
     stage.addEventListener('pointerup', end);
     stage.addEventListener('pointercancel', end);
+    // with text selected over the stage the browser drags the selection instead, and cancels the pointer
+    stage.addEventListener('dragstart', (e) => e.preventDefault());
     sync();
     return f;
   }
@@ -1955,7 +2025,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (view?.kind === 'float') return placement(view, host);
       return null;
     },
-    popup, enhance, store, picker, footer, discard, applier, keys, texText, texIssue, texSafe, check, guard, table: T, image: { contentBox, trimTo, colorModel, DECODE, plainLength },
+    popup, enhance, store, picker, footer, discard, applier, keys, texText, texIssue, texSafe, check, guard, table: T, image: { contentBox, trimTo, colorModel, DECODE, sizeIssue, imageIssues, dragged },
     texTokens, history, HINT, properties, keyval: { split: splitKeys, of: keyOf, text: keyText },
   };
   return api;

@@ -4980,6 +4980,36 @@ fn an_s_column_braces_its_text_and_loads_siunitx() {
     }
 }
 
+/// The image dialog's answer is the document's next text. Intuition: graphicx applies keys in order, so
+/// turning a figure that has a `width` must write `angle` before it ("the rotated figure"), and a figure
+/// with sizes on both sides of the angle stays as it is until edited. Before, the new `angle` went to
+/// the end of the list, the next Apply moved it again, and a lone `}` broke the document.
+#[test]
+fn the_image_dialog_writes_the_order_it_shows_and_no_lone_brace() {
+    let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics[width=0.6\\linewidth]{example-image}\n\\includegraphics[width=5cm, angle=90,height=4cm]{example-image}\n\\end{document}\n";
+    let (mut server, uri, _, _) = open_loaded("image-order", text);
+    let mut ask = |method: &str, params: Value| {
+        let id = server.request(method, params);
+        server.response(id)
+    };
+    let mut edit = |line: u64, change: &dyn Fn(&mut Value)| {
+        let at = json!({ "line": line, "character": 2 });
+        let view = ask("satex/dialog", json!({ "textDocument": { "uri": uri }, "position": at }))["result"].clone();
+        let mut state = view["state"].clone();
+        change(&mut state);
+        ask(
+            "satex/dialogApply",
+            json!({ "textDocument": { "uri": uri }, "kind": "image", "range": view["range"], "state": state }),
+        )
+    };
+    let out = edit(3, &|s| (s["angle"], s["width"]) = (json!(90), json!("5cm")));
+    assert_eq!(out["result"]["text"], "\\includegraphics[angle=90, width=5cm]{example-image}", "{out}");
+    let out = edit(4, &|_| {});
+    assert_eq!(out["result"]["edits"], json!([]), "{out}");
+    let out = edit(3, &|s| s["width"] = json!("\\linewidth}"));
+    assert!(out.to_string().contains("braces") && out["result"]["edits"].is_null(), "{out}");
+}
+
 /// A table and each figure get a code lens and a hover link to their
 /// dialog; the dialog's state, unchanged, writes the text it came from; the
 /// code actions rewrite the table for booktabs and siunitx, adding the

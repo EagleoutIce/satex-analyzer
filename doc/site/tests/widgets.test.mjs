@@ -129,6 +129,15 @@ test("the Apply lifecycle (dialogs.js `applier`)", async () => {
   const failing = applier({ get: () => state, set() {}, commit: () => written.push('x'), ask: async () => ({ error: 'no table here' }) });
   failing.apply(); await tick(10);
   assert.equal(failing.error, 'no table here'); assert.equal(failing.wanted, false, 'an error drops the wanted Apply');
+  // a field that cannot be written stops Apply, also one that turns wrong while Apply waits for its answer
+  let bad = 'width: no unit';
+  const n = written.length, checked = applier({ get: () => state, set() {}, wrong: () => bad, commit: () => written.push('y'), ask: async () => { await tick(10); return { edits: [] }; } });
+  checked.apply(); await tick(30);
+  assert.deepEqual([written.length, checked.wanted], [n, false]);
+  bad = ''; state = { w: 6 }; checked.apply(); bad = 'again'; await tick(30);
+  assert.deepEqual([written.length, checked.wanted], [n, false]);
+  bad = ''; checked.apply(); await tick(30);
+  assert.equal(written.length, n + 1);
   // an op's answer brings a new state: written as that state
   const op = applier({ get: () => state, set: (s) => { state = s; }, commit: (e) => written.push(e[0].newText), ask: async (o) => ({ edits: [{ newText: o }], state: { w: 'S' } }) });
   op.change('siunitx'); op.apply(); await tick(10);

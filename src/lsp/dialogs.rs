@@ -678,6 +678,10 @@ pub fn apply(
         }
         "image" => {
             let img: graphic::Image = serde_json::from_value(state.clone()).map_err(|e| e.to_string())?;
+            let texts = [Some(&img.file), img.width.as_ref(), img.height.as_ref(), img.alt.as_ref()];
+            if let Some(t) = texts.into_iter().flatten().find(|t| !super::writing::balanced(t)) {
+                return Err(format!("the braces {{ }} do not match: {t}"));
+            }
             let mut n = written(&[0], true)?;
             let was = n.args[0].keys.clone().unwrap_or_default();
             // a key written `key=` stays so while its value stays empty

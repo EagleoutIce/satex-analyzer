@@ -107,15 +107,16 @@ pub fn to_tblr(t: &Table) -> Result<Table, String> {
         if env == "longtblr"
             && let Some(first) = r.cells.first_mut()
         {
-            if let Some(no) = LONG_ROWS.iter().find(|n| first.text.contains(*n)) {
+            let no = |n: &&&str| first.text.contains(**n) || r.before.iter().any(|b| b == **n);
+            if let Some(no) = LONG_ROWS.iter().find(no) {
                 return Err(format!("{no} has no tabularray form: a row head is `rowhead`"));
             }
-            if let Some(rest) = first.text.strip_prefix("\\endhead") {
-                if head.is_some() || !r.before.is_empty() {
+            if r.before.iter().any(|b| b == "\\endhead") {
+                if head.is_some() || r.before.len() > 1 {
                     return Err("rules or a second \\endhead around a row head".into());
                 }
                 head = Some(rows.len());
-                first.text = rest.trim_start().to_string();
+                r.before.clear();
                 r.raw.clear();
             }
             if k == 0
@@ -134,15 +135,6 @@ pub fn to_tblr(t: &Table) -> Result<Table, String> {
                 continue;
             }
         }
-        if r.cells.len() == 1
-            && r.cells[0].text.trim().is_empty()
-            && head.is_some()
-            && head == Some(rows.len())
-            && r.end.is_empty()
-        {
-            // `\endhead` alone on the last line: no row
-            continue;
-        }
         r.cells = cells(&r.cells, t)?;
         r.end = row_end(&r.end);
         r.before = r.before.iter().map(|b| rule(b)).collect();
@@ -151,11 +143,17 @@ pub fn to_tblr(t: &Table) -> Result<Table, String> {
         }
         rows.push(r);
     }
+    // `\endhead` alone on the last line: every row is the head's
+    let mut after = t.after.clone();
+    if env == "longtblr" && after.iter().any(|b| b == "\\endhead") {
+        head = head.or(Some(rows.len()));
+        after.retain(|b| b != "\\endhead");
+    }
     if let Some(h) = head {
         keys.push(format!("rowhead={h}"));
     }
     out.rows = rows;
-    out.after = t.after.iter().map(|b| rule(b)).collect();
+    out.after = after.iter().map(|b| rule(b)).collect();
     if every(&out, "\\hline") {
         for r in &mut out.rows {
             (r.before, r.inline) = (Vec::new(), false);

@@ -362,6 +362,10 @@ fn col_text(c: &Col) -> String {
 fn rule_at(s: &str) -> Option<usize> {
     let name = s.strip_prefix('\\')?;
     let len = name.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(name.len());
+    // longtable's marks take no argument: what follows is the cell's
+    if ["endfirsthead", "endhead", "endfoot", "endlastfoot"].contains(&&name[..len]) {
+        return Some(1 + len);
+    }
     if !RULES.contains(&&name[..len]) {
         return None;
     }
@@ -1034,6 +1038,17 @@ mod tests {
             let t = parse(c).unwrap();
             assert_eq!(emit(&t), c, "{t:#?}");
         }
+    }
+
+    /// A longtable's marks stand between rows and take no argument, so a "continued" head after
+    /// `\\endfirsthead` is one wide cell. Before, the mark was the cell's text and the span was lost.
+    #[test]
+    fn a_span_after_a_longtable_mark_is_a_wide_cell() {
+        let s = "\\begin{longtable}{ll}\nA & B \\\\\n\\endfirsthead\n\\multicolumn{2}{c}{more} \\\\\n\\endhead\n{\\bf x} & y \\\\\n\\end{longtable}";
+        let t = parse(s).unwrap();
+        assert_eq!((t.rows[1].before.join(" "), t.rows[1].cells[0].span), ("\\endfirsthead".into(), 2));
+        assert_eq!((t.rows[2].before.join(" "), t.rows[2].cells[0].text.as_str()), ("\\endhead".into(), "{\\bf x}"));
+        assert_eq!(emit(&t), s);
     }
 
     /// Intuition: a tabular in a cell is one cell of the outer table: its own `&` and `\\` part its own

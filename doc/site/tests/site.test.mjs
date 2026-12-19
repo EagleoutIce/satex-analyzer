@@ -23,10 +23,44 @@ test("crop to content", async () => {
 // The image dialog's width and height. Intuition: `width=5` or `width=banana` is a TeX error (graphicx needs a unit) and the
 // dialog wrote it silently. A text with a command (`\\textwidth-2cm`, `\\dimexpr`) is TeX's to judge, an empty one is none.
 test("image size fields name a plain length without unit", async () => {
-  const { plainLength } = self.satexDialogs.image;
-  for (const ok of ['', '5cm', '12PT', '0.5\\linewidth', '\\textwidth-2cm', '\\dimexpr 3cm+1pt\\relax', '1,5in']) assert.equal(plainLength(ok), '', ok);
-  for (const bad of ['5', 'banana', '3 cm cm']) assert.match(plainLength(bad), /length/, bad);
-  assert.match(plainLength('999999cm'), /too large/);
+  const { sizeIssue } = self.satexDialogs.image;
+  for (const ok of ['', '5cm', '12PT', '0.5\\linewidth', '\\textwidth-2cm', '\\dimexpr 3cm+1pt\\relax', '1,5in']) assert.equal(sizeIssue(ok), '', ok);
+  for (const bad of ['5', 'banana', '3 cm cm']) assert.match(sizeIssue(bad), /length/, bad);
+  assert.match(sizeIssue('999999cm'), /too large/);
+});
+
+// What stops the image dialog's Apply. Intuition: a lone `}` or `%` in a field breaks the whole document, and a figure of no size
+// cannot be meant: pdflatex takes `scale=0`, `width=0cm` and a crop wider than the figure and prints nothing. A negative size is legal
+// (it turns the figure over), so it is only named. What the document had already stops nothing: an edit of another field must work.
+test("image fields that break the document stop Apply", async () => {
+  const { imageIssues, sizeIssue } = self.satexDialogs.image;
+  for (const bad of ['\\linewidth}', '{5cm', '\\linewidth]', '5cm%', '5cm#', '5cmä', '{}']) assert.ok(sizeIssue(bad), bad);
+  for (const ok of ['!', '{5cm}', '0.5 \\linewidth']) assert.equal(sizeIssue(ok), '', ok);
+  const img = { file: 'a', natural: [320, 240], trim: null, width: null, height: null, scale: null, alt: null };
+  const found = (edit, was) => imageIssues({ ...img, ...edit }, was && { ...img, ...was }).map(([k, , stops]) => [k, stops]);
+  assert.deepEqual(found({}), []);
+  for (const edit of [{ scale: 0 }, { scale: 1e9 }, { scale: 60 }, { width: 'abc' }, { height: '0cm' }, { trim: [200, 0, 200, 0] }, { trim: [0, 120, 0, 120] }, { trim: [-1e6, 0, 0, 0] }, { alt: 'a } b' }, { alt: '50% more' }])
+    assert.deepEqual(found(edit), [[Object.keys(edit)[0], true]], JSON.stringify(edit));
+  for (const edit of [{ scale: -1 }, { width: '-3cm' }, { height: '-\\textheight' }]) assert.deepEqual(found(edit), [[Object.keys(edit)[0], false]], JSON.stringify(edit));
+  for (const edit of [{ scale: 50 }, { trim: [-10, 0, -10, 0] }, { trim: [319, 0, 0, 0] }, { alt: '50\\% more, a [b' }]) assert.deepEqual(found(edit), [], JSON.stringify(edit));
+  assert.deepEqual(found({ scale: 0, width: '3cm' }, { scale: 0 }), [['scale', false]], 'written so before');
+});
+
+// Intuition: moving the crop frame shifts it and keeps its size. Before, the right edge moved twice ('move' has an 'e' in it, as
+// the east handles do), so each move widened the crop.
+test("dragging the crop frame and its handles", async () => {
+  const { dragged } = self.satexDialogs.image, size = [320, 240];
+  assert.deepEqual(dragged('move', [10, 45, 60, 0], 22, 9, size), [32, 36, 38, 9]);
+  assert.deepEqual(dragged('move', [0, 0, 0, 0], -60, -45, size), [0, 0, 0, 0], 'the whole figure has no room to move');
+  assert.deepEqual(dragged('se', [28.35, 0, 0, 0], -60, -45, size), [28.35, 45, 60, 0], 'the left edge keeps its 1cm');
+  assert.deepEqual(dragged('w', [0, 0, 20, 0], 1000, 0, size), [299, 0, 20, 0], 'something stays');
+});
+
+// Intuition: the dialog reads the colour back from decodearray, so a colour picked must come back as that colour. Two decimals
+// per channel gave #1f70eb for #1f6feb; every 8-bit value needs three.
+test("a tint keeps its colour", async () => {
+  const { DECODE } = self.satexDialogs.image;
+  for (let v = 0; v < 256; v++) assert.equal(Math.round(DECODE.of(DECODE.tint(6, [v / 255, 0, 1], 1))[1][0] * 255), v);
 });
 
 // tint: the channels decodearray maps (PNG colour type, JPEG components) and its presets

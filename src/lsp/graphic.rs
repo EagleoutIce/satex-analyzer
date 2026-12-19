@@ -170,92 +170,83 @@ fn read(img: &mut Image) {
     };
 }
 
-/// The options the dialog's state writes: the keys as written, each
-/// changed in place, new ones in graphicx's order (crop, then rotation and
-/// size as `size_first` says), keys the dialog does not edit kept.
-pub fn options(img: &Image) -> Vec<(String, String)> {
-    let crop = img.trim.filter(|t| t.iter().any(|x| *x != 0.0));
-    let crop_value = |key: &str| {
-        let t = crop?;
-        let v = match (key, img.natural) {
-            ("viewport", Some([w, h])) => [t[0], t[1], w - t[2], h - t[3]],
-            _ => t,
-        };
-        Some(v.map(num).join(" "))
-    };
-    let crop_key = if img.viewport && img.natural.is_some() { "viewport" } else { "trim" };
+/// What the dialog's state says of `key`: `Some(None)` drops it, `None` leaves it as written
+/// (a key the dialog does not edit, or cannot read). A default is left out unless it is written.
+fn wanted(img: &Image, key: &str) -> Option<Option<String>> {
+    if img.unread.iter().any(|u| u == key) {
+        return None;
+    }
+    let written = img.keys.iter().any(|(k, _)| k == key);
     let flag = |b: bool| b.then(String::new);
-    let wanted = |key: &str| -> Option<Option<String>> {
-        Some(match key {
-            "trim" | "viewport" if img.unread.iter().any(|u| u == key) => return None,
-            "trim" | "viewport" => (key == crop_key).then(|| crop_value(key)).flatten(),
-            "clip" => flag(
-                img.clip && crop.is_some() || img.clip && img.unread.iter().any(|u| u == "trim" || u == "viewport"),
-            ),
-            "angle" if img.unread.iter().any(|u| u == "angle") => return None,
-            "angle" => img.angle.filter(|a| *a != 0.0).map(real),
-            "width" => img.width.clone().filter(|w| !w.trim().is_empty()),
-            "height" => img.height.clone().filter(|w| !w.trim().is_empty()),
-            "scale" if img.unread.iter().any(|u| u == "scale") => return None,
-            "scale" => img.scale.filter(|s| *s != 1.0).map(real),
-            "keepaspectratio" => flag(img.keepaspectratio && img.width.is_some() && img.height.is_some()),
-            "alt" => img.alt.clone().filter(|a| !a.trim().is_empty()),
-            "decodearray" if img.unread.iter().any(|u| u == "decodearray") => return None,
-            "decodearray" => img
-                .decode
-                .as_ref()
-                .filter(|d| !d.is_empty())
-                .map(|d| d.iter().map(|x| real(*x)).collect::<Vec<_>>().join(" ")),
-            _ => return None,
-        })
-    };
+    let filled = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    let crop = img.trim.filter(|t| written || t.iter().any(|x| *x != 0.0));
+    let unread_crop = img.unread.iter().any(|u| u == "trim" || u == "viewport");
+    Some(match key {
+        "trim" | "viewport" => match (key, img.viewport, img.natural) {
+            ("viewport", true, Some([w, h])) => crop.map(|t| [t[0], t[1], w - t[2], h - t[3]]),
+            ("trim", true, Some(_)) | ("viewport", ..) => None,
+            _ => crop,
+        }
+        .map(|v| v.map(num).join(" ")),
+        "clip" => flag(img.clip && (written || crop.is_some() || unread_crop)),
+        "angle" => img.angle.filter(|a| written || *a != 0.0).map(real),
+        "width" => filled(&img.width),
+        "height" => filled(&img.height),
+        "scale" => img.scale.filter(|s| written || *s != 1.0).map(real),
+        "keepaspectratio" => flag(img.keepaspectratio && (written || img.width.is_some() && img.height.is_some())),
+        "alt" => filled(&img.alt),
+        "decodearray" => (img.decode.as_ref().filter(|d| !d.is_empty()))
+            .map(|d| d.iter().map(|x| real(*x)).collect::<Vec<_>>().join(" ")),
+        _ => return None,
+    })
+}
+
+/// The options the dialog's state writes. A key whose value is not edited stays as written and where
+/// it is, so a state as read gives the text as read; new keys stand in graphicx's order (crop, then
+/// rotation and size as `size_first` says).
+pub fn options(img: &Image) -> Vec<(String, String)> {
+    let mut was = Image { keys: img.keys.clone(), natural: img.natural, ..Image::default() };
+    read(&mut was);
     let mut out: Vec<(String, String)> = Vec::new();
-    let mut done = Vec::new();
-    for (k, v) in &img.keys {
-        match wanted(k) {
-            None => out.push((k.clone(), v.clone())),
-            Some(Some(nv)) => {
-                // a flag stays as written (`clip`, `clip=true`), a crop in its units while it is the same
-                let write = if ["trim", "viewport"].contains(&k.as_str()) { num } else { real };
-                let same = |v: &str| {
-                    v.split_whitespace().map(|x| bp(x).map(write)).collect::<Option<Vec<_>>>().map(|l| l.join(" "))
-                };
-                let keep = (nv.is_empty() && (v.is_empty() || v == "true")) || same(v).is_some_and(|s| s == nv);
-                out.push((k.clone(), if keep { v.clone() } else { nv }));
-                done.push(k.clone());
+    for (i, (k, v)) in img.keys.iter().enumerate() {
+        let new = wanted(img, k);
+        // of a key written twice the last one counts
+        if new.is_none() || new == wanted(&was, k) || img.keys[i + 1..].iter().any(|(l, _)| l == k) && new != Some(None)
+        {
+            out.push((k.clone(), v.clone()));
+        } else if let Some(Some(nv)) = new {
+            // `clip=false` switched on
+            out.push((k.clone(), if nv.is_empty() && !v.is_empty() { "true".into() } else { nv }));
+        }
+    }
+    let at = |out: &[(String, String)], keys: &[&str]| -> Vec<usize> {
+        (0..out.len()).filter(|&i| keys.contains(&out[i].0.as_str())).collect()
+    };
+    let sizes = |out: &[(String, String)]| at(out, &[&SIZE[..], &["keepaspectratio"]].concat());
+    for key in
+        ["trim", "viewport", "clip", "angle", "width", "height", "scale", "keepaspectratio", "decodearray", "alt"]
+    {
+        let Some(Some(v)) = wanted(img, key).filter(|_| img.keys.iter().all(|(k, _)| k != key)) else { continue };
+        let to = match key {
+            "trim" | "viewport" | "clip" => {
+                out.iter().position(|(k, _)| !["trim", "viewport", "clip", "page"].contains(&k.as_str()))
             }
-            Some(None) => done.push(k.clone()),
-        }
+            "angle" if img.size_first => sizes(&out).last().map(|i| i + 1),
+            "angle" => sizes(&out).first().copied(),
+            "decodearray" | "alt" => None,
+            _ if img.size_first => at(&out, &["angle"]).first().copied(),
+            _ => None,
+        };
+        out.insert(to.unwrap_or(out.len()), (key.to_string(), v));
     }
-    let order =
-        ["trim", "viewport", "clip", "angle", "width", "height", "scale", "keepaspectratio", "decodearray", "alt"];
-    for key in order {
-        if done.iter().any(|d| d == key) {
-            continue;
-        }
-        if let Some(Some(v)) = wanted(key) {
-            let at = match key {
-                "trim" | "viewport" | "clip" => {
-                    out.iter().position(|(k, _)| !["trim", "viewport", "clip", "page"].contains(&k.as_str()))
-                }
-                _ => None,
-            };
-            out.insert(at.unwrap_or(out.len()), (key.to_string(), v));
-        }
-    }
-    // graphicx reads them in order: the angle after the size when the size is of the upright figure
-    let angle = out.iter().position(|(k, _)| k == "angle");
-    let sizes: Vec<usize> =
-        out.iter().enumerate().filter(|(_, (k, _))| SIZE.contains(&k.as_str())).map(|(i, _)| i).collect();
-    if let (Some(a), Some(&first), Some(&last)) = (angle, sizes.first(), sizes.last()) {
-        let item = out[a].clone();
-        if img.size_first && a < last {
-            out.remove(a);
-            out.insert(last, item);
-        } else if !img.size_first && a > first {
-            out.remove(a);
-            out.insert(first, item);
-        }
+    // the other order chosen: the angle moves past the sizes
+    if was.angle.is_some()
+        && img.size_first != was.size_first
+        && let (Some(&a), Some((&first, &last))) =
+            (at(&out, &["angle"]).first(), sizes(&out).first().zip(sizes(&out).last()))
+    {
+        let item = out.remove(a);
+        out.insert(if img.size_first { last.max(a) } else { first.min(a) }, item);
     }
     out
 }
@@ -354,6 +345,48 @@ mod tests {
         let (img, _) = parse("\\includegraphics[trim=\\fboxsep{} 0 0 0,clip]{a}", None).unwrap();
         assert_eq!(img.unread, ["trim"]);
         assert_eq!(emit(&img), "\\includegraphics[trim=\\fboxsep{} 0 0 0, clip]{a}");
+    }
+
+    /// Apply with no edit writes what stands there: defaults, flags with a value, a key twice and sizes
+    /// on both sides of the angle (each scales what is built so far). Before, the keys were normalized.
+    #[test]
+    fn a_state_as_read_changes_nothing() {
+        for keys in [
+            "width=5cm, clip, angle=90, height=4cm",
+            "angle=0, scale=1, trim=0 0 0 0",
+            "clip, keepaspectratio=false, width=",
+            "clip=false, keepaspectratio, width=1cm, width=2cm",
+            "angle=90.000001, scale=0.50, decodearray=0.0 1",
+        ] {
+            let s = format!("\\includegraphics[{keys}]{{a}}");
+            let (img, _) = parse(&s, Some([320.0, 240.0])).unwrap();
+            assert_eq!(options(&img), img.keys, "{keys}");
+        }
+    }
+
+    /// New keys stand on the side of the angle the dialog says, also where one is written already, and
+    /// a flag written off is switched on. Before, `height` went after the angle and sized the rotated figure.
+    #[test]
+    fn new_keys_stand_on_the_chosen_side_of_the_angle() {
+        let edit = |s: &str, f: &dyn Fn(&mut Image)| {
+            let mut img = parse(s, None).unwrap().0;
+            f(&mut img);
+            emit(&img)
+        };
+        let turn = |size_first| move |i: &mut Image| (i.angle, i.size_first) = (Some(90.0), size_first);
+        assert_eq!(edit("\\includegraphics[width=6cm]{a}", &turn(false)), "\\includegraphics[angle=90, width=6cm]{a}");
+        assert_eq!(edit("\\includegraphics[width=6cm]{a}", &turn(true)), "\\includegraphics[width=6cm, angle=90]{a}");
+        let fit = |i: &mut Image| (i.height, i.keepaspectratio) = (Some("4cm".into()), true);
+        assert_eq!(
+            edit("\\includegraphics[width=6cm, angle=90]{a}", &fit),
+            "\\includegraphics[width=6cm, height=4cm, keepaspectratio, angle=90]{a}"
+        );
+        assert_eq!(
+            edit("\\includegraphics[angle=90, width=6cm]{a}", &fit),
+            "\\includegraphics[angle=90, width=6cm, height=4cm, keepaspectratio]{a}"
+        );
+        let crop = |i: &mut Image| (i.trim, i.clip) = (Some([1.0, 0.0, 0.0, 0.0]), true);
+        assert_eq!(edit("\\includegraphics[clip=false]{a}", &crop), "\\includegraphics[clip=true, trim=1 0 0 0]{a}");
     }
 
     /// The alternative text a tagged PDF reads out is the dialog's to edit: read from `alt`,
