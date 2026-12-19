@@ -9765,7 +9765,9 @@ fn hover_shows_the_comment_of_the_documents_own_macro() {
 
 /// Intuition: a jump into the kernel opens `latex.ltx` as a document of its own, and a jump from
 /// there means what the document's run made of the name. Pins: every Ctrl+click inside
-/// `latex.ltx` found nothing, as the file was asked of its own run (2026-12-17).
+/// `latex.ltx` found nothing, as the file was asked of its own run (2026-12-17). Also: opened while
+/// a run went on it was not known to the answers given meanwhile, and between runs the jump waited
+/// for a run of `latex.ltx` as a document, nearly two minutes.
 #[test]
 fn a_definition_inside_a_file_the_document_read_jumps_on() {
     let doc = "\\documentclass{article}\n\\begin{document}\n\\textbf{b}\n\\end{document}\n";

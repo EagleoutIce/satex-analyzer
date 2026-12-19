@@ -1893,6 +1893,15 @@ impl Engine {
                         }
                         waiting.borrow_mut().push_back(msg);
                     }
+                    // What is asked of it next is answered from the documents that read it.
+                    EngineMsg::Open(ref uri, ref path, ref text, version) => {
+                        let (text, path) = (text.clone(), path.clone());
+                        docs.insert(
+                            uri.clone(),
+                            Doc { text, version, path, analysis: None, analyzed: None, shift: None },
+                        );
+                        waiting.borrow_mut().push_back(msg);
+                    }
                     msg => {
                         let answered = crate::analysis::probe::apart(|| answer(&docs, &hovers, blank.as_deref(), msg));
                         if let Some(msg) = answered {
@@ -2273,7 +2282,13 @@ impl Engine {
                         | EngineMsg::Presentation(..)
                 ) && let Some(uri) = msg.uri().or_else(|| self.docs.keys().next()).cloned()
                 {
-                    self.ensure(&uri);
+                    // A file a document read is asked of that document's run, not of one of its own.
+                    let read =
+                        matches!(msg, EngineMsg::Hover(..) | EngineMsg::Definition(..) | EngineMsg::References(..))
+                            && readers(&self.docs, &uri).next().is_some();
+                    if !read {
+                        self.ensure(&uri);
+                    }
                 }
                 answer(&self.docs, &self.hovers, self.blank.as_deref(), msg);
             }
@@ -2853,21 +2868,24 @@ fn with_readers<T>(
     if let Some(found) = with_doc(docs, uri, &f).flatten() {
         return Some(Some(found));
     }
-    let doc = docs.get(uri)?;
-    let key = canonical(&doc.path);
-    let text = Text::new(doc.text.clone());
-    // the name first: a canonical path only where it may match
-    let name = key.file_name();
-    let read = |a: &Analysis| {
-        a.files.iter().any(|f| Path::new(&f.path).file_name() == name && canonical(Path::new(&f.path)) == key)
-    };
-    let found = docs
-        .iter()
-        .filter(|(u, _)| *u != uri)
-        .filter_map(|(_, d)| d.analysis.as_deref())
-        .filter(|a| read(a))
-        .find_map(|a| crate::engine::source::with(a.plugins.engine.encoding(), || f(a, &text)));
+    let text = Text::new(docs.get(uri)?.text.clone());
+    let found =
+        readers(docs, uri).find_map(|a| crate::engine::source::with(a.plugins.engine.encoding(), || f(a, &text)));
     Some(found)
+}
+
+/// The runs of the other documents that read the file open as `uri`.
+fn readers<'a>(docs: &'a HashMap<Uri, Doc>, uri: &'a Uri) -> impl Iterator<Item = &'a Analysis> {
+    let key = docs.get(uri).map(|d| canonical(&d.path));
+    let read = move |a: &&Analysis| {
+        // the name first: a canonical path only where it may match
+        key.as_ref().is_some_and(|key| {
+            a.files
+                .iter()
+                .any(|f| Path::new(&f.path).file_name() == key.file_name() && canonical(Path::new(&f.path)) == *key)
+        })
+    };
+    docs.iter().filter(move |(u, _)| *u != uri).filter_map(|(_, d)| d.analysis.as_deref()).filter(read)
 }
 
 /// [`with_doc`], with `blank` standing in for a document not analyzed yet.
