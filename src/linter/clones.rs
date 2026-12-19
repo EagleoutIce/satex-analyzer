@@ -994,7 +994,7 @@ fn same_bodies(report: &mut Report) {
             _ => continue,
         };
         let toks: Vec<Tok> = mac.replacement_text.iter().map(|t| t.tok).collect();
-        let key = format!("{:?}|{:?}|{}", mac.parameter_text, toks, mac.long);
+        let key = format!("{:?}|{:?}|{}|{}|{}", mac.parameter_text, toks, mac.long, mac.protected, mac.outer);
         match seen.get(&key) {
             Some(&(first, at)) => found.push((def.span, def.name, first, at, mac.arity(), command)),
             None => drop(seen.insert(key, (def.name, def.span))),

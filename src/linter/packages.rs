@@ -326,9 +326,12 @@ fn package_load_order(report: &mut Report) {
     for ((b, a), found) in pairs {
         let (a, b) = (&loads[a], &loads[b]);
         // a package that names the other in its own file adapts it on purpose
-        let text = read
-            .entry(&b.name)
-            .or_insert_with(|| b.path.as_deref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default());
+        let text = read.entry(&b.name).or_insert_with(|| {
+            b.path
+                .as_deref()
+                .and_then(|p| crate::project::overlay::read_to_string(std::path::Path::new(p)).ok())
+                .unwrap_or_default()
+        });
         if names(text, &a.name) {
             continue;
         }

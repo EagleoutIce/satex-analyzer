@@ -638,7 +638,7 @@ fn undefined_control_sequences(report: &mut Report) {
             (Severity::Error, format!("`{name}` is never defined in this run"))
         };
         let loads = match severity == Severity::Error && elsewhere.is_none() {
-            true => fixes.entry(expansion.name).or_insert_with(|| load_fixes(report, raw)).clone(),
+            true => fixes.entry(expansion.name).or_insert_with(|| load_fixes(report, raw, expansion.span)).clone(),
             false => Vec::new(),
         };
         match loads.is_empty() {
@@ -671,9 +671,20 @@ const LOAD_FIX: Applicability = Applicability::Unsafe;
 
 /// Loading the installed package that defines `name`, offered, never applied on its own: the
 /// packages that define all it does and more take its place (xcolor, not color, for `\textcolor`).
-fn load_fixes(report: &Report, name: &str) -> Vec<Fix> {
-    let Some(package) = super::shared::providing_package(report.analysis, name) else { return Vec::new() };
+/// Of several, the one whose definition takes the call at `at` as written: graphicx, not graphics, for
+/// `\includegraphics[width=…]`, as the editors' own writes choose it.
+fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<Fix> {
+    let Some(mut package) = super::shared::providing_package(report.analysis, name) else { return Vec::new() };
+    let call = report.edits().text(at.file).and_then(|(_, t)| call_with_option(&t, at, name));
+    // the index's own pick only: one a trial run found (url's `\path`) stays
+    let indexed = super::shared::provider(report.analysis, name).as_ref() == Some(&package);
+    if let Some(call) = call.as_ref().filter(|_| indexed) {
+        package = super::shared::provider_for(report.analysis, name, call, &[]).unwrap_or(package);
+    }
     let mut packages = super::shared::wider_packages(report.analysis, &package, name);
+    if let Some(call) = &call {
+        packages.retain(|p| super::shared::takes(report.analysis, p, call));
+    }
     if packages.is_empty() {
         packages.push(package);
     }
@@ -682,6 +693,31 @@ fn load_fixes(report: &Report, name: &str) -> Vec<Fix> {
         Some(Fix::new(format!("load `{p}`, which defines it"), LOAD_FIX, Some(edits)))
     };
     packages.into_iter().filter_map(fix).collect()
+}
+
+/// The call of `name` at `at` with the groups that follow it on its line, where one is an optional
+/// argument: what packages defining one name differ in.
+fn call_with_option(text: &crate::text::Text, at: crate::engine::tex::Span, name: &str) -> Option<String> {
+    let call = text.body().get(text.offset(crate::text::Pos::of(at))?..)?.lines().next()?;
+    let mut rest = call.strip_prefix('\\')?.strip_prefix(name)?;
+    rest = rest.strip_prefix('*').unwrap_or(rest);
+    let mut option = false;
+    while let Some(open @ ('[' | '{')) = rest.chars().next() {
+        let (mut depth, mut escaped) = (0, false);
+        let end = rest.char_indices().find(|&(_, c)| {
+            match c {
+                _ if escaped => (),
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => (),
+            }
+            escaped = c == '\\' && !escaped;
+            depth == 0 && !escaped && c == if open == '[' { ']' } else { '}' }
+        })?;
+        option |= open == '[';
+        rest = &rest[end.0 + 1..];
+    }
+    option.then(|| call[..call.len() - rest.len()].to_string())
 }
 
 /// Where the run defined a name it reads undefined elsewhere: inside an environment of the document
@@ -922,7 +958,7 @@ fn undefined_environments(report: &mut Report) {
             let edits = report.edits().replace_argument(span, &name, &other);
             Some(Fix::new(format!("did you mean `{other}`?"), Applicability::Unsafe, edits))
         };
-        let loads = load_fixes(report, &name);
+        let loads = load_fixes(report, &name, span);
         if !loads.is_empty() {
             report.add_fixes(span, &name, message, loads);
             continue;

@@ -343,7 +343,7 @@ impl Exports {
     pub fn provider(&self, name: &str) -> Option<String> {
         let files = self.defines.get(name)?;
         let best = (files.iter().copied())
-            .filter(|&f| self.files[f as usize].ends_with(".sty"))
+            .filter(|&f| self.package(f))
             .map(|f| (self.users(f), std::cmp::Reverse(&self.files[f as usize]), f))
             .max()?;
         Some(self.files[best.2 as usize].clone())
@@ -354,7 +354,7 @@ impl Exports {
     /// (graphicx loads graphics and gives its `\includegraphics` key=value options).
     pub fn candidates(&self, name: &str) -> Vec<String> {
         let Some(files) = self.defines.get(name) else { return Vec::new() };
-        let sty = |f: &u32| self.files[*f as usize].ends_with(".sty");
+        let sty = |f: &u32| self.package(*f);
         let definers: Vec<u32> = files.iter().copied().filter(sty).collect();
         let mut all = definers.clone();
         all.extend(definers.iter().flat_map(|&f| self.loaded_by()[f as usize].iter().copied()).filter(sty));
@@ -374,7 +374,7 @@ impl Exports {
         let Some(files) = self.mentions.get(name) else { return Vec::new() };
         let floor = pick.and_then(|p| self.position().get(&format!("{p}.sty"))).map_or(0, |&f| self.users(f));
         let mut ranked: Vec<_> = (files.iter().copied())
-            .filter(|&f| self.files[f as usize].ends_with(".sty"))
+            .filter(|&f| self.package(f))
             .map(|f| (std::cmp::Reverse(self.users(f)), &self.files[f as usize]))
             .filter(|(users, _)| users.0 > floor)
             .collect();
@@ -391,7 +391,7 @@ impl Exports {
         let definers = self.defines.get(name).into_iter().flatten().copied();
         // how many public names each defines beyond `package`'s; one that lacks any of those is out
         let mut fits: Vec<(u32, usize)> = definers
-            .filter(|&f| f != own && self.files[f as usize].ends_with(".sty"))
+            .filter(|&f| f != own && self.package(f))
             // one that requires `package` itself builds on it, it does not replace it (tcolorbox loads
             // tikz); a load further down may hang on an option (xcolor's `table` loads colortbl, color)
             .filter(|&f| !self.loads[f as usize].contains(&own))
@@ -419,6 +419,20 @@ impl Exports {
             .collect();
         out.sort();
         out.into_iter().map(|(_, f)| f.trim_end_matches(".sty").to_string()).collect()
+    }
+
+    /// Whether `file` is a package to load by its name: no old release kept beside it for LaTeX's
+    /// rollback (ltpkgrollback names those `⟨package⟩-⟨date⟩.sty`: `graphics-2017-06-25.sty`).
+    fn package(&self, file: u32) -> bool {
+        let Some(name) = self.files[file as usize].strip_suffix(".sty") else { return false };
+        let dated = name.len().checked_sub("-2017-06-25".len()).and_then(|at| name.split_at_checked(at));
+        !dated.is_some_and(|(of, date)| {
+            let parts: Vec<&str> = date.split('-').collect();
+            matches!(parts[..], ["", y, m, d] if [(y, 4), (m, 2), (d, 2)]
+                .iter()
+                .all(|(t, n)| t.len() == *n && t.bytes().all(|b| b.is_ascii_digit())))
+                && self.position().contains_key(&format!("{of}.sty"))
+        })
     }
 
     /// How many files load `file`, directly or through others.

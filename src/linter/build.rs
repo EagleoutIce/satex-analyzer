@@ -232,7 +232,7 @@ const SHELL_ESCAPE: [&str; 4] = ["-shell-escape", "--shell-escape", "-enable-wri
 
 impl Latexmkrc {
     fn read(path: &Path) -> Option<Latexmkrc> {
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = crate::project::overlay::read_to_string(path).ok()?;
         let mut rc =
             Latexmkrc { path: path.to_path_buf(), settings: Vec::new(), tex_cmds: None, dependencies: Vec::new() };
         for (number, raw) in text.lines().enumerate() {

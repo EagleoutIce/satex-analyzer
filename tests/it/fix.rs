@@ -964,6 +964,15 @@ fn an_undefined_name_offers_the_wider_package_only() {
     assert_eq!(record["fix"], "load `xcolor`, which defines it", "{record:?}");
     assert!(record.get("alternatives").is_none(), "{record:?}");
     let _ = std::fs::remove_dir_all(dir);
+    // graphics defines `\includegraphics` too, and reads `[width=…]` to the end of the file
+    let (records, dir) = lint_codes(
+        "load-call",
+        &article("é \\includegraphics[width=1cm]{example-image}\n"),
+        "undefined-control-sequence",
+    );
+    let record = records.first().expect("an undefined name");
+    assert_eq!(record["fix"], "load `graphicx`, which defines it", "{record:?}");
+    let _ = std::fs::remove_dir_all(dir);
     let (records, dir) = lint_codes("load-one", &article("\\lipsum[1]\n"), "undefined-control-sequence");
     let record = records.first().expect("an undefined name");
     assert_eq!(record["fix"], "load `lipsum`, which defines it", "{record:?}");

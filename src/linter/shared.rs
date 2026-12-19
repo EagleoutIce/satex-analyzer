@@ -722,7 +722,7 @@ pub fn provider_for(analysis: &Analysis, name: &str, call: &str, with: &[String]
     let packages = first.clone().into_iter().chain(others.filter(|p| Some(p) != first.as_ref())).take(tries);
     // The first the call runs clean under; else the first that could not be tried (not in a bundle
     // yet) before one under which it failed: an untried package may take it, a failed one does not.
-    let mut untried = None;
+    let mut untried: Vec<String> = Vec::new();
     for p in packages {
         let run = probe(analysis, with, &p, call);
         // alone, when another name's provider beside it spoiled the call (the index names
@@ -730,11 +730,18 @@ pub fn provider_for(analysis: &Analysis, name: &str, call: &str, with: &[String]
         if run.clean || !with.is_empty() && probe(analysis, &[], &p, call).clean {
             return Some(p);
         }
-        if run.absent && untried.is_none() {
-            untried = Some(p);
+        if run.absent {
+            untried.push(p);
         }
     }
-    untried.or(first)
+    // One that loads the other takes more calls: graphicx for graphics' `\includegraphics[width=1cm]{x}`.
+    let of = untried.first().or(first.as_ref())?;
+    untried.iter().find(|p| *p != of && package_loads(analysis, p, of)).or(Some(of)).cloned()
+}
+
+/// Whether `call` runs clean in a document that loads `package`.
+pub fn takes(analysis: &Analysis, package: &str, call: &str) -> bool {
+    probe(analysis, &[], package, call).clean
 }
 
 /// Names the installed packages define that `keep` takes (`env`: environments only), the `n` best by `rank`
