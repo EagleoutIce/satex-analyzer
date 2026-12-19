@@ -591,6 +591,8 @@ const satexViews = (() => {
         spec.title = ok ? '' : `not a ${model} spec: ${(HOW as Rec)[model] ?? 'unknown model'}`;
       };
       spec.onchange = () => { const c = parse(model, spec.value); if (c) { hsb = toHsb(c); draw(); settle(); } };
+      // the text typed is written as typed, where it says the color shown (cmyk has many spellings of one color)
+      const typedSpec = () => { const c = model !== 'HTML' && model !== 'name' ? parse(model, spec.value) : null; return c && hex(c) === hex(rgb()) ? spec.value.trim() : SPEC[model](rgb()); };
       // what does not read goes back to the color shown
       spec.onblur = () => { if (!parse(model, spec.value)) { spec.value = specOf(model, rgb()); spec.classList.remove('tv-bad'); spec.title = ''; } };
       // a color from anywhere on the screen (EyeDropper), else the system's picker
@@ -662,12 +664,14 @@ const satexViews = (() => {
       if (hist && !s.apply) { foot.append(...hist.controls(), el('span', 'tv-muted tv-hint', esc(self.satexDialogs.HINT.replace('Enter applies, ', '')))); hist.keys(box); }
       if (s.apply) {
         const writeIt = () => {
+          // Enter on a spec that does not read: said, the text kept
+          if (document.activeElement === spec && !parse(model, spec.value)) { said.textContent = `Not a ${model} spec: ${HOW[model] ?? 'unknown model'}`; return; }
           if (expr && s.pick) return writeName(expr);
           // a color some name already has: that name, never its value spelled out
           const same = model === 'name' ? closest(rgb(), s.defined) : named();
           if (same && s.pick) return same.name === s.name ? ctx.apply([]) : writeName(same.name);
           // the snapshots filled: the command's `[model]{spec}`, else a definition and its name in place
-          const { own, define, def } = s.apply.nodes, spec = SPEC[model](rgb());
+          const { own, define, def } = s.apply.nodes, value = typedSpec();
           // an argument with no new text (`\textcolor`'s body, a definition's name) stays
           const args = (n: Rec, texts: Rec) => ({ ...n, args: n.args.map((a: Rec, i: number) => ({ ...a, text: texts[i] ?? a.text })) });
           print(def ? [args(def, { 2: model, 3: spec })] : own ? [args(own, [model, spec])] : [args(define, [s.apply.name, model, spec]), { ...s.apply.nodes.name, body: s.apply.name }]);
@@ -692,7 +696,7 @@ const satexViews = (() => {
         knob.style.left = `${hsb[0] * 100}%`;
         swatch.querySelector<HTMLElement>('.tv-is')!.style.background = hex(c);
         for (const t of tabs.children) t.classList.toggle('on', t.textContent === model);
-        if (document.activeElement !== spec) spec.value = specOf(model, c);
+        if (document.activeElement !== spec && typedSpec() !== spec.value) spec.value = specOf(model, c);
         native.value = hex(c);
         // each model's value is its own action: a click writes the color in that model
         all.replaceChildren(...s.models.map((m: string) => {
