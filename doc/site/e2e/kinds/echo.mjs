@@ -526,6 +526,8 @@ export const CASES = {
     tsCheck('ts-new-para Enter', st, KEEP, null);
     if (st.caretRow !== st.rows.length - 1 || st.rows.length !== KEEP.length + 1) fails.push(`ts-new-para: Enter shows no new row with the caret: ${J(st)}`);
     await type(p, 'I do not', 70);
+    // the last key's frame may come late on a busy machine, not later than half a second
+    await p.until(`[...document.querySelectorAll('#play-typeset p.ts')].some((r) => r.checkVisibility() && r.textContent.includes('I do not'))`, 500);
     st = await tsState(p);
     log('ts typed', J(st));
     tsCheck('ts-new-para typed', st, KEEP, 'I do not');
