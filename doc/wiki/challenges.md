@@ -1,7 +1,7 @@
 # Why TeX is hard to analyze
 
-SaTeX analyzes TeX, and LaTeX on top of it, by running it with unknown or partly known values.
-This page lists what makes that harder than for other languages. Under each problem: what SaTeX does about it, and the research behind that. The problems come first, [what TeX does](../../SEMANTICS.md) is the next chapter.
+This page is for the problems: what makes TeX harder to analyze than other languages. Under each problem it says what SaTeX does about it and names the research behind that.
+[How SaTeX works](how-satex-works.md) shows the whole process on one example and comes first. [What TeX does](../../SEMANTICS.md) is the next chapter.
 Every example is a complete document. Below each one, a table puts the text one pdflatex run ships (read from the boxes `\tracingoutput` logs, random seed 7) next to the text satex computes (`satex query typeset`), paragraph by paragraph. If a row is not equal, a short list says why: which conditional stayed undecided. Two collapsed blocks show the commands that ran, with the computed text and with a trace of what each call inserted, what each primitive set and how each conditional went.
 
 How to read a table. In the satex column the notation is **bold**, so a literal `{`, `|` or `…` in the text stays plain:
@@ -40,7 +40,7 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 - **[Term rewriting](https://en.wikipedia.org/wiki/Rewriting).** A macro is a rewrite rule on the head of the token stream. The rules change while rewriting, and which rule applies depends on catcodes and the store.
 - **Macro processors** such as [m4](https://en.wikipedia.org/wiki/M4_(computer_language)) and the [C preprocessor](https://en.wikipedia.org/wiki/C_preprocessor). They also rescan their output, but they do not typeset, and their syntax is fixed.
 - **Reflective Lisps.** [Fexprs](https://en.wikipedia.org/wiki/Fexpr) receive their arguments unevaluated, and [3-Lisp](https://doi.org/10.1145/800017.800513) lets a program inspect and change its own interpreter. `\meaning`, `\catcode` and `\def` at run time play these roles.
-- **[Abstract interpretation](https://doi.org/10.1145/512950.512973).** satex executes TeX on abstract values. Soundness comes from over-approximating every concrete run.
+- **[Abstract interpretation](https://doi.org/10.1145/512950.512973).** satex executes TeX on abstract values. Soundness comes from over-approximating every concrete run. What it shares with the classic setting and where it differs is in [the ideas](how-satex-works.md#ideas-and-contributions).
 - **[Partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation).** Known parts run, unknown parts stay as they are, as with satex's typed unknowns.
 - **[Control-flow analysis](https://en.wikipedia.org/wiki/Control-flow_analysis) (k-CFA).** Contexts that keep calls apart. In TeX the call is the macro and its input position.
 

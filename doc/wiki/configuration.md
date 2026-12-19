@@ -4,6 +4,8 @@
 
 # Configuration
 
+This page is the reference for `satex.yaml`: where settings come from, and every setting with its default. The limits and assumptions it sets belong to the stages in [how SaTeX works](how-satex-works.md).
+
 SaTeX merges `satex.yaml` layers, later ones winning:
 
 1. the built-in defaults (the file below),

@@ -59,6 +59,15 @@
 //!       their doc comments, so a tuned or added limit cannot go stale in
 //!       the docs.
 //!
+//!   {{pick: REGEX :: satex trace --format compact -f FILE}}
+//!       The first capture group of REGEX's first match in the command's
+//!       stdout (`file PATH`: in that file), escaped for a Mermaid label.
+//!       A picture's labels so are what the program printed.
+//!
+//!   {{graph: FILE LINE…}}
+//!       The vertices `satex dependencies` has on those lines of FILE and
+//!       the edges between them, as a Mermaid flowchart.
+//!
 //! Run with `--check` to verify the generated files are up to date without
 //! writing anything; exits non-zero if any file is stale. Used by
 //! `tests/it/docs.rs` and in CI.
@@ -100,6 +109,7 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("doc/src/wiki/writing-type-plugins.md.in", "doc/wiki/writing-type-plugins.md"),
     ("doc/src/wiki/intellij.md.in", "doc/wiki/intellij.md"),
     ("doc/src/wiki/vscode.md.in", "doc/wiki/vscode.md"),
+    ("doc/src/wiki/how-satex-works.md.in", "doc/wiki/how-satex-works.md"),
     ("doc/src/wiki/domains.md.in", "doc/wiki/domains.md"),
     ("doc/src/wiki/challenges.md.in", "doc/wiki/challenges.md"),
     ("doc/src/chktex-coverage.md.in", "doc/chktex-coverage.md"),
@@ -849,6 +859,13 @@ fn expand(directive: &str) -> Result<String, String> {
     if let Some(path) = directive.strip_prefix("file:") {
         return inline_file(path.trim());
     }
+    if let Some(rest) = directive.strip_prefix("pick:") {
+        let (pattern, source) = rest.split_once(" :: ").ok_or_else(|| format!("bad directive: {{{{{directive}}}}}"))?;
+        return pick(pattern.trim(), source.trim());
+    }
+    if let Some(spec) = directive.strip_prefix("graph:") {
+        return graph_chart(spec.trim());
+    }
     if let Some(command) = directive.strip_prefix("run:") {
         return run_command(command.trim(), None);
     }
@@ -901,6 +918,114 @@ fn redact_paths(line: &str) -> String {
     // that there is a versioned texlive tree, just not which year.
     let year = Regex::new(r"(texlive/?)20\d{2}").expect("redact_paths: invalid year regex");
     year.replace_all(&out, "${1}YYYY").into_owned()
+}
+
+/// The stdout of `command` (whose first word must be `satex`), run once however many pictures read it.
+fn stdout_of(command: &str) -> Result<String, String> {
+    static SEEN: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Mutex::default);
+    if let Some(out) = seen.lock().expect("outputs").get(command) {
+        return Ok(out.clone());
+    }
+    let words = split_words(command);
+    let Some(("satex", args)) = words.split_first().map(|(first, args)| (first.as_str(), args)) else {
+        return Err(format!("command must start with `satex`: {command}"));
+    };
+    let output = Command::new(bin()).args(args).output().map_err(|e| format!("running `{command}`: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "`{command}` exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let out = String::from_utf8_lossy(&output.stdout).into_owned();
+    seen.lock().expect("outputs").insert(command.to_string(), out.clone());
+    Ok(out)
+}
+
+/// `text` as the inside of a quoted Mermaid label: Mermaid reads `#`, quotes, angle brackets and `\n` itself.
+fn label(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '#' | '"' | '\\' | '<' | '>' | '&' => {
+                let _ = write!(out, "#{};", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `{{pick: REGEX :: SOURCE}}`: the first capture group of REGEX's first match in SOURCE, runs of spaces as one.
+/// A page whose command no longer prints the text fails to generate, so a picture cannot go stale.
+fn pick(pattern: &str, source: &str) -> Result<String, String> {
+    let text = match source.strip_prefix("file ") {
+        Some(path) => fs::read_to_string(path.trim()).map_err(|e| format!("{path}: {e}"))?,
+        None => stdout_of(source)?,
+    };
+    let re = Regex::new(&format!("(?m){pattern}")).map_err(|e| format!("bad pattern `{pattern}`: {e}"))?;
+    let found = re.captures(&text).and_then(|c| c.get(1));
+    let found = found.ok_or_else(|| format!("`{pattern}` matches nothing in `{source}`"))?;
+    Ok(label(&found.as_str().split_whitespace().collect::<Vec<_>>().join(" ")))
+}
+
+/// A line and column.
+type Place = (u64, u64);
+
+/// `{{graph: FILE LINE…}}`: what `satex dependencies` has on those lines of FILE. The vertices of one place are
+/// one node (a definition is a name and a macro, a count a name and its register), named by the first.
+fn graph_chart(spec: &str) -> Result<String, String> {
+    let mut words = spec.split_whitespace();
+    let file = words.next().ok_or("graph: no file")?;
+    let lines =
+        words.map(|w| w.parse::<u64>().map_err(|_| format!("graph: bad line {w}"))).collect::<Result<Vec<_>, _>>()?;
+    let json: serde_json::Value =
+        serde_json::from_str(&stdout_of(&format!("satex dependencies --format json -f {file}"))?)
+            .map_err(|e| format!("satex dependencies: {e}"))?;
+    let list = |key: &str| json[key].as_array().cloned().unwrap_or_default();
+    let mut places: BTreeMap<(u64, u64), (String, &str)> = BTreeMap::new();
+    let mut place_of: HashMap<u64, (u64, u64)> = HashMap::new();
+    for v in list("vertices") {
+        let (Some(id), Some(line), Some(col), Some(name), Some(tag)) =
+            (v["id"].as_u64(), v["line"].as_u64(), v["col"].as_u64(), v["name"].as_str(), v["tag"].as_str())
+        else {
+            continue;
+        };
+        if v["file"] != file || !lines.contains(&line) {
+            continue;
+        }
+        let kind = if tag.ends_with("definition") { "definition" } else { "use" };
+        let place = places.entry((line, col)).or_insert_with(|| (name.to_string(), kind));
+        if kind == "definition" {
+            place.1 = kind;
+        }
+        place_of.insert(id, (line, col));
+    }
+    let mut edges: BTreeMap<(Place, Place), Vec<String>> = BTreeMap::new();
+    for e in list("edges") {
+        let ends = (e["from"].as_u64().and_then(|v| place_of.get(&v)), e["to"].as_u64().and_then(|v| place_of.get(&v)));
+        let (Some(&from), Some(&to)) = ends else { continue };
+        let types = edges.entry((from, to)).or_default();
+        for t in e["types"].as_array().into_iter().flatten().filter_map(|t| t.as_str()) {
+            // A definition's name is defined by its macro: one node here.
+            if (from != to || t != "defined-by") && !types.iter().any(|x| x == t) {
+                types.push(t.to_string());
+            }
+        }
+    }
+    let id = |(line, col): (u64, u64)| format!("l{line}c{col}");
+    let mut out = String::from("```mermaid\nflowchart LR\n");
+    for (&at, (name, kind)) in &places {
+        let (open, close) = if *kind == "definition" { ("[", "]") } else { ("(", ")") };
+        let _ = writeln!(out, "  {}{open}\"{}<br/>line {}:{}\"{close}:::{kind}", id(at), label(name), at.0, at.1); // not prose
+    }
+    for ((from, to), types) in edges.iter().filter(|(_, types)| !types.is_empty()) {
+        let _ = writeln!(out, "  {} -->|\"{}\"| {}", id(*from), types.join(", "), id(*to));
+    }
+    out.push_str("  classDef definition fill:#dbeafe,stroke:#3b82f6,color:#1f2328\n  classDef use fill:#eef0f2,stroke:#8a8f98,color:#1f2328\n```\n");
+    Ok(out)
 }
 
 /// Run `command` (whose first word must be `satex`) with the built binary,
@@ -1956,7 +2081,18 @@ fn enum_list(variants: &[&str]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{linkify_citations, stamp_of, without_cache_state};
+    use super::{label, linkify_citations, pick, stamp_of, without_cache_state};
+
+    /// Intuition: a picture's label is program output inside Mermaid's own syntax. There a `"` ends the label,
+    /// `#` starts an entity and `\n` breaks the line, so `\newcount` would lose its first letters. A pattern
+    /// that matches nothing fails the page, so a picture never keeps text the program no longer prints.
+    #[test]
+    fn a_picked_label_is_literal_text_in_mermaid() {
+        assert_eq!(label(r#"\newcount #1 "a" <b>"#), "#92;newcount #35;1 #34;a#34; #60;b#62;");
+        let example = "file doc/src/wiki/how/example.tex";
+        assert_eq!(pick(r"^(\\def\\greet.*)$", example).as_deref(), Ok("#92;def#92;greet#35;1{Hello, #35;1!}"));
+        assert!(pick("^(absent)$", example).is_err());
+    }
 
     /// Intuition: a cache that is warm or holds other packages is the same installation, and leaves no page
     /// stale. Pins a stamp that held "(cached)": the check of the pages skipped itself and passed.

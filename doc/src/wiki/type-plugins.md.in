@@ -2,7 +2,7 @@
 
 # Type plugins
 
-A type plugin adds editor features where text of a type stands. The type comes from the run, as the [type at the cursor](lsp.md#completion) finds it: how TeX read the text, what kind of name a `\csname` built from it, else the role of the argument. No plugin looks at a command's name or a text pattern. A new command that takes a color gets the color plugin with no setup. For writing one, see [Writing a type plugin](writing-type-plugins.md). The types come from the [`Ty` lattice](domains.md#argument-types-the-ty-lattice).
+A type plugin adds editor features where text of a type stands. The type comes from the run, as the [type at the cursor](lsp.md#completion) finds it: how TeX read the text, what kind of name a `\csname` built from it, else the role of the argument. No plugin looks at a command's name or a text pattern ([how SaTeX works](how-satex-works.md#6-unknown-values) shows where types come from). A new command that takes a color gets the color plugin with no setup. For writing one, see [Writing a type plugin](writing-type-plugins.md). The types come from the [`Ty` lattice](domains.md#argument-types-the-ty-lattice).
 
 Each plugin has a block under `type_plugins:` in `satex.yaml`, grouped there by its category: `widget` (dialogs and lenses), `hover`, `completion`, `lint`, `incremental` (whether an edit needs a new run) and `build` (the build file a project is read with, its settings under `l3build:`). `enabled: false` turns it off. Every other setting is in [configuration](configuration.md#plugins). <div class="plugin-tiles" data-plugin-tiles></div>
 

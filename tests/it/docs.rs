@@ -36,6 +36,7 @@ const GENERATED_PAGES: &[&str] = &[
     "doc/wiki/queries.md",
     "doc/wiki/configuration.md",
     "doc/wiki/lsp.md",
+    "doc/wiki/how-satex-works.md",
     "doc/wiki/domains.md",
     "doc/chktex-coverage.md",
     "doc/wiki/primitive-coverage.md",

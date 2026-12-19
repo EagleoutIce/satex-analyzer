@@ -4,6 +4,7 @@
 
 # Queries
 
+This page is the reference for the queries. A query prints facts one run of the document left, it does not run the document again ([how SaTeX works](how-satex-works.md#9-results-read-off-the-run)).
 `satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. Every query takes `--filter EXPR` (e.g. `'tag=macro and arity>0'`) and `--format json`/`csv`. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
 
 {{queries}}

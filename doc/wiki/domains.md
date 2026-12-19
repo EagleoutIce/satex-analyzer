@@ -4,13 +4,14 @@
 
 # Abstract domains
 
-`satex` runs TeX's machine over values that stand for *sets* of what a real run could hold.
+This page is the reference for the abstract values: `satex` runs TeX's machine over values that stand for *sets* of what a real run could hold.
 Each domain below says what it abstracts and how it joins, narrows and widens.
+[How SaTeX works](how-satex-works.md#6-unknown-values) shows them at work on one example.
 When those happen is in [SEMANTICS § 14](https://eagleoutice.github.io/satex-analyzer/SEMANTICS#14-where-satex-is-not-exact).
 
 This chapter builds on [what TeX does](../../SEMANTICS.md). The [formal model](formal-semantics.md) states both in Lean.
 
-One invariant holds everywhere: a construct is followed **exactly**, or its result is **over-approximated** with a diagnostic. Where over-approximation is useless (page breaks, positions, the effect a parser's runs teach), a **named assumption** stands in: configurable in `analysis.assume_*`, reported where it is made, and every finding after it says it rests on it. `satex` never guesses one outcome silently.
+One invariant holds everywhere: a construct is followed **exactly**, or its result is **over-approximated** with a diagnostic, or a **named assumption** (`analysis.assume_*`) stands in and is reported. The [soundness invariant](#soundness-invariant) states it in full.
 
 - [`Value`](#value-what-a-control-sequence-or-register-holds) and [the set lift `OneOf`](#the-set-lift-oneof)
 - [Character codes](#character-codes-as-sets), [colors](#colors-color-and-colors), [meaning sets](#meaning-sets-what-a-control-sequence-may-mean)
@@ -275,6 +276,7 @@ typed digits     d, with an interval [lo, hi]
 A one-of token stands for one of a few texts (a joined `\@currenvir`, `v` plus `a` or `b`).
 
 - More texts than `limits.meaning_set` first join by shape: texts whose unknown runs stand at the same places between the same tokens become one text, each run one typed token of the runs' kinds (`unknown_runs_apart`, folded over the texts). Only if that leaves too many does the token become typed text covering all of them. So decimals split by spaces stay decimals split by spaces, and a scan for the space ends at the same place in every text.
+- An expanding scan that may not part expands each text on its own (`expand_members`). A text may lead back to the token (`\a` is `x` or `y\a`): met again inside its own expansion, the token is unknown text.
 - A read that splits it (`\ifx`, `\csname`, a scan, a keyword) narrows it on each path to the texts that path took (`split_one_of_groups`, [`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs)). Every copy on that path, in a macro, an argument or a name being built, then holds those texts.
 - A `\csname` whose paths join inside the name keeps per name what each path took, and narrows again when it parts per name.
 - A token read from a macro a join left one of several texts (`\exp_after:wN` on a joined `\g_x_prop`) remembers that macro while every make of it read it unchanged (`Carried::owners`). When its texts differ in the control sequences they run, not only in data, a split narrows the macro too, and a delimited scan that would cut every text into a part before and after the delimiter parts per text instead, since two separate tokens lose which part goes with which. So a property list tested flat on a path is flat when the put reads it again. Texts that differ only in data (pgfmath's digits) stay joined.

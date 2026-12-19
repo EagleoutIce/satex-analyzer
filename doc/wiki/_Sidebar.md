@@ -24,6 +24,9 @@
   - [Writing a type plugin](Writing-type-plugins)
 
 **[📖 Semantics](Semantics)**
+- [How SaTeX works](How-satex-works)
+  - [The stages on one example](How-satex-works#the-running-example)
+  - [Ideas and contributions](How-satex-works#ideas-and-contributions)
 - [Why TeX is hard](Challenges)
   - [Direction](Challenges#direction)
 - [What TeX does](Semantics)

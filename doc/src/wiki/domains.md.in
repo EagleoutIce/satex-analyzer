@@ -4,13 +4,14 @@
 
 # Abstract domains
 
-`satex` runs TeX's machine over values that stand for *sets* of what a real run could hold.
+This page is the reference for the abstract values: `satex` runs TeX's machine over values that stand for *sets* of what a real run could hold.
 Each domain below says what it abstracts and how it joins, narrows and widens.
+[How SaTeX works](how-satex-works.md#6-unknown-values) shows them at work on one example.
 When those happen is in [SEMANTICS § 14](https://eagleoutice.github.io/satex-analyzer/SEMANTICS#14-where-satex-is-not-exact).
 
 This chapter builds on [what TeX does](../../SEMANTICS.md). The [formal model](formal-semantics.md) states both in Lean.
 
-One invariant holds everywhere: a construct is followed **exactly**, or its result is **over-approximated** with a diagnostic. Where over-approximation is useless (page breaks, positions, the effect a parser's runs teach), a **named assumption** stands in: configurable in `analysis.assume_*`, reported where it is made, and every finding after it says it rests on it. `satex` never guesses one outcome silently.
+One invariant holds everywhere: a construct is followed **exactly**, or its result is **over-approximated** with a diagnostic, or a **named assumption** (`analysis.assume_*`) stands in and is reported. The [soundness invariant](#soundness-invariant) states it in full.
 
 - [`Value`](#value-what-a-control-sequence-or-register-holds) and [the set lift `OneOf`](#the-set-lift-oneof)
 - [Character codes](#character-codes-as-sets), [colors](#colors-color-and-colors), [meaning sets](#meaning-sets-what-a-control-sequence-may-mean)

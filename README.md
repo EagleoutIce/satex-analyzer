@@ -8,7 +8,7 @@ It lints documents (with quick-fixes, and finds unused or missing macros), slice
 <p align="center"><img src="doc/demo.gif" alt="SaTeX demo: version, summary, lint, explain, slice, query, kernel timings and the Vim language server" width="900"></p>
 
 The documentation at
-<https://eagleoutice.github.io/satex-analyzer/> covers the assumed [concrete TeX/eTeX semantics][concrete semantics], the [linting rules](https://eagleoutice.github.io/satex-analyzer/wiki/lints), all supported [queries](https://eagleoutice.github.io/satex-analyzer/wiki/queries) and the
+<https://eagleoutice.github.io/satex-analyzer/> covers [how SaTeX works](https://eagleoutice.github.io/satex-analyzer/wiki/how-satex-works) on one example, the assumed [concrete TeX/eTeX semantics][concrete semantics], the [linting rules](https://eagleoutice.github.io/satex-analyzer/wiki/lints), all supported [queries](https://eagleoutice.github.io/satex-analyzer/wiki/queries) and the
 [configuration][config].
 
 The first runs of `satex` are slow because it reads, interprets and caches the (La)TeX kernel and the packages it loads. Later runs use the cache.
@@ -744,6 +744,8 @@ SaTeX merges its built-in defaults, your global `~/.config/satex/satex.yaml`, ev
 
 SaTeX has no abstract syntax tree in the classical sense and is not syntax-guided. When analyzing TeX a token's meaning depends on category codes and on what earlier macros did, so the token stream only exists while the document runs. 
 SaTeX follows an expansion-guided approach instead using TeX's machine (mouth, gullet, stomach, save stack).
+
+[How SaTeX works](doc/wiki/how-satex-works.md) follows one small document through every stage, with pictures, and compares the approach with other kinds of tools.
 
 Concretely:
 
