@@ -244,6 +244,15 @@ fn calls_the_memo_gave_up_on_agree() {
     agree("memo_gave_up", &doc(&format!("{short}\n{long}"), &body));
 }
 
+/// Intuition: the same macro called line after line is no loop, TeX reads on between the calls, so
+/// past `limits.site_expansions` of them nothing is cut and both tiers leave the same analysis.
+#[test]
+fn calls_the_source_reads_on_between_agree() {
+    let source = doc(r"\def\m{\n}\def\n{}\def\r{\m\m\m\m\m\m}", &"\\r\n".repeat(60));
+    let of = |fast| run_set("reads_on", &source, fast, |c| c.limits.site_expansions = 16);
+    agree_of("reads_on", of(true), of(false));
+}
+
 /// Intuition: with `\advance` run by the tier, a loop's whole round is one run, and the write
 /// must leave the vertex, the reads and the value the full machine's `\advance` leaves. Pins
 /// the register forms (`\count`, `\countdef`, `\newcount`), `by`, operands from registers,

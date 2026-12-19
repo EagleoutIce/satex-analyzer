@@ -1497,11 +1497,9 @@ impl Machine<'_> {
         if shared || len > self.cfg.limits.expansion_tokens.saturating_add(handed.saturating_mul(params)) {
             return false;
         }
-        // The same body with nothing read and nothing assigned, again and again: TeX would go on
+        // The same few bodies again and again while source and assignments stand: TeX would go on
         // for ever. The full machine takes it and cuts it.
-        // The same few bodies again and again, with nothing read and nothing assigned: TeX would go
-        // on for ever. The full machine takes it and cuts it.
-        let round = (Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, self.env.assignments);
+        let round = (Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, self.site_progress());
         if read == 0 && lists.ring.contains(&round) {
             lists.rounds += 1;
         } else if read > 0 || lists.ring.iter().all(|r| r.1 != round.1) {
@@ -2362,5 +2360,29 @@ impl Machine<'_> {
         lists.recycle(taken.toks);
         self.fast_commit(lists, end, pre);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Config;
+    use super::Machine;
+
+    /// Intuition: the same macro called line after line is no loop, TeX reads on between the calls.
+    /// Bug pinned: the tier counted a body met again without an argument or an assignment as a
+    /// round of a loop also where the source had been read on, so past `limits.site_expansions`
+    /// calls it left every later one to the full machine.
+    #[test]
+    fn calls_the_source_reads_on_between_stay_the_tiers() {
+        let mut cfg = Config::default();
+        (cfg.load.format, cfg.texmf.kpsewhich) = (false, false);
+        (cfg.limits.site_expansions, cfg.limits.call_memo_steps) = (16, 0);
+        let (lines, calls) = (60, 12);
+        let defs = "\\catcode`\\{=1 \\catcode`\\}=2 \\def\\m{\\n}\\def\\n{}\\def\\r{\\m\\m\\m\\m\\m\\m}\n";
+        let (mut m, _) = Machine::begin(&format!("{defs}{}", "\\r\n".repeat(lines)), None, &cfg);
+        m.run_guarded();
+        // The first lines teach the definitions in the full machine.
+        let (read, of) = (m.fast.read, (lines * calls) as u64);
+        assert!(read > of / 10 * 8, "the tier read {read} of the {of} calls in the bodies");
     }
 }
