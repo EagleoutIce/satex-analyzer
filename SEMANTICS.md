@@ -2,8 +2,8 @@
 
 # The semantics SaTeX assumes
 
-This document states what `satex` believes TeX, ε-TeX and LaTeX2e do. Every
-claim here is a claim about the engines, not about `satex`. Where `satex`
+This document states what `satex` assumes TeX, ε-TeX and LaTeX2e do. Every
+claim here describes the engines. Where `satex`
 deliberately departs from them, the departure is marked **[abstraction]** and
 justified.
 After [why TeX is hard](Challenges), this chapter says what TeX does. The [abstract domains](Domains) come next.
@@ -76,7 +76,7 @@ moment the character is tokenized, not when the token is used. ([*TeXbook*][texb
 * `\ExplSyntaxOn` sets tab and space to ignored (9), `"` and `|` to other
   (12), `:` and `_` to letter (11), `^` to superscript (7), `~` to space (10),
   and `\endlinechar` to 32. Because 32 is ignored, an end of line contributes
-  nothing while expl3 syntax is in force, a blank line makes no `\par`.
+  nothing while expl3 syntax is in force, and a blank line makes no `\par`.
   ([`expl3-code.tex`][expl3-code].)
 
 ## 3. The line reader
@@ -118,7 +118,7 @@ a
 b
 ```
 
-A CRLF pair is one line ending, not two. **[abstraction]** TeX proper reads a
+A CRLF pair is one line ending. **[abstraction]** TeX proper reads a
 file line by line and never sees the line terminator. `satex` reads a
 character stream and collapses CRLF so that files written on Windows tokenize
 as they would on any other platform.
@@ -127,7 +127,7 @@ as they would on any other platform.
 
 A token is either a control sequence or a (character, category code) pair.
 Two character tokens are equal when both components agree. Two control
-sequence tokens when their names agree. Source position is not part of a
+sequence tokens are equal when their names agree. Source position is not part of a
 token. ([*TeXbook*][texbook] ch. 7.)
 
 A category-10 character read from the input becomes a space token of character
@@ -202,8 +202,8 @@ Expandable: macros, conditionals, `\csname`, `\expandafter`, `\noexpand`,
 `\the`, `\number`, `\romannumeral`, `\string`, `\meaning`, `\jobname`,
 `\fontname`, `\input`, `\endinput`, and the mark primitives `\topmark`,
 `\firstmark`, `\botmark`, `\splitfirstmark`, `\splitbotmark`. ε-TeX adds
-`\detokenize`, `\unexpanded`, `\scantokens`, `\unless` and `\eTeXrevision`,
-ε-TeX's mark classes `\topmarks` … `\splitbotmarks` expand too. pdfTeX adds
+`\detokenize`, `\unexpanded`, `\scantokens`, `\unless` and `\eTeXrevision`.
+Its mark classes `\topmarks` … `\splitbotmarks` expand too. pdfTeX adds
 `\expanded` and its own convert commands (`\pdfstrcmp`, `\pdfescapestring`,
 `\pdffilesize`, `\pdfmdfivesum`, `\pdfcreationdate`, `\pdftexrevision`, …).
 Everything else is executed by the stomach.
@@ -231,7 +231,7 @@ Everything else is executed by the stomach.
   is printed when `\escapechar` is outside 0..255. ([tex.web § 262][tw-262].)
 * `\csname⟨tokens⟩\endcsname` builds a control sequence from the expansion of
   `⟨tokens⟩`, which must be character tokens. Their category codes are
-  irrelevant, only the character codes count. If the name was undefined it
+  irrelevant. Only the character codes count. If the name was undefined it
   becomes `\relax`, **locally**, and is thereafter defined, which changes
   later `\ifdefined` and `\@ifundefined` results. ([*TeXbook*][texbook] ch. 7,
   [tex.web § 372][tw-372].) A name built from unknown text is, on a path
@@ -351,7 +351,7 @@ Decidable when the operands are known: `\iftrue`, `\iffalse`, `\ifx`,
 `\ifdefined`, `\ifcsname`, `\if`, `\ifcat`, `\ifnum`, `\ifdim`, `\ifodd`.
 Mode-dependent: `\ifvmode`, `\ifhmode`, `\ifmmode`, `\ifinner` follow
 the mode ([tex.web §§ 211][tw-211], [1045][tw-1045]–[1200][tw-1200]). A run starts in vertical mode.
-horizontal material (a letter or other character, `\char`, a `\chardef`
+Horizontal material (a letter or other character, `\char`, a `\chardef`
 character, `\unhbox`, `\vrule`, `\hskip` and the `\hfil` family, `\accent`,
 `\discretionary`, `\-`, control space, `\noboundary`, `\valign`, `$`) starts a
 paragraph in a vertical mode, inserting `\everypar` and reading the token
@@ -394,7 +394,7 @@ makes `satex controls` able to say what a package option governs.
 A group makes assignments temporary: the first local write to a name in a
 group saves the old entry, and the group's end puts it back. Two numbers
 decide a save: the level the entry was set at and the current level. Where
-`satex` knows neither exactly (a loop left groups open, a loop was
+`satex` cannot tell either exactly (a loop left groups open, a loop was
 summarized), it records that the name may have been saved, and the name is
 unknown at the group's end (`touched` in the
 [formal model](doc/wiki/formal-semantics.md)).
@@ -433,7 +433,7 @@ suggests. expl3 reaches `\aftergroup` only through copies, as `\tex_aftergroup:D
 `\group_insert_after:N`. ([tex.web § 265][tw-265].)
 
 `\global` sets the value at the outermost level. The save-stack entries
-already pushed for that name are not removed, they are discarded instead of
+already pushed for that name are not removed. They are discarded instead of
 restored when the group ends, which is why alternating local and global
 assignments to one name make the save stack grow. ([tex.web § 279][tw-279], [§ 283][tw-283], [*TeX by Topic*][tex-by-topic], "Save size".)
 
@@ -578,15 +578,15 @@ about it is stubbed: `\newcommand`,
 for real, the way the engine would run them. Every one of them ends in an
 ordinary primitive, `\def`, `\let`, a register allocation, which `satex`
 records as one kind of `Definition` fact (`by` names whichever command the
-file actually called, a user's own wrapper included) rather than a separate
+file actually called, a user's own wrapper included). There is no separate
 record type per LaTeX concept.
 
 A definition's semantic tag is read off what running it left behind, never
 off the defining command's spelling:
 
 * **counter** / **length**: a count or skip register was allocated. The
-  counter's storage prefix (`\c@` in a stock kernel) is learned by probing
-  `\value` with a made-up name once, rather than assumed.
+  counter's storage prefix (`\c@` in a stock kernel) is learned once by
+  probing `\value` with a made-up name.
 * **switch**: the name starts `if` and now means `\iftrue` or `\iffalse`,
   `\newif`'s own effect ([*TeXbook*][texbook] App. B, [`plain.tex`][plain]).
 * **environment**: `\⟨x⟩` and `\end⟨x⟩` were defined at the same source
@@ -599,13 +599,13 @@ off the defining command's spelling:
   keyval's `\setkeys`, or pgfkeys/l3keys use, `\KV@⟨family⟩@⟨key⟩` (or a
   package's own renamed copy of the same prefix, as enumitem's `enitkv@`
   is) or `\pgfk@⟨path⟩` and its `.@cmd`/`.@def` companions, recognized by
-  the convention, not by package name.
+  the convention. The package name plays no part.
 * Otherwise, the primitive that made it: `\def` is `macro`, `\let` is
   `alias`, a register allocation is `register`.
 
 Argument signatures are found the same structural way, including for
-`\NewDocumentCommand`: every command's signature is *probed* (§ 13) rather
-than read off a spec table, because `\def`, ltcmd/xparse's own expansion, and
+`\NewDocumentCommand`: every command's signature is *probed* (§ 13). No spec
+table is read, because `\def`, ltcmd/xparse's own expansion, and
 a package's own `\@ifnextchar`-style hand code all look the same from
 outside.
 
@@ -660,9 +660,9 @@ ones it does not model.
 
 ### Command signatures
 
-The signature `explain` reports is not read off the names of the kernel's
-dispatchers or off a spec table (§ 12): every command, `\NewDocumentCommand`
-included, is run instead. A copy of the machine at the
+The signature `explain` reports comes from running every command,
+`\NewDocumentCommand` included. It is not read off the names of the kernel's
+dispatchers or off a spec table (§ 12). A copy of the machine at the
 end of the run, or at `\begin{document}` for the preamble, reads the command
 followed by probe input and stops when the main loop takes a probe character
 itself, which the command then did not consume. Nothing it does is recorded.
@@ -723,7 +723,7 @@ The stack is tracked the same way as the document's boundary (§ 9's
 from a table of environment names. `explain` groups a name's definitions by
 that context: two made in different places with the same replacement text
 are one meaning, shown under every context that holds it. Two with different
-text are two.
+text are two meanings.
 
 A name never redefined can still differ by context when what it calls does:
 the error a real use in the run raised there (found the same way
@@ -984,7 +984,7 @@ made, and the findings after it say they rest on it
   still an `unbalanced-file` report. Under an undecided conditional each
   path ends its own file.
 
-Three limits are incompleteness rather than over-approximation, because a sound
+Three limits are incompleteness instead of over-approximation, because a sound
 analysis of them would not terminate. None is ever silent: each reports an
 imprecision diagnostic naming the construct and the limit it hit, and any
 finding that depends on such a point says so.

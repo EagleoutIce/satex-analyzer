@@ -120,7 +120,7 @@ scripts/regress.sh --record             # full, then rewrite the two baselines
 
 It prints the passed count, the known red tests, NEW failures, known reds that pass now, and exits 1 on a new failure. Two baselines catch what the known-red list hides:
 
-- `tests/green-baseline.txt` lists tests that passed in the last recorded full run. A known-red test in it is reported as a REGRESSION, and so is a listing of one in `tests/known-red.txt`. Fix such a test, do not list it.
+- `tests/green-baseline.txt` lists tests that passed in the last recorded full run. A known-red test in it is reported as a REGRESSION, and so is a listing of one in `tests/known-red.txt`. Fix such a test and do not list it.
 - `tests/steps-baseline.txt` holds the analysis steps of the document and budget tests (`documents::<id>/<main>`, `budgets::<name>`). A test whose steps grew over 20% is flagged as a warning. Tests append their count to `$SATEX_STEPS_LOG` through `support::record_steps`.
 
 Record the baselines from a green full run when a change lowers steps or fixes tests on purpose. A path in `src/` that `tests/changed-map.txt` has no rule for runs the full mode.
@@ -236,7 +236,7 @@ It sets up the engine and returns, and `src/lsp/wasm.rs` exports `satex_lsp`, wh
 The command line is the one way to act. `lint`, `explain`, `query` and the rest are runs. `rename` and `fix` are language server edits applied in the editor.
 Plain `lint` runs only on Enter: the findings panel already shows the language server's.
 F2, the context menu and Ctrl+click rename, explain and go to a definition. Alt+click shows the place in the PDF. A definition in a bundle file opens read-only.
-The layout follows flowR's playground. The project's files are a tree left of the editor, the open ones are tabs, the command line and its output sit under the editor, the analysis is on the right.
+The project's files are a tree left of the editor, the open ones are tabs, the command line and its output sit under the editor, the analysis is on the right.
 A project is an example (`examples/projects.txt` names the files it reads besides itself) or an upload. One file is its root. Runs and the language server start there, so an `\input` file is analyzed with it.
 The tree adds, renames and deletes files and makes another file the root. A rename also renames the `\input`, `\include` and `\bibliography` arguments that name the file.
 Uploaded files join the open project. A folder or a zip is unpacked in the page and goes to `/work/upload`. A permalink is the project's changed files, the root, the open file, the arguments, the kernel and the selection, deflated into the URL's hash.
@@ -246,7 +246,7 @@ Uploaded files join the open project. A folder or a zip is unpacked in the page 
 The manifest gets `local`, and `worker.js` then runs `LocalEngine` instead of the wasm. It reads and saves the project's files through the server and sends each message to a native `satex lsp --lines` (`src/lsp/batch.rs`, the code `satex_lsp` runs too).
 A newer text stops the run under way through `/__satex/lsp/cancel`, as the shared counter does for the wasm. `satex/analyze` names the file shown (`first`): it runs before the other documents with newer texts. A run's findings stream out when it ends, before the message's other runs. `satex gui --dev` serves `play.html`, the scripts and the styles from `doc/site`, so a page edit needs no site build.
 
-`cargo playground` does all of it and serves the result at <http://127.0.0.1:8000/play/> (`--port`, `--out`). It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds; `--release` builds what the published site ships. A last build serves at once while the new one builds. The new one replaces it in two steps: first without the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures), which keep their last results meanwhile (`build.py --fast`), then whole. The site's memos are keyed on what their output depends on: the analysis cache key, plus the reporting code for what a query prints, plus the language server for the lint findings. A newer `cargo playground` stops the build under way and takes over the port.
+`cargo playground` does all of it and serves the result at <http://127.0.0.1:8000/play/> (`--port`, `--out`). It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds. `--release` builds what the published site ships. A last build serves at once while the new one builds. The new one replaces it in two steps: first without the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures), which keep their last results meanwhile (`build.py --fast`), then whole. The site's memos are keyed on what their output depends on: the analysis cache key, plus the reporting code for what a query prints, plus the language server for the lint findings. A newer `cargo playground` stops the build under way and takes over the port.
 To build and test it step by step you need the native and the wasm build, the
 [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (the version in the workflow), pandoc and pdftocairo:
 

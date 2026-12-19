@@ -78,7 +78,7 @@ Context-sensitive diagnostics: undefined names, duplicates, dead code and misuse
 
 </details>
 
-Findings marked `[fix]` are repaired by `satex lint --fix`, those marked `[unsafe fix]` by `--fix --unsafe-fixes` (these could theoretically change the resulting document).
+Findings marked `[fix]` are repaired by `satex lint --fix`, those marked `[unsafe fix]` by `--fix --unsafe-fixes` (these may change the resulting document).
 You can use `--diff` to show the specific edits. See [quick-fixes](doc/wiki/lints.md#quick-fixes).
 
 For CI, output formats include `--format github` (GitHub Actions annotations) and `--format sarif` (code scanning).
@@ -98,7 +98,7 @@ These commands explain existing documents and their macros.
 
 With `explain` you can ask SaTeX what a specific macro does.
 `explain` may list multiple meanings of a macro if they differ (e.g. in the LaTeX document).
-Use `--all` to obtain lists every definition and `--at` to ask at a specific place in the document: `preamble`, `document`, `LINE`, `FILE:LINE` or `after:PACKAGE`.
+Use `--all` to list every definition and `--at` to ask at a specific place in the document: `preamble`, `document`, `LINE`, `FILE:LINE` or `after:PACKAGE`.
 
 <details>
 <summary>Explain the <code>\usepackage</code> macro</summary>
@@ -144,7 +144,7 @@ The `controls` command shows the switches and options a package or class defines
 <details>
 <summary>Slice the document around a name, position or query with <code>slice</code></summary>
 
-A compilable document by default. `--where EXPR` slices to every occurrence or definition a query accepts (`--where 'kind=begin-environment and key=figure'` for every figure), `--list` prints the matching records instead, and `--out DIR` writes the slice out as its own small project.
+The slice is a compilable document by default. `--where EXPR` slices to every occurrence or definition a query accepts (`--where 'kind=begin-environment and key=figure'` for every figure), `--list` prints the matching records instead, and `--out DIR` writes the slice out as its own small project.
 
 {{run(6): satex slice -f samples/paper.tex '\ifdraft'}}
 
@@ -222,8 +222,8 @@ SaTeX merges its built-in defaults, your global `~/.config/satex/satex.yaml`, ev
 
 ## How it works
 
-SaTeX has no abstract syntax tree in the classical sense and is not syntax-guided. When analyzing TeX a token's meaning depends on category codes and on what earlier macros did, so the token stream only exists while the document runs. 
-SaTeX follows an expansion-guided approach instead using TeX's machine (mouth, gullet, stomach, save stack).
+SaTeX has no abstract syntax tree and is not guided by syntax. A token's meaning depends on category codes and on what earlier macros did, so the token stream only exists while the document runs.
+Instead SaTeX follows the expansion, using TeX's machine (mouth, gullet, stomach, save stack).
 
 [How SaTeX works](doc/wiki/how-satex-works.md) follows one small document through every stage, with pictures, and compares the approach with other kinds of tools.
 
@@ -234,7 +234,7 @@ Concretely:
 - **Transfer.** Every primitive has the effect associated with the [concrete TeX/eTeX semantics][concrete semantics]. 
 - **Branching.** We analyze every branch of a conditional if the test is not deterministic. This also applies transitively to macro-expansions.
 - **Soundness.** A construct is followed exactly, or its result is over-approximated with a diagnostic. SaTeX never picks one outcome to move on.
-- **Termination.** Loops on unknown values are widened or summarized after a few passes. Every step is charged to the source line being read: past a line's budget in [`limits`][config] the expansion is cut and widened, and the run reads on. So every run ends.
+- **Termination.** Loops on unknown values are widened or summarized after a few passes. Every step is charged to the source line being read: past a line's budget in [`limits`][config] the expansion is cut and widened, and the run reads on. Every run therefore ends.
 
 The [challenges page](doc/wiki/challenges.md#direction) states the direction of the work: the cost per TeX operation, close to pdfTeX's.
 
@@ -244,9 +244,9 @@ Use `satex query gaps -f <document>` to get details on noted issues SaTeX has wi
 
 ## Related Work
 
-There are various preexisting analysis approaches for TeX, albeit none offer full support for macro expansion, catcode manipulations, build-systems, and the like. However, based on your need, you may find the following useful:
+Other tools analyze TeX, but none supports macro expansion, catcode changes and build systems together. Depending on what you need, these may help:
 
-- [Featherweight TeX](https://doi.org/10.1007/978-3-642-19440-5_26) is a formal model of TeX's macro system, aimed at parser correctness (rather than analyzing real documents).
+- [Featherweight TeX](https://doi.org/10.1007/978-3-642-19440-5_26) is a formal model of TeX's macro system. It targets parser correctness and does not analyze real documents.
 - [Tylax](https://github.com/scipenai/tylax) converts between LaTeX and Typst with support for basic macro expansion.
 - [unravel](https://ctan.org/pkg/unravel) steps through TeX's expansion as a debugger, but runs one concrete execution for this.
 - [TexLab](https://github.com/latex-lsp/texlab) is a language server that gives editor features from a syntax tree, without expanding macros.

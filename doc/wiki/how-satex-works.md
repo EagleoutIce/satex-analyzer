@@ -106,7 +106,7 @@ A token also remembers where it was read, so every later result can name its lin
 
 ## 3. Macro expansion
 
-A macro call is replaced by the macro's body, with the arguments put in ([SEMANTICS § 8](../../SEMANTICS.md#8-the-gullet)). Nothing is called and nothing returns: the body is new input.
+A macro call is replaced by the macro's body, with the arguments put in ([SEMANTICS § 8](../../SEMANTICS.md#8-the-gullet)). The body becomes new input, so there is nothing to return from.
 SaTeX expands with TeX's own rules and with the definition in force at the call.
 
 ```mermaid
@@ -280,12 +280,12 @@ Two more mechanisms end what widening does not:
 - A call seen twice with unknown arguments is summarized by its effect, and the third call applies the summary instead of running the body ([call summaries](domains.md#call-summaries-what-a-call-did-twice)).
 - Every step is charged to the source line being read. Past `limits.line_steps` the line's expansion is cut, its effect is over-approximated and reported, and reading goes on with the next line.
 
-So a run ends whatever the document does. The rows above are of severity `imprecision` and `assumption`: SaTeX says where a result is wider than a real run's.
+Every run therefore ends, whatever the document does. The rows above are of severity `imprecision` and `assumption`: SaTeX says where a result is wider than a real run's.
 
 ## 8. The graph of definitions and uses
 
 While it runs, SaTeX records which use read which definition and which test a definition stands under ([`src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/graph.rs)).
-The graph is over what happened, not over the source text. An edge exists because the run took it.
+The graph describes what the run did, not the source text. Every edge is one the run took.
 
 ```mermaid
 flowchart LR
@@ -434,15 +434,15 @@ Where SaTeX is weaker:
 - **Problem.** The meaning of a character or command is decided while the document runs. `\catcode` and `\def` change it.
 - **Usual approach.** Match patterns in the source, or parse it with a fixed grammar and a list of known commands.
 - **SaTeX.** Mouth, gullet and stomach as in TeX, over abstract values. A user macro, an environment built with `\csname` and a changed catcode are followed like any other code.
-- **Cost.** A run instead of a scan. The first run on an installation reads the kernel, which takes 10 to 20 seconds.
+- **Cost.** A run costs more than a scan. The first run on an installation reads the kernel, which takes 10 to 20 seconds.
 - **More.** [Stages 1 to 4](#1-characters-and-category-codes), [`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs), [what TeX does](../../SEMANTICS.md).
 
 ### The real kernel and packages
 
 - **Problem.** A LaTeX document is mostly library code. A small one runs hundreds of thousands of lines of it.
 - **Usual approach.** Describe the common commands by hand: their arguments and what they do.
-- **SaTeX.** It reads `latex.ltx`, the class and the packages from the installation and runs them. A package is understood because its code ran, not because it is on a list.
-- **Cost.** Time, answered by caches.
+- **SaTeX.** It reads `latex.ltx`, the class and the packages from the installation and runs them. A package is understood from its code that ran. No list of known packages is involved.
+- **Cost.** Time, which caches reduce.
 - **More.** [Stage 10](#10-caches-and-the-run-after-an-edit), [challenge 5](challenges.md#5-packages-are-interpreters), [stubs](../../SEMANTICS.md#16-stubs).
 
 ### Every choice is taken and the arms are joined

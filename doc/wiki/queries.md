@@ -4,7 +4,7 @@
 
 # Queries
 
-This page is the reference for the queries. A query prints facts one run of the document left, it does not run the document again ([how SaTeX works](how-satex-works.md#9-results-read-off-the-run)).
+This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#9-results-read-off-the-run)).
 `satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. Every query takes `--filter EXPR` (e.g. `'tag=macro and arity>0'`) and `--format json`/`csv`. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
 
 - [calls](#calls): which control sequences each macro's body invokes (since 0.1.0)
@@ -332,7 +332,7 @@ direct  \countdown  demo.tex  @ demo.tex:8:12
 
 ## side-effects
 
-Definitions and assignments a macro makes as a side effect of being called, rather than through `\def` or `\newcommand` directly at that point.
+Definitions and assignments a macro makes as a side effect of being called. A direct `\def` or `\newcommand` at that point does not count.
 
 ```text
 $ satex query side-effects -f samples/paper.tex --filter 'file=paper.tex'
@@ -384,7 +384,7 @@ index  step    name         detail                        file
 | `paired` | the names a join kept paired across its arms, and how many arms |
 | `catcodes` | the catcode of each non-alphanumeric character in the file text ahead |
 
-A `value` names its type in the [`Ty` lattice](domains.md#argument-types-the-ty-lattice) (`number`, `dimen`, `glue`, `muglue`, `quantity`, `text`, `any`) and what satex knows about its value: `exact`, an `interval` `[lo, hi]`, a `set`, or `unknown`. Typed unknown text appears as its own names (`unknown digits:0..1439`). `limits.trace_state` caps each list. In the playground, *dev mode* in the settings turns this on: the trace shows the domains of the selected step, the editor menu offers *Inspect state here*, and the trace exports as JSON or CSV.
+A `value` names its type in the [`Ty` lattice](domains.md#argument-types-the-ty-lattice) (`number`, `dimen`, `glue`, `muglue`, `quantity`, `text`, `any`) and what is known about its value: `exact`, an `interval` `[lo, hi]`, a `set`, or `unknown`. Typed unknown text appears as its own names (`unknown digits:0..1439`). `limits.trace_state` caps each list. In the playground, *dev mode* in the settings turns this on: the trace shows the domains of the selected step, the editor menu offers *Inspect state here*, and the trace exports as JSON or CSV.
 
 ## exports
 
@@ -396,7 +396,7 @@ The names the installed packages define, read off their text, each with the file
 Every name a document or a package author writes that the installation defines (no `@` internals, no expl3 `__` privates), and the run's pgfkeys and l3keys, each with its kind (`command`, `environment`, `key`), the files that define it and what its package's documentation says: the first sentence (`text`), the usage line (`usage`) and the manual (`link`). The first file is the one to load, or the one the run itself read the name from: the kernel's `\textbf`, the class's `\section`. The site's [library search](https://eagleoutice.github.io/satex-analyzer/search/) ranks these rows as you type.
 ## tagging
 
-PDF tagging as `\DocumentMetadata` set it up, read from the run with the kernel's own `\GetDocumentProperties`: whether tagging is on and under which engine, the PDF standards claimed (`UA-2`, `A-4F`), the language (and, under `set`, the one the preamble wrote, before LaTeX guesses one), the title the XMP gets, and the PDF version. `running` is the tagging code's own answer at `\begin{document}` (`\tag_if_active:TF`), which `\tagpdfsetup` can turn against the declaration. `modules` are the tagging code's files the run read, `marked` the marked-content sequences it wrote by tag (pdfTeX). Then each loaded package and class with its status in TeX Live's `latex-tagging-status.ltx`, which satex runs as TeX: `unlisted` where the list has no entry. Without `\DocumentMetadata` only these statuses: what turning tagging on would meet. An installation without the list gives none. The tagging lints read the same facts.
+PDF tagging as `\DocumentMetadata` set it up, read from the run with the kernel's own `\GetDocumentProperties`: whether tagging is on and under which engine, the PDF standards claimed (`UA-2`, `A-4F`), the language (and, under `set`, the one the preamble wrote, before LaTeX guesses one), the title the XMP gets, and the PDF version. `running` is the tagging code's own answer at `\begin{document}` (`\tag_if_active:TF`), which `\tagpdfsetup` can turn against the declaration. `modules` are the tagging code's files the run read, `marked` the marked-content sequences it wrote by tag (pdfTeX). Then each loaded package and class with its status in TeX Live's `latex-tagging-status.ltx`, which satex runs as TeX: `unlisted` where the list has no entry. Without `\DocumentMetadata` the query gives only these statuses, which show what turning tagging on would meet. An installation without the list gives none. The tagging lints read the same facts.
 
 ## type-plugins
 

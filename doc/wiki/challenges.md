@@ -49,11 +49,10 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 ### 1. The syntax is not fixed
 
 `\catcode` changes what a character means while the document runs.
-There is no AST before execution.
-A graph of tokens fits better than a tree.
+There is no syntax tree before execution, so a graph of tokens fits better than a tree.
 Each token is a node. An edge leads to the tokens that can come next: the next character in the file, the body a macro expands to, the arm a conditional takes.
 A `\catcode` change alters the edges for every token read after it, and a loop is a cycle.
-satex analyzes this graph rather than a parse tree, and terminates because it keeps finitely many abstract input positions per site, so every cycle is finite (see [the frame](#a-frame-an-abstract-machine-with-reflection)).
+satex analyzes this graph instead of a parse tree. It terminates because it keeps finitely many abstract input positions per site, so every cycle is finite (see [the frame](#a-frame-an-abstract-machine-with-reflection)).
 
 ```tex
 \documentclass{article}
@@ -552,12 +551,12 @@ l.3 \ifdefined\unknownmacro ⇒ false
 
 </details>
 
-**Unknown must stay cheap.** Soundness alone is not enough: an unknown value must not cost more than a known one.
+**Unknown must stay cheap.** An unknown value must not cost more than a known one.
 Library code reads text one token at a time. pgfmath reads a number digit by digit, expl3 breaks a message into lines by counting its characters, and LaTeX's output routine reads every mark.
 Fed one unknown value, each such loop forks at every step and hits a limit instead of ending.
 satex keeps unknowns small instead: digits typed with an interval, a value that is one of a few texts, a mark that is one of the texts given to its class.
 A small interval is split into its values where a name is spelled from it, so each path builds the name TeX builds.
-Where such a loop still forks at every step, that is a bug to fix, not a cost to accept.
+A loop that still forks at every step is a bug.
 
 **A reference in math inside positioned nodes.**
 
@@ -740,7 +739,7 @@ l.6 \costly ⇒ \ifnum \n >0 \setbox 0\hbox {\tiny long …
 
 ### 8. Global, untyped state
 
-Registers, `\aftergroup`, and groups that one macro opens and another closes.
+Registers and `\aftergroup` act on global state, and one macro may open a group that another closes.
 Paragraph and page state change only when the output routine runs.
 
 ```tex

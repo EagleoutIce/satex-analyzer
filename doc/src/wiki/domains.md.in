@@ -7,7 +7,7 @@
 This page is the reference for the abstract values: `satex` runs TeX's machine over values that stand for *sets* of what a real run could hold.
 Each domain below says what it abstracts and how it joins, narrows and widens.
 [How SaTeX works](how-satex-works.md#6-unknown-values) shows them at work on one example.
-When those happen is in [SEMANTICS § 14](https://eagleoutice.github.io/satex-analyzer/SEMANTICS#14-where-satex-is-not-exact).
+The places where a result is wider than a real run are listed in [SEMANTICS § 14](https://eagleoutice.github.io/satex-analyzer/SEMANTICS#14-where-satex-is-not-exact).
 
 This chapter builds on [what TeX does](../../SEMANTICS.md). The [formal model](formal-semantics.md) states both in Lean.
 
@@ -168,7 +168,7 @@ Each item of a vertical list's window can hold the list's size before it. Glue a
 
 A box register holds width, height and depth as `Dim`s, read by `\wd`, `\ht`, `\dp`. What else it keeps (its window, natural size, one line, recorded list) is one record, `Value::Facts`: `\setbox` writes it once, after the box is packed, and a group saves and restores it with the register (tex.web § 1077). A join and a widening take each field on its own, as if it were a slot of its own.
 
-A font keeps what a character reads of it (the name its metrics come from, its size, letterspacing, `\hyphenchar`, whether it is native) in its fields and once more as one record of the same kind. Every write to one of those fields writes the record anew, so the two never part. A character reads the record: one read, where it read five fields.
+A font keeps what a character reads of it (the name its metrics come from, its size, letterspacing, `\hyphenchar`, whether it is native) in its fields and once more as one record of the same kind. Every write to one of those fields writes the record anew, so the two never part. A character reads the record in one read instead of five field reads.
 
 | Material | How its size is followed |
 | --- | --- |
@@ -428,7 +428,7 @@ A parser that reads an unknown number forks at each digit, and no digit model en
 
 - **Refuse.** A run that reads on, changes a catcode, leaves a conditional or the mode, adds to a list, writes a name it was handed or nothing at all, or runs that disagree on the names or the group. Runs teach only what has a type to widen to: each name holds a number or a flag, or stayed the same, and one holds a number (in some run, if the others left it vague). Runs that forked or hold a summary may disagree on the names and on untyped values: the lesson takes every name any of them wrote, and a name they disagree on, where one run already left it vague (joined or unknown), that every run wrote before reading it, or that some run left alone (state such as pgfmath's seed, joined with what it holds at the call), becomes the join of the runs, widened. A name written first is an output (`\toks0`, `\pgfmath@temp`): its value at the call did not matter. A read logs the stamp of the binding it saw, so a read of a binding from before the run marks the name as state. Precise state texts that differ were chosen from data and still refuse. The soft run's unknown rest may have been typeset: the lesson keeps that, so its cut forgets the list's size.
 
-This is the named assumption `call-learned-effect` (`analysis.assume_call_learned_effect`): the call writes what its runs wrote, and raises nothing on the unknown value. If no run has taught it anything, the call runs as before. Sampling the type's values instead would need a machine snapshot and a run per sample at each call. The runs a document makes anyway cost nothing.
+This is the named assumption `call-learned-effect` (`analysis.assume_call_learned_effect`): the call writes what its runs wrote, and raises nothing on the unknown value. If no run has taught it anything, the call runs as before. Sampling the type's values instead would need a machine snapshot and a run per sample at each call. No extra runs are needed, because the document makes them anyway.
 
 ### Kept effects: exact replay of a repeated call
 
@@ -519,7 +519,7 @@ Rules that keep cuts sound and convergent:
 
 ## After an edit: the last run's rest
 
-An edit reruns little. The run resumes at the last saved state whose input is unchanged. It stops where its state meets the last run's again: from there the last run's rest is this run's. Nothing is approximated, the result is the full run's.
+An edit reruns little. The run resumes at the last saved state whose input is unchanged. It stops where its state meets the last run's again: from there the last run's rest is this run's. Nothing is approximated. The result is the full run's.
 
 | Step | Rule |
 | --- | --- |
@@ -539,7 +539,7 @@ An edit that adds a fact row or a graph vertex (a new `\label`, a typed command)
 
 ## The join, in general
 
-Every domain joins the same way: **hull plus bounded union**. Keep the exact members while they fit the limit, else take the hull. Never fail.
+Every domain joins the same way: **hull plus bounded union**. It keeps the exact members while they fit the limit and takes the hull otherwise. The join never fails.
 
 - **Undecided splits** (a conditional, a meaning set, a mode test) run each arm separately, then join the environments, globals included. With `arm_joins` (default), arms inside an `\edef` body join where they meet in the body: twelve tests are twelve splits, not 4096 runs.
 - **What a join keeps.** A name one arm defined is that definition or undefined. It runs with the definition, and each run is a possible "Undefined control sequence", hung on the conditionals its definitions hang on (tex.web § 370). A test of it (`\ifx`, `\ifdefined`, `\ifcsname`) parts the arms by its answer. Registers join their values. A group's end restores what either path saved there. Only a path that saved nothing there leaves its current value in the join (tex.web § 283). Paths in different groups join in the groups of the path that goes on. A summary goes on in the groups of its last pass. A group only the other path stood in leaves its writes at the joined level. Differing catcodes or pending `\afterassignment`/`\aftergroup` tokens keep paths apart, up to two per place. Differing pending prefixes (`\global`, `\long`, `\protected` on one path only) keep them apart until the assignment took them.
@@ -629,7 +629,7 @@ Joining pending code into unknown text keeps what it may do (`may_run`):
 - A cut keeps the lists holding the document's own text, and one in an output routine ends only the routine (tex.web § 1100). The list the cut command was reading goes in any case: it stands mid-command, and a loop body copied into `\iterate` would otherwise run on, the conditional it opened still open.
 - A call dropped in text a cut left takes its arguments with it. A `\fi` there of a conditional open below may have been TeX's, so that level becomes `many`: closed or still open (`unbalanced-conditional`, an assumption).
 - A conditional widened past `limits.choices` reads the tokens its arms' last macros take past its `\fi` only when they are whole on every text they stand for. A one-of token with a member that closes a conditional (a `\fi` an argument read took from a rest that may be empty) stays in the input and runs, a path per member, so no `\fi` is lost in data.
-- A conditional's level ends with the file it began in. A skip of it that reaches that end past an approximation ends there too, with the levels its skipped text opened (`unbalanced-conditional`, an assumption). Without an approximation the skip reads on as TeX does (tex.web § 336). Whether one came is counted per open conditional, by its level on the stack and its `\if…`, so a recursive call of the same code never vouches for the outer one. No count: unsure.
+- A conditional's level ends with the file it began in. A skip of it that reaches that end past an approximation ends there too, with the levels its skipped text opened (`unbalanced-conditional`, an assumption). Without an approximation the skip reads on as TeX does (tex.web § 336). Whether one came is counted per open conditional, by its level on the stack and its `\if…`, so a recursive call of the same code never vouches for the outer one. Without a count the answer is unsure.
 
 ## Precision limits: where the domains stop being precise
 

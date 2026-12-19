@@ -102,7 +102,7 @@ lsp:
   pause_ms: 10       # how long a run goes on before requests answer from the last one
 ```
 
-`--port` and `--host` override these for one run. What completion offers is set under `completion.*`, the rest of the file is described on the [configuration page](configuration.md).
+`--port` and `--host` override these for one run. What completion offers is set under `completion.*`. The rest of the file is described on the [configuration page](configuration.md).
 
 ## Editor setup
 

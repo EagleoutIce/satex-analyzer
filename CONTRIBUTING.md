@@ -1,6 +1,6 @@
 # Thank you for every contribution
 
-Just select and or create an issue, work on that in your own fork and open a pull-request!
+Select or create an issue, work on it in your own fork and open a pull request.
 
 How to build, test and debug satex quickly is in [doc/developing.md](doc/developing.md).
 
@@ -14,4 +14,4 @@ build  builds  ci  doc  docs  feat  perf  refactor  test  tests  dep  deps  lint
 
 There is no bare `fix`. A fix carries the type of what it fixes, so `feat-fix`, `doc-fix`, `ci-fix` and so on. A breaking change adds a `!`, as in `feat!: drop the old flag`.
 
-If you have any questions, just send me a mail at: <florian.sihler@uni-ulm.de>.
+If you have any questions, send me a mail at: <florian.sihler@uni-ulm.de>.
