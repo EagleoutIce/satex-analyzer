@@ -507,7 +507,7 @@
   const waiting = {}; // reply type -> resolver; runs, reads and kernel loads go one at a time, in order
   /** The last messages sent to the server, for the crash log. */
   const lspRecent = [];
-  const REPLY = { run: 'result', bundle: 'bundle', bundles: 'bundle', init: 'ready', read: 'file', caches: 'caches', uncache: 'caches' };
+  const REPLY = { run: 'result', bundle: 'bundle', bundles: 'bundle', init: 'ready', read: 'file', caches: 'caches', uncache: 'caches', ahead: 'bundle' };
   let line_ = Promise.resolve();
   // a dead worker fails its waiters instead of hanging them, and is replaced
   function onWorkerError(e) {
@@ -635,6 +635,9 @@
   const MIRROR = new Set(['init', 'bundle', 'bundles']);
   const mirrored = [], runnerFiles = { dir: '', files: {} };
   let runner = null, mirrorable = true;
+  /** The command worker holds a second copy of the kernel, bundles and caches (hundreds of MiB): it goes once no
+   * command came for this long, or a load would grow it. The next command starts one on what is loaded then. */
+  const RUNNER_IDLE_MS = 20000;
   /** What is asked while a new worker replaces a stuck one waits for it: the old one would never answer. */
   const held = [];
   function post(msg, transfer = []) {
@@ -651,6 +654,7 @@
       Object.assign(runnerFiles.files, msg.files ?? {});
       for (const n of msg.removed ?? []) delete runnerFiles.files[n];
     }
+    if (MIRROR.has(msg.type) && runner && !runner.busy) runner.stop();
     if (MIRROR.has(msg.type) || msg.type === 'project') runner?.send(msg);
     worker.postMessage(msg, transfer);
   }
@@ -660,7 +664,7 @@
     let chain = Promise.resolve();
     w.onmessage = ({ data }) => (data.type === 'error' ? replies[REPLY[data.of]]?.reject(new Error(data.message.split('\n')[0])) : replies[data.type]?.resolve(data));
     // a crashed console worker fails its command, and the next command starts a new one
-    w.onerror = (e) => { e.preventDefault?.(); runner = null; for (const r of Object.values(replies)) r.reject(new Error(e.message || 'the console worker stopped')); };
+    w.onerror = (e) => { e.preventDefault?.(); if (runner === self_) runner = null; for (const r of Object.values(replies)) r.reject(new Error(e.message || 'the console worker stopped')); };
     // one message at a time, as the first worker gets them through `ask`: the next waits for this one's reply
     const send = (msg) => {
       const done = chain.then(() => new Promise((resolve, reject) => {
@@ -673,14 +677,17 @@
     };
     for (const msg of mirrored) send(msg);
     send({ type: 'project', dir: runnerFiles.dir, files: runnerFiles.files, replace: true });
-    const stop = () => { w.terminate(); runner = null; for (const r of Object.values(replies)) r.reject(new Error('stopped')); };
-    return { send, stop };
+    const stop = () => { clearTimeout(self_.due); w.terminate(); if (runner === self_) runner = null; for (const r of Object.values(replies)) r.reject(new Error('stopped')); };
+    const self_ = { send, stop, busy: 0, due: 0 };
+    return self_;
   }
   /** A console command: in the second worker where it can be, else in line with the first one's work. */
   function runCommand(msg) {
     if (!mirrorable) return ask(msg);
-    runner ??= startRunner();
-    return runner.send(msg);
+    const r = runner ??= startRunner();
+    clearTimeout(r.due);
+    r.busy++;
+    return r.send(msg).finally(() => { if (!--r.busy) r.due = setTimeout(r.stop, RUNNER_IDLE_MS); });
   }
 
   // ---------------------------------------------------------------- language server
@@ -6616,12 +6623,20 @@
     if (n) return `${FETCH_REST}${plural(n, 'package')} the document uses…`;
     return ahead ? `${READY} ${FETCH_REST.toLowerCase()}${plural(ahead, 'common package')} ahead…` : READY;
   };
+  /** A device with little memory (a phone, a small laptop) keeps the common packages downloaded, not unpacked into the
+   * analyzer's tree with their caches (hundreds of MiB): one named is then unpacked without a download. */
+  const SMALL = (navigator.deviceMemory ?? (matchMedia('(pointer: coarse)').matches ? 4 : 8)) <= 4;
   async function preload() {
     const todo = wanted_(manifest.preload ?? []);
     while (todo.length) {
       while (act.phase || running > 0 || pending.size || !boot.started) await new Promise((r) => setTimeout(r, 500));
       const batch = [];
       for (let bytes = 0; todo.length && bytes < 2 ** 21;) { const id = todo.shift(); if (!fetchedPackages.has(id)) { batch.push(id); bytes += PACKAGES.get(id).size; } }
+      if (SMALL && location.protocol !== 'file:') {
+        quietLoads++;
+        try { await ask({ type: 'ahead', base, entries: batch.map((id) => PACKAGES.get(id)) }); } finally { quietLoads--; }
+        continue;
+      }
       const load = batch.length && fetchPackages(batch, true);
       if (load && !act.phase && (status.textContent.startsWith(READY) || status.textContent.startsWith(FETCH_REST))) status.textContent = restLine();
       if (load && !await load) return;

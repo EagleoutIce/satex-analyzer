@@ -30,6 +30,7 @@ import { draw } from './kinds/draw.mjs';
 import { user } from './kinds/user.mjs';
 import { big, asked } from './kinds/big.mjs';
 import { swap } from './kinds/swap.mjs';
+import { memory } from './kinds/memory.mjs';
 import { cold } from './kinds/cold.mjs';
 import { offline } from './kinds/offline.mjs';
 import { SCENARIOS, TIERS } from './scenarios/index.mjs';
@@ -48,7 +49,7 @@ ctx.out = OUT;
 // The longest one scenario may take: the quick ones end within a minute, a book or a cold cache takes many.
 const LIMIT = 1000 * +(process.env.E2E_LIMIT_S ?? (tier === 'quick' ? 300 : 1800));
 const KNOWN = JSON.parse(readFileSync(new URL('known-red.json', import.meta.url), 'utf8'));
-const RUN = { ...KINDS, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
+const RUN = { ...KINDS, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
 
 // The kinds whose scenarios run beside others. The rest (timing, heavy documents, a stopped server) runs alone.
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);

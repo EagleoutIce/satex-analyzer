@@ -23,7 +23,7 @@ interface Engine {
   init(base?: string, manifest?: Rec, given?: Rec): Promise<Rec>; run(args: string[], edits?: Record<string, any>, cwd?: string): Promise<RunResult>;
   lsp(message: Rec, cancelled?: () => boolean): Promise<Rec[]>; reset(args?: string[], cwd?: string): unknown;
   bundle(base: string, entry: Entry, given?: Uint8Array | null, fetching?: Promise<Uint8Array>): Promise<RunResult>;
-  bundles(base: string, entries: Entry[], given?: (Uint8Array | undefined)[]): Promise<RunResult>;
+  bundles(base: string, entries: Entry[], given?: (Uint8Array | undefined)[]): Promise<RunResult>; ahead(base: string, entries: Entry[]): Promise<unknown>;
   /** Under `satex gui`: the files changed on disk meanwhile, not overwritten, with their text. */
   project(dir: string, given: Record<string, any>, replace?: boolean, removed?: string[]): unknown;
   read(path: string): Promise<{ path: string; data: Uint8Array | null }> | { path: string; data: Uint8Array | null };
@@ -171,13 +171,45 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     }
   }
 
+  /** An instance's file system shares the bytes of `files`: a copy per instance of a tree of hundreds of MiB is most
+   * of a tab's memory. A write into a shared file copies it first (`own`: the node's bytes while they are shared). */
+  const sharing = new WeakMap<Rec, Rec>();
+  function share(FS: Rec, node: Rec) {
+    if (!sharing.has(FS)) {
+      const ops = node.stream_ops;
+      sharing.set(FS, { ...ops, write(stream: Rec, ...a: unknown[]) {
+        const n = stream.node;
+        if (n.contents === n.own && !a[4]) n.contents = n.own.slice(); // a[4]: the new bytes replace the node's
+        return ops.write(stream, ...a);
+      } });
+    }
+    node.own = node.contents;
+    node.stream_ops = sharing.get(FS);
+  }
+  /** `data` at `path` of an instance, not copied, its time `t`. */
+  function place(FS: Rec, path: string, data: any, t?: number) {
+    FS.mkdirTree(path.slice(0, path.lastIndexOf('/')) || '/');
+    FS.writeFile(path, data, { canOwn: true });
+    const node = FS.lookupPath(path).node;
+    share(FS, node);
+    // ctime too: satex's stamps read it (src/caches/format.rs `stamp`)
+    if (t) FS.doSetAttr(null, node, { atime: t, mtime: t, ctime: t });
+  }
+  /** The bytes an instance wrote at `path`, not copied either. */
+  function taken(FS: Rec, path: string): Uint8Array {
+    const node = FS.lookupPath(path).node;
+    if (node.contents.length !== node.usedBytes) node.contents = node.contents.slice(0, node.usedBytes);
+    share(FS, node);
+    return node.contents;
+  }
+
   /** The files an instance wrote to `dir` since it booted (`booted`: their stamps then). */
   function walk(FS: Rec, dir: string, into: Map<string, Uint8Array>, booted = new Map<string, string>()) {
     for (const name of FS.readdir(dir)) {
       if (name === '.' || name === '..') continue;
       const path = `${dir}/${name}`, st = FS.stat(path);
       if (FS.isDir(st.mode)) walk(FS, path, into, booted);
-      else if (cached(path) && booted.get(path) !== stamp(st)) { into.set(path, FS.readFile(path)); times.set(path, (clock = Math.max(clock, +st.mtime))); booted.set(path, stamp(st)); }
+      else if (cached(path) && booted.get(path) !== stamp(st)) { into.set(path, taken(FS, path)); times.set(path, (clock = Math.max(clock, +st.mtime))); booted.set(path, stamp(st)); }
     }
   }
   const stamp = (st: Rec) => `${+st.mtime}|${st.size}`;
@@ -200,11 +232,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
       quit: (_status: number, toThrow: unknown) => { throw toThrow; },
     });
     for (const [path, data] of [...files, ...Object.entries(edits)] as [string, Uint8Array][]) {
-      module.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')) || '/');
-      module.FS.writeFile(path, data);
-      // ctime too: satex's stamps read it (src/caches/format.rs `stamp`)
-      const t = path in edits ? now() : times.get(path);
-      if (t) module.FS.doSetAttr(null, module.FS.lookupPath(path).node, { atime: t, mtime: t, ctime: t });
+      place(module.FS, path, data, path in edits ? now() : times.get(path));
     }
     module.FS.mkdirTree('/cache');
     module.FS.chdir(cwd);
@@ -288,7 +316,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     let t = 0;
     for (const c of entry.bundle) t = (t * 31 + c.charCodeAt(0)) % 1e9;
     for (const [path, size] of entry.files) {
-      files.set(path, blob.subarray(offset, offset + size));
+      files.set(path, blob.slice(offset, offset + size)); // a view would keep the caches' archive, the most of a bundle, for good
       times.set(path, 1e11 + t); // before any `now()`
       offset += size;
     }
@@ -322,6 +350,13 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     return ids.length ? cacheImport(ids) : { lines: [], status: 0, ms: 0 };
   }
 
+  /** Bundles the store keeps for a later `bundles` (which checks them), none unpacked. */
+  const ahead = (base: string, entries: Entry[]) => Promise.all(entries.map(async (entry) => {
+    if (await store?.bundle?.(entry.bundle).catch(() => null)) return;
+    const data = await slot(() => bytes(base + entry.bundle, entry.label, entry.size));
+    await store?.keepBundle?.(entry.bundle, data).catch(() => {});
+  }));
+
   /** Files a load added, written into a running language server too: it finds them without a restart
    * (the index lists every bundle's files, a lookup asks whether one is there), and a checkpoint
    * that probed one for absent is no longer reused. */
@@ -330,10 +365,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     for (const path of paths) {
       if (!files.has(path)) continue;
       try {
-        server.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')) || '/');
-        server.FS.writeFile(path, files.get(path)!);
-        const t = times.get(path);
-        if (t) server.FS.doSetAttr(null, server.FS.lookupPath(path).node, { atime: t, mtime: t, ctime: t });
+        place(server.FS, path, files.get(path)!, times.get(path));
         if (cached(path)) server.booted.set(path, stamp(server.FS.stat(path)));
       } catch {}
     }
@@ -399,7 +431,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     return { samples, imported: kernel };
   }
 
-  return { init, run, lsp, reset, bundle, bundles, project, read, caches, uncache };
+  return { init, run, lsp, reset, bundle, bundles, ahead, project, read, caches, uncache };
 }
 
 /* exported LocalEngine */
@@ -466,6 +498,7 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
     reset: (args: string[] = [], cwd = dir) => post('lsp/reset', { args, cwd }, { s: session }),
     bundle: async () => nothing,
     bundles: async () => nothing,
+    ahead: async () => {},
     /** Edits are saved to the project's files; nothing leaves it in bulk, only what `removed` names. A whole project
      * (`replace`) is the folder as the page read it: written back, it cost a request per file before the first run. */
     async project(at: string, given: Record<string, any>, replace = false, removed: string[] = []) {
@@ -560,7 +593,7 @@ if (typeof cjs === 'object' && cjs.exports) {
     if (/^textDocument\/did(Open|Change)$/.test(m.method) || (m.method === 'satex/analyze' && m.params?.first !== shown)) texts++;
     if (m.method === 'satex/analyze') shown = m.params?.first ?? shown;
     data.texts = texts;
-    if (['init', 'bundle', 'bundles', 'mail'].includes(data.type)) handle(data);
+    if (['init', 'bundle', 'bundles', 'ahead', 'mail'].includes(data.type)) handle(data);
     else serial = serial.then(turn).then(() => handle(data));
   };
   /** One turn of the event loop: the messages that came meanwhile are counted before the next is handled,
@@ -599,6 +632,9 @@ if (typeof cjs === 'object' && cjs.exports) {
         self.postMessage({ type: 'bundle', id: data.entry.id, ...(await engine!.bundle(data.base, data.entry, data.given)) });
       } else if (data.type === 'bundles') {
         self.postMessage({ type: 'bundle', ids: data.entries.map((e: Entry) => e.id), ...(await engine!.bundles(data.base, data.entries, data.given)) });
+      } else if (data.type === 'ahead') {
+        await engine!.ahead(data.base, data.entries);
+        self.postMessage({ type: 'bundle' });
       } else if (data.type === 'project') {
         const changed = (await engine!.project(data.dir, data.files ?? {}, data.replace, data.removed)) as Record<string, string> | undefined;
         if (changed && Object.keys(changed).length) self.postMessage({ type: 'changed', files: changed });

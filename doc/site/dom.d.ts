@@ -15,3 +15,4 @@ interface Navigator { connection?: { saveData?: boolean; effectiveType?: string 
 interface Uint8ArrayConstructor { fromBase64?(text: string): Uint8Array }
 /** A record the server sent (`satex/view` JSON, shaped by the Rust plugins and validated there): its fields are read by name. */
 interface Rec { [field: string]: any }
+interface Navigator { /** GiB, where the browser says it */ deviceMemory?: number }

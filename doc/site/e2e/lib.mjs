@@ -169,14 +169,24 @@ export const siteBody = (dir) => {
 };
 async function siteFrom(cdp, s, sessionId, dir) {
   const local = siteBody(dir);
-  cdp.on('Fetch.requestPaused', ({ requestId, request }, sid) => {
+  cdp.on('Fetch.requestPaused', async ({ requestId, request, responseStatusCode, responseHeaders }, sid) => {
     if (sid !== sessionId) return;
+    if (responseStatusCode) {
+      // the analyzer's worker is inlined in the page's manifest
+      const { body, base64Encoded } = await s('Fetch.getResponseBody', { requestId }), html = Buffer.from(body, base64Encoded ? 'base64' : 'utf8').toString();
+      const own = html.replace(/(<script id="satex-play" type="application\/json">)([^]*?)(?=<\/script>)/, (_, tag, json) =>
+        tag + JSON.stringify({ ...JSON.parse(json), worker: local('http://x/worker.js').toString() }).replaceAll('</', '<\\/'));
+      return s('Fetch.fulfillRequest', { requestId, responseCode: responseStatusCode, responseHeaders: responseHeaders.filter((h) => !/^content-(length|encoding)$/i.test(h.name)), body: Buffer.from(own).toString('base64') }).catch(() => {});
+    }
     const body = local(request.url);
     if (!body) return s('Fetch.continueRequest', { requestId }).catch(() => {});
     const type = request.url.includes('.css') ? 'text/css' : 'application/javascript';
     s('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: type }, { name: 'Cache-Control', value: 'no-cache' }], body: Buffer.from(body).toString('base64') }).catch(() => {});
   });
-  await s('Fetch.enable', { patterns: [{ urlPattern: '*.js*' }, { urlPattern: '*.css*' }] });
+  // a worker's main script passes no Fetch of the page's session: the TeX worker's is handed over as a blob
+  await s('Page.addScriptToEvaluateOnNewDocument', { source: `{ const W = Worker, own = ${JSON.stringify(local('http://x/tex-worker.js').toString())};
+    self.Worker = class extends W { constructor(url, o) { super(/\\/tex-worker[^/]*\\.js$/.test(url) ? URL.createObjectURL(new Blob([own], { type: 'text/javascript' })) : url, o); } }; }` });
+  await s('Fetch.enable', { patterns: [{ urlPattern: '*.js*' }, { urlPattern: '*.css*' }, { urlPattern: '*/play/', resourceType: 'Document', requestStage: 'Response' }] });
   await s('Network.setBypassServiceWorker', { bypass: true });
 }
 

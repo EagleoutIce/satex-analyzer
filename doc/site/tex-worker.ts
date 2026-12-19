@@ -191,7 +191,7 @@ async function start(tex: Rec): Promise<Instance> {
   let at = 0;
   for (const [path, size] of tex.files) {
     m.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
-    m.FS.writeFile(path, core.subarray(at, at += size));
+    m.FS.writeFile(path, core.subarray(at, at += size), { canOwn: true });
   }
   // what earlier builds fetched
   const keep = await globalThis.caches?.open(KEEP).catch(() => null);
@@ -205,7 +205,11 @@ async function start(tex: Rec): Promise<Instance> {
     }
     hold(m, +format, decodeURIComponent(name), await bytesOf((await keep!.match(request))!));
   }
-  return { m, out, keep, header: Uint8Array.from(m.HEAPU8.subarray(0, HEADER)), core: new Set(tex.files.map(([p]: [string]) => p.slice(p.lastIndexOf('/') + 1))) };
+  // the static state without the zeros behind it, which each run's fill writes anyway
+  const words = new Uint32Array(m.HEAPU8.buffer, 0, HEADER / 4);
+  let end = words.length;
+  while (end && !words[end - 1]) end--;
+  return { m, out, keep, header: m.HEAPU8.slice(0, 4 * end), core: new Set(tex.files.map(([p]: [string]) => p.slice(p.lastIndexOf('/') + 1))) };
 }
 
 /** One program run: the module's memory as after its boot again, the files it left open closed. */

@@ -11,14 +11,16 @@ const SatexEngine = loadModule('./worker.js');
 
 // A file system that keeps what a boot wrote and the times set on it.
 const boots = [];
+const memWrite = ({ node }, bytes, offset, length, at) => { node.contents.set(bytes.subarray(offset, offset + length), at); return length; };
 const createSatex = async () => {
   const nodes = new Map();
   const FS = {
     mkdirTree() {}, chdir() {},
-    writeFile(path, data) { const t = Date.now(); nodes.set(path, { data, mtime: t, ctime: t }); },
+    // as MEMFS: a write copies unless `canOwn` hands the bytes over
+    writeFile(path, data, { canOwn } = {}) { const t = Date.now(), contents = canOwn ? data : data.slice(); nodes.set(path, { contents, usedBytes: data.length, stream_ops: { write: memWrite }, mtime: t, ctime: t }); },
     lookupPath(path) { return { node: nodes.get(path) }; },
     doSetAttr(_, node, attr) { Object.assign(node, attr); },
-    stat(path) { const n = nodes.get(path); return { mode: 0, mtime: new Date(n.mtime), size: n.data.length }; },
+    stat(path) { const n = nodes.get(path); return { mode: 0, mtime: new Date(n.mtime), size: n.usedBytes }; },
     isDir: () => false, readdir: () => [],
   };
   boots.push(nodes);
@@ -44,6 +46,18 @@ await engine.run(['lint'], { '/work/b.tex': text('dos') });
 assert.notEqual(stamp(3, '/work/b.tex'), stamp(2, '/work/b.tex'));
 await engine.run(['lint']);
 assert.equal(stamp(4, '/work/b.tex'), stamp(2, '/work/b.tex'), 'without the edit, the kept text and its stamp');
+// an instance shares the bytes it is given (a copy of the tree per instance took gigabytes of a tab), and what it
+// writes into such a file stays its own
+{
+  const tree = text('shared');
+  engine.project('/work', { 'a.tex': tree });
+  await engine.run(['lint']);
+  const node = boots.at(-1).get('/work/a.tex');
+  assert.equal(node.contents, tree, 'an instance holds no copy of a file');
+  node.stream_ops.write({ node }, text('S'), 0, 1, 0);
+  assert.equal(new TextDecoder().decode(node.contents), 'Shared');
+  assert.equal(new TextDecoder().decode(engine.read('/work/a.tex').data), 'shared', 'a write into it reaches no other instance');
+}
 console.log('worker.test.mjs: ok');
 
 // Bundles: kept whole in the store by name, checked against the digest the name holds, retried, and a
@@ -83,6 +97,18 @@ console.log('worker.test.mjs: ok');
   await settle();
   assert.equal(asked, 1, 'a damaged kept bundle is fetched again');
   assert.deepEqual(kept.get(entry.bundle), new Uint8Array(gz));
+
+  // downloaded ahead: kept in the store, not in the analyzer's tree (a small device's memory), and unpacked without a download once asked for
+  kept.clear(); asked = 0;
+  const small = SatexEngine(createSatex, () => {}, store), before = boots.length;
+  await small.ahead('/', [entry]);
+  await small.ahead('/', [entry]);
+  assert.equal(asked, 1, 'fetched once');
+  assert.equal(small.read('/texmf.bundle/x.sty').data, null, 'nothing is unpacked');
+  assert.equal(boots.length, before, 'and no analyzer starts');
+  await small.bundles('/', [entry]);
+  assert.equal(asked, 1, 'a load takes it from the store');
+  assert.deepEqual(small.read('/texmf.bundle/x.sty').data, body);
 
   // the replay of a page's messages: a server is up, a package lands, the next analysis runs in the same instance and finds its files
   const lspBoots = [];
