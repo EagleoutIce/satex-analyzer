@@ -385,3 +385,18 @@ test("snapshot write says the printer's notes beside its edits", async () => {
   await S.write(ctx({ edits: [], notes: [] }), [], (m) => said.push(m));
   assert.equal(said.at(-1), 'no changes');
 });
+
+// Intuition: a lone brace takes in the text after it and the build fails at the file's end, so no dialog writes one. Pins
+// `fill={` in a tree's options, warned about and written all the same (tester, 2026-12-19). Source that was odd before stays writable.
+test('no dialog writes braces that do not match', async () => {
+  const S = self.satexSnapshot, said = [];
+  let printed = 0;
+  const ctx = { print: async () => { printed++; return { edits: [{ newText: 'x' }], notes: [] }; }, apply: () => {} }, write = (n) => S.write(ctx, [n], (m) => said.push(m));
+  const call = (text) => S.call('node', [S.arg('{', text)], null), keys = (v) => S.call('node', [S.keys('[', [['fill', v]])], null);
+  for (const bad of [call('a}'), call('{a'), keys('{'), S.span(null, 'x', '{x'), S.span(null, '{x}', '}x{')]) await write(bad);
+  assert.equal(printed, 0);
+  assert.equal(said.length, 5);
+  assert.match(said[2], /^not written: the braces \{ \} do not match in fill=\{$/);
+  for (const good of [call('{a} \\{ % }'), keys('{red}'), S.span(null, '\\verb|{|', '\\verb|{| x'), S.drop(call('{'))]) await write(good);
+  assert.equal(printed, 4);
+});

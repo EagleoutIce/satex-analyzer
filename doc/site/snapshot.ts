@@ -61,7 +61,7 @@ declare global {
   /** `node` to be removed. */
   const drop = <N extends object>(node: N) => ({ ...node, drop: true as const });
   /** The source text `text` at `range` to become `body`: a text node (`snapshot::text`). */
-  const span = (range: unknown, text: string, body: string): SnapNode => ({ kind: 'text', name: '', star: false, args: [], range, text, body_at: [0, text.length], body } as SnapNode);
+  const span = (range: unknown, text: string, body: string): SnapNode => ({ kind: 'text', name: '', star: false, args: [], range, text, body } as SnapNode);
   /** Whether two snapshots differ in what the printer writes. */
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   /** A form's `nodes` with each field's value where `fills` puts it (`[field, node, arg, key]`): no arg, the
@@ -77,9 +77,19 @@ declare global {
     }
     return out;
   }
+  /** Whether a `{` or `}` of `t` has no partner (escapes and comments left out). */
+  const open = (t: string) => { let d = 0; for (const [c] of t.replace(/\\[^]|%[^\n]*/g, '').matchAll(/[{}]/g)) if ((d += c === '{' ? 1 : -1) < 0) return true; return d !== 0; };
+  /** The first text of `nodes` whose braces do not match where the source's did: written, it takes in what follows it. */
+  const unbalanced = (nodes: SnapNode[]) => nodes.filter((n) => !n.drop && !open(n.text ?? ''))
+    .flatMap((n) => [...(n.args ?? []).flatMap((a) => a.keys ? a.keys.map((k) => k.value == null ? k.key : `${k.key}=${k.value}`) : [a.text ?? '']), n.body ?? '']).find(open);
   /** `nodes` printed by the server (`ctx.print`) and written (`kept`: what a manager shows again); `say` gets its notes
    * either way (a package added, a repeat to extract), 'no changes' when nothing is written and nothing noted. */
-  const write = (ctx: SnapCtx, nodes: SnapNode[], say: (m: string) => void, kept?: unknown) => ctx.print(nodes).catch((e: Error): { edits?: unknown; notes?: string[] } => ({ notes: [String(e?.message ?? e)] }))
+  const write = async (ctx: SnapCtx, nodes: SnapNode[], say: (m: string) => void, kept?: unknown) => {
+    const bad = unbalanced(nodes);
+    if (bad != null) return say(`not written: the braces { } do not match in ${bad.length > 60 ? `${bad.slice(0, 58)}…` : bad}`);
+    return print(ctx, nodes, say, kept);
+  };
+  const print = (ctx: SnapCtx, nodes: SnapNode[], say: (m: string) => void, kept?: unknown) => ctx.print(nodes).catch((e: Error): { edits?: unknown; notes?: string[] } => ({ notes: [String(e?.message ?? e)] }))
     .then((r) => {
       const wrote = !!(r?.edits as unknown[] | undefined)?.length, notes = (r?.notes ?? []).join('; ');
       if (wrote) ctx.apply(r!.edits, kept);
