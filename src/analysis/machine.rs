@@ -4219,7 +4219,7 @@ const ENGINE_WARNINGS: [&str; 8] = [
 /// raised like [`TEX_ERRORS`] where the path is TeX's, a note otherwise.
 /// The arithmetic ones (tex.web §§ 445, 448, 1236, 1240 and e-TeX's
 /// expressions) leave the limit, or the register as it was.
-const ENGINE_ERRORS: [&str; 16] = [
+const ENGINE_ERRORS: [&str; 17] = [
     // tex.web § 484: "*** (cannot \read from terminal in nonstop modes)"
     "terminal-read-fatal",
     // tex.web § 336: "Incomplete \if...", "Forbidden control sequence found"
@@ -4240,6 +4240,8 @@ const ENGINE_ERRORS: [&str; 16] = [
     "illegal-in-mode",
     "invalid-code",
     "misnumbered-parameter",
+    // tex.web § 428 and e-TeX's `\unless`: "You can't use `...' after \the"
+    "misused-command",
     // tex.web §§ 826, 976: "Infinite glue shrinkage found in ..."
     "infinite-shrinkage",
 ];

@@ -1656,6 +1656,12 @@ impl Machine<'_> {
     pub fn load_font(&mut self, by: Sym, span: Span) {
         let Some(name_cs) = self.read_r_token() else { return };
         let global = self.prefixes.global;
+        // tex.web § 1257: the name means `\nullfont` while the file name and the size are scanned.
+        self.redefines_hint = Some((name_cs, self.redefines(name_cs)));
+        if matches!(self.env.meaning(name_cs), Meaning::Macro(_) | Meaning::Undefined) {
+            let null = crate::engine::env::Binding::builtin(Meaning::Primitive(Primitive::FontIdent(0)));
+            self.env.set(name_cs, null, global);
+        }
         self.scan_optional_equals();
         let (name, quoted) = self.read_file_name_quoted();
         // Positive: `at` the size; negative: `scaled` the factor.

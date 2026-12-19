@@ -246,6 +246,8 @@ impl Machine<'_> {
     pub(super) fn read_line_into(&mut self, by: Sym, span: Span) {
         self.env.effective += 1;
         self.side_effects += 1;
+        // tex.web § 1213: only `\def` and its kin take `\long`, `\outer` and `\protected`.
+        (self.prefixes.long, self.prefixes.outer, self.prefixes.protected) = (false, false, false);
         let stream = self.scan_number();
         // tex.web § 1225: a missing `to` is inserted.
         self.scan_keyword("to");
@@ -291,6 +293,23 @@ impl Machine<'_> {
         loop {
             let line = self.take_stream_line(stream).unwrap_or_default();
             for t in self.tokenize_line_at(&line, span) {
+                // tex.web § 336: an `\outer` macro ends the definition being read: a space stands
+                // for it, and a `}` is inserted.
+                if let Some(outer) = self.outer_name(t) {
+                    let text = format!(
+                        "Forbidden control sequence found while scanning definition of \\{}: \\{} is \\outer",
+                        self.name(name),
+                        self.name(outer)
+                    );
+                    self.diagnose(Severity::Warning, "forbidden-outer", span, text);
+                    body.push(Token::new(Tok::Chr(' ', Catcode::Space), t.span));
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                    body.push(Token::new(Tok::Chr('}', Catcode::End), t.span));
+                    continue;
+                }
                 match t.tok {
                     Tok::Chr(_, Catcode::Begin) => depth += 1,
                     // tex.web § 483: an unmatched `}` aborts the line.

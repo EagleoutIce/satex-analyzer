@@ -917,11 +917,10 @@ impl<'a> Machine<'a> {
 
     /// tex.web § 395: an argument ran into a `}` that closes a group it did
     /// not open. TeX reports "Argument of \x has an extra }", puts the
-    /// brace back and inserts `\par` before it, and makes the call not
+    /// brace back (the caller did) and inserts `\par` before it, and makes the call not
     /// `\long` (`long_state:=call`), so the `\par` ends it as a runaway
     /// (§ 396): the call is dropped, and `\par }` is read next.
     pub(super) fn extra_right_brace(&mut self, t: Token) {
-        self.unread(t);
         self.unread(Token::new(Tok::Cs(self.par), t.span));
         self.long_argument = false;
         let of = match self.scanner {

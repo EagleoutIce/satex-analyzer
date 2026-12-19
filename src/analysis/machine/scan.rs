@@ -300,6 +300,16 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The `\outer` macro `token` names. An active character met for the first time names none,
+    /// and is not interned for the question.
+    pub(crate) fn outer_name(&self, token: Token) -> Option<Sym> {
+        let name = match token.tok {
+            Tok::Chr(c, Catcode::Active) => self.out.interner.lookup(&format!("{}{c}", crate::engine::tex::ACTIVE)),
+            _ => token.cs(),
+        };
+        name.filter(|&sym| self.env.is_outer(sym))
+    }
+
     /// The same test on a meaning already in hand.
     /// A name a join left only meanings that never expand (a font or
     /// `\relax`): expanding reads it as itself.
@@ -316,6 +326,14 @@ impl<'a> Machine<'a> {
     /// `undefined_cs` (`max_command + 1`).
     pub fn relax_when_noexpanded(&self, meaning: &Meaning) -> bool {
         matches!(meaning, Meaning::Undefined) || self.expandable_meaning(meaning)
+    }
+
+    /// Whether `sym` is undefined for sure. Every expanding read takes such a name, says
+    /// "Undefined control sequence" and reads on (tex.web §§ 366, 370).
+    pub(crate) fn undefined_name(&self, sym: Sym) -> bool {
+        !self.out.interner.own(sym)
+            && self.env.slot(sym).is_none_or(|b| b.may.is_none() && matches!(b.meaning, Meaning::Undefined))
+            && !self.may_be_defined(sym)
     }
 
     pub fn expandable_meaning(&self, meaning: &Meaning) -> bool {
@@ -364,9 +382,12 @@ impl<'a> Machine<'a> {
             true => self.scan_as_paths(Unit::Expand),
             false => {
                 let mut out = Vec::new();
-                while out.len() < self.cfg.limits.expansion_tokens {
-                    let Some(token) = self.read(false) else { break };
+                while let Some(token) = self.read(false) {
                     if !self.expand_into(token, &mut out) {
+                        break;
+                    }
+                    if self.text_full(out.len()) {
+                        out = vec![self.unknown_text(Unk::Any, at)];
                         break;
                     }
                 }
@@ -517,8 +538,11 @@ impl<'a> Machine<'a> {
         let before = frozen + out.len();
         let base = acc.base;
         let done = 'step: {
-            if frozen + out.len() >= self.cfg.limits.expansion_tokens {
-                break 'step true;
+            if self.text_full(frozen + out.len()) {
+                let acc = self.scans.last_mut().expect("the scan is in flight");
+                (acc.tail, acc.depth, acc.own) = (out, depth, own);
+                self.end_full_scan();
+                return true;
             }
             // Only a body counts its own braces: other scans skip the walk over the input.
             let mine = matches!(unit, Unit::Body { .. }) && self.text_levels() <= base;
@@ -584,6 +608,31 @@ impl<'a> Machine<'a> {
             None => self.cut(),
         }
         true
+    }
+
+    /// Whether an expanding scan that made `len` tokens is past `limits.expansion_tokens`,
+    /// which is then recorded. The scan's text is unknown: cut short, it would claim an end it
+    /// does not have, and what is left of it would run as code.
+    fn text_full(&mut self, len: usize) -> bool {
+        if len < self.cfg.limits.expansion_tokens {
+            return false;
+        }
+        let at = self.position_span();
+        self.limit_reached("expansion_tokens", at);
+        true
+    }
+
+    /// Ends the text scan on top of `scans`, full ([`Machine::text_full`]), in unknown text.
+    /// The braces of its own text stay, as the rest of that text closes them.
+    fn end_full_scan(&mut self) {
+        let span = self.position_span();
+        let unknown = self.unknown_text(Unk::Any, span);
+        let acc = self.scans.last_mut().expect("the scan is in flight");
+        acc.truncate(0);
+        acc.tail.push(unknown);
+        acc.tail.extend((0..acc.own).map(|_| Token::new(Tok::Chr('{', Catcode::Begin), span)));
+        let kept = acc.len();
+        self.end_text_scan(kept);
     }
 
     /// Ends the text scan on top of `scans` whose step met a choice past the
@@ -863,9 +912,13 @@ impl<'a> Machine<'a> {
         let base = self.input.len();
         self.push_tokens(text);
         let mut out = Vec::new();
-        while out.len() < self.cfg.limits.expansion_tokens && self.input.len() >= base {
+        while self.input.len() >= base {
             let Some(token) = self.read(false) else { break };
             if !self.expand_into(token, &mut out) {
+                break;
+            }
+            if self.text_full(out.len()) {
+                out = vec![self.unknown_text(Unk::Any, at)];
                 break;
             }
         }
@@ -1147,8 +1200,25 @@ impl<'a> Machine<'a> {
     /// the whole command (`arm_joins` off).
     pub(super) fn scan_expanded_body_replaying(&mut self, opened_in: Option<FileId>, gaps: u64) -> Vec<Token> {
         let mut out = Vec::new();
-        let mut depth = 0usize;
-        while out.len() < self.cfg.limits.expansion_tokens {
+        // `own`: the braces of the body's own text, as in [`Machine::scan_token`].
+        let (mut depth, mut own) = (0usize, 0usize);
+        let (base, conds) = (self.text_levels(), self.conds.len());
+        loop {
+            if self.text_full(out.len()) {
+                while self.text_levels() > base
+                    && matches!(self.input.last(), Some(Frame::Tokens { .. } | Frame::Returned(_)))
+                {
+                    self.pop_frame();
+                }
+                while self.conds.len() > conds {
+                    self.pop_conditional();
+                }
+                let at = self.position_span();
+                out = vec![self.unknown_text(Unk::Any, at)];
+                self.skip_unknown_text(true, &mut own, &mut 0, &mut Vec::new(), |m| m.text_levels() >= base);
+                break;
+            }
+            let mine = self.text_levels() <= base;
             let Some(token) = self.read(false) else { break };
             if opened_in.is_none() && self.gaps_raised != gaps && self.reading_document_text(token) {
                 self.unread(token);
@@ -1156,9 +1226,9 @@ impl<'a> Machine<'a> {
                 break;
             }
             match token.tok {
-                Tok::Chr(_, Catcode::Begin) => depth += 1,
+                Tok::Chr(_, Catcode::Begin) => (depth, own) = (depth + 1, own + usize::from(mine)),
                 Tok::Chr(_, Catcode::End) if depth == 0 => break,
-                Tok::Chr(_, Catcode::End) => depth -= 1,
+                Tok::Chr(_, Catcode::End) => (depth, own) = (depth - 1, own.saturating_sub(usize::from(mine))),
                 _ => {
                     if !self.expand_into(token, &mut out) {
                         break;

@@ -1234,6 +1234,8 @@ impl<'a> Machine<'a> {
                 format!("\\{} would expand beyond the token limit", self.name(sym)),
             );
             self.limit_reached("expansion_tokens", span);
+            let unknown = self.unknown_text(Unk::Any, span);
+            self.push_tokens(Rc::from(vec![unknown]));
             return;
         };
         self.end_used_up_lists();

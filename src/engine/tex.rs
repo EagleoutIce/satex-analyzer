@@ -2076,8 +2076,9 @@ pub fn parameterize(tokens: Vec<Token>, arity: u8, mark: impl Fn(Sym) -> bool) -
         let token = tokens[i];
         if param(&token) {
             match tokens.get(i + 1) {
+                // tex.web § 479 stores the second of the two.
                 Some(next) if param(next) => {
-                    out.push(token);
+                    out.push(*next);
                     i += 2;
                     continue;
                 }
@@ -2184,8 +2185,8 @@ pub struct Mouth {
     /// it, so the reader takes the line apart before any of it is read.
     pub choices: bool,
     /// A `^^` after a control word, reduced when the name ended (tex.web
-    /// § 356 rewrites the buffer): its position, width and character.
-    reduced: Option<(usize, usize, char)>,
+    /// § 356 rewrites the buffer), as [`Mouth::sup_escape_at`] gives it, its position first.
+    reduced: Option<(usize, usize, char, bool)>,
     pub file: FileId,
     /// The `%\satex@…` directives of comments read since the reader last
     /// took them ([`Directive`]).
@@ -2412,7 +2413,7 @@ impl Mouth {
                 c < Self::PRIVATE
                     && !cats.is_unknown(c)
                     && match cats.get(c) {
-                        Catcode::Letter | Catcode::Other => true,
+                        Catcode::Letter | Catcode::Other => c != ' ',
                         Catcode::Space => self.state == LineState::Middle && !self.line_ends_at(self.pos),
                         _ => false,
                     }
@@ -2536,7 +2537,7 @@ impl Mouth {
     pub fn typed_run(&mut self, cats: &CatcodeTable, stop: &str, out: &mut String) -> u32 {
         let known = cats.all_known();
         let typed = |c: &char| {
-            (' '..Self::PRIVATE).contains(c)
+            ('!'..Self::PRIVATE).contains(c)
                 && matches!(cats.get(*c), Catcode::Letter | Catcode::Other)
                 && (known || !cats.is_unknown(*c))
                 && !stop.contains(*c)
@@ -2683,8 +2684,9 @@ impl Mouth {
     /// final newline, and gets the `\endlinechar` (tex.web § 31 `input_ln`).
     pub fn file(src: &str, file: FileId) -> Self {
         match src.ends_with(['\n', '\r']) || src.is_empty() {
-            true => Mouth::new(src, file),
-            false => Mouth::new(&format!("{src}\n"), file),
+            true if !src.is_empty() => Mouth::new(src, file),
+            // tex.web § 538: an empty file has a first line all the same, an empty one.
+            _ => Mouth::new(&format!("{src}\n"), file),
         }
     }
 
@@ -2914,28 +2916,63 @@ impl Mouth {
         self.src.get(self.pos + k).copied()
     }
 
-    /// `^^A` / `^^41` notation (The TeXbook § 355); returns (char, width).
-    fn sup_escape_at(&self, at: usize, cats: &CatcodeTable) -> Option<(char, usize)> {
-        if let Some((p, width, c)) = self.reduced
+    /// `^^A` / `^^41` notation (tex.web § 352), and the `^^^^0041` and `^^^^^^01f600` of the
+    /// Unicode engines: the character, its width and whether it took the appended
+    /// `\endlinechar`, the last character of the buffer (`^^` ending a line is `^^M`). What it
+    /// gives may begin such a notation itself.
+    fn sup_escape_at(&self, at: usize, cats: &CatcodeTable) -> Option<(char, usize, bool)> {
+        if let Some((p, width, c, appended)) = self.reduced
             && p == at
         {
-            return Some((c, width));
+            return Some((c, width, appended));
         }
-        let first = self.src.get(at).copied()?;
-        if cats.get(first) != Catcode::Sup || self.src.get(at + 1).copied()? != first {
+        let mut cur = self.src.get(at).copied()?;
+        if cats.get(cur) != Catcode::Sup || self.src.get(at + 1).copied()? != cur {
             return None;
         }
-        let a = self.src.get(at + 2).copied()?;
-        let hex = |x: char| x.is_ascii_digit() || ('a'..='f').contains(&x);
-        if hex(a)
-            && let Some(b) = self.src.get(at + 3).copied().filter(|b| hex(*b))
+        let line = &self.src
+            [..self.src[at..].iter().position(|c| matches!(c, '\n' | '\r')).map_or(self.src.len(), |n| at + n)];
+        let limit = line.iter().rposition(|c| *c != ' ').map_or(0, |n| n + 1);
+        let get = |i: usize| match i.cmp(&limit) {
+            std::cmp::Ordering::Less => Some(line[i]),
+            std::cmp::Ordering::Equal if self.line_end.is_unknown() => Some(UNKNOWN_ANY),
+            std::cmp::Ordering::Equal => self.line_end.char(),
+            std::cmp::Ordering::Greater => None,
+        };
+        let hex = |from: usize, n: usize| {
+            (from..from + n).try_fold(0, |v, i| {
+                let d = get(i).filter(|x| x.is_ascii_digit() || ('a'..='f').contains(x))?;
+                Some(v * 16 + d.to_digit(16)?)
+            })
+        };
+        let mut loc = at + 1;
+        while cats.get(cur) == Catcode::Sup
+            && loc < limit
+            && line[loc] == cur
+            && let Some(a) = get(loc + 1)
         {
-            let value = (a.to_digit(16)? * 16 + b.to_digit(16)?) as u8;
-            return Some((value as char, 4));
+            let carets = 1 + (loc..limit).take(5).take_while(|&i| line[i] == cur).count();
+            let wide = matches!(carets, 4 | 6) && crate::engine::source::reads_unicode();
+            let digits = if wide { carets } else { 2 };
+            let wide = hex(loc + digits - 1, digits).and_then(char::from_u32).map(|c| (c, 2 * digits - 1));
+            let Some((c, step)) = wide.or_else(|| match a as u32 {
+                _ if a == UNKNOWN_ANY => Some((a, 2)),
+                n @ 0..0x80 => char::from_u32(n ^ 0x40).map(|c| (c, 2)),
+                _ => None,
+            }) else {
+                break;
+            };
+            (cur, loc) = (c, loc + step);
         }
-        const FLIP: u32 = 0x40;
-        let n = a as u32;
-        (n < 0x80).then(|| char::from_u32(if n < FLIP { n + FLIP } else { n - FLIP })).flatten().map(|c| (c, 3))
+        (loc > at + 1).then(|| (cur, loc.min(limit) - at, loc > limit))
+    }
+
+    /// Reads what [`Mouth::sup_escape_at`] found here.
+    fn take_reduced(&mut self, width: usize, appended: bool) {
+        self.take(width);
+        if appended {
+            self.line_end = EndLineChar(-1);
+        }
     }
 
     /// Whether only spaces, which `input_ln` drops (tex.web § 31), stand
@@ -2991,8 +3028,8 @@ impl Mouth {
 
     fn read_cs_name_inner(&mut self, cats: &CatcodeTable, it: &mut Interner) -> Option<Sym> {
         let first = match self.sup_escape_at(self.pos, cats) {
-            Some((decoded, width)) => {
-                self.take(width);
+            Some((decoded, width, appended)) => {
+                self.take_reduced(width, appended);
                 decoded
             }
             // An escape character at the end of a line names the appended
@@ -3018,7 +3055,7 @@ impl Mouth {
         };
         // Whether the name is this one character or goes on is the category
         // of `first`, which is not known: the name is not either.
-        if cats.is_unknown(first) {
+        if cats.is_unknown(first) || first == UNKNOWN_ANY {
             self.state = LineState::Middle;
             self.undecided = Some(first);
             return Some(it.intern(UNKNOWN_CS));
@@ -3030,6 +3067,24 @@ impl Mouth {
         }
         let mut name = String::from(first);
         while let Some(c) = self.peek_at(0) {
+            // The end of the line first: its trailing spaces and newline are no text, whatever
+            // their category.
+            if matches!(c, ' ' | '\n' | '\r') && self.line_ends_at(self.pos) {
+                // Whether the appended character carries the name on is not known, so the
+                // name is not either.
+                if self.line_end.is_unknown() {
+                    self.state = LineState::Middle;
+                    return Some(it.intern(UNKNOWN_CS));
+                }
+                // The appended `\endlinechar` is the buffer's last character: a letter ends
+                // the name (tex.web § 356).
+                if let Some(appended) = self.line_end.char().filter(|a| cats.get(*a) == Catcode::Letter) {
+                    self.skip_trailing_spaces();
+                    self.end_line();
+                    name.push(appended);
+                }
+                break;
+            }
             // A character that may or may not carry the name on.
             if cats.is_unknown(c) {
                 self.state = LineState::Middle;
@@ -3042,32 +3097,15 @@ impl Mouth {
                 continue;
             }
             match self.sup_escape_at(self.pos, cats) {
-                Some((decoded, width)) if cats.get(decoded) == Catcode::Letter => {
-                    self.take(width);
+                Some((decoded, width, appended)) if cats.get(decoded) == Catcode::Letter => {
+                    self.take_reduced(width, appended);
                     name.push(decoded);
                 }
-                Some((decoded, width)) => {
-                    self.reduced = Some((self.pos, width, decoded));
+                Some((decoded, width, appended)) => {
+                    self.reduced = Some((self.pos, width, decoded, appended));
                     break;
                 }
-                None => {
-                    // Whether the appended character carries the name on
-                    // is not known, so the name is not either.
-                    if self.line_ends_at(self.pos) && self.line_end.is_unknown() {
-                        self.state = LineState::Middle;
-                        return Some(it.intern(UNKNOWN_CS));
-                    }
-                    // The appended `\endlinechar` is the buffer's last
-                    // character: a letter ends the name (tex.web § 356).
-                    if self.line_ends_at(self.pos)
-                        && let Some(appended) = self.line_end.char().filter(|a| cats.get(*a) == Catcode::Letter)
-                    {
-                        self.skip_trailing_spaces();
-                        self.end_line();
-                        name.push(appended);
-                    }
-                    break;
-                }
+                None => break,
             }
         }
         self.state = LineState::Skipping;
@@ -3100,8 +3138,8 @@ impl Mouth {
             self.skip_trailing_spaces();
             let span = self.here();
             let (c, written) = match self.sup_escape_at(self.pos, cats) {
-                Some((decoded, width)) => {
-                    self.take(width);
+                Some((decoded, width, appended)) => {
+                    self.take_reduced(width, appended);
                     (decoded, false)
                 }
                 None => (self.bump()?, true),
@@ -3141,7 +3179,7 @@ impl Mouth {
                 return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
             }
             // A choice of lines no reader resolved (in a line read whole): any text.
-            if written && (c == UNKNOWN_ANY || c == LINE_OR || written_class(c).is_some()) {
+            if c == UNKNOWN_ANY || written && (c == LINE_OR || written_class(c).is_some()) {
                 self.state = LineState::Middle;
                 self.written = written_class(c).filter(|&(class, _)| reads_as_written(cats, class));
                 return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
@@ -3180,6 +3218,18 @@ impl Mouth {
                     self.state = LineState::New;
                     continue;
                 }
+                // tex.web § 348: the rest of the line goes, and the state alone says what is left.
+                Catcode::Eol if !(written && matches!(c, '\n' | '\r')) => {
+                    while self.peek_at(0).is_some_and(|n| !matches!(n, '\n' | '\r')) {
+                        self.bump();
+                    }
+                    self.end_line();
+                    match std::mem::replace(&mut self.state, LineState::New) {
+                        LineState::New => return Some(Token::new(Tok::Cs(it.intern("par")), span)),
+                        LineState::Middle => return Some(Token::new(Tok::Chr(' ', Catcode::Space), span)),
+                        LineState::Skipping => continue,
+                    }
+                }
                 Catcode::Eol => {
                     if c == '\r' && self.peek_at(0) == Some('\n') {
                         self.bump();
@@ -3208,6 +3258,8 @@ impl Mouth {
                                 return Some(Token::new(Tok::Chr(' ', Catcode::Space), span));
                             }
                             Catcode::Space => continue,
+                            // tex.web § 354: nothing follows it, so the name is empty.
+                            Catcode::Escape => return Some(Token::new(Tok::Cs(it.intern("")), span)),
                             cat => return Some(Token::new(Tok::Chr(appended, cat), span)),
                         }
                     }
@@ -3301,7 +3353,9 @@ impl ParameterText {
                     // tex.web § 479: the parameters are numbered as they
                     // come, whatever digit stands there. The digit is read
                     // only when it is the one expected.
-                    Some(Tok::Chr(d, _)) if d.is_ascii_digit() && d as u8 - b'0' == arity + 1 && arity < 9 => {
+                    Some(Tok::Chr(d, Catcode::Other))
+                        if d.is_ascii_digit() && d as u8 - b'0' == arity + 1 && arity < 9 =>
+                    {
                         arity += 1;
                         items.push(ParamItem::Param(arity, t.tok));
                         i += 2;

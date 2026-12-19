@@ -214,6 +214,7 @@ impl Machine<'_> {
             if self.read_noexpanded(token) {
                 return Some(token);
             }
+            // tex.web § 370: an undefined name expands too, to an error and nothing.
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
                 return Some(token);
             };
@@ -235,7 +236,7 @@ impl Machine<'_> {
             if noexpand {
                 return self.noexpanded_next();
             }
-            if !expands {
+            if !expands && !self.undefined_name(sym) {
                 return Some(token);
             }
             // read again to be expanded: one step, as in TeX
@@ -1798,9 +1799,16 @@ impl Machine<'_> {
             self.scan_optional_x_space();
             return (value, 0);
         }
-        // pdfTeX's `px` is the internal dimension `\pdfpxdimen`.
-        if self.scan_keyword("px") {
-            let sym = self.intern("pdfpxdimen");
+        // pdfTeX's `px` is the internal dimension `\pdfpxdimen`, LuaTeX's `\pxdimen`. XeTeX and
+        // TeX have neither `px` nor `nd` and `nc`.
+        let engine = self.out.plugins.engine;
+        let pixel = match engine {
+            _ if engine.has_pdftex() => Some("pdfpxdimen"),
+            _ if engine.has_luatex() => Some("pxdimen"),
+            _ => None,
+        };
+        if let Some(pixel) = pixel.filter(|_| self.scan_keyword("px")) {
+            let sym = self.intern(pixel);
             let unit = self.env.value(sym).as_dimen();
             self.scan_optional_x_space();
             let value = integer.zip(unit).map(|(n, v)| scale_unit(n, v, fraction));
@@ -1831,7 +1839,9 @@ impl Machine<'_> {
         }
         let pt = self.scan_keyword("pt");
         // `pt` and `sp` are read apart (tex.web § 458), `mu` only in math glue
-        let mut others = crate::engine::value::UNITS.iter().filter(|(u, _, _)| !matches!(*u, "pt" | "sp" | "mu"));
+        let mut others = crate::engine::value::UNITS
+            .iter()
+            .filter(|(u, _, _)| !matches!(*u, "pt" | "sp" | "mu") && (pixel.is_some() || !matches!(*u, "nd" | "nc")));
         let ratio = if pt { None } else { others.find(|(unit, _, _)| self.scan_keyword(unit)) };
         let value = if let Some(&(_, num, denom)) = ratio {
             let conv = |n: i64, fraction: i64| {

@@ -692,3 +692,48 @@ fn an_ifcase_pops_the_conditionals_its_number_scan_left_open() {
     let analysis = run(&source, None, Some(Engine::PdfTeX));
     assert_eq!(body(&analysis, "r"), "three");
 }
+
+/// The Unicode engines read `^^^^0041` and `^^^^^^01f600` as one character, an extension of
+/// tex.web § 352. pdfTeX does not. Each is what the engine gives.
+#[test]
+fn unicode_engines_read_long_caret_notation() {
+    let source = format!("{PRELUDE}\\edef\\R{{\\number`^^^^0041 ,\\number`^^^^^^01f600 ,\\string\\a^^^^0062c}}\n");
+    for engine in [Engine::XeTeX, Engine::LuaTeX] {
+        assert_eq!(body(&run(&source, None, Some(engine)), "R"), "65,128512,\\abc", "{engine:?}");
+    }
+    let source = format!("{PRELUDE}\\edef\\R{{\\number`^^^^41 }}\n");
+    assert_eq!(body(&run(&source, None, Some(Engine::PdfTeX)), "R"), "30^41 ");
+}
+
+/// `px` is `\pdfpxdimen` in pdfTeX and `\pxdimen` in LuaTeX, which also have `nd` and `nc`. XeTeX
+/// has none of the three and reads points after an error (tex.web § 459). Each is what the engine
+/// gives.
+#[test]
+fn units_are_those_of_the_engine() {
+    let source = format!(
+        "{PRELUDE}\\dimen0=2px\\edef\\x{{\\the\\dimen0}}\\dimen0=2nd\\edef\\y{{\\the\\dimen0}}\\dimen0=2nc\\edef\\z{{\\the\\dimen0}}\n"
+    );
+    for (engine, expected, wrong) in [
+        (Engine::PdfTeX, ["2.0075pt", "2.13394pt", "25.60747pt"], 0),
+        (Engine::XeTeX, ["2.0pt", "2.0pt", "2.0pt"], 3),
+        (Engine::LuaTeX, ["2.00748pt", "2.13394pt", "25.60747pt"], 0),
+    ] {
+        let analysis = run(&source, None, Some(engine));
+        assert_eq!(["x", "y", "z"].map(|name| body(&analysis, name)), expected, "{engine:?}");
+        assert_eq!(analysis.facts.diagnostics.iter().filter(|d| d.code == "illegal-unit").count(), wrong, "{engine:?}");
+    }
+}
+
+/// A job name with a space is quoted in `\jobname`, but not by LuaTeX. Each is what the engine
+/// gives.
+#[test]
+fn luatex_leaves_the_job_name_unquoted() {
+    let source = format!("{PRELUDE}\\edef\\R{{\\jobname}}\n");
+    for (engine, expected) in [(Engine::PdfTeX, "\"a b\""), (Engine::XeTeX, "\"a b\""), (Engine::LuaTeX, "a b")] {
+        assert_eq!(
+            body(&run(&source, Some(std::path::Path::new("a b.tex")), Some(engine)), "R"),
+            expected,
+            "{engine:?}"
+        );
+    }
+}

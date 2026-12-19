@@ -27,6 +27,11 @@ pub fn encoding() -> Encoding {
     ENCODING.with(Cell::get)
 }
 
+/// Whether an input character is a Unicode one, not a byte.
+pub fn reads_unicode() -> bool {
+    encoding() == Encoding::Utf8
+}
+
 /// Settle the encoding for the run.  [`crate::analysis::machine::Machine::analyze`]
 /// calls it once the engine is known, before any source is tokenized.
 pub fn set_encoding(encoding: Encoding) {

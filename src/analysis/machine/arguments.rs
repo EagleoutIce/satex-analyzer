@@ -33,6 +33,18 @@ impl<'a> Machine<'a> {
         }
         self.scanner = scanner;
         self.long_argument = outer;
+        // tex.web § 362: the file is closed before the call it ended is dropped, so a scan around
+        // the call reads on below it.
+        if self.runaway == Runaway::FileEnded
+            && self.scanner != Scanner::Normal
+            && match self.input.last() {
+                Some(Frame::File { .. } | Frame::Pseudo { .. }) => true,
+                Some(Frame::Tokens { expanding, .. }) => *expanding == Some(self.pseudo_file),
+                _ => false,
+            }
+        {
+            self.end_input_frame();
+        }
         if self.runaway == Runaway::No {
             self.runaway = interrupted;
         }
@@ -94,8 +106,9 @@ impl<'a> Machine<'a> {
         if sym != self.par {
             return false;
         }
-        self.unread(t);
+        // The inserted one is read out (tex.web § 396: `back_error` for `long_state=call` only).
         if !outer {
+            self.unread(t);
             self.runaway = Runaway::Par;
         }
         true
@@ -271,6 +284,7 @@ impl<'a> Machine<'a> {
             // An unmatched `}` can never become an argument (tex.web § 395):
             // the `\par` inserted before it is read instead.
             Some(t) if t.is_cat(Catcode::End) => {
+                self.unread(t);
                 self.extra_right_brace(t);
                 self.read_undelimited()
             }

@@ -220,6 +220,8 @@ impl<'a> Machine<'a> {
             };
             *position += 1;
             if out.len() >= budget {
+                // What is cut is unknown, not absent.
+                out.push(Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_ANY, Catcode::Other), token.span));
                 break;
             }
             match token.tok {

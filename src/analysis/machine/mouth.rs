@@ -177,6 +177,8 @@ impl<'a> Machine<'a> {
                     && !(self.scanner != Scanner::Normal
                         && self.env.peek(s.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer)))
             })
+            // An active character may be `\outer` too: the slow read looks.
+            && !(self.scanner != Scanner::Normal && t.is_cat(Catcode::Active))
     }
 
     /// How many reads from here meet no budget check, pause or step limit.
@@ -676,7 +678,7 @@ impl<'a> Machine<'a> {
             return None;
         }
         let end_template = self.end_template_read(token);
-        let sym = token.cs().filter(|&sym| self.env.is_outer(sym));
+        let sym = self.outer_name(token);
         if sym.is_none() && !end_template {
             return None;
         }

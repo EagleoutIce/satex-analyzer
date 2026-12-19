@@ -183,7 +183,16 @@ impl<'a> Machine<'a> {
                 true => from_file + 1,
                 false => 0,
             };
-            if self.runaway_argument(t) {
+            // tex.web § 392: a token that carries the delimiter on is matched before it is asked
+            // whether it is `\par`.
+            let carries_on = t.tok == Tok::Cs(self.par)
+                && depth == 0
+                && (0..delimiter.len()).any(|j| {
+                    delimiter[j] == t.tok
+                        && out.len() >= j
+                        && out[out.len() - j..].iter().zip(delimiter).all(|(o, d)| o.tok == *d)
+                });
+            if !carries_on && self.runaway_argument(t) {
                 if let Some(k) = unknown_at
                     && k < out.len()
                 {
@@ -383,18 +392,20 @@ impl<'a> Machine<'a> {
                         );
                         return strip_braces(out);
                     }
-                    self.unread(t);
                     // Unknown text was read here, so this `}` may close a
                     // group that text opened. The engine never met this
                     // end; reporting it as the engine's error would be one
                     // satex invented.
                     if fuzzy.is_none() {
+                        // Put back first: [`Machine::after_cut`] counts its frame.
+                        self.unread(t);
                         if self.after_cut() {
                             return self.cut_right_brace(t.span, out);
                         }
                         self.extra_right_brace(t);
                         continue;
                     }
+                    self.unread(t);
                     self.diagnose(
                         Severity::Imprecision,
                         "argument-ends-in-unknown",
@@ -821,6 +832,7 @@ impl<'a> Machine<'a> {
                     return strip_braces(self.unforked_end(out, unforked, &[], t.span));
                 }
                 Tok::Chr(_, Catcode::End) => {
+                    self.unread(t);
                     self.extra_right_brace(t);
                     continue;
                 }
@@ -1175,7 +1187,11 @@ impl<'a> Machine<'a> {
             && !t.is_cat(Catcode::Begin)
         {
             self.probe_wants(&[t], &[], crate::analysis::probe::Want::Group);
-            self.unread(t);
+            // As any literal (tex.web § 398), where the token is a known one.
+            match t.cs().is_some_and(|s| self.is_unknown_marker(s)) {
+                true => self.unread(t),
+                false => self.runaway = Runaway::Mismatch,
+            }
         }
         args
     }

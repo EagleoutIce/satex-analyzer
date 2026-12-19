@@ -933,3 +933,38 @@ fn a_walk_into_one_of_texts_stops_at_the_walk_budget() {
         started.elapsed()
     );
 }
+
+/// `limits.expansion_tokens` cuts an expanding scan in the middle of its text, inside a brace its
+/// own text opened and one an expansion opened. What is stored is unknown and the limit is
+/// recorded: text cut short would claim an end it does not have, and its rest would run as code
+/// (a false `Too many }'s`). Both ways to run the scan, and each command that expands a text.
+#[test]
+fn a_full_expanding_scan_is_unknown_and_not_cut_short() {
+    const SMALL: usize = 300;
+    let long = "x".repeat(SMALL / 2);
+    for scan in [
+        r"\edef\z{a{\k b}\stop}",
+        r"\edef\x{\noexpand\def\noexpand\z{\expanded{\k}}}\x",
+        r"\toks0\expandafter{\expanded{\k}}\edef\z{\the\toks0}",
+        r"\xdef\z{\ifnum1=1 \k\fi}",
+        r"\protected\edef\z{\iftrue\p\fi}",
+    ] {
+        let source = format!(
+            "{}\\def\\h{{{long}}}\\def\\k{{\\h{{\\h\\h}}\\h\\stop}}\\def\\p{{{{\\k}}}}{scan}\\def\\after{{kept}}\n",
+            PRELUDE
+        );
+        for arm_joins in [true, false] {
+            let mut cfg = crate::support::bare();
+            cfg.arm_joins = arm_joins;
+            cfg.limits.expansion_tokens = SMALL;
+            let analysis = Machine::analyze(&source, None, &cfg);
+            let case = format!("{scan} arm_joins={arm_joins}");
+            assert!(analysis.limits.iter().any(|l| l.key == "expansion_tokens"), "{case}: {:?}", analysis.limits);
+            let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+            assert!(!codes.contains(&"too-many-braces") && !codes.contains(&"file-ended"), "{case}: {codes:?}");
+            let z = body(&analysis, "z");
+            assert!(z.contains(WIDENED) && !z.contains("xx"), "{case}: {z:?}");
+            assert_eq!(body(&analysis, "after"), "kept", "{case}");
+        }
+    }
+}

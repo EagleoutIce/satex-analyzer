@@ -329,26 +329,30 @@ impl Machine<'_> {
 
             P::If(cond) => self.conditional(cond, by, span, false),
             P::Unless => {
-                let negated = self.next_token().and_then(|t| t.cs());
-                match negated.map(|sym| (sym, self.env.meaning(sym))) {
-                    Some((sym, meaning)) if matches!(meaning.prim(), Some(P::If(_))) => {
+                let Some(next) = self.next_token() else { return };
+                match next.cs().or_else(|| self.active_cs(next)).map(|sym| (sym, self.env.meaning(sym))) {
+                    Some((sym, meaning)) if matches!(meaning.prim(), Some(P::If(c)) if c != Cond::Case) => {
                         let Some(P::If(cond)) = meaning.prim() else { unreachable!("matched above") };
                         self.conditional(cond, sym, span, true);
                     }
-                    // etex.ch: `\unless` before non-conditionals errors and
-                    // does nothing. Before an unknown name it may still open
+                    // etex.ch: before anything else, `\ifcase` too, `\unless` is an
+                    // error and does nothing: the token is read again. Before an unknown name it may still open
                     // one, so every arm is run.
                     Some((sym, Meaning::Unknown)) => {
                         let base = self.conds.len();
                         self.undecided(sym, span, base, None, None);
                     }
-                    _ => {}
+                    _ => {
+                        let text = "You can't use `\\unless' before what is no conditional, or `\\ifcase'";
+                        self.diagnose(Severity::Warning, "misused-command", next.span, text.into());
+                        self.unread(next);
+                    }
                 }
             }
             P::Else | P::Or | P::Fi if self.testing.last() == Some(&self.conds.len()) => {
                 self.insert_relax(by, span);
             }
-            P::Else | P::Or => self.conditional_else(span),
+            P::Else | P::Or => self.conditional_else(span, p == P::Or),
             P::Fi => self.conditional_fi(span),
             P::BeginGroup => self.open_group(GroupKind::SemiSimple, span),
             P::EndGroup => self.close_group(GroupKind::SemiSimple, Token::new(Tok::Cs(by), span)),
@@ -651,6 +655,8 @@ impl Machine<'_> {
         // No `{` means the catcodes are not what the file assumed. Reading on
         // would consume the rest of it.
         let mut pattern = Vec::new();
+        // tex.web § 473: `scanner_status` is `defining` from here on.
+        let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Defining);
         loop {
             if pattern.len() >= self.cfg.limits.expansion_tokens {
                 self.unread_all(&pattern);
@@ -661,13 +667,26 @@ impl Machine<'_> {
                     format!("\\{} has no replacement text", self.name(name)),
                 );
                 self.prefixes = Default::default();
+                self.scanner = outer;
                 return;
             }
             match self.next_token() {
                 None => {
                     self.unread_all(&pattern);
                     self.prefixes = Default::default();
+                    self.scanner = outer;
                     return;
+                }
+                // tex.web § 475: "Missing { inserted", and the body is empty.
+                Some(t) if t.is_cat(Catcode::End) => {
+                    self.diagnose(
+                        Severity::Warning,
+                        "missing-left-brace",
+                        t.span,
+                        "Missing { inserted before }".into(),
+                    );
+                    self.unread(t);
+                    break;
                 }
                 Some(t) if t.is_cat(Catcode::Begin) => break,
                 Some(t) => pattern.push(t),
@@ -685,7 +704,6 @@ impl Machine<'_> {
         // tex.web § 477: an `\edef` body is scanned while expanded, ending at
         // the `}` balancing what expansion leaves. A conditional satex can't
         // decide takes its true arm, as in any expanded text.
-        let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Defining);
         // The name's own text met in its `\edef` body is copied through.
         let target = std::mem::replace(&mut self.copy_target, expand.then_some((name, self.edef_depth + 1)));
         let (mark, hole_mark) = (self.copies.len(), self.holes.len());

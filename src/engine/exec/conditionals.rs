@@ -32,7 +32,10 @@ impl Machine<'_> {
             self.abs = None;
             self.abs_exact = None;
             self.abs_from = None;
+            // tex.web § 509 reads the number under the conditional: `\currentiflevel` counts it.
+            let depth = crate::engine::commands::enter_test();
             let selector = self.scan_number();
+            crate::engine::commands::leave_test(depth);
             let from = self.abs_from.take();
             // An unknown selector whose interval lies in one case range decides
             // it: all negative (`\else`, as -1 selects it) or one value.
@@ -721,8 +724,20 @@ impl Machine<'_> {
             return open(self, CondLimit::Else, base);
         }
         self.record_with(Step::Branch, by, span, || outcome("false"));
-        match self.pass_outer(false, span, base) {
-            Some((Primitive::Else | Primitive::Or, mark)) => {
+        let found = loop {
+            match self.pass_outer(false, span, base) {
+                // tex.web § 500: "Extra \or", and the skip goes on.
+                Some((Primitive::Or, mark)) => self.diagnose(
+                    Severity::Warning,
+                    "extra-else",
+                    mark,
+                    "\\or in a conditional that is no \\ifcase".into(),
+                ),
+                found => break found,
+            }
+        };
+        match found {
+            Some((Primitive::Else, mark)) => {
                 self.note_conditional(by, span, Some(Some(1)));
                 self.note_cond_mark(span, mark, false);
                 let at = self.conds.len();
@@ -992,10 +1007,20 @@ impl Machine<'_> {
         true
     }
 
-    /// `\else` and `\or`: the taken arm is over.
-    pub(super) fn conditional_else(&mut self, span: Span) {
+    /// `\else` and `\or` (`or`): the taken arm is over.
+    pub(super) fn conditional_else(&mut self, span: Span, or: bool) {
         self.unfold_conditional(span);
         if self.closes_before_output(span) {
+            return;
+        }
+        // tex.web § 510: past its limit it is "Extra \else" or "Extra \or", ignored.
+        let extra = match self.conds.last().map(|c| c.limit) {
+            Some(CondLimit::Fi) => true,
+            Some(CondLimit::Else) => or,
+            Some(CondLimit::Or) | None => false,
+        };
+        if extra {
+            self.diagnose(Severity::Warning, "extra-else", span, "\\else or \\or after the arm it may end".into());
             return;
         }
         if let Some(frame) = self.conds.last() {
@@ -1143,7 +1168,7 @@ impl Machine<'_> {
                 }
                 // `\let\bgroup={` makes the control sequence that character.
                 Meaning::Char(c, cat) => return one((c as u32, cat as u8)),
-                meaning if self.expandable_meaning(&meaning) => {
+                meaning if self.expandable_meaning(&meaning) || self.undefined_name(sym) => {
                     if !self.step_read(token) {
                         return None;
                     }

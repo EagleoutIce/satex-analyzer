@@ -322,6 +322,14 @@ impl Machine<'_> {
                             tokens.extend(self.detokenize_known_runs(&m.replacement_text));
                             return self.unread_all(&tokens);
                         }
+                        if let Meaning::Macro(m) = self.env.meaning(sym)
+                            && let Some(body) = own_marks(&m)
+                        {
+                            let escape = self.escape_char();
+                            let mut tokens = self.text_tokens(&self.macro_head(&m, escape), at);
+                            tokens.extend(self.detokenize_known_runs(&body));
+                            return self.unread_all(&tokens);
+                        }
                         // the body's characters stand where the body was written
                         if let Meaning::Macro(m) = self.env.meaning(sym)
                             && let Some(body) = self.text_known(&m.replacement_text)
@@ -356,6 +364,13 @@ impl Machine<'_> {
         self.next_token().map_or_else(Vec::new, |first| self.the_tokens_from(first, span))
     }
 
+    /// tex.web § 428: "You can't use `…' after \the", which gives zero.
+    fn the_nothing(&mut self, token: Token) -> Vec<Token> {
+        let text = "You can't use this token after \\the: it gives 0";
+        self.diagnose(Severity::Warning, "misused-command", token.span, text.into());
+        self.text_tokens("0", token.span)
+    }
+
     /// [`Machine::the_tokens`] from its first token, already read. Put back for a second read, the
     /// last token of a macro's text would end that call, and its use would belong to no call.
     fn the_tokens_from(&mut self, first: Token, span: Span) -> Vec<Token> {
@@ -367,9 +382,13 @@ impl Machine<'_> {
         let sym = loop {
             let Some(token) = first.take().or_else(|| self.next_token()) else { return Vec::new() };
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
-                return Vec::new();
+                // Unknown text may name any quantity.
+                return match token.tok {
+                    Tok::Chr(c, _) if !crate::engine::tex::is_unknown_char(c) => self.the_nothing(token),
+                    _ => vec![self.unknown_text(Unk::Any, span)],
+                };
             };
-            if !self.expandable(sym) {
+            if !self.expandable(sym) && !self.undefined_name(sym) {
                 if let Some(p) = self.env.meaning(sym).prim()
                     && let Some(ident) = self.font_identifier(p, sym, span)
                 {
@@ -452,6 +471,13 @@ impl Machine<'_> {
             Some(value) => {
                 let text = value.render();
                 self.text_tokens(&text, span)
+            }
+            None if matches!(
+                self.env.meaning(sym),
+                Meaning::Char(..) | Meaning::Primitive(Primitive::Relax | Primitive::Mode(_))
+            ) =>
+            {
+                self.the_nothing(Token::new(Tok::Cs(sym), span))
             }
             None => Vec::new(),
         }
@@ -646,11 +672,15 @@ impl Machine<'_> {
         if !prefix.is_empty() {
             prefix.push(' ');
         }
-        // tex.web § 294: parameter text ending in `#{` shows only the `{`.
+        // tex.web § 294: parameter text ending in `#{` shows only the `{`. Each `#` shows as the
+        // character that stood for it.
         let mut parameters = String::new();
         for item in &m.parameter_text.items {
             match item {
-                crate::engine::tex::ParamItem::Param(n, _) => parameters.push_str(&format!("#{n}")),
+                crate::engine::tex::ParamItem::Param(n, mark) => {
+                    let mark = if let Tok::Chr(c, _) = mark { *c } else { '#' };
+                    parameters.push_str(&format!("{mark}{n}"));
+                }
                 crate::engine::tex::ParamItem::Lit(tok) => parameters.push_str(&crate::engine::tex::detokenize_in(
                     &[Token::new(*tok, Span::default())],
                     &self.out.interner,
@@ -750,7 +780,8 @@ impl Machine<'_> {
     /// `\jobname`: web2c quotes a name with a space, so `\input{\jobname.aux}` reads one file.
     pub(crate) fn job_name_text(&self) -> String {
         let job = self.job_name();
-        if job.contains(' ') { format!("\"{job}\"") } else { job }
+        // LuaTeX prints it without the quotes the others put around a name with spaces.
+        if job.contains(' ') && !self.out.plugins.engine.has_luatex() { format!("\"{job}\"") } else { job }
     }
 
     /// Characters produced by the gullet are `other`, except the space.
@@ -1182,4 +1213,22 @@ impl Machine<'_> {
         }
         false
     }
+}
+
+/// The body of `m` as `\meaning` prints it where its last parameter was written with another
+/// character than `#`: every `#1` shows that character (tex.web § 294, `match_chr`).
+fn own_marks(m: &crate::engine::tex::MacroDef) -> Option<Vec<Token>> {
+    let last = m.parameter_text.items.iter().rev().find_map(|i| match i {
+        crate::engine::tex::ParamItem::Param(_, Tok::Chr(c, _)) => Some(*c),
+        _ => None,
+    });
+    let mark = last.filter(|&c| c != '#')?;
+    let shown = |t: &Token| match t.tok {
+        Tok::Param(n) => vec![
+            Token::new(Tok::Chr(mark, Catcode::Other), t.span),
+            Token::new(Tok::Chr(char::from(b'0' + n), Catcode::Other), t.span),
+        ],
+        _ => vec![*t],
+    };
+    Some(m.replacement_text.iter().flat_map(shown).collect())
 }

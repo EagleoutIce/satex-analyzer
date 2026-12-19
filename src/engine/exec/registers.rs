@@ -543,23 +543,33 @@ impl Machine<'_> {
                         let storage = self.storage(sym);
                         return self.toks_of(storage, token.span);
                     }
-                    meaning if self.expandable_meaning(&meaning) => {
+                    meaning if self.expandable_meaning(&meaning) || self.undefined_name(sym) => {
                         self.fast.many = true;
                         if !self.step_read(token) {
                             return Vec::new();
                         }
                     }
-                    _ => {
-                        self.unread(token);
-                        return Vec::new();
-                    }
+                    _ => return self.text_without_brace(token),
                 },
-                _ => {
-                    self.unread(token);
-                    return Vec::new();
-                }
+                _ => return self.text_without_brace(token),
             }
         }
+    }
+
+    /// tex.web § 403: "Missing { inserted" before `token`, which opens no text. What TeX then takes
+    /// up to an unmatched `}` is unknown here.
+    fn text_without_brace(&mut self, token: Token) -> Vec<Token> {
+        self.unread(token);
+        let known = match token.tok {
+            Tok::Cs(sym) => !matches!(self.env.meaning(sym), Meaning::Unknown),
+            Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
+            _ => false,
+        };
+        if known {
+            let text = "Missing { inserted: a text in braces is expected here".into();
+            self.diagnose(Severity::Warning, "missing-left-brace", token.span, text);
+        }
+        vec![self.unknown_text(Unk::Any, token.span)]
     }
 
     /// The lists a join left a token register, as one token standing for them all

@@ -311,6 +311,105 @@ const AGREES: &[crate::support::PairRow] = &[
             (r"\edef\R{\the\spacefactor}", "0"),
         ],
     ),
+    // tex.web § 352: `^^` reads the buffer, whose last character is the appended `\endlinechar`,
+    // and what it gives may begin the notation again. A `^^` taken to span lines eats a newline.
+    (
+        "carets_stay_on_their_line_and_reduce_again",
+        &[
+            ("\\edef\\R{a^^\nb}", "aMb"),
+            ("\\edef\\R{a^^  \nb}", "aMb"),
+            (r"\edef\R{\number`^^5e^^5e }", "305e"),
+            (r"\catcode`\~=7 \edef\R{\number`^^>~A }", "1"),
+        ],
+    ),
+    // tex.web § 348: an end of line inside a line drops the rest of it.
+    (
+        "an_end_of_line_character_drops_the_rest_of_the_line",
+        &[
+            ("\\def\\R{a^^Mjunk\nc}", "ac"),
+            ("\\def\\R{\\a^^Mjunk\nc}", r"\ac"),
+            ("\\catcode`\\x=5 \\def\\R{a%\nxjunk\nb}", r"a\parb"),
+        ],
+    ),
+    // tex.web § 31: a line's newline and trailing spaces are no text, whatever their category.
+    (
+        "a_line_end_never_joins_a_name",
+        &[("\\catcode`\\^^J=11 \\def\\y{\\a\nb}\\edef\\R{\\meaning\\y}", r"macro:->\ab")],
+    ),
+    // tex.web §§ 366, 370: every expanding read takes an undefined name, as an error and nothing.
+    (
+        "an_undefined_name_expands_to_nothing_in_every_scan",
+        &[
+            (r"\edef\R{\ifcat\foo\relax T\else F\fi}", "F"),
+            (r"\edef\R{\number\numexpr1+2\foo\relax y}", "3y"),
+            (r"\edef\R{\number\foo 12 }", "12"),
+            (r"\edef\R{\the\foo x}", "0"),
+            (r"\edef\R{\detokenize\foo{x}}", "x"),
+        ],
+    ),
+    // tex.web § 428.
+    (
+        "the_of_no_quantity_is_zero",
+        &[(r"\edef\R{\the\relax x}", "0x"), (r"\edef\R{\the ax}", "0x"), (r"\edef\R{\the\par x}", "0x")],
+    ),
+    // tex.web §§ 500, 510: an `\or` or `\else` past the limit is an error and ignored.
+    (
+        "an_extra_or_or_else_is_ignored",
+        &[
+            (r"\edef\R{\iftrue a\or b\fi}", "ab"),
+            (r"\edef\R{\iffalse a\or b\else c\fi}", "c"),
+            (r"\edef\R{\iffalse a\else b\else c\fi}", "bc"),
+        ],
+    ),
+    // etex.ch: `\unless` before anything but a conditional puts the token back.
+    (
+        "unless_before_no_conditional_does_nothing",
+        &[
+            (r"\edef\R{\unless\relax x}", r"\relaxx"),
+            (r"\def\x{\iftrue}\edef\R{\unless\x a\else b\fi}", "a"),
+            (r"\edef\R{\unless\ifcase0 a\else b\fi}", "a"),
+        ],
+    ),
+    // tex.web § 1257: `\r` is a font while the size after the file name is looked for.
+    (
+        "a_font_name_is_a_font_while_it_is_defined",
+        &[(r"\def\r{at 5pt}\font\r=cmr10 \r\edef\R{\fontname\r,\fontname\font}", "cmr10,cmr10")],
+    ),
+    // tex.web § 509: the conditional is open while its number is read.
+    ("ifcase_counts_itself_in_its_number", &[(r"\edef\R{\ifcase\currentiflevel 0\or1\or2\fi}", "1")]),
+    // tex.web § 392: a token is compared with the delimiter before it is asked whether it is `\par`.
+    (
+        "par_delimits_an_argument_of_a_short_macro",
+        &[(r"\def\a#1\par{[#1]}\edef\R{\a x\par z}", "[x]z"), (r"\def\a#1.\par{[#1]}\edef\R{\a x.\par z}", "[x]z")],
+    ),
+    // tex.web §§ 395-398: what each abandoned call leaves in the input.
+    (
+        "an_abandoned_call_leaves_what_tex_leaves",
+        &[
+            (r"\def\a#1.{[#1]}\def\R{n}{\edef\x{\a x}\xdef\R{\meaning\x}}", r"macro:->\par"),
+            (r"\def\a#{x}\edef\R{\a z{y}}", "{y}"),
+            (r"\outer\def\o{O}\def\a#1{[#1]}\edef\R{\a{x\o y}z}", ""),
+            (r"\def\a#1.{[#1]}\edef\R{x\scantokens{\a y\noexpand}z}", "xz"),
+        ],
+    ),
+    // tex.web §§ 336, 473: a parameter text is part of the definition, and an active character may
+    // be `\outer` too.
+    (
+        "outer_is_forbidden_in_parameter_texts_and_as_a_character",
+        &[
+            (r"\outer\def\o{O}\def\R\o{b}", ""),
+            (r"\def\R{n}\scantokens{\def\R}{x}", ""),
+            (r"\catcode`~=13 \outer\def~{O}\def\a#1{[#1]}\edef\R{\a{~}z}", ""),
+        ],
+    ),
+    // tex.web §§ 294, 476, 479.
+    (
+        "parameter_characters_keep_their_own_shape",
+        &[
+            (r"\catcode`!=6 \def\a!1{!1##!#}\edef\R{\meaning\a}", "macro:!1->!1####"),
+            (r"\catcode`1=11 \def\a#1{x}\catcode`1=12 \edef\R{\meaning\a}", "macro:#11->x"),
+        ],
+    ),
 ];
 
 #[test]
@@ -917,4 +1016,39 @@ fn arguments_read_from_one_of_several_texts_count_as_each_text_does() {
             assert!(got.iter().any(|(t, _)| t == w), "\\{name} misses {w}: {got:?}");
         }
     }
+}
+
+/// tex.web §§ 483, 538, 1213: an empty file still has one, empty, line, `\read` makes no `\long`
+/// macro, and an `\outer` macro ends the text it reads. Each is what pdfTeX gives.
+#[test]
+fn files_are_read_line_by_line_as_tex_reads_them() {
+    let dir = crate::support::tmp_root().join(format!("satex-read-half-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    std::fs::write(dir.join("empty.tex"), "").expect("writing");
+    std::fs::write(dir.join("outer.tex"), "a\\o b\n").expect("writing");
+    let main = dir.join("main.tex");
+    for (source, expected) in [
+        (r"\def\par{\def\R{par}}\input empty \relax", "par"),
+        (r"\openin1=outer \long\read1 to\x\edef\R{\meaning\x}", r"macro:->a\ob"),
+        (r"\outer\def\o{O}\openin1=outer \read1 to\x\edef\R{\meaning\x}", "macro:->a"),
+    ] {
+        let source = format!("{PRELUDE}{source}");
+        std::fs::write(&main, &source).expect("writing");
+        let mut cfg = crate::support::bare();
+        cfg.load.inputs = true;
+        let analysis = Machine::analyze(&source, Some(&main), &cfg);
+        let got: String = bodies(&analysis, "R").pop().expect("a text").0.split_whitespace().collect();
+        assert_eq!(got, expected, "{source}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// tex.web § 403: a text without its `{` is an error, and TeX takes tokens up to an unmatched `}`.
+/// SaTeX reports the error and does not claim the text is empty. pdfTeX gives `-y` here.
+#[test]
+fn a_text_without_its_brace_is_an_error_and_not_empty() {
+    let analysis = analyze(r"\edef\R{\detokenize -y}}");
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "missing-left-brace"));
+    let text = bodies(&analysis, "R").pop().expect("a text").0;
+    assert!(text.contains("unknown") || text.contains('\u{2}'), "{text:?}");
 }
