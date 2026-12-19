@@ -1298,6 +1298,7 @@ impl Engine {
             // the run whose findings `uri` showed until now
             let before = self.published.get(uri).and_then(|(run, _)| run.upgrade());
             self.install(uri, &analysis, &text, changed);
+            self.install_beside(uri, &analysis);
             phases.lap("install");
             // A newer text ends the rules at the next one: its run never waits for findings no
             // editor shows any more. The run stays installed, its findings follow with the newer text's.
@@ -1404,6 +1405,24 @@ impl Engine {
         if changed {
             self.refresh_hovers(uri);
             let _ = self.outbox.send(Notification::new(REFRESH.into(), Json::Null));
+        }
+    }
+
+    /// `analysis`, run for an edit in `uri`, answers the other open files of its root too: they hold
+    /// the run before the edit, whose places in `uri` are gone. One edited since has its own run coming.
+    fn install_beside(&mut self, uri: &Uri, analysis: &Rc<Analysis>) {
+        let root = analysis.file_name(analysis.main_file);
+        let beside: Vec<(Uri, String)> = (self.docs.iter())
+            .filter(|(u, d)| {
+                *u != uri && !self.dirty.contains(u) && analysis.files.iter().any(|f| Path::new(&f.path) == d.path)
+            })
+            .filter(|(_, d)| {
+                d.analysis.as_ref().is_some_and(|a| !Rc::ptr_eq(a, analysis) && a.file_name(a.main_file) == root)
+            })
+            .map(|(u, d)| (u.clone(), d.text.clone()))
+            .collect();
+        for (u, text) in beside {
+            self.install(&u, analysis, &text, true);
         }
     }
 

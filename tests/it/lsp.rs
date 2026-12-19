@@ -1557,6 +1557,70 @@ mod roots {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Spaces put before the first command move its finding. The run ended inside the first line
+    /// (`\bye`), which counted as a line no read reached. Pins a finding left at the line's start.
+    #[test]
+    fn spaces_before_the_first_command_move_its_finding() {
+        if !crate::support::installed() {
+            return;
+        }
+        let (mut server, uri, dir) = project_with("first-line", &[("main.tex", "\\nope \\bye\n")], "main.tex", true);
+        let start = json!({ "line": 0, "character": 0 });
+        server.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "range": { "start": start, "end": start }, "text": "    " }] }),
+        );
+        let found = loop {
+            let said = server.published();
+            if said["params"]["version"] == 2 && !provisional(&said) {
+                break said;
+            }
+        };
+        let all = found["params"]["diagnostics"].as_array().unwrap();
+        let nope = all.iter().find(|d| d["message"].as_str().is_some_and(|m| m.contains("nope"))).unwrap();
+        assert_eq!((&nope["range"]["start"]["character"], &nope["range"]["end"]["character"]), (&json!(4), &json!(9)));
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: an edit in an included file moves what the root's open tab points at. The root's
+    /// next answer comes from the run after the edit, though its own text is the same. Pins a
+    /// definition given at the place it had before lines were added above it, until the root was edited.
+    #[test]
+    fn an_open_root_answers_from_the_run_of_the_included_file_s_edit() {
+        if !crate::support::installed() {
+            return;
+        }
+        let main = "\\documentclass{article}\n\\input{part}\n\\begin{document}\n\\hello\n\\end{document}\n";
+        let files = [("main.tex", main), ("part.tex", "\\newcommand{\\hello}{Hi}\n")];
+        let (mut server, root, dir) = project_with("root-beside", &files, "main.tex", true);
+        let (part, _) = open_file(&mut server, &dir, "part.tex");
+        let defined = |server: &mut Server| {
+            let id = server.request(
+                "textDocument/definition",
+                json!({ "textDocument": { "uri": root }, "position": { "line": 3, "character": 2 } }),
+            );
+            server.response(id)["result"][0]["range"]["start"]["line"].clone()
+        };
+        assert_eq!(defined(&mut server), 0);
+        for (version, text, line) in [
+            (2, "\n\n\n\\newcommand{\\hello}{Hi}\n", json!(3)),
+            (3, "\n\\newcommand{\\hello}{Hi}\n", json!(1)),
+            (4, "\n", Value::Null),
+        ] {
+            server.notify(
+                "textDocument/didChange",
+                json!({ "textDocument": { "uri": part, "version": version }, "contentChanges": [{ "text": text }] }),
+            );
+            // the edit's run is over once its findings are there
+            while server.published()["params"]["version"] != version {}
+            assert_eq!(defined(&mut server), line, "after the edit to {text:?}");
+        }
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The playground's trace of a call: `\begin{document}` after a package,
     /// one there and one missing, still runs and records its steps.
     #[test]

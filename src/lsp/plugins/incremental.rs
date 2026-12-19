@@ -219,7 +219,8 @@ impl TypePlugin for WhitespaceEdit {
         if !e.removed().is_empty() || !e.inserted().chars().all(char::is_whitespace) {
             return None;
         }
-        let read_past = e.analysis.facts.lines.keys().any(|&(f, l)| f == e.file && l + 1 >= e.line);
+        // the first line has none before it: the run starts there, though `\bye` may end it unread
+        let read_past = e.line == 1 || e.analysis.facts.lines.keys().any(|&(f, l)| f == e.file && l + 1 >= e.line);
         if !read_past && !e.analysis.exhausted && e.analysis.limits.is_empty() {
             return Some(Reuse::Fresh);
         }
