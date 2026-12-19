@@ -2,14 +2,15 @@
 //! the templates in doc/src, are up to date with what's checked in.
 
 use std::fs;
-use std::process::Command;
 
 use regex::Regex;
 
+// `satex-doc` is only built with the `doc` feature, the other checks here need no such build.
+#[cfg(feature = "doc")]
 #[test]
 fn generated_docs_are_up_to_date() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let output = Command::new(env!("CARGO_BIN_EXE_satex-doc"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_satex-doc"))
         .arg("--check")
         // `satex-doc` runs real commands, against the binary of this profile.
         .env("SATEX_DOC_BIN", env!("CARGO_BIN_EXE_satex"))

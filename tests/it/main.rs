@@ -61,10 +61,6 @@ mod depp;
 mod determinism;
 mod differential;
 mod distribution_guard;
-mod fast_oracle;
-mod spacing_cycle;
-// `satex-doc`, this module's target, is only built with the `doc` feature.
-#[cfg(feature = "doc")]
 mod docs;
 mod document_cache;
 mod documents;
@@ -76,6 +72,7 @@ mod engine;
 mod engine_trace;
 mod engine_truth;
 mod explain;
+mod fast_oracle;
 mod files;
 mod fix;
 mod fonts;
@@ -120,6 +117,7 @@ mod semantics;
 mod semantics_coverage;
 mod slice;
 mod slice_build;
+mod spacing_cycle;
 mod stubs;
 mod style_prompt;
 mod successors;
