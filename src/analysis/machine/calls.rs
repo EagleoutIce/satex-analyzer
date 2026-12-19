@@ -1713,8 +1713,9 @@ impl Machine<'_> {
                 .iter()
                 .flat_map(|r| &r.reads)
                 .any(|&sym| self.env.slot(sym).is_some_and(|b| self.imprecise(b)));
-        // The join holds where the call reads what one of the runs read.
-        if !unknown || runs.runs.iter().all(|r| self.reads_otherwise(r)) {
+        // The join holds where the call reads what one of the runs read: in names and in the known
+        // tokens of its arguments, which the key ignores where they are characters (`\ifx#1c`).
+        if !unknown || !runs.runs.iter().any(|r| !self.reads_otherwise(r) && self.args_alike(&r.args, arguments)) {
             return false;
         }
         self.apply_summary(key, key.1, arguments)
@@ -1754,6 +1755,29 @@ impl Machine<'_> {
         run.read_values.iter().any(differs)
     }
 
+    /// Whether a run on the arguments `run` describes a call on `now`: the same tokens, and for each
+    /// unknown one an unknown one that stands for at least as much.
+    fn args_alike(&self, run: &[Vec<Token>], now: &[Vec<Token>]) -> bool {
+        let stands = |x: &Token, y: &Token| {
+            let (Some(x), Some(y)) = (x.cs(), y.cs()) else { return false };
+            let digits = |s| self.is_unknown_digits(s);
+            match (self.typed_digits_of(x), self.typed_digits_of(y)) {
+                _ if x == self.unknown => self.is_unknown_marker(y),
+                (Some(a), Some(b)) => a.lo <= b.lo && b.hi <= a.hi,
+                (Some(_), None) => false,
+                (None, _) if digits(x) || digits(y) => digits(x) && digits(y),
+                // The name of a marker says what it stands for, then which one it is.
+                _ => {
+                    let kind = |s| self.name(s).split(['#', '@']).next();
+                    self.is_unknown_marker(x) && self.is_unknown_marker(y) && kind(x) == kind(y)
+                }
+            }
+        };
+        let same = |x: &Token, y: &Token| x.tok == y.tok || stands(x, y);
+        run.len() == now.len()
+            && run.iter().zip(now).all(|(a, b)| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y)))
+    }
+
     /// Applies the joined effect of the recorded runs. Returns `false` when a run
     /// wrote a typed number from its own arguments that this call's arguments
     /// do not hold, since that number does not belong to this call.
@@ -1780,17 +1804,10 @@ impl Machine<'_> {
             alike.then(|| theirs.iter().zip(&here).filter_map(|(a, b)| Some(((*a)?, (*b)?))).collect())
         };
         let maps: Option<Vec<Vec<(Sym, Sym)>>> = runs.iter().map(to).collect();
-        // Whether a write holds tokens of its run's arguments while this call's differ: the
-        // key ignores characters, so `\def\x{#1}` at `1+u` does not describe a call at `max(u,9)`.
-        let same_tok = |x: &Token, y: &Token| {
-            x.tok == y.tok || [x, y].iter().all(|t| t.cs().is_some_and(|s| self.is_unknown_marker(s)))
-        };
+        // Whether a write holds tokens of its run's arguments while this call's differ: `\def\x{#1}`
+        // at `1+u` does not describe a call at `max(u,9)`.
         let own = |r: &Run, b: &Binding| {
-            let alike = r.args.len() == arguments.len()
-                && r.args
-                    .iter()
-                    .zip(arguments)
-                    .all(|(a, h)| a.len() == h.len() && a.iter().zip(h).all(|(x, y)| same_tok(x, y)));
+            let alike = self.args_alike(&r.args, arguments);
             let spans: Vec<Span> = r.args.iter().flatten().map(|t| t.span).filter(|s| *s != Span::default()).collect();
             !alike && carries(b, &spans)
         };

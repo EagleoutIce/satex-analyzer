@@ -1503,3 +1503,34 @@ fn an_fp_quotient_over_an_unknown_positive_integer_covers_its_values() {
     let texts = texts(&analysis, "Ra");
     assert!(covers(&analysis, "Ra", "1") && covers(&analysis, "Ra", "0.5"), "{texts:?}");
 }
+
+/// Intuition: a call met again with an unknown operand takes over what its first runs did. That holds
+/// only for a call those runs describe: a character in an argument (`\ifx#1c`) or a wider range of the
+/// unknown number may choose the other arm. Pins that the third call's own arm is kept (pdfTeX: `\res`
+/// is 2, `\seen` is defined): the first two runs' arm was taken for certain.
+#[test]
+fn a_call_its_first_runs_do_not_describe_is_run() {
+    let unknown =
+        r"\edef\unk{\romannumeral\pdfelapsedtime}\def\runs#1{\expandafter\s\expandafter#1\expandafter{\unk}\relax}";
+    let ranges = r"\edef\few{\pdfuniformdeviate 5}\edef\many{\pdfuniformdeviate 50}\def\runs#1{\expandafter\s\expandafter{#1}\relax}";
+    for (what, setup, text) in [
+        (
+            "a character",
+            unknown,
+            r"\def\s#1#2{\ifx#1c\def\res{2}\else\def\res{1}\fi}\runs a\runs b\runs c\ifnum\res=2 \def\right{}\fi",
+        ),
+        (
+            "a name written",
+            unknown,
+            r"\def\s#1#2{\def\res{0}\ifx#1c\def\seen{}\fi}\runs a\runs b\runs c\ifdefined\seen\def\right{}\fi",
+        ),
+        (
+            "a wider number",
+            ranges,
+            r"\def\s#1{\ifnum#1>10 \def\res{2}\else\def\res{1}\fi}\runs\few\runs\few\runs\many\ifnum\res=2 \def\right{}\fi",
+        ),
+    ] {
+        let analysis = analyze(&format!("{setup}{text}"));
+        assert!(names(&analysis).iter().any(|n| n == "right"), "{what}: the arm of the third call is lost");
+    }
+}
