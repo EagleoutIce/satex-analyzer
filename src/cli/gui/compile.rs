@@ -128,6 +128,8 @@ pub fn respond(
             }
         };
         drop(one);
+        // the answer is written as any other: waiting for the page to take it
+        stream.set_nonblocking(false)?;
         return send(stream, method, "answer.json", "no-cache", false, answer.to_string().into_bytes());
     }
     if rest.is_empty() {
@@ -605,6 +607,8 @@ fn run(runs: &mut Vec<Value>, stop: &Stop, command: &mut Command) -> Result<std:
 /// When a build of the page stops before its end: a request for another root came, the page
 /// that asked is gone (its connection closed: a reload, a newer build of the same project, a
 /// closed tab), or it ran longer than `compile.timeout`. No build outlives who waits for it.
+/// The connection does not wait from here until the answer: set once, as threads side by side ask
+/// ([`gone`]).
 struct Stop<'a> {
     since: u64,
     asker: &'a std::net::TcpStream,
@@ -620,6 +624,7 @@ impl Stop<'_> {
         });
         let secs = set.unwrap_or(u64::from(crate::project::config::CompileConfig::default().timeout));
         let until = (secs > 0).then(|| (std::time::Instant::now() + std::time::Duration::from_secs(secs), secs));
+        let _ = asker.set_nonblocking(true);
         Stop { since: SUPERSEDED.load(Relaxed), asker, until }
     }
 
@@ -636,19 +641,13 @@ impl Stop<'_> {
     }
 }
 
-/// Whether the other end of `stream` closed it. A request is whole before its build starts, so
-/// nothing more is sent on it: a read that would not wait is the end of the connection.
+/// Whether the other end of `stream`, which does not wait ([`Stop`]), closed it. A request is whole
+/// before its build starts, so nothing more is sent on it: a read that would not wait is its end.
 fn gone(stream: &std::net::TcpStream) -> bool {
-    if stream.set_nonblocking(true).is_err() {
-        return false;
-    }
-    let closed = match stream.peek(&mut [0]) {
-        Ok(0) => true,
-        Ok(_) => false,
+    match stream.peek(&mut [0]) {
+        Ok(read) => read == 0,
         Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
-    };
-    let _ = stream.set_nonblocking(false);
-    closed
+    }
 }
 
 /// What a run printed, stderr then stdout, for an error message.
@@ -1061,6 +1060,31 @@ mod tests {
         });
         assert!(waited, "the closed connection did not stop the build");
         assert!(stop.why().unwrap().contains("no longer waits"));
+    }
+
+    /// The words, links and page labels of a PDF are read side by side, each asking whether the page
+    /// still waits. Pins: one's question made the connection wait again while another was about to
+    /// look at it, which then waited for the page to hang up and held every later build behind it.
+    #[test]
+    fn asking_for_the_page_side_by_side_never_waits() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let page = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (asker, _) = listener.accept().unwrap();
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let stop = std::sync::Arc::new(Stop::new(&asker, b"{}"));
+            for _ in 0..4 {
+                let (stop, done) = (stop.clone(), done.clone());
+                scope.spawn(move || {
+                    let waits = (0..20_000).all(|_| stop.why().is_none());
+                    let _ = done.send(waits);
+                });
+            }
+            let all = (0..4).all(|_| ended.recv_timeout(std::time::Duration::from_secs(20)) == Ok(true));
+            // ends a question that waits, so that a failure is one and no hang
+            drop(page);
+            assert!(all, "a question waited for the page");
+        });
     }
 
     /// A build that never ends (an engine waiting for input) held the one-build-at-a-time lock
