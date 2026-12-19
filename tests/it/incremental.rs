@@ -1847,7 +1847,11 @@ fn a_resumed_beamer_build_after_an_overlay_edit_says_what_a_fresh_build_says() {
     let main = dir.join("main.tex");
     let text = "\\documentclass{beamer}\n\\usetheme{Madrid}\\usecolortheme{default}\n\\title{Slides}\\author{S. Peaker}\\date{}\n\\begin{document}\n\\begin{frame}\\titlepage\\end{frame}\n\\begin{frame}{Outline}\\tableofcontents\\end{frame}\n\\section{Overlays}\n\\begin{frame}{Items}\n\\begin{itemize}[<+->]\\item first \\item second \\item \\alert{third}\\end{itemize}\n\\pause Then more.\n\\only<2>{Only on two.}\\uncover<3->{Uncovered from three.}\n\\end{frame}\n\\end{document}\n";
     std::fs::write(&main, text).unwrap();
-    let cfg = crate::support::config();
+    // A cache's steps are those of the document that stored it: another test's beamer cache, stored
+    // between the two builds in a shared directory, counts others.
+    let mut cfg = crate::support::config();
+    cfg.cache.dir = Some(crate::support::scratch_dir(dir.join("cache")));
+    crate::support::seed_kernel(&cfg);
     let mut checkpoints = Checkpoints::new(&cfg).every(64);
     Machine::build(&mut checkpoints, text, &main, &cfg, true);
     let edited = text.replacen("\\begin{frame}\\titlepage", "\\begin{frame}\\only<2>{two}\n\\titlepage", 1);
