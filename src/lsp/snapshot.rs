@@ -406,8 +406,18 @@ fn content(a: &Arg) -> String {
     }
 }
 
+/// A `{…}` key list longer than this is printed a key per line.
+const LIST_WIDTH: usize = 100;
+
 fn arg_text(a: &Arg) -> String {
-    format!("{}{}{}", a.open, content(a), close(a.open))
+    let text = content(a);
+    match a.keys.as_deref() {
+        Some(keys) if a.open == '{' && keys.len() > 1 && text.len() > LIST_WIDTH => {
+            let lines: Vec<String> = keys.iter().map(|k| item_text(k, a.open)).collect();
+            format!("{{\n  {}\n}}", lines.join(",\n  "))
+        }
+        _ => format!("{}{text}{}", a.open, close(a.open)),
+    }
 }
 
 /// A new node in its one canonical form.
@@ -1215,6 +1225,14 @@ mod tests {
         );
         n.drop = true;
         assert!(edits_of(&d, &n).unwrap().is_empty());
+        // a long list is printed a key per line: a preset's styles stay readable
+        let key = |k: &str| Key { key: format!("{k}/.style"), value: Some(format!("draw, {}", "x".repeat(60))) };
+        let long = Node::new_call("forestset", vec![Arg::keys('{', vec![key("a"), key("b")])], at);
+        let x = "x".repeat(60);
+        assert_eq!(
+            canonical(&long),
+            format!("\\forestset{{\n  a/.style={{draw, {x}}},\n  b/.style={{draw, {x}}}\n}}\n")
+        );
         // an offered call, its key list empty, writes nothing
         let offered = Node::new_call("geometry", vec![Arg::keys('{', Vec::new())], at);
         assert!(edits_of(&d, &offered).unwrap().is_empty());
