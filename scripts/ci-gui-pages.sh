@@ -10,6 +10,7 @@ for _ in $(seq 180); do
         [ -n "$runs" ] || continue
         for id in $(echo "$runs" | cut -d' ' -f1); do
             if gh run download "$id" --name gui-pages --dir . 2> /dev/null; then
+                touch build.rs # it watches the pack only once there is one
                 echo "gui-pages.zip of $sha, Pages run $id"
                 exit 0
             fi

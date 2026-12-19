@@ -23,4 +23,6 @@ def pack(site, out):
 
 
 if __name__ == "__main__":
-    pack(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parent.parent / "gui-pages.zip")
+    root = Path(__file__).resolve().parent.parent
+    pack(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else root / "gui-pages.zip")
+    (root / "build.rs").touch()  # it watches the pack only once there is one
