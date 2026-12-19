@@ -2645,6 +2645,7 @@ fn context_line(context: &str) -> Option<u64> {
 }
 
 /// Whether a log names an error.
+#[cfg(target_os = "linux")]
 pub(super) fn has_error(log: &str, dir: &Path) -> bool {
     parse_log(log, dir).iter().any(|l| l.error)
 }
