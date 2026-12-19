@@ -627,6 +627,8 @@ impl<'a> Machine<'a> {
     /// ([`crate::engine::env::Env::close_since`]). Returns the groups and
     /// conditionals closed.
     pub(crate) fn close_since(&mut self, at: (usize, u64, u64), keep_many: bool) -> (usize, usize) {
+        // Groups closed here restore categories a name was looked at under.
+        self.looked.set(None);
         let conds = self.conds.len().saturating_sub(at.0);
         for _ in 0..conds {
             self.pop_conditional();
@@ -1150,6 +1152,8 @@ impl<'a> Machine<'a> {
     /// their old or new value. Changes the skipped rest would make are assumed
     /// not made.
     pub(super) fn resync(&mut self) {
+        // Groups closed here restore categories a name was looked at under.
+        self.looked.set(None);
         self.guard_seen.call_cut = None;
         self.leak_call_recs();
         let output = self.output_active();

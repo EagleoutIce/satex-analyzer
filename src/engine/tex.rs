@@ -2199,6 +2199,16 @@ pub struct Mouth {
     starts: std::cell::OnceCell<std::rc::Rc<[usize]>>,
 }
 
+/// A control sequence seen ahead in a file ([`Mouth::looked`]): its place, what is behind it, its name.
+#[derive(Clone, Copy, Debug)]
+pub struct Looked {
+    file: FileId,
+    from: usize,
+    end: usize,
+    state: LineState,
+    pub sym: Sym,
+}
+
 /// How one read of a line went, as `satex lsp`'s incremental plugins ask:
 /// the column its comment began at and the columns (below 129) whose space
 /// it skipped in state N or S without a token (tex.web §§ 347, 354).
@@ -2407,6 +2417,64 @@ impl Mouth {
                         _ => false,
                     }
             })
+    }
+
+    /// The control sequence [`Mouth::next`] would give, where it is a name met before that lies plain
+    /// in this line: no unknown or private character and no `^^` in it or right behind it, and no
+    /// line end that may carry it on. `cats` knows every category.
+    pub fn looked(&self, cats: &CatcodeTable, it: &Interner) -> Option<Looked> {
+        if self.force_eof.is_some() || self.reduced.is_some() || self.line_choices().is_some() {
+            return None;
+        }
+        let plain = |at: usize| {
+            let c = self.src.get(at).copied().filter(|c| (' '..Self::PRIVATE).contains(c))?;
+            Some((c, cats.get(c))).filter(|c| c.1 != Catcode::Sup)
+        };
+        if plain(self.pos)?.1 != Catcode::Escape {
+            return None;
+        }
+        let (c, cat) = plain(self.pos + 1)?;
+        let mut name = smallvec::SmallVec::<[u8; 64]>::new();
+        let mut push = |c: char| name.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+        push(c);
+        let mut end = self.pos + 2;
+        let state = match cat {
+            Catcode::Letter => {
+                while let Some((c, Catcode::Letter)) = plain(end) {
+                    push(c);
+                    end += 1;
+                }
+                // The line's end adds a character to the name where that is a letter ([`Mouth::read_cs_name`]).
+                if self.line_ends_at(end) {
+                    let adds = |e: char| cats.get(e) == Catcode::Letter;
+                    if self.col == 1 || self.line_end.is_unknown() || self.line_end.char().is_some_and(adds) {
+                        return None;
+                    }
+                } else {
+                    plain(end)?;
+                }
+                LineState::Skipping
+            }
+            Catcode::Space if self.line_ends_at(self.pos + 1) => return None,
+            Catcode::Space => LineState::Skipping,
+            _ => LineState::Middle,
+        };
+        let sym = it.lookup(std::str::from_utf8(&name).ok()?)?;
+        Some(Looked { file: self.file, from: self.pos, end, state, sym })
+    }
+
+    /// Reads the control sequence [`Mouth::looked`] found here, as [`Mouth::next_with`] would.
+    pub fn take_looked(&mut self, l: Looked, end_line: EndLineChar) -> Option<Token> {
+        if (l.file, l.from) != (self.file, self.pos) {
+            return None;
+        }
+        if self.col == 1 {
+            self.line_end = end_line;
+        }
+        let span = self.here();
+        self.take(l.end - l.from);
+        self.state = l.state;
+        Some(Token::new(Tok::Cs(l.sym), span))
     }
 
     /// The stand-ins for unknown text are private use characters.

@@ -2217,6 +2217,7 @@ impl Machine<'_> {
             name_token: _,
             def_command: _,
             own_files: _,
+            looked: _,
             hash_files: _,
             file_ids: _,
             read_stamps: _,

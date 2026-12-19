@@ -1048,7 +1048,7 @@ impl Machine<'_> {
 
     /// Whether the main loop would go straight on behind the command begun at step `start`, with
     /// what it does there done. It looks at the input only where a file is read on, so not while
-    /// two tokens or more are left in a list ([`Machine::checkpoint_due`]).
+    /// two tokens or more are left in a list, nor inside a line ([`Machine::checkpoint_due`]).
     fn nothing_due(&mut self, start: u64) -> bool {
         let steps = self.out.steps;
         let left = |f: &Frame| match f {
@@ -1056,11 +1056,21 @@ impl Machine<'_> {
             Frame::Returned(back) => Some(back.len().min(1)),
             _ => None,
         };
-        let listed = self.input.iter().rev().find_map(|f| match left(f) {
-            Some(0 | 1) => None,
-            left => Some(left.is_some()),
-        });
-        if listed != Some(true)
+        // Inside a line of a file that adds another token no checkpoint is settled.
+        let in_line = |f: &Frame| {
+            matches!(f, Frame::File { mouth, .. } if mouth.quiet_line_mark(&self.catcodes).is_none())
+                && self.checkpoints.quiet()
+        };
+        let on = match self.input.last() {
+            Some(f @ Frame::File { .. }) => in_line(f),
+            _ => {
+                self.input.iter().rev().find_map(|f| match left(f) {
+                    Some(0 | 1) => None,
+                    left => Some(left.is_some()),
+                }) == Some(true)
+            }
+        };
+        if !on
             || steps == start
             || steps >= self.progress_next
             || self.at_join.is_some()
@@ -4486,6 +4496,8 @@ mod loop_table_tests {
             Meaning::Register(RegKind::Count, 3),
             Meaning::Register(RegKind::Dimen, 3),
             Meaning::Primitive(P::Relax),
+            Meaning::Primitive(P::BeginGroup),
+            Meaning::Primitive(P::EndGroup),
             Meaning::Primitive(P::Prefix(Prefix::Global)),
             Meaning::Primitive(P::Let { global: false, future: false }),
             Meaning::Primitive(P::Def { global: false, expand: true }),
@@ -4501,7 +4513,6 @@ mod loop_table_tests {
             Meaning::Primitive(P::Register(RegKind::Skip)),
             Meaning::Primitive(P::ExpandAfter),
             Meaning::Primitive(P::Fi),
-            Meaning::Primitive(P::BeginGroup),
             Meaning::Primitive(P::If(Cond::IfX)),
         ];
         assert!(may.iter().all(super::may_be_certain), "{may:?}");
@@ -4522,6 +4533,8 @@ fn may_be_certain(m: &Meaning) -> bool {
             | Meaning::Register(Count | Dimen, _)
             | Meaning::Primitive(
                 Primitive::Relax
+                    | Primitive::BeginGroup
+                    | Primitive::EndGroup
                     | Primitive::Prefix(crate::engine::builtins::Prefix::Global)
                     | Primitive::Let { .. }
                     | Primitive::Def { .. }
@@ -4548,7 +4561,26 @@ impl Machine<'_> {
         // Plain text typed in a file: a character reads no further than itself.
         let typed = matches!(self.input.last(), Some(Frame::File { mouth, .. })
             if mouth.types_next(&self.catcodes) && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL));
-        let head = top.map(|t| t[0]).or_else(|| if typed { None } else { self.token_ahead() });
+        // A command typed in a file: only its head is looked at, and the read that follows takes it.
+        let looked = match self.input.last() {
+            Some(Frame::File { mouth, .. })
+                if !typed
+                    && self.cfg.fast
+                    && self.catcodes.all_known()
+                    && self.package_capture.is_none()
+                    && self.suspended.is_empty() =>
+            {
+                let looked = mouth.looked(&self.catcodes, &self.out.interner);
+                if looked.is_none() {
+                    return false;
+                }
+                looked
+            }
+            _ => None,
+        };
+        self.looked.set(looked);
+        let looked = looked.map(|l| Token::new(Tok::Cs(l.sym), Span::default()));
+        let head = top.map(|t| t[0]).or(looked).or_else(|| if typed { None } else { self.token_ahead() });
         if let Some(s) = head.and_then(|t| t.cs())
             && !self.certain_meaning(s).is_some_and(may_be_certain)
         {
@@ -4576,6 +4608,9 @@ impl Machine<'_> {
         if typed {
             return true;
         }
+        if let Some(t) = looked {
+            return self.certain_list(&[t]);
+        }
         // Most heads and their operands stand in the list on top: a copy across frames only where
         // the top list ends before an operand that needs reading (a call whose arguments follow it).
         if let Some(top) = top {
@@ -4595,7 +4630,8 @@ impl Machine<'_> {
     /// accept once more tokens are seen.
     fn reads_on(&self, t: Token) -> bool {
         t.cs().and_then(|s| self.certain_meaning(s)).is_some_and(|m| {
-            !matches!(m, Meaning::Primitive(p) if crate::engine::builtins::expandable(*p) || *p == Primitive::Relax)
+            !matches!(m, Meaning::Primitive(p) if crate::engine::builtins::expandable(*p)
+                || matches!(p, Primitive::Relax | Primitive::BeginGroup | Primitive::EndGroup))
         })
     }
 
@@ -4613,7 +4649,14 @@ impl Machine<'_> {
     fn certain_command(&self, sym: Sym, m: &Meaning, rest: &[Token], global: bool) -> bool {
         use crate::engine::builtins::Prefix;
         match m {
-            Meaning::Primitive(Primitive::Relax) => !global,
+            Meaning::Primitive(Primitive::Relax | Primitive::BeginGroup) => !global,
+            // It ends the group on top, known to be a `\begingroup`'s with no list of its own (tex.web § 1063).
+            Meaning::Primitive(Primitive::EndGroup) => {
+                !global
+                    && self.env.group_kind() == Some(GroupKind::SemiSimple)
+                    && !self.env.top_many()
+                    && self.env.nest().is_none()
+            }
             Meaning::Macro(m) => !global && self.certain_call(sym, m, rest),
             Meaning::Primitive(Primitive::Prefix(Prefix::Global)) => {
                 !global

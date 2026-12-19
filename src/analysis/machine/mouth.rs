@@ -422,6 +422,7 @@ impl<'a> Machine<'a> {
             self.scan_cut = false;
             self.scan_starts.clear();
         }
+        let looked = self.looked.take();
         loop {
             // A skipped region's readers find the input ended, as at the
             // budget: only the main loop reads on.
@@ -518,7 +519,9 @@ impl<'a> Machine<'a> {
                     let mut before = (!catcodes.all_known()).then(|| rc.clone());
                     let mouth = Rc::make_mut(rc);
                     mouth.choices = true;
-                    let next = mouth.next_with(catcodes, &mut out.interner, *end_line);
+                    let next = looked
+                        .and_then(|l| mouth.take_looked(l, *end_line))
+                        .or_else(|| mouth.next_with(catcodes, &mut out.interner, *end_line));
                     let next = next.map(|t| mouth.named_par(t, *par, &mut out.interner));
                     note_lines(out, own_files, mouth);
                     // A line of choices this read ran into: taken apart at the loop's top.

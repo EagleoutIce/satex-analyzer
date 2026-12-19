@@ -332,7 +332,8 @@ impl<'a> Machine<'a> {
         }
         let (active, written) = (self.open_depth(name) > 0, self.env.assignments);
         self.note_recent_site((span, name), progress);
-        if let Some(site) = self.expansion_sites.get_mut(&(span, name)) {
+        // Unwatched, the lookup above has just missed it.
+        if watch && let Some(site) = self.expansion_sites.get_mut(&(span, name)) {
             site.save((span, name), &mut self.undo, self.undo_mark, false);
             // A loop re-expands one site while the source stands still
             // (`\loop … \repeat`, expl3's mapping functions). A helper

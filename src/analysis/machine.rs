@@ -3130,6 +3130,9 @@ pub struct Machine<'a> {
     pub(crate) def_command: Option<(Span, Span)>,
     /// [`Machine::project_file`] per file: 0 not asked, 1 no, 2 yes.
     own_files: Vec<u8>,
+    /// The name [`Machine::certain_head`] saw next in a file, for the read that follows at once.
+    #[serde(skip)]
+    looked: std::cell::Cell<Option<crate::engine::tex::Looked>>,
     /// Per file, its name as a cache digest writes it and whether it is the project's:
     /// fixed for a run, asked at every segment a replay checks.
     hash_files: std::cell::RefCell<(Vec<Rc<str>>, Vec<bool>)>,

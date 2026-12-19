@@ -357,6 +357,27 @@ fn relax_at_a_commands_head_does_what_the_main_loop_does() {
     agree("relax", &doc(pre, body));
 }
 
+/// Commands typed in a file run without a start to come back to once the rest of their line shows
+/// they make no choice. The look at the line must give what the mouth then reads: names cut by a
+/// category, `^^` notation, a comment, spaces and the line's end each end it or are read alike.
+#[test]
+fn certain_commands_typed_in_a_file_agree() {
+    if !installed() {
+        return;
+    }
+    agree(
+        "typed",
+        &doc(
+            "\\newcount\\n \\newdimen\\d \\def\\a#1{[#1]}\\def\\w#1.{(#1)}",
+            "\\relax\\relax \\relax  \\relax\n\\n=5 \\relax \\relax  \\relax \\begingroup \\endgroup \\advance\\n by 1 \\advance\\n by-2\\relax\\advance\\n by 3\n\\relax\n\
+             \\d=1.5pt \\advance\\d by 2pt\\relax \\let\\b=\\a \\let\\c= x\\def\\e{y}\\def\\f#1{\\e#1}\\relax% \\relax\n\
+             \\a{1}\\w 2.\\f3\\e\\e \\a\n{4}\\w 5\n6.\n\n\\rel^^61x\\relax^^5crelax\\n=1^^32 \\the\\n\n\
+             {\\catcode`\\x=12 \\let\\rela\\relax\\relax}\\relax x{\\catcode`\\@=11 \\def\\p@q{z}\\p@q}\\relax\n\
+             {\\endlinechar=`\\x \\relax\n\\let\\relaxx\\relax \\rela\n}\\undefinedname\\relax\n\\number\\n",
+        ),
+    );
+}
+
 /// Intuition: a count written with digits makes no choice, so the main loop runs it once without
 /// a start to come back to. Pins the operand shapes that take this way (named and numbered
 /// registers, `=`, `by`, signs, spaces, a `\\relax` or a brace ending the number) and those that

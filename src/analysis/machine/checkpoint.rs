@@ -287,6 +287,12 @@ impl Taker<'_> {
             || self.on.as_ref().is_some_and(|t| t.until.is_some() || t.spliced.is_some() || t.rejoined.is_some())
     }
 
+    /// Whether nothing is looked for behind a command that ends inside a line of a file: no state of
+    /// the last run to meet there, and no prefix to hand on.
+    pub(super) fn quiet(&self) -> bool {
+        self.stream.is_none() && self.on.as_ref().is_none_or(|t| t.prior.stale.is_empty() || t.converged.is_some())
+    }
+
     /// The drive a resumed run continues with. Returned only once.
     pub(super) fn resume(&mut self) -> Option<Drive> {
         self.resume.take().map(|d| *d)
@@ -320,6 +326,14 @@ impl Machine<'_> {
         if self.own_files.get(usize::from(mouth.file)) == Some(&1) {
             return false;
         }
+        // Inside a line only a lookahead may be settled: asked first, as most commands stand there.
+        let mark = match lookahead {
+            true => None,
+            false => match mouth.quiet_line_mark(&self.catcodes) {
+                None => return false,
+                mark => mark,
+            },
+        };
         let gap = self.edit_gap(taking, mouth);
         let edit = gap == Some(0);
         // Before `\begin{document}`, which reads the `.aux` that a rerun may change.
@@ -356,7 +370,7 @@ impl Machine<'_> {
             true => opens || body,
             // Or where the rest of the line adds no token (a line ending in a control word):
             // a resume there holds the whole line ([`Mouth::retext`]) and reads the next alike.
-            false => mouth.quiet_line_mark(&self.catcodes).is_some_and(|m| !m.ended),
+            false => mark.is_some_and(|m| !m.ended),
         };
         // Not inside `\include`: TeX continues reading after the included file.
         !self.input.iter().any(|f| matches!(f, Frame::Boundary))
