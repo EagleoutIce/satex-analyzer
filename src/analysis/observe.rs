@@ -130,7 +130,7 @@ fn color_use(m: &mut Machine, full: &str, color_name: &str, role: CsnameRole, sp
     let span = m.call_site(span);
     let defined = color_name_defined(m, full);
     m.out.facts.color_uses.push(crate::analysis::facts::ColorUse {
-        name: color_name.to_string(),
+        name: crate::engine::source::as_written(color_name).into_owned(),
         role,
         defined,
         span,
@@ -145,14 +145,19 @@ fn color_name_defined(m: &mut Machine, full: &str) -> bool {
     sym.is_some_and(|sym| !matches!(m.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
 }
 
+/// The control sequence of color `name` as a fact holds it: the engine reads the written name in its own encoding.
+fn color_cs(name: &str) -> String {
+    format!("{COLOR_NAME_PREFIX}{}", crate::engine::source::recode(name))
+}
+
 /// Whether color `name` is defined, as a use of it now says ([`color_use`]).
 pub(crate) fn color_defined(m: &mut Machine, name: &str) -> bool {
-    color_name_defined(m, &format!("{COLOR_NAME_PREFIX}{name}"))
+    color_name_defined(m, &color_cs(name))
 }
 
 /// A use of color `name` a kept effect makes again ([`color_use`]), at the call standing now.
 pub(crate) fn color_use_named(m: &mut Machine, name: &str, role: CsnameRole, span: Span) {
-    color_use(m, &format!("{COLOR_NAME_PREFIX}{name}"), name, role, span);
+    color_use(m, &color_cs(name), name, role, span);
 }
 
 /// `\color@⟨name⟩` was just (re)defined or `\let`-aliased: xcolor stores
@@ -175,11 +180,11 @@ pub fn color_def(m: &mut Machine, name: &str, meaning: &crate::engine::tex::Mean
     let shown = (m.name_token.and_then(|t| m.out.facts.slots.get(&t.span)))
         .and_then(|prefix| name.strip_prefix(prefix.as_str()))
         .filter(|rest| !rest.is_empty())
-        .unwrap_or(color_name)
-        .to_string();
+        .unwrap_or(color_name);
+    let shown = crate::engine::source::as_written(shown).into_owned();
     let alias = matches!(m.env.meaning(by).prim(), Some(Primitive::Let { .. }));
     m.out.facts.colors.push(crate::analysis::facts::ColorDef {
-        name: color_name.to_string(),
+        name: crate::engine::source::as_written(color_name).into_owned(),
         shown,
         alias,
         value,

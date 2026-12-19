@@ -4682,6 +4682,24 @@ fn color_plugin_with_xcolor() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Intuition: a color is named as its file writes it, also under an engine that reads bytes. Pins `Käse` shown grey as
+/// `KÃ¤se`, and one click that wrote the grey over the author's color.
+#[test]
+fn a_color_s_name_with_an_umlaut_is_the_written_one() {
+    let text = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{Käse}{rgb}{0,0.5,0.5}\n\\begin{document}\n\\textcolor{Käse}{x}\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("color-umlaut", text, &[]);
+    for line in [2, 4] {
+        let view =
+            at(&mut server, &uri, "satex/view", line, col(text, line as usize, "Käse", 1))[0]["sections"][0].clone();
+        let names: Vec<&str> =
+            view["defined"].as_array().into_iter().flatten().filter_map(|d| d["name"].as_str()).collect();
+        assert!(names.contains(&"Käse"), "{names:?}");
+        assert_eq!((&view["name"], view["rgb"][1].as_f64()), (&json!("Käse"), Some(0.5)), "line {line}: {view}");
+    }
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// Intuition: the picker changes the color and nothing else. On a definition it rewrites model and spec, never the name
 /// (every use would point at an undefined color), and at a use the text the color applies to stays. Pins
 /// `\definecolor[rgb]{…}{}{}` and `\textcolor[rgb]{…}{}`, both written by an Apply of 2026-12-19.
