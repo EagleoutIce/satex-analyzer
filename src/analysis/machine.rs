@@ -7557,6 +7557,44 @@ mod cover_tests {
         assert_eq!(len, None, "a text holding itself has no length bound");
         // Nested one level more per pass, past the bound: no cover, no crash.
         let mut nested = one;
+    /// Intuition: where paths joined, `\a` is one of several texts, and one may call `\a` by way of a macro `\r`. An `\edef` that
+    /// expands each text must end there too: what the inner call yields is unknown text. Pins the browser's
+    /// "Maximum call stack size exceeded" on forest read before the packages it loads (2026-12-19).
+    #[test]
+    fn a_joined_macro_that_calls_itself_expands_to_an_end() {
+        let run = || {
+            let mut cfg = Config {
+                load: crate::project::config::Load { format: false, ..Default::default() },
+                texmf: crate::project::config::Texmf { kpsewhich: false, ..Default::default() },
+                ..Config::default()
+            };
+            // no path may part: the texts are expanded on this one
+            (cfg.limits.meaning_splits, cfg.limits.choices) = (0, 0);
+            let mut m = Machine::new(&cfg, std::path::PathBuf::new());
+            let chr = |c, cat| Token::new(Tok::Chr(c, cat), Default::default());
+            let [a, b, r, edef] = ["a", "b", "r", "edef"].map(|n| Token::new(Tok::Cs(m.intern(n)), Default::default()));
+            let mut binding = Binding::builtin(Meaning::Unknown);
+            let letter = |c| chr(c, Catcode::Letter);
+            let texts: [Rc<[Token]>; 2] = [Rc::from([letter('x')]), Rc::from([r, letter('y'), r])];
+            binding.may = Some(texts.into_iter().map(super::explore::text_meaning).collect::<Vec<_>>().into());
+            m.env.set(a.cs().expect("a name"), binding, true);
+            m.env.set(r.cs().expect("a name"), Binding::builtin(super::explore::text_meaning(Rc::from([a]))), true);
+            m.push_tokens(Rc::from([edef, b, chr('{', Catcode::Begin), a, chr('}', Catcode::End)]));
+            while m.command() {}
+            // each level tried every text again, to limits.nesting: 102000 steps, and 450 KB of a browser's 500
+            assert!(m.out.steps < 100, "{} steps", m.out.steps);
+            let Meaning::Macro(def) = m.env.meaning(b.cs().expect("a name")) else { panic!("\\b is defined") };
+            let (class, ..) = m.cover(&[&def.replacement_text.rc()]).expect("a cover");
+            for c in ['x', 'y'] {
+                assert!(
+                    class.meets(crate::engine::tex::TextClass::of(Tok::Chr(c, Catcode::Letter))),
+                    "{c} is possible"
+                );
+            }
+        };
+        std::thread::Builder::new().stack_size(2 << 20).spawn(run).expect("a thread").join().expect("no panic");
+    }
+
         for c in 0..usize::from(m.limits.meaning_set) + 4 {
             let other = char::from(b'c' + (c % 20) as u8);
             nested = m.one_of(vec![Rc::from([nested, chr(other)]), Rc::from([chr(other)])], Default::default());

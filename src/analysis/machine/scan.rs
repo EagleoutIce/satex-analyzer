@@ -831,15 +831,21 @@ impl<'a> Machine<'a> {
     /// that expands: each text expanded on its own (tex.web § 477 expands what an
     /// expansion leaves), and one of the results goes to `out`, on this path. `false`
     /// where none expands: the token then stands for the texts as they are. A text
-    /// whose expansion reads past its end comes back as unknown text.
+    /// whose expansion reads past its end comes back as unknown text, as does one met again
+    /// in its own expansion (a joined `\a` one of whose texts leads to `\a`).
     fn expand_members(&mut self, t: Token, out: &mut Vec<Token>) -> bool {
         let expands = |m: &Self, t: &Token| t.cs().is_some_and(|sym| m.expandable_meaning(&m.env.meaning(sym)));
-        let Some(texts) =
-            self.one_of_members(t).filter(|texts| texts.iter().any(|x| x.iter().any(|t| expands(self, t))))
-        else {
+        if !self.one_of_members(t).is_some_and(|texts| texts.iter().any(|x| x.iter().any(|t| expands(self, t)))) {
             return false;
+        }
+        let super::explore::Nested::Open(opened) = self.one_of_nested(t) else {
+            self.approximated = true;
+            out.push(self.unknown_text(Unk::Any, t.span));
+            return true;
         };
-        let mut expanded: Vec<Rc<[Token]>> = texts.into_iter().map(|x| Rc::from(self.expand_member(x))).collect();
+        let mut expanded: Vec<Rc<[Token]>> =
+            opened.texts.iter().map(|x| Rc::from(self.expand_member(x.clone()))).collect();
+        drop(opened);
         expanded.dedup();
         match expanded.len() {
             1 => out.extend(expanded[0].iter().copied()),
