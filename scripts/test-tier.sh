@@ -22,7 +22,7 @@
 # changed) runs the rest in cheap-then-dear batches and stops after the first
 # batch with a failure.
 #   scripts/test-tier.sh TIER [filter...] [-- libtest args]
-# A filter keeps the tests whose name contains it. One build, then SHARDS
+# The tests whose name contains one of the filters run; a filter that names no test fails. One build, then SHARDS
 # processes (quick 2, else 4) of THREADS test threads (3), balanced by time.
 # Each shard takes its own target/scratch/lock2.sh slot when that exists and
 # this script does not already run in one (cap.sh sets SATEX_SLOT); smoke and
@@ -119,6 +119,7 @@ case $tier in
     changed) fastset=$set_; mapfile -t cf < <(changed_filters | sort -u)
         if printf '%s\n' "${cf[@]}" | grep -qx all; then :
         else
+            for f in "${cf[@]}"; do [ "$f" = quick ] || grep -qF -- "$f" <<<"$all" || echo "changed: no test matches $f (tests/changed-map.txt)" >&2; done
             sel=$(for f in "${cf[@]}"; do [ "$f" = quick ] || grep -F -- "$f" <<<"$set_" || true; done)
             [ "${#cf[@]}" -gt 0 ] && ! printf '%s\n' "${cf[@]}" | grep -qx quick || sel=$({ echo "$sel"; quick_set <<<"$set_"; } | grep . || true)
             set_=$(sort -u <<<"$sel")
@@ -128,7 +129,9 @@ case $tier in
     fast) ;;
     *) echo "usage: $0 smoke|quick|changed|fast|slow|reds|measure [filter...] [-- libtest args]" >&2; exit 2 ;;
 esac
-for f in "${filters[@]}"; do set_=$(grep -F -- "$f" <<<"$set_" || true); done
+# A filter that names no test at all fails: a misspelled name is no pass.
+for f in "${filters[@]}"; do grep -qF -- "$f" <<<"$all" || { echo "no test matches the filter $f" >&2; exit 1; }; done
+[ "${#filters[@]}" = 0 ] || set_=$(grep -F -f <(printf '%s\n' "${filters[@]}") <<<"$set_" || true)
 [ -n "$set_" ] || { echo "no tests selected" >&2; exit 1; }
 [ "$tier" != quick ] || [ "${#filters[@]}" -gt 0 ] || [ -s tests/times.txt ] || echo "tests/times.txt is empty: run measure" >&2
 shards=${SHARDS:-$([ "$tier" = quick ] && echo 2 || echo 4)}

@@ -4,7 +4,7 @@
 # A src/ path with no rule: regress.sh runs everything, test-tier.sh changed runs the quick tier.
 src/lsp/*             lsp:: completions:: positions:: rename::
 src/queries/rename.rs rename::
-src/queries/*         lsp:: completions:: queries:: docs::
+src/queries/*         lsp:: completions:: docs::
 src/linter/*          chktex:: build_lints:: fix:: lists:: colors:: clones:: units:: assertions::
 src/cli/*             profiles:: install:: format_flags::
 src/plugins/*         profiles:: docs:: l3build:: lua::

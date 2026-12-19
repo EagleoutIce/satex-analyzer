@@ -60,4 +60,9 @@ fi
 [ -z "${TIMES:-}" ] || set -- -Z unstable-options --report-time "$@"
 # Tests that do not apply to this TeX Live (tests/texlive.yaml).
 while IFS=$'\t' read -r t why; do echo "not on TeX Live $(texlive_year): $t ($why)" >&2; set -- "$@" --skip "$t"; done < <(texlive_skips "$(texlive_year)")
+# Arguments that select no test fail: a misspelled name is no pass.
+case " $* " in *" --list "*) ;; *)
+    [ -n "$(env ${TIMES:+RUSTC_BOOTSTRAP=1} "$bin" --list "$@" 2>/dev/null | sed -n '/: test$/p' | head -1)" ] ||
+        { echo "t.sh: no test matches: $*" >&2; exit 1; } ;;
+esac
 exec "${cap[@]}" env ${TIMES:+RUSTC_BOOTSTRAP=1} "$bin" "$@"
