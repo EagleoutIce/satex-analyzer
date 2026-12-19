@@ -137,6 +137,11 @@ jobs:
           path: site-work
           key: site-work-${{ github.sha }}
 
+      # No `continue-on-error`: a wasm that stops on a small document must never deploy.
+      - name: Check that the analyzer runs in the browser build
+        timeout-minutes: 5
+        run: node doc/site/e2e/smoke.mjs site
+
       # A release of this commit compiles them in (release.yml `gui`).
       - name: Pack the pages of satex gui
         run: python3 scripts/pack-gui.py site

@@ -16,6 +16,7 @@ all_zero() {
     esac
 }
 
+engine=
 while read -r _ local_sha _ remote_sha; do
     if all_zero "$local_sha"; then
         continue
@@ -32,6 +33,7 @@ while read -r _ local_sha _ remote_sha; do
             echo "pre-push: $(git log -1 --pretty='%h %s' "$commit")" >&2
             exit 1
         fi
+        git diff-tree --quiet --no-commit-id -r -m --root "$commit" -- src build.rs Cargo.toml Cargo.lock .cargo || engine=1
     done
 done
 
@@ -50,3 +52,14 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 git diff --quiet HEAD -- SEMANTICS.md doc/src || { echo "pre-push: SEMANTICS.md or doc/src has changes that are not committed" >&2; exit 1; }
 echo "pre-push: checking tex.web citations against upstream..."
 cargo run --quiet --locked --features doc --bin satex-doc -- --check-citations
+
+# The wasm has 32-bit sizes and overflow checks: a fault there passes every native test.
+if [ -n "$engine" ]; then
+    echo "pre-push: checking that the analyzer runs in the browser build..."
+    wasm=$(ls -t target/site/play/satex-*.wasm 2>/dev/null | head -n 1)
+    if [ -z "$wasm" ] || [ -n "$(find src build.rs Cargo.toml Cargo.lock .cargo -type f -newer "$wasm" | head -n 1)" ]; then
+        echo "pre-push: target/site is older than the engine, run \`cargo playground\` first" >&2
+        exit 1
+    fi
+    node doc/site/e2e/smoke.mjs target/site
+fi
