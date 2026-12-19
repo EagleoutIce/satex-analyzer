@@ -2,13 +2,16 @@
 
 > Written with AI assistance from Claude Code (Claude Opus 5.5; build fixes with Claude Sonnet 5.5), directed and reviewed by the author.
 
-Files: `lean/Satex/Soundness.lean`, `lean/Satex/Mouth.lean` (the abstract mouth), `lean/Satex/Operands.lean` (the global state and operand readers), `lean/Satex/Conds.lean` (conditionals) and `lean/Satex/Global.lean` (main theorem), imported from `lean/Satex.lean`.
+Files: `lean/Satex/Soundness.lean`, `lean/Satex/Mouth.lean` (the abstract mouth), `lean/Satex/Operands.lean` (the global state and operand readers), `lean/Satex/Conds.lean` (conditionals), `lean/Satex/Global.lean` (main theorem) and `lean/Satex/Examples.lean` (each main theorem on a small instance), imported from `lean/Satex.lean`.
 `lake build` succeeds (Lean 4.35.0, core only). No `sorry` in any file.
 `lean/Satex/Axioms.lean` checks with `#guard_msgs` that the main theorems use only `propext`, `Classical.choice` and `Quot.sound`. The build fails if that changes.
 
 ## The main theorem
 
-`satex_sound_and_terminating` (`lean/Satex/Global.lean`) has no hypothesis. The reader `read` and the run `OStep` are definitions.
+It is a theorem about the model in Lean. No proof ties the model to the Rust code (see `mapping.md`).
+It says nothing of the diagnostics SaTeX reports: γ does not see errors, messages or files written.
+
+`satex_sound_and_terminating` (`lean/Satex/Global.lean`) has no hypothesis beyond a start state γ covers. The reader `read` and the run `OStep` are definitions.
 
 The abstract run is over `Option GState`. `GState` is an `AState` with the pending prefixes, the `\afterassignment` token and `force_eof` pinned exactly (audit C15). `none` is `lost`: the named havoc, γ = every state.
 
@@ -59,7 +62,7 @@ Anything else gives `read = none` and the run goes to `lost`:
 The theorem says:
 
 1. every concrete run is covered by an `OStep` run, at most one abstract step per concrete step (`step_covered`, `ostep_covered`);
-2. the run reaches `lost` only where `read` answers `none`;
+2. the run reaches `lost` only where `read` answers `none` (true by the definition of `OStep`);
 3. with a budget at least the run's length, the budgeted run covers it without the cut (`budget_enough`, audit C14);
 4. with any budget the budgeted run covers it, has no infinite run and none longer than its budget;
 5. every abstract state has finitely many successors.
@@ -68,7 +71,9 @@ The statement is the same as before this round. What changed is `read`: it answe
 
 `step_covered` is the work: for each state `read` follows, every `Exec` rule (and every `Expand` rule) that could fire is either the one the reader models, with its result covered, or refuted by the head token's meaning, the prefixes, the mode or the group code.
 
-Counter-model check: `Read`, `Other` and `hsplit` are gone. `read` and `OStep` are fixed, so neither `Read := ⊥` nor `Other := Concrete.Step E` can be chosen. A reader that always answered `none` would make the theorem trivial. This one answers `none` only in the cases listed above, and `step_covered` must hold in all others.
+Counter-model check: `Read`, `Other` and `hsplit` are gone. `read` and `OStep` are fixed, so neither `Read := ⊥` nor `Other := Concrete.Step E` can be chosen. A reader that always answered `none` would make the theorem trivial, and the theorem itself does not exclude it. `lean/Satex/Examples.lean` does, for one program: it fails to build if `read` stops following it. The list above is prose, no theorem states it.
+
+The theorem speaks only of steps the concrete rules allow. A situation without a rule (the gaps listed in `Concrete.lean`) is a stuck run, and nothing is claimed about it. No theorem says that a state TeX can go on from has a step.
 
 What this does not say:
 
@@ -94,7 +99,7 @@ What this does not say:
 | summaries | `summaryHavoc_sound` (item 9 corrected: levels and save entries of written locations: P5 fixed) |
 | conditionals | `branch_sound` (item 6) takes the narrowing's soundness as hypothesis `hnarrow`. `\ifnum` over intervals discharges it: `narrow_sound` (`Itv.narrow`), `ifNumTest_sound`, `ifNumNarrow_sound`, `ifNum_branch_sound`. Other tests have no narrowing lemma. `compare_sound`, `astate_join_sound` (item 10, joinable states only) |
 | arguments | `scanDelim_sound` (item 7, over typed holes, digits and one-of tokens, delimiters across items: R2-1, R2-6), `dropAbs_sound` (leading tokens), `stripBraces_sound` (§ 400), `substitute_sound` (§ 390) |
-| loop head | `loopHead_post`, `loopHead_sound`, `loopHead_rounds` |
+| loop head | `loopHead_post`, `loopHead_sound` (both empty: no `join` meets their hypothesis `hj`), `loopRounds_le` |
 | global | `run_covered`, `run_covered_families`, `fam_covered` (generic), `budget_star`, `sound_and_terminating`; Mouth: `aint_sound`, `alit_γ`, `atoks_sound`, `acat_sound`, `ascan_sound`, `alineTok_sound`, `amouth_sound`, `amouth_not_drained`; Operands: `ameaning_sound`, `gnext_sound`, `gnext_not_drained`, `rtoken_sound`, `letRhs_sound`, `letOps_sound`, `abody_sound`, `defOps_sound`, `finish_sound`, `gdefine_sound`, `expand_head`, `xnext_sound`, `xnonblank_sound`, `adigits_sound`, `signs_plain`, `optSpace_sound`, `scanInt_sound`, `optEquals_sound`, `back_sound`, `acodeOk_sound`; Conds: `condRel_length`, `setLimitAt_top`, `apass_sound`, `askip_sound`, `askipFi_sound`; Global: `appendItem_γ`, `atopGroup_sound`, `unsaveAux_top`, `unsave_code`, `apopDone_sound`, `close_sound`, `step_covered`, `ostep_covered`, `budget_enough`, `satex_sound_and_terminating` (no hypothesis) |
 
 ## Audit (2026-11-04)
@@ -105,7 +110,7 @@ Every theorem was checked for hypotheses that never hold or assume the result.
 - `assign_local_sound` needed the level pinned. It now holds at any level.
 - `hloc` assumed local soundness of every step. It is now split: the effects of assignment and grouping are proven, and the reading and the other families are named hypotheses.
 - `budget_covers` needed one abstract step per concrete step. It now takes any abstract run per step and cuts it where the budget ends.
-- `loopHead_sound` takes `join`, `widen` and `summary` as parameters with hypotheses. None of the model's own transfers meets them. `hj` asks `join` to be an upper bound of any two states, but `AState.join` is sound only for joinable states (`astate_join_sound` needs `a.joinable b`). `hw` asks the same of `widen`, but `AVal.widen` is sound only in the word (`aval_widen_sound` needs `AValInWord`). `hs` asks the summary to be a post-fixpoint of the abstract body. A body that saves entries changes the save stack, so `summaryHavoc` meets `hs` only for bodies without local writes.
+- `loopHead_sound` takes `join`, `widen` and `summary` as parameters with hypotheses. No function at all meets them: `hj` is false for every `join` (`loopHead_join_impossible` in `Examples.lean`), because an abstract state fixes the number of input levels. So the theorem is empty as it stands, and loops have no soundness proof. `hj` asks `join` to be an upper bound of any two states, but `AState.join` is sound only for joinable states (`astate_join_sound` needs `a.joinable b`). `hw` asks the same of `widen`, but `AVal.widen` is sound only in the word (`aval_widen_sound` needs `AValInWord`). `hs` asks the summary to be a post-fixpoint of the abstract body. A body that saves entries changes the save stack, so `summaryHavoc` meets `hs` only for bodies without local writes.
 - `summaryHavoc_sound` covers runs whose steps keep the concrete footprint (`Footprint`). `Footprint` asks `s'.input = s.input`. The concrete model pushes a macro body without popping exhausted token lists (audit A43, § 390), so each pass of a `\loop`/`\iterate`-style body leaves one more level. For such loops the footprint fails and `summaryHavoc_sound` does not apply.
 - `γ` is not trivial anywhere. `AVal.top` and the cut state are the only states covering everything. `AState.γ` pins values, known levels, the save, conditional and input stacks, and the mode's kind (`s.mode.kind ∈ a.modes`). It does not pin the inner flag or the nest, `pending` (prefixes, the `\afterassignment` token), streams, fonts, outputs, `halted` or `fatal`.
 
@@ -149,6 +154,7 @@ Concrete.lean and Core.lean follow tex.web for audit C1–C13. Each changed rule
 
 ## Open
 
+- Definitions no theorem mentions: `havocRegs`, `havocAll`, `expandWith`, `scanUndelim`, `scanArgs`, `scanParams`, `callSummaryRust`, `dropErrors` and the `Ty` lattice. A mistake in one of them passes `lake build`. `DropSound` states what `dropErrors` needs, nobody proves it.
 - `read` beyond what it follows now: the rest of `ScanInt` (signs, constants, internal quantities), `ScanDimen`, `Internal`, `MatchParams` over `AInput`. Each one moves cases from `lost` into `step_covered`. The file tokenizer (`alineTok`), `RToken`, `LetRhs`, `OptEquals` and `ScanInt` for decimal digits and alphabetic constants are done (2026-11-18). Without them `scanDelim_sound` is not linked to `Expand.call`.
 - `scanUndelim_sound`: not proven. Fixed on the way: a hole of class `c` may hold only spaces, and a one-of's rest is its members' suffixes. Still open: a one-of member with an unbalanced `{` whose group ends in a later item (`groupBody` passes non-token items whole).
 - `expand_sound` (item 8): needs abstract `MatchParams` in `read` and `scanUndelim_sound`. It must also assume the restrictions of `expandWith`: a file on top of the input and a non-macro meaning leave the state unchanged, arguments are read from the top token list only (TeX reads across levels), and `#{` (`braceDelim`, §§ 473, 476) is ignored.

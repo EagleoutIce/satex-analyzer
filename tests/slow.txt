@@ -207,3 +207,8 @@ coldwarm::a_graph_does_not_depend_on_what_the_cache_holds
 coldwarm::a_limit_a_served_load_reached_is_named_once
 coldwarm::a_load_that_was_cut_leaves_the_same_doubt_built_and_served
 coldwarm::a_run_that_builds_the_kernel_keeps_the_vertex_cap
+# Run the Lean model: seconds where it is built, about eight minutes where it is not.
+lean::generated_cases_agree
+lean::shared_cases_agree
+lean::the_model_is_proved
+lean::the_type_lattice_agrees

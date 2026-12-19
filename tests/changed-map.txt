@@ -19,11 +19,12 @@ src/project/config.rs profiles:: format_flags::
 src/project/paths.rs  paths::
 src/analysis/machine/package_cache.rs package_cache:: cache_agreement:: cache_semantics::
 src/analysis/budget.rs budgets:: no_hang:: limits::
-src/analysis/roles.rs lsp:: completions:: rename::
+src/analysis/roles.rs lsp:: completions:: rename:: semantics_coverage::
 src/caches/*          package_cache:: cache_agreement:: cache_semantics:: document_cache:: distribution_guard::
 src/util/timing.rs    budgets::
 src/util/progress.rs  budgets::
-src/engine/builtins.rs primitives:: semantics:: tex_semantics:: engine::
+src/engine/builtins.rs primitives:: semantics:: tex_semantics:: engine:: semantics_coverage::
+semantics/*           semantics_coverage::
 src/engine/value.rs   semantics:: join:: termination:: monotonicity::
 src/engine/exec.rs    documents:: budgets:: termination:: no_hang:: semantics:: primitives::
 src/analysis/machine/* documents:: budgets:: termination:: no_hang:: monotonicity:: semantics:: join:: latex::

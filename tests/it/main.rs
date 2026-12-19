@@ -86,6 +86,7 @@ mod l3build;
 mod latex;
 mod layering;
 mod layout;
+mod lean;
 mod libraries;
 mod limits;
 mod links;

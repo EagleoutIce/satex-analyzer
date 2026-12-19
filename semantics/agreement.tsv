@@ -1,0 +1,171 @@
+# Small inputs the Lean model, the Rust engine and pdftex must agree on (tests/it/lean.rs, semantics/lean/test/Agree.lean).
+# Tab separated: kind, name, mark, then the kind's columns. `¶` is a line end. The mark is `=`, or `stops` where the
+# model has no transfer: Rust and pdftex are still compared, and the row fails once the model goes on.
+# lex: category codes set on top of INITEX's; the text of a file. Result: its tokens.
+lex	word-eats-spaces	=		\ab  c
+lex	symbol-keeps-space	=		\1 c
+lex	control-space	=		\  c
+lex	spaces-collapse	=		a   b
+lex	leading-spaces	=		   a¶  b
+lex	trailing-spaces	=		a   ¶b
+lex	blank-line-is-par	=		a¶¶b
+lex	line-of-spaces-is-par	=		a¶   ¶b
+lex	word-at-line-end	=		\ab¶c
+lex	symbol-at-line-end	=		\1¶c
+lex	comment-joins-lines	=		a% b¶  c
+lex	empty-file	=		
+lex	no-endline-char	=	endlinechar=-1	a¶¶b \ab¶c
+lex	escape-at-line-end	=	endlinechar=-1	a\¶b
+lex	escape-before-endline-char	=		a\¶b
+lex	endline-char-is-a-letter	=	endlinechar=65	a¶\b¶c
+lex	braces-and-specials	=	123=1 125=2 35=6 36=3 38=4 95=8	{#1}$&_
+lex	active-character	=	126=13	a~b\~~
+lex	ignored-character	=	64=9	a@b\a@b@@
+lex	letter-at	=	64=11	\a@b@
+lex	escape-slash	=	47=0 92=12	/ab\ab
+lex	letter-is-comment	=	66=14	aBc¶\aBc¶d
+lex	space-as-letter	=	32=11	a b  \a b
+lex	letter-as-space	=	66=10	aBBc\aBBc B¶B
+lex	end-of-line-code-drops-the-rest	=	66=5	aBc
+lex	endline-char-starts-a-name	=	66=0 endlinechar=66	a
+lex	invalid-character	=	66=15	aBc\aBc\B
+lex	caret-alone	=	94=7	a^b^
+lex	caret-letter-code	stops	94=7	a^^Ab
+lex	caret-hex-code	stops	94=7	^^41\^^41b
+# run: names to observe after a program, the program. Names: a control word's \meaning, countN, catcodeN, lccodeN, a parameter.
+run	local-undone	=	a	\def\a{x}{\def\a{y}}
+run	global-stays	=	a	\def\a{x}{\global\def\a{y}}
+run	gdef-stays	=	a	\def\a{x}{\gdef\a{y}}
+run	local-after-global	=	a	{\gdef\a{x}\def\a{y}}
+run	global-after-local	=	a	{\def\a{x}\gdef\a{y}}
+run	nested-groups	=	a count1	\count1=1 {\count1=2 \begingroup\global\count1=3 \count1=4 \endgroup\def\a{z}}
+run	write-in-open-groups	=	a count1	\def\a{x}\begingroup\def\a{y}{\count1=5 \def\a{z}}
+run	globaldefs-positive	=	a count1	\globaldefs=1 {\def\a{x}\count1=7 }
+run	globaldefs-negative	stops	a count1	{\globaldefs=-1 \global\def\a{x}\global\count1=7 }
+run	aftergroup	=	a	\def\a{x}\def\b{\def\a{z}}{\aftergroup\b\def\a{y}}
+run	aftergroup-order	=	a	\def\b{\def\a{b}}\def\c{\def\a{c}}{\aftergroup\b\aftergroup\c}
+run	afterassignment	=	a	\def\b{\def\a{x}}\afterassignment\b\count1=3 
+run	afterassignment-last-wins	=	a	\def\b{\def\a{b}}\def\c{\def\a{c}}\afterassignment\b\afterassignment\c\count1=3 
+run	macro-call	=	a	\def\b{\def\a{x}}\b
+run	body-is-not-expanded	=	a	\def\b{x}\def\a{\b{\b}}
+run	prefixes-in-meaning	=	a	\protected\long\def\a{x}
+run	let-copies	=	a b	\def\a{x}\let\b=\a\def\a{y}
+run	let-character	=	a b	\let\a=z\let\b= =
+run	let-undefined	=	a	\def\a{x}\let\a\undefined
+run	iftrue-else	=	a b	\iftrue\def\a{x}\else\def\b{y}\fi
+run	iffalse-else	=	a b	\iffalse\def\a{x}\else\def\b{y}\fi
+run	skips-nested-if	=	a b	\iffalse\iftrue\else\fi\def\a{x}\else\def\b{y}\fi
+run	skips-else-of-nested-if	=	a b	\iftrue\def\a{x}\else\iffalse\else\def\a{z}\fi\def\b{y}\fi
+run	fi-from-a-macro	=	a	\def\b{\fi}\iftrue\def\a{x}\b\def\a{y}
+run	fi-in-a-macro-is-not-skipped-to	=	a b	\def\b{\fi}\iffalse\b\def\a{x}\else\def\a{y}\fi
+run	group-across-fi	=	a	\def\a{x}\iftrue\begingroup\def\a{y}\fi\endgroup
+run	catcode-acts-on-next-line	=	a	\catcode66=14 ¶\def\a{xBy}¶z}
+run	catcode-ends-with-group	=	catcode66 a	{\catcode66=12 }\def\a{B}
+run	lccode	=	lccode65 lccode66	\lccode65=99 {\lccode66=100 }
+run	alphabetic-constant	=	count1 count2 count3	\count1=`A\count2=`\B \count3=`\%
+run	digits-end-at-a-space	=	count1 a	\count1=12 \def\a{x}
+run	digits-end-at-relax	=	count1 a	\count1=12\relax\def\a{x}
+run	digits-from-a-macro	stops	count1	\def\a{34}\count1=12\a\relax
+run	signs	stops	count1 count2	\count1=--5 \count2=+ - 7 
+run	octal-and-hex	stops	count1 count2	\count1='17 \count2="FF 
+run	register-as-number	stops	count1 count2	\count1=4 \count2=\count1 
+run	number-too-big	=	count1	\count1=2147483648 
+run	largest-number	=	count1	\count1=2147483647 
+run	advance	stops	count1	\count1=4 \advance\count1 by -6 
+run	ifnum	stops	a	\count1=3 \ifnum\count1>2 \def\a{x}\else\def\a{y}\fi
+run	ifx	stops	a	\def\b{x}\def\c{x}\ifx\b\c\def\a{x}\else\def\a{y}\fi
+run	ifcase	stops	a	\ifcase1 \def\a{x}\or\def\a{y}\else\def\a{z}\fi
+run	edef-expands	stops	a	\def\b{x}\edef\a{\b\noexpand\b}
+# args: prefix, parameter text, body, input. \r holds the body with the arguments, \s a dot and what is left of the input.
+args	two-tokens	=		#1#2	[#1|#2]	abc
+args	one-group	=		#1	[#1]	{ab}c
+args	nested-group-loses-one-pair	=		#1	[#1]	{{ab}}c
+args	spaces-skipped-undelimited	=		#1#2	[#1|#2]	a b c
+args	empty-group	=		#1	[#1]	{}c
+args	delimited	=		#1.	[#1]	ab.c
+args	delimited-empty	=		#1.	[#1]	.c
+args	delimited-keeps-spaces	=		#1.	[#1]	a b .c
+args	delimiter-in-braces-hides	=		#1.	[#1]	{a.b}.c
+args	braces-around-all-go	=		#1.	[#1]	{ab}.c
+args	two-groups-stay	=		#1.	[#1]	{a}{b}.c
+args	group-after-space-stays	=		#1#2.	[#1|#2]	x {a}.c
+args	mixed	=		#1#2.#3	[#1|#2|#3]	ab{c}.{de}f
+args	long-delimiter-overlaps	=		#1aab	[#1]	xaaabc
+args	leading-delimiter	=		a#1b	[#1]	axbc
+args	leading-delimiter-differs	=		a#1b	[#1]	cxbc
+args	name-as-delimiter	=		#1\x	[#1]	ab\x c
+args	space-as-delimiter	=		#1 #2.	[#1|#2]	ab cd.e
+args	brace-as-delimiter	=		#1#	[#1]	ab{c}d
+args	only-brace	=		#	[]	{c}d
+args	argument-used-twice	=		#1#2	#2#1#2	{a}{bc}d
+args	par-ends-a-short-argument	=		#1.	[#1]	a\par b.c
+args	par-in-a-long-argument	=	\long	#1.	[#1]	a\par b.c
+args	par-alone-undelimited	=		#1	[#1]	\par b
+args	no-delimiter	=		#1.	[#1]	ab
+args	takes-the-stop	=		#1#2	[#1|#2]	a
+# num: operation, left, right. Intervals are lo..hi, sets are separated by commas.
+num	join-apart	=	join	1..2	5..9
+num	join-inside	=	join	1..9	3..4
+num	widen-up	=	widen	0..3	0..4
+num	widen-down	=	widen	0..3	-1..3
+num	widen-inside	=	widen	0..3	1..2
+num	widen-both	=	widen	0..3	-1..4
+num	le-inside	=	le	1..2	0..3
+num	le-over	=	le	0..3	1..2
+num	full-count	=	full	count	
+num	full-dimen	=	full	dimen	
+num	compare-lt-apart	=	compare <	1..2	3..4
+num	compare-lt-touch	=	compare <	1..2	2..4
+num	compare-lt-swap	=	compare <	3..4	1..3
+num	compare-lt-point	=	compare <	2..2	2..2
+num	compare-gt-apart	=	compare >	1..2	3..4
+num	compare-gt-touch	=	compare >	1..2	2..4
+num	compare-gt-swap	=	compare >	3..4	1..3
+num	compare-gt-point	=	compare >	2..2	2..2
+num	compare-eq-apart	=	compare =	1..2	3..4
+num	compare-eq-touch	=	compare =	1..2	2..4
+num	compare-eq-swap	=	compare =	3..4	1..3
+num	compare-eq-point	=	compare =	2..2	2..2
+num	narrow-lt-true	=	narrow < true	1..5	5
+num	narrow-lt-true-point	=	narrow < true	5..5	5
+num	narrow-lt-false	=	narrow < false	1..5	5
+num	narrow-lt-false-point	=	narrow < false	5..5	5
+num	narrow-gt-true	=	narrow > true	1..5	5
+num	narrow-gt-true-point	=	narrow > true	5..5	5
+num	narrow-gt-false	=	narrow > false	1..5	5
+num	narrow-gt-false-point	=	narrow > false	5..5	5
+num	narrow-eq-true	=	narrow = true	1..5	5
+num	narrow-eq-true-point	=	narrow = true	5..5	5
+num	narrow-eq-false	=	narrow = false	1..5	5
+num	narrow-eq-false-point	=	narrow = false	5..5	5
+num	set-keeps-exact-values	=	set-join	1,3,5	7,9
+num	set-of-exact-values-full	=	set-join	1,3,5,7,9,11,13,15	17
+num	set-of-intervals-full	=	set-join	1..2,5..6,9..10	13..14,20..21
+num	set-joins-interval	=	set-join	1,5	8..9
+num	set-same-value	=	set-join	1,3	3
+num	set-touching	=	set-join	1..3	4..6
+num	set-widen-one	=	set-widen	1	2
+num	set-widen-stays	=	set-widen	1..4	2..3
+num	glue-hull	=	glue-join	1,2,0,3,1	4,2,1,0,1
+# class: operation, left, right. Letters as TextClass spells them. `of`: the class of one character and its category code.
+class	hex-survives	=	union	dlh	d
+class	hex-lost	=	union	lh	l
+class	hex-with-names	=	union	lh	c
+class	space-and-hex	=	union	_	loh
+class	le-digits-number	=	le	d	ds
+class	le-hex-letters	=	le	lh	l
+class	le-letters-hex	=	le	l	lh
+class	of-digit	=	of	53	12
+class	of-minus	=	of	45	12
+class	of-comma	=	of	44	12
+class	of-slash	=	of	47	12
+class	of-hex-letter	=	of	97	11
+class	of-letter	=	of	103	11
+class	of-hex-other	=	of	65	12
+class	of-brace	=	of	123	1
+class	of-end-brace	=	of	125	2
+class	of-space	=	of	32	10
+class	of-hash	=	of	35	6
+class	of-math-digit	=	of	53	3
+# limits: the bounds the model names, by their names in satex.yaml.
+limits	defaults	=

@@ -733,10 +733,13 @@ up instead.
 
 ## 14. Where `satex` is not exact
 
-The semantics above are followed exactly. Where a real run's answer cannot be
-known, `satex` **over-approximates**: it takes every outcome that the engine
-could take, so that nothing real is missed. It never picks one outcome to move
-on in silence, and it never invents a meaning. Where an over-approximation
+The semantics above are what `satex` is built to follow. Tests check the Rust
+code against them, no proof does: the [Lean model](semantics/PROOF-STATUS.md)
+proves a part of the rules and domains, and it does not read the Rust. Where a
+real run's answer cannot be known, `satex` **over-approximates**: it takes every outcome that the engine
+could take. The aim is that nothing real is missed. By design it neither picks
+one outcome in silence nor invents a meaning. Known departures are listed in
+[mapping.md](semantics/mapping.md). Where an over-approximation
 would be useless (where floats land, positions on the page), a named
 assumption (`analysis.assume_*`) takes its place. It is reported where it is
 made, and the findings after it say they rest on it
@@ -1046,8 +1049,10 @@ an optional fallback, off by default.
 
 ## 15. Caches
 
-A cache never changes an answer: a run that starts from one reports exactly
-what the run that wrote it did.
+A cache must not change an answer: a run that starts from one reports
+what the run that wrote it did. The model proves this only for a replay whose
+recorded reads and writes are complete (`replay_eq`). That the Rust records all
+of them is tested, not proven.
 
 * The **kernel cache** holds the meanings and catcodes [`latex.ltx`][latex.ltx] leaves. It
   is keyed on the installation, the engine, the preloaded format and the

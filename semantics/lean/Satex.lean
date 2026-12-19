@@ -4,4 +4,5 @@ import Satex.Concrete
 import Satex.Abstract
 import Satex.Soundness
 import Satex.Global
+import Satex.Examples
 import Satex.Axioms

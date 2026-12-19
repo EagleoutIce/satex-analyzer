@@ -374,7 +374,7 @@ Where SaTeX is weaker:
 
 - **Problem.** "Sound" is a claim about every document, and tests cover only some.
 - **Usual approach.** Tests and comparison with the engine.
-- **SaTeX.** Both of those, and a Lean model of the concrete rules and the abstract domains with a soundness theorem under named hypotheses.
+- **SaTeX.** Both of those, and a Lean model of a part of the rules and domains with a soundness theorem. Tests compare the Rust code with the model.
 - **Cost.** The model states what SaTeX computes. It does not check the Rust code.
 - **More.** [The Lean model](formal-semantics.md).
 

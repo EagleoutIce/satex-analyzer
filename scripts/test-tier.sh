@@ -228,6 +228,8 @@ rc=0
 # What failed or did not finish stays in last-failed.txt; the rest of this run's tests leave it.
 mkdir -p target/scratch
 { comm -23 <(echo "$prev") <(echo "$set_" | sort); echo "$failed"; echo "$unfinished"; } | grep . | sort -u >"$lastfile" || : >"$lastfile"
+# What a test could not check, such as lean:: without Lean: it passed, and says so past libtest's capture.
+cat "$out"/*/*.log | grep -o 'SKIPPED .*' | sort -u || true
 for t in $failed; do sed -n "/^---- $t stdout ----\$/,/^\(---- \|failures:\$\)/p" "$out"/*/*.log | sed '$d'; done
 echo "$(grep -c ' ok' "$out/results" || true) passed, $(echo -n "$failed" | grep -c . || true) failed, $(echo -n "$unfinished" | grep -c . || true) unfinished of $(echo "$set_" | wc -l) ($tier, $shards shards x $threads threads, $(($(date +%s) - start)) s)"
 [ -z "$failed" ] || { echo "FAILED:"; echo "$failed" | sed 's/^/  /'; rc=1; }
@@ -243,10 +245,11 @@ if [ -s "$out/timed" ]; then
     mv "$out/local" "$local_times"
 fi
 if [ "$tier" = measure ]; then
-    # This run's seconds, then the old ones of tests it did not run.
+    # This run's seconds, then the old ones of tests it did not run. lean:: stays slow:
+    # seconds here, eight minutes where the model is not built yet.
     sed -nE 's/^test (\S+) \.\.\. \S+ <([0-9.]+)s>$/\2 \1/p' "$out/results" >"$out/new"
     { cat "$out/new"; join -v2 -1 2 -2 2 -o 2.1,2.2 <(sort -k2 "$out/new") <(sort -k2,2 tests/times.txt 2>/dev/null); } | sort -k2 >tests/times.txt
-    awk -v s="${SLOW_SECONDS:-20}" '$1 >= s {print $2}' tests/times.txt | sort >tests/slow.txt
+    awk -v s="${SLOW_SECONDS:-20}" '$1 >= s || $2 ~ /^lean::/ {print $2}' tests/times.txt | sort >tests/slow.txt
     echo "tests/times.txt: $(wc -l <tests/times.txt) tests, tests/slow.txt: $(wc -l <tests/slow.txt)"
 fi
 [ -n "${KEEP:-}" ] && echo "logs: $out" || rm -rf "$out"

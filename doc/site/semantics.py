@@ -8,7 +8,7 @@ import html, json, re, subprocess, sys
 from pathlib import Path
 from urllib.parse import quote
 
-LEAN = ["Core", "Concrete", "Abstract", "Global", "Mouth", "Operands", "Conds", "Soundness"]
+LEAN = ["Core", "Concrete", "Abstract", "Global", "Mouth", "Operands", "Conds", "Soundness", "Examples"]
 KEYWORDS = set("""def theorem lemma inductive structure abbrev instance class opaque axiom example namespace end section open in
 where deriving with fun match if then else let have show from by do return at using mutual variable universe private protected
 partial unsafe noncomputable attribute macro syntax notation infix infixl infixr prefix postfix set_option import export termination_by
