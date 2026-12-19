@@ -7,6 +7,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Keys in the PDF.** The arrow keys got stuck at `\%` and other escaped characters, and dragged nodes with an `inner sep` or a minimum size landed in the wrong place. [`b78fbfd`](https://github.com/EagleoutIce/satex-analyzer/commit/b78fbfd)
+- `fix` **Files.** A renamed file kept its old name in some commands, a deleted example file came back on reload, and a running build could not be stopped. [`b78fbfd`](https://github.com/EagleoutIce/satex-analyzer/commit/b78fbfd)
 - `fix` **Build results.** An older PDF shown after a failed build was not marked as old, and a finished PDF build could hang for minutes. [`58d7e08`](https://github.com/EagleoutIce/satex-analyzer/commit/58d7e08) [`2393998`](https://github.com/EagleoutIce/satex-analyzer/commit/2393998)
 - `fix` **Image dialog.** It lost small values like `scale=0.004`, reordered options, widened the crop frame and wrote invalid sizes. [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833) [`fb8f922`](https://github.com/EagleoutIce/satex-analyzer/commit/fb8f922)
 - `fix` **Frame menu.** "Compile only this frame" was listed twice, and two entries read "Edit new tree…" and "Edit compile only frame 3…". [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833)
@@ -26,6 +28,10 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Formats after an update.** A prepared format of another TeX Live version made `satex compile` end without a PDF. [`1bdd38b`](https://github.com/EagleoutIce/satex-analyzer/commit/1bdd38b)
+- `fix` **Piped documents.** `satex lint -f -` missed errors that the same text gave as a file. [`5d8aff4`](https://github.com/EagleoutIce/satex-analyzer/commit/5d8aff4)
+- `fix` **Number errors.** Register numbers, category codes and character codes out of their range were not reported. [`5bfff68`](https://github.com/EagleoutIce/satex-analyzer/commit/5bfff68)
+- `fix` **Package hints.** The fix for an unknown command could offer an old copy of a package or one that does not accept the options used. [`dd35af8`](https://github.com/EagleoutIce/satex-analyzer/commit/dd35af8)
 - `fix` **Empty queries.** `satex query` and `satex trace` printed nothing at all when they found nothing. [`a0abf12`](https://github.com/EagleoutIce/satex-analyzer/commit/a0abf12)
 - `fix` **Silent failures.** `satex install --format json` and `satex lint --output` exited 0 on a failed write, and `satex install` accepted unknown names. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `fix` **Threads.** `--threads 0` meant one thread instead of as many as fit. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
@@ -40,6 +46,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Editors
 
+- `fix` **Findings after an edit.** An edit in an included file left old findings in the open main file, and spaces before the first command left a finding at its old place. [`044d027`](https://github.com/EagleoutIce/satex-analyzer/commit/044d027)
 - `fix` **Jumps in packages.** A jump from an opened package or `latex.ltx` found nothing at first, or took minutes. [`759c4f6`](https://github.com/EagleoutIce/satex-analyzer/commit/759c4f6)
 - `fix` **ConTeXt hover.** Commands were explained as LaTeX's. [`514ba79`](https://github.com/EagleoutIce/satex-analyzer/commit/514ba79)
 - `fix` **Umlauts and emoji.** Links, color swatches and completions were shifted on lines with umlauts or emoji. [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
