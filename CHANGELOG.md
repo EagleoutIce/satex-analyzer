@@ -50,6 +50,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Threads.** `--threads 0` meant one thread instead of as many as fit. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `fix` **Zsh completion.** `satex completions install` ignored `ZDOTDIR`. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `feat` **Option typos.** An unknown `--set` option names the nearest one. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `feat` **Shorter output.** The output no longer explains which `satex` command to run next. [`b9643b5`](https://github.com/EagleoutIce/satex-analyzer/commit/b9643b5)
 - `feat` **Summary environment.** `satex summary --format json` contains the environment. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 
 ### Editors
