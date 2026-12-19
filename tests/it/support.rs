@@ -436,7 +436,27 @@ pub fn seed_kernel_in(cfg: &Config, project: &Path) {
         let name = p.file_name().unwrap_or_default().to_string_lossy();
         name.starts_with("format-") && name.ends_with(".postcard") && own.is_some() && interpreter(p) == own
     });
-    for from in file.iter().cloned().chain(others) {
+    link_kernels(file.iter().cloned().chain(others), &dir);
+}
+
+/// The directory `dir` as a cache of a test's own for the `satex` binary: the suite's kernels
+/// ([`warm_suite_kernel`]) and nothing else, so packages and documents start cold. A test whose
+/// point is the kernel's build starts on an empty directory instead.
+pub fn own_cache(dir: PathBuf) -> PathBuf {
+    warm_suite_kernel();
+    std::fs::create_dir_all(&dir).expect("a cache directory");
+    let kernel = |p: &PathBuf| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        name.starts_with("format-") && name.ends_with(".postcard")
+    };
+    let shared = std::fs::read_dir(test_cache()).into_iter().flatten().flatten().map(|e| e.path()).filter(kernel);
+    link_kernels(shared, &dir);
+    dir
+}
+
+/// Links the cache files `files` into `dir`, those it lacks.
+fn link_kernels(files: impl Iterator<Item = PathBuf>, dir: &Path) {
+    for from in files {
         let to = dir.join(from.file_name().expect("a cache file's name"));
         #[cfg(unix)]
         let linked = |from: &Path, to: &Path| std::os::unix::fs::symlink(from, to).is_ok();

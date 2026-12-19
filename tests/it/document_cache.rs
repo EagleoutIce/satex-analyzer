@@ -951,12 +951,13 @@ fn a_served_edit_of_a_comment_reports_what_a_fresh_run_does() {
         return;
     }
     let dir = project("comment-report");
+    let cache = crate::support::own_cache(dir.join("cache"));
     let doc = dir.join("doc.tex");
     let text =
         |note: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\nBody. % {note}\n\\end{{document}}\n");
     let lint = |extra: &[&str]| {
         let out = crate::support::satex()
-            .env("SATEX_CACHE", dir.join("cache"))
+            .env("SATEX_CACHE", &cache)
             .args(["-v", "-f", "doc.tex", "lint", "--format", "json"])
             .args(extra)
             .current_dir(&dir)
@@ -1021,7 +1022,7 @@ fn a_suppression_edited_inside_a_comment_moves_the_findings_of_a_served_run() {
         return;
     }
     let dir = project("suppress");
-    let cache = dir.join("cache");
+    let cache = crate::support::own_cache(dir.join("cache"));
     let main = "\\documentclass{article}\n\\usepackage{xcolor} % note\n\\input{pre}\n\\begin{document}\nBody.\n\\end{document}\n";
     let base = [("main.tex", main.to_string()), ("pre.tex", "\\usepackage{graphicx} % note\n".to_string())];
     step(&dir, &cache, "cold", &borrowed(&base), false);
@@ -1050,7 +1051,7 @@ fn an_edit_behind_a_percent_the_run_read_as_text_makes_a_run() {
         return;
     }
     let dir = project("percent");
-    let cache = dir.join("cache");
+    let cache = crate::support::own_cache(dir.join("cache"));
     let main = "\\documentclass{article}\n\\usepackage{url,listings}\n\\begin{document}\n\
         \\begin{verbatim}\nraw % one\n\\end{verbatim}\n\\url{a%20b}\n\\lstinputlisting{code.c}\n\
         \\input{twice}\n{\\catcode`\\%=12 \\input{twice}}\n\\end{document}\n";
@@ -1084,7 +1085,7 @@ fn a_comment_that_changes_the_digits_of_a_files_size_makes_a_run() {
         return;
     }
     let dir = project("size");
-    let cache = dir.join("cache");
+    let cache = crate::support::own_cache(dir.join("cache"));
     let main = "\\documentclass{article}\n\\begin{document}\n\\edef\\size{\\pdffilesize{part.tex}}\\input{part}\n\\end{document}\n";
     let part = |pad: usize| format!("Part. % {}\n", "x".repeat(pad));
     // 999 bytes: "Part. % " is 8, the line end 1.
@@ -1110,7 +1111,7 @@ fn the_findings_come_before_the_checkpoints_are_written() {
     let dir = crate::support::tmp_root().join("document-cache-findings-first");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let cache = dir.join("cache");
+    let cache = crate::support::own_cache(dir.join("cache"));
     let text = "\\documentclass{article}\n\\begin{document}\nA word to change in a paragraph.\n\n\\undefined\n\\end{document}\n";
     let main = dir.join("main.tex");
     let run = || {

@@ -2490,11 +2490,12 @@ fn a_package_that_reads_a_build_file_is_served_in_every_run() {
                 \\newwrite\\noteout\\immediate\\openout\\noteout=\\jobname.nts\n\
                 \\immediate\\write\\noteout{a}\\immediate\\closeout\\noteout\n\\end{document}\n";
     std::fs::write(dir.join("main.tex"), text).unwrap();
+    let cache = crate::support::own_cache(dir.join("cache"));
     let lint = || {
         let out = crate::support::satex()
             .args(["lint", "-vv", "--set", "limits.seconds=0", "--set", "cache.document=false", "-f"])
             .arg(dir.join("main.tex"))
-            .env("SATEX_CACHE", dir.join("cache"))
+            .env("SATEX_CACHE", &cache)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stderr).into_owned()
