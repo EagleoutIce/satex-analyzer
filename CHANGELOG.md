@@ -7,7 +7,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
-- `fix` **Build results.** A failed build showed an older PDF as its result, and a finished PDF build could hang for minutes. [`58d7e08`](https://github.com/EagleoutIce/satex-analyzer/commit/58d7e08) [`2393998`](https://github.com/EagleoutIce/satex-analyzer/commit/2393998)
+- `fix` **Build results.** An older PDF shown after a failed build was not marked as old, and a finished PDF build could hang for minutes. [`58d7e08`](https://github.com/EagleoutIce/satex-analyzer/commit/58d7e08) [`2393998`](https://github.com/EagleoutIce/satex-analyzer/commit/2393998)
 - `fix` **Image dialog.** It lost small values like `scale=0.004`, reordered options, widened the crop frame and wrote invalid sizes. [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833) [`fb8f922`](https://github.com/EagleoutIce/satex-analyzer/commit/fb8f922)
 - `fix` **Frame menu.** "Compile only this frame" was listed twice, and two entries read "Edit new tree…" and "Edit compile only frame 3…". [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833)
 - `fix` **Console.** Typing `constructor` raised an error, `compile`, `new`, `updates` and `gui` were offered, and `satex cache build` was explained as `satex build`. [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f)
