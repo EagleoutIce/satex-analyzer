@@ -6019,8 +6019,6 @@ fn field_of<'a>(record: &'a Value, name: &str) -> &'a Value {
 
 const GLOSSARY: &str = "\\documentclass{article}\n\\usepackage{glossaries}\n\\newglossaryentry{graph}{name={graph},description={a set of nodes and edges},plural={graphs}}\n\\newglossaryentry{tree}{name=tree,description={a connected acyclic graph}}\n\\newacronym{cfg}{CFG}{control flow graph}\n\\begin{document}\nA \\gls{graph} and \\glspl{graph}, a \\gls{cfg}.\n\\end{document}\n";
 
-/// The glossary manager: every declared key with its fields, uses and the run's stored forms;
-/// editing a field writes the call, a new entry is made like the document's, deleting refuses
 /// Intuition: a key-value family a document sets up (`\pgfkeys{/demo/.cd, width/.initial=2cm}`)
 /// is an option path for the key tools, no glossary entry. Pins the glossary manager that listed
 /// `/demo` as an unused entry and offered to edit its `.code` handlers (2026-12-17).
@@ -6037,6 +6035,23 @@ fn a_key_family_is_no_glossary_entry() {
     assert!(text.contains("graph") && !text.contains("/demo"), "{text}");
 }
 
+/// Intuition: TikZ nodes and libraries are names the document declares, but no list of terms. Pins the
+/// "Edit glossary" icon beside every `\\node` line and the manager listing `alpha` and `positioning` (2026-12-19).
+#[test]
+fn tikz_nodes_are_no_glossary_entries() {
+    let doc = "\\documentclass{article}\n\\usepackage{tikz}\n\\usetikzlibrary{positioning}\n\\usepackage{glossaries}\n\\makeglossaries\n\
+               \\newglossaryentry{graph}{name={graph},description={a set of nodes}}\n\\newacronym{cfg}{CFG}{control flow graph}\n\
+               \\begin{document}\n\\gls{graph}\n\\begin{tikzpicture}\n\\node[draw] (alpha) at (0,0) {Alpha};\n\
+               \\end{tikzpicture}\n\\end{document}\n";
+    let (mut server, uri, _dir) = open_set("tikz-keys", doc, &[]);
+    let _ = at(&mut server, &uri, "textDocument/hover", 8, 2);
+    let text = manager(&mut server, &uri, "glossary").to_string();
+    assert!(text.contains("graph") && text.contains("cfg"), "{text}");
+    assert!(!text.contains("alpha") && !text.contains("positioning"), "{text}");
+}
+
+/// The glossary manager: every declared key with its fields, uses and the run's stored forms;
+/// editing a field writes the call, a new entry is made like the document's, deleting refuses
 /// while used and replacing the uses first moves them.
 #[test]
 fn glossary_manager_round_trips() {

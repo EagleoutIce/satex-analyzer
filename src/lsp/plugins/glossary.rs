@@ -131,6 +131,8 @@ fn entries(cx: &Cx) -> Vec<Entry> {
         .chain(cx.analysis.facts.colors.iter().map(|c| c.name.as_str()))
         .collect();
     let mut out: Vec<Entry> = Vec::new();
+    // commands seen here whose key is no entry of a list
+    let mut other: Vec<String> = Vec::new();
     for o in occ.iter().filter(|o| o.kind == OccKind::Key && !databases.contains(&o.key.as_str())) {
         if out.iter().any(|e| e.key == o.key) {
             continue;
@@ -141,11 +143,21 @@ fn entries(cx: &Cx) -> Vec<Entry> {
             continue;
         }
         let here = super::byte_of(cx, o.span).and_then(|at| Some((at, call_at(text, at)?)));
+        // an entry is its key in a group and what it stands for in others: a TikZ node's `(a)` or the
+        // one group of `\usetikzlibrary{calc}` is no entry
+        if let Some((_, (_, groups, _))) = &here {
+            let keyed = |g: &super::Group| g.open == '{' && text[g.inner.clone()].trim() == o.key;
+            if !(groups.iter().any(keyed) && groups.iter().any(|g| g.open == '{' && !keyed(g))) {
+                other.push(head);
+                continue;
+            }
+        }
         let file = &cx.analysis.files[usize::from(o.span.file)].path;
         let elsewhere = here.is_none().then(|| (file.clone(), o.span.line));
         let (at, (_, groups, end)) = here.unwrap_or((0, (0, Vec::new(), 0)));
         out.push(Entry { key: o.key.clone(), head, at, end, groups, elsewhere, span: o.span, uses: Vec::new() });
     }
+    out.retain(|e| e.elsewhere.is_none() || !other.contains(&e.head));
     for o in occ.iter().filter(|o| o.kind == OccKind::KeyUse) {
         let Some(e) = out.iter_mut().find(|e| e.key == o.key) else { continue };
         let range = super::byte_of(cx, o.span).and_then(|at| key_in(text, at, &o.key));
