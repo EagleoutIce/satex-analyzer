@@ -45,17 +45,8 @@ impl<'a> Machine<'a> {
         if command && !self.call_recs.is_empty() && calls::is_text(&token) {
             self.end_calls_at_text(token);
         }
-        // A command the main loop takes from a file is read on no call's
-        // behalf, also in a file an expansion still running opened (`\input`).
-        // A package's lines, and the library files they read, stay their load's.
-        let input = |m: &mut Self, file: FileId| {
-            m.own_file(file) && !m.out.files.get(usize::from(file)).is_some_and(|f| f.kind.is_package())
-        };
-        if command
-            && self.last_file == Some(token.span.file)
-            && (self.within.is_empty() || input(self, token.span.file))
-        {
-            self.out.graph.set_reader(None);
+        if command {
+            self.leave_reader(token.span);
         }
         if self.last_file == Some(token.span.file) && token.cs().is_none() && self.own_file(token.span.file) {
             self.typed_at = Some(token.span);
@@ -175,6 +166,19 @@ impl<'a> Machine<'a> {
             _ => self.do_character(token),
         }
         true
+    }
+
+    /// A command the main loop takes from a file is read on no call's behalf, also in a file an
+    /// expansion still running opened (`\input`). A package's lines, and the library files they
+    /// read, stay their load's.
+    pub(super) fn leave_reader(&mut self, at: Span) {
+        if self.last_file == Some(at.file)
+            && (self.within.is_empty()
+                || self.own_file(at.file)
+                    && !self.out.files.get(usize::from(at.file)).is_some_and(|f| f.kind.is_package()))
+        {
+            self.out.graph.set_reader(None);
+        }
     }
 
     /// A character token that is not typeset material: the ones that open and

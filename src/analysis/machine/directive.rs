@@ -166,7 +166,7 @@ impl Machine<'_> {
     }
 
     /// Restores the settings of each group that a `%\satex@configure` changed and that has ended.
-    fn restore_settings(&mut self) {
+    pub(super) fn restore_settings(&mut self) {
         while let Some((depth, ..)) = self.settings_scopes.last()
             && self.env.depth() < *depth
         {

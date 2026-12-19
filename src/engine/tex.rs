@@ -2463,6 +2463,56 @@ impl Mouth {
         Some(Looked { file: self.file, from: self.pos, end, state, sym })
     }
 
+    /// Whether `n` undelimited arguments (tex.web § 391) lie plain behind the name `l` found, whole in
+    /// its line, each name in them one that `plain` takes or one never met. Reads no token.
+    pub fn holds_arguments(
+        &self,
+        l: Looked,
+        n: u8,
+        cats: &CatcodeTable,
+        it: &Interner,
+        plain: impl Fn(Sym) -> bool,
+    ) -> bool {
+        let mut at = l.end;
+        // The category of the character at `at`, where the mouth gives it as it stands.
+        let cat = |at: usize| {
+            let c = self.src.get(at).copied().filter(|c| (' '..Self::PRIVATE).contains(c))?;
+            Some(cats.get(c)).filter(|c| *c != Catcode::Sup && !self.line_ends_at(at))
+        };
+        let name = |at: &mut usize| {
+            let from = *at + 1;
+            *at = from + 1;
+            if cat(from)? == Catcode::Letter {
+                while cat(*at)? == Catcode::Letter {
+                    *at += 1;
+                }
+            }
+            let name: smallvec::SmallVec<[u8; 64]> =
+                self.src[from..*at].iter().flat_map(|c| c.to_string().into_bytes()).collect();
+            it.lookup(std::str::from_utf8(&name).ok()?).is_none_or(&plain).then_some(())
+        };
+        let mut argument = || {
+            while cat(at)? == Catcode::Space {
+                at += 1;
+            }
+            let mut depth = 0u32;
+            loop {
+                match cat(at)? {
+                    Catcode::Escape => name(&mut at)?,
+                    Catcode::Begin => (depth, at) = (depth + 1, at + 1),
+                    Catcode::End => (depth, at) = (depth.checked_sub(1)?, at + 1),
+                    Catcode::Letter | Catcode::Other => at += 1,
+                    Catcode::Space | Catcode::Math | Catcode::Tab | Catcode::Sub if depth > 0 => at += 1,
+                    _ => return None,
+                }
+                if depth == 0 {
+                    return Some(());
+                }
+            }
+        };
+        (0..n).all(|_| argument().is_some())
+    }
+
     /// Reads the control sequence [`Mouth::looked`] found here, as [`Mouth::next_with`] would.
     pub fn take_looked(&mut self, l: Looked, end_line: EndLineChar) -> Option<Token> {
         if (l.file, l.from) != (self.file, self.pos) {

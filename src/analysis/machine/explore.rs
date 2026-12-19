@@ -1061,7 +1061,7 @@ impl Machine<'_> {
             matches!(f, Frame::File { mouth, .. } if mouth.quiet_line_mark(&self.catcodes).is_none())
                 && self.checkpoints.quiet()
         };
-        let on = match self.input.last() {
+        let on = match self.input.iter().rev().find(|f| !super::read_out(f)) {
             Some(f @ Frame::File { .. }) => in_line(f),
             _ => {
                 self.input.iter().rev().find_map(|f| match left(f) {
@@ -1117,7 +1117,7 @@ impl Machine<'_> {
         self.trim_raised(from);
         let going = match self.fast_lone() {
             true => true,
-            false if self.certain_head() => self.command(),
+            false if self.certain_head() => self.typed_call() || self.command(),
             false => {
                 self.raise_run(false);
                 self.replayable = replayable;
@@ -4562,8 +4562,8 @@ impl Machine<'_> {
         let typed = matches!(self.input.last(), Some(Frame::File { mouth, .. })
             if mouth.types_next(&self.catcodes) && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL));
         // A command typed in a file: only its head is looked at, and the read that follows takes it.
-        let looked = match self.input.last() {
-            Some(Frame::File { mouth, .. })
+        let looked = match self.file_ahead() {
+            Some(mouth)
                 if !typed
                     && self.cfg.fast
                     && self.catcodes.all_known()
@@ -4579,6 +4579,7 @@ impl Machine<'_> {
             _ => None,
         };
         self.looked.set(looked);
+        let found = looked;
         let looked = looked.map(|l| Token::new(Tok::Cs(l.sym), Span::default()));
         let head = top.map(|t| t[0]).or(looked).or_else(|| if typed { None } else { self.token_ahead() });
         if let Some(s) = head.and_then(|t| t.cs())
@@ -4608,8 +4609,8 @@ impl Machine<'_> {
         if typed {
             return true;
         }
-        if let Some(t) = looked {
-            return self.certain_list(&[t]);
+        if let (Some(t), Some(l)) = (looked, found) {
+            return self.certain_list(&[t]) || self.certain_typed(l);
         }
         // Most heads and their operands stand in the list on top: a copy across frames only where
         // the top list ends before an operand that needs reading (a call whose arguments follow it).
@@ -4624,6 +4625,43 @@ impl Machine<'_> {
         let mut ahead = smallvec::SmallVec::new();
         self.tokens_ahead(&mut ahead);
         self.certain_list(&ahead)
+    }
+
+    /// The file the next command is read from, through the lists read out above it: those go with
+    /// its read ([`Machine::take_token`]), not before, as a command that parts starts in front of it.
+    fn file_ahead(&self) -> Option<&crate::engine::tex::Mouth> {
+        self.input.iter().rev().find_map(|f| match f {
+            Frame::File { mouth, .. } => Some(Some(&**mouth)),
+            Frame::Tokens { expanding, .. }
+                if super::read_out(f)
+                    && *expanding != Some(self.pseudo_file)
+                    && *expanding != Some(self.output_sym) =>
+            {
+                None
+            }
+            Frame::Returned(back) if back.is_empty() => None,
+            _ => Some(None),
+        })?
+    }
+
+    /// Whether the call typed in a file that `l` found reads undelimited arguments that lie whole in
+    /// its line, by their characters: what [`Machine::certain_call`] asks of tokens in a list.
+    fn certain_typed(&self, l: crate::engine::tex::Looked) -> bool {
+        let Some(Meaning::Macro(m)) = self.certain_meaning(l.sym) else { return false };
+        let Some(mouth) = self.file_ahead() else { return false };
+        let plain = |s: Sym| {
+            (m.long || s != self.par)
+                && !self.out.interner.own(s)
+                && self
+                    .env
+                    .peek(s.0)
+                    .is_none_or(|b| b.certain && b.may.is_none() && !matches!(&b.meaning, Meaning::Macro(d) if d.outer))
+        };
+        m.arg_spec.is_none()
+            && !m.parameter_text.brace_end
+            && m.parameter_text.items.iter().all(|i| matches!(i, ParamItem::Param(..)))
+            && !self.call_hooked(l.sym, m)
+            && mouth.holds_arguments(l, m.parameter_text.arity, &self.catcodes, &self.out.interner, plain)
     }
 
     /// Whether the head of `ahead` reads operands after it: a command [`Machine::certain_list`] may

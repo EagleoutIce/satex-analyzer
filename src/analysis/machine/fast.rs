@@ -625,6 +625,100 @@ impl Machine<'_> {
         }
     }
 
+    /// Runs the call typed in a file that [`Machine::certain_head`] just found certain, where the
+    /// call memo and the lessons want no record of it ([`Machine::memo_skips`]): the records
+    /// [`Machine::fast_record`] makes, with the arguments read from the file. `false`: nothing was done.
+    pub(super) fn typed_call(&mut self) -> bool {
+        let Some(l) = self.looked.get() else { return false };
+        let Some(Meaning::Macro(m)) = self.env.peek(l.sym.0).map(|b| &b.meaning) else { return false };
+        let m = m.clone();
+        let text = &m.parameter_text;
+        // Once a file is read on no loop check watches, but where a file is read again in itself.
+        if m.arg_spec.is_some()
+            || m.replacement_text.len() > self.cfg.limits.expansion_tokens
+            || self.loop_watch.reread > 0
+            || self.limits.loop_watch_after == 0
+            || self.expanding.get(l.sym.0 as usize).is_some_and(|&n| n > self.limits.recursion_depth)
+            || self.mode.meets(crate::engine::mode::Modes::ANY_MATH)
+            || crate::engine::tex::directives_seen()
+            || !self.noted.is_empty()
+            || !self.uncounted.is_empty()
+            || self.scratch.repeat_cut.is_some()
+            || self.call_hooked(l.sym, &m)
+            || self.over_budget()
+        {
+            return false;
+        }
+        self.fast.lone = true;
+        let ready = self.fast_ready(true);
+        self.fast.lone = false;
+        if !ready {
+            return false;
+        }
+        // The calls whose text is read out end first, as in [`Machine::fast_run`].
+        if self.input.last().is_some_and(super::read_out) || self.call_rec_ends() {
+            self.end_read_out();
+        }
+        let Some(worth) = self.memo_skips(&m) else { return false };
+        let begun = self.out.steps;
+        self.command_level = false;
+        self.scratch.approximations_at_command = self.scratch.approximations;
+        (self.step_depth, self.reading_command) = (self.step_depth + 1, true);
+        let read = self.read(true);
+        self.reading_command = false;
+        let Some(t) = read else {
+            self.step_depth -= 1;
+            return false;
+        };
+        let (sym, span) = (l.sym, t.span);
+        self.restore_settings();
+        self.out.heat_step(span);
+        self.leave_reader(span);
+        self.note_cs(sym, span);
+        self.env.read_meaning(sym);
+        let (call, definition) = self.note_call(sym, span);
+        (self.scan_abandoned, self.arm_assumed) = (false, false);
+        self.call_in_library = !self.own_file(span.file);
+        let arguments = match text.arity {
+            0 => Vec::new(),
+            _ => {
+                let at = m.replacement_text.first().map_or(span, |t| t.span);
+                let (site, outer) = (self.scratch.arg_site.replace(at), self.reading.replace(span));
+                let arguments = self.read_arguments(sym, &m);
+                (self.reading, self.scratch.arg_site) = (outer, site);
+                arguments
+            }
+        };
+        self.record_argument_values(sym, call, &arguments);
+        let meaning = crate::analysis::facts::MeaningKind::Macro(definition.unwrap_or(call));
+        self.count_expansion(sym, span, meaning, Some(call), Vec::new());
+        if worth == Worth::Refused {
+            self.memo_refused(&m);
+        }
+        self.open_call(sym, call);
+        match text.arity {
+            _ if m.replacement_text.is_empty() => self.close_call(sym),
+            0 => {
+                let at = (self.conds.len(), self.env.group_id(), self.env.assignments);
+                let toks = m.replacement_text.rc();
+                self.push_frame(Frame::Tokens { toks, pos: 0, expanding: Some(sym), held: 0, upper: false, at });
+            }
+            _ => {
+                let before = self.input.len();
+                if let Some(parts) = super::substitute_parts(&m, &arguments, usize::MAX) {
+                    self.push_parts(parts, sym);
+                }
+                if self.input.len() == before {
+                    self.close_call(sym);
+                }
+            }
+        }
+        self.keep_spare(arguments);
+        self.step_depth -= 1;
+        self.fast.read += self.out.steps - begun;
+        true
+    }
+
     /// [`Machine::fast_run`] for the only path at a command's head, where nothing is kept to run it
     /// again: an operation it would give back changes nothing, and the full machine runs it whole.
     /// What the tier refuses here it is not asked again for this command.
@@ -2384,5 +2478,20 @@ mod tests {
         // The first lines teach the definitions in the full machine.
         let (read, of) = (m.fast.read, (lines * calls) as u64);
         assert!(read > of / 10 * 8, "the tier read {read} of the {of} calls in the bodies");
+    }
+
+    /// Intuition: a call typed in a file pays for its records only, once no memo and no lesson wants
+    /// it, also behind a call whose text was not empty. Pins that the recorder's short way takes them.
+    #[test]
+    fn calls_typed_in_a_file_are_the_tiers() {
+        let mut cfg = Config::default();
+        (cfg.load.format, cfg.texmf.kpsewhich) = (false, false);
+        cfg.limits.call_memo_steps = 0;
+        let defs = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\def\\z{}\\def\\o#1{}\\def\\p{\\relax}\n";
+        let (mut m, _) = Machine::begin(&format!("{defs}{}", "\\z\\o{ab}\\p\\z\\o x\n".repeat(60)), None, &cfg);
+        m.run_guarded();
+        // Nine tokens of calls a line, the `\relax` not counted.
+        let (read, of) = (m.fast.read, 60 * 9);
+        assert!(read > of / 10 * 8, "the tier read {read} of the {of} tokens of the calls");
     }
 }

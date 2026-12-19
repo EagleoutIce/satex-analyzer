@@ -387,6 +387,31 @@ fn certain_commands_typed_in_a_file_agree() {
     );
 }
 
+/// Intuition: a call typed in a file that no record wants is expanded by the recorder alone, its
+/// arguments checked by their characters only. Pins what those must tell apart: a space, a brace, a
+/// name or nothing before the argument, one that goes on in the next line, `^^` notation, an active
+/// character, a comment, a `\par`, an `\outer` name, a name never met; and texts that are empty, read
+/// on past their end, end a group or call further. Again and again, as the first calls are recorded.
+#[test]
+fn calls_typed_in_a_file_agree() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\n \\def\\z{}\\def\\one#1{}\\def\\two#1#2{#2#1}\\long\\def\\lng#1{[#1]}\\def\\put#1{\\advance\\n #1 }\
+               \\def\\look{\\two a}\\def\\op{\\begingroup}\\def\\cl{\\endgroup}\\def\\na{\\nb\\nb}\\def\\nb{\\z\\one}\\outer\\def\\out{}";
+    let line = "\\z\\z \\one{ab}\\one x\\one {a{b}c}\\one\\relax\\one\\new\\two{p}q\\two  {p} {q}\\put{1}\\look b\\op\\put2\\cl\\na{u}{v}w\n\
+                \\one\n{a}\\one{a\nb}\\one{a% }\n}\\one{^^41}\\one~\\two~{a~b}\\lng{a\\par b}\\lng\\par$\\one{x}\\two{a}{_b}$\\z% \\z\n\\z\n\n";
+    let body = format!("{}\\the\\n\\one{{a\\par}}\\z\\one\\out\\z\\two{{a}}", line.repeat(14));
+    agree("typedcalls", &doc(pre, &body));
+    let no_memo = |cfg: &mut Config| cfg.limits.call_memo_steps = 0;
+    let source = doc(pre, &body);
+    agree_of(
+        "typednomemo",
+        run_set("typednomemo", &source, true, no_memo),
+        run_set("typednomemo", &source, false, no_memo),
+    );
+}
+
 /// Intuition: a count written with digits makes no choice, so the main loop runs it once without
 /// a start to come back to. Pins the operand shapes that take this way (named and numbered
 /// registers, `=`, `by`, signs, spaces, a `\\relax` or a brace ending the number) and those that
