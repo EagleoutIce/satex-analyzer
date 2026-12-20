@@ -50,6 +50,13 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **False alarms.** `unicode-math` gave a category code warning, links continued after a `%` were said to hold a space, and `2N` in a formula was taken for newtons.
 - `fix` **Empty references.** An empty `\ref{}` gave no finding.
 - `fix` **Overwritten document.** `satex lint --output` replaced the document itself when given its name.
+- `fix` **One error each.** A missing package showed as four errors in `satex compile`.
+- `fix` **Missing chapters.** A missing `\include` file was not reported.
+- `fix` **Repeated blocks.** The fix for repeated floats put their `[t]` into the text.
+- `fix` **Tables with dashes.** Every table under `arydshln`, and `\cventry` of `moderncv`, gave a false "Missing {".
+- `fix` **Numbers in columns.** A `\section` in `multicols` was taken for a number of the columns.
+- `fix` **Empty citations.** `\cite{}` and `\cite{a,}` were not reported.
+- `fix` **Own commands.** `explain` described a redefined `\bar` as the kernel's.
 - `fix` **Shared folders.** `satex compile` ran BibTeX on another document's `.aux` in the same folder.
 - `fix` **Umlauts in names.** Files, packages and job names with non-ASCII letters were not found under pdfTeX.
 - `fix` **UTF-8 errors.** Characters LaTeX does not know and invalid bytes in included files gave no finding under pdfTeX.
