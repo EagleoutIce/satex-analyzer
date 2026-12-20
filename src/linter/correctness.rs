@@ -1066,6 +1066,21 @@ fn unresolved_files(report: &mut Report) {
         let (message, hint) = not_found(&name, package, &distribution);
         missing_file(report, absent, span, &name, message, Some(hint));
     }
+    // `\include` goes on without its file and only says so (latex.ltx `\@input@`); what the build
+    // writes itself (`.aux`, `.toc`) is missing in a first run as it should be.
+    let skipped = kernel_errors(report, |text| {
+        let name = text.strip_prefix("No file ")?.strip_suffix('.')?;
+        let built = analysis.written.iter().any(|(file, _)| file == name);
+        (name.ends_with(".tex") && !built).then(|| name.to_string())
+    });
+    for (span, name, unsure) in skipped {
+        let (message, hint) = not_found(&name, false, &distribution);
+        let message = format!("{message}: LaTeX goes on without it");
+        match unsure {
+            Some(cause) => report.add_doubted(span, &name, message, &cause),
+            None => missing_file(report, report.rule.severity, span, &name, message, Some(hint)),
+        }
+    }
 }
 
 /// An `unresolved-file` finding. When it is an error at a package load (no installed name is
@@ -1302,7 +1317,10 @@ fn not_defined(report: &mut Report) {
 
 /// The messages that match `parse`, once per place.
 /// With each, the place the run could not follow before it, if any.
-fn kernel_errors(report: &Report, parse: impl Fn(&str) -> Option<String>) -> Vec<(Span, String, Option<Unsure>)> {
+pub(super) fn kernel_errors(
+    report: &Report,
+    parse: impl Fn(&str) -> Option<String>,
+) -> Vec<(Span, String, Option<Unsure>)> {
     let analysis = report.analysis();
     let mut seen = crate::fixed::HashSet::default();
     analysis
@@ -1757,6 +1775,12 @@ fn expl3_signature_mismatch(report: &mut Report) {
         }
         let name = analysis.interner.name(def.name);
         let Some(declared) = crate::engine::tex::expl3_arity(name) else { continue };
+        // A name a package builds for the document (mathtools' `\MT_delim_abs_nostar:`) stands nowhere in its text.
+        if crate::queries::query::origin(analysis, def.span.file) == "document"
+            && report.edits().text(def.span.file).is_some_and(|(_, text)| !text.body().contains(name))
+        {
+            continue;
+        }
         // Only the meaning in force is what calls and probes describe.
         let current = analysis.env.meaning(def.name);
         if !current.as_macro().is_some_and(|m| std::rc::Rc::ptr_eq(m, mac)) {

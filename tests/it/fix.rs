@@ -1070,3 +1070,50 @@ fn a_misspelled_end_gets_its_name_back() {
     let _ = std::fs::remove_dir_all(dir);
     assert!(records.iter().all(|r| !r.contains_key("edits")), "{records:?}");
 }
+
+/// `\\include` goes on without a missing file, so a chapter is gone and nothing stops: the kernel's
+/// `No file x.tex.` is a finding. Pins "no findings" on it. The `.aux` of a first run is none.
+#[test]
+fn a_missing_included_file_is_reported() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\include{nofile}\n\\end{document}\n";
+    let (records, dir) = lint_codes("missing-include", source, "unresolved-file");
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!((&records[0]["line"], &records[0]["name"]), (&4.into(), &"nofile.tex".into()), "{records:?}");
+}
+
+/// `\cite{}` and `\cite{k,}` look up a key of no name: LaTeX warns, and the rule was silent as no
+/// citation had a key to judge. A whole list of keys is fine.
+#[test]
+fn an_empty_citation_key_is_reported() {
+    if !installed() {
+        return;
+    }
+    let body =
+        "A \\cite{}.\nB \\cite{k,}.\nC \\cite{k}.\n\\begin{thebibliography}{1}\\bibitem{k} K.\\end{thebibliography}\n";
+    let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
+    let (records, dir) = lint_codes("empty-cite", &source, "undefined-citation");
+    let _ = std::fs::remove_dir_all(dir);
+    let lines: Vec<_> = records.iter().map(|r| r["line"].as_u64().unwrap()).collect();
+    assert_eq!(lines, [3, 4], "{records:?}");
+}
+
+/// mathtools builds `\MT_delim_abs_nostar:` for the document's `\abs`: how it is named is not the
+/// author's fault. A function the document names itself is still judged.
+#[test]
+fn a_name_a_package_builds_is_not_the_documents_signature() {
+    if !installed() {
+        return;
+    }
+    let of = |name: &str, preamble: &str| {
+        let source = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\nA.\n\\end{{document}}\n");
+        let (records, dir) = lint_codes(name, &source, "expl3-signature-mismatch");
+        let _ = std::fs::remove_dir_all(dir);
+        records.len()
+    };
+    assert_eq!(of("built-name", "\\usepackage{mathtools}\\DeclarePairedDelimiter\\abs{\\lvert}{\\rvert}"), 0);
+    assert_eq!(of("own-name", "\\ExplSyntaxOn\\cs_new:Npn \\my_f:n #1#2 {#1#2}\\ExplSyntaxOff"), 1);
+}

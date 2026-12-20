@@ -210,6 +210,15 @@ fn bibliography(analysis: &Analysis) -> Bibliography {
 const EVERY_ENTRY: &str = "*";
 
 fn undefined_citation(report: &mut Report) {
+    // `\cite{}` and `\cite{k,}`: the kernel and natbib look up a key of no name
+    let empty = |text: &str| text.contains("Citation `'").then(String::new);
+    for (span, name, unsure) in crate::linter::correctness::kernel_errors(report, empty) {
+        let message = "the citation has an empty key".to_string();
+        match unsure {
+            Some(cause) => report.add_doubted(span, &name, message, &cause),
+            None => report.add(span, &name, message, Some("name an entry, or drop the stray comma".to_string())),
+        }
+    }
     let analysis = report.analysis;
     let bibliography = bibliography(analysis);
     // With no entry at all, every citation is undefined, as LaTeX warns;
