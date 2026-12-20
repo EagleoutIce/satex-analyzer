@@ -67,6 +67,7 @@ mod document_cache;
 mod documents;
 mod dropped_runs;
 mod early;
+mod edges;
 mod encoding;
 mod endinput;
 mod engine;

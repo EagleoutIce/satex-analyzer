@@ -328,6 +328,12 @@ impl<'a> Machine<'a> {
         matches!(meaning, Meaning::Undefined) || self.expandable_meaning(meaning)
     }
 
+    /// Whether `token`, the last one read, stands for `sym` and reads as `\relax`, for `\noexpand`
+    /// is why it comes here unexpanded (tex.web § 358).
+    pub(crate) fn reads_as_relax(&self, token: Token, sym: Sym) -> bool {
+        self.read_noexpanded(token) && self.relax_when_noexpanded(&self.env.meaning(sym))
+    }
+
     /// Whether `sym` is undefined for sure. Every expanding read takes such a name, says
     /// "Undefined control sequence" and reads on (tex.web §§ 366, 370).
     pub(crate) fn undefined_name(&self, sym: Sym) -> bool {
@@ -644,7 +650,7 @@ impl<'a> Machine<'a> {
         self.scan_stop = None;
         // What the given-up text refuted or ended is not known.
         if !self.out.exhausted {
-            (self.infeasible, self.halted, self.ended_run) = (false, false, false);
+            (self.fate, self.halted) = (Fate::Open, false);
         }
         let span = self.position_span();
         let acc = self.scans.last_mut().expect("the scan is in flight");

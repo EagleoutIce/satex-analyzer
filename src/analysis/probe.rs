@@ -518,6 +518,8 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
     let mut found = Vec::new();
     if let Some(mut machine) = Machine::sandbox(&cfg, analysis, State::End) {
         machine.run_probe(sym, &text);
+        // a citation shows only once what the call wrote is set against what it read
+        crate::analysis::observe::relate(&mut machine);
         let facts = &machine.out.facts;
         let keys = (facts.occurrences.iter().map(|o| (o.key.as_str(), RoleKind::Occ(o.kind))))
             .chain(facts.loads.iter().map(|l| (l.name.as_str(), RoleKind::Load(l.kind))))

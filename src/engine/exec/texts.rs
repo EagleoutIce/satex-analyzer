@@ -388,6 +388,10 @@ impl Machine<'_> {
                     _ => vec![self.unknown_text(Unk::Any, span)],
                 };
             };
+            // tex.web §§ 358, 428: it reads as `\relax`, which is no quantity.
+            if self.reads_as_relax(token, sym) {
+                return self.the_nothing(token);
+            }
             if !self.expandable(sym) && !self.undefined_name(sym) {
                 if let Some(p) = self.env.meaning(sym).prim()
                     && let Some(ident) = self.font_identifier(p, sym, span)
@@ -1105,6 +1109,12 @@ impl Machine<'_> {
         let Some(sym) = cs else { return false };
         if matches!(self.env.meaning(sym).prim(), Some(Primitive::Endcsname)) {
             self.scans.last_mut().and_then(|a| a.name.as_deref_mut()).expect("the name scan").closed = true;
+            return true;
+        }
+        // tex.web §§ 358, 372-373: `\relax` ends the name, and the token is read again without its marker.
+        if self.reads_as_relax(t, sym) {
+            self.unread(t);
+            self.scans.last_mut().and_then(|a| a.name.as_deref_mut()).expect("the name scan").stopped = Some(sym);
             return true;
         }
         // One of several texts, or a name of several meanings: a path

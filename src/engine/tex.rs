@@ -1480,6 +1480,36 @@ pub struct CatcodeTable {
     /// in reach is its last known category or one of these.
     reach_cats: u16,
     known: Rc<std::collections::BTreeSet<char>>,
+    /// Characters given their category globally in a group: whether surely, or on some path only.
+    global: Rc<std::collections::BTreeMap<char, bool>>,
+}
+
+/// A character's category as the save stack keeps it (tex.web § 276).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SavedCat {
+    pub cat: Catcode,
+    /// [`CatcodeTable::may`] then.
+    pub may: u16,
+    /// Whether it was global then: surely, or on some path only.
+    pub global: Option<bool>,
+}
+
+impl SavedCat {
+    fn cats(self) -> u16 {
+        if self.may == 0 { 1 << self.cat as u8 } else { self.may }
+    }
+
+    /// What either path put on the save stack.
+    pub fn join(&mut self, other: SavedCat) {
+        let joined = self.cats() | other.cats();
+        self.may = if joined.count_ones() > 1 { joined } else { 0 };
+        self.global = either_global(self.global, other.global);
+    }
+}
+
+/// Global for sure only where both paths say so.
+fn either_global(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+    if a == b { a } else { Some(false) }
 }
 
 /// Equal tables are equal fields: an `Rc` of one compares by address first.
@@ -1495,6 +1525,7 @@ impl PartialEq for CatcodeTable {
             && self.reach == other.reach
             && self.reach_cats == other.reach_cats
             && (Rc::ptr_eq(&self.known, &other.known) || self.known == other.known)
+            && (Rc::ptr_eq(&self.global, &other.global) || self.global == other.global)
     }
 }
 
@@ -1507,7 +1538,7 @@ impl Default for CatcodeTable {
 impl CatcodeTable {
     /// Becomes a copy of `live`, keeping the shared maps it already holds.
     pub fn refresh(&mut self, live: &CatcodeTable) {
-        let CatcodeTable { ascii, wide, wide_default, unknown, reach, reach_cats, known } = self;
+        let CatcodeTable { ascii, wide, wide_default, unknown, reach, reach_cats, known, global } = self;
         (*ascii, *wide_default, *reach, *reach_cats) = (live.ascii, live.wide_default, live.reach, live.reach_cats);
         if !Rc::ptr_eq(wide, &live.wide) {
             *wide = live.wide.clone();
@@ -1517,6 +1548,9 @@ impl CatcodeTable {
         }
         if !Rc::ptr_eq(known, &live.known) {
             *known = live.known.clone();
+        }
+        if !Rc::ptr_eq(global, &live.global) {
+            *global = live.global.clone();
         }
     }
 
@@ -1541,6 +1575,7 @@ impl CatcodeTable {
             reach: None,
             reach_cats: 0,
             known: Rc::default(),
+            global: Rc::default(),
         }
     }
 
@@ -1679,6 +1714,41 @@ impl CatcodeTable {
         }
     }
 
+    /// The categories of `table`, at the levels this one has them.
+    pub fn take_table(&mut self, table: CatcodeTable) {
+        let global = std::mem::take(&mut self.global);
+        *self = CatcodeTable { global, ..table };
+    }
+
+    /// What the save stack keeps of `c`.
+    pub fn saved(&self, c: char) -> SavedCat {
+        SavedCat { cat: self.get(c), may: self.may(c), global: self.global.get(&c).copied() }
+    }
+
+    /// Whether `c` holds a category no group undoes (`None`: one it does).
+    pub fn set_global(&mut self, c: char, global: Option<bool>) {
+        if self.global.get(&c).copied() != global {
+            let map = Rc::make_mut(&mut self.global);
+            match global {
+                Some(sure) => map.insert(c, sure),
+                None => map.remove(&c),
+            };
+        }
+    }
+
+    /// A group that saved `old` of `c` ends (tex.web § 283): a category made global since stays,
+    /// one made so on some path only may be either.
+    pub fn end_group(&mut self, c: char, old: SavedCat) {
+        match self.global.get(&c) {
+            Some(true) => {}
+            Some(false) => self.set_may(c, self.cats(c) | old.cats()),
+            None => {
+                self.restore(c, old.cat, old.may);
+                self.set_global(c, old.global);
+            }
+        }
+    }
+
     pub fn diff(&self, other: &CatcodeTable) -> Vec<(char, u8)> {
         let mut out = Vec::new();
         for (code, cat) in self.ascii.iter().enumerate() {
@@ -1763,6 +1833,12 @@ impl CatcodeTable {
         self.join_reach(other, widen);
         for c in self.disagreements(other) {
             self.set_may(c, self.cats(c) | other.cats(c));
+        }
+        if !Rc::ptr_eq(&self.global, &other.global) {
+            let named: Vec<char> = self.global.keys().chain(other.global.keys()).copied().collect();
+            for c in named {
+                self.set_global(c, either_global(self.global.get(&c).copied(), other.global.get(&c).copied()));
+            }
         }
     }
 

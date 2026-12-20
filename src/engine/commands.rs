@@ -12,6 +12,7 @@ use crate::analysis::machine::{CondLimit, Machine, Unk, Whatsit};
 use crate::engine::builtins::DefMode;
 use crate::engine::builtins::{CodeTable, Cond, Convert, FontParam, LastItem, Primitive, Special, Syntax};
 use crate::engine::env::GroupKind;
+use crate::engine::exec::Names;
 use crate::engine::mode::group;
 use crate::engine::tex::{Catcode, FROZEN, KeyKind, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{Scaled, UNIT, Value};
@@ -424,7 +425,7 @@ impl Machine<'_> {
 
     /// `None` if `\globaldefs` holds an unknown number, so it is not read
     /// back as the 0 that leaves the prefix alone.
-    fn global_defs_known(&mut self) -> Option<i64> {
+    pub(crate) fn global_defs_known(&mut self) -> Option<i64> {
         let sym = self.intern_static("globaldefs");
         match self.env.get(sym) {
             None => Some(0),
@@ -819,7 +820,7 @@ impl Machine<'_> {
             L::MuToGlue => self.scan_glue_spec(true).map(|g| g.value(false)),
             L::FontCharWd | L::FontCharHt | L::FontCharDp | L::FontCharIc => {
                 let font = self.scan_font_ident();
-                let c = self.scan_int();
+                let c = self.scan_named(Names::Char, self.read_at);
                 let (font, c) = (font?, u32::try_from(c?).ok()?);
                 let size = self.font_size(font)?;
                 // A native font's width is its glyph's advance, `.notdef`'s
@@ -1016,7 +1017,7 @@ impl Machine<'_> {
     fn special_value(&mut self, special: Special, by: Sym) -> Option<Value> {
         match special {
             Special::BoxDimen => {
-                let n = self.scan_int();
+                let n = self.scan_named(Names::Register, self.read_at);
                 let which = self.box_dimen_name(by);
                 use crate::engine::value::{MAX_DIMEN, Num, Quantity};
                 // The box's own length, some dimension: a test that reads it narrows it on each arm.
@@ -1030,21 +1031,24 @@ impl Machine<'_> {
             // was given, 0 until it is given one.
             Special::ParShape => Some(self.engine_slot_int("parshape", "parshape").map_or(Value::Unknown, Value::Int)),
             Special::UCode { math, num } => {
-                let c = self.scan_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32)?;
-                // "Can't use \Umathcode as a number (try \Umathcodenum)".
+                let c = self.scan_named(Names::Char, self.read_at)?;
+                let c = u32::try_from(c).ok().and_then(char::from_u32)?;
                 if !num {
+                    let name = if math { "Umathcode" } else { "Udelcode" };
+                    let text = format!("Can't use \\{name} as a number (try \\{name}num)");
+                    self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", self.read_at, text);
                     return Some(Value::Int(0));
                 }
                 let table = if math { CodeTable::Math } else { CodeTable::Delimiter };
                 Some(self.char_code_known(table, c).map_or(Value::Unknown, Value::Int))
             }
             Special::CharClass => {
-                let c = self.scan_int()?;
+                let c = self.scan_named(Names::Char, self.read_at)?;
                 let class = self.engine_slot_int("charclass.", &format!("charclass.{c}"));
                 Some(class.map_or(Value::Unknown, Value::Int))
             }
             Special::InterCharToks => {
-                let (a, b) = (self.scan_int(), self.scan_int());
+                let [a, b] = [0; 2].map(|_| self.scan_named(Names::CharClass, self.read_at));
                 let (a, b) = (a?, b?);
                 if self.engine_unpinned("interchartoks.") {
                     return Some(Value::Unknown);
@@ -1080,7 +1084,7 @@ impl Machine<'_> {
             // tex.web § 1247: `\wd⟨n⟩=⟨dimen⟩` changes a box satex does not
             // build.
             Special::BoxDimen => {
-                let n = self.scan_int();
+                let n = self.scan_named(Names::Register, span);
                 self.scan_optional_equals();
                 let value = self.scan_dimen();
                 self.prefixes = Default::default();
@@ -1130,7 +1134,8 @@ impl Machine<'_> {
                 self.set_engine("parshape", Value::Int(lines), global);
             }
             Special::UCode { math, num } => {
-                let c = self.scan_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+                let c = self.scan_named(Names::Char, span);
+                let c = c.and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
                 self.scan_optional_equals();
                 let code = match (num, math) {
                     (true, _) => self.scan_int(),
@@ -1165,9 +1170,9 @@ impl Machine<'_> {
                 }
             }
             Special::CharClass => {
-                let c = self.scan_int();
+                let c = self.scan_named(Names::Char, span);
                 self.scan_optional_equals();
-                let class = self.scan_int().map_or(Value::Unknown, Value::Int);
+                let class = self.scan_named(Names::CharClass, span).map_or(Value::Unknown, Value::Int);
                 let global = self.take_global();
                 match c {
                     Some(c) => self.set_engine(&format!("charclass.{c}"), class, global),
@@ -1176,7 +1181,7 @@ impl Machine<'_> {
                 }
             }
             Special::InterCharToks => {
-                let (a, b) = (self.scan_int(), self.scan_int());
+                let [a, b] = [0; 2].map(|_| self.scan_named(Names::CharClass, span));
                 self.scan_optional_equals();
                 let toks = self.read_general_text();
                 let global = self.take_global();
@@ -1466,7 +1471,7 @@ impl Machine<'_> {
             Meaning::Primitive(Primitive::FontIdent(font)) => Some(font),
             Meaning::Primitive(Primitive::Command(Syntax::FamilyFont)) => {
                 let by = token.cs()?;
-                let family = self.scan_int()?;
+                let family = self.scan_named(Names::Family, token.span)?;
                 self.family_font(by, family)
             }
             // A name of unknown meaning may be a font identifier: which
@@ -1602,11 +1607,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The font loaded last, which alone grows its `\fontdimen` table (tex.web § 580).
-    fn last_font(&mut self) -> u32 {
-        self.engine_int("lastfont").and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
-    }
-
     /// Whether a font has number `font`.
     fn font_loaded(&mut self, font: u32) -> bool {
         let sym = self.font_key(font, Key::Static("name"));
@@ -1666,9 +1666,28 @@ impl Machine<'_> {
         let (name, quoted) = self.read_file_name_quoted();
         // Positive: `at` the size; negative: `scaled` the factor.
         let requested = if self.scan_keyword("at") {
-            self.scan_dimen().map(|s| if s <= 0 || s >= MAX_AT_SIZE { DEFAULT_AT } else { s })
+            self.scan_dimen().map(|s| match s <= 0 || s >= MAX_AT_SIZE {
+                true => {
+                    // tex.web § 1259
+                    let text = format!(
+                        "Improper `at' size ({}pt), replaced by 10pt",
+                        Value::Dimen(s).render().trim_end_matches("pt")
+                    );
+                    self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                    DEFAULT_AT
+                }
+                false => s,
+            })
         } else if self.scan_keyword("scaled") {
-            self.scan_int().map(|n| if n <= 0 || n > MAX_SCALED { -SCALE_UNITY } else { -n })
+            self.scan_int().map(|n| match n <= 0 || n > MAX_SCALED {
+                true => {
+                    // tex.web § 1258
+                    let text = format!("Illegal magnification has been changed to 1000 ({n})");
+                    self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                    -SCALE_UNITY
+                }
+                false => -n,
+            })
         } else {
             Some(-SCALE_UNITY)
         };
@@ -1946,7 +1965,11 @@ impl Machine<'_> {
             FontParam::SkewChar => Some((self.scan_font_ident()?, "skewchar".into())),
             FontParam::CharCode(_) | FontParam::TagCode { .. } => {
                 let font = self.scan_font_ident();
-                let c = self.scan_int();
+                // XeTeX also numbers a native font's glyphs here.
+                let c = match self.out.plugins.engine.has_xetex() {
+                    true => self.scan_number(),
+                    false => self.scan_named(Names::Char, self.read_at),
+                };
                 // A `\let` copy writes the table of the primitive it copies.
                 let by = self.env.identity(by);
                 Some((font?, format!("{}.{}", self.name(by), c?)))
@@ -2042,12 +2065,6 @@ impl Machine<'_> {
         }
         let params = self.font_params(font)?;
         if k == 0 || k as i64 > params {
-            // tex.web §§ 578-580: past the end, the font loaded last grows;
-            // any other gets "Font has only n fontdimen parameters".  Both
-            // read zero.
-            if k > 0 && font == self.last_font() {
-                self.set_font_field(font, "params", Value::Int(k as i64));
-            }
             return Some(Value::Dimen(0));
         }
         let size = self.font_size(font)?;
@@ -2085,8 +2102,11 @@ impl Machine<'_> {
         }
         match param {
             FontParam::Dimen => {
-                let k: usize = field[1..].parse().ok()?;
-                self.font_dimen(font, k)
+                let k: i64 = field[1..].parse().ok()?;
+                match self.find_font_dimen(font, k, self.read_at) {
+                    Some(false) => Some(Value::Dimen(0)),
+                    _ => self.font_dimen(font, usize::try_from(k).unwrap_or(0)),
+                }
             }
             FontParam::HyphenChar if font == 0 => Some(Value::Int('-' as i64)),
             FontParam::SkewChar if font == 0 => Some(Value::Int(-1)),
@@ -2105,6 +2125,25 @@ impl Machine<'_> {
             return Some(self.engine_int("font0.params").unwrap_or(NULL_FONT_PARAMS));
         }
         self.font_field(font, "params").as_int()
+    }
+
+    /// tex.web §§ 578-580 `find_font_dimen`: whether `font` has a parameter `k`. Past the end the
+    /// font loaded last grows by zeros, under LuaTeX any font. `None`: not known.
+    fn find_font_dimen(&mut self, font: u32, k: i64, span: Span) -> Option<bool> {
+        let params = self.font_params(font)?;
+        if (1..=params).contains(&k) {
+            return Some(true);
+        }
+        let last = self.engine_slot_int("lastfont", "lastfont")?;
+        if k > 0 && (last == i64::from(font) || self.out.plugins.engine.has_luatex()) {
+            self.set_font_field(font, "params", Value::Int(k));
+            self.set_font_field(font, &format!("p{k}"), Value::Dimen(0));
+            return Some(true);
+        }
+        let name = self.font_cs(font).map(|cs| format!(" \\{}", self.name(cs))).unwrap_or_default();
+        let text = format!("Font{name} has only {params} fontdimen parameters");
+        self.diagnose(crate::analysis::facts::Severity::Warning, "bad-register-code", span, text);
+        Some(false)
     }
 
     fn tfm_params(&mut self, font: u32) -> Option<usize> {
@@ -2128,21 +2167,13 @@ impl Machine<'_> {
         let mut value = value;
         if param == FontParam::Dimen {
             let Ok(k) = field[1..].parse::<i64>() else { return };
-            match self.font_params(font) {
-                Some(params) if k > params => {
-                    // tex.web § 580: only the font loaded last grows.
-                    if font != self.last_font() {
-                        return;
-                    }
-                    self.set_font_field(font, "params", Value::Int(k));
-                }
-                Some(_) => {}
+            match self.find_font_dimen(font, k, self.read_at) {
+                Some(true) => {}
+                Some(false) => return,
                 // How many parameters the font has is not known, so
                 // whether the write reached the table is not either.
-                None => value = Value::Unknown,
-            }
-            if k <= 0 {
-                return;
+                None if k > 0 => value = Value::Unknown,
+                None => return,
             }
         }
         if let FontParam::TagCode { lig } = param {
@@ -2297,7 +2328,8 @@ impl Machine<'_> {
                 self.ref_ximage(n, span);
             }
             Syntax::Number if let Some(shift) = self.math_char_command(by) => {
-                let code = self.scan_int().map(|v| v >> shift);
+                let what = if shift == 0 { Names::MathChar } else { Names::Delimiter };
+                let code = self.scan_named(what, span).map(|v| v >> shift);
                 if let Some(c) = code {
                     self.note_math(c, span);
                 }
@@ -2308,11 +2340,14 @@ impl Machine<'_> {
             // tex.web §§ 1163, 1165: a radical and an accent take an operand after their code.
             Syntax::Number if matches!(self.name(self.env.identity(by)), "mathaccent" | "radical") => {
                 let accent = self.name(self.env.identity(by)) == "mathaccent";
-                let code = self.scan_int();
+                let code = self.scan_named(if accent { Names::MathChar } else { Names::Delimiter }, span);
                 if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
                     self.math_accent(code, accent);
                 }
                 self.await_math_operand(span);
+            }
+            Syntax::Number if self.name(self.env.identity(by)) == "showbox" => {
+                self.scan_named(Names::Register, span);
             }
             Syntax::Number => {
                 self.scan_int();
@@ -2369,7 +2404,7 @@ impl Machine<'_> {
             }
             // `\marks`, the only command of this syntax.
             Syntax::NumberText => {
-                let class = self.scan_int();
+                let class = self.scan_named(Names::Marks, span);
                 let text = self.expanded_general_text();
                 self.note_mark(class, text, span);
             }
@@ -2427,14 +2462,19 @@ impl Machine<'_> {
                 self.scan_box(crate::engine::mode::BoxContext::Set { register, global, within }, span);
             }
             Syntax::VSplit => {
-                self.scan_int();
+                self.scan_named(Names::Register, span);
                 self.scan_keyword("to");
                 self.scan_dimen();
             }
             // tex.web §§ 1351, 1374: now after `\immediate`, else a whatsit run at shipout.
             Syntax::OpenOut | Syntax::CloseOut => {
                 let immediate = std::mem::take(&mut self.prefixes.immediate);
-                let stream = self.scan_int();
+                let stream = match syntax {
+                    Syntax::OpenOut => self.scan_stream(by, Names::OutStream, span),
+                    // tex.web § 1350 takes any number, LuaTeX one of its files
+                    _ if self.out.plugins.engine.has_luatex() => self.scan_named(Names::OutStream, span),
+                    _ => self.scan_int(),
+                };
                 let name = matches!(syntax, Syntax::OpenOut).then(|| {
                     self.scan_optional_equals();
                     self.read_file_name()
@@ -2446,7 +2486,7 @@ impl Machine<'_> {
                 }
             }
             Syntax::FamilyFont => {
-                let family = self.scan_int();
+                let family = self.scan_named(Names::Family, span);
                 self.scan_optional_equals();
                 let font = self.scan_font_ident();
                 let global = self.take_global();
@@ -2697,7 +2737,7 @@ impl Machine<'_> {
                     crate::analysis::observe::color_literal(self, Some((&color, false)), span);
                     crate::analysis::facts::StackOp::Set
                 } else {
-                    // `current` takes no general text (pdfTeX manual § 8.9.8):
+                    // `current` takes no general text (pdfTeX manual § 4.19):
                     // it re-issues the stack's own color, not a new one.
                     self.scan_keyword("current");
                     crate::analysis::facts::StackOp::Current
@@ -2728,7 +2768,7 @@ impl Machine<'_> {
                 (Some(Meaning::Primitive(Primitive::Command(Syntax::Number))), _)
                     if self.name(self.env.identity(sym?)) == "delimiter" =>
                 {
-                    return self.scan_int().map(|v| v & 0xff_ffff);
+                    return self.scan_named(Names::Delimiter, token.span).map(|v| v & 0xff_ffff);
                 }
                 (Some(Meaning::Unknown), _) => return None,
                 (Some(Meaning::Char(c, Catcode::Letter | Catcode::Other)), _) => Some(c),
@@ -3097,7 +3137,7 @@ impl Machine<'_> {
                 }
             }
             C::Marks(code) => {
-                let class = self.scan_int();
+                let class = self.scan_named(Names::Marks, span);
                 return self.mark_text(code, class, span);
             }
             C::Mark(code) => return self.mark_text(code, Some(0), span),
@@ -3309,7 +3349,7 @@ impl Machine<'_> {
         match cond {
             Cond::FontChar => {
                 let font = self.scan_font_ident();
-                let c = self.scan_int();
+                let c = self.scan_named(Names::Char, self.read_at);
                 let (font, c) = (font?, u32::try_from(c?).ok()?);
                 if font == 0 {
                     return Some(false);
@@ -3333,19 +3373,6 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 503: the relation of `\ifnum`/`\ifdim`, a character of
-    /// category 12 after expansion and blanks.
-    pub fn scan_relation_x(&mut self) -> Option<char> {
-        let token = self.next_non_blank_x_token()?;
-        match token.tok {
-            Tok::Chr(c @ ('<' | '=' | '>'), Catcode::Other) => Some(c),
-            _ => {
-                self.unread(token);
-                None
-            }
-        }
-    }
-
     /// `\the` of a font-valued quantity: the font identifier (tex.web § 465).
     pub fn font_identifier(&mut self, p: Primitive, sym: Sym, span: Span) -> Option<Vec<Token>> {
         // tex.web § 465: `\the` of a font gives its identifier. One satex
@@ -3358,7 +3385,7 @@ impl Machine<'_> {
             },
             Primitive::FontIdent(font) => font,
             Primitive::Command(Syntax::FamilyFont) => {
-                let font = self.scan_int().and_then(|family| self.family_font(sym, family));
+                let font = self.scan_named(Names::Family, span).and_then(|family| self.family_font(sym, family));
                 match font {
                     Some(font) => font,
                     None => return unknown(self),

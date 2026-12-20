@@ -80,10 +80,32 @@ impl Machine<'_> {
         out
     }
 
+    /// The registers `text` names by number (`\count1`), each once, with the value it holds.
+    fn numbered(&mut self, text: &str) -> Vec<Json> {
+        let mut seen = std::collections::BTreeMap::new();
+        for kind in [RegKind::Count, RegKind::Dimen, RegKind::Skip, RegKind::MuSkip, RegKind::Toks] {
+            let name = format!("\\{}", kind.as_str());
+            let primitive = self.out.interner.lookup(kind.as_str()).and_then(|s| self.env.meaning(s).prim());
+            if primitive.is_none() {
+                continue;
+            }
+            for (at, _) in text.match_indices(&name) {
+                let rest = text[at + name.len()..].trim_start();
+                let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+                if let Ok(n) = rest[..digits].parse::<u16>() {
+                    let sym = self.register_sym(kind, i64::from(n));
+                    let held = self.env.slot(sym).map(|b| b.value.clone()).unwrap_or_default();
+                    seen.entry(format!("{name}{n}")).or_insert_with(|| value(&held));
+                }
+            }
+        }
+        seen.into_iter().map(|(name, value)| json!({ "name": name, "value": value, "certain": true })).collect()
+    }
+
     /// The abstract state at this step: paths, stacks, mode, and the
     /// bindings of `names` (the step's own and those ahead), capped at
-    /// `limits.trace_state` entries per list. `text` is the file text ahead.
-    pub(super) fn snapshot(&mut self, names: &[Sym], text: &str) -> Json {
+    /// `limits.trace_state` entries per list. `text` is the file text ahead, `call` the step's name and all ahead.
+    pub(super) fn snapshot(&mut self, names: &[Sym], text: &str, call: &str) -> Json {
         let cap = self.cfg.limits.trace_state;
         let at = |m: &Self, s: crate::engine::tex::Span| format!("{}:{}:{}", m.out.short_name(s.file), s.line, s.col);
         let (paired, rows) = self.env.paired();
@@ -93,7 +115,8 @@ impl Machine<'_> {
                 wanted.push(s);
             }
         }
-        let bindings: Vec<Json> = wanted.into_iter().map(|s| self.binding(s)).collect();
+        let mut bindings: Vec<Json> = wanted.into_iter().map(|s| self.binding(s)).collect();
+        bindings.extend(self.numbered(call));
         let name = |m: &Self, s: Sym| m.out.interner.cs(s);
         let choices: Vec<Json> = self
             .choices

@@ -582,6 +582,9 @@ impl Machine<'_> {
                 self.template_row_start();
                 return;
             }
+            if (cr || crcr || span) && !self.mode.is_empty() && !self.env.in_alignment() {
+                return self.misplaced(Token::new(Tok::Cs(by), at));
+            }
             if span {
                 self.align_cell(true);
                 self.template_next_cell(true, at);
@@ -589,8 +592,7 @@ impl Machine<'_> {
             // tex.web §§ 1126, 1129: an `\omit` a cell's start did not take
             // (§ 788) is misplaced, where satex ran the cell's template.
             if omit && (!self.env.in_alignment() || self.templated() && !self.may_peek()) {
-                let msg = "Misplaced \\omit".into();
-                return self.diagnose(Severity::Warning, "illegal-in-mode", at, msg);
+                return self.misplaced(Token::new(Tok::Cs(by), at));
             }
         }
         // `\pdfrefximage` adds its box once its number is read, and so do
@@ -637,7 +639,7 @@ impl Machine<'_> {
             // otherwise a file operation is a whatsit (tex.web §§ 1350-1352)
             Primitive::Write | Primitive::Command(Syntax::OpenOut | Syntax::CloseOut) => Item::Node(9),
             // LuaTeX's `\pdfextension` (literal, colorstack, obj, …) adds a whatsit or nothing
-            // (LuaTeX manual, "PDF extensions"): no size either way.
+            // (LuaTeX manual § 3.2.2): no size either way.
             Primitive::Pdf(PdfOp::Object | PdfOp::Resources | PdfOp::Extension) => Item::Zero,
             // What a command appends has no size, except for math material
             // and images and forms placed as boxes (tex.web § 1058, the
@@ -885,8 +887,7 @@ impl Machine<'_> {
     /// character after it, the accent is a character of its own.
     pub(crate) fn make_accent(&mut self, a: Option<i64>) {
         self.end_word();
-        // `scan_char_num` (§ 434) takes a bad code as 0.
-        let a = a.map(|a| if (0..=255).contains(&a) { a as u32 } else { 0 });
+        let a = a.and_then(|a| u32::try_from(a).ok());
         let f = self.current_font();
         let accent = f.zip(a).and_then(|(f, a)| Some((f, a, self.char_metrics(f, a)?)));
         let x = f.and_then(|f| self.font_dimen(f, 5)?.as_dimen());
@@ -977,8 +978,8 @@ impl Machine<'_> {
                     return c.and_then(|c| u32::try_from(c).ok()).map(|c| Some((c, t.span)));
                 }
                 Meaning::Primitive(P::Mode(ModeCmd::Horizontal(Material::Char))) => {
-                    let c = self.scan_number()?;
-                    return Some(Some((if (0..=255).contains(&c) { c as u32 } else { 0 }, t.span)));
+                    let c = self.scan_named(Names::Char, t.span)?;
+                    return Some(Some((c as u32, t.span)));
                 }
                 Meaning::Primitive(p) if crate::engine::builtins::assignment(p) && t.cs().is_some() => {
                     self.execute(p, t.cs().expect("checked"), t.span);

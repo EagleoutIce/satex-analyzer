@@ -3,35 +3,6 @@
 use super::*;
 
 impl Machine<'_> {
-    /// The largest register number: 32767 (etex.ch `max_reg_num`), 65535
-    /// under LuaTeX (LuaTeX manual § 2.4, "the register ranges").
-    pub(super) fn max_register(&self) -> i64 {
-        if self.out.plugins.engine.has_luatex() { 65535 } else { MAX_REGISTER }
-    }
-
-    /// tex.web § 433 (`scan_register_num`): an out-of-range number is "Bad
-    /// register code" and names register zero.
-    pub(super) fn register_indices(&self, index: i64) -> Vec<i64> {
-        if (0..=self.max_register()).contains(&index) { vec![index] } else { vec![0] }
-    }
-
-    /// The register a scanned number names. tex.web § 433: past the last it is "Bad register code",
-    /// and register zero is used.
-    pub(super) fn register_number(&mut self, n: i64, span: Span) -> i64 {
-        let most = self.max_register();
-        if (0..=most).contains(&n) {
-            return n;
-        }
-        let text = format!("bad register code ({n}), which must be between 0 and {most}. 0 is used");
-        self.diagnose(Severity::Warning, "bad-register-code", span, text);
-        0
-    }
-
-    /// The one register a scanned number names, when it names only one.
-    pub(super) fn one_register(&mut self, kind: RegKind, index: i64) -> Option<Sym> {
-        (0..=self.max_register()).contains(&index).then(|| self.register_sym(kind, index))
-    }
-
     /// The name for every register of `kind` satex has not seen written.
     /// `i64::MIN` is past what `scan_int` gives (tex.web § 445 stops at 2^31-1).
     pub(super) fn any_register_sym(&mut self, kind: RegKind) -> Sym {
@@ -176,9 +147,9 @@ impl Machine<'_> {
             return None;
         }
         let mut out: Vec<Sym> = Vec::new();
-        let indices: Vec<i64> = (num.lo..=num.hi).flat_map(|n| self.register_indices(n)).collect();
-        for n in indices {
-            let sym = self.register_sym(kind, n);
+        let (most, _) = Names::Register.last(self.out.plugins.engine)?;
+        for n in num.lo..=num.hi {
+            let sym = self.register_sym(kind, if (0..=most).contains(&n) { n } else { 0 });
             if !out.contains(&sym) {
                 out.push(sym);
             }
@@ -358,37 +329,6 @@ impl Machine<'_> {
         index
     }
 
-    /// The largest number a `\countdef` and relatives accept, and its name.
-    /// A unicode engine takes a character code past 255.
-    pub(super) fn register_def_bound(&self, kind: RegKind) -> (i64, &'static str) {
-        let unicode = self.out.plugins.engine.has_unicode_math() || self.out.plugins.engine.has_luatex();
-        match kind {
-            // xetex.web, luatex: `biggest_usv` = 0x10FFFF.
-            RegKind::Char if unicode => (0x10FFFF, "character code"),
-            RegKind::Char => (255, "character code"),
-            RegKind::MathChar => (0x7fff, "mathchar"),
-            RegKind::UMathChar => (crate::engine::value::WORD_MAX, "Umathchar"),
-            _ => (self.max_register(), "register code"),
-        }
-    }
-
-    /// The number a `\countdef` and relatives accept. tex.web § 433
-    /// `scan_eight_bit_int`, § 434 `scan_char_num` and § 1224's
-    /// `scan_fifteen_bit_int` report a bad number and go on with zero.
-    pub(super) fn register_def_number(&mut self, kind: RegKind, index: i64, span: Span) -> i64 {
-        let (most, what) = self.register_def_bound(kind);
-        if (0..=most).contains(&index) {
-            return index;
-        }
-        self.diagnose(
-            Severity::Warning,
-            "bad-register-code",
-            span,
-            format!("bad {what} ({index}), which must be between 0 and {most}. 0 is used"),
-        );
-        0
-    }
-
     pub(super) fn register_def(&mut self, by: Sym, span: Span, kind: RegKind) {
         // `\newcount\x` reaches `\countdef` inside the kernel's `\alloc@`. The
         // definition is placed where the file wrote the name.
@@ -407,7 +347,12 @@ impl Machine<'_> {
         // cannot reach by number, with its own storage, as an allocation
         // whose counter is unknown hands out ([`Machine::allocation_number`]).
         // A `\chardef` of an unknown number is a name of unknown meaning.
-        let Some(index) = self.scan_number() else {
+        let what = match kind {
+            RegKind::Char => Names::Char,
+            RegKind::MathChar => Names::MathChar,
+            _ => Names::Register,
+        };
+        let Some(index) = self.scan_named(what, span) else {
             let range = self.abs.take();
             let constant = matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar);
             let meaning =
@@ -415,7 +360,7 @@ impl Machine<'_> {
             self.define(name, meaning, by, DefMode::Declare, span);
             // A constant holds its number, which `\the` prints (tex.web § 1224 allows 0..=most).
             if constant {
-                let most = Num::range(0, self.register_def_bound(kind).0);
+                let most = Num::range(0, what.last(self.out.plugins.engine).map_or(value::MAX_INT, |(most, _)| most));
                 let num = range.and_then(|n| n.meet(&most)).unwrap_or(most);
                 self.env.set_value_in_place(name, Value::Num { quantity: crate::engine::value::Quantity::Int, num });
             }
@@ -433,7 +378,6 @@ impl Machine<'_> {
             self.env.set_value(at, value, self.prefixes.global);
             return;
         };
-        let index = self.register_def_number(kind, index, span);
         let global = self.prefixes.global;
         self.define(name, Meaning::Register(kind, index as u16), by, DefMode::Declare, span);
         if matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar) {
@@ -508,6 +452,21 @@ impl Machine<'_> {
         }
     }
 
+    /// The text of `\message` and its relatives (tex.web § 1279: `scan_toks` with `xpand`), as
+    /// written and expanded. Expansion may take the text's `}` or make one that ends it early
+    /// (§ 477): the rest stays to be read.
+    pub(super) fn read_expanded_text(&mut self) -> Option<(Vec<Token>, Vec<Token>)> {
+        if !self.scan_left_brace() {
+            return None;
+        }
+        let at = self.position_span();
+        self.unread_uncounted(Token::new(Tok::Chr('{', Catcode::Begin), at));
+        let raw = self.read_general_text();
+        let end = Token::new(Tok::Chr('}', Catcode::End), at);
+        self.push_tokens(raw.iter().copied().chain([end]).collect());
+        Some((raw, self.scan_expanded_body(false)))
+    }
+
     pub fn read_general_text(&mut self) -> Vec<Token> {
         let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Absorbing);
         let id = self.scan_begin();
@@ -545,7 +504,7 @@ impl Machine<'_> {
                     Meaning::Primitive(Primitive::Register(RegKind::Toks)) => {
                         // An unpinned number names any token register. It holds unknown, not
                         // nothing.
-                        let Some(index) = self.scan_number() else {
+                        let Some(index) = self.scan_named(Names::Register, token.span) else {
                             return vec![self.unknown_text(Unk::Any, token.span)];
                         };
                         let source = self.register_sym(RegKind::Toks, index);
@@ -627,20 +586,14 @@ impl Machine<'_> {
 
     /// `\count0=1`, `\toks@{…}`: a register named by number (tex.web § 1224).
     pub(super) fn assign_numbered_register(&mut self, kind: RegKind, span: Span) {
-        let index = self.scan_number();
+        let index = self.scan_named(Names::Register, span);
         // An unpinned number names any register. The value is still read before
         // it is spread over them.
         let spread = index.is_none().then(|| self.take_index());
         self.abs = None;
         self.abs_exact = None;
         self.abs_from = None;
-        let target = match index {
-            Some(n) => {
-                let n = self.register_number(n, span);
-                self.one_register(kind, n)
-            }
-            None => None,
-        };
+        let target = index.map(|n| self.register_sym(kind, n));
         let spread = spread.flatten();
         self.read_equals();
         let value = self.scan_register_value(kind);
@@ -832,13 +785,12 @@ impl Machine<'_> {
             && let Some(Primitive::Register(kind)) = self.env.meaning(sym).prim()
         {
             self.next_token();
-            let index = self.scan_number();
+            let index = self.scan_named(Names::Register, token.span);
             let spread = index.is_none().then(|| self.take_index()).flatten();
             self.abs = None;
             self.abs_exact = None;
             self.abs_from = None;
-            let index = index.map(|n| self.register_number(n, token.span));
-            let target = index.and_then(|n| self.one_register(kind, n));
+            let target = index.map(|n| self.register_sym(kind, n));
             return Some((target, target, kind, spread));
         }
         let sym = self.read_cs()?;
@@ -909,6 +861,16 @@ impl Machine<'_> {
             Taken::Instead(stored) => Some(Value::Int(stored)),
             _ => None,
         }
+    }
+
+    /// A value for `\name`'s code table: one past `most` is tex.web § 1232's "Invalid code", and 0 is stored.
+    pub(super) fn valid_code(&mut self, name: &str, n: i64, (most, signed): (i64, bool), span: Span) -> i64 {
+        if n <= most && (n >= 0 || signed) {
+            return n;
+        }
+        let text = format!("invalid code ({n}) for \\{name}, which takes at most {most}. 0 is used");
+        self.diagnose(Severity::Warning, "invalid-code", span, text);
+        0
     }
 
     /// The codes tex.web § 1232 takes, and whether a negative is one. Anything

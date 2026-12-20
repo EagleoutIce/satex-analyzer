@@ -11,6 +11,7 @@ use crate::analysis::facts::{Overfull, Severity, Wide};
 use crate::analysis::machine::{Machine, Step};
 use crate::engine::builtins::{BoxCmd, Cond, Material, ModeCmd, Primitive};
 use crate::engine::env::GroupKind;
+use crate::engine::exec::Names;
 use crate::engine::tex::{Catcode, Meaning, Span, Sym, Tok, Token};
 use crate::engine::value::{GlueHull, Scaled, Value};
 
@@ -582,6 +583,13 @@ impl<T> Looked<T> {
     /// Counts a look, as a replay of a run that looked does.
     pub fn touch(&self) {
         self.looks.set(self.looks.get() + 1);
+    }
+
+    /// Puts `value` in place of the one held, which it gives back: what runs until that is put back
+    /// sees another list, so neither swap is a look at this one.
+    pub fn set_aside(&mut self, value: T) -> T {
+        self.shared.take();
+        std::mem::replace(&mut self.value, value)
     }
 
     /// Takes `other`'s value, keeping the larger count: it never goes back,

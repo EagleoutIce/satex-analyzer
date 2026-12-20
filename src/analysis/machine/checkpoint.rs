@@ -920,11 +920,6 @@ impl Machine<'_> {
             if streams {
                 p.streams = Rc::default();
             }
-            // Outside a cell only its changes count (tex.web § 324): the runs may stand apart by
-            // braces their package caches replayed or read.
-            if p.cell_base.is_none() {
-                p.align_state = 0;
-            }
             // Only a call's choices since its record count ([`Machine::learn_forks`]): the runs may
             // have made more before. The path's id only labels the texts it gives definitions, and
             // the end takes the last run's.

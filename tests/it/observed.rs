@@ -59,6 +59,23 @@ fn findings(analysis: &Analysis, code: &str) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// Intuition: one mistake, one finding. `align` takes its body whole, so a missing `\end{align}` takes the
+/// `\end{document}` with it, and the error stands at the `\begin`. Three findings told the author to delete
+/// `\end{document}` and to append one.
+#[test]
+fn an_align_without_its_end_is_told_to_close_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\begin{align}\na &= b \\\\\nc &= d\n\\end{document}\n";
+    let a = analyze_in("openalign", source, &[]);
+    let mismatch = findings(&a, "environment-mismatch");
+    assert_eq!(mismatch.len(), 1, "{mismatch:?}");
+    let told = mismatch[0].1.as_deref().unwrap_or_default();
+    assert!(!mismatch[0].0.contains("closes nothing") && told.starts_with("close `\\begin{align}`"), "{mismatch:?}");
+    assert!(findings(&a, "missing-end").is_empty(), "{:?}", findings(&a, "missing-end"));
+}
+
 #[test]
 fn natbib_citations_are_observed_with_their_notes_and_stars() {
     if !installed() {
@@ -915,4 +932,60 @@ fn a_label_is_told_apart_from_a_counter_of_its_name() {
     assert_eq!(kinds("\\ref{item}"), (vec!["key-use", "ref"], 0, 1));
     // a reference left empty is undefined in LaTeX too
     assert_eq!(kinds("\\ref{}"), (vec!["key-use"], 0, 1));
+}
+
+/// Intuition: pdfTeX copies a plain PNG into the PDF, but has to unpack and compress one with an
+/// alpha channel again in every build. Only the image's header decides it, and only a large one
+/// costs a build anything. XeTeX recodes every PNG, so there the rule has nothing to say.
+#[test]
+fn a_large_png_with_transparency_costs_every_build() {
+    if !installed() {
+        return;
+    }
+    let png = |width: u32, color: u8, interlace: u8| {
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        b.extend(width.to_be_bytes());
+        b.extend(2000u32.to_be_bytes());
+        b.extend([8, color, 0, 0, interlace, 0, 0, 0, 0]);
+        b.extend(b"\0\0\0\0IEND\0\0\0\0");
+        b
+    };
+    let dir = crate::support::tmp_root().join(format!("satex-observed-png-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temporary directory");
+    let images = [("alpha", 3000, 6, 0), ("plain", 3000, 2, 0), ("laced", 3000, 2, 1), ("small", 300, 6, 0)];
+    let mut body = String::new();
+    for (name, width, color, interlace) in images {
+        std::fs::write(dir.join(format!("{name}.png")), png(width, color, interlace)).expect("write image");
+        body += &format!("\\includegraphics[width=3cm]{{{name}}}\n\\includegraphics[width=2cm]{{{name}}}\n");
+    }
+    let source =
+        format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &source).expect("write document");
+    let analysis = Machine::analyze(&source, Some(Path::new(&main)), &crate::support::config());
+    let found = findings(&analysis, "transparent-image");
+    assert_eq!(found.len(), 2, "once per image, {found:?}");
+    assert!(found[0].0.contains("alpha.png (3000 × 2000 pixels) has an alpha channel"), "{found:?}");
+    assert!(found[1].0.contains("laced.png (3000 × 2000 pixels) is interlaced"), "{found:?}");
+}
+
+/// Intuition: inside `\ifdraft … \fi` a second `\ifdraft` can only go the same way, unless
+/// something sets the switch in between. What a macro might set counts as set.
+#[test]
+fn a_switch_tested_inside_its_own_arm_is_redundant() {
+    if !installed() {
+        return;
+    }
+    let found = |name: &str, preamble: &str, body: &str| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\newif\\ifdraft\n\\newif\\ifother\n\\drafttrue\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        );
+        findings(&analyze_in(name, &source, &[]), "repeated-test").len()
+    };
+    assert_eq!(found("test-nested", "", "\\ifdraft a\\ifdraft b\\else c\\fi\\fi"), 1);
+    assert_eq!(found("test-beside", "", "\\ifdraft a\\fi\\ifdraft b\\fi"), 0);
+    assert_eq!(found("test-other", "\\othertrue", "\\ifdraft a\\ifother b\\fi\\fi"), 0);
+    assert_eq!(found("test-set", "", "\\ifdraft a\\draftfalse\\ifdraft b\\fi\\fi"), 0);
+    assert_eq!(found("test-macro", "\\newcommand\\final{\\draftfalse}", "\\ifdraft a\\final\\ifdraft b\\fi\\fi"), 0);
+    assert_eq!(found("test-let", "", "\\ifdraft a\\let\\ifdraft\\iffalse\\ifdraft b\\fi\\fi"), 0);
 }

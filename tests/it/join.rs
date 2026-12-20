@@ -1797,3 +1797,47 @@ C \ifcase\count1 @\or a\or b\else \relax\fi D
 \end{document}";
     assert_eq!(analyze_latex(doc).forks, 2);
 }
+
+/// Intuition: an `&` ends an alignment's cell only where no brace of the cell is open (tex.web
+/// § 342), so two arms that leave another count read the same `&` differently: a `\futurelet`
+/// meets the template's end on one path and the `&` itself on the other.
+/// Bug pinned: the paths joined right after the `\fi` with the count of whichever came first, and
+/// only that path's reading was seen.
+#[test]
+fn arms_that_leave_another_brace_count_in_a_cell_end_it_each_their_own_way() {
+    for arms in [r"\expandafter\x\else\expandafter\y", r"\expandafter\y\else\expandafter\x"] {
+        let analysis = analyze(&format!(
+            r"\catcode`\&=4 \def\x{{\iffalse{{\fi\ifnum0=`}}\fi}}\def\y{{}}\def\vv{{}}
+              \def\look{{\ifx\next\vv \gdef\sawv{{}}\else\gdef\sawtab{{}}\fi}}
+              \halign{{#\vv&[#]\cr
+              x\ifnum\pdfuniformdeviate2=0 {arms}\fi \futurelet\next\look & b\cr}}"
+        ));
+        let defined = names(&analysis);
+        assert!(["sawv", "sawtab"].iter().all(|n| defined.iter().any(|d| d == n)), "{arms}: {defined:?}");
+    }
+}
+
+/// Intuition: LuaTeX's `\lastnamedcs` runs the name built last. Built apart on two arms, it is
+/// either, so it stands for unknown code and claims neither name alone.
+/// Bug pinned: the join kept one path's name, and `\lastnamedcs` surely ran that one.
+#[test]
+fn the_last_name_built_on_either_arm_is_not_one_arms_name() {
+    let cfg = satex::project::config::Config {
+        arm_joins: true,
+        engine: Some(satex::project::config::Engine::LuaTeX),
+        ..crate::support::bare()
+    };
+    let analysis = Machine::analyze(
+        &format!(
+            r"{PRELUDE}\def\fa{{\gdef\gotA{{}}}}\def\fb{{\gdef\gotB{{}}}}
+              \ifnum\uniformdeviate2=0 \ifcsname fa\endcsname\fi\else\ifcsname fb\endcsname\fi\fi
+              \relax\lastnamedcs"
+        ),
+        None,
+        &cfg,
+    );
+    let defined = names(&analysis);
+    let (a, b) = (defined.contains(&"gotA".into()), defined.contains(&"gotB".into()));
+    assert_eq!(a, b, "{defined:?}");
+    assert!(a || !broken_gaps(&analysis).is_empty() || !analysis.facts.diagnostics.is_empty(), "{defined:?}");
+}

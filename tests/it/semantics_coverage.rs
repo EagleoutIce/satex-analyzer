@@ -296,11 +296,12 @@ fn every_row_names_lean_rules() {
     assert!(wrong.is_empty(), "rules not found in Concrete.lean: {wrong:?}");
 }
 
-/// `--list`, the wiki and the playground show the queries in this order: by name.
+/// `--list`, the wiki and the playground print a heading where the group changes, so a group in two pieces would
+/// get two headings of one name.
 #[test]
-fn queries_are_listed_by_name() {
-    let names: Vec<&str> = satex::queries::query::Query::ALL.iter().map(|(n, _)| *n).collect();
-    let mut sorted = names.clone();
-    sorted.sort_unstable();
-    assert_eq!(names, sorted);
+fn queries_of_one_group_stand_together() {
+    let mut groups: Vec<&str> = satex::queries::query::Query::ALL.iter().map(|(_, q)| q.group()).collect();
+    groups.dedup();
+    let distinct: std::collections::BTreeSet<&str> = groups.iter().copied().collect();
+    assert_eq!(groups.len(), distinct.len(), "{groups:?}");
 }

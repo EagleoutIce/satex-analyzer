@@ -618,7 +618,7 @@ impl<'a> Machine<'a> {
         m.out.files = analysis.files.clone();
         m.out.entry = analysis.entry.clone();
         m.out.document_depth = analysis.document_depth;
-        m.env = env;
+        (m.env, m.out.graph) = (env, analysis.graph.beside());
         *m.catcodes = catcodes;
         m.dont_expand = m.out.interner.intern("\u{2}notexpanded:");
         m.end_template = m.out.interner.intern(END_TEMPLATE);

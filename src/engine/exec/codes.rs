@@ -6,8 +6,7 @@ impl Machine<'_> {
     pub(super) fn assign_char_code(&mut self, table: CodeTable, span: Span) {
         self.abs = None;
         self.abs_exact = None;
-        let code = self.scan_number();
-        let code = self.char_num(code, span);
+        let code = self.scan_named(Names::Char, span);
         let parts = self.take_index();
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
@@ -27,15 +26,7 @@ impl Machine<'_> {
             {
                 Value::Unknown
             }
-            Value::Int(n) if n > most || (n < 0 && !signed) => {
-                self.diagnose(
-                    Severity::Warning,
-                    "invalid-code",
-                    span,
-                    format!("invalid code ({n}) for \\{}, which takes at most {most}. 0 is used", table.as_str()),
-                );
-                Value::Int(0)
-            }
+            Value::Int(n) => Value::Int(self.valid_code(table.as_str(), n, (most, signed), span)),
             value => value,
         };
         // Where the engine packs math codes, a TeX82 code is packed on the way in.
@@ -226,25 +217,11 @@ impl Machine<'_> {
         self.push_tokens(Rc::from(shifted));
     }
 
-    /// tex.web § 434 `scan_char_num`: a character code past the engine's
-    /// last is "Bad character code" and reads as 0.
-    pub(crate) fn char_num(&mut self, code: Option<i64>, span: Span) -> Option<i64> {
-        let most = if self.out.plugins.engine.has_unicode_math() { 0x10_ffff } else { 255 };
-        match code {
-            Some(c) if !(0..=most).contains(&c) => {
-                self.diagnose(Severity::Warning, "invalid-code", span, format!("Bad character code ({c})"));
-                Some(0)
-            }
-            code => code,
-        }
-    }
-
     pub(super) fn assign_catcode(&mut self, span: Span) {
         self.abs = None;
         self.abs_exact = None;
         let id = self.scan_begin();
-        let code = self.scan_number();
-        let code = self.char_num(code, span);
+        let code = self.scan_named(Names::Char, span);
         let parts = self.take_index();
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
@@ -254,16 +231,12 @@ impl Machine<'_> {
         let cat = self.scan_number();
         let cat_abs = self.abs.take();
         // tex.web § 1232, as for the other codes ([`Machine::assign_char_code`])
-        let cat = cat.map(|n| match (0..=15).contains(&n) {
-            true => n,
-            false => {
-                let text = format!("invalid code ({n}) for \\catcode, which takes at most 15. 0 is used");
-                self.diagnose(Severity::Warning, "invalid-code", span, text);
-                0
-            }
-        });
+        let cat = cat.map(|n| self.valid_code("catcode", n, (15, false), span));
         self.abs_exact = None;
         let catcode = cat.and_then(|n| Catcode::from_u8(n as u8));
+        // An unknown `\globaldefs` was made global to be widened ([`Machine::scoped`]).
+        let sure = self.global_defs_known().is_some();
+        let global = self.take_global().then_some(sure);
         // A cut dropped the text the operands stood in: the assignment is the
         // skipped region's, whose category changes are assumed put back.
         if (self.scan_end(id) || self.cutting()) && (chars.is_none() || catcode.is_none()) {
@@ -300,7 +273,7 @@ impl Machine<'_> {
                         let one = lone && chars.len() == 1;
                         for ch in chars {
                             let old = if one { 0 } else { self.catcodes.cats(ch) };
-                            self.set_catcode_may(ch, old | cats);
+                            self.set_catcode_may(ch, old | cats, global);
                         }
                     }
                     None => self.set_catcodes_reach(part, cats, span),
@@ -313,7 +286,7 @@ impl Machine<'_> {
                 "\\catcode of a character or with a value satex could not pin down. Each category it may name is its old one or the one assigned".into(),
             );
         };
-        self.set_catcode(ch, catcode);
+        self.set_catcode(ch, catcode, global);
         // `\ExplSyntaxOn` changes catcodes from inside the kernel. The change
         // belongs to the file line that asked for it.
         let at = self.raised_at(span);

@@ -13,7 +13,7 @@ impl Machine<'_> {
     }
 
     pub(crate) fn obey(&mut self, p: Primitive, by: Sym, span: Span) {
-        self.drop_prefixes(Some(p));
+        self.drop_prefixes(Some((p, by)), span);
         self.forget_main_tail(p);
         self.align_peek(p, by);
         // What may put a node on the current list.
@@ -118,6 +118,10 @@ impl Machine<'_> {
             recent
         });
         run(self);
+        // tex.web § 1211: the prefixes belong to this command alone, whether it read them or not.
+        if !matches!(p, Primitive::Relax | Primitive::Prefix(_)) && !crate::engine::builtins::expandable(p) {
+            self.prefixes = Default::default();
+        }
         if let Some(recent) = recent {
             self.diagnose(
                 Severity::Imprecision,
@@ -141,8 +145,12 @@ impl Machine<'_> {
     /// tex.web § 1212: a prefix before a command that is no assignment is
     /// dropped ("You can't use a prefix with"). § 1375: `\immediate` looks
     /// at one command only. `None` is a character.
-    pub(crate) fn drop_prefixes(&mut self, p: Option<Primitive>) {
+    pub(crate) fn drop_prefixes(&mut self, command: Option<(Primitive, Sym)>, span: Span) {
         use Primitive as P;
+        let p = command.map(|(p, _)| p);
+        let (global, shape) =
+            (self.prefixes.global, self.prefixes.long || self.prefixes.outer || self.prefixes.protected);
+        let name = |m: &Self| command.map_or_else(|| "a character".into(), |(_, by)| format!("`\\{}'", m.name(by)));
         let main = match p {
             None => true,
             Some(p) => matches!(
@@ -159,9 +167,16 @@ impl Machine<'_> {
                     | P::AlignTab
                     | P::IgnoreSpaces
                     | P::Defer(_)
+                    | P::OpenIn
+                    | P::CloseIn
+                    | P::Prefix(Prefix::Immediate)
             ),
         };
         if main {
+            if global || shape {
+                let text = format!("You can't use a prefix with {}", name(self));
+                self.diagnose(Severity::Warning, "misused-command", span, text);
+            }
             let immediate = self.prefixes.immediate && p == Some(P::Write);
             self.prefixes = crate::analysis::machine::Prefixes { immediate, ..Default::default() };
         } else if p.is_some_and(|p| {
@@ -169,6 +184,11 @@ impl Machine<'_> {
                 || crate::engine::builtins::assignment(p)
         }) {
             self.prefixes.immediate = false;
+            // tex.web § 1213: these say how a macro is made, and nothing else is one.
+            if shape && !matches!(p, Some(P::Relax | P::Prefix(_) | P::Def { .. })) {
+                let text = format!("You can't use `\\long' or `\\outer' or `\\protected' with {}", name(self));
+                self.diagnose(Severity::Warning, "misused-command", span, text);
+            }
         }
     }
 
@@ -383,14 +403,14 @@ impl Machine<'_> {
             }
             P::OpenIn => self.open_in(by, span),
             P::CloseIn => {
-                let stream = self.scan_stream(by, span);
+                let stream = self.scan_stream(by, Names::Stream, span);
                 self.close_in(stream);
             }
             P::Read => self.read_line_into(by, span),
             // tex.web § 1079: `\box⟨n⟩` is `make_box`, appended to the current list.
             // Only `\setbox` assigns a box register.
             P::Register(RegKind::Box) => {
-                let n = self.scan_number();
+                let n = self.scan_named(Names::Register, span);
                 let dims = self.box_dims(n);
                 let state = self.fetch_box(n, true);
                 self.append_box(state, dims);

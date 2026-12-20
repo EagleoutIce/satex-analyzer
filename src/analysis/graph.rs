@@ -1206,6 +1206,16 @@ impl DependencyGraph {
         Self::with_cap(self.cap)
     }
 
+    /// The graph of a run that starts from this one's bindings ([`Machine::sandbox`]). It goes on
+    /// with this one's numbers: the definitions a binding names are the same vertices in both, and
+    /// a new one never has their number. Vertices only, as no report reads it.
+    ///
+    /// [`Machine::sandbox`]: crate::analysis::machine::Machine::sandbox
+    pub(crate) fn beside(&self) -> Self {
+        let cap = if self.cap == 0 { 0 } else { self.vertices.len() + self.cap };
+        Self { vertices: self.vertices.clone(), vertices_only: true, ..Self::with_cap(cap) }
+    }
+
     /// Whether the graph reached [`DependencyGraph::cap`].
     pub fn full(&self) -> bool {
         self.overflow.is_some()

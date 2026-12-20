@@ -139,9 +139,11 @@ fn select(m: &mut Machine, n: i64) {
     m.env.set_value(slot, Value::Int(n), global);
     if let Some(table) = stored(m, n) {
         let before = std::mem::replace(&mut *m.catcodes, table);
-        for (character, _) in m.catcodes.diff(&before) {
-            m.env.save_catcode(character, before.get(character));
-        }
+        let changed: Vec<char> = m.catcodes.diff(&before).into_iter().map(|(c, _)| c).collect();
+        let table = std::mem::replace(&mut *m.catcodes, before);
+        // Saved from the table left, then given what the new one holds.
+        changed.iter().for_each(|&c| m.env.save_catcode(c, &mut m.catcodes, global.then_some(true)));
+        m.catcodes.take_table(table);
     }
 }
 

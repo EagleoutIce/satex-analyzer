@@ -373,12 +373,11 @@ fn a_walk_over_unknown_text_reaches_its_end_marker() {
 /// This terminates today, with no code change: `expand_once` (what
 /// `\expandafter` drives) already refuses to expand a symbol
 /// `is_unknown_marker` names, falling back to leaving it as it stands, so
-/// the marker cannot loop through itself. What follows is the one gap the
-/// run does raise once the marker reaches a number scan: not the marker's
-/// own expansion, but the ordinary `\relax` `\expandafter` held back
-/// breaking the scan before it can read on.
+/// the marker cannot loop through itself. What follows is what pdfTeX says too
+/// once the scans meet the ordinary `\relax` that `\expandafter` held back:
+/// a missing number (tex.web § 446), then a missing `=` (§ 503).
 #[test]
-fn unknown_marker_through_expandafter_terminates_with_one_gap() {
+fn unknown_marker_through_expandafter_terminates_with_tex_errors() {
     let mut cfg = Config { engine: Some(Engine::PdfTeX), kernel: Some(Kernel::None), ..crate::support::config() };
     cfg.limits.steps = 200_000;
     cfg.limits.line_steps = 50_000;
@@ -393,7 +392,7 @@ fn unknown_marker_through_expandafter_terminates_with_one_gap() {
         &cfg,
     );
     let gaps: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).filter(|&c| c != "no-format").collect();
-    assert_eq!(gaps, vec!["missing-number"], "{gaps:?}");
+    assert_eq!(gaps, vec!["missing-number", "missing-paren"], "{gaps:?}");
 }
 
 #[test]

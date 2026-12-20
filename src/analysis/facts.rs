@@ -336,7 +336,7 @@ pub struct ColorUse {
 }
 
 named_enum! {
-    /// What a `\pdfcolorstack` does to its stack (pdfTeX manual, § 8.9.8).
+    /// What a `\pdfcolorstack` does to its stack (pdfTeX manual, § 4.19).
     #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
     pub enum StackOp {
         Push => "push",

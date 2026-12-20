@@ -8,7 +8,7 @@ impl Machine<'_> {
             Cond::True => Some(true),
             Cond::False => Some(false),
             Cond::Eof => {
-                let stream = four_bit(self.scan_number()?);
+                let stream = self.scan_named(Names::Stream, self.read_at)?;
                 if self.stream_at_end(stream).is_none() {
                     let by = self.intern("ifeof");
                     self.pin_stream(Some(stream), by, None);
@@ -39,7 +39,7 @@ impl Machine<'_> {
                 let xs = a.map(Num::exact).or_else(|| self.abs.take());
                 self.abs_exact = None;
                 let from = self.abs_from.take();
-                let relation = self.scan_relation();
+                let relation = self.scan_relation(operands[0], a.is_some());
                 let b = self.scan_dimen();
                 let ys = b.map(Num::exact).or_else(|| self.abs.take());
                 self.abs_exact = None;
@@ -76,7 +76,7 @@ impl Machine<'_> {
                     });
                     return exact.or_else(|| xs?.odd()).or(odd);
                 }
-                let relation = self.scan_relation();
+                let relation = self.scan_relation(operands[0], a.is_some());
                 let b = self.scan_number();
                 let ys = b.map(Num::exact).or_else(|| self.abs.take());
                 let from_b = self.abs_from.take();
@@ -442,13 +442,23 @@ impl Machine<'_> {
 
     /// tex.web § 503: the relation is read with `get_x_token`, so
     /// `\ifnum\ifcase1 \or1 \fi>0` reaches the `>` past the `\fi`. A missing
-    /// one is `=`. Unfollowed text may be any of the three, leaving it undecided.
-    pub(super) fn scan_relation(&mut self) -> Option<char> {
-        if let Some(relation) = self.scan_relation_x() {
-            return Some(relation);
+    /// one is `=`, and an error of `by` where the operand before it is `known`: unfollowed text
+    /// there may have held it. Unfollowed text here may be any of the three, leaving it undecided.
+    pub(super) fn scan_relation(&mut self, by: Sym, known: bool) -> Option<char> {
+        let Some(token) = self.next_non_blank_x_token() else { return Some('=') };
+        if let Tok::Chr(c @ ('<' | '=' | '>'), Catcode::Other) = token.tok {
+            return Some(c);
         }
-        let unknown = self.peek().and_then(|t| t.cs()).is_some_and(|sym| self.is_unknown_marker(sym));
-        (!unknown).then_some('=')
+        self.unread(token);
+        if token.cs().is_some_and(|sym| self.is_unknown_marker(sym)) {
+            return None;
+        }
+        if known && !self.scan_undecided && !self.is_unknown(token) {
+            let text = format!("Missing = inserted for \\{}", self.name(self.env.identity(by)));
+            // of the kind of e-TeX's "Missing ) inserted"
+            self.diagnose(Severity::Warning, "missing-paren", self.read_at, text);
+        }
+        Some('=')
     }
 
     /// ⟨number⟩ (tex.web § 440); see [`crate::engine::scan`].
@@ -465,7 +475,7 @@ impl Machine<'_> {
     /// A box register's number (tex.web § 1079).
     pub(crate) fn scan_box_number(&mut self) -> Option<i64> {
         self.scratch.box_number = true;
-        let n = self.scan_number();
+        let n = self.scan_named(Names::Register, self.read_at);
         self.scratch.box_number = false;
         n
     }
@@ -694,6 +704,10 @@ impl Machine<'_> {
         // builder owns does not read back what was assigned to it.
         if matches!(self.env.meaning(sym).prim(), Some(Primitive::IntegerParameter | Primitive::DimenParameter)) {
             let named = self.env.identity(sym);
+            // tex.web § 422: a `\write` text expands in no mode, where the count is zero.
+            if self.mode == crate::engine::mode::Modes::NONE && self.name(named) == "prevgraf" {
+                return Some(Value::Int(0));
+            }
             if let Some(owned) = crate::engine::builtins::owned(self.name(named)) {
                 return self.owned_value(owned, named).and_then(|v| self.read_abstract(v));
             }
@@ -713,7 +727,7 @@ impl Machine<'_> {
             // `\the\catcode⟨number⟩` is the category code in force (The TeXbook,
             // ch. 24). expl3 saves and restores its catcodes with it.
             Some(Primitive::CatcodeAssign) => {
-                let code = self.scan_number()?;
+                let code = self.scan_named(Names::Char, span)?;
                 let character = u32::try_from(code).ok().and_then(char::from_u32)?;
                 let cats = self.catcodes.cats(character);
                 let sets = self.env.sets;
@@ -721,7 +735,7 @@ impl Machine<'_> {
                 self.read_abstract(value.unwrap_or(Value::Unknown))
             }
             Some(Primitive::CharCode(table)) => {
-                let code = self.scan_number()?;
+                let code = self.scan_named(Names::Char, span)?;
                 let character = u32::try_from(code).ok().and_then(char::from_u32)?;
                 let engine = self.out.plugins.engine;
                 let value = self.code_value(table, character);
@@ -748,13 +762,13 @@ impl Machine<'_> {
                 Some(Value::Int(if extended { 0 } else { value }))
             }
             Some(Primitive::Register(kind)) => {
-                let index = self.scan_number();
+                let index = self.scan_named(Names::Register, span);
                 self.abs = None;
                 self.abs_exact = None;
                 self.abs_from = None;
                 self.amb = None;
                 // An unpinned number names any register. It reads whatever any may hold.
-                let Some(sym) = index.and_then(|n| self.one_register(kind, n)) else {
+                let Some(sym) = index.map(|n| self.register_sym(kind, n)) else {
                     return Some(self.any_register_value(kind));
                 };
                 self.reference(sym, span);

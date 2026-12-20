@@ -5,7 +5,7 @@ use crate::fixed::{HashMap, LookupMap, LookupSet};
 use std::rc::Rc;
 
 use crate::engine::mode::Nest;
-use crate::engine::tex::{Catcode, CatcodeTable, Interner, Meaning, Span, Sym, TextClass, Tok, Token};
+use crate::engine::tex::{Catcode, CatcodeTable, Interner, Meaning, SavedCat, Span, Sym, TextClass, Tok, Token};
 use crate::engine::value::Value;
 
 mod changed;
@@ -140,9 +140,7 @@ enum Entry {
     },
     Catcode {
         character: char,
-        old: Catcode,
-        /// The categories it may have had, as [`CatcodeTable::may`] gives them.
-        old_may: u16,
+        old: SavedCat,
     },
 }
 
@@ -2695,17 +2693,17 @@ impl Env {
         }
     }
 
-    pub fn save_catcode(&mut self, character: char, old: Catcode) {
-        self.save_catcode_state(character, old, 0);
-    }
-
-    /// [`Env::save_catcode`] keeping whether the category was one satex
-    /// could not follow, so that the group end puts that back too.
-    pub fn save_catcode_state(&mut self, character: char, old: Catcode, old_may: u16) {
+    /// `character` is about to get a category (tex.web §§ 1214, 277, 279): a local one saves the
+    /// old for the group's end, a global one stays (`Some(false)`: global on some path only).
+    pub fn save_catcode(&mut self, character: char, catcodes: &mut CatcodeTable, global: Option<bool>) {
         self.effective += 1;
-        if !self.marks.is_empty() {
-            self.push_entry(Entry::Catcode { character, old, old_may });
+        if self.marks.is_empty() {
+            return;
         }
+        if global != Some(true) {
+            self.push_entry(Entry::Catcode { character, old: catcodes.saved(character) });
+        }
+        catcodes.set_global(character, global);
     }
 
     /// The current bindings without a save stack. A sandbox run starts from
@@ -2777,9 +2775,9 @@ impl Env {
                         }
                     }
                 }
-                Entry::Catcode { character, old, old_may } => {
+                Entry::Catcode { character, old } => {
                     if let Some(table) = catcodes.as_deref_mut() {
-                        table.restore(character, old, old_may);
+                        table.end_group(character, old);
                     }
                 }
             }
@@ -3948,11 +3946,7 @@ impl Entry {
                 *old = join(old.clone(), theirs, sets, None);
                 *stamp = (*stamp).max(at);
             }
-            (Entry::Catcode { old, old_may, .. }, Entry::Catcode { old: theirs, old_may: may, .. }) => {
-                let cats = |cat: Catcode, may: u16| if may == 0 { 1 << cat as u8 } else { may };
-                let joined = cats(*old, *old_may) | cats(theirs, may);
-                *old_may = if joined.count_ones() > 1 { joined } else { 0 };
-            }
+            (Entry::Catcode { old, .. }, Entry::Catcode { old: theirs, .. }) => old.join(theirs),
             _ => {}
         }
     }
@@ -6412,7 +6406,7 @@ mod tests {
                     }
                 }
                 8 if !forks.is_empty() => env.unfork(forks.pop().expect("checked").0),
-                9 => env.save_catcode('x', Catcode::Letter),
+                9 => env.save_catcode('x', &mut cats, None),
                 _ => env.set(sym, int(n as i64), pick % 2 == 0),
             }
             assert!(!forks.is_empty() || env.undo.marks.is_empty() && env.undo.journal.is_empty());

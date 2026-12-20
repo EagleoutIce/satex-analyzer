@@ -101,7 +101,7 @@ impl Machine<'_> {
         let clock = Instant::now();
         self.settle_sites();
         let mut prefix = self.clone();
-        (prefix.halted, prefix.out.exhausted) = (true, true);
+        prefix.stop_run();
         prefix.out.limits.push(LimitHit { key: PREFIX, value: 0, at: self.position_span(), count: 1 });
         then(prefix.conclude(stream.0, &stream.1));
         STREAM.set(Some(then));

@@ -807,7 +807,10 @@ impl<'a> Machine<'a> {
                 self.source_progress = self.source_progress.max(ends_at.unwrap_or_default());
                 self.out.timings.leave_file();
                 self.out.lines += u64::from(mouth.here().line);
-                self.balance_file(mouth.file, depth);
+                // tex.web § 362: the end of an `\input` file closes no group.
+                if package.is_some() || mouth.file == self.out.main_file {
+                    self.balance_file(mouth.file, depth);
+                }
                 self.balance_conditionals(mouth.file, conds);
                 if let Some((_, outer)) = self.alone.as_ref().filter(|_| mouth.file == self.out.main_file) {
                     *self.within = outer.clone();

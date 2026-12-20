@@ -32,9 +32,46 @@ impl Machine<'_> {
             });
         }
         self.scratch.line_prints = Some((self.edef_depth + 1, Vec::new()));
-        let text = self.expand_tokens(Rc::from(text));
+        let text = self.expand_write(&text, span);
         let prints = self.scratch.line_prints.take().map(|p| p.1).unwrap_or_default();
+        let Some(text) = text else { return };
         self.write_text(stream, text, Some(prints), span);
+    }
+
+    /// The text of a `\write` expanded as it is written (tex.web § 1370): in no mode, on no
+    /// list, and up to the `}` after it. One that expansion took or made before it is the
+    /// "Unbalanced write command", which writes what stands before it (§ 1371).
+    pub(crate) fn expand_write(&mut self, text: &[Token], span: Span) -> Option<Vec<Token>> {
+        use crate::engine::mode::{Last, Modes, Natural, TAIL};
+        let empty = Natural { tail: [Last::Empty; TAIL], ..Natural::default() };
+        let mode = std::mem::replace(&mut self.mode, Modes::NONE);
+        let list = self.natural.set_aside(Some(empty));
+        let end = Token::new(Tok::Chr('}', Catcode::End), span);
+        // The `{` TeX puts before the text counts too, so the alignment around sees no brace.
+        let braces = self.align_state;
+        self.align_state += 1;
+        let mut out = self.expand_tokens(text.iter().copied().chain([end]).collect());
+        (self.mode, self.align_state) = (mode, braces);
+        self.natural.set_aside(list);
+        // A run that stopped (a prefix handed on, a limit) reads no more, so no brace is missing.
+        if self.halted || self.out.exhausted {
+            return Some(out);
+        }
+        match crate::engine::tex::group_end(&out, 0) {
+            Some(at) if at + 1 == out.len() => _ = out.pop(),
+            // Text satex does not know may hold the brace.
+            _ if out
+                .iter()
+                .any(|t| t.cs().is_some_and(|s| self.name(s).starts_with(crate::engine::tex::UNKNOWN_PREFIX))) => {}
+            found => {
+                let text = "Unbalanced write command";
+                self.diagnose(Severity::Warning, "unbalanced-write", span, text.into());
+                // The `}` was taken, so the scan ran into `\endwrite`: a fatal error.
+                self.halted |= found.is_none() && self.surely_run();
+                out.truncate(found?);
+            }
+        }
+        Some(out)
     }
 
     /// An expanded `\write` text written now, recorded when `immediate`, with where the
@@ -76,16 +113,7 @@ impl Machine<'_> {
                 }
             }
         }
-        // tex.web § 1370: printed to the file, broken at `\newlinechar` (§ 59).
-        let newlinechar = self.intern("newlinechar");
-        let newline = self.env.value(newlinechar).as_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
-        let shows = match self.out.plugins.engine {
-            Engine::LuaTeX => Shows::All,
-            Engine::XeTeX => Shows::Unicode,
-            _ if self.building_kernel || self.out.format.is_some() => Shows::Bytes,
-            _ => Shows::Ascii,
-        };
-        let to = crate::engine::tex::Selector::File { newline, shows };
+        let to = self.file_selector();
         let escape = self.escape_char();
         let file = self.as_written(&text);
         let line = crate::engine::tex::detokenize_in(&file, &self.out.interner, escape, &self.catcodes, to);
@@ -106,6 +134,26 @@ impl Machine<'_> {
         let lines = prints.iter().map(place).collect::<Option<Vec<_>>>().unwrap_or_default();
         let (line, lines) = (Some(line.into()), lines.into());
         self.written(WriteText { stream: number, text: text.into(), line, later: None, lines, span });
+    }
+
+    /// How the engine prints to a file, the log and the terminal: broken at `\newlinechar`
+    /// (tex.web §§ 59, 1370).
+    fn file_selector(&mut self) -> crate::engine::tex::Selector {
+        let newlinechar = self.intern("newlinechar");
+        let newline = self.env.value(newlinechar).as_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+        let shows = match self.out.plugins.engine {
+            Engine::LuaTeX => Shows::All,
+            Engine::XeTeX => Shows::Unicode,
+            _ if self.building_kernel || self.out.format.is_some() => Shows::Bytes,
+            _ => Shows::Ascii,
+        };
+        crate::engine::tex::Selector::File { newline, shows }
+    }
+
+    /// `text` as the terminal shows it.
+    fn terminal_text(&mut self, text: &[Token]) -> String {
+        let (to, escape) = (self.file_selector(), self.escape_char());
+        crate::engine::tex::detokenize_in(text, &self.out.interner, escape, &self.catcodes, to)
     }
 
     fn write_line(&mut self, number: Option<i64>, line: &str) {
@@ -165,7 +213,7 @@ impl Machine<'_> {
     /// What a `\write` call records: its line, and the text as an occurrence.
     pub(super) fn write_facts(&mut self, number: Option<i64>, text: &[Token], immediate: bool, span: Span) {
         crate::analysis::observe::write(self, text, number.unwrap_or(-1));
-        let text = self.text_of(text);
+        let (tokens, text) = (text, self.text_of(text));
         // An unpinned stream may be the shell or a file the run opened, so both
         // are recorded. The log case writes nothing read back.
         let Some(stream) = number else {
@@ -184,8 +232,9 @@ impl Machine<'_> {
         };
         // tex.web § 1370: a stream not open writes to terminal and log. That is a
         // message.
-        let open = (0..16).contains(&stream) && self.write_open(stream) != Some(false);
+        let open = (0..128).contains(&stream) && self.write_open(stream) != Some(false);
         if immediate && stream != 18 && !open {
+            let text = self.terminal_text(tokens);
             let at = self.raised_at(span);
             crate::analysis::observe::warned(self, &text, at);
             if self.probe.is_none() {
@@ -207,7 +256,7 @@ impl Machine<'_> {
     /// `\openin⟨number⟩=⟨file name⟩` (tex.web § 1275). The name resolves as the
     /// engine would, so `\ifeof` answers for real.
     pub(super) fn open_in(&mut self, by: Sym, span: Span) {
-        let stream = self.scan_stream(by, span);
+        let stream = self.scan_stream(by, Names::Stream, span);
         self.read_equals();
         let name = self.read_file_name();
         let base = self.base().to_path_buf();
@@ -386,6 +435,7 @@ impl Machine<'_> {
                 while let Some(t) = self.next_token() {
                     if let Some(sym) = t.cs()
                         && self.expandable(sym)
+                        && !self.read_noexpanded(t)
                     {
                         self.unread_uncounted(t);
                         if !self.step() {
@@ -450,17 +500,9 @@ impl Machine<'_> {
     /// `\message` and `\errmessage` (tex.web § 1279): expand text like `\edef`.
     pub(super) fn message(&mut self, by: Sym, span: Span) {
         let name = self.name(by).to_string();
-        let raw = self.read_undelimited();
-        let expanded = self.expand_tokens(Rc::from(raw.clone()));
+        let Some((raw, expanded)) = self.read_expanded_text() else { return };
         // tex.web § 1280: shown as `show_token_list` shows it, `\Join ` with its space.
-        let escape = self.escape_char();
-        let text = crate::engine::tex::detokenize_in(
-            &expanded,
-            &self.out.interner,
-            escape,
-            &self.catcodes,
-            crate::engine::tex::Selector::NewString,
-        );
+        let text = self.terminal_text(&expanded);
         // The message belongs to the command the file called, wherever the
         // raising code was defined.
         let at = self.raised_at(span);

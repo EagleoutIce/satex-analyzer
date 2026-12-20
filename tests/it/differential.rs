@@ -1010,6 +1010,30 @@ fn hyphenation_points_match_showhyphens() {
     assert_eq!(text, ["de·pen·den·cies hy·phen·ation type·set·ting para·graph anal·y·sis Un·cer·tainty as·so·ciate"]);
 }
 
+/// Each arm of an undecided conditional is a word of its own. The two stand side by side in the recorded text and were
+/// hyphenated as one (`oddeven`), which marked a break after the first letter of `odd` and before that of `even`.
+#[test]
+fn the_arms_of_a_conditional_are_hyphenated_apart() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hyphenation-arms");
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = r"\hsize=1cm
+A \ifodd\pdfuniformdeviate 2 odd\else even\fi. The \ifodd\pdfuniformdeviate 2 hyphen\else dependen\fi cies";
+    std::fs::write(
+        dir.join("h.tex"),
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"),
+    )
+    .unwrap();
+    let out = crate::support::satex()
+        .current_dir(&dir)
+        .args(["query", "typeset", "-f", "h.tex", "--format", "json", "--set", "limits.seconds=0"])
+        .output()
+        .expect("satex runs");
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
+    let text = rows.iter().find(|r| r["kind"] == "paragraph").and_then(|r| r["detail"].as_str()).unwrap_or_default();
+    assert!(text.contains("odd") && text.contains("even"), "{text}");
+    assert!(text.contains("de·pen·den") && text.contains("hy·phen"), "{text}");
+}
+
 /// Capability: typesetting feedback. Knuth-Plass (tex.web §§ 813-890):
 /// a paragraph whose items are all known breaks into the lines pdflatex
 /// makes, so `\ht`, `\dp` and `\prevgraf` of its `\vbox` are exact.

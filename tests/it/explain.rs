@@ -144,6 +144,52 @@ fn documentation_field_for_a_package_command() {
     assert_eq!(str_field(&record, "documentation"), Some("package enumitem"));
 }
 
+/// The manual belongs to the meaning in force, not to the name. What the format's file defines is the kernel's, although
+/// the run saw it while a class was loading, and a name the document defines itself has no manual: the kernel's text on
+/// `\textbf` says nothing about the document's own.
+#[test]
+fn the_manual_is_that_of_the_meaning_in_force() {
+    if !installed() {
+        return;
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let own = r"\documentclass{article}
+\def\section{own}
+\renewcommand\textbf[1]{own}
+\begin{document}\end{document}";
+    let analysis = Machine::analyze(own, None, &cfg);
+    for name in ["section", "textbf"] {
+        let record = explain_one(&analysis, name);
+        assert_eq!(str_field(&record, "documentation"), None, "{record:?}");
+        assert_eq!(str_field(&record, "does"), None, "{record:?}");
+    }
+    for name in ["protect", "@ifdefinable", "MessageBreak"] {
+        let record = explain_one(&analysis, name);
+        assert!(str_field(&record, "reference").is_some_and(|l| l.contains("source2e")), "{record:?}");
+    }
+}
+
+/// A package's link opens a page that exists: `ifthen` has one although it lies among the kernel's files, and KOMA's
+/// internal `scrkbase` has none, so its commands lead to `koma-script`.
+#[test]
+fn a_file_without_a_manual_links_the_page_of_its_package() {
+    // which file has a manual is read from the installation's
+    let manuals = satex::project::paths::which("kpsewhich").ok().and_then(|k| {
+        let out = std::process::Command::new(k).arg("-var-value=TEXMFDIST").output().ok()?;
+        Some(std::path::Path::new(String::from_utf8_lossy(&out.stdout).trim()).join("doc/latex/base/ifthen.pdf"))
+    });
+    if !installed() || !manuals.is_some_and(|m| m.exists()) {
+        return;
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let source = r"\documentclass{scrartcl}\usepackage{ifthen}\usepackage{array}\begin{document}\end{document}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    for (name, page) in [("ifthenelse", "ifthen"), ("newcolumntype", "array"), ("KOMAoptions", "koma-script")] {
+        let record = explain_one(&analysis, name);
+        assert_eq!(str_field(&record, "reference"), Some(&*format!("https://ctan.org/pkg/{page}")), "{record:?}");
+    }
+}
+
 // --- Signatures come from running the command, not from the names of the
 // kernel's dispatchers: `\@dblarg`, `\@ifstar` and copies of them under
 // other names read the same.

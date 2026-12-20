@@ -101,6 +101,8 @@ impl<'a> Machine<'a> {
             calls: 0,
         });
         let call = Token { tok: Tok::Cs(sym), span: Span::default() };
+        // what it writes and the names it reads are this call's, whose text is the probe file
+        self.file_call = Some((sym, Span::new(file, 1, 1)));
         self.push_tokens(std::iter::once(call).chain(args.iter().copied()).collect());
         self.run();
         let mut watch = *self.probe.take().expect("set above");
@@ -927,6 +929,8 @@ impl<'a> Machine<'a> {
                     .into(),
             );
             self.tex_errors = 0;
+            // TeX runs nothing after it.
+            self.approximated = true;
             // The give-up is no segment's effect: a load recorded to here is stored up to its
             // last checkpoint, and every run reads on to the hundredth error itself.
             self.spoil_recording("the hundredth error gave up the text");
@@ -1030,8 +1034,7 @@ impl<'a> Machine<'a> {
     /// tex.web § 94 `overflow`: "TeX capacity exceeded", which ends the run.
     pub(crate) fn halt_capacity(&mut self, what: &str) {
         if !self.halted {
-            self.halted = true;
-            self.out.exhausted = true;
+            self.stop_run();
             self.diagnose(
                 Severity::Unsupported,
                 "budget-exhausted",

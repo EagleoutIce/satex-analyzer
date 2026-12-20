@@ -442,7 +442,7 @@ pub fn boxed(m: &mut Machine, register: Option<i64>, from: u32, ranges: &[(u32, 
     literal(m, at, text);
 }
 
-/// A `\pdfcolorstack` the run executed (pdfTeX manual § 8.9.8): `stack` is
+/// A `\pdfcolorstack` the run executed (pdfTeX manual § 4.19): `stack` is
 /// `None` when [`Machine::scan_int`] could not decide it.
 pub fn color_stack(m: &mut Machine, stack: Option<i64>, op: crate::analysis::facts::StackOp, span: Span) {
     // A driver's own `\pdfcolorstack` (pdftex.def sets the page's starting
@@ -900,13 +900,16 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
     let Some((_, span)) = m.file_call else { return };
     // A stream never opened writes to the log (tex.web § 1370). A fragment
     // run without `\begin{document}` never opens `\@auxout`, so what it
-    // writes there stands in for a line of it. A package writing to a
-    // closed stream (`\typeout` to `\@unused`) only logs.
+    // writes there stands in for a line of it, as does what a probe writes: it starts
+    // where the run ended, its files closed. A package writing to a closed stream
+    // (`\typeout` to `\@unused`) only logs.
     match m.stream_files.get(&stream).cloned() {
         Some(file) => {
             m.out.facts.written_files.insert(file);
         }
-        None if (0..16).contains(&stream) && m.out.document_depth.is_none() && m.package().is_none() => {}
+        None if (0..16).contains(&stream)
+            && (m.out.document_depth.is_none() || m.probe.is_some())
+            && m.package().is_none() => {}
         None => return,
     }
     line(m, tokens, span);
@@ -928,7 +931,8 @@ pub(crate) fn shipped(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     if let (Some(protect), Some(noexpand)) = (protect, noexpand) {
         m.env.set(protect, noexpand, false);
     }
-    let out = m.expand_tokens(tokens.into());
+    let at = tokens.first().map_or_else(Span::default, |t| t.span);
+    let out = m.expand_write(tokens, at).unwrap_or_default();
     m.env.pop_group(&mut m.catcodes);
     out
 }
@@ -988,7 +992,8 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
     let mut list = String::new();
     // A build file read back (`.aux` passing `\contentsline` on to the `.toc`)
     // holds the run's own text, not keys the document gave.
-    let document = m.own_file(span.file);
+    // A probe's arguments stand in for the document's ([`crate::analysis::probe`]).
+    let document = m.own_file(span.file) || m.probe.as_ref().is_some_and(|w| w.file == span.file);
     while let Some((group, end)) = group_span(tokens, at) {
         onward(m, &group, span, &list);
         let text = characters(&group).trim().to_string();
@@ -1720,7 +1725,7 @@ pub fn image(m: &mut Machine, name: &str, span: Span) -> Option<std::path::PathB
 /// placed over the character by the typesetter, so the word it stands in
 /// is no longer one TeX can hyphenate (The TeXbook, appendix H).
 pub fn accent(m: &mut Machine, span: Span) -> Option<i64> {
-    let code = m.scan_number();
+    let code = m.scan_named(crate::engine::exec::Names::Char, span);
     let at = m.own_site(span);
     m.occurrence(OccKind::Accent, code.unwrap_or(0).to_string(), None, at);
     code

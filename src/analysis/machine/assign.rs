@@ -114,9 +114,12 @@ impl<'a> Machine<'a> {
     }
 
     /// `\catcode` is a local assignment, so the old value goes on the save
-    /// stack and the enclosing group restores it.
-    pub fn set_catcode(&mut self, character: char, catcode: Catcode) {
-        self.leak_catcode_recs();
+    /// stack and the enclosing group restores it, unless `global` ([`Env::save_catcode`]).
+    pub fn set_catcode(&mut self, character: char, catcode: Catcode, global: Option<bool>) {
+        match global {
+            None => self.leak_catcode_recs(),
+            Some(_) => self.leak_call_recs(),
+        }
         self.region_catcode(character);
         let was = self.catcodes.get(character) == Catcode::Letter;
         if character.is_ascii_punctuation() && was != (catcode == Catcode::Letter) {
@@ -124,7 +127,7 @@ impl<'a> Machine<'a> {
             self.letters_depth = Some(self.letters_depth.map_or(depth, |d| d.max(depth)));
             self.note_letter(character, !was);
         }
-        self.env.save_catcode_state(character, self.catcodes.get(character), self.catcodes.may(character));
+        self.env.save_catcode(character, &mut self.catcodes, global);
         self.catcodes.set(character, catcode);
     }
 
@@ -181,20 +184,21 @@ impl<'a> Machine<'a> {
             return false;
         }
         if let Some(cat) = taken {
-            self.env.save_catcode_state(c, self.catcodes.get(c), self.catcodes.may(c));
+            let global = self.catcodes.saved(c).global;
+            self.env.save_catcode(c, &mut self.catcodes, global);
             self.catcodes.set(c, cat);
         }
         true
     }
 
     /// The character's category is one of `cats`, one bit each.
-    pub fn set_catcode_may(&mut self, character: char, cats: u16) {
-        if self.catcodes.cats(character) == cats {
+    pub fn set_catcode_may(&mut self, character: char, cats: u16, global: Option<bool>) {
+        if self.catcodes.cats(character) == cats && global.is_none() {
             return;
         }
         self.leak_call_recs();
         self.region_catcode(character);
-        self.env.save_catcode_state(character, self.catcodes.get(character), self.catcodes.may(character));
+        self.env.save_catcode(character, &mut self.catcodes, global);
         self.catcodes.set_may(character, cats);
     }
 

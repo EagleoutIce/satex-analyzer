@@ -187,7 +187,7 @@ impl<'a> Machine<'a> {
     pub(super) fn do_character(&mut self, token: Token) {
         // tex.web § 1211 skips spaces after a prefix.
         if self.category_of(token) != Some(Catcode::Space) {
-            self.drop_prefixes(None);
+            self.drop_prefixes(None, token.span);
         }
         match self.category_of(token) {
             Some(Catcode::Begin) => {
@@ -470,13 +470,17 @@ impl<'a> Machine<'a> {
         self.check_budget()
     }
 
+    /// Ends the run on every path, not only the running one's reading ([`Machine::halted`]).
+    pub(super) fn stop_run(&mut self) {
+        (self.halted, self.out.exhausted) = (true, true);
+    }
+
     pub(crate) fn check_budget(&mut self) -> bool {
         if self.halted {
             return true;
         }
         if crate::analysis::probe::preempted() || crate::analysis::probe::run_cancelled() {
-            self.halted = true;
-            self.out.exhausted = true;
+            self.stop_run();
             return true;
         }
         // Ended on one path ([`Machine::end_kernel`]), the kernel has no other to go on with.
@@ -534,8 +538,7 @@ impl<'a> Machine<'a> {
         } else {
             return false;
         };
-        self.halted = true;
-        self.out.exhausted = true;
+        self.stop_run();
         let at = self.position_span();
         self.diagnose(
             Severity::Unsupported,
@@ -979,7 +982,7 @@ impl<'a> Machine<'a> {
     /// Ends the kernel being built, on every path: it is read exactly or not at all.
     pub(super) fn end_kernel(&mut self) {
         if self.building_kernel {
-            (self.halted, self.out.exhausted) = (true, true);
+            self.stop_run();
         }
     }
 
@@ -1059,8 +1062,7 @@ impl<'a> Machine<'a> {
         // still stuck after `line_overruns` cuts ends the run: the hard bound.
         let stuck = !skipped && !self.input_left() || u32::from(level) >= self.limits.line_overruns;
         if !behind && level >= 2 && stuck {
-            self.halted = true;
-            self.out.exhausted = true;
+            self.stop_run();
             self.diagnose(
                 Severity::Unsupported,
                 "budget-exhausted",
@@ -1188,7 +1190,7 @@ impl<'a> Machine<'a> {
             let now = self.catcodes.cats(c);
             self.catcodes.restore(c, cat, may);
             let cats = self.catcodes.cats(c) | now;
-            self.set_catcode_may(c, cats);
+            self.set_catcode_may(c, cats, self.catcodes.saved(c).global);
         }
         if !changed.is_empty() {
             let chars: String = changed.iter().map(|r| r.0).collect();

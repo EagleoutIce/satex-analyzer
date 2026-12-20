@@ -1520,14 +1520,17 @@ fn get_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
 /// `tex.setcatcode([global,] c, cat)`, in the current table.
 fn set_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let numbers: Vec<LV> = args.iter().filter(|v| !matches!(v, LV::String(_))).cloned().collect();
-    if numbers.len() != 2 || numbers.len() != args.len() {
+    let scope: Vec<_> = args.iter().filter_map(|v| v.as_string()).map(|s| s.to_string_lossy()).collect();
+    let global = scope.iter().any(|s| s == "global");
+    // With a catcode table's number, or another word, it is not followed.
+    if numbers.len() != 2 || scope.len() > usize::from(global) {
         return unknown(lua);
     }
     let c = char_of(lua, int(lua, &numbers[0])?)?;
     let Some(cat) = u8::try_from(int(lua, &numbers[1])?).ok().and_then(Catcode::from_u8) else {
         return Err(mlua::Error::runtime("invalid catcode"));
     };
-    run.borrow_mut().m.set_catcode(c, cat);
+    run.borrow_mut().m.set_catcode(c, cat, global.then_some(true));
     ret(lua, ())
 }
 

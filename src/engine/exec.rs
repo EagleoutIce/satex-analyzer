@@ -14,6 +14,7 @@ use crate::analysis::machine::{Accum, CondFrame, CondLimit, Machine, Narrowed, S
 use crate::engine::scan::glue_of;
 use crate::engine::tex::TextClass;
 use crate::engine::tex::{Catcode, MacroDef, Meaning, ParameterText, RegKind, Span, Sym, Tok, Token};
+use crate::project::config::Engine;
 
 /// A `\csname` scan: the name or the text around its unknown part, where
 /// it was written, the files it came from, and the names it is one of.
@@ -54,9 +55,48 @@ pub(crate) type From = (Sym, crate::engine::value::Quantity, i64);
 /// tex.web § 1232: `"8000` is the largest math code.
 const MATH_CODE_MAX: i64 = 0x8000;
 
-/// e-TeX's `max_reg_num`: the largest `\count`, `\dimen`, `\skip`,
-/// `\muskip`, `\toks` or `\box` number (etex.ch; tex.web § 433 is 255).
-const MAX_REGISTER: i64 = 32767;
+/// What a scanned number names. TeX reads each with one procedure: a number past its last is an
+/// error, and 0 is used (tex.web §§ 433-437).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Names {
+    Register,
+    Marks,
+    Insert,
+    Char,
+    Stream,
+    /// LuaTeX writes to 128 files, the others to 16 (tex.web § 1350).
+    OutStream,
+    Family,
+    MathChar,
+    Delimiter,
+    CharClass,
+}
+
+impl Names {
+    /// The last number `engine` takes, and its error's word. `None`: it takes any.
+    pub(crate) fn last(self, engine: Engine) -> Option<(i64, &'static str)> {
+        let lua = engine == Engine::LuaTeX;
+        Some(match self {
+            // etex.ch `max_reg_num`; LuaTeX manual § 2.4, "the register ranges"
+            Names::Marks if lua => (0xffff, "marks code"),
+            Names::Register | Names::Insert if lua => (0xffff, "register code"),
+            Names::Register | Names::Marks => (0x7fff, "register code"),
+            Names::Insert => (0xff, "register code"),
+            Names::Char if engine.has_unicode_math() => (0x10_ffff, "character code"),
+            Names::Char => (0xff, "character code"),
+            Names::OutStream if lua => (127, "number"),
+            Names::Stream | Names::OutStream => (15, "number"),
+            Names::Family if engine.has_unicode_math() => (0xff, "math family"),
+            Names::Family => (15, "number"),
+            // LuaTeX splits a larger code into class, family and character.
+            Names::MathChar if lua => (value::MAX_INT, "mathchar"),
+            Names::MathChar => (0x7fff, "mathchar"),
+            Names::Delimiter if lua => return None,
+            Names::Delimiter => (0x7ff_ffff, "delimiter code"),
+            Names::CharClass => (4096, "character class"),
+        })
+    }
+}
 
 /// TeX Live's `max_in_open`: input files open at a time.
 pub(crate) const MAX_IN_OPEN: usize = 15;
@@ -155,31 +195,44 @@ fn register_top(kind: RegKind) -> Option<Num> {
     }
 }
 
-/// tex.web § 435 (`scan_four_bit_int`): stream numbers are 0..15. "Bad
-/// number" names stream 0 (probed: `\closein99` closes stream 0).
 impl Machine<'_> {
+    /// The number of a `what` that `n` names: `n`, or TeX's error and 0.
+    pub(crate) fn named(&mut self, what: Names, n: i64, span: Span) -> i64 {
+        match what.last(self.out.plugins.engine) {
+            Some((most, word)) if !(0..=most).contains(&n) => {
+                let code = if what == Names::Char { "invalid-code" } else { "bad-register-code" };
+                let text = format!("Bad {word} ({n}), which must be between 0 and {most}. 0 is used");
+                self.diagnose(Severity::Warning, code, span, text);
+                0
+            }
+            _ => n,
+        }
+    }
+
+    /// The number of a `what`, read as a ⟨number⟩. `None` leaves its interval as any number does.
+    pub(crate) fn scan_named(&mut self, what: Names, span: Span) -> Option<i64> {
+        self.scan_number().map(|n| self.named(what, n, span))
+    }
+
     /// A stream's ⟨4-bit number⟩ (tex.web § 435: outside 0..=15 it is "Bad
     /// number" and 0). One read in an interval parts the path per stream it
     /// may name, the register it came from narrowed to match, so a later
     /// read of that register names the same stream. `None`: any stream.
-    fn scan_stream(&mut self, by: Sym, span: Span) -> Option<i64> {
+    pub(in crate::engine) fn scan_stream(&mut self, by: Sym, what: Names, span: Span) -> Option<i64> {
         self.abs_from = None;
-        if let Some(n) = self.scan_number() {
-            if four_bit(n) != n {
-                let text = format!("Bad number ({n}), which must be between 0 and 15. 0 is used");
-                self.diagnose(Severity::Warning, "bad-register-code", span, text);
-            }
-            return Some(four_bit(n));
+        if let Some(n) = self.scan_named(what, span) {
+            return Some(n);
         }
+        let most = what.last(self.out.plugins.engine)?.0;
         let from = self.abs_from.take();
         let mut arms: Vec<(i64, Num)> = Vec::new();
         for p in self.take_index()? {
-            arms.extend((p.lo.max(0)..=p.hi.min(15)).map(|s| (s, Num::exact(s))));
+            arms.extend((p.lo.max(0)..=p.hi.min(most)).map(|s| (s, Num::exact(s))));
             if p.lo < 0 {
                 arms.push((0, Num::range(p.lo, p.hi.min(-1))));
             }
-            if p.hi > 15 {
-                arms.push((0, Num::range(p.lo.max(16), p.hi)));
+            if p.hi > most {
+                arms.push((0, Num::range(p.lo.max(most + 1), p.hi)));
             }
         }
         if let [(s, _), rest @ ..] = &arms[..]
@@ -196,10 +249,6 @@ impl Machine<'_> {
         });
         stream
     }
-}
-
-fn four_bit(n: i64) -> i64 {
-    if (0..16).contains(&n) { n } else { 0 }
 }
 
 fn zero_of(kind: RegKind) -> Value {

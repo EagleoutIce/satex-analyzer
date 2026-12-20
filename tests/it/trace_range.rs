@@ -431,3 +431,25 @@ fn a_file_step_names_the_file_without_a_backslash() {
     assert!(files.contains(&"article"), "{files:?}");
     assert!(files.iter().all(|n| !n.is_empty() && !n.starts_with('\\')), "{files:?}");
 }
+
+/// Intuition: who steps through a loop wants the counter's value. A register named by its number is in no name's
+/// binding, so the state said nothing of `\\count1`.
+#[test]
+fn the_state_tells_a_numbered_registers_value() {
+    let file = crate::support::tmp_root().join(format!("satex-numbered-{}.tex", std::process::id()));
+    std::fs::write(&file, "\\count1=3 \\advance\\count1 by-1 \\ifnum\\count1>0 a\\fi \\bye\n").unwrap();
+    let out = crate::support::satex()
+        .args(["trace", "--state", "--format", "json", "--profile", "plain", "-f"])
+        .arg(&file)
+        .output()
+        .expect("satex runs");
+    let steps: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
+    let held = |name: &str| {
+        let step = steps.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("{name}"));
+        let all = step["state"]["bindings"].as_array().unwrap();
+        all.iter().find(|b| b["name"] == "\\count1").map(|b| b["value"]["exact"].clone())
+    };
+    assert_eq!(held("\\advance"), Some("3".into()));
+    assert_eq!(held("\\ifnum"), Some("2".into()));
+    let _ = std::fs::remove_file(&file);
+}

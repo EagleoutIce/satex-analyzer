@@ -6,8 +6,8 @@ impl Machine<'_> {
     /// What a horizontal or vertical command scans once the mode is right.
     pub(super) fn scan_material(&mut self, material: Material, span: Span) {
         match material {
-            Material::Char => match self.scan_number().and_then(|c| self.char_num(Some(c), span)) {
-                Some(c) if c >= 0 => {
+            Material::Char => match self.scan_named(Names::Char, span) {
+                Some(c) => {
                     self.note_char(c as u32, span);
                     self.append_char(c as u32)
                 }
@@ -469,6 +469,11 @@ impl Machine<'_> {
             self.tpl_fail();
             return false;
         }
+        // In the `u` part the count is not the cell's yet ([`Self::u_part_ended`]).
+        if let Some(base) = self.cell_base.filter(|&base| base != i64::MIN && base != self.align_state) {
+            self.align_error(token, self.align_state - base);
+            return true;
+        }
         let j = self.tpl_int("col");
         let back = self.tpl_int("vdone") == 1 || self.tpl_int("omit") == 1;
         // Past the `v` part the cell's groups are closed (§ 1131).
@@ -522,6 +527,31 @@ impl Machine<'_> {
             self.tpl_set(what, Value::Int(0));
         }
         false
+    }
+
+    /// tex.web §§ 1127-1128 `align_error`: `token` would end a cell `open` braces inside it. Near
+    /// the cell's level the brace is inserted before it, farther in `token` is dropped.
+    fn align_error(&mut self, token: Token, open: i64) {
+        if open.abs() > 2 {
+            return self.misplaced(token);
+        }
+        let (c, cat) = if open > 0 { ('}', Catcode::End) } else { ('{', Catcode::Begin) };
+        self.diagnose(Severity::Warning, "missing-left-brace", token.span, format!("missing {c} inserted"));
+        self.unread(token);
+        self.unread(Token::new(Tok::Chr(c, cat), token.span));
+        // putting the brace back and reading it cancel out: the cell is one brace nearer its level
+        self.align_state -= open.signum();
+    }
+
+    /// tex.web §§ 1128-1129: an alignment's command where no cell takes it, dropped.
+    pub(super) fn misplaced(&mut self, token: Token) {
+        let (code, text) = match token.tok {
+            Tok::Cs(by) if self.env.meaning(by) != Meaning::Primitive(Primitive::AlignTab) => {
+                ("illegal-in-mode", format!("Misplaced \\{}", self.name(self.env.identity(by))))
+            }
+            _ => ("misplaced-tab", "an `&` stands where no alignment takes it".into()),
+        };
+        self.diagnose(Severity::Warning, code, token.span, text);
     }
 
     /// What reading `toks` adds to `align_state` (§§ 347, 357): its explicit
@@ -683,10 +713,12 @@ impl Machine<'_> {
         let omit = self.align_primitive(t) == Some("omit");
         // § 324: `align_state` is zero where the `u` part ends, whatever
         // braces it opened (LaTeX's `{\hfil…#` cells): the cell's text starts
-        // at the count past reading the `u` part.
-        let mut base = self.align_state;
+        // at the count past reading the `u` part, where `t` (it may be a `{`) is not read yet (§ 788).
         if !omit {
             self.unread(t);
+        }
+        let mut base = self.align_state;
+        if !omit {
             let u = self.template_of(j);
             let u = self.tpl_col("u", u);
             match self.env.value(u) {
@@ -733,7 +765,7 @@ impl Machine<'_> {
     pub(super) fn next_nonblank_x_token(&mut self) -> Option<Token> {
         loop {
             let t = self.next_x_or_protected()?;
-            if !matches!(t.tok, Tok::Chr(_, Catcode::Space)) {
+            if !self.is_spacer(t) {
                 return Some(t);
             }
         }
@@ -1096,7 +1128,7 @@ impl Machine<'_> {
             // tex.web § 977: the split-off part is a vbox, or void when
             // the register is.
             BoxCmd::VSplit => {
-                let n = self.scan_number();
+                let n = self.scan_named(Names::Register, span);
                 self.scan_keyword("to");
                 let to = self.scan_dimen();
                 let line = self.box_line(n);

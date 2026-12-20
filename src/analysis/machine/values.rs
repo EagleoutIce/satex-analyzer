@@ -164,7 +164,9 @@ impl<'a> Machine<'a> {
             _ => {
                 self.probe_scans(t, "cs");
                 self.unread(t);
-                None
+                // tex.web § 1215: the definition is of a name nothing calls.
+                self.diagnose(Severity::Warning, "missing-cs", t.span, "Missing control sequence inserted".into());
+                Some(self.intern(&format!("{}inaccessible", crate::engine::tex::FROZEN)))
             }
         }
     }

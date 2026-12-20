@@ -72,6 +72,7 @@ struct Tag {
     after: Vec<Vec<Tok>>,
     /// Whether a script and a math operand are awaited.
     awaited: (bool, bool),
+    braces: Option<i64>,
 }
 
 /// What [`Machine::closing`] counted per macro.
@@ -134,6 +135,7 @@ impl Tag {
             streams: state.streams.clone(),
             after: groups.into_iter().map(|g| g.2).collect(),
             awaited: (state.script_pending.is_some(), state.math_operand.is_some()),
+            braces: state.cell_braces(),
         }
     }
 }
@@ -502,23 +504,24 @@ impl Machine<'_> {
     /// The arm [`Machine::branch`] returned does not exist, nor does any later
     /// one. The path is not a possible run of the document.
     pub(crate) fn no_arm(&mut self) {
-        self.refute();
-        self.absent = true;
+        self.meet_fate(Fate::Absent);
     }
 
     /// The path is refuted: no run of the document takes it. The other arms
     /// of its choices are runs of their own and are still explored.
     pub(crate) fn refute(&mut self) {
-        self.infeasible = true;
-        self.halted = true;
+        self.meet_fate(Fate::Refuted);
+    }
+
+    fn meet_fate(&mut self, fate: Fate) {
+        (self.fate, self.halted) = (self.fate.max(fate), true);
     }
 
     /// The path ends here as a run of its own (TeX loops forever, or an
     /// assumption fails). No other path covers it, but it is not refuted, so
     /// its diagnostics stay and later arms are still explored.
     pub(crate) fn end_path(&mut self) {
-        self.no_arm();
-        self.ended_run = true;
+        self.meet_fate(Fate::Ended);
     }
 
     /// Whether the running path took an arm over unknown text or over a
@@ -685,16 +688,18 @@ impl Machine<'_> {
                 // The last path is infeasible. The analysis never ends there
                 // while input is left. Inside a command, the enclosing path is
                 // the infeasible one, and its drive drops it.
-                None if paths.fork.is_none() => match self.infeasible && self.halted && self.input_left() && !nested {
-                    true => {
-                        self.read_on_dropped(Vec::new());
-                        continue;
+                None if paths.fork.is_none() => {
+                    match self.fate != Fate::Open && self.halted && self.input_left() && !nested {
+                        true => {
+                            self.read_on_dropped(Vec::new());
+                            continue;
+                        }
+                        false => break,
                     }
-                    false => break,
-                },
+                }
                 None => {
                     self.parted |= ended || self.halted;
-                    if ended && paths.top && !self.infeasible {
+                    if ended && paths.top && self.fate == Fate::Open {
                         let fork = paths.fork.as_ref().expect("checked above");
                         let end = Config::new(self.save_path(), self.env.path(fork), true);
                         match self.job_ended {
@@ -738,7 +743,7 @@ impl Machine<'_> {
                     let env = self.env.path(&fork);
                     let config = Config::new(self.save_path(), env, ended);
                     // An ended path waits for the end of the run and joins there.
-                    match (ended && paths.top && !self.infeasible, self.job_ended) {
+                    match (ended && paths.top && self.fate == Fate::Open, self.job_ended) {
                         (true, true) => paths.job_ends.push(config),
                         (true, false) => paths.input_ends.push(config),
                         (false, _) => paths.parked.push(config),
@@ -922,9 +927,9 @@ impl Machine<'_> {
         let span = self.position_span();
         if self.cfg.verbose >= 4 {
             crate::util::progress::note!(
-                "satex: every path was dropped at {span:?}: halted {} infeasible {} cutting {} levels {}",
+                "satex: every path was dropped at {span:?}: halted {} fate {:?} cutting {} levels {}",
                 self.halted,
-                self.infeasible,
+                self.fate,
                 self.cutting(),
                 self.input.len()
             );
@@ -938,7 +943,7 @@ impl Machine<'_> {
         let syms = self.typed_syms();
         self.env.widen(&written, None, &crate::engine::env::typed!(self, syms));
         self.mint();
-        (self.halted, self.infeasible) = (false, false);
+        (self.halted, self.fate) = (false, Fate::Open);
         self.taint_after_cut();
         self.resync_now();
     }
@@ -1115,7 +1120,7 @@ impl Machine<'_> {
         self.script.clear();
         self.choices.clear();
         (self.runs, self.at_join) = (0, None);
-        (self.infeasible, self.ended_run, self.absent) = (false, false, false);
+        self.fate = Fate::Open;
         (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = Default::default();
         let from = self.raised_mark();
         self.raise_run(true);
@@ -1131,11 +1136,11 @@ impl Machine<'_> {
         };
         (self.replayable, self.runs) = (replayable, 1);
         self.raise_run(false);
-        if self.infeasible && !self.ended_run {
+        if self.fate.refuted() {
             let raised = self.raised_rows(from..self.raised_mark());
             self.retract(&raised);
         }
-        if let Some(e) = self.dropping.take().filter(|_| !self.infeasible) {
+        if let Some(e) = self.dropping.take().filter(|_| self.fate == Fate::Open) {
             match self.dropping_possible && !Self::exact_other(paths, &[]) {
                 true if going && self.dropping_breaks && !self.dropping_nested => self.contain_fault(&e, file),
                 true => {}
@@ -1143,7 +1148,7 @@ impl Machine<'_> {
             }
         }
         self.choices.clear();
-        Some(match (self.infeasible, going) {
+        Some(match (self.fate != Fate::Open, going) {
             (true, _) => Next::None,
             (false, true) => Next::One,
             (false, false) => Next::Ended,
@@ -1175,7 +1180,7 @@ impl Machine<'_> {
                 self.path_ids += 1;
                 self.path_id = self.path_ids;
             }
-            (self.infeasible, self.ended_run, self.absent) = (false, false, false);
+            self.fate = Fate::Open;
             self.at_join = None;
             // A top-level run starts with no pending error. A nested one keeps its path's.
             (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = match paths.top {
@@ -1203,8 +1208,8 @@ impl Machine<'_> {
             first = first.or(self.choices.first().copied());
             // A refuted run ends its combination of arms: the other arms
             // of its last choice are tried next (see `next_script`).
-            let refuted = self.infeasible && !self.ended_run;
-            let next = next_script(&self.choices, refuted && self.absent);
+            let refuted = self.fate.refuted();
+            let next = next_script(&self.choices, self.fate == Fate::Absent);
             self.raise_run(false);
             let rows = rows_from..self.raised_mark();
             // A refuted run raised no diagnostics.
@@ -1223,7 +1228,7 @@ impl Machine<'_> {
                 }
             }
             let error = match paths.top {
-                true => self.dropping.take().filter(|_| !self.infeasible),
+                true => self.dropping.take().filter(|_| self.fate == Fate::Open),
                 false => None,
             };
             // An error that may be an artifact of approximation drops its path
@@ -1267,7 +1272,7 @@ impl Machine<'_> {
                 }
                 self.env.unfork(fork);
                 self.spare_start.0.push(start);
-                return match (self.infeasible, going) {
+                return match (self.fate != Fate::Open, going) {
                     (true, _) => Next::None,
                     (false, true) => Next::One,
                     (false, false) => Next::Ended,
@@ -1277,7 +1282,7 @@ impl Machine<'_> {
                 self.env.part(&mut fork);
                 paths.fork = Some(fork.clone());
             }
-            if !self.infeasible {
+            if self.fate == Fate::Open {
                 if going && paths.top {
                     self.read_pending_fis();
                 }
@@ -1319,7 +1324,7 @@ impl Machine<'_> {
         // The flags tell of the last run, which may be a refuted arm. The
         // command goes on as its outcomes, so a run that encloses this drive
         // must not take it for refuted.
-        (self.infeasible, self.ended_run, self.absent) = (false, false, false);
+        self.fate = Fate::Open;
         match first {
             Some(choice) if head => {
                 let mut start = start;
@@ -3602,6 +3607,28 @@ impl Machine<'_> {
         }
         let mut state = a.state.clone();
         let (x, y) = (&mut state, &b.state);
+        // Every field is listed, so a new one must say how two paths join in it.
+        #[rustfmt::skip]
+        let PathState {
+            // Joined below.
+            mode: _, list: _, cds: _, conds: _, parted_by: _, material: _, call_recs: _, learn_forks: _,
+            approximated: _, blind: _, arm: _, read_outside: _, ran_off: _, dropping: _, scan_starts: _,
+            loop_bounds: _, cut_taint: _, page_touched: _, page_grew: _, outputs: _, pending: _, natural: _,
+            main_tail: _, main_depth: _, wild: _, scans: _, catcodes: _, end_line: _, streams: _,
+            after_assignment: _, script_pending: _, math_operand: _, halted: _, align_state: _, cell_base: _,
+            last_named_cs: _, doc_mark: _,
+            // Alike, or the caller's to join ([`Key`], [`same_code`], [`Machine::widen_input`]).
+            input: _, source_progress: _, lines_read: _, prefixes: _, script_groups: _, job_ended: _,
+            // Follow the input's files and calls.
+            packages: _, file_depth: _, within: _, env_stack: _, file_calls: _, identifying: _,
+            // Set around the scan both run in, or used up by the command that set them.
+            par: _, long_argument: _, runaway: _, edef_depth: _, pdf_string: _, noexpanded: _,
+            // Where paths part, meet and are cut: the analysis' own, no TeX state.
+            summary_of: _, at_join: _, fi_mark: _, mode_split: _, guard_seen: _, path_id: _, saved: _,
+            // Only place or describe what is reported.
+            section: _, call_shape: _, last_file: _, file_call: _, pages: _, loaded: _, quantity: _,
+            recent_file_spans: _, reader: _,
+        } = y;
         let mode = (x.mode.union(y.mode), x.list.union(y.list));
         if mode != (x.mode, x.list) {
             growth.parts.push("mode");
@@ -3726,6 +3753,16 @@ impl Machine<'_> {
         if a.tag.awaited != b.tag.awaited {
             (x.script_pending, x.math_operand) = (None, None);
         }
+        // Passes that end their cell at different `&`: which one does is not known, so none is
+        // taken for it as it is read.
+        if a.tag.braces != b.tag.braces && x.cell_base.take().is_some() {
+            growth.parts.push("cell");
+        }
+        if x.last_named_cs != y.last_named_cs {
+            x.last_named_cs = Some(self.unknown);
+        }
+        // Either may have written since its own mark.
+        x.doc_mark = x.doc_mark.min(y.doc_mark);
         x.halted = false;
         (Config::new(state, env, a.ended && b.ended), growth)
     }
@@ -4182,9 +4219,11 @@ pub(crate) fn text_meaning(text: Rc<[Token]>) -> Meaning {
 /// Whether two paths will run the same code at their group ends and after
 /// the next assignment, which takes the same prefixes (`\global` on one path
 /// only is another assignment), and await the same of the next token (a
-/// script's operand). If not, they are at different points.
+/// script's operand), and end an alignment's cell at the same `&` (§ 342). If not, they are
+/// at different points.
 fn same_code(a: &Tag, b: &Tag) -> bool {
-    (&a.after, a.after_assignment, a.prefixes, a.awaited) == (&b.after, b.after_assignment, b.prefixes, b.awaited)
+    let code = |t: &Tag| (t.after_assignment, t.prefixes, t.awaited, t.braces);
+    a.after == b.after && code(a) == code(b)
 }
 
 /// The parked path that `config` joins at its place: one with the same tag,

@@ -2639,14 +2639,8 @@ pub struct Machine<'a> {
     pub(crate) lone: bool,
     /// Expanding scans in flight, innermost last.
     pub(crate) scans: Scans,
-    /// The running command's path is no run of the document: its arm does
-    /// not exist, or it was refuted.
-    infeasible: bool,
-    /// Its arm did not exist, nor does any later one ([`Machine::no_arm`]): a
-    /// refuted arm ([`Machine::refute`]) leaves the later arms to be run.
-    absent: bool,
-    /// The running path ended as a run of its own ([`Machine::end_path`]).
-    ended_run: bool,
+    /// What the running command found its path to be.
+    fate: Fate,
     /// What the running command changed of the counters in [`Undo`].
     undo: Vec<Undo>,
     /// Where in `undo` the innermost running command began ([`Machine::explore`]), or
@@ -2820,7 +2814,7 @@ pub struct Machine<'a> {
     pub(crate) noexpanded: Option<Token>,
     /// Where the token read last stands: what a scan beginning now was
     /// opened by ([`Machine::scan_begin`]).
-    read_at: Span,
+    pub(crate) read_at: Span,
     /// The call whose arguments are being read: its code is the library's
     /// where the call stands in a file not the project's.
     pub(crate) reading: Option<Span>,
@@ -3679,6 +3673,27 @@ impl<T> Clone for Spare<T> {
     }
 }
 
+/// What one run of a command found its path to be. The worst found counts, until the next run.
+/// [`Machine::halted`] is the path's (it reads no more), [`Analysis::exhausted`] the whole run's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+enum Fate {
+    #[default]
+    Open,
+    /// No run of the document takes this arm. The later ones are still run ([`Machine::refute`]).
+    Refuted,
+    /// The arm does not exist, nor does any later one ([`Machine::no_arm`]).
+    Absent,
+    /// The path ended as a run of its own ([`Machine::end_path`]).
+    Ended,
+}
+
+impl Fate {
+    /// The path is no run of the document: what it raised was never said.
+    fn refuted(self) -> bool {
+        matches!(self, Fate::Refuted | Fate::Absent)
+    }
+}
+
 /// Everything besides the bindings that a path through an undecided
 /// conditional changes, so each arm starts where the test was. What the run
 /// records (facts, graph, hooks, loaded files) is shared: analysis reports
@@ -3769,6 +3784,16 @@ struct PathState {
     #[serde(skip)]
     saved: SaveId,
 }
+
+impl PathState {
+    /// The braces open in the alignment cell being read (tex.web § 324): where they are none, an
+    /// `&` ends it. Outside a cell the count is no state. Wrapping: the base is `i64::MIN` while
+    /// a `u` part is read (§ 791), and equal bases give equal counts.
+    fn cell_braces(&self) -> Option<i64> {
+        self.cell_base.map(|base| self.align_state.wrapping_sub(base))
+    }
+}
+
 /// Where a path stands in the input, for telling when two paths meet: a
 /// file or a token list by what is left to read in it (paths may read
 /// different texts of a file a run wrote). Two expansions
@@ -4165,7 +4190,7 @@ type FileCall = (FileId, Option<(Sym, Span)>, usize);
 /// run goes on exactly as TeX does, and never widens for them. Each is
 /// raised as the error TeX prints (`raised-error`) and counts toward
 /// [`MAX_ERRORS`] (tex.web § 82).
-pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 18] = [
+pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 20] = [
     ("missing-endcsname", Some("Missing \\endcsname inserted")),
     ("missing-sharp", Some("Missing # inserted in alignment preamble")),
     ("extra-sharp", Some("Only one # is allowed per tab")),
@@ -4190,6 +4215,10 @@ pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 18] = [
     ("macro-parameter-character", None),
     // tex.web § 479: the message names the macro
     ("illegal-parameter-number", None),
+    // tex.web § 1215
+    ("missing-cs", None),
+    // tex.web § 1371
+    ("unbalanced-write", None),
 ];
 
 /// The files of the tokens a token list still holds, `None` for a file.
@@ -6109,7 +6138,7 @@ impl Machine<'_> {
             let cats = value.filter(|v| (0..16).contains(v)).map_or(u16::MAX, |v| 1 << v);
             let value = value.map_or(crate::engine::value::Value::Unknown, crate::engine::value::Value::Int);
             match (table, ch) {
-                (None, Some(ch)) => self.set_catcode_may(ch, self.catcodes.cats(ch) | cats),
+                (None, Some(ch)) => self.set_catcode_may(ch, self.catcodes.cats(ch) | cats, None),
                 (None, None) => self.set_catcodes_reach(None, u16::MAX, span),
                 (Some(table), Some(ch)) => self.join_code(table, ch, &value, false, span),
                 (Some(table), None) => self.weaken_code_table(table, None, &value, false),

@@ -269,7 +269,7 @@ fn endinput_does_not_close_a_group() {
     assert_eq!(state(&analysis, &["inner", "grest", "gtwo", "mend"]), "inner=1 grest=1 gtwo=0 mend=1");
     let reported = diagnosed(&analysis, "unbalanced-file");
     assert_eq!(reported.len(), 1, "{reported:?}");
-    assert!(reported[0].contains("end of g.tex occurred inside a group at level 1"), "{}", reported[0]);
+    assert!(reported[0].contains("end of main.tex occurred inside a group at level 1"), "{}", reported[0]);
     assert!(reported[0].contains("Opened by { at g.tex:1"), "{}", reported[0]);
 }
 

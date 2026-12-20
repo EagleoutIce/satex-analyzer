@@ -731,6 +731,18 @@ impl Machine<'_> {
     }
 
     /// A command the mode governs (tex.web § 1045).
+    /// tex.web § 1048 `report_illegal_case`: whether `by`, read as `token`, is dropped or read again
+    /// here, where only the `legal` modes allow it.
+    fn illegal_case(&mut self, token: Token, by: Sym, legal: Modes) -> bool {
+        if !self.mode.is_empty() && !self.mode.meets(legal) {
+            let (name, mode) = (self.name(self.env.identity(by)), self.mode.names().join(" or "));
+            let msg = format!("You can't use `\\{name}' in {mode} mode");
+            self.diagnose(Severity::Warning, "illegal-in-mode", token.span, msg);
+            return true;
+        }
+        self.mode != self.mode.and(legal) && self.split_mode(token, self.mode.and(legal))
+    }
+
     pub(crate) fn mode_command(&mut self, cmd: ModeCmd, by: Sym, span: Span) {
         let token = Token::new(Tok::Cs(by), span);
         match cmd {
@@ -779,12 +791,7 @@ impl Machine<'_> {
                 // in a vertical one; elsewhere the command is an error and is
                 // ignored.
                 let legal = if vertical { Modes::ANY_HORIZONTAL.union(Modes::ANY_MATH) } else { Modes::ANY_VERTICAL };
-                if !self.mode.is_empty() && !self.mode.meets(legal) {
-                    let msg = format!("\\{} is not allowed in this mode and is ignored", self.name(by));
-                    self.diagnose(Severity::Warning, "illegal-in-mode", span, msg);
-                    return;
-                }
-                if self.split_mode(token, self.mode.and(legal)) {
+                if self.illegal_case(token, by, legal) {
                     return;
                 }
                 // tex.web § 1073: `\raise` and `\moveleft` shift the other
@@ -809,8 +816,14 @@ impl Machine<'_> {
             }
             // tex.web § 1099 `begin_insert_or_adjust`.
             ModeCmd::Insert { vadjust } => {
+                if vadjust && self.illegal_case(token, by, Modes::ANY_HORIZONTAL.union(Modes::ANY_MATH)) {
+                    return;
+                }
                 if !vadjust {
-                    self.scan_number();
+                    if self.scan_named(Names::Insert, span) == Some(255) {
+                        // tex.web § 1099
+                        self.diagnose(Severity::Warning, "bad-register-code", span, "You can't \\insert255".into());
+                    }
                     // § 1009: an insert on the page lowers its goal.
                     self.set_engine("page.inserts", Value::Int(1), true);
                 }
@@ -850,7 +863,7 @@ impl Machine<'_> {
             }
             // tex.web §§ 1126, 1129: anywhere but `align_peek` it is "Misplaced \noalign", ignored.
             ModeCmd::NoAlign if !self.may_peek() => {
-                self.diagnose(Severity::Warning, "illegal-in-mode", span, "Misplaced \\noalign".into());
+                self.misplaced(token);
             }
             // Joined paths, no known mode or a `\valign`: between rows or not.
             ModeCmd::NoAlign => {
@@ -901,6 +914,9 @@ impl Machine<'_> {
             }
             // tex.web § 1142 `start_eq_no`: only in display math.
             ModeCmd::EqNo => {
+                if self.illegal_case(token, by, Modes::DISPLAY_MATH) {
+                    return;
+                }
                 if self.mode == Modes::DISPLAY_MATH
                     && matches!(self.env.group_kind(), Some(GroupKind::Math { display: true }))
                 {
@@ -953,6 +969,10 @@ impl Machine<'_> {
                         *self.natural = list;
                     }
                     _ if closes => {
+                        if matches!(kind, Some(GroupKind::Math { .. })) {
+                            let msg = format!("Extra \\{}", self.name(self.env.identity(by)));
+                            self.diagnose(Severity::Warning, "mismatched-group", span, msg);
+                        }
                         if math {
                             *self.natural = None;
                         }

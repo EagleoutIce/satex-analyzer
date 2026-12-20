@@ -145,7 +145,8 @@ impl<'a> Machine<'a> {
         }
         let index = self.out.trace.len() as u32;
         let (queued, text) = self.ahead(24, 80);
-        let ahead = Some(format!("{}{text}", crate::engine::tex::detokenize(&queued, &self.out.interner)).into());
+        let ahead: Option<Box<str>> =
+            Some(format!("{}{text}", crate::engine::tex::detokenize(&queued, &self.out.interner)).into());
         let mut names: Vec<Sym> = Vec::new();
         for t in &queued {
             if let Tok::Cs(sym) = t.tok
@@ -155,7 +156,10 @@ impl<'a> Machine<'a> {
                 names.push(sym);
             }
         }
-        let state = self.cfg.trace_state.then(|| Box::new(self.snapshot(&[&[name][..], &names[..]].concat(), &text)));
+        let state = self.cfg.trace_state.then(|| {
+            let call = format!("{}{}", self.out.interner.cs(name), ahead.as_deref().unwrap_or_default());
+            Box::new(self.snapshot(&[&[name][..], &names[..]].concat(), &text, &call))
+        });
         let meanings =
             names.into_iter().map(|sym| (sym, self.meaning_text(sym).chars().take(inspect::TEXT).collect())).collect();
         let queued = queued

@@ -7470,3 +7470,27 @@ mod repeated_rounds {
         assert!(ten < 3 * second, "ten rounds ran {ten} steps, the second {second}");
     }
 }
+
+/// Intuition: a sandbox starts from the document's bindings, and each names its definitions by
+/// their number in the document's graph. So that number must be the same definition there.
+/// Bug pinned: the sandbox had a graph of its own, numbered from 0. A call it replayed had read a
+/// list the document set, whose definition it looked up there: `explain '\block'` under beamer's
+/// Madrid panicked with "index 25737 past 3255". A number within bounds was some other definition.
+#[test]
+fn a_sandbox_means_the_documents_definitions_by_their_numbers() {
+    let source = format!(
+        r"{}{}\def\work{{}}",
+        crate::support::PRELUDE,
+        (0..300).map(|i| format!("\\expandafter\\def\\csname filler{i}\\endcsname{{}}\n")).collect::<String>()
+    );
+    let analysis = Machine::analyze(&source, None, &crate::support::bare());
+    let cfg = crate::support::bare();
+    let sandbox = Machine::sandbox(&cfg, &analysis, satex::analysis::probe::State::End).expect("an end state");
+    let name = |analysis: &Analysis, d| analysis.graph.vertex(d).map(|v| analysis.interner.name(v.name).to_string());
+    for made in ["work", "filler299"] {
+        let sym = analysis.interner.lookup(made).expect("defined");
+        let defs = sandbox.env.slot(sym).map(|b| b.defs.to_vec()).unwrap_or_default();
+        assert!(!defs.is_empty(), "\\{made} has a definition");
+        assert!(defs.iter().all(|&d| name(&sandbox.out, d).as_deref() == Some(made)), "\\{made}: {defs:?}");
+    }
+}

@@ -115,6 +115,7 @@ impl Machine<'_> {
         }
         let (left, right) = self.hyphen_mins();
         let tables = self.hyph_tables();
+        let arms = std::mem::take(&mut self.out.facts.text.arms);
         let mut marks = Vec::new();
         // No command runs in between, so each character's code is read once.
         let mut codes = crate::fixed::HashMap::<char, Option<i64>>::default();
@@ -133,8 +134,30 @@ impl Machine<'_> {
                 i += 1;
                 continue;
             }
-            marks.extend(points(tables.as_ref(), &word, (left, right)).map(|j| (from + start + j) as u32));
+            // The arms of an undecided conditional stand one after the other: each makes a word of its own with the
+            // letters around. Letters under two conditionals make too many words: every gap.
+            let of = |j: usize| {
+                let i = (from + start + j) as u32;
+                let at = arms.partition_point(|a| a.0 < i);
+                arms[at..].iter().take_while(move |a| a.0 == i)
+            };
+            let mut ons = (0..word.len()).flat_map(of).map(|a| a.1);
+            let one = ons.next();
+            if ons.any(|on| Some(on) != one) {
+                word.fill(None);
+            }
+            let first = marks.len();
+            for taken in [true, false].into_iter().take(1 + usize::from(one.is_some())) {
+                let kept: Vec<usize> = (0..word.len())
+                    .filter(|&j| word[j].is_none() || of(j).next().is_none() || of(j).any(|a| a.2 == taken))
+                    .collect();
+                let word: Vec<Option<u32>> = kept.iter().map(|&j| word[j]).collect();
+                marks.extend(points(tables.as_ref(), &word, (left, right)).map(|k| (from + start + kept[k]) as u32));
+            }
+            marks[first..].sort_unstable();
         }
+        marks.dedup();
+        self.out.facts.text.arms = arms;
         self.out.facts.text.hyphens.extend(marks);
     }
 
