@@ -651,3 +651,19 @@ fn install_refuses_a_document_for_a_package() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && stderr.contains("-f doc.tex"), "{stderr}");
 }
+
+/// Intuition: a NUL byte stands in no TeX source, so a binary file is a file given by mistake. Bug pinned: a PNG
+/// was linted into 87 findings that quoted its bytes, and the run exited 0.
+#[test]
+fn a_binary_file_is_refused() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("binary-input"));
+    std::fs::write(dir.join("image.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "image.png"])
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("not a text file"), "{stderr}");
+}

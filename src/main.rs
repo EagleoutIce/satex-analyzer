@@ -607,8 +607,13 @@ fn root_of_input(path: &std::path::Path, text: &str) -> Option<PathBuf> {
         dir.ancestors().take(3).scan(false, |top, d| (!std::mem::replace(top, d.join(".git").exists())).then_some(d));
     // a document above names the chapter by its path from there (`chapters/intro`), not by its name alone
     let spelled = |root: &PathBuf| {
-        let from = satex::project::paths::dir_of(root);
-        let rel = path.strip_prefix(&from).ok().map(|r| r.with_extension("").to_string_lossy().replace('\\', "/"));
+        let full = |p: &std::path::Path| {
+            std::fs::canonicalize(if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p }).ok()
+        };
+        let (from, at) = (full(&satex::project::paths::dir_of(root)), full(path));
+        let rel = from.zip(at).and_then(|(from, at)| {
+            at.strip_prefix(from).ok().map(|r| r.with_extension("").to_string_lossy().replace('\\', "/"))
+        });
         rel.is_some_and(|r| std::fs::read_to_string(root).is_ok_and(|t| t.contains(&r)))
     };
     let roots = |(k, d): (usize, &std::path::Path)| match k {
@@ -627,7 +632,12 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         (None, Some(path)) => {
             #[cfg(target_os = "linux")]
             satex::cli::warm::reclaim(path);
-            satex::project::overlay::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
+            let text = satex::project::overlay::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            // a NUL byte stands in no TeX source a person writes: an image or an archive given by mistake
+            if text.contains('\0') {
+                return Err(format!("{}: not a text file", path.display()));
+            }
+            text
         }
         (None, None) => EMPTY_DOCUMENT.to_string(),
     };
