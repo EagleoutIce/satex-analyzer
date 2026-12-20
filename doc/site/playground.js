@@ -4207,7 +4207,8 @@
     const li = e.target.closest('li[data-i]');
     if (!li) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); (e.key === 'ArrowDown' ? li.nextElementSibling : li.previousElementSibling ?? libSearch)?.focus(); }
-    if (e.key === 'Enter') { e.preventDefault(); tryIt(li.querySelector('.lib-try-it')); }
+    // Enter on the row tries it, on a link or button in it does what that does
+    if (e.key === 'Enter' && e.target === li) { e.preventDefault(); tryIt(li.querySelector('.lib-try-it')); }
   });
   libSearch.oninput = libraryShow;
   libInternal.onchange = libraryLoad;
@@ -5327,7 +5328,7 @@
   traceBox.addEventListener('click', (e) => { if (trTip.dataset.pin && !e.target.closest('.tip-card, .tr-cs')) tips.card.hide(); }, true);
   traceBox.addEventListener('close', () => tips.card.hide());
   traceBox.addEventListener('keydown', (e) => {
-    const m = trace && !e.target.closest?.('input, textarea') && { ArrowLeft: 'prev', ArrowRight: e.shiftKey ? 'over' : 'next', ArrowUp: 'out' }[e.key];
+    const m = trace && !e.target.closest?.('input, textarea, select') && { ArrowLeft: 'prev', ArrowRight: e.shiftKey ? 'over' : 'next', ArrowUp: 'out' }[e.key];
     if (!m) return;
     e.preventDefault();
     move(m);
@@ -5766,7 +5767,8 @@
   let back = past.length;
   /** The managers and what each lists: the type plugins with the `manage` feature. */
   const MANAGED = [['glossary', 'glossary entries and acronyms'], ['bibliography', 'the databases the run read'], ['index', 'index terms'],
-    ['theorem', 'theorem-like environments'], ['tagging', 'accessibility: PDF title, language, alt texts']];
+    ['theorem', 'theorem-like environments'], ['tagging', 'accessibility: PDF title, language, alt texts'],
+    ['information', 'document information: title, author, date, PDF properties, language']];
   /** The playground's own commands, next to satex's: language server edits in the editor. */
   const LOCAL = {
     rename: { about: 'rename the command or label at the cursor, in every file', run: (rest) => rest[0] ? renameTo(rest[0].replace(/^\\/, '')) : renameBox() },
@@ -7467,7 +7469,8 @@
   // shortcut actions outside editor and Type caret
   addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey, spec = !e.defaultPrevented && shortcutOf(e), act = spec && self.satexRefactor.keyAction(spec);
-    if (act?.kind === 'run') { e.preventDefault(); keyRun(act.name); return; }
+    // not from a field or a dialog: there the keys are theirs
+    if (act?.kind === 'run' && !e.target.closest?.('input, textarea, select, dialog[open]')) { e.preventDefault(); keyRun(act.name); return; }
     if (mod && e.key === 'Enter' && e.target.closest?.('#play-pdf') && !pdfCaret) {
       e.preventDefault();
       pdfAsked(true);

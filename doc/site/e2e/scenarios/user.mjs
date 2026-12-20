@@ -371,6 +371,13 @@ export default [
       { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
     steps: 'a macro that calls itself; Compile, Stop: the build ends and stays ended; a good text, Compile: its page is shown (was: Stop started the same build again)' },
+  // user 2026-12-20: the document's information edited in the playground
+  { kind: 'user', name: 'u-information', word: { word: 'Text.' }, source: '\\documentclass{article}\n\\title{Old}\n\\author{A. Name}\n\\begin{document}\n\\maketitle\nText.\n\\end{document}\n',
+    do: [{ settle: true }, { js: "self.satexOpen({ widget: 'manager', at: 'information' })" }, { until: { sel: 'dialog[open] input[name=title]' }, ms: 20000 },
+      { js: "(() => { const i = document.querySelector('dialog[open] input[name=title]'); i.value = 'New'; i.dispatchEvent(new Event('input', { bubbles: true })); i.closest('form, .tv-form, details, div').querySelector('button.tv-primary').click(); })()" },
+      { wait: 1500 }],
+    expect: [{ has: /\\title\{New\}/ }, { not: /\\date\{\}/ }],
+    steps: 'a document with a title; the document information manager, Title page: the title changed and saved; the source gets the new title and no empty \\date' },
   // the PDF's structure tree: each element with its role and text, a click shows its place
   { kind: 'user', name: 'u-tags', pdf: true, word: { word: 'First' }, source: '\\DocumentMetadata{tagging=on,lang=en}\n\\documentclass{article}\n\\begin{document}\n\\section{First <i>part</i>}\nA paragraph of words.\n\\newpage\nOn the second page.\n\\end{document}\n',
     do: [{ do: { press: { sel: '#pdf-views [data-view=tags]' } } }, { until: { sel: '#pdf-body > .pdf-tags:not([hidden]) details[data-page="2"]' }, ms: 15000 },

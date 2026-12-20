@@ -65,7 +65,7 @@ declare global {
   /** Whether two snapshots differ in what the printer writes. */
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   /** A form's `nodes` with each field's value where `fills` puts it (`[field, node, arg, key]`): no arg, the
-   * body; a key, its value in that key list, dropped when empty; else the argument's text. */
+   * body; a key, its value in that key list, dropped when empty; else the argument's text. A new node left empty goes. */
   function fill({ nodes, fills }: { nodes: SnapNode[]; fills: [string, number, number | null, string | null][] }, vals: Record<string, string>): SnapNode[] {
     const out = structuredClone(nodes);
     for (const [f, n, a, k] of fills) {
@@ -75,7 +75,9 @@ declare global {
       else if (v.trim()) set({ args: [node.args[a]] }, k, v);
       else node.args[a].keys = node.args[a].keys!.filter((x) => x.key !== k);
     }
-    return out;
+    // a new call whose fields were all left empty is not written: `\\title{}` would say there is a title
+    const filled = new Set(fills.map(([, n]) => n));
+    return out.filter((n, i) => !filled.has(i) || n.range || n.body || n.args.some((x) => x.keys ? x.keys.length : x.text?.trim()));
   }
   /** Whether a `{` or `}` of `t` has no partner (escapes and comments left out). */
   const open = (t: string) => { let d = 0; for (const [c] of t.replace(/\\[^]|%[^\n]*/g, '').matchAll(/[{}]/g)) if ((d += c === '{' ? 1 : -1) < 0) return true; return d !== 0; };
