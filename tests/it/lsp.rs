@@ -5178,7 +5178,10 @@ fn tables_and_figures_open_dialogs_that_write_them_back() {
     let lenses: Vec<(u64, &str)> = (lenses.as_array().unwrap().iter())
         .map(|l| (l["range"]["start"]["line"].as_u64().unwrap(), l["command"]["title"].as_str().unwrap()))
         .filter(|(_, t)| {
-            !t.starts_with("Page layout") && !t.starts_with("Font and size") && !t.starts_with("Class options")
+            !t.starts_with("Page layout")
+                && !t.starts_with("Font and size")
+                && !t.starts_with("Class options")
+                && !t.starts_with("Document information")
         })
         .collect::<Vec<_>>()
         .into_iter()
@@ -5283,6 +5286,7 @@ fn switched_off_dialog_plugins_offer_nothing() {
         "type_plugins.page.enabled=false",
         "type_plugins.font.enabled=false",
         "type_plugins.class.enabled=false",
+        "type_plugins.information.enabled=false",
     ];
     let (mut server, uri, dir) = open_set("dialogs-off", text, &off);
     let id = server.request("textDocument/codeLens", json!({ "textDocument": { "uri": uri } }));

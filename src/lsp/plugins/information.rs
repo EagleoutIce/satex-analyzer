@@ -75,7 +75,10 @@ fn places(cx: &Cx) -> Option<(usize, usize)> {
     let file = super::super::type_at::file_of(cx.analysis, cx.path)?;
     let begins = page::calls(text, "begin", class, text.len());
     let begin = begins.into_iter().find(|c| c.1.first().is_some_and(|g| &text[g.inner.clone()] == "document"))?.0;
-    (file == cx.analysis.main_file).then(|| (class, text[..begin].rfind('\n').map_or(0, |n| n + 1)))
+    // the start of the line of `\begin{document}`, or the call itself where the class stands on that line too
+    let line = text[..begin].rfind('\n').map_or(0, |n| n + 1);
+    let at = if line > class { line } else { begin };
+    (file == cx.analysis.main_file).then_some((class, at))
 }
 
 fn record(cx: &Cx, title: &str, said: &[String], at: Option<usize>, form: Json, search: &str) -> Json {
