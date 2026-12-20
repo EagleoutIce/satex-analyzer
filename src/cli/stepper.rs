@@ -19,7 +19,11 @@ enum Ask {
     Name,
 }
 
-pub struct Stepper {
+/// The steps of the run from one number up to another, the kernel's and the packages' with them.
+type Inner<'a> = &'a dyn Fn(u64, u64) -> Vec<Record>;
+
+pub struct Stepper<'a> {
+    inner: Inner<'a>,
     steps: Vec<Record>,
     at: usize,
     sources: crate::fixed::HashMap<String, Vec<String>>,
@@ -37,16 +41,56 @@ fn list<'a>(r: &'a Json, key: &str) -> &'a [Json] {
     r.get(key).and_then(Json::as_array).map_or(&[], Vec::as_slice)
 }
 
-impl Stepper {
-    pub fn new(steps: Vec<Record>) -> Stepper {
-        let mut sources = crate::fixed::HashMap::default();
-        for path in steps.iter().filter_map(|r| r.get("path")?.as_str()) {
-            if !sources.contains_key(path) {
+impl<'a> Stepper<'a> {
+    pub fn new(steps: Vec<Record>, inner: Inner<'a>) -> Stepper<'a> {
+        let sources = crate::fixed::HashMap::default();
+        let mut s = Stepper { inner, steps, at: 0, sources, ask: None, found: String::new(), say: "", help: false };
+        s.read_sources();
+        s
+    }
+
+    fn read_sources(&mut self) {
+        for path in self.steps.iter().filter_map(|r| r.get("path")?.as_str()) {
+            if !self.sources.contains_key(path) {
                 let file = crate::project::overlay::read_to_string(std::path::Path::new(path)).unwrap_or_default();
-                sources.insert(path.to_string(), file.lines().map(str::to_string).collect());
+                self.sources.insert(path.to_string(), file.lines().map(str::to_string).collect());
             }
         }
-        Stepper { steps, at: 0, sources, ask: None, found: String::new(), say: "", help: false }
+    }
+
+    /// How many steps of the kernel and the packages the run made between this step and the next one listed.
+    fn skipped(&self) -> u64 {
+        let next = self.steps.get(self.at + 1).and_then(|r| r.get("index")?.as_u64());
+        next.map_or(0, |n| n.saturating_sub(self.num(self.at, "index") + 1))
+    }
+
+    fn is_inner(&self, i: usize) -> bool {
+        self.steps.get(i).is_some_and(|r| r.contains_key("inner"))
+    }
+
+    /// Lists the steps skipped here and goes to the first; inside them, puts them away and goes back to their call.
+    fn inside(&mut self) {
+        if self.is_inner(self.at) {
+            let from = (0..self.at).rev().find(|&i| !self.is_inner(i)).map_or(0, |i| i + 1);
+            let to = (self.at..self.steps.len()).find(|&i| !self.is_inner(i)).unwrap_or(self.steps.len());
+            self.steps.drain(from..to);
+            self.at = from.saturating_sub(1);
+            return;
+        }
+        if self.is_inner(self.at + 1) {
+            self.at += 1;
+            return;
+        }
+        let here = self.num(self.at, "index") + 1;
+        let mut found = (self.inner)(here, here + self.skipped());
+        if found.is_empty() {
+            self.say = "nothing inside";
+            return;
+        }
+        found.iter_mut().for_each(|r| _ = r.insert("inner".into(), Json::Bool(true)));
+        self.at += 1;
+        self.steps.splice(self.at..self.at, found);
+        self.read_sources();
     }
 
     fn str(&self, i: usize, key: &str) -> &str {
@@ -141,6 +185,7 @@ impl Stepper {
             KeyCode::Down | KeyCode::Char('l' | 'j') => self.line(1),
             KeyCode::Up | KeyCode::Char('k') => self.line(-1),
             KeyCode::Char('o') => self.seek(1, "last step", |s, i| s.num(i, "depth") <= depth),
+            KeyCode::Char('i') => self.inside(),
             KeyCode::Char('u') => self.seek(1, "in no call", |s, i| s.num(i, "depth") < depth),
             KeyCode::PageDown => self.at = (self.at + 20).min(last),
             KeyCode::PageUp => self.at = self.at.saturating_sub(20),
@@ -235,14 +280,25 @@ impl Stepper {
         }
         row("inside", &calls.join(&format!(" {} ", g.arrow)), 2);
         row("so far", self.str(self.at, "set_so_far"), 2);
+        match self.skipped() {
+            0 => {}
+            n => row("skipped", &format!("{n} steps of the kernel and the packages, i steps inside"), 2),
+        }
         out
     }
 
     /// The rows of the state a step ran in.
     fn state_rows(&self, i: usize, width: usize, th: &Theme) -> Vec<Vec<Line<'static>>> {
-        let Some(s) = self.steps[i].get("state") else { return Vec::new() };
         let mut out = Vec::new();
         let mut row = |label: &str, text: String| out.push(rows(label, &text, width, 3, th));
+        let Some(s) = self.steps[i].get("state") else {
+            // inside the kernel's code: what the names read next mean
+            for (name, meaning) in self.steps[i].get("meanings").and_then(Json::as_object).into_iter().flatten() {
+                row(name, meaning.as_str().unwrap_or_default().to_string());
+            }
+            out.retain(|r| !r.is_empty());
+            return out;
+        };
         let modes: Vec<&str> = list(s, "mode").iter().filter_map(Json::as_str).collect();
         row("mode", modes.join(" in "));
         for c in list(s, "conditionals") {
@@ -333,8 +389,15 @@ fn tex(s: &str, file: bool, th: &Theme) -> Vec<Span<'static>> {
                 i = chars.len();
                 th.dim
             }
+            // one of several texts, as `{even|odd}`
+            '{' if !file && choice(&chars[i..]).is_some() => {
+                i += choice(&chars[i..]).unwrap_or(1);
+                th.warn
+            }
             _ => {
-                while i < chars.len() && (i == from || chars[i] != '\\' && !(file && chars[i] == '%')) {
+                while i < chars.len()
+                    && (i == from || chars[i] != '\\' && !(file && chars[i] == '%') && (file || chars[i] != '{'))
+                {
                     i += 1;
                 }
                 Style::new()
@@ -343,6 +406,12 @@ fn tex(s: &str, file: bool, th: &Theme) -> Vec<Span<'static>> {
         out.push(Span::styled(chars[from..i].iter().collect::<String>(), style));
     }
     out
+}
+
+/// The length of a choice between texts (`{even|odd}`) at the start of `chars`.
+fn choice(chars: &[char]) -> Option<usize> {
+    let end = chars.iter().skip(1).position(|c| matches!(c, '{' | '}' | '\\'))? + 1;
+    (chars[end] == '}' && chars[..end].contains(&'|')).then_some(end + 1)
 }
 
 /// `label  text`, the text broken at blanks under itself and cut after `max` lines. Nothing for no text.
@@ -369,9 +438,10 @@ fn rows(label: &str, text: &str, width: usize, max: usize, th: &Theme) -> Vec<Li
     lines.iter().enumerate().map(|(i, l)| Line::from([vec![pad(i)], tex(l, label == "next", th)].concat())).collect()
 }
 
-const KEYS: [(&str, &str); 11] = [
+const KEYS: [(&str, &str); 12] = [
     ("Right Enter", "next step, into a call"),
     ("Left", "the step before"),
+    ("i", "inside the kernel's steps, and back"),
     ("o", "over the call"),
     ("u", "out of the call"),
     ("Down Up", "next line, the line before"),
@@ -431,9 +501,10 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
             vec![Span::styled(format!(" {what}: "), th.accent), Span::raw(format!("{typed}_"))]
         }
         None => {
-            let short: [(&str, &str); 8] = [
+            let short: [(&str, &str); 9] = [
                 (if caps.unicode { "→" } else { "Right" }, "step"),
                 (if caps.unicode { "←" } else { "Left" }, "back"),
+                ("i", "inside"),
                 ("o", "over"),
                 ("u", "out"),
                 (if caps.unicode { "↓" } else { "Down" }, "next line"),
@@ -458,7 +529,7 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
             .map(|(k, d)| Line::from(vec![Span::styled(format!(" {k:<13}"), th.accent), Span::raw(*d)]))
             .collect();
         let all = f.area();
-        let (w, h) = (46.min(all.width), (lines.len() as u16 + 2).min(all.height));
+        let (w, h) = (54.min(all.width), (lines.len() as u16 + 2).min(all.height));
         let area = Rect::new((all.width - w) / 2, (all.height - h) / 2, w, h);
         f.render_widget(Clear, area);
         let block = Block::bordered().border_set(g.border).border_style(th.accent).title(" Keys ");
@@ -472,11 +543,11 @@ pub fn wanted() -> bool {
 }
 
 /// Steps through `steps` until `q`. False: the terminal could not be taken.
-pub fn run(steps: Vec<Record>) -> bool {
+pub fn run(steps: Vec<Record>, inner: Inner) -> bool {
     // the run's progress lines would be drawn over the screen
     crate::util::progress::finish();
     let Some(mut term) = screen::take() else { return false };
-    let mut s = Stepper::new(steps);
+    let mut s = Stepper::new(steps, inner);
     loop {
         // each frame shows whole
         let _ = execute!(std::io::stderr(), BeginSynchronizedUpdate);
@@ -507,7 +578,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     /// A run of four steps: a call, two steps inside it, and the line after it.
-    fn stepper() -> Stepper {
+    fn stepper() -> Stepper<'static> {
         let state = |n: &str| serde_json::json!({ "mode": ["horizontal"], "bindings": [{ "name": "\\count1", "value": { "exact": n } }] });
         let step = |name: &str, kind: &str, line: u32, depth: u32, n: &str| {
             let r = serde_json::json!({ "name": name, "step": kind, "line": line, "col": 1, "depth": depth,
@@ -517,13 +588,19 @@ mod tests {
         let mut call = step("\\rate", "expand", 1, 0, "3");
         call.insert("arguments".into(), serde_json::json!(["20"]));
         call.insert("inserts".into(), "20\\%".into());
-        let steps = vec![
+        let mut steps = vec![
             call,
             step("\\a", "expand", 1, 1, "3"),
             step("\\b", "execute", 1, 2, "4"),
             step("\\c", "execute", 3, 0, "4"),
         ];
-        let mut s = Stepper::new(steps);
+        for (r, index) in steps.iter_mut().zip([10, 11, 12, 15]) {
+            r.insert("index".into(), index.into());
+        }
+        let mut s = Stepper::new(steps, &|from, to| {
+            let inner = |i: u64| serde_json::json!({ "name": format!("\\k{i}"), "step": "expand", "index": i, "path": "", "depth": 3, "meanings": { "\\z": "\\relax" } });
+            (from..to).filter_map(|i| inner(i).as_object().cloned()).collect()
+        });
         s.sources.insert("a.tex".into(), vec!["\\rate{20} % why".into(), "text".into(), "\\c".into()]);
         s
     }
@@ -563,6 +640,31 @@ mod tests {
             assert!(s.at == 0 && !s.say.is_empty(), "{keys}");
         }
         assert!(!press(&mut stepper(), "q"));
+    }
+
+    /// A command such as `\begin{document}` runs thousands of the kernel's steps: the step says how many it passed over,
+    /// `i` lists them and the same key puts them away again.
+    #[test]
+    fn the_steps_passed_over_are_counted_and_open() {
+        let mut s = stepper();
+        press(&mut s, "ee");
+        assert!(screen(&s, Caps::PLAIN, (110, 30)).contains("skipped  2 steps"));
+        press(&mut s, "i");
+        assert_eq!((s.str(s.at, "name"), s.steps.len()), ("\\k13", 6));
+        assert!(screen(&s, Caps::PLAIN, (110, 30)).contains("\\z       \\relax"));
+        press(&mut s, "ei");
+        assert_eq!((s.at, s.steps.len()), (2, 4));
+        press(&mut s, "bi");
+        assert!(s.at == 1 && !s.say.is_empty(), "nothing lies between two steps in a row");
+    }
+
+    /// The text of a choice stands out, a group of the source does not.
+    #[test]
+    fn a_choice_between_texts_is_marked() {
+        let (_, th) = screen::look(Caps::PLAIN);
+        let parts = |s: &str, file| tex(s, file, &th).into_iter().map(|p| p.content.into_owned()).collect::<Vec<_>>();
+        assert_eq!(parts("is {even|odd}. {a}", false), ["is ", "{even|odd}", ". ", "{a}"]);
+        assert_eq!(parts("{even|odd}", true), ["{even|odd}"]);
     }
 
     /// The screen shows the token's line, the argument, what the call becomes, the calls around a step and what

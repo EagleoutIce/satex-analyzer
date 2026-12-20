@@ -17,12 +17,15 @@ impl<'a> Machine<'a> {
             Frame::File { mouth, .. } => Some(mouth.here().file),
             _ => None,
         });
+        file.is_some_and(|file| self.of_library(file))
+    }
+
+    /// Whether `file` is a package or kernel file.
+    fn of_library(&self, file: FileId) -> bool {
         let path = |id: FileId| self.out.files.get(id as usize).map(|f| std::path::Path::new(&f.path));
-        file.is_some_and(|file| {
-            file != self.out.main_file
-                && !matches!((path(file), path(self.out.main_file)),
-                    (Some(f), Some(main)) if crate::project::paths::within(&crate::project::paths::dir_of(main), f))
-        })
+        file != self.out.main_file
+            && !matches!((path(file), path(self.out.main_file)),
+                (Some(f), Some(main)) if crate::project::paths::within(&crate::project::paths::dir_of(main), f))
     }
 
     /// The file a trace's line and position range refers to.
@@ -156,7 +159,9 @@ impl<'a> Machine<'a> {
                 names.push(sym);
             }
         }
-        let state = self.cfg.trace_state.then(|| {
+        // a step of the kernel's code between the document's own has no state: there are thousands per command
+        let wanted = self.cfg.trace_state && !(self.cfg.trace_document_only && self.of_library(span.file));
+        let state = wanted.then(|| {
             let call = format!("{}{}", self.out.interner.cs(name), ahead.as_deref().unwrap_or_default());
             Box::new(self.snapshot(&[&[name][..], &names[..]].concat(), &text, &call))
         });

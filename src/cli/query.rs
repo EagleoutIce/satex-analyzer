@@ -107,14 +107,14 @@ pub fn trace(
 ) -> Result<Output, String> {
     #[cfg(not(target_os = "emscripten"))]
     if interactive && crate::cli::stepper::wanted() {
-        let mut steps = query::run(context.analysis, Query::Trace, &parse_filter(filter)?);
-        if !internal {
-            steps.retain(|r| of_document(context.analysis, r));
-        }
+        let (analysis, filter) = (context.analysis, parse_filter(filter)?);
+        let mut steps = query::trace(analysis, |e| internal || user_code(analysis, e));
+        steps.retain(|r| filter.accepts(r));
         if steps.is_empty() {
             return Err("no step to show: the range holds none of the document's commands".into());
         }
-        if crate::cli::stepper::run(steps) {
+        let inner = |from: u64, to: u64| query::trace(analysis, |e| (from..to).contains(&u64::from(e.index)));
+        if crate::cli::stepper::run(steps, &inner) {
             return Ok(Output::Done);
         }
     }

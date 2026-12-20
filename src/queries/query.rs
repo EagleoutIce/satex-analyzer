@@ -2493,7 +2493,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Recursion => recursion(analysis),
         Query::Calls => calls(analysis),
         Query::DependencyGraph => dependency_graph(analysis),
-        Query::Trace => trace(analysis),
+        Query::Trace => trace(analysis, |_| true),
         Query::Files => files(analysis),
         Query::Diagnostics => diagnostics(analysis),
         Query::Distribution => distribution(analysis),
@@ -2737,8 +2737,8 @@ fn dependency_graph(analysis: &Analysis) -> Vec<Record> {
 }
 
 /// Each step, with what a macro call inserts and the text a step set at
-/// its own position (`\meaning`, `\the`, a character).
-fn trace(analysis: &Analysis) -> Vec<Record> {
+/// its own position (`\meaning`, `\the`, a character). Only the steps to `keep`: a run has many.
+pub fn trace(analysis: &Analysis, keep: impl Fn(&crate::analysis::machine::Event) -> bool) -> Vec<Record> {
     let aliases = register_aliases(analysis);
     let mut set: HashMap<Span, String> = HashMap::default();
     for (c, spot) in analysis.facts.text.chars.chars().zip(&analysis.facts.text.at) {
@@ -2759,6 +2759,7 @@ fn trace(analysis: &Analysis) -> Vec<Record> {
     analysis
         .trace
         .iter()
+        .filter(|event| keep(event))
         .map(|event| {
             let mut record = place(analysis, event.span);
             record.insert("index".into(), json!(event.index));
