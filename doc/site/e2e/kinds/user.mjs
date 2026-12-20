@@ -5,7 +5,7 @@
 // object with one verb:
 //   { text } the root's text set at once · { editor: needle, before } a click into the editor after (with `before`, at)
 //   the first `needle` · { type } keys typed one by one · { key } a named key · { chord: 'b', mods = 2 } Ctrl+key
-//   { paste } text inserted as one paste · { pdf: word, at: 'end'|'start'|'mid', clicks = 1, page } a click on a page word
+//   { paste } text inserted as one input · { clip } a paste from the clipboard · { pdf: word, at: 'end'|'start'|'mid', clicks = 1, page, shift } a click on a page word
 //   (Type mode, after a build) · { ts: text } a click at the end of `text` in the Typeset view, Type mode on
 //   { select: word } a mouse drag over a page word · { js: expr } the page's answer kept (`expect: [{ js: regex }]`)
 //   · { watch: target, ms } the first text of `target` as it changes · { drag: word, dx, dy } a mouse drag from a page word ({ drag: [from, to] } between targets) · { wheel: target, dy } the wheel turned over a target · { reload: true } the playground loaded again
@@ -16,7 +16,7 @@
 // { noFinding: regex }, { finding: regex }, { buildErrorsCovered: true } each build error's line has a finding there,
 // { built: true } the last build has no error, { first: target, want } the first element's text, { selected: text } the editor's selection, { caretSync: true } the
 // editor's caret where the PDF caret is.
-import { sleep } from '../lib.mjs';
+import { rests, sleep } from '../lib.mjs';
 import { load, setText } from '../engine.mjs';
 
 const J = JSON.stringify;
@@ -58,8 +58,7 @@ export async function user(p, sc) {
   if (sc.viewport || sc.dark) {
     if (sc.viewport) await p.s('Emulation.setDeviceMetricsOverride', { deviceScaleFactor: 1, mobile: !!sc.viewport.mobile, ...sc.viewport });
     if (sc.dark) await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
-    await p.s('Page.reload');
-    await sleep(500);
+    await p.reload();
     await d.until({ sel: '#play-status[data-done=ready]' }, 120000);
   }
   const ex = sc.example ?? 'hello.tex';
@@ -74,7 +73,7 @@ export async function user(p, sc) {
   let last = null;
   const before = await d.text();
   for (const [i, a] of (sc.do ?? []).entries()) {
-    const t0 = Date.now(), errs0 = p.errors.length;
+    const t0 = Date.now(), r0 = rests(), errs0 = p.errors.length;
     try {
       if (a.text != null) await setText(p, a.text);
       else if (a.editor != null) {
@@ -86,11 +85,25 @@ export async function user(p, sc) {
       else if (a.key) await p.key(a.key);
       else if (a.chord) { await d.key(a.chord, { ctrl: (a.mods ?? 2) & 2, shift: (a.mods ?? 2) & 8 }); }
       else if (a.paste != null) await p.s('Input.insertText', { text: a.paste });
+      else if (a.clip != null) await p.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${J(a.clip)}); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); })()`);
       else if (a.pdf) {
         const w = await d.word({ word: a.pdf, nth: a.nth ?? 0, ...(a.page && { page: a.page }), scroll: [120, 200] });
         if (!w) throw new Error(`no page word ${J(a.pdf)}`);
         const x = a.at === 'start' ? w[0] + 0.6 : a.at === 'mid' ? (w[0] + w[2]) / 2 : w[2] - 0.6 * w[6], y = (w[1] + w[3]) / 2;
-        for (let c = 1; c <= (a.clicks ?? 1); c++) await p.mouse(x, y, c);
+        if (a.shift) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, modifiers: 8 });
+        else for (let c = 1; c <= (a.clicks ?? 1); c++) await p.mouse(x, y, c);
+        await sleep(400);
+      } else if (a.hold) {
+        // the mouse pressed on a page word and released once the page's image was replaced under it (a build landing)
+        const w = await d.word({ word: a.hold, ...(a.page && { page: a.page }), scroll: [120, 200] });
+        if (!w) throw new Error(`no page word ${J(a.hold)}`);
+        const x = w[2] - 0.6 * w[6], y = (w[1] + w[3]) / 2, at = { x, y, button: 'left', clickCount: 1 };
+        await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await p.eval(`self.__held = document.elementFromPoint(${x}, ${y})`);
+        await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, buttons: 1 });
+        const swapped = await p.until('!self.__held.isConnected', 20000);
+        await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, buttons: 0 });
+        if (!swapped) throw new Error('the page image was never replaced while held');
         await sleep(400);
       } else if (a.ts) {
         // the Typeset view's Type mode on, a click at the end of the first text `a.ts` drawn there
@@ -106,7 +119,7 @@ export async function user(p, sc) {
         await sleep(300);
       } else if (Array.isArray(a.drag)) await d.step(a);
       else if (a.wheel) { const [x, y] = await d.target(a.wheel); await p.s('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: a.dy }); await sleep(400); }
-      else if (a.reload) await load(p, { example: ex, source: sc.source, settle: true, word: sc.word });
+      else if (a.reload) { await p.reload(); await d.until([{ sel: '#play-status[data-done=ready]' }, 'pdf', 'drawn'], 120000); }
       else if (a.drag) {
         const w = await d.word({ word: a.drag, scroll: [120, 200] });
         if (!w) throw new Error(`no page word ${J(a.drag)}`);
@@ -154,8 +167,8 @@ export async function user(p, sc) {
       else await d.step(a);
     } catch (e) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: ${String(e?.message ?? e).slice(0, 200)}`); await p.shot(`${sc.name}-step${i + 1}.png`).catch(() => {}); return res; }
     await sleep(a.pause ?? 150);
-    const ms = Date.now() - t0;
-    if (!a.build && !a.settle && !a.wait && !a.watch && !a.findingsWithin && a.type == null && !a.until && ms > (sc.stepMs ?? 2000)) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
+    const ms = Math.round(Date.now() - t0 - (rests() - r0));
+    if (!a.build && !a.settle && !a.wait && !a.watch && !a.findingsWithin && a.type == null && !a.until && !a.reload && !a.hold && ms > (sc.stepMs ?? 2000)) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
     if (p.errors.length > errs0) fail(`step ${i + 1} ${J(a).slice(0, 60)}: page error ${J(p.errors.slice(errs0)[0])}`);
   }
   const t = await d.text();

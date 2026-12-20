@@ -5,7 +5,14 @@ import { sleep } from '../lib.mjs';
 import { setText, settled } from '../engine.mjs';
 
 const J = JSON.stringify;
-const built = (p) => p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return satexPdfWords().length && i?.naturalWidth > 100 && i.__build && i.__build !== self.__e2eL && !document.querySelector('#play-pdf.pdf-running'); })()`, 120000);
+/** Compile pressed and the text's build shown: a new one, or the one that landed before the press (`in cache`; waiting for
+ * another one than was shown missed it, and said `no build` after 120 s). */
+async function build(p) {
+  const d = p.drv;
+  await d.act({ mark: 'builds' });
+  await p.eval(`document.getElementById('pdf-compile').click()`);
+  return d.until(['words', 'drawn', 'newBuild', 'built'], 120000);
+}
 
 export async function foot(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
@@ -17,8 +24,7 @@ export async function foot(p, sc) {
   await setText(p, sc.source);
   await settled(p);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
-  await p.eval(`(self.__e2eL = document.querySelector('#play-pdf .pdf-page img')?.__build ?? null, document.getElementById('pdf-compile').click())`);
-  if (!await built(p)) { fail('no build'); return res; }
+  if (!await build(p)) { fail('no build'); return res; }
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
   await sleep(600);
   // the click in client px, the page scrolled to show it
@@ -54,8 +60,7 @@ export async function foot(p, sc) {
   for (const re of sc.want ?? []) if (!re.test(text)) fail(`source lacks ${re}`);
   for (const re of sc.not ?? []) if (re.test(text)) fail(`source has ${re}`);
   // the build of the text as typed
-  await p.eval(`(self.__e2eL = document.querySelector('#play-pdf .pdf-page img')?.__build ?? null, document.getElementById('pdf-compile').click())`);
-  if (!await built(p)) fail('no build after typing');
+  if (!await build(p)) fail('no build after typing');
   await sleep(500);
   res.info.status = await p.eval(`document.getElementById('pdf-status').textContent.slice(0, 80)`);
   res.info.err = await p.eval(`!!document.querySelector('#play-pdf .pdf-err')`);

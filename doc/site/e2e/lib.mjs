@@ -5,10 +5,20 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { driver, PROBE } from './page.mjs';
-import { scratchDir } from '../profile.mjs';
+import { scratchDir, slow } from '../profile.mjs';
+
+export { slow };
 
 export const VIEW = { width: 1400, height: 900 };
-export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** A pause: one of 300 ms or more waits for the page and gets longer with the machine's load, a shorter one is a hand's pace. */
+export const sleep = async (ms) => {
+  const t = performance.now();
+  await new Promise((r) => setTimeout(r, ms < 300 ? ms : ms * slow()));
+  rested += performance.now() - t;
+};
+/** The ms all `sleep`s took so far: a step's limit is the page's time, never the harness's own rests (stretched by load). */
+export const rests = () => rested;
+let rested = 0;
 /** The Type bar's Insert menu (`bar`: `#play-pdf`, `#play-typeset`) opened and its row `label` run, under whichever group
  * (Math ▸, Floats ▸ …) holds it: true when found. */
 export const insertRow = (p, bar, label) => p.eval(`(() => {
@@ -204,6 +214,8 @@ export async function page(cdp, url, outDir) {
   const s = (method, params) => Promise.race([cdp.send(method, params, sessionId), crashed]);
   await s('Inspector.enable');
   await cdp.send('Target.setDiscoverTargets', { discover: true });
+  let loaded = () => {};
+  cdp.on('Page.loadEventFired', (_p, sid) => { if (sid === sessionId) loaded(); });
   const errors = [];
   cdp.on('Runtime.exceptionThrown', (p, sid) => { if (sid === sessionId) errors.push(p.exceptionDetails?.exception?.description?.split('\n')[0] ?? p.exceptionDetails?.text); });
   const consoleLog = [];
@@ -234,7 +246,7 @@ export async function page(cdp, url, outDir) {
   const api = {
     s, errors, consoleLog, workerLog, t0, crashed,
     /** The step vocabulary (page.mjs) on this page: targets, conditions and actions as data. */
-    drv: driver(s),
+    drv: driver(s, { scale: slow }),
     /** Blocks `urls` too, for the page and every worker, those running and those to come. */
     block: async (urls) => {
       blocked.push(...urls);
@@ -246,8 +258,15 @@ export async function page(cdp, url, outDir) {
       if (r.exceptionDetails) throw new Error(`${expression.slice(0, 120)}: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
       return r.result.value;
     },
-    /** Waits until `expression` is truthy, polled on animation frames; resolves to null on timeout. */
-    until: (expression, ms = 60000) => api.eval(`new Promise((ok) => { const t0 = performance.now(); const tick = () => { let v; try { v = ${expression}; } catch {} if (v) ok(v); else if (performance.now() - t0 > ${ms}) ok(null); else setTimeout(tick, 30); }; tick(); })`),
+    /** The page loaded again; back once the new document has loaded (asked sooner, the old one may answer, or nobody: its
+     * script goes with it and the question hangs). */
+    reload: async () => {
+      const again = new Promise((ok, bad) => { loaded = () => ok(null); setTimeout(() => bad(new Error('the page did not load again within 60 s')), 60000).unref(); });
+      await s('Page.reload', {});
+      await Promise.race([again, crashed]);
+    },
+    /** Waits until `expression` is truthy, for `ms` on an idle machine; resolves to null on timeout. */
+    until: (expression, ms = 60000) => api.eval(`new Promise((ok) => { const t0 = performance.now(); const tick = () => { let v; try { v = ${expression}; } catch {} if (v) ok(v); else if (performance.now() - t0 > ${ms * slow()}) ok(null); else setTimeout(tick, 30); }; tick(); })`),
     mouse: async (x, y, clicks = 1) => {
       await s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       for (const type of ['mousePressed', 'mouseReleased']) await s('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: clicks });

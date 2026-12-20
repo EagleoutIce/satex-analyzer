@@ -54,7 +54,8 @@ async function key(p, k) {
 
 // What the view shows now, read in the page: the caret (relative to its page or the Typeset body), the PDF's echo
 // draws and uncovered page words, the Typeset rows with their words' font sizes
-const SNAP = `if (!self.__fzDI) { self.__fzDI = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (src, sx, ...r) { if (r.length === 7 && this.canvas.classList?.contains('pdf-echo')) (this.canvas.__imgs ??= []).push(sx); return self.__fzDI.call(this, src, sx, ...r); };
+// (`__imgs`: the words an echo moved as page pixels, of the build those pixels are from: a newer one's stand elsewhere)
+const SNAP = `if (!self.__fzDI) { self.__fzDI = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (src, sx, ...r) { if (r.length === 7 && this.canvas.classList?.contains('pdf-echo')) { const K = satexPdfWords().dpi / 72, [sy, sw, sh] = r; (this.canvas.__imgs ??= []).push(...(src.__build?.wordList ?? satexPdfWords()).filter((w) => w[1] * K >= sx - 2 && w[3] * K <= sx + sw + 2 && (w[2] + w[4]) / 2 * K >= sy && (w[2] + w[4]) / 2 * K <= sy + sh).map((w) => w[5])); } return self.__fzDI.call(this, src, sx, ...r); };
   // each draw's horizontal scale (lib.mjs keeps its vertical one): a text stretched to its laid width
   const ft = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (...a) { const r = ft.apply(this, a); const ts = this.canvas.__texts; if (ts?.length) ts.at(-1).sx = this.getTransform().a; return r; }; }
 self.__fzSnap = (view) => {
@@ -107,6 +108,8 @@ self.__fzSnap = (view) => {
       const inked = o.classList.contains('pdf-relaid') || ws.some((w) => w[0] === +pg.dataset.page && part(w[5]) && hit([ir.left + w[1] * k, ir.top + w[2] * k, ir.left + w[3] * k, ir.top + w[4] * k]));
       if (!inked) out.tintsOff.push((o.title || o.className).slice(0, 40) + ' @' + Math.round(r.top)); }
     out.build = [...root.querySelectorAll('.pdf-page img')].map((i) => i.__build ? (i.__build.__fz ??= ++self.__fzN) : 0).join(',');
+    // an echo's drawn lines: a word's glyphs may be drawn one by one, each at its place on the page
+    const lines = (e) => [...Map.groupBy(e.__texts ?? [], (q) => Math.round(q.y / 3)).values()].map((l) => l.toSorted((a, b) => a.x - b.x).map((q) => q.t).join(''));
     for (const w of ws) {
       const img = root.querySelector('.pdf-page[data-page="' + w[0] + '"] img'); if (!img?.naturalWidth) continue;
       const ir = img.getBoundingClientRect(), k = ir.width / (img.naturalWidth * 72 / ws.dpi), b = [ir.left + w[1] * k, ir.top + w[2] * k, ir.left + w[3] * k, ir.top + w[4] * k];
@@ -115,7 +118,7 @@ self.__fzSnap = (view) => {
       // a page word under a text echo that the echo neither moved (its pixels) nor drew as text: gone from the row
       if (covered) { const cv = cans.find((e) => { const r = e.getBoundingClientRect(); return e.__texts?.length && e.closest('.pdf-page')?.dataset.page == w[0] && Math.min(b[2], r.right) - Math.max(b[0], r.left) > (b[2] - b[0]) / 2 && (b[1] + b[3]) / 2 >= r.top && (b[1] + b[3]) / 2 <= r.bottom; });
         // moved or drawn by any echo of the view (a word wraps to another row's echo)
-        const all = [...root.querySelectorAll('.pdf-echo')], kk = ws.dpi / 72, moved = all.some((e) => (e.__imgs ?? []).some((sx) => Math.abs((sx + 1) / kk - w[1]) < 1) || e.tagName !== 'CANVAS' && [...e.querySelectorAll('i')].some((i) => i.textContent === w[5])), drawn = all.some((e) => (e.__texts ?? []).some((q) => q.t.includes(w[5]) || w[5].includes(q.t) && q.t.length > 1));
+        const all = [...root.querySelectorAll('.pdf-echo')], moved = all.some((e) => (e.__imgs ?? []).includes(w[5]) || e.tagName !== 'CANVAS' && [...e.querySelectorAll('i')].some((i) => i.textContent === w[5])), drawn = all.some((e) => lines(e).some((l) => l.includes(w[5])) || (e.__texts ?? []).some((q) => q.t.includes(w[5]) || w[5].includes(q.t) && q.t.length > 1));
         // a push (pdf-push) moves the page below the typed rows down as one band
         const pushed = !!cv?.closest('.pdf-page')?.querySelector('.pdf-push') && (b[1] + b[3]) / 2 > cv.getBoundingClientRect().top;
         if (cv && !moved && !drawn && !pushed) (out.gone ??= []).push(w[5]); }

@@ -17,8 +17,7 @@ export async function offline(p, sc) {
     if (on && !request.url.startsWith(origin) && !/^(data|blob|about|chrome|devtools):/.test(request.url)) outside.push(`${at}: ${request.url}`);
   });
   await p.block(['*/__satex/compile*']);
-  await p.s('Page.reload', {});
-  await sleep(500);
+  await p.reload();
   if (!await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) { res.fails.push('the playground did not start again'); return res; }
   const names = sc.examples ?? await p.eval(`[...document.querySelectorAll('[data-example]')].map((e) => e.dataset.example)`);
   const d = p.drv, built = [];

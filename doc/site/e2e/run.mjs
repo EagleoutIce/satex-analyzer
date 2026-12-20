@@ -49,6 +49,8 @@ ctx.out = OUT;
 // The longest one scenario may take: the quick ones end within a minute, a book or a cold cache takes many.
 const LIMIT = 1000 * +(process.env.E2E_LIMIT_S ?? (tier === 'quick' ? 300 : 1800));
 const KNOWN = JSON.parse(readFileSync(new URL('known-red.json', import.meta.url), 'utf8'));
+// the kinds tests/known-red.txt explains
+for (const [id, k] of Object.entries(KNOWN)) if (!/^(soundness|ux|precision|speed|flaky)$/.test(k.kind)) throw new Error(`known-red.json: ${id} has no kind`);
 const RUN = { ...KINDS, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
 
 // The kinds whose scenarios run beside others. The rest (timing, heavy documents, a stopped server) runs alone.
@@ -133,7 +135,7 @@ function report(sc, r) {
   const known = KNOWN[sc.name], covered = (f) => !known?.match || new RegExp(known.match).test(f);
   r.status = !fails.length ? (known ? 'green-known' : 'pass') : known && !r.hung && fails.every(covered) ? 'known-red' : 'FAIL';
   (runs.get(sc.name) ?? runs.set(sc.name, []).get(sc.name)).push(r);
-  const note = r.status === 'known-red' ? ` (known red, ${known.owner}: ${known.why})` : r.status === 'green-known' ? ' (listed in known-red.json: remove it)' : '';
+  const note = r.status === 'known-red' ? ` (known red, ${known.kind}, ${known.owner}: ${known.why})` : r.status === 'green-known' ? ' (listed in known-red.json: remove it)' : '';
   console.log(`${r.status.padEnd(11)} ${sc.name} ${(r.ms / 1000).toFixed(1)} s${note}${fails.map((f) => '\n    ' + f.slice(0, 400)).join('')}${tier !== 'perf' && r.perf.length ? `\n    (perf: ${r.perf.join('; ').slice(0, 200)})` : ''}`);
   if (r.hung) hung = sc.name;
 }

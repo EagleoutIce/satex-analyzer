@@ -239,6 +239,7 @@
       // the labels of a target's elements (a menu's rows), for a failure message or a menu's check
       if ('labels' in cmd) return elements(cmd.labels).map(label);
       if ('read' in cmd) return document.querySelector(cmd.read)?.innerText ?? '';
+      if ('size' in cmd) return [innerWidth, innerHeight];
       if ('texts' in cmd) return elements(cmd.texts).map((e) => e.textContent);
       // the editor's caret and selection, the PDF caret's source offset
       if ('carets' in cmd) { const v = view(), s = v.state.selection.main; return { editor: s.head, selected: v.state.sliceDoc(s.from, s.to), pdf: self.satexPdfCaret?.()?.at ?? null }; }

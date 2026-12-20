@@ -12,6 +12,22 @@ See \autoref{sec:intro} for motivation and \autoref{sec:method} for
 the method.
 \end{document}
 `;
+// The caret and the selection moved by keys (hunt 2026-12-20): a key goes where a click would put the caret, but never acts.
+const KEYS = `\\documentclass{article}
+\\newcommand{\\model}{TinyNet}
+\\begin{document}
+\\tableofcontents
+\\section{Harbour notes}
+The harbour lights flicker over cobalt works water while ferries leave the pier at dusk. Each ferry carries mail, bread and a few sleepy passengers toward the farther shore.
+
+\\model{} answers with \\textbf{bold letters} and gentle words.
+
+Second part costing much less.
+\\newpage
+${Array.from({ length: 9 }, (_, i) => `Paragraph ${i} talks about stones and rivers while the lantern burns above the quiet market, and nobody counts the hours that pass between supper and sleep in number ${i}.`).join('\n\n')}
+\\end{document}
+`;
+const shift = (key, n = 1) => Array.from({ length: n }, () => ({ chord: key, mods: 8 })), K = { kind: 'user', pdf: true, source: KEYS, word: { word: 'cobalt' } };
 // User journeys (kinds/user.mjs): bugs a person hits in the first minutes, each reduced to its few actions.
 const PAPER = String.raw`\documentclass{article}
 \usepackage{amsmath}
@@ -38,6 +54,10 @@ const GROUP = { 'Inline math': 'Math', 'Display math': 'Math', Aligned: 'Math', 
 const row = (label) => ({ menu: [GROUP[label], label] });
 const TINY = '\\documentclass{article}\n\\begin{document}\nHi there.\n\\end{document}\n';
 
+/** A title written in the preamble, a heading, two paragraphs: the document's first and last place are in other rows than its text's. */
+const ENDS = '\\documentclass{article}\n\\title{Ttone Tttwo}\n\\author{Aaone Aatwo}\n\\date{}\n\\begin{document}\n\\maketitle\n\\section{Heading words}\nAlpha beta gamma words.\n\nSecond paragraph\n\\end{document}\n';
+/** 30 short pages, a word of its own on each (`zebra17` on page 17). */
+const LONG = `\\documentclass{article}\n\\begin{document}\n${Array.from({ length: 30 }, (_, i) => `This opens part ${i + 1} of the text.\n\nHere stands zebra${i + 1} among words.\n\\newpage`).join('\n')}\n\\end{document}\n`;
 export default [
   { kind: 'user', name: 'u-root-from-scratch', do: [{ editor: '' , before: true }, { chord: 'a' }, { key: 'Backspace' }, { settle: true }, { paste: TINY }, { settle: true }],
     expect: [{ noFinding: /unreachable-file/ }],
@@ -103,6 +123,38 @@ export default [
     do: [{ pdf: 'world!' }, { key: 'Enter' }, { type: '\\' }, { watch: { sel: '.type-complete li code' }, ms: 6000 }],
     expect: [{ firstSeen: '\\greet{⟨arg⟩}' }],
     steps: 'hello.tex, built, PDF Type mode; click after "world!", Enter (a new paragraph, a run starts), `\\`: the list opens with \\textbf first and keeps it (user screenshot 2026-11-22)' },
+  // testers a3 and d11 2026-12-20: keys that did nothing or went to the wrong place on the pages
+  { kind: 'user', name: 'u-pdf-backspace-group', pdf: true, settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n', word: { word: 'words' },
+    do: [{ pdf: 'words' }, { type: ' \\textbf{xy}', delay: 90 }, { wait: 400 }, ...Array.from({ length: 4 }, () => ({ key: 'Backspace' }))],
+    expect: [{ has: /Some plain words stand here alone\./ }],
+    steps: 'click after "words", type ` \\textbf{xy}`, four Backspaces: y, x, the command, the space (every press was refused, the text stayed)' },
+  { kind: 'user', name: 'u-pdf-dialog-back', pdf: true, settle: true, source: ENDS, word: { word: 'beta' },
+    do: [{ pdf: 'beta' }, { click: { sel: '#cfg-open' } }, { until: { open: '#play-config' }, ms: 5000 }, { key: 'Escape' }, { wait: 300 }, { type: 'Q' }],
+    expect: [{ has: /Alpha betaQ gamma/ }],
+    steps: 'click after "beta", open the settings, Escape, type Q: it goes in at the caret (the focus stayed on the button, the letter was lost)' },
+  { kind: 'user', name: 'u-pdf-doc-ends', pdf: true, settle: true, source: ENDS, word: { word: 'beta' },
+    do: [{ pdf: 'paragraph', at: 'mid' }, { chord: 'End' }, { type: 'Q' }, { pdf: 'Tttwo', at: 'mid' }, { chord: 'Home' }, { type: 'Z' }],
+    expect: [{ has: /Second paragraphQ\n/ }, { has: /\\title\{ZTtone/ }],
+    steps: 'click in the last row, Ctrl+End, type Q; click in the title, Ctrl+Home, type Z: the document\'s last and first place (from its own last or first row nothing happened)' },
+  { kind: 'user', name: 'u-pdf-select-all-replace', pdf: true, settle: true, source: ENDS, word: { word: 'beta' },
+    do: [{ pdf: 'beta', at: 'mid' }, { chord: 'a' }, { key: 'Delete' }, { type: 'Fresh start' }],
+    expect: [{ has: /\\title\{Ttone Tttwo\}[^]*\\begin\{document\}\s*Fresh start\s*\\end\{document\}/ }],
+    steps: 'title, heading, two paragraphs; Ctrl+A, Delete, type: the body is replaced (Delete was refused: the selection began inside the heading\'s braces)' },
+  ...[['frametitle', '\\frame{\\frametitle{Ffone Fftwo}', '}']].map(([n, open, close]) => ({
+    kind: 'user', name: `u-pdf-slide-title-${n}`, pdf: true, settle: true, source: `\\documentclass{beamer}\n\\begin{document}\n${open}\nmmmone mmmtwo mmmthree\n\nfinally\n${close}\n\\end{document}\n`, word: { word: 'mmmtwo' },
+    do: [{ pdf: 'Fftwo', at: 'mid' }, { chord: 'Home', mods: 0 }, { type: 'Q' }, { pdf: 'mmmtwo', at: 'mid' }, { chord: 'ArrowUp', mods: 0 }, { type: 'Z' }, { pdf: 'Fftwo', at: 'mid' }, { chord: 'ArrowDown', mods: 0 }, { type: 'K' }],
+    expect: [{ has: /\{Q/ }, { has: /\{[^}]*Z[^}]*\}\nmmm/ }, { has: /\n[^\n{]*K[^\n]*\n\nfinally/ }],
+    steps: 'a slide: Home in its title, Up from the first row of text, Down from the title: each on the row the page shows there (the title was taken for a running head)' })),
+  // tester b8 2026-12-20: a click on a late page of a long document placed no caret. Its page is drawn as it scrolls in: the
+  // image replaced between press and release took the browser's click with it, and the keys went nowhere
+  { kind: 'user', name: 'u-pdf-long-late-click', pdf: true, source: LONG, settle: true, word: { word: 'zebra1' },
+    do: [{ pdf: 'zebra28', page: 28 }, { type: ' quokka' }, { pdf: 'zebra14', page: 14 }, { type: ' wombat' }],
+    expect: [{ has: /zebra28 quokka/ }, { has: /zebra14 wombat/ }],
+    steps: 'a 30-page document, built, PDF Type mode; click a word on page 28, type, the same on page 14: each lands there' },
+  { kind: 'user', name: 'u-pdf-long-click-swap', pdf: true, source: LONG, settle: true, word: { word: 'zebra1' },
+    do: [{ editor: 'opens part 25' }, { type: ' dingo', delay: 20 }, { hold: 'zebra25', page: 25 }, { type: ' quokka' }],
+    expect: [{ has: /zebra25 quokka/ }],
+    steps: 'the same; a word typed on page 25 in the editor, the mouse held on that page while the build replaces its image, then released: the caret comes as for any click' },
   { kind: 'user', name: 'u-pdf-par-textb-first', pdf: true, word: { word: 'world!' },
     do: [{ pdf: 'world!' }, { key: 'Enter' }, { type: '\\t', delay: 120 }, { watch: { sel: '.type-complete li code' }, ms: 4000 }],
     expect: [{ firstSeen: /^\\textbf\{/ }],
@@ -209,9 +261,12 @@ export default [
   // as the build sets them (was: regular until the build, then bold)
   ...[['bold', 'b', /bold|700/], ['italic', 'i', /italic/]].map(([how, key, want]) => ({
     kind: 'user', name: `u-pdf-echo-${how}-new`, pdf: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n', word: { word: 'words' },
-    do: [{ pdf: 'words', at: 'end' }, { type: ' ' }, { chord: key }, { type: 'Quokka', delay: 40 }, { wait: 60 }, { shot: 'echo' },
-      { js: `JSON.stringify([...document.querySelectorAll('#play-pdf .pdf-echo')].flatMap((c) => (c.__texts ?? []).filter((q) => /[Qq]uok|okka/.test(q.t)).map((q) => q.font)))` }],
-    expect: [{ js: want }, { has: new RegExp(`words \\\\text${key === 'b' ? 'bf' : 'it'}\\{Quokka\\}`) }],
+    // (each frame's fonts kept while typing: the build may land, and the echo go, within the time one look takes)
+    do: [{ pdf: 'words', at: 'end' }, { type: ' ' }, { chord: key },
+      { js: `(() => { const F = self.__fonts = { on: true, seen: new Set() }, look = () => { for (const c of document.querySelectorAll('#play-pdf .pdf-echo')) for (const q of c.__texts ?? []) if (/[Qq]uok|okka/.test(q.t)) F.seen.add(q.font); if (F.on) requestAnimationFrame(look); }; look(); return 'recording'; })()` },
+      { type: 'Quokka', delay: 40 }, { wait: 60 },
+      { js: `(() => { const F = self.__fonts, all = [...F.seen]; F.on = false; return JSON.stringify({ drawn: all.length > 0, other: all.filter((f) => !${want}.test(f)) }); })()` }],
+    expect: [{ js: /^\{"drawn":true,"other":\[\]\}$/ }, { has: new RegExp(`words \\\\text${key === 'b' ? 'bf' : 'it'}\\{Quokka\\}`) }],
     steps: `a document without ${how} text, built, PDF Type mode; click after "words", space, Ctrl+${key.toUpperCase()}, type Quokka: the echo of Quokka is ${how} before the build lands (was: regular, then ${how} once built)` })),
   // the selection menu's font picker (user 2026-11-25): the family dropdown shows each family's sample, Custom… lists
   // the fonts this engine can set with TeX's samples; in math Font ▸ lists the alphabets with the selection set in each;
@@ -287,9 +342,9 @@ export default [
     steps: 'figure.tex, built; hover the image, Crop, drag its right handle left, Enter: trim=0 0 R 0, clip, a smaller width, and it builds' },
   // user 2026-12-04: the playground loaded again keeps the pages' place
   { kind: 'user', name: 'u-pdf-place-reload', pdf: true, source: `\\documentclass{article}\n\\begin{document}\n${'Words to fill the pages. '.repeat(500)}\n\\end{document}\n`, word: { word: 'Words' },
-    do: [{ wheel: { word: 'Words' }, dy: 600 }, { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 3000 }, { wait: 800 }, { reload: true },
-      { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 5000 }],
-    steps: 'three pages, built; wheel down, load the playground again: the pages scrolled as they were (was: the top)' },
+    do: [{ wheel: { word: 'Words' }, dy: 600 }, { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 3000 }, { wait: 800 }, { reload: true }, { settle: true },
+      { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 1000 }],
+    steps: 'three pages, built; wheel down, load the playground again, its first check done: the pages scrolled as they were (was: put back, then to the editor\'s cursor at the top)' },
   // user 2026-12-04: a click on a reference opens its keys with the one it names first and chosen
   { kind: 'user', name: 'u-ref-current-first', pdf: true, source: REFS, word: { word: 'method.' },
     do: [{ settle: true }, { hover: { word: 'section', nth: 1 } }, { click: { sel: '#pdf-body .pdf-refpick' } },
@@ -378,4 +433,50 @@ export default [
       { js: "(() => { const p = [...window.__pop.document.querySelectorAll('.page')], said = `${p.length} pages, ${p.filter((e) => e.querySelector('img')?.naturalWidth).length} drawn`; window.__pop.close(); return said; })()" }],
     expect: [{ js: /^3 pages, [123] drawn$/ }],
     steps: 'two pages built; the PDF popped out, the pane on Explain; a third page written, Ctrl+S: the tab shows three pages' },
+  { ...K, name: 'u-keys-contents-line', do: [{ pdf: 'Harbour', at: 'mid' }, { key: 'End' }, { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /Harbour notesQ\]/ }, { not: /leader|dotsep/ }],
+    steps: 'click the contents entry "Harbour", End, type Q: after the title\'s last letter, no menu (was: the dot-leader menu or a note, the caret unmoved)' },
+  { ...K, name: 'u-keys-heading-home', do: [{ pdf: 'notes', nth: 1, at: 'mid' }, { chord: 'Home', mods: 0 }, { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /\\section\{QHarbour notes\}/ }, { caretSync: true }],
+    steps: 'click in the heading, Home, type Q: in the title (was: before `\\section`, glued to `\\tableofcontents`)' },
+  { ...K, name: 'u-keys-down-macro', do: [{ pdf: 'harbour', at: 'mid' }, ...Array.from({ length: 3 }, () => ({ key: 'ArrowDown' })), { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /^[^]*\\newcommand\{\\model\}\{TinyNet\}[^]*Q/ }, { caretSync: true }],
+    steps: 'click "harbour", Down three times, type Q: onto the row a macro starts, its definition untouched (was: into `\\newcommand`, stuck there)' },
+  { ...K, name: 'u-keys-ctrl-end', do: [{ pdf: 'flicker', at: 'mid' }, { chord: 'End', mods: 2 }, { wait: 800 }, { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /in number 8\.Q/ }, { caretSync: true }], steps: 'click "flicker", Ctrl+End, type Q: at the document\'s end (was: the row\'s)' },
+  { ...K, name: 'u-keys-page-down', do: [{ pdf: 'flicker', at: 'mid' }, { chord: 'PageDown', mods: 0 }, { wait: 400 }, { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /Q/ }, { not: /flicQker/ }, { caretSync: true }], steps: 'click "flicker", PageDown, type Q: a view further down (was: nothing moved)' },
+  { ...K, name: 'u-keys-right-markup', do: [{ pdf: 'with' }, { key: 'ArrowRight' }, { key: 'ArrowRight' }, { key: 'ArrowRight' }, { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /\\textbf\{bQold/ }, { caretSync: true }], steps: 'click after "with", Right three times, type Q: over the space and `\\textbf{` (was: stuck before it)' },
+  { ...K, name: 'u-sel-shift-right', do: [{ pdf: 'cobalt', at: 'mid' }, ...shift('ArrowRight', 4), { key: 'Backspace' }, { wait: 600 }],
+    expect: [{ has: /over cobworks water/ }, { caretSync: true }], steps: 'click in cob|alt, Shift+Right four times, Backspace: `alt` and its space go (was: the next letter too)' },
+  { ...K, name: 'u-sel-pending', do: [{ pdf: 'cobalt', at: 'mid' }, { type: 'k', pause: 0 }, { ...shift('ArrowRight')[0], pause: 0 }, { ...shift('ArrowRight')[0], pause: 0 }, { key: 'Backspace' }, { wait: 600 }],
+    expect: [{ has: /over cobkt works water/ }, { caretSync: true }], steps: 'click in cob|alt, type k, at once Shift+Right twice and Backspace: the two go (was: Shift did nothing, Backspace took one unmarked letter)' },
+  { ...K, name: 'u-sel-shift-click', do: [{ pdf: 'cobalt', at: 'mid' }, { pdf: 'ferries', shift: true }, { wait: 400 }],
+    expect: [{ selected: 'alt works water while ferries' }], steps: 'click in cob|alt, Shift+click after "ferries": the text between is selected (was: the caret moved)' },
+  { ...K, name: 'u-sel-all', do: [{ pdf: 'cobalt', at: 'mid' }, { chord: 'a', mods: 2 }, { wait: 400 }, { key: 'ArrowRight' }, { wait: 800 }, { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /in number 8\.Q/ }], steps: 'click a word, Ctrl+A, Right, type Q: all was selected, the caret goes to its end (was: nothing)' },
+  { ...K, name: 'u-paste-source', do: [{ pdf: 'water' }, { clip: ' $x^2$ and \\emph{y}' }, { wait: 800 }],
+    expect: [{ has: /water \$x\^2\$ and \\emph\{y\} while/ }, { built: true }], steps: 'paste LaTeX after "water": as it is (was: retyped key by key, `\\(x^{2}\\)`)' },
+  { ...K, name: 'u-paste-prose', do: [{ pdf: 'water' }, { clip: ' 50% & a_b' }, { wait: 600 }, { chord: 'z' }, { wait: 800 }, { clip: ' 7%' }, { wait: 800 }],
+    expect: [{ has: /water 7\\% while/ }, { built: true }], steps: 'paste prose after "water", Ctrl+Z, paste again: one undo takes a paste back, its specials are printed' },
+  ...[[2, 'a middle paragraph', 'the next one'], [5, 'the last paragraph', 'the first one']].map(([n, which, was]) => ({ kind: 'user', name: `u-click-alike-paragraphs-${n}`, pdf: true, word: { word: 'sentence' },
+    source: `\\documentclass[twocolumn]{article}\n\\begin{document}\n${Array.from({ length: 6 }, (_, i) => `Item${i} talks about columns and rows of text that wrap inside a narrow measure, so every line is short and the words reach the foot of the page before the sentence numbered ${i} has ended properly.`).join('\n\n')}\n\\end{document}\n`,
+    do: [{ pdf: 'sentence', nth: n, at: 'mid' }, { type: 'Q' }, { wait: 600 }], expect: [{ has: new RegExp(`sentQence numbered ${n} has`) }, { caretSync: true }],
+    steps: `six wrapped paragraphs alike, blank lines between; click "sentence" in ${which}, type Q: it goes there (was: into ${was}; SyncTeX names the line that ends a paragraph, the blank one or \\end{document})` })),
+  { kind: 'user', name: 'u-sel-over-pages', pdf: true, stepMs: 5000, /* the drag's own pauses are 1.5 s */ word: { word: 'cedar' },
+    source: '\\documentclass{article}\n\\usepackage[paperwidth=12cm,paperheight=5cm,margin=1cm,bottom=1.6cm,footskip=6mm]{geometry}\n\\begin{document}\nPlain prose runs on and on until cedar stands in the middle of the small paper, with a few words more to fill the rows of this page, one after the other, as a patient reader would like them to, and some more of them before willow closes the long sentence at last, or nearly so, for the rows go on over the end of the page and into the next one, where more oaks and elms follow, and where a birch stands alone beside the water until the evening comes and the paragraph is done.\n\\end{document}\n',
+    do: [{ drag: [{ word: 'closes' }, { word: 'oaks' }] }, { wait: 500 }, { key: 'Backspace' }, { wait: 800 }],
+    expect: [{ not: /sentence at last/ }, { has: /before willow clo\w*ks and elms follow,/ }, { caretSync: true }],
+    steps: 'prose over a page end on small paper; drag from one page into the next, Backspace: what was marked goes (was: the folio was taken along and nothing was found to remove)' },
+  { kind: 'user', name: 'u-keys-cited-row-end', pdf: true, word: { word: 'see' },
+    source: '\\documentclass{article}\n\\begin{document}\nr001 r002 harbour lights, see~\\cite{knuth}.\n\n\\begin{thebibliography}{9}\n\\bibitem{knuth} Knuth wrote it.\n\\end{thebibliography}\n\\end{document}\n',
+    do: [{ pdf: 'harbour', at: 'mid' }, { key: 'End' }, { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /\nr001 r002 harbour lights, see(Q~\\cite\{knuth\}\.|~\\cite\{knuth\}\.?Q)/ }],
+    steps: 'click in a row that ends in a citation, End, type Q: at the row\'s end (was: into `r001`, whose 1 was taken for the one of `[1]`)' },
+  { kind: 'user', name: 'u-keys-cell-down', pdf: true, word: { word: 'c001' },
+    source: '\\documentclass{article}\n\\begin{document}\nWords before the table.\n\n\\begin{tabular}{ll}\nc001 c002 & c003 c004 \\\\\nc005 c006 & c007 c008 \\\\\n\\end{tabular}\n\\end{document}\n',
+    do: [{ pdf: 'c003', at: 'mid' }, { key: 'ArrowDown' }, { type: 'Q' }, { wait: 600 }],
+    expect: [{ has: /c005 c006 & c0Q07 c008/ }, { caretSync: true }],
+    steps: 'click in the middle of a cell of the first row, Down, type Q: the middle of the cell below (was: its left edge, as far off as the paragraph indent)' },
 ];

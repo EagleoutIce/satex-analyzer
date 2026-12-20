@@ -44,7 +44,13 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
     async target(t) { const p = await d.point(t); if (!p) throw new Error(`nothing at ${JSON.stringify(t)}; the page: ${await d.state()}`); return p; },
     /** The mouse to `t` (glided over `glide` ms, else a short nudge onto it), clicked unless `hoverOnly`. */
     async click(t, { right = false, double = false, glide, after, hoverOnly = false } = {}) {
-      const p = await d.target(t);
+      let p = await d.target(t);
+      // a word scrolled away (a long document after a paste shows its end) is brought into view, as a person would; a
+      // click past the window hits nothing and reads as a dead page
+      const [W, H] = await d.run({ size: true });
+      const off = () => p[0] < 0 || p[1] < 0 || p[0] >= W || p[1] >= H;
+      if (off() && (t.word != null || t.match != null)) p = await d.target({ ...t, scroll: true });
+      if (off()) throw new Error(`${JSON.stringify(t).slice(0, 120)} stands at ${p.map(Math.round)}, outside the window`);
       if (glide) await d.glide(p, glide); else { await d.mouse('mouseMoved', [p[0] - 4, p[1]]); await d.mouse('mouseMoved', p); }
       if (!hoverOnly) {
         const button = right ? 'right' : 'left';
@@ -75,7 +81,9 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
     },
     /** A named key (F10, Escape, ArrowRight…) or a letter, with Shift and Ctrl as asked. */
     async key(k, { shift = false, ctrl = false } = {}) {
-      const CODES = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F10: 121 };
+      const CODES = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F10: 121, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
+      // sent as a letter it would press nothing, and the test would pass
+      if (k.length > 1 && !CODES[k]) throw new Error(`no key code for ${k}: add it to CODES`);
       const vk = CODES[k] ?? k.toUpperCase().charCodeAt(0), code = CODES[k] ? k : `Key${k.toUpperCase()}`, modifiers = (shift ? 8 : 0) | (ctrl ? 2 : 0);
       await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });

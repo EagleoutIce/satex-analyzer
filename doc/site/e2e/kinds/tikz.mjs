@@ -12,9 +12,7 @@ const J = JSON.stringify;
 async function open(p, example) {
   // the browser's pdfTeX: the machine's compile server blocked, the page loaded again
   await p.block(['*/__satex/compile*']);
-  await p.s('Page.reload', { ignoreCache: false });
-  await sleep(500);
-  await p.until(`document.readyState === 'complete'`, 30000);
+  await p.reload();
   if (!await p.drv.until({ sel: '#play-status[data-done=ready]' }, 120000)) throw new Error('the playground did not start');
   await p.drv.act({ press: { sel: `[data-example="${example}"]` } });
   await p.drv.until([{ health: { example } }, { srcMatch: '^[^]{11}' }], 30000);

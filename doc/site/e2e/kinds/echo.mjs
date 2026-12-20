@@ -3,7 +3,7 @@
 // a page face lacking a glyph (lib.mjs MIXED), the caret where the preview put it when the build lands, each
 // Typeset row once (no duplicates), arrows never change what is shown, keys after a macro's output after its call.
 // Scenario field: `case`, a key of CASES. A case may open more pages (each a fresh context, closed by the case).
-import { sleep, page } from '../lib.mjs';
+import { sleep, slow, page } from '../lib.mjs';
 import { ctx, setText } from '../engine.mjs';
 
 const J = JSON.stringify;
@@ -263,8 +263,8 @@ async function namingPick(name) {
   await p.eval(`[...document.querySelectorAll('.type-complete li')].find((li) => li.querySelector('code')?.textContent.startsWith('\\\\sum')).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
   const t1 = Date.now(), built = await p.until(`/\\\\sum/.test(document.querySelector('#play-pdf .pdf-page img')?.__build?.text ?? '')`, 5000), buildMs = Date.now() - t1;
   log(name, J({ listMs, buildMs, built: !!built }));
-  if (listMs > 600) fails.push(`${name}: the list with \\sum took ${listMs} ms`);
-  if (!built || buildMs > 1300) fails.push(`${name}: the build of the picked \\sum took ${built ? buildMs + ' ms' : 'over 5 s'}`);
+  if (listMs > 600 * slow()) fails.push(`${name}: the list with \\sum took ${listMs} ms`);
+  if (!built || buildMs > 1300 * slow()) fails.push(`${name}: the build of the picked \\sum took ${built ? buildMs + ' ms' : 'over 5 s'}`);
   await p.close();
 }
 
