@@ -193,6 +193,23 @@ A font keeps what a character reads of it (the name its metrics come from, its s
 - **Main vertical list.** Tracked from the empty page (tex.web § 991): discardables on an empty page drop (tex.web § 1000), the first box or line takes `\topskip` glue (tex.web § 1001), `\pagetotal` is the length moved so far, without the glue and kerns still waiting (tex.web §§ 1003, 1004), page dimensions read back until material arrives (tex.web §§ 1004, 1245). A page whose first box follows a whatsit can break at its `\topskip` (tex.web § 973), which LaTeX's `\clearpage` relies on.
 - **`\badness`** of a box packed to a size comes from its glue orders (tex.web §§ 658-667).
 
+### Math parameters
+
+A formula is set with about 50 lengths per style. `math_param` ([`src/engine/umath.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/umath.rs)) answers for each:
+
+- **Other engines** read them off the fonts of families 2 and 3 as they set a formula (tex.web §§ 700-701).
+- **LuaTeX** keeps a value per parameter and style (`umath.⟨p⟩.⟨style⟩`). A math font given to a family copies its own in: the `\fontdimen`s of an old font, the `MATH` constants of an OpenType one. `\Umath…` replaces one. Both end with the group.
+- The spacing of two atoms follows `\thinmuskip`, `\medmuskip` and `\thickmuskip` until it is set itself.
+- An unknown style or value makes every value it may have written `Unknown`. A parameter never set reads as the engine's 16383.99998pt.
+
+### LuaTeX's own state
+
+- **Attributes** are registers like `\count`, with -2147483647 for unset. What an attribute does to a node is Lua's to say.
+- **Directions** ([`src/engine/direction.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/direction.rs)) are integers 0 to 3. A vertical one turns boxes: no list has a known size from there on.
+- **Saved boxes and images** share one counter. Each keeps its width, height and depth. A box placed at another size is an interval of one scaled point to each side, as the engine's rounding is not followed.
+- **`\U…` atoms** with a TeX82 counterpart are that atom. The others (`\Uroot`, `\Uskewed`, `\Uhextensible`, delimiters with a given size) are scanned exactly and have an unknown size.
+- **`\hjcode` and `\hyphenationmin`** read back exactly per language. Where words break is unknown after either.
+
 ### Marks
 
 Marks are exact where the lists are recorded: `\topmarks`, `\firstmarks`, `\botmarks` per class from the page lists, the split marks from the part `\vsplit` took (tex.web §§ 979, 1012-1014). Otherwise a class holds a `OneOf` of the texts given so far or empty. A mark of a class `satex` cannot name makes every class unknown.
@@ -325,7 +342,7 @@ A register's name is text of its value's kind, because a scanner reads the regis
 
 {{types}}
 
-The picture follows `Ty::parent`, one color per family: the top `any` (grey), quantities (blue), registers (orange), keys and options (purple), files (teal), control sequences (red), expl3 variables (yellow) and text (green). Three or more types below one parent share a box when nothing is below them. `nothing` is below every type and left out.
+The picture follows `Ty::parent`, one color per family: the top `any` (grey), quantities (blue), registers (orange), keys and options (purple), files (teal), control sequences (red), expl3 variables (yellow) and text (green). The most general type stands at the left. Three or more types of one family below the same parent share a box when nothing is below them. `nothing` is below every type and left out.
 
 The [types page](types.md#all-types) lists each type with an example.
 

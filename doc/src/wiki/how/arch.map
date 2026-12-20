@@ -1,53 +1,53 @@
-size 900 500
-alt The architecture of SaTeX as dataflow. Files become characters, tokens, expanded tokens, executed commands and typeset pages. Each stage reads and writes the state of the path: input, store, groups, tests and typeset lists. The machine copies and joins states, the run adds to the graph and the facts, and lints, queries and the editor read those.
+size 900 502
+alt The architecture of SaTeX as dataflow. The files of the project become characters, tokens, expanded tokens, executed commands and typeset pages. Each stage reads and writes the state of the path: input, store, groups, tests and typeset lists. The machine copies and joins states, every step adds to the graph and the facts, and lints, queries and the editor read those.
 zone 8 8 884 62 on disk
-box files plain 70 26 170 32 - your files
-box inst plain 256 26 270 32 - LaTeX kernel, classes, packages
-box font plain 740 26 140 32 - font metrics
-arrow 100 60 100 106 | text
-arrow 390 60 390 86 | their code
-arrow 810 60 810 106 | sizes
-zone 8 88 884 66 one command
-box s1 plain 30 108 130 36 #1-characters-and-category-codes 1 characters
-box s2 plain 210 108 130 36 #2-tokens 2 tokens
-box s3 plain 390 108 130 36 #3-macro-expansion 3 expansion
-box s4 plain 570 108 130 36 #4-commands-that-change-state 4 execution
-box s8 plain 750 108 130 36 #8-typesetting 8 typesetting
+box files data 30 26 150 32 - project
+box inst data 320 26 270 32 - LaTeX kernel, classes, packages
+box font data 750 26 130 32 - fonts
+arrow 95 60 95 106 | text
+arrow 455 60 455 106 | their code
+arrow 815 60 815 106 | sizes
+zone 8 88 884 66 one step
+box s1 work 30 108 130 36 #1-characters-and-category-codes 1 characters
+box s2 work 210 108 130 36 #2-tokens 2 tokens
+box s3 work 390 108 130 36 #3-macro-expansion 3 expansion
+box s4 work 570 108 130 36 #4-commands-that-change-state 4 execution
+box s8 work 750 108 130 36 #8-typesetting 8 typesetting
 arrow 160 126 208 126
 arrow 340 126 388 126
 arrow 520 126 568 126
 arrow 700 126 748 126
 zone 8 218 884 62 the state of the path
-box W plain 30 238 220 32 #what-satex-knows-at-a-point W input
-box E plain 330 238 190 32 #what-satex-knows-at-a-point E store
-box S plain 540 238 100 32 #what-satex-knows-at-a-point S groups
-box C plain 655 238 80 32 #what-satex-knows-at-a-point C tests
-box M plain 750 238 130 32 #what-satex-knows-at-a-point M typeset
-arrow 140 236 140 146 | next characters | -84 4
-arrow 450 236 450 146 | the body | -50 4
-arrow 400 146 235 236 | the body, put in front | -124 -8
-arrow 590 146 500 236 | new values | -74 6
-arrow 625 146 600 236 | groups | 4 4
-arrow 670 146 690 236 | tests
+box W data 30 238 260 32 #what-satex-knows-at-a-point W input
+box E data 350 238 200 32 #what-satex-knows-at-a-point E store
+box S data 575 238 70 32 #what-satex-knows-at-a-point S groups
+box C data 660 238 70 32 #what-satex-knows-at-a-point C tests
+box M data 750 238 130 32 #what-satex-knows-at-a-point M typeset
+arrow 95 236 95 146 | next characters
+arrow 420 146 250 236 | the body, put in front | -128 -10
+arrow 455 236 455 146 | the body | -54 12
+arrow 595 146 520 236 | new values | -74 -6
+arrow 625 146 610 236 | groups | 0 24
+arrow 660 146 695 236 | tests | 14 4
 arrow 815 146 815 236 | boxes, lines
 zone 8 344 430 62 which paths and rounds there are
-box s5 open 30 364 125 32 #5-both-arms-of-an-undecided-conditional 5 both arms
-box s6 open 165 364 125 32 #6-unknown-values 6 unknowns
-box s7 open 300 364 125 32 #7-loops-and-recursion 7 loops
-zone 470 344 422 62 between runs
-box s9 plain 490 364 180 32 #9-files-and-repeated-runs 9 files it writes
-box s12 plain 690 364 190 32 #12-caches-and-the-run-after-an-edit 12 kept effects
-arrow 120 282 120 342 | copied for each arm
+box s5 work 30 364 125 32 #5-both-arms-of-an-undecided-conditional 5 both arms
+box s6 work 165 364 125 32 #6-unknown-values 6 unknowns
+box s7 work 300 364 125 32 #7-loops-and-recursion 7 loops
+zone 478 344 414 62 between runs
+box s9 work 498 364 180 32 #9-files-and-repeated-runs 9 files it writes
+box s12 work 696 364 184 32 #12-caches-and-the-run-after-an-edit 12 kept effects
+arrow 95 282 95 342 | copied for each arm
 arrow 300 342 300 282 | joined, widened
-arrow 580 342 580 282 | read by the next run
-arrow 780 282 780 342 | saved, loaded again
-zone 8 434 430 58 the record of the run
-box s10 out 30 453 190 30 #10-the-graph-of-definitions-and-uses 10 G graph
-box F out 235 453 190 30 #what-satex-knows-at-a-point F facts
-arrow 440 468 488 468
-box s11a out 490 453 90 30 #11-results-read-off-the-run 11 lints
-box s11b out 590 453 90 30 #11-results-read-off-the-run queries
-box s11c out 690 453 90 30 #11-results-read-off-the-run editor
-box s11d out 790 453 90 30 #11-results-read-off-the-run PDF side
-arrow 454 282 454 420 | every step adds to it | 8 77
-arrow 454 420 400 451
+arrow 588 342 588 282 | read by the next run
+arrow 788 282 788 342 | saved, loaded
+arrow 458 282 458 432 | every step | 6 66
+zone 8 434 462 60 the record of the run
+box s10 data 30 454 205 30 #10-the-graph-of-definitions-and-uses G graph
+box F data 250 454 205 30 #what-satex-knows-at-a-point F facts
+arrow 470 469 504 469
+zone 506 434 386 60 what reads it
+box s11a work 520 454 82 30 #11-results-read-off-the-run 11 lints
+box s11b work 611 454 82 30 #11-results-read-off-the-run queries
+box s11c work 702 454 82 30 #11-results-read-off-the-run editor
+box s11d work 793 454 82 30 #11-results-read-off-the-run PDF side

@@ -1,0 +1,6 @@
+source doc/src/wiki/how/example.tex
+alt The test of line 4 reads the count of line 10 or the one \advance left, and decides if there is another round.
+show 4 10
+
+frame 4:11-43 10
+{{graph: doc/src/wiki/how/example.tex 10:1-33 4:11-25 4:26-43}}

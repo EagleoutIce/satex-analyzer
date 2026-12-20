@@ -15,7 +15,8 @@ SaTeX's notation is **bold** in a table, so a literal `{`, `|` or `…` in the t
 | `de·pen` | `·` is a hyphenation point where the line breaker may set a hyphen |
 | `a ¶ b` | a paragraph end some paths make and others do not: `a` may go on into `b` |
 | ✓ | equal |
-| ⊇ | covers: pdflatex's text is one of satex's choices, so the result is sound but less precise |
+| = | exact: the document draws random numbers, and satex's choices are just the texts pdflatex typesets over 24 runs |
+| ⊇ | covers: satex's choices have every text pdflatex typesets, and others. The result is sound but less precise |
 | ✗ | differs: unsound, a bug |
 | `▢ name` | a picture the text stands for, here a tikz picture |
 

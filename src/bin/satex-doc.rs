@@ -63,8 +63,12 @@
 //!       The first capture group of REGEX's first match in the command's
 //!       stdout (`file PATH`: in that file), escaped for a Mermaid label.
 //!       A picture's labels so are what the program printed.
+//!   {{text: REGEX :: …}}
+//!       The same, unescaped, for the text of a page.
 //!
 //!   {{graph: FILE LINE:FROM-TO…}}
+//!   {{steps: FILE}}
+//!   {{inside: FILE LINE:COL}}
 //!       What `satex dependencies` has between these pieces of FILE's text,
 //!       as a Mermaid flowchart.
 //!
@@ -88,6 +92,8 @@
 mod film;
 #[path = "satex-doc/map.rs"]
 mod map;
+#[path = "satex-doc/steps.rs"]
+mod steps;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -116,6 +122,10 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("doc/src/wiki/vscode.md.in", "doc/wiki/vscode.md"),
     ("doc/src/wiki/how-satex-works.md.in", "doc/wiki/how-satex-works.md"),
     ("doc/src/wiki/how/run.film", "doc/wiki/img/how-run.svg"),
+    ("doc/src/wiki/how/codes.film", "doc/wiki/img/how-codes.svg"),
+    ("doc/src/wiki/how/size.film", "doc/wiki/img/how-size.svg"),
+    ("doc/src/wiki/how/parity.film", "doc/wiki/img/how-parity.svg"),
+    ("doc/src/wiki/how/count.film", "doc/wiki/img/how-count.svg"),
     ("doc/src/wiki/how/loop.film", "doc/wiki/img/how-loop.svg"),
     ("doc/src/wiki/how/grow.film", "doc/wiki/img/how-grow.svg"),
     ("doc/src/wiki/how/edit.film", "doc/wiki/img/how-edit.svg"),
@@ -281,46 +291,125 @@ fn type_table() -> String {
     out
 }
 
-/// The type lattice as a Mermaid flowchart from [`Ty::parent`], coloured by
-/// [`Ty::family`]. Three or more leaves of one parent and family are the lines
-/// of one node. `nothing` is left out.
-fn types_chart() -> String {
+/// The type lattice as a picture from [`Ty::parent`], the general types at the left, coloured by [`Ty::family`]. Three or
+/// more leaves of one parent and family share a box. `nothing` is left out.
+fn types_picture() -> String {
     use satex::analysis::roles::Ty;
+    const ROW: f32 = 19.0;
+    const CHAR: f32 = 7.3;
+    struct Tree {
+        types: Vec<Ty>,
+        lines: Vec<String>,
+        below: Vec<Tree>,
+    }
     let all: Vec<Ty> = Ty::all().into_iter().filter(|t| *t != Ty::Bottom).collect();
-    let leaf = |t: Ty| t != Ty::Top && !all.iter().any(|c| *c != Ty::Top && c.parent() == t);
-    let like = |a: Ty, b: Ty| leaf(a) && leaf(b) && a.parent() == b.parent() && a.family() == b.family();
-    let mut nodes: Vec<Vec<Ty>> = Vec::new();
-    for &t in &all {
-        let alike = all.iter().filter(|c| like(t, **c)).count();
-        match nodes.iter_mut().find(|n| alike >= 3 && like(t, n[0])) {
-            Some(node) => node.push(t),
-            None => nodes.push(vec![t]),
+    let name = |t: Ty| if t == Ty::Top { "any".to_string() } else { t.to_string() };
+    fn tree(t: Ty, all: &[Ty], name: &dyn Fn(Ty) -> String) -> Tree {
+        let under = |p: Ty| all.iter().copied().filter(move |c| *c != Ty::Top && c.parent() == p);
+        let (leaves, inner): (Vec<Ty>, Vec<Ty>) = under(t).partition(|c| under(*c).next().is_none());
+        let mut below: Vec<Tree> = inner.into_iter().map(|c| tree(c, all, name)).collect();
+        let mut groups: Vec<Vec<Ty>> = Vec::new();
+        for l in leaves {
+            match groups.iter_mut().find(|g| g[0].family() == l.family()) {
+                Some(g) => g.push(l),
+                None => groups.push(vec![l]),
+            }
         }
-    }
-    let id = |t: Ty| nodes.iter().position(|n| n.contains(&t)).unwrap_or(0);
-    let mut out = String::from("```mermaid\nflowchart LR\n");
-    for (i, node) in nodes.iter().enumerate() {
-        let name = |t: &Ty| if *t == Ty::Top { "any".to_string() } else { label(&t.to_string()) };
-        let names = node.iter().map(name).collect::<Vec<_>>().join("<br/>");
-        let _ = writeln!(out, "  t{i}[\"{names}\"]:::ty-{}", node[0].family()); // not prose
-        if node[0] != Ty::Top {
-            let _ = writeln!(out, "  t{} --> t{i}", id(node[0].parent()));
+        for types in groups
+            .into_iter()
+            .flat_map(|g| if g.len() > 2 { vec![g] } else { g.into_iter().map(|t| vec![t]).collect() })
+        {
+            let mut lines = vec![String::new()];
+            for (i, t) in types.iter().enumerate() {
+                let text = name(*t);
+                let last = lines.last_mut().expect("a line");
+                if last.chars().count() + text.chars().count() > 46 && !last.is_empty() {
+                    lines.push(text);
+                } else {
+                    *last += &format!("{}{text}", if last.is_empty() { "" } else { " · " });
+                }
+                if i + 1 < types.len() && lines.last().is_some_and(|l| l.chars().count() > 46) {
+                    lines.push(String::new());
+                }
+            }
+            below.push(Tree { types, lines, below: Vec::new() });
         }
+        Tree { types: vec![t], lines: vec![name(t)], below }
     }
-    for (class, fill, stroke) in [
-        ("top", "#eef0f2", "#8a8f98"),
-        ("quantity", "#dbeafe", "#3b82f6"),
-        ("register", "#ffedd5", "#f97316"),
-        ("key", "#ede9fe", "#8b5cf6"),
-        ("file", "#ccfbf1", "#14b8a6"),
-        ("cs", "#fee2e2", "#ef4444"),
-        ("expl3", "#fef9c3", "#ca8a04"),
-        ("text", "#dcfce7", "#22c55e"),
-    ] {
-        let _ = writeln!(out, "  classDef ty-{class} fill:{fill},stroke:{stroke},color:#1f2328");
+    fn widths(t: &Tree, depth: usize, out: &mut Vec<f32>) {
+        let own = t.lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * CHAR + 18.0;
+        if out.len() <= depth {
+            out.push(0.0);
+        }
+        // a shared box ends its branch, so it may reach over the columns after it
+        if !t.below.is_empty() {
+            out[depth] = out[depth].max(own);
+        }
+        t.below.iter().for_each(|b| widths(b, depth + 1, out));
     }
-    out.push_str("```\n");
-    out
+    /// Draws the tree from `y` on: the height it takes, its middle, and how far right it reaches.
+    fn draw(t: &Tree, depth: usize, y: f32, columns: &[f32], out: &mut String) -> (f32, f32, f32) {
+        let x = 10.0 + columns[..depth].iter().map(|w| w + 34.0).sum::<f32>();
+        let w = t.lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * CHAR + 18.0;
+        let own = t.lines.len() as f32 * ROW + 5.0;
+        let (mut at, mut mids, mut right) = (y, Vec::new(), x + w);
+        for b in &t.below {
+            let (h, mid, far) = draw(b, depth + 1, at, columns, out);
+            (at, right) = (at + h, right.max(far));
+            mids.push(mid);
+        }
+        let height = (at - y).max(own + 8.0);
+        let mid = match (mids.first(), mids.last()) {
+            (Some(a), Some(b)) => (a + b) / 2.0,
+            _ => y + height / 2.0,
+        };
+        for m in mids {
+            let (a, b) = (x + w, 10.0 + columns[..=depth].iter().map(|w| w + 34.0).sum::<f32>());
+            let c = (a + b) / 2.0;
+            let _ = write!(out, "<path d=\"M{a} {mid}C{c} {mid},{c} {m},{b} {m}\"/>"); // not prose
+        }
+        let about: Vec<String> = t.types.iter().map(|t| format!("{t}: {}", t.about().0)).collect();
+        let _ = write!(
+            out,
+            "<g class=\"ty-{}\"><title>{}</title><rect x=\"{x}\" y=\"{}\" width=\"{w}\" height=\"{own}\" rx=\"4\"/>",
+            t.types[0].family(),
+            escape(&about.join("\n")),
+            mid - own / 2.0
+        ); // not prose
+        for (i, l) in t.lines.iter().enumerate() {
+            let y = mid - own / 2.0 + 16.0 + i as f32 * ROW;
+            let _ = write!(out, "<text x=\"{}\" y=\"{y}\">{}</text>", x + 9.0, escape(l)); // not prose
+        }
+        out.push_str("</g>\n");
+        (height, mid, right)
+    }
+    fn escape(text: &str) -> String {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+    let root = tree(Ty::Top, &all, &name);
+    let (mut columns, mut body) = (Vec::new(), String::new());
+    widths(&root, 0, &mut columns);
+    let (h, _, w) = draw(&root, 0, 8.0, &columns, &mut body);
+    let colors = [
+        ("top", "#8a8f98"),
+        ("quantity", "#3b82f6"),
+        ("register", "#ea7a1a"),
+        ("key", "#8b5cf6"),
+        ("file", "#14b8a6"),
+        ("cs", "#ef4444"),
+        ("expl3", "#ca8a04"),
+        ("text", "#22a35a"),
+    ];
+    let families: String = colors.iter().map(|(c, k)| format!(".types .ty-{c}{{--k:{k}}}")).collect();
+    format!(
+        "<svg class=\"map types\" viewBox=\"0 0 {} {}\" xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"The types as a tree: the most general one at the left, each type right of the one above it.\">\n<style>\n\
+         .types{{--f-bg:#fff;--f-fg:#1f2328;--f-line:#d0d7de;--f-soft:#59636e}}\n\
+         @media(prefers-color-scheme:dark){{.types{{--f-bg:#0d1117;--f-fg:#e6edf3;--f-line:#30363d;--f-soft:#9198a1}}}}\n\
+         .types .mp-back{{fill:var(--f-bg)}}.types text{{fill:var(--f-fg);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}.types path{{fill:none;stroke:var(--f-soft);stroke-opacity:.6}}.types g rect{{fill:var(--k);fill-opacity:.14;stroke:var(--k);stroke-opacity:.7}}{families}\n\
+         </style>\n<rect class=\"mp-back\" width=\"100%\" height=\"100%\" rx=\"8\"/>\n{body}</svg>\n",
+        w + 12.0,
+        h + 16.0
+    ) // not prose
 }
 
 fn run(check: bool) -> Result<(), String> {
@@ -344,14 +433,28 @@ fn run(check: bool) -> Result<(), String> {
     }
     let mut stale = Vec::new();
     let mut written = Vec::new();
-    let templates: Vec<String> = TEMPLATES
+    let mut pages: Vec<(String, String)> = TEMPLATES.iter().map(|(s, d)| (s.to_string(), d.to_string())).collect();
+    let mut templates: Vec<String> = TEMPLATES
         .iter()
         .map(|(src, _)| fs::read_to_string(src).map_err(|e| format!("{src}: {e}")))
         .collect::<Result<_, _>>()?;
+    pages.push(("types".into(), "doc/wiki/img/types.svg".into()));
+    templates.push("{{types-picture}}".into());
+    // every example can be stepped through
+    let examples: Vec<String> = templates
+        .iter()
+        .flat_map(|t| directives(t))
+        .filter_map(|d| d.strip_prefix("example:").map(|p| p.trim().to_string()))
+        .collect();
+    for path in examples {
+        let name = stem(&path)?;
+        pages.push((format!("steps-{name}.film"), format!("doc/wiki/img/steps-{name}.svg")));
+        templates.push(format!("{{{{steps: {path}}}}}\n"));
+    }
     let expanded = expand_all(templates.iter().flat_map(|t| directives(t)).collect());
     // A page that fails keeps its last text, and the others are written all the same.
     let mut failed = Vec::new();
-    for ((src, dst), template) in TEMPLATES.iter().zip(&templates) {
+    for ((src, dst), template) in pages.iter().zip(&templates) {
         let rendered =
             render(template, &expanded).and_then(|text| match src.rsplit('/').next().and_then(|f| f.split_once('.')) {
                 Some((name, "film")) => film::svg(&text, name),
@@ -375,11 +478,11 @@ fn run(check: bool) -> Result<(), String> {
             continue;
         }
         if check {
-            stale.push(*dst);
+            stale.push(dst.as_str());
             continue;
         }
         fs::write(dst, &generated).map_err(|e| format!("{dst}: {e}"))?;
-        written.push(*dst);
+        written.push(dst.as_str());
     }
     // The schema the `# yaml-language-server: $schema=` line of a satex.yaml names.
     let documented = fs::read_to_string("satex.yaml").map_err(|e| format!("satex.yaml: {e}"))?;
@@ -852,7 +955,7 @@ fn expand(directive: &str) -> Result<String, String> {
         return version();
     }
     if directive == "types" {
-        return Ok(types_chart());
+        return Ok("![The types as a tree, the most general one at the left](img/types.svg)".into());
     }
     if directive == "type-table" {
         return Ok(type_table());
@@ -882,9 +985,21 @@ fn expand(directive: &str) -> Result<String, String> {
     if let Some(path) = directive.strip_prefix("file:") {
         return inline_file(path.trim());
     }
-    if let Some(rest) = directive.strip_prefix("pick:") {
+    // `pick:` for a picture, escaped as its labels are; `text:` for a page's own text
+    if let Some((rest, escaped)) =
+        directive.strip_prefix("pick:").map(|r| (r, true)).or(directive.strip_prefix("text:").map(|r| (r, false)))
+    {
         let (pattern, source) = rest.split_once(" :: ").ok_or_else(|| format!("bad directive: {{{{{directive}}}}}"))?;
-        return pick(pattern.trim(), source.trim());
+        return pick(pattern.trim(), source.trim(), escaped);
+    }
+    if directive == "types-picture" {
+        return Ok(types_picture());
+    }
+    if let Some(file) = directive.strip_prefix("steps:") {
+        return steps::film(file.trim());
+    }
+    if let Some(spec) = directive.strip_prefix("inside:") {
+        return steps::inside_of(spec.trim());
     }
     if let Some(spec) = directive.strip_prefix("graph:") {
         return graph_chart(spec.trim());
@@ -983,7 +1098,7 @@ fn label(text: &str) -> String {
 
 /// `{{pick: REGEX :: SOURCE}}`: the first capture group of REGEX's first match in SOURCE, runs of spaces as one.
 /// A page whose command no longer prints the text fails to generate, so a picture cannot go stale.
-fn pick(pattern: &str, source: &str) -> Result<String, String> {
+fn pick(pattern: &str, source: &str, escaped: bool) -> Result<String, String> {
     let text = match source.strip_prefix("file ") {
         Some(path) => fs::read_to_string(path.trim()).map_err(|e| format!("{path}: {e}"))?,
         None => stdout_of(source)?,
@@ -991,11 +1106,12 @@ fn pick(pattern: &str, source: &str) -> Result<String, String> {
     let re = Regex::new(&format!("(?m){pattern}")).map_err(|e| format!("bad pattern `{pattern}`: {e}"))?;
     let found = re.captures(&text).and_then(|c| c.get(1));
     let found = found.ok_or_else(|| format!("`{pattern}` matches nothing in `{source}`"))?;
-    Ok(label(&found.as_str().split_whitespace().collect::<Vec<_>>().join(" ")))
+    let found = found.as_str().split_whitespace().collect::<Vec<_>>().join(" ");
+    Ok(if escaped { label(&found) } else { found })
 }
 
-/// `{{graph: FILE LINE:FROM-TO…}}`: what `satex dependencies` has between these pieces of FILE's text, drawn
-/// from what is written to what reads it. A piece holds every vertex that starts in it.
+/// `{{graph: FILE LINE:FROM-TO…}}`: what `satex dependencies` has between these pieces of FILE's text, as the
+/// lines of a film, from what is written to what reads it. A piece holds every vertex that starts in it.
 fn graph_chart(spec: &str) -> Result<String, String> {
     let mut words = spec.split_whitespace();
     let file = words.next().ok_or("graph: no file")?;
@@ -1042,24 +1158,20 @@ fn graph_chart(spec: &str) -> Result<String, String> {
             }
         }
     }
-    let mut out = String::from("```mermaid\nflowchart LR\n");
+    let mut out = String::new();
     for (i, (line, _, _, source)) in pieces.iter().enumerate() {
-        let _ = writeln!(out, "  n{i}[\"line {line}<br/>{}\"]:::{}", label(source.trim()), kinds[i]); // not prose
+        let (word, open) = match kinds[i] {
+            "exact" => ("def", ""),
+            "open" => ("use", " | open"),
+            _ => ("use", ""),
+        };
+        let _ = writeln!(out, "{word} n{i} {line} {}{open}", label(source.trim())); // not prose
     }
     for (from, to, test) in &edges {
-        let _ = writeln!(out, "  n{from} {} n{to}", if *test { "-.->|\"decides\"|" } else { "-->|\"read by\"|" });
+        let _ = writeln!(out, "edge n{from} n{to}{}", if *test { " if" } else { "" }); // not prose
     }
-    out.push_str(CLASSES);
-    out.push_str("```\n");
     Ok(out)
 }
-
-/// The kinds of node of the wiki's pictures, for GitHub: the site colours them by its theme.
-const CLASSES: &str = "  classDef src fill:#eef0f2,stroke:#8a8f98,color:#1f2328
-  classDef exact fill:#dcfce7,stroke:#22c55e,color:#1f2328
-  classDef open fill:#ffedd5,stroke:#f97316,color:#1f2328
-  classDef out fill:#dbeafe,stroke:#3b82f6,color:#1f2328
-";
 
 /// Run `command` (whose first word must be `satex`) with the built binary,
 /// and render its stdout as a fenced code block. `limit` caps the number of
@@ -1164,12 +1276,96 @@ fn inline_file(path: &str) -> Result<String, String> {
     Ok(block)
 }
 
+/// The name of the file at `path`, without its ending.
+fn stem(path: &str) -> Result<&str, String> {
+    Path::new(path).file_stem().and_then(|s| s.to_str()).ok_or_else(|| format!("bad path: {path}"))
+}
+
+/// The runs of a document that draws random numbers, each with numbers of its own.
+const DRAWS: u32 = 24;
+
+/// What pdflatex ships in each of [`DRAWS`] runs, every text once: all a document that draws random numbers can come
+/// out as, as far as that many draws show. Kept beside the example like [`typeset_text`]'s.
+fn outcomes(path: &str, name: &str, dir: &Path, first: &[String]) -> Vec<Vec<String>> {
+    let mut seen = vec![first.to_vec()];
+    if !fs::read_to_string(path).is_ok_and(|t| t.contains("\\pdfuniformdeviate")) {
+        return seen;
+    }
+    let kept = Path::new(path).with_extension("outcomes.txt");
+    const APART: &str = "\n---\n";
+    for seed in 1..=DRAWS {
+        let Some(lines) = pdflatex(name, dir, seed) else {
+            let old = fs::read_to_string(&kept).unwrap_or_default();
+            seen.extend(old.split(APART).map(|run| run.lines().map(String::from).collect()));
+            return seen;
+        };
+        if !seen.contains(&lines) {
+            seen.push(lines);
+        }
+    }
+    let _ = fs::write(&kept, seen.iter().map(|r| r.join("\n")).collect::<Vec<_>>().join(APART) + "\n");
+    seen
+}
+
+/// The texts a computed paragraph stands for, if they can be listed: its choices and nothing else. `marked` sets
+/// satex's signs between U+E000 and U+E001.
+fn texts_of(marked: &str) -> Option<Vec<String>> {
+    // each open choice: the texts before it, those of its finished arms, and those of the arm being read
+    let mut open: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    let mut here = vec![String::new()];
+    for (i, part) in marked.split('\u{E000}').enumerate() {
+        let (sign, text) = if i == 0 { ("", part) } else { part.split_once('\u{E001}')? };
+        match sign {
+            "" => {}
+            "{" => open.push((std::mem::replace(&mut here, vec![String::new()]), Vec::new())),
+            "|" => open.last_mut()?.1.append(&mut std::mem::replace(&mut here, vec![String::new()])),
+            "}" => {
+                let (before, mut arms) = open.pop()?;
+                arms.append(&mut here);
+                here = before.iter().flat_map(|b| arms.iter().map(move |a| format!("{b}{a}"))).collect();
+            }
+            _ => return None,
+        }
+        here.iter_mut().for_each(|t| t.push_str(text));
+        if here.len() > 64 {
+            return None;
+        }
+    }
+    open.is_empty().then_some(here)
+}
+
+/// The first page pdflatex makes of an example, cut to what is on it, as a picture on paper. Without the tools the
+/// kept picture stays. Its size in points, for the page that shows it.
+fn page_picture(name: &str, dir: &Path) -> Option<(f32, f32)> {
+    let kept = format!("doc/wiki/img/page-{name}.svg");
+    let run = |command: &str, args: &[&str]| {
+        Command::new(command).current_dir(dir).args(args).output().is_ok_and(|o| o.status.success())
+    };
+    let tex = format!("\\AddToHook{{begindocument}}{{\\pagestyle{{empty}}}}\\pdfsetrandomseed 7 \\input{{{name}.tex}}");
+    let (page, cut, svg) = (format!("{name}-page"), format!("{name}-cut.pdf"), format!("{name}-page.svg"));
+    // an example with an error of its own still makes a page
+    let _ = run("pdflatex", &["-interaction=nonstopmode", &format!("-jobname={page}"), &tex]);
+    let drawn = run("pdfcrop", &["--margins", "6", &format!("{page}.pdf"), &cut])
+        && run("pdftocairo", &["-svg", "-f", "1", "-l", "1", &cut, &svg]);
+    if let Some(text) = drawn.then(|| fs::read_to_string(dir.join(&svg)).ok()).flatten()
+        && let Some((head, rest)) = text.split_once("viewBox=").and_then(|(a, b)| Some((a, b.split_once('>')?)))
+    {
+        let _ = fs::write(
+            &kept,
+            format!("{head}viewBox={}>\n<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>{}", rest.0, rest.1),
+        ); // not prose
+    }
+    let text = fs::read_to_string(&kept).ok()?;
+    let size = |key: &str| text.split_once(key)?.1.split("pt").next()?.parse().ok();
+    Some((size("width=\"")?, size("height=\"")?))
+}
+
 /// A document, then one row per paragraph: the text pdflatex ships, the
 /// text satex computes, and how they compare. A compact trace follows.
 /// Both run on a copy in `target/doc-examples`.
 fn example(path: &str) -> Result<String, String> {
     let source = inline_file(path)?;
-    let name = Path::new(path).file_stem().and_then(|s| s.to_str()).ok_or_else(|| format!("bad path: {path}"))?;
+    let name = stem(path)?;
     let dir = Path::new("target/doc-examples");
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     fs::copy(path, dir.join(format!("{name}.tex"))).map_err(|e| format!("{path}: {e}"))?;
@@ -1210,6 +1406,25 @@ fn example(path: &str) -> Result<String, String> {
         .into_iter()
         .map(|(e, range)| (e, &paragraphs[range]))
         .collect();
+    // what else the paragraph comes out as in other runs, and whether satex lists exactly those texts
+    let runs = outcomes(path, name, dir, &shipped);
+    let start = |c: &[&serde_json::Value]| c.first().map(|r| std::ptr::from_ref(*r));
+    let seen = |e: &str, c: &[&serde_json::Value]| {
+        let mut all = vec![e.to_string()];
+        for run in &runs {
+            for (t, range) in satex::queries::query::pair_paragraphs(&computed, run) {
+                if start(&paragraphs[range]) == start(c) && !all.contains(&t) {
+                    all.push(t);
+                }
+            }
+        }
+        all
+    };
+    let exact = |seen: &[String], c: &[&serde_json::Value]| {
+        let marked = c.iter().map(|r| r["marked"].as_str().unwrap_or("")).collect::<Vec<_>>().join(" ");
+        let same = |a: &str, b: &str| satex::queries::query::typeset_verdict(a, b) == "equal";
+        texts_of(&marked).is_some_and(|all| all.len() > 1 && all.iter().all(|a| seen.iter().any(|b| same(a, b))))
+    };
     let joined = |c: &[&serde_json::Value]| c.iter().map(|r| detail(r)).collect::<Vec<_>>().join(" ");
     // An assumption the document's own code made, not one a package made
     // while loading (the clock, for example).
@@ -1250,7 +1465,10 @@ fn example(path: &str) -> Result<String, String> {
     for (e, c) in &pairs {
         let text = joined(c);
         let m = mark(satex::queries::query::typeset_verdict(&text, e));
-        if m == "✗" || worst == "✓" {
+        let all = seen(e, c);
+        let m = if m == "⊇" && exact(&all, c) { "=" } else { m };
+        let rank = |m: &str| ["✓", "=", "⊇", "✗"].iter().position(|x| *x == m);
+        if rank(m) > rank(worst) {
             worst = m;
         }
         if m == "✗" && wrong.is_none() {
@@ -1281,7 +1499,14 @@ fn example(path: &str) -> Result<String, String> {
         let _ = writeln!(
             table,
             "<tr><td>{m}</td><td><code>{}</code></td><td><code>{}</code></td></tr>",
-            escape(e),
+            match all.len() {
+                1 => escape(e),
+                n => {
+                    let more = if n > 6 { format!("</code> and {} more<code>", n - 6) } else { String::new() };
+                    let some = all.iter().take(6).map(|t| if t.is_empty() { "(nothing)".into() } else { escape(t) });
+                    some.collect::<Vec<_>>().join("</code> or <code>") + &more
+                }
+            },
             styled(c)
         );
     }
@@ -1298,7 +1523,8 @@ fn example(path: &str) -> Result<String, String> {
         }
         m => {
             let (kind, says) = match m {
-                "⊇" => ("covers", "SaTeX's result covers pdflatex's text and is less precise"),
+                "=" => ("equal", "SaTeX lists exactly the texts pdflatex typesets in runs with other random numbers"),
+                "⊇" => ("covers", "SaTeX's result covers what pdflatex typesets, and more"),
                 _ => ("wrong", "SaTeX's result differs, a bug"),
             };
             let head = "<tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>";
@@ -1310,7 +1536,11 @@ fn example(path: &str) -> Result<String, String> {
         false => format!("<p>It assumes {}.</p>\n", escape(&assumed.join(", "))),
     };
     why.truncate(5);
-    let mut out = format!("<div class=\"ran-both agree-{kind}\">\n\n{source}\n{verdict}{assumes}\n");
+    let page = page_picture(name, dir).map_or(String::new(), |(w, _)| {
+        let width = (w * 1.6).round();
+        format!("<p><img class=\"page\" src=\"img/page-{name}.svg\" width=\"{width}\" alt=\"The page pdflatex makes\"></p>\n") // not prose
+    });
+    let mut out = format!("<div class=\"ran-both agree-{kind}\">\n\n{source}\n{verdict}{page}{assumes}\n");
     if wrong.is_some() {
         out.insert_str(0, WRONG);
     }
@@ -1318,7 +1548,8 @@ fn example(path: &str) -> Result<String, String> {
         let _ = writeln!(out, "pdflatex ships `{e}` where satex computes `{c}`.\n");
     }
     if !why.is_empty() {
-        let _ = writeln!(out, "Why:\n\n{}\n", why.join("\n"));
+        let _ =
+            writeln!(out, "{}\n\n{}\n", if worst == "=" { "What the run decides:" } else { "Why:" }, why.join("\n"));
     }
     // The commands a reader can run, with their text output verbatim.
     let text = |args: &[&str]| -> (String, String) {
@@ -1330,6 +1561,10 @@ fn example(path: &str) -> Result<String, String> {
         let shown = String::from_utf8_lossy(&stdout).lines().map(redact_paths).collect::<Vec<_>>().join("\n");
         (format!("satex {}", args.join(" ")), shown)
     };
+    let _ = writeln!(
+        out,
+        "<details><summary>Step through the run</summary>\n\n<img src=\"img/steps-{name}.svg\" alt=\"The run step by step\">\n\n</details>\n"
+    ); // not prose
     out.push_str("<details><summary>What ran, and what SaTeX computed</summary>\n\n```sh\n");
     for args in [&["trace", "--format", "compact"][..], &["query", "typeset"]] {
         let (command, shown) = text(args);
@@ -1347,8 +1582,20 @@ fn example(path: &str) -> Result<String, String> {
 /// used, so the docs build anywhere.
 fn typeset_text(path: &str, name: &str, dir: &Path) -> Vec<String> {
     let kept = Path::new(path).with_extension("pdflatex.txt");
+    let Some(lines) = pdflatex(name, dir, 7) else {
+        return match fs::read_to_string(&kept) {
+            Ok(k) => k.lines().map(String::from).collect(),
+            Err(_) => vec!["(pdflatex output not available)".into()],
+        };
+    };
+    let _ = fs::write(&kept, lines.join("\n") + "\n");
+    lines
+}
+
+/// The paragraphs one run of pdflatex ships with these random numbers.
+fn pdflatex(name: &str, dir: &Path, seed: u32) -> Option<Vec<String>> {
     let tex = format!(
-        "\\showboxdepth=\\maxdimen \\showboxbreadth=\\maxdimen \\tracingoutput=1 \\tracingonline=0 \\pdfsetrandomseed 7 \\input{{{name}.tex}}"
+        "\\showboxdepth=\\maxdimen \\showboxbreadth=\\maxdimen \\tracingoutput=1 \\tracingonline=0 \\pdfsetrandomseed {seed} \\input{{{name}.tex}}"
     );
     let ran = Command::new("pdflatex")
         .current_dir(dir)
@@ -1357,19 +1604,13 @@ fn typeset_text(path: &str, name: &str, dir: &Path) -> Vec<String> {
         .output()
         .is_ok();
     let log = ran.then(|| fs::read_to_string(dir.join(format!("{name}.log"))).ok()).flatten();
-    let Some(log) = log.filter(|l| l.contains("Completed box being shipped out")) else {
-        return match fs::read_to_string(&kept) {
-            Ok(k) => k.lines().map(String::from).collect(),
-            Err(_) => vec!["(pdflatex output not available)".into()],
-        };
-    };
+    let log = log.filter(|l| l.contains("Completed box being shipped out"))?;
     let mut lines: Vec<String> =
         shipped(&log).into_iter().filter(|l| !l.is_empty() && !l.chars().all(|c| c.is_ascii_digit())).collect();
     if lines.is_empty() {
         lines.push("(no text)".into());
     }
-    let _ = fs::write(&kept, lines.join("\n") + "\n");
-    lines
+    Some(lines)
 }
 
 /// One node of a shipped box as the log shows it: its nesting depth and
@@ -1964,7 +2205,10 @@ fn primitives_table() -> Result<String, String> {
         out.push('\n');
     }
 
-    let _ = writeln!(out, "**{modeled} of {total} primitives are modeled. The others end in a diagnostic.**");
+    let _ = match modeled == total {
+        true => writeln!(out, "**All {total} primitives are modeled.**"),
+        false => writeln!(out, "**{modeled} of {total} primitives are modeled. The others end in a diagnostic.**"),
+    };
     if !bug_notes.is_empty() {
         let _ = writeln!(out, "\nKnown bugs, tracked for a fix and not counted above:\n");
         for (name, reason) in &bug_notes {
@@ -2200,8 +2444,8 @@ mod tests {
     fn a_picked_label_is_literal_text_in_mermaid() {
         assert_eq!(label(r#"\newcount #1 "a" <b>"#), "#92;newcount #35;1 #34;a#34; #60;b#62;");
         let example = "file doc/src/wiki/how/example.tex";
-        assert_eq!(pick(r"^(\\def\\greet.*)$", example).as_deref(), Ok("#92;def#92;greet#35;1{Hello, #35;1!}"));
-        assert!(pick("^(absent)$", example).is_err());
+        assert_eq!(pick(r"^(\\def\\greet.*)$", example, true).as_deref(), Ok("#92;def#92;greet#35;1{Hello, #35;1!}"));
+        assert!(pick("^(absent)$", example, true).is_err());
     }
 
     /// Intuition: a cache that is warm or holds other packages is the same installation, and leaves no page

@@ -197,7 +197,7 @@ What the printer writes reads like the document's own LaTeX (`conventions.writin
 
 ## Managers
 
-Six plugins are managers. Each opens on a name of its type, focused on that name, or without a position from a sidebar (`satex/view` with `plugin` and no `position`). `labels` opens only at a position, `tagging` only without one. A manager is one searchable, sortable list. A record opens to its fields, a table and its actions. A field edit writes the source back, so the run sees it at once.
+Seven plugins are managers. Each opens on a name of its type, focused on that name, or without a position from a sidebar (`satex/view` with `plugin` and no `position`). `labels` opens only at a position, `tagging` only without one. A manager is one searchable, sortable list. A record opens to its fields, a table and its actions. A field edit writes the source back, so the run sees it at once.
 
 ### glossary
 
@@ -227,6 +227,14 @@ Every `\label` the run met, with what it points at: the environment, the number 
 ### tagging
 
 The document's accessibility, from the main file. It opens from a lens and the hover of `\DocumentMetadata`, or as a manager. The first record edits the keys of `\DocumentMetadata`: tagging on or off, the PDF standard and the language. A document without the call gets one before `\documentclass`. The record also lists the loaded packages that do not support tagging. The second holds the PDF title. With tagging on, each figure has its alternative text or is marked as decoration, and each table has its header rows.
+
+### information
+
+The document's information in one place, from the main file. It opens from a lens on `\title` or `\hypersetup`, on `\documentclass` when the document has neither, or as a manager.
+
+- **Title page.** `\title`, `\author`, `\date` and the other title commands the run defines (`\subtitle` in KOMA-Script and beamer). Each field edits the last call of its command, or adds one before `\begin{document}`. An empty field without a call adds nothing.
+- **PDF properties.** Title, author, subject and keywords as viewers and search engines read them. They go into the document's `\hypersetup`, or a new one that loads hyperref. A field left empty shows what the PDF gets without it, from the run.
+- **Language, standard, tagging.** The keys of `\DocumentMetadata`, as in [tagging](#tagging).
 
 ## forest
 
@@ -284,6 +292,7 @@ The editors are [VS Code](vscode.md), [IntelliJ](intellij.md) and any client of 
 | `font` | lens, actions, view | full | full | full | partial | partial |
 | `pretty` | hover | full | full | full | full | full |
 | `tagging` | lens, manage, hover | full | full | full | partial | partial |
+| `information` | lens, manage, hover | full | full | full | partial | partial |
 | `class` | lens, view | full | full | full | partial | partial |
 | `comment_edit` | reuse | - | - | - | - | - |
 | `whitespace_edit` | reuse | - | - | - | - | - |

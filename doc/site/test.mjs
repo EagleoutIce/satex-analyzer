@@ -406,6 +406,18 @@ async function browser() {
     await press('Enter', 'Enter', 13);
     check('docs search: Enter goes to the section', await until(`return location.href.endsWith('/wiki/lints.html#unused-package') && !document.querySelector('.docs-search[open]')`, 10000), await js('return location.href'));
 
+    // the step pictures: a step shows at once, a stage tells why it is at work, and one that is not leads to where it is
+    await send('Page.navigate', { url: base + 'wiki/how-satex-works.html' });
+    check('step pictures are there', await until(`return document.querySelectorAll('.film-box .fm-f.on').length > 3`, 30000));
+    await js(`document.querySelector('.film-box').scrollIntoView(); document.querySelectorAll('.film-box .film-bar button')[2].click()`);
+    const pressed = await js(`const film = document.querySelector('.film-box'), at = () => film.querySelector('.film-keys > span').textContent;
+      film.querySelector('.fm-f.on [data-stage="3"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const why = document.querySelector('.tip-note').textContent, before = at();
+      film.querySelector('[data-stage="7"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return [why, before, at(), film.querySelector('.fm-f.on').dataset.stages.split(' ').includes('7'), film.querySelectorAll('.fm-f.on .fm-at').length]`);
+    check('a stage tells why the step needs it', /expansion/.test(pressed[0]) && /documentclass/.test(pressed[0]), pressed[0]);
+    check('a stage not at work leads to a step with it', pressed[1] !== pressed[2] && pressed[3] && pressed[4] === 1, JSON.stringify(pressed.slice(1)));
+
     // the playground: no lint run on load, the findings come from the language server
     await send('Page.navigate', { url: base + 'play/index.html' });
     check('ready without a run', await until(`return document.getElementById('play-status').dataset.done === 'ready'`, 240000),

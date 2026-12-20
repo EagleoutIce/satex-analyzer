@@ -1,0 +1,6 @@
+source doc/src/wiki/how/example.tex
+alt The test of line 8 decides which definition of \parity runs. The use on line 9 can read either one.
+show 8-9
+
+frame 8:1-69 10
+{{graph: doc/src/wiki/how/example.tex 8:1-27 8:28-43 8:50-66 9:13-19}}

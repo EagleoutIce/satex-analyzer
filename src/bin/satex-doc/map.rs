@@ -6,7 +6,7 @@
 //! size W H              what the whole picture measures
 //! alt TEXT              what a reader who sees no picture is told
 //! zone X Y W H TITLE    a frame around boxes
-//! box ID KIND X Y W H #ANCHOR TITLE | SUB | SUB    KIND is plain, small, open or out; `-` for no anchor
+//! box ID KIND X Y W H #ANCHOR TITLE | SUB | SUB    KIND is data, work, or chip for a small one; `-` for no anchor
 //! arrow X Y X Y [| LABEL [| DX DY]]   the label beside its middle, or that far from it
 //! step ID READ,READ WRITTEN,WRITTEN   what `#ID` shows: the box lit, arrows from what it reads and to what it writes
 //! ```
@@ -47,8 +47,9 @@ pub fn svg(template: &str) -> Result<String, String> {
                 let rows: Vec<&str> = text.split(" | ").collect();
                 let first = y + h / 2.0 - (rows.len() as f32 - 1.0) * 7.5 + 4.5;
                 let mut drawn = format!(
-                    "<g class=\"mp-box mp-{}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"6\"/>",
-                    words[2]
+                    "<g class=\"mp-box mp-{}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{}\"/>",
+                    words[2],
+                    if words[2] == "data" { 4.0 } else { h / 2.0 }
                 );
                 for (i, row) in rows.iter().enumerate() {
                     let class = if i == 0 { "mp-t" } else { "mp-u" };
@@ -68,8 +69,12 @@ pub fn svg(template: &str) -> Result<String, String> {
             }
             "arrow" => {
                 let (x1, y1, x2, y2) = (num(1)?, num(2)?, num(3)?, num(4)?);
-                let _ =
-                    write!(body, "<path class=\"mp-arrow\" d=\"M{x1} {y1}L{x2} {y2}\" marker-end=\"url(#mp-tip)\"/>"); // not prose
+                let mid = (y1 + y2) / 2.0;
+                let way = if x1 == x2 || y1 == y2 { "L".into() } else { format!("C{x1} {mid},{x2} {mid},") };
+                let _ = write!(
+                    body,
+                    "<path class=\"mp-arrow\" d=\"M{x1} {y1}{way}{x2} {y2}\" marker-end=\"url(#mp-tip)\"/>"
+                ); // not prose
                 let mut rest = line.split(" | ").skip(1);
                 if let Some(label) = rest.next() {
                     let off = rest.next().and_then(|o| o.split_once(' ')).unwrap_or(("6", "4"));
@@ -84,7 +89,8 @@ pub fn svg(template: &str) -> Result<String, String> {
                 let (x, y, w, h) = at(id)?;
                 let _ = write!(
                     steps,
-                    "<g class=\"mp-step mp-{id}\"><rect class=\"mp-lit\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"6\"/>"
+                    "<g class=\"mp-step mp-{id}\"><rect class=\"mp-lit\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{}\"/>",
+                    h / 2.0
                 ); // not prose
                 for (list, class) in [(reads, "mp-read"), (writes, "mp-write")] {
                     for part in list.split(',').filter(|p| *p != "-") {
@@ -99,10 +105,15 @@ pub fn svg(template: &str) -> Result<String, String> {
                             "mp-read" => format!("M{far} {top}C{far} {mid},{near} {mid},{near} {}", edge + 2.0),
                             _ => format!("M{near} {edge}C{near} {mid},{far} {mid},{far} {}", top - 2.0),
                         };
-                        let _ = write!(
-                            steps,
-                            "<rect class=\"{class}\" x=\"{px}\" y=\"{py}\" width=\"{pw}\" height=\"{ph}\" rx=\"6\"/><path class=\"{class}\" d=\"{d}\" marker-end=\"url(#mp-tip)\"/>"
-                        ); // not prose
+                        let tip = if class == "mp-read" { "mp-tip" } else { "mp-new" };
+                        // what a stage changes is lit as in the films; what it only reads has the arrow
+                        if class == "mp-write" {
+                            let _ = write!(
+                                steps,
+                                "<rect class=\"{class}\" x=\"{px}\" y=\"{py}\" width=\"{pw}\" height=\"{ph}\" rx=\"4\"/>"
+                            ); // not prose
+                        }
+                        let _ = write!(steps, "<path class=\"{class}\" d=\"{d}\" marker-end=\"url(#{tip})\"/>"); // not prose
                     }
                 }
                 steps += "</g>\n";
@@ -114,18 +125,25 @@ pub fn svg(template: &str) -> Result<String, String> {
         body.push('\n');
     }
     let (w, h) = size.ok_or("map: no size")?;
+    let marker = |id: &str| {
+        format!(
+            "<marker id=\"{id}\" viewBox=\"0 0 8 8\" refX=\"7\" refY=\"4\" markerWidth=\"8\" markerHeight=\"8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\"><path d=\"M0 0 8 4 0 8z\"/></marker>"
+        )
+    };
     Ok(format!(
         "<svg class=\"map\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"{}\">\n<style>\n\
-         .map{{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-new:#3b82f6;--f-open:#ea7a1a}}\n\
-         @media(prefers-color-scheme:dark){{.map{{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d}}}}\n\
+         .map{{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}}\n\
+         @media(prefers-color-scheme:dark){{.map{{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}}}\n\
          .map text{{fill:var(--f-fg);font:13px system-ui,sans-serif}}.map .mp-t,.map .mp-u{{text-anchor:middle}}.map .mp-t{{font-weight:600}}.map .mp-u,.map .mp-h,.map .mp-l{{fill:var(--f-soft);font-size:11px}}\n\
-         .map .mp-back{{fill:var(--f-bg)}}.map .mp-zone{{fill:none;stroke:var(--f-line)}}.map path{{fill:none;stroke:var(--f-soft);stroke-width:1.4}}.map marker path{{fill:var(--f-soft);stroke:none}}\n\
-         .map .mp-box rect{{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}}.map .mp-open rect{{--k:var(--f-open);stroke:var(--k)}}.map .mp-out rect{{--k:var(--f-new);stroke:var(--k)}}\n\
-         .map .mp-small .mp-t{{font-weight:400;font-size:11px}}.map .mp-step{{display:none}}.map rect.mp-lit,.map rect.mp-write{{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new)}}.map rect.mp-read{{fill:none;stroke:var(--f-soft);stroke-width:1.4}}.map path.mp-write{{stroke:var(--f-new);stroke-width:2}}\n\
+         .map .mp-back{{fill:var(--f-bg)}}.map .mp-zone{{fill:none;stroke:var(--f-line)}}.map path{{fill:none;stroke:var(--f-soft);stroke-width:1.4}}.map marker path{{fill:var(--f-soft);stroke:none}}.map #mp-new path{{fill:var(--f-new)}}\n\
+         .map .mp-box rect{{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}}.map .mp-data rect{{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}}\n\
+         .map .mp-chip .mp-t{{font-weight:400;font-size:11px}}.map .mp-step{{display:none}}.map rect.mp-lit,.map rect.mp-write{{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new)}}.map path.mp-write{{stroke:var(--f-new);stroke-width:2}}\n\
          {focus}\n</style>\n{views}\n\
-         <defs><marker id=\"mp-tip\" viewBox=\"0 0 8 8\" refX=\"7\" refY=\"4\" markerWidth=\"8\" markerHeight=\"8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\"><path d=\"M0 0 8 4 0 8z\"/></marker></defs>\n\
+         <defs>{}{}</defs>\n\
          <g><rect class=\"mp-back\" width=\"{w}\" height=\"{h}\" rx=\"8\"/>\n{body}{steps}</g>\n</svg>\n",
-        esc(&alt)
+        esc(&alt),
+        marker("mp-tip"),
+        marker("mp-new")
     ))
 }
 

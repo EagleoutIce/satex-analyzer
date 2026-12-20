@@ -68,6 +68,16 @@ The [editor plugins](type-plugins.md) page lists all of them, and [you can write
 
 The text in ⟨…⟩ is the argument that has the type. A type *below* another is a special case of it: a label is a key, and a key is a name.
 
+![The types as a tree, the most general one at the left](img/types.svg)
+
+The order is a lattice, `Ty` in [`src/analysis/roles.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/roles.rs): any two types have a nearest type above both, and an argument whose uses disagree gets that one.
+
+$`\texttt{dimen} \sqcup \texttt{glue} = \texttt{glue} \qquad \texttt{label} \sqcup \texttt{citation key} = \texttt{key} \qquad \texttt{dimen} \sqcup \texttt{label} = \texttt{any}`$
+
+`any` says nothing about the argument, so no editor feature is offered there. The type `nothing`, below all others, is that of an argument nothing has read yet. The [domains page](domains.md#argument-types) says where each type is read off.
+
+### The table
+
 | Label | Meaning | Example |
 |---|---|---|
 | `any` | no information, the join of unrelated types |  |
@@ -92,9 +102,9 @@ The text in ⟨…⟩ is the argument that has the type. A type *below* another 
 | `dimen register` | a dimen register an assignment names, below `dimen` | `\advance⟨\parindent⟩ by 1pt` |
 | `skip register` | a skip register an assignment names, below `glue` | `\advance⟨\parskip⟩ by 1pt` |
 | `muskip register` | a muskip register an assignment names, below `muglue` | `\advance⟨\medmuskip⟩ by 1mu` |
-| `toks register`, `box register`, `read register`, `write register` | the other registers an assignment names | `⟨\toks@⟩={a}` |
+| `toks register`, `attribute register`, `box register`, `read register`, `write register` | the other registers an assignment names | `⟨\toks@⟩={a}` |
 | `counter` | the name of a LaTeX counter, `c@⟨counter⟩`, below `name` | `\setcounter{⟨section⟩}{1}` |
-| `dimen name`, `skip name`, `muskip name`, `toks name`, `box name`, `read name`, `write name` | the name of a register of that kind a `\csname` forms, below `name` | `\csname dimen⟨foo⟩\endcsname` |
+| `dimen name`, `skip name`, `muskip name`, `toks name`, `attribute name`, `box name`, `read name`, `write name` | the name of a register of that kind a `\csname` forms, below `name` | `\csname dimen⟨foo⟩\endcsname` |
 | `key` | a key of no known kind, below `name` | `\mykey{⟨x⟩}` of unknown role |
 | `label` | a label a command defines or references, below `key` | `\ref{⟨sec:intro⟩}` |
 | `citation key` | a bibliography entry's key, below `key` | `\cite{⟨knuth84⟩}` |
@@ -116,5 +126,3 @@ The text in ⟨…⟩ is the argument that has the type. A type *below* another 
 | `theme (.sty)` | a package the code names by a prefix around the text, below `file` | `\usetheme{⟨Madrid⟩}` |
 | `graphic file` | a figure, its extension decided by the run, below `file` | `\includegraphics{⟨fig⟩}` |
 | `nothing` | no text, below every type |  |
-
-If two uses of an argument disagree, it gets the nearest type above both. The [domains page](domains.md#argument-types) shows the order as a picture and says where each type is read off.

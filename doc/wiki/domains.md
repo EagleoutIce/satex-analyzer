@@ -193,6 +193,23 @@ A font keeps what a character reads of it (the name its metrics come from, its s
 - **Main vertical list.** Tracked from the empty page ([tex.web § 991](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19369)): discardables on an empty page drop ([tex.web § 1000](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19481)), the first box or line takes `\topskip` glue ([tex.web § 1001](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19509)), `\pagetotal` is the length moved so far, without the glue and kerns still waiting ([tex.web §§ 1003](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19524), [1004](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19531)), page dimensions read back until material arrives ([tex.web §§ 1004](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19531), [1245](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L23248)). A page whose first box follows a whatsit can break at its `\topskip` ([tex.web § 973](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L18964)), which LaTeX's `\clearpage` relies on.
 - **`\badness`** of a box packed to a size comes from its glue orders ([tex.web §§ 658](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13045)–[667](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13143)).
 
+### Math parameters
+
+A formula is set with about 50 lengths per style. `math_param` ([`src/engine/umath.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/umath.rs)) answers for each:
+
+- **Other engines** read them off the fonts of families 2 and 3 as they set a formula ([tex.web §§ 700](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13804)–[701](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13835)).
+- **LuaTeX** keeps a value per parameter and style (`umath.⟨p⟩.⟨style⟩`). A math font given to a family copies its own in: the `\fontdimen`s of an old font, the `MATH` constants of an OpenType one. `\Umath…` replaces one. Both end with the group.
+- The spacing of two atoms follows `\thinmuskip`, `\medmuskip` and `\thickmuskip` until it is set itself.
+- An unknown style or value makes every value it may have written `Unknown`. A parameter never set reads as the engine's 16383.99998pt.
+
+### LuaTeX's own state
+
+- **Attributes** are registers like `\count`, with -2147483647 for unset. What an attribute does to a node is Lua's to say.
+- **Directions** ([`src/engine/direction.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/direction.rs)) are integers 0 to 3. A vertical one turns boxes: no list has a known size from there on.
+- **Saved boxes and images** share one counter. Each keeps its width, height and depth. A box placed at another size is an interval of one scaled point to each side, as the engine's rounding is not followed.
+- **`\U…` atoms** with a TeX82 counterpart are that atom. The others (`\Uroot`, `\Uskewed`, `\Uhextensible`, delimiters with a given size) are scanned exactly and have an unknown size.
+- **`\hjcode` and `\hyphenationmin`** read back exactly per language. Where words break is unknown after either.
+
 ### Marks
 
 Marks are exact where the lists are recorded: `\topmarks`, `\firstmarks`, `\botmarks` per class from the page lists, the split marks from the part `\vsplit` took ([tex.web §§ 979](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19081), [1012](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19693)–[1014](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19744)). Otherwise a class holds a `OneOf` of the texts given so far or empty. A mark of a class `satex` cannot name makes every class unknown.
@@ -323,72 +340,9 @@ A type stands for the texts an argument may hold, so a type is below another whe
 The order follows [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web)'s scanners: `scan_int` ([tex.web § 440](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L8701)), `scan_dimen` ([tex.web § 448](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L8829)), `scan_glue` ([tex.web § 461](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L9064)), a register an assignment names ([tex.web § 1224](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L22902)), a box number ([tex.web § 1079](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20936)), `get_r_token` ([tex.web § 1215](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L22784)).
 A register's name is text of its value's kind, because a scanner reads the register's value there ([tex.web § 413](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L8345)). A dimension is glue without stretch.
 
-```mermaid
-flowchart LR
-  t0["any"]:::ty-top
-  t1["quantity"]:::ty-quantity
-  t0 --> t1
-  t2["number"]:::ty-quantity
-  t1 --> t2
-  t3["dimen"]:::ty-quantity
-  t4 --> t3
-  t4["glue"]:::ty-quantity
-  t1 --> t4
-  t5["muglue"]:::ty-quantity
-  t1 --> t5
-  t6["box"]:::ty-quantity
-  t2 --> t6
-  t7["register<br/>toks register<br/>box register<br/>read register<br/>write register"]:::ty-register
-  t0 --> t7
-  t8["control sequence"]:::ty-cs
-  t0 --> t8
-  t9["conditional"]:::ty-cs
-  t8 --> t9
-  t10["options"]:::ty-key
-  t0 --> t10
-  t11["date, at least<br/>definition body<br/>overlay specification"]:::ty-text
-  t12 --> t11
-  t12["text"]:::ty-text
-  t0 --> t12
-  t13["name"]:::ty-text
-  t12 --> t13
-  t14["tl variable"]:::ty-expl3
-  t8 --> t14
-  t15["str variable"]:::ty-expl3
-  t14 --> t15
-  t16["clist variable"]:::ty-expl3
-  t14 --> t16
-  t17["seq variable<br/>prop variable<br/>fp variable<br/>bool variable<br/>regex variable<br/>coffin variable<br/>flag variable<br/>intarray variable<br/>cctab variable"]:::ty-expl3
-  t8 --> t17
-  t18["count register"]:::ty-register
-  t2 --> t18
-  t19["dimen register"]:::ty-register
-  t3 --> t19
-  t20["skip register"]:::ty-register
-  t4 --> t20
-  t21["muskip register"]:::ty-register
-  t5 --> t21
-  t22["counter<br/>dimen name<br/>skip name<br/>muskip name<br/>toks name<br/>box name<br/>read name<br/>write name"]:::ty-register
-  t13 --> t22
-  t23["key"]:::ty-key
-  t13 --> t23
-  t24["label<br/>citation key<br/>option key<br/>pgf key<br/>environment name<br/>declared key<br/>index entry<br/>color name<br/>code language"]:::ty-key
-  t23 --> t24
-  t25["file"]:::ty-file
-  t13 --> t25
-  t26["TeX file (.tex)<br/>package (.sty)<br/>class (.cls)<br/>bibliography database (.bib)<br/>bibliography style (.bst)<br/>biblatex bibliography style (.bbx)<br/>biblatex citation style (.cbx)<br/>theme (.sty)<br/>graphic file"]:::ty-file
-  t25 --> t26
-  classDef ty-top fill:#eef0f2,stroke:#8a8f98,color:#1f2328
-  classDef ty-quantity fill:#dbeafe,stroke:#3b82f6,color:#1f2328
-  classDef ty-register fill:#ffedd5,stroke:#f97316,color:#1f2328
-  classDef ty-key fill:#ede9fe,stroke:#8b5cf6,color:#1f2328
-  classDef ty-file fill:#ccfbf1,stroke:#14b8a6,color:#1f2328
-  classDef ty-cs fill:#fee2e2,stroke:#ef4444,color:#1f2328
-  classDef ty-expl3 fill:#fef9c3,stroke:#ca8a04,color:#1f2328
-  classDef ty-text fill:#dcfce7,stroke:#22c55e,color:#1f2328
-```
+![The types as a tree, the most general one at the left](img/types.svg)
 
-The picture follows `Ty::parent`, one color per family: the top `any` (grey), quantities (blue), registers (orange), keys and options (purple), files (teal), control sequences (red), expl3 variables (yellow) and text (green). Three or more types below one parent share a box when nothing is below them. `nothing` is below every type and left out.
+The picture follows `Ty::parent`, one color per family: the top `any` (grey), quantities (blue), registers (orange), keys and options (purple), files (teal), control sequences (red), expl3 variables (yellow) and text (green). The most general type stands at the left. Three or more types of one family below the same parent share a box when nothing is below them. `nothing` is below every type and left out.
 
 The [types page](types.md#all-types) lists each type with an example.
 

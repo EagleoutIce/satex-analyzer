@@ -1965,7 +1965,8 @@ interface Stream {
     names.forEach((name, i) => toggle(name, saved[name] ?? !['engine', 'origin'].includes(name), (on: boolean) => { for (const row of table.rows) if (row.cells[i]) row.cells[i].hidden = !on; }));
     // one line per row where that leaves every column in view, else the long cells wrap
     toggle('wrap text', saved['wrap text'] ?? table.scrollWidth > scroll.clientWidth, (on: boolean) => table.classList.toggle('wrap', on));
-    menu.onclick = menu.onkeydown = (e: Event) => e.stopPropagation();
+    menu.onclick = (e: Event) => e.stopPropagation();
+    menu.onkeydown = (e: KeyboardEvent) => { if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary')?.focus(); } else e.stopPropagation(); };
     document.addEventListener('click', (e) => { if (!menu.contains(e.target as Node)) menu.open = false; });
     bar.append(menu);
     const pager = Object.assign(document.createElement('div'), { className: 'pager' });
@@ -2450,18 +2451,27 @@ interface Stream {
   }
 
   // The films of the docs (satex-doc's film.rs). Here the bar is the only clock: a step is over when its part is full.
+  // Each part of the picture has a card: what it is and what it does in the step shown. A press keeps the card and the step.
+  const told = (text: string) => esc(text).replace(/\\[A-Za-z@]+/g, '<code>$&</code>');
   for (const film of document.querySelectorAll<SVGSVGElement>('svg.film')) {
-    const steps = [...film.querySelectorAll<SVGElement>('.fm-f')], pointer = film.querySelector<SVGElement>('.fm-at')!;
+    const steps = [...film.querySelectorAll<SVGElement>('.fm-f')], note = self.satexTip!.note;
+    // the steps of the kernel and the packages inside a command: passed over until the reader steps inside
+    const within = steps.map((s, i) => i > 0 && s.classList.contains('fm-in')), outer = within.map((inner, i) => inner ? within.lastIndexOf(false, i) : i);
+    let opened = -1;
+    const open = (i: number) => !within[i] || outer[i] === opened;
+    const names = (s: SVGElement) => [...s.querySelectorAll<SVGElement>('.fm-stage')].map((g) => g.dataset.say!.replace(/^\d+ /, '')).join(', ');
     const box = Object.assign(document.createElement('div'), { className: 'film-box' });
     const keys = Object.assign(document.createElement('div'), { className: 'film-keys', innerHTML:
-      '<button class="ghost" type="button" aria-label="previous step" title="Previous step">◀</button><button class="ghost" type="button"></button>' +
-      '<button class="ghost" type="button" aria-label="next step" title="Next step">▶</button><div class="film-bar">' +
-      steps.map((_, i) => `<button type="button" aria-label="step ${i + 1} of ${steps.length}" title="Step ${i + 1}"><i></i></button>`).join('') + '</div><span></span>' });
+      '<button class="ghost" type="button" data-go="back">◀</button><button class="ghost" type="button"></button>' +
+      '<button class="ghost" type="button" data-go="on">▶</button><div class="film-bar">' +
+      steps.map((_, i) => `<button type="button" aria-label="step ${i + 1} of ${steps.length}" title="${esc(`${within[i] ? 'Inside line' : 'Line'} ${steps[i]!.dataset.line}: ${names(steps[i]!)}`)}"><i></i></button>`).join('') + '</div><span></span><button class="ghost film-in" type="button"></button>' });
     box.style.setProperty('--hold', `${film.dataset.hold}s`);
     film.classList.add('still');
     film.before(box);
-    box.append(film, keys);
-    const [back, toggle, on, ...parts] = keys.querySelectorAll('button'), place = keys.querySelector('span')!;
+    box.append(film);
+    if (steps.length > 1) box.append(keys);
+    const [back, toggle, on] = keys.querySelectorAll('button'), parts = [...keys.querySelectorAll<HTMLButtonElement>('.film-bar button')];
+    const into = keys.querySelector<HTMLButtonElement>('.film-in')!, place = keys.querySelector('span')!;
     let at = 0;
     const play = (yes: boolean) => {
       box.classList.toggle('paused', !yes);
@@ -2469,16 +2479,69 @@ interface Stream {
     };
     const show = (i: number) => {
       at = (i + steps.length) % steps.length;
+      if (outer[at] !== opened) opened = -1;
       steps.forEach((s, k) => s.classList.toggle('on', k === at));
-      parts.forEach((p, k) => { p.classList.toggle('done', k < at); p.classList.toggle('on', k === at); p.toggleAttribute('aria-current', k === at); });
-      pointer.style.cssText = steps[at]!.dataset.at!;
-      place.textContent = `${at + 1} / ${steps.length}`;
+      parts.forEach((p, k) => { p.classList.toggle('done', k < at); p.classList.toggle('on', k === at); p.toggleAttribute('aria-current', k === at); p.hidden = !open(k); p.classList.toggle('inner', within[k]!); });
+      const main = outer[at]!, count = +steps[main]!.dataset.inside!, inner = within[at + 1] || within[at];
+      place.textContent = `${within.slice(0, main + 1).filter((w) => !w).length} / ${within.filter((w) => !w).length}`;
+      // what ◀ and ▶ do here: a step of the document passes over the kernel steps inside it, unless the reader stepped in
+      const kernel = `${count > 9 ? count : 'the'} steps of the kernel and the packages`;
+      const [next, prev] = [within[at + 1], within[at - 1]];
+      const [onText, onTitle] = within[at] ? (next ? ['Next inside ▶', 'The next step inside this command'] : ['Out ▶', 'Back to the document, its next step'])
+        : next && opened !== at ? ['Over ▶', `The next step of the document, passing over ${kernel} inside this one`] : ['Next ▶', 'The next step'];
+      const [backText, backTitle] = within[at] ? (prev ? ['◀ Back inside', 'The step before, inside this command'] : ['◀ Out', 'The command of the document this runs in'])
+        : ['◀ Back', 'The step before'];
+      Object.assign(on!, { textContent: onText, title: `${onTitle} (→)` }); on!.setAttribute('aria-label', onTitle);
+      Object.assign(back!, { textContent: backText, title: `${backTitle} (←)` }); back!.setAttribute('aria-label', backTitle);
+      into.hidden = !inner;
+      into.textContent = within[at] ? 'Step out' : 'Step inside';
+      into.title = within[at] ? 'Back to the command of the document (i)' : `${count > 9 ? `This command runs ${count} steps of the kernel and the packages. ` : ''}Show the first of them (i)`;
     };
     const step = (i: number) => { play(false); show(i); };
-    back!.onclick = () => step(at - 1);
-    on!.onclick = () => step(at + 1);
+    const along = (i: number, by: number) => { do i = (i + by + steps.length) % steps.length; while (!open(i)); return i; };
+    back!.onclick = () => step(along(at, -1));
+    on!.onclick = () => step(along(at, 1));
+    into.onclick = () => { if (within[at]) { const main = outer[at]!; opened = -1; step(main); } else { opened = at; step(at + 1); } };
     toggle!.onclick = () => play(box.classList.contains('paused'));
-    parts.forEach((p, i) => { p.onclick = () => step(i); p.addEventListener('animationend', () => show(i + 1)); });
+    // held under the pointer or the focus, the arrows step on and back, and i steps inside and out
+    let over = false;
+    box.addEventListener('pointerenter', () => { over = true; }); box.addEventListener('pointerleave', () => { over = false; });
+    document.addEventListener('keydown', (e) => {
+      if (!(over || box.contains(document.activeElement)) || e.altKey || e.ctrlKey || e.metaKey || (e.target as Element).closest?.('input, textarea, [contenteditable]')) return;
+      const go = { ArrowRight: on, ArrowLeft: back, i: into.hidden ? null : into }[e.key];
+      if (go) { e.preventDefault(); go.click(); }
+    });
+    parts.forEach((p, i) => { p.onclick = () => step(i); p.addEventListener('animationend', () => show(along(i, 1))); });
+    const partOf = (e: Event) => film.contains(e.target as Node) ? (e.target as Element).closest<SVGElement>('[data-say]') : null;
+    const tell = (el: SVGElement) => {
+      const { say, what, here, to, stage } = el.dataset, lit = steps[at]!.dataset.stages!.split(' ');
+      const next = stage && !lit.includes(stage) ? steps.findIndex((s, i) => i > at && open(i) && s.dataset.stages!.split(' ').includes(stage)) : -1;
+      note.show(el, `<div class="cs-card"><div class="cs-head"><b>${esc(say)}</b></div><p>${told(what!)}</p>${here ? `<p>${told(here)}</p>` : ''}` +
+        `<div class="cs-src">${next > 0 ? `Press to go to the next step that needs it. ` : ''}<a href="#${to}">Read more</a></div></div>`);
+      return next;
+    };
+    const look = (el: SVGElement | null) => {
+      box.classList.toggle('held', !!el);
+      const node = el?.dataset.node;
+      film.classList.toggle('fm-focus', !!node);
+      for (const edge of steps[at]!.querySelectorAll<SVGElement>('.fm-edge')) edge.classList.toggle('fm-lit', !!node && edge.dataset.ends!.split(' ').includes(node));
+      if (el) tell(el);
+    };
+    // on the document, after the handler there that closes the note
+    document.addEventListener('mouseover', (e) => { const el = partOf(e); if (el || box.classList.contains('held') && !(e.target as Element).closest?.('.tip-note')) look(el); });
+    document.addEventListener('focusin', (e) => { const el = partOf(e); if (el) look(el); });
+    const press = (e: Event) => {
+      const el = partOf(e);
+      if (!el) return;
+      e.preventDefault();
+      const next = tell(el), to = el.dataset.at ? +el.dataset.at : next > 0 ? next : at;
+      step(to);
+      look(el.dataset.stage ? steps[to]!.querySelector<SVGElement>(`[data-stage="${el.dataset.stage}"]`) ?? el : el.dataset.node ? steps[to]!.querySelector(`[data-node="${el.dataset.node}"]`) : el);
+    };
+    film.addEventListener('click', press);
+    film.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') press(e); });
+    film.setAttribute('role', 'group');
+    for (const el of film.querySelectorAll('.fm-stage, .fm-vertex')) { el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); el.setAttribute('aria-label', `${(el as SVGElement).dataset.say}. ${(el as SVGElement).dataset.what}`); }
     // out of sight it waits, so a reader who arrives has not missed the start
     new IntersectionObserver(([e]) => box.classList.toggle('away', !e!.isIntersecting), { threshold: .4 }).observe(film);
     play(!matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -2489,7 +2552,7 @@ interface Stream {
   const searchUrl = document.querySelector<HTMLMetaElement>('meta[name="satex-docs"]')?.content;
   if (searchUrl) {
     type Section = [at: string, page: string, heading: string, text: string];
-    const MOST = 30, AROUND = 70;
+    const MOST = 30, AROUND = 70, TRY = ['\\label', 'catcode', 'unknown values', 'unused macro', 'VS Code', 'satex.yaml', 'why is this undecided'];
     const docsRoot = searchUrl.replace(/[^/]*$/, '');
     const box = Object.assign(document.createElement('dialog'), { className: 'docs-search', innerHTML:
       '<input type="search" placeholder="Search the docs" aria-label="search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="docs-hits">' +
@@ -2506,10 +2569,32 @@ interface Stream {
       to.scrollIntoView({ block: 'nearest' });
     };
     const marked = (text: string, words: RegExp) => text.split(words).map((t, i) => i % 2 ? `<mark>${esc(t)}</mark>` : esc(t)).join('');
+    const anyOf = (words: string[]) => new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+    // the words of the search stay lit on the page it led to, until the next press or Escape
+    const light = (words: string[]) => {
+      if (!('highlights' in CSS)) return;
+      const ranges: Range[] = [], root = document.querySelector('main');
+      // the words of a picture are its labels, not found text
+      const shown = { acceptNode: (n: Node) => n.parentElement?.closest('svg') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT };
+      const walk = words.length && root ? document.createTreeWalker(root, NodeFilter.SHOW_TEXT, shown) : null;
+      while (walk?.nextNode()) {
+        const text = walk.currentNode as Text;
+        for (const m of text.data.matchAll(anyOf(words))) { const r = new Range(); r.setStart(text, m.index); r.setEnd(text, m.index + m[0].length); ranges.push(r); }
+      }
+      CSS.highlights.delete('found');
+      if (ranges.length) CSS.highlights.set('found', new Highlight(...ranges));
+    };
+    const FOUND = 'satex-docs-found';
+    try { light(JSON.parse(sessionStorage.getItem(FOUND) ?? '[]')); sessionStorage.removeItem(FOUND); } catch { /* no storage */ }
+    addEventListener('pointerdown', () => light([]));
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') light([]); });
     const search = async () => {
       const turn = ++asked, words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
       input.removeAttribute('aria-activedescendant');
-      if (!words.length) { hits.innerHTML = ''; return; }
+      if (!words.length) {
+        hits.innerHTML = '<p class="docs-try">Try ' + TRY.map((t) => `<button type="button" class="ghost">${esc(t)}</button>`).join(' ') + '</p>';
+        return;
+      }
       let all: Section[];
       try { all = await load(); } catch { if (turn === asked) hits.innerHTML = '<p>The search index could not be loaded.</p>'; return; }
       if (turn !== asked) return;
@@ -2527,7 +2612,7 @@ interface Stream {
         if (score) found.push([s[0].startsWith('changelog') ? score / 4 : score, s]);
       }
       found.sort((a, b) => b[0] - a[0]);
-      const mark = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+      const mark = anyOf(words);
       hits.innerHTML = found.slice(0, MOST).map(([, [at, page, heading, text]], i) => {
         const first = Math.max(0, text.search(mark)), from = Math.max(0, first - AROUND);
         const cut = `${from ? '…' : ''}${text.slice(from, first + 2 * AROUND)}${text.length > first + 2 * AROUND ? '…' : ''}`;
@@ -2535,7 +2620,7 @@ interface Stream {
       }).join('') + (found.length > MOST ? `<p>${found.length - MOST} more. Add a word to narrow the search.</p>` : '') || '<p>Nothing found.</p>';
       choose(hits.querySelector('a'));
     };
-    const open = () => { if (box.open) return; box.showModal(); input.select(); load().catch(() => {}); };
+    const open = () => { if (box.open) return; box.showModal(); input.select(); search(); load().catch(() => {}); };
     input.addEventListener('input', search);
     box.addEventListener('keydown', (e) => {
       const at = hits.querySelector<HTMLAnchorElement>('a[aria-selected="true"]');
@@ -2543,7 +2628,15 @@ interface Stream {
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const as = [...hits.querySelectorAll('a')], i = at ? as.indexOf(at) : -1; choose(as[(i + (e.key === 'ArrowDown' ? 1 : as.length - 1)) % as.length]); }
     });
     // a hit on this page only moves it: the dialog has to go
-    hits.addEventListener('click', (e) => { if ((e.target as Element).closest('a')) box.close(); });
+    hits.addEventListener('click', (e) => {
+      const to = (e.target as Element).closest('a'), example = (e.target as Element).closest('.docs-try button');
+      if (example) { input.value = example.textContent!; input.focus(); search(); }
+      if (!to) return;
+      const words = input.value.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+      box.close();
+      if (to.pathname === location.pathname) light(words);
+      else try { sessionStorage.setItem(FOUND, JSON.stringify(words)); } catch { /* no storage */ }
+    });
     for (const b of document.querySelectorAll('[data-docs-search]')) b.addEventListener('click', open);
     // the playground has keys of its own
     if (!document.body.classList.contains('play')) document.addEventListener('keydown', (e) => {

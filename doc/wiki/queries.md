@@ -155,12 +155,13 @@ index  step    name         detail                        file
 | Right, Enter | the next step, into a call |
 | Left | the step before |
 | `o`, `u` | over the call, out of it |
+| `i` | into the kernel and package steps a step stands for, and back |
 | Down, Up | the next line, the line before |
 | `g` | a line by its number |
 | `/`, then `f` and `F` | a command by its name, then the next and the previous one |
 | `?`, `q` | all keys, quit |
 
-`--lines`, `--from` and `--to` set the part to step through. `--include-internal` steps into packages, classes and the kernel too. With keys from a pipe, the steps are printed one by one instead.
+`--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere. With keys from a pipe, the steps are printed one by one instead.
 
 #### The state at each step
 
@@ -459,7 +460,7 @@ widget       environment      environment name                            change
 widget       table            environment the run met                     a grid dialog for each tabular, booktabs an…  
 widget       image            graphic file                                a crop, rotate and size dialog for each fig…  
 widget       float            environment the run met                     a float's placement: what each letter lets …  
-… 24 more lines omitted
+… 25 more lines omitted
 ```
 
 # Explain
@@ -472,7 +473,7 @@ $ satex explain '\itshape'
   tag            macro
   context        outside environments
   usage          \itshape
-  takes          0
+  takes          0+
   uses           0 times, in this run
   package        kernel
   by             \def
@@ -533,7 +534,7 @@ $ satex explain '\itshape' --at preamble
   when     preamble
   context  outside environments
   usage    \itshape
-  takes    0
+  takes    0+
   package  kernel
   body     \not@math@alphabet \itshape \mathit \fontshape \itdefault \selectfont 
 … 1 more line omitted

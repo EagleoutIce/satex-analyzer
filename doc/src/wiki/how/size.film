@@ -1,0 +1,11 @@
+source doc/src/wiki/how/size.tex
+alt The box of line 5 has a width of its own, \size takes it, and the test of line 6 compares it with 1cm.
+
+frame 5:1-31 4,8
+def box 5 \word = Hello
+def size 5 \size = \wd\word
+edge box size
+use test 6 \ifdim\size>1cm: {{pick: ^l\.6 \\ifdim\\size>1cm ⇒ (false)$ :: satex trace --format compact -f doc/src/wiki/how/size.tex}}
+edge size test
+use text 6 typeset: {{pick: ⟧(narrow)$ :: satex query typeset -f doc/src/wiki/how/size.tex}}
+edge test text if

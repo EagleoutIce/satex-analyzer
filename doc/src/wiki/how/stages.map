@@ -1,24 +1,24 @@
 size 900 118
 alt The twelve stages above, and below them the parts they read and write: the input W, the store E, the open groups S, the undecided tests C, what is being typeset M, the graph G and the facts F.
-box s1 small 6 6 70 24 #1-characters-and-category-codes 1 characters
-box s2 small 80.2 6 70 24 #2-tokens 2 tokens
-box s3 small 154.4 6 70 24 #3-macro-expansion 3 expansion
-box s4 small 228.6 6 70 24 #4-commands-that-change-state 4 execution
-box s5 small 302.8 6 70 24 #5-both-arms-of-an-undecided-conditional 5 both arms
-box s6 small 377 6 70 24 #6-unknown-values 6 unknowns
-box s7 small 451.2 6 70 24 #7-loops-and-recursion 7 loops
-box s8 small 525.4 6 70 24 #8-typesetting 8 typeset
-box s9 small 599.6 6 70 24 #9-files-and-repeated-runs 9 files
-box s10 small 673.8 6 70 24 #10-the-graph-of-definitions-and-uses 10 graph
-box s11 small 748 6 70 24 #11-results-read-off-the-run 11 results
-box s12 small 822.2 6 70 24 #12-caches-and-the-run-after-an-edit 12 effects
-box W plain 6 86 122 24 #what-satex-knows-at-a-point W input
-box E plain 133.6 86 122 24 #what-satex-knows-at-a-point E store
-box S plain 261.2 86 122 24 #what-satex-knows-at-a-point S groups
-box C plain 388.8 86 122 24 #what-satex-knows-at-a-point C tests
-box M plain 516.4 86 122 24 #what-satex-knows-at-a-point M typeset
-box G plain 644 86 122 24 #what-satex-knows-at-a-point G graph
-box F plain 771.6 86 122 24 #what-satex-knows-at-a-point F facts
+box s1 chip 6 6 70 24 #1-characters-and-category-codes 1 characters
+box s2 chip 80.2 6 70 24 #2-tokens 2 tokens
+box s3 chip 154.4 6 70 24 #3-macro-expansion 3 expansion
+box s4 chip 228.6 6 70 24 #4-commands-that-change-state 4 execution
+box s5 chip 302.8 6 70 24 #5-both-arms-of-an-undecided-conditional 5 both arms
+box s6 chip 377 6 70 24 #6-unknown-values 6 unknowns
+box s7 chip 451.2 6 70 24 #7-loops-and-recursion 7 loops
+box s8 chip 525.4 6 70 24 #8-typesetting 8 typeset
+box s9 chip 599.6 6 70 24 #9-files-and-repeated-runs 9 files
+box s10 chip 673.8 6 70 24 #10-the-graph-of-definitions-and-uses 10 graph
+box s11 chip 748 6 70 24 #11-results-read-off-the-run 11 results
+box s12 chip 822.2 6 70 24 #12-caches-and-the-run-after-an-edit 12 effects
+box W data 6 86 122 24 #what-satex-knows-at-a-point W input
+box E data 133.6 86 122 24 #what-satex-knows-at-a-point E store
+box S data 261.2 86 122 24 #what-satex-knows-at-a-point S groups
+box C data 388.8 86 122 24 #what-satex-knows-at-a-point C tests
+box M data 516.4 86 122 24 #what-satex-knows-at-a-point M typeset
+box G data 644 86 122 24 #what-satex-knows-at-a-point G graph
+box F data 771.6 86 122 24 #what-satex-knows-at-a-point F facts
 step s1 W,E W
 step s2 W W
 step s3 W,E W,G

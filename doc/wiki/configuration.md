@@ -448,7 +448,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `playground.lenses` | `false` | a button line above each table, figure and drawing besides the mark in the gutter |
 | `playground.line_numbers` | `true` | line numbers in the editor's gutter |
 | `playground.live_editor` | `true` | editor edits build the PDF at once, as typing in the PDF does, while builds are fast. Off, the editor builds as compile_after says |
-| `playground.math_inline` | `"\\("` | the inline math delimiters typing into the PDF or Typeset view writes: \( (LaTeX's), $, or auto (the document's most used). `\(`: LaTeX's own. `$`: TeX's own. `auto`: the ones the document uses most |
+| `playground.math_inline` | `"\\("` | the inline math delimiters typing into the PDF or Typeset view writes: `\(` (LaTeX's), `$` or `auto` (the document's most used). `\(`: LaTeX's own. `$`: TeX's own. `auto`: the ones the document uses most |
 | `playground.pdf_zoom` | `"actual"` | the PDF's zoom when no zoom was chosen before. `width`: the page as wide as the pane. `page`: the whole page in view. `actual`: 100 % |
 | `playground.smart_scripts` | `true` | typing `_` or `^` into math in the PDF or Typeset view opens a group a space or operator closes |
 | `playground.smart_wrap` | `true` | a line typed past conventions.lines.length breaks at its best space: a sentence's end, a closing brace, a comma, else the last space |

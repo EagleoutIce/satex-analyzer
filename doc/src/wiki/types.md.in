@@ -31,6 +31,14 @@ The [editor plugins](type-plugins.md) page lists all of them, and [you can write
 
 The text in ⟨…⟩ is the argument that has the type. A type *below* another is a special case of it: a label is a key, and a key is a name.
 
-{{type-table}}
+{{types}}
 
-If two uses of an argument disagree, it gets the nearest type above both. The [domains page](domains.md#argument-types) shows the order as a picture and says where each type is read off.
+The order is a lattice, `Ty` in [`src/analysis/roles.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/roles.rs): any two types have a nearest type above both, and an argument whose uses disagree gets that one.
+
+$`\texttt{dimen} \sqcup \texttt{glue} = \texttt{glue} \qquad \texttt{label} \sqcup \texttt{citation key} = \texttt{key} \qquad \texttt{dimen} \sqcup \texttt{label} = \texttt{any}`$
+
+`any` says nothing about the argument, so no editor feature is offered there. The type `nothing`, below all others, is that of an argument nothing has read yet. The [domains page](domains.md#argument-types) says where each type is read off.
+
+### The table
+
+{{type-table}}

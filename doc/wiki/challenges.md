@@ -15,7 +15,8 @@ SaTeX's notation is **bold** in a table, so a literal `{`, `|` or `…` in the t
 | `de·pen` | `·` is a hyphenation point where the line breaker may set a hyphen |
 | `a ¶ b` | a paragraph end some paths make and others do not: `a` may go on into `b` |
 | ✓ | equal |
-| ⊇ | covers: pdflatex's text is one of satex's choices, so the result is sound but less precise |
+| = | exact: the document draws random numbers, and satex's choices are just the texts pdflatex typesets over 24 runs |
+| ⊇ | covers: satex's choices have every text pdflatex typesets, and others. The result is sound but less precise |
 | ✗ | differs: unsound, a bug |
 | `▢ name` | a picture the text stands for, here a tikz picture |
 
@@ -67,6 +68,13 @@ $foo
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>bar</code></p>
+<p><img class="page" src="img/page-01-catcode.svg" width="43" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-01-catcode.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -103,6 +111,13 @@ Macros take token lists, build names with `\csname`, extend themselves (`\g@addt
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>AB, first, AB, macro:-&gt;AB</code></p>
+<p><img class="page" src="img/page-02-code-is-data.svg" width="205" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-02-code-is-data.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -141,6 +156,13 @@ assumption  clock-assumed
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>[a][b][c]</code></p>
+<p><img class="page" src="img/page-r4-self-modifying.svg" width="69" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-r4-self-modifying.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -181,6 +203,13 @@ Many macros also push their own end markers into the stream, or use `\aftergroup
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>(a) (none)b [everything up to the dot] after</code></p>
+<p><img class="page" src="img/page-03-arguments.svg" width="322" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-03-arguments.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -207,7 +236,7 @@ assumption  clock-assumed
 **What SaTeX does.** An unknown token list is abstracted as a regular language over token classes, as [Christensen, Møller and Schwartzbach](https://www.brics.dk/JSA/) do for strings and [Unevalizer](https://www.cs.au.dk/~amoeller/papers/unevalizer/) for JavaScript's `eval`. So `\ifx` and argument reading still decide what they can, and a catcode write to an unknown character never touches a structural one.
 
 
-<div class="ran-both agree-covers">
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -217,14 +246,21 @@ assumption  clock-assumed
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<p>= SaTeX lists exactly the texts pdflatex typesets in runs with other random numbers:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>nonempty</code></td><td><code><b>{</b>empty<b>|</b>nonempty<b>}</b></code></td></tr>
+<tr><td>=</td><td><code>nonempty</code> or <code>empty</code></td><td><code><b>{</b>empty<b>|</b>nonempty<b>}</b></code></td></tr>
 </table>
+<p><img class="page" src="img/page-r5-token-domain.svg" width="88" alt="The page pdflatex makes"></p>
 
-Why:
+What the run decides:
 
 - `{empty|nonempty}`: l.4 `\ifx\x\empty empty\else nonempty\fi` is undecided, it reads `\x`, `\empty`, `\else`, `\fi`.
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-r5-token-domain.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -261,14 +297,21 @@ Without a model of it, every float may land here or later, and every breakable b
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
 <tr><td>⊇</td><td><code>wide, empty page</code></td><td><code><b>⟦</b>f<b>⟧</b>wide, <b>{</b>empty page<b>|</b>page started<b>}</b></code></td></tr>
 </table>
+<p><img class="page" src="img/page-04-typesetting.svg" width="142" alt="The page pdflatex makes"></p>
 
 Why:
 
 - `{empty page|page started}`: l.5 `\ifdim\pagegoal=\maxdimen` is undecided, it reads `\pagegoal`, `\maxdimen`.
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-04-typesetting.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -303,14 +346,21 @@ assumption  clock-assumed
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
 <tr><td>⊇</td><td><code>always</code></td><td><code><b>{</b>always<b>|</b>never<b>}</b></code></td></tr>
 </table>
+<p><img class="page" src="img/page-r6-relational.svg" width="64" alt="The page pdflatex makes"></p>
 
 Why:
 
 - `{always|never}`: l.6 `\ifdim\dimen2=0pt` is undecided, it reads `\dimen`.
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-r6-relational.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -355,10 +405,17 @@ The height of a node with `text width` depends on the line breaker, and pgf's ro
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
 <tr><td>⊇</td><td><code>files, de-pen-den-cies, more</code></td><td><code>files, de<b>·</b>pen<b>·</b>den<b>·</b>cies, more</code></td></tr>
 </table>
+<p><img class="page" src="img/page-s2-rounded-paragraph.svg" width="168" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-s2-rounded-paragraph.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -393,6 +450,13 @@ pgf computes with macro loops, tcolorbox splits boxes, hyperref and biblatex run
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>4.99994</code></p>
+<p><img class="page" src="img/page-05-packages.svg" width="120" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-05-packages.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -441,17 +505,24 @@ Hehe
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>1 50</code></td><td><code>1 <b>⟨?⟩</b></code></td></tr>
+<tr><td>⊇</td><td><code>1 50</code> or <code>1 71</code> or <code>1 17</code> or <code>1 64</code> or <code>1 10</code> or <code>1 57</code> and 18 more<code></code></td><td><code>1 <b>⟨?⟩</b></code></td></tr>
 <tr><td>✓</td><td><code>bazx</code></td><td><code>bazx</code></td></tr>
 <tr><td>✓</td><td><code>X1XHehe</code></td><td><code>X1XHehe</code></td></tr>
 <tr><td>✓</td><td><code>1 Later</code></td><td><code>1 Later</code></td></tr>
 </table>
+<p><img class="page" src="img/page-06-unknown.svg" width="118" alt="The page pdflatex makes"></p>
 
 Why:
 
 - `⟨?⟩`: l.5 sets a character the run could not compute.
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-06-unknown.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -494,6 +565,13 @@ recognized gaps
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>12X</code></p>
+<p><img class="page" src="img/page-r3-choice.svg" width="46" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-r3-choice.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -541,6 +619,13 @@ A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `p
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>B?? B?? B?? B??</code></p>
+<p><img class="page" src="img/page-s1-tikz-ref.svg" width="222" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-s1-tikz-ref.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -582,14 +667,21 @@ Their length can depend on an unknown value.
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>....</code></td><td><code><b>{</b>.<b>…</b><b>|</b><b>}</b></code></td></tr>
+<tr><td>⊇</td><td><code>....</code> or <code>......</code> or <code>.</code> or <code>.....</code> or <code>(nothing)</code></td><td><code><b>{</b>.<b>…</b><b>|</b><b>}</b></code></td></tr>
 </table>
+<p><img class="page" src="img/page-07-termination.svg" width="35" alt="The page pdflatex makes"></p>
 
 Why:
 
 - `{.…|}`: l.4 `\ifnum\n>0` is undecided, it reads `\n`.
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-07-termination.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -623,14 +715,21 @@ assumption  clock-assumed
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>((())) ()</code></td><td><code>((())) <b>{</b>(<b>…</b>)<b>…</b><b>|</b><b>}</b></code></td></tr>
+<tr><td>⊇</td><td><code>((())) ()</code> or <code>((())) ((()))</code> or <code>((())) (())</code> or <code>((()))</code></td><td><code>((())) <b>{</b>(<b>…</b>)<b>…</b><b>|</b><b>}</b></code></td></tr>
 </table>
+<p><img class="page" src="img/page-r1-input-stack.svg" width="74" alt="The page pdflatex makes"></p>
 
 Why:
 
 - `{(…)…|}`: l.2 `\ifnum#1>0` is undecided.
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-r1-input-stack.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -664,6 +763,13 @@ Both macros count the same register down. `\costly` also builds a box on each pa
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>done</code></p>
+<p><img class="page" src="img/page-r7-merge-cost.svg" width="51" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-r7-merge-cost.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -703,6 +809,13 @@ Paragraph and page state change only when the output routine runs.
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>inside after the group italic upright</code></p>
+<p><img class="page" src="img/page-08-global-state.svg" width="266" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-08-global-state.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -739,6 +852,13 @@ Macros call each other in a cycle and define the macros that continue it. Names 
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>end3</code></p>
+<p><img class="page" src="img/page-09-progressive.svg" width="53" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-09-progressive.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -770,6 +890,13 @@ assumption  clock-assumed
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>.....</code></p>
+<p><img class="page" src="img/page-r2-growing-key.svg" width="40" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-r2-growing-key.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -801,6 +928,13 @@ pdfTeX, XeTeX and LuaTeX differ in fonts, line breaking and Lua callbacks.
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>pdfTeX</code></p>
+<p><img class="page" src="img/page-10-engine.svg" width="74" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-10-engine.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -841,15 +975,22 @@ The label was on page \pageref{x}.
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
 <tr><td>⊇</td><td><code>The label was on page 1.</code></td><td><code>The label was on page <b>⟨?⟩</b>.</code></td></tr>
 <tr><td>✓</td><td><code>Here.</code></td><td><code>Here.</code></td></tr>
 </table>
+<p><img class="page" src="img/page-11-fixpoint.svg" width="192" alt="The page pdflatex makes"></p>
 
 Why:
 
 - `⟨?⟩`: l.4 sets a character the run could not compute.
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-11-fixpoint.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -903,6 +1044,13 @@ Two macros with the same text can therefore differ, and only the order of the ru
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>Hello, Bob and Hello, Ann</code></p>
+<p><img class="page" src="img/page-12-expansion-time.svg" width="205" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-12-expansion-time.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -944,6 +1092,13 @@ The call and its effect are in different groups, often in different files.
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>one[1] two three[2][3]</code></p>
+<p><img class="page" src="img/page-13-later.svg" width="163" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-13-later.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 
@@ -984,6 +1139,13 @@ Width \the\dimen0.
 ```
 
 <p>✓ pdflatex and SaTeX agree: <code>Width 3.0pt.</code></p>
+<p><img class="page" src="img/page-14-recovery.svg" width="110" alt="The page pdflatex makes"></p>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-14-recovery.svg" alt="The run step by step">
+
+</details>
 
 <details><summary>What ran, and what SaTeX computed</summary>
 

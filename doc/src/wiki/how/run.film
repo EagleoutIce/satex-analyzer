@@ -1,46 +1,75 @@
 source doc/src/wiki/how/example.tex
 alt SaTeX reads the example line by line. Every step shows the stage at work, the input and what it becomes, the store, the open groups, the undecided tests, the text being typeset, and the graph of definitions and uses.
 
-frame 1:1-24 2,4
+{{run(999): satex tokens -f doc/src/wiki/how/example.tex}}
+
+frame 1:1-24 1,2
+why 1 The codes stand in the store. They make { open a group and # announce a parameter.
+why 2 \def and \greet become one token each. The number under a token is its category code.
+in \def\greet#1{Hello, #1!}
+set E codes | { {{pick: ^char +\{ +cat (\d+) +@ 1:13$ :: satex tokens -f doc/src/wiki/how/example.tex}}  } {{pick: ^char +\} +cat (\d+) +@ 1:24$ :: satex tokens -f doc/src/wiki/how/example.tex}}  # {{pick: ^char +# +cat (\d+) +@ 1:11$ :: satex tokens -f doc/src/wiki/how/example.tex}}  H {{pick: ^char +H +cat (\d+) +@ 1:14$ :: satex tokens -f doc/src/wiki/how/example.tex}}  , {{pick: ^char +, +cat (\d+) +@ 1:19$ :: satex tokens -f doc/src/wiki/how/example.tex}}
+cells
+
+frame 1:1-24 4
+why 4 \def is a primitive: it stores the body under \greet.
 step {{pick: ^(\d+) +execute +\\def .*example\.tex:1:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \def\greet#1{Hello, #1!}
 set E \greet | {{pick: ^ +body +(.*)$ :: satex explain \greet -f doc/src/wiki/how/example.tex}}
 def greet 1 \greet
 
 frame 2:1-23 3,4,9
+why 3 \documentclass is a macro. Its body reads the class file.
+why 4 The class defines \section and all else it offers.
+why 9 article.cls is run like the document itself.
 step {{pick: ^(\d+) +expand +\\documentclass .*example\.tex:2:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \documentclass{article}
 to the code of article.cls
 set E \section | {{pick: ^ +body +(.*)$ :: satex explain \section -f doc/src/wiki/how/example.tex}}
+{{inside: doc/src/wiki/how/example.tex 2:1}}
 
 frame 3:1-15 3,4
+why 3 \newcount is a macro too. Its body finds a free register.
+why 4 \stars now names that register.
 step {{pick: ^(\d+) +expand +\\newcount .*example\.tex:3:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \newcount\stars
 to {{pick: ^l\.3 \\newcount ⇒ (\S+ \\count \\countdef) :: satex trace --format compact -f doc/src/wiki/how/example.tex}} …
 set E \stars | {{pick: ^ +value +(0)$ :: satex explain \stars -f doc/src/wiki/how/example.tex}}
 def stars 3 \stars
+{{inside: doc/src/wiki/how/example.tex 3:1}}
 
 frame 4:1-64 2,4
+why 2 The body is stored as tokens. Nothing in it runs yet.
+why 4 \def stores \rate, which calls itself.
 step {{pick: ^(\d+) +execute +\\def .*example\.tex:4:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \def\rate{\ifnum\stars>0 *\advance\stars-1 \expandafter\rate\fi}
 set E \rate | {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
 def rate 4 \rate
 
 frame 5:1-16 3,4,9
+why 3 \begin is a macro: it opens a group and calls \document.
+why 4 The group is open until \end{document}.
+why 9 The .aux file of the last run is read here.
 step {{pick: ^(\d+) +expand +\\begin .*example\.tex:5:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \begin{document}
 to \document
 set S document
 set M (vertical mode)
+{{inside: doc/src/wiki/how/example.tex 5:1}}
 
 frame 6:1-32 3,4,8,9
+why 3 \section is a macro of article.cls.
+why 4 The section counter goes up by one.
+why 8 The heading is set.
+why 9 The label is written to the .aux file for the next run.
 step {{pick: ^(\d+) +expand +\\section .*example\.tex:6:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \section{Intro}\label{sec:intro}
 to {{pick: ^l\.6 \\section ⇒ (\\@startsection \{section\}\{1\}) :: satex trace --format compact -f doc/src/wiki/how/example.tex}} …
 set M {{pick: paragraph +(1 Intro)$ :: satex query typeset -f doc/src/wiki/how/example.tex}}
 def label 6 sec:intro
+{{inside: doc/src/wiki/how/example.tex 6:1}}
 
 frame 7:1-13 3
+why 3 TeX can only set characters, so \greet has to be replaced by its body. World takes the place of #1.
 step {{pick: ^(\d+) +expand +\\greet .*example\.tex:7:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \greet{World}
 to {{pick: ^l\.7 \\greet ⇒ (Hello, World!) :: satex trace --format compact -f doc/src/wiki/how/example.tex}}
@@ -48,11 +77,14 @@ use call 7 \greet
 edge greet call
 
 frame 7:1-13 8
+why 8 The characters join the paragraph.
 in \greet{World}
 to {{pick: ^l\.7 \\greet ⇒ (Hello, World!) :: satex trace --format compact -f doc/src/wiki/how/example.tex}}
 set M {{pick: paragraph +(Hello, World!)  :: satex query typeset -f doc/src/wiki/how/example.tex}}
 
 frame 8:1-27 4,6
+why 4 \ifodd needs a number to test.
+why 6 \pdfuniformdeviate 2 draws 0 or 1 in each run anew. The document does not say which.
 step {{pick: ^(\d+) +condition +\\ifodd .*example\.tex:8:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \ifodd\pdfuniformdeviate 2 \def\parity{odd}\else \def\parity{even}\fi
 to \ifodd ?
@@ -60,6 +92,8 @@ set C \ifodd | {{pick: ^l\.8 \\ifodd\\pdfuniformdeviate ⇒ (undecided)$ :: sate
 use test 8 \ifodd | open
 
 frame 8:28-43 4,5
+why 4 \def stores the first meaning of \parity.
+why 5 The test can come out true, so SaTeX follows this arm.
 step {{pick: ^(\d+) +execute +\\def .*example\.tex:8:28$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \def\parity{odd}
 set C \ifodd | true | open
@@ -68,6 +102,8 @@ def odd 8 \parity=odd
 edge test odd if
 
 frame 8:50-66 4,5
+why 4 \def stores the other meaning.
+why 5 It can come out false as well. This arm starts from the same state as the first.
 step {{pick: ^(\d+) +execute +\\def .*example\.tex:8:50$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \def\parity{even}
 set C \ifodd | false | open
@@ -76,12 +112,15 @@ def even 8 \parity=even
 edge test even if
 
 frame 8:67-69 5
+why 5 At \fi the two states become one. \parity keeps both meanings.
 step {{pick: ^(\d+) +execute +\\fi .*example\.tex:8:67$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \fi
 drop C \ifodd
 set E \parity | odd or even | open
 
 frame 9:13-19 3,8
+why 3 \parity is a macro with two possible bodies. Both are put in.
+why 8 The text holds either word.
 step {{pick: ^(\d+) +expand +\\parity .*example\.tex:9:13$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in The draw is \parity.
 to The draw is {{pick: draw is (\S+)\.  ? :: satex query typeset -f doc/src/wiki/how/example.tex}}.
@@ -91,6 +130,8 @@ edge odd use
 edge even use
 
 frame 10:1-27 4,6
+why 4 The number is stored in the register.
+why 6 The random number is 0, 1, 2 or 3, so \stars is the range 0..3.
 step {{pick: ^(\d+) +execute +\\pdfuniformdeviate .*example\.tex:10:8$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \stars=\pdfuniformdeviate 4
 to \stars=0..3
@@ -98,6 +139,7 @@ set E \stars | {{pick: branch +\\ifnum +(0\.\.3) > 0: true :: satex trace --line
 def set 10 \stars
 
 frame 11:1-5 3
+why 3 \rate is a macro, so its body takes its place.
 step {{pick: ^(\d+) +expand +\\rate .*example\.tex:11:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \rate
 to {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
@@ -105,6 +147,8 @@ use rcall 11 \rate
 edge rate rcall
 
 frame 4:11-25 4,6
+why 4 \ifnum compares two numbers.
+why 6 0..3 > 0 can be true or false.
 step {{pick: ^(\d+) +condition +\\ifnum .*example\.tex:4:11$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \ifnum\stars>0 *\advance\stars-1 \expandafter\rate\fi
 to \ifnum 0..3>0 ?
@@ -113,6 +157,9 @@ use num 4 \ifnum | open
 edge set num
 
 frame 4:26-43 4,5,8
+why 4 \advance takes one off the register.
+why 5 In this arm \stars was 1..3, so now it is 0..2.
+why 8 The star joins the paragraph.
 step {{pick: ^(\d+) +execute +\\advance .*example\.tex:4:27$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in *\advance\stars-1 \expandafter\rate\fi
 set C \ifnum | true | open
@@ -121,6 +168,8 @@ def less 4 \stars
 edge num less if
 
 frame 4:44-60 3,7
+why 3 \expandafter first closes the test with \fi, then \rate is replaced by its body.
+why 7 \rate calls itself. A second round starts with a smaller count.
 step {{pick: ^(\d+) +expand +\\rate .*example\.tex:4:56$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \expandafter\rate\fi
 to \rate
@@ -128,6 +177,8 @@ to {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex
 edge less num
 
 frame 11:1-5 5,7
+why 5 The arm that stops has \stars at 0.
+why 7 Another round would add nothing new, so the loop ends.
 in \rate
 to \fi
 drop C \ifnum
@@ -135,14 +186,21 @@ set E \stars | {{pick: ^ +value +(0)$ :: satex explain \stars -f doc/src/wiki/ho
 set M … The draw is {{pick: draw is (\S+)\.  ? :: satex query typeset -f doc/src/wiki/how/example.tex}}. {{pick: \. (\{\*…\|\})See :: satex query typeset -f doc/src/wiki/how/example.tex}}
 
 frame 12:5-19 3,8,9
+why 3 \ref is a macro that looks the label up.
+why 8 The number is set.
+why 9 The number 1 comes from the .aux file of the last run.
 step {{pick: ^(\d+) +expand +\\ref .*example\.tex:12:5$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in See \ref{sec:intro}
 to See {{pick: See (1) and :: satex query typeset -f doc/src/wiki/how/example.tex}}
 set M … See {{pick: See (1) and :: satex query typeset -f doc/src/wiki/how/example.tex}}
 use ref 12 sec:intro
 edge label ref
+{{inside: doc/src/wiki/how/example.tex 12:5}}
 
 frame 12:25-39 3,8,9
+why 3 \ref finds no such label.
+why 8 Two question marks are set.
+why 9 No run wrote this label to the .aux file.
 step {{pick: ^(\d+) +expand +\\ref .*example\.tex:12:25$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in and \ref{sec:outro}.
 to and {{pick: and (\?\?)\. :: satex query typeset -f doc/src/wiki/how/example.tex}}.
@@ -150,6 +208,10 @@ set M … See 1 and {{pick: and (\?\?)\. :: satex query typeset -f doc/src/wiki/
 use noref 12 sec:outro | open
 
 frame 13:1-14 4,8,10,11
+why 4 The group closes and the run ends.
+why 8 The last page is finished.
+why 10 The graph is complete.
+why 11 Lints and queries can read it now.
 step {{pick: ^(\d+) +expand +\\end .*example\.tex:13:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \end{document}
 to {{pick: page +(page 1–2)$ :: satex query typeset -f doc/src/wiki/how/example.tex}}

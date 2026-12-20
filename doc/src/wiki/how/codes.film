@@ -1,0 +1,9 @@
+source doc/src/wiki/how/example.tex
+alt Line 1 as tokens. Each command is one token, each character one with its category code under it.
+show 1
+
+{{run(999): satex tokens -f doc/src/wiki/how/example.tex}}
+
+frame 1:1-24 1,2
+in \def\greet#1{Hello, #1!}
+cells

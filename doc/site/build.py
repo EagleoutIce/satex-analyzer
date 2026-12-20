@@ -481,7 +481,7 @@ def markdown(text):
         text = svg.read_text() if svg.is_file() else ""
         if 'class="film"' in text:
             return text
-        if 'class="map"' not in text:
+        if 'class="map' not in text:
             return m[0]
         if not m[2]:
             return text
@@ -518,7 +518,9 @@ def tex_blocks(body, satex, work):
             return pre
         texts, errors = memo(work, "block", [source, inspect.getsource(tex_blocks)], lambda: computed(source), key=VIEW, later=([], []))
         said = [f'typesets {" ¶ ".join(f"<samp>{html.escape(t)}</samp>" for t in texts)}'] if texts else []
-        said += [f'<span class="f-error">line {n}: {html.escape(t)}</span>' for n, t in errors]
+        # a message's `\\name` in code, as the findings show it
+        coded = lambda t: re.sub(r"`([^`]+)`", r"<code>\1</code>", html.escape(t))
+        said += [f'<span class="f-error">line {n}: {coded(t)}</span>' for n, t in errors]
         return f'<figure class="snip">{pre}<figcaption><b>SaTeX</b> {" · ".join(said)}</figcaption></figure>' if said else pre
     return re.sub(r'<pre class="(?:tex|latex)"><code>(.*?)</code></pre>', block, body, flags=re.S)
 

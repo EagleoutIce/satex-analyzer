@@ -1,0 +1,74 @@
+<svg class="map types" viewBox="0 0 846.6 762" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The types as a tree: the most general one at the left, each type right of the one above it.">
+<style>
+.types{--f-bg:#fff;--f-fg:#1f2328;--f-line:#d0d7de;--f-soft:#59636e}
+@media(prefers-color-scheme:dark){.types{--f-bg:#0d1117;--f-fg:#e6edf3;--f-line:#30363d;--f-soft:#9198a1}}
+.types .mp-back{fill:var(--f-bg)}.types text{fill:var(--f-fg);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.types path{fill:none;stroke:var(--f-soft);stroke-opacity:.6}.types g rect{fill:var(--k);fill-opacity:.14;stroke:var(--k);stroke-opacity:.7}.types .ty-top{--k:#8a8f98}.types .ty-quantity{--k:#3b82f6}.types .ty-register{--k:#ea7a1a}.types .ty-key{--k:#8b5cf6}.types .ty-file{--k:#14b8a6}.types .ty-cs{--k:#ef4444}.types .ty-expl3{--k:#ca8a04}.types .ty-text{--k:#22a35a}
+</style>
+<rect class="mp-back" width="100%" height="100%" rx="8"/>
+<g class="ty-quantity"><title>box: a box register's number</title><rect x="385" y="12" width="39.9" height="24" rx="4"/><text x="394" y="28">box</text></g>
+<g class="ty-register"><title>count register: a count register an assignment names</title><rect x="385" y="44" width="120.200005" height="24" rx="4"/><text x="394" y="60">count register</text></g>
+<path d="M314.5 40C349.75 40,349.75 24,385 24"/><path d="M314.5 40C349.75 40,349.75 56,385 56"/><g class="ty-quantity"><title>number: ⟨number⟩, read by `scan_int`</title><rect x="252.70001" y="28" width="61.800003" height="24" rx="4"/><text x="261.7" y="44">number</text></g>
+<g class="ty-register"><title>dimen register: a dimen register an assignment names</title><rect x="473.5" y="76" width="120.200005" height="24" rx="4"/><text x="482.5" y="92">dimen register</text></g>
+<path d="M439.5 88C456.5 88,456.5 88,473.5 88"/><g class="ty-quantity"><title>dimen: ⟨dimen⟩, read by `scan_dimen`</title><rect x="385" y="76" width="54.5" height="24" rx="4"/><text x="394" y="92">dimen</text></g>
+<g class="ty-register"><title>skip register: a skip register an assignment names</title><rect x="385" y="108" width="112.9" height="24" rx="4"/><text x="394" y="124">skip register</text></g>
+<path d="M299.90002 104C342.45 104,342.45 88,385 88"/><path d="M299.90002 104C342.45 104,342.45 120,385 120"/><g class="ty-quantity"><title>glue: ⟨glue⟩, a dimen with optional stretch and shrink</title><rect x="252.70001" y="92" width="47.2" height="24" rx="4"/><text x="261.7" y="108">glue</text></g>
+<g class="ty-register"><title>muskip register: a muskip register an assignment names</title><rect x="385" y="140" width="127.5" height="24" rx="4"/><text x="394" y="156">muskip register</text></g>
+<path d="M314.5 152C349.75 152,349.75 152,385 152"/><g class="ty-quantity"><title>muglue: ⟨mudimen⟩ or ⟨muglue⟩</title><rect x="252.70001" y="140" width="61.800003" height="24" rx="4"/><text x="261.7" y="156">muglue</text></g>
+<path d="M160.3 96C206.5 96,206.5 40,252.70001 40"/><path d="M160.3 96C206.5 96,206.5 104,252.70001 104"/><path d="M160.3 96C206.5 96,206.5 152,252.70001 152"/><g class="ty-quantity"><title>quantity: a number, dimen, glue or muglue</title><rect x="83.9" y="84" width="76.4" height="24" rx="4"/><text x="92.9" y="100">quantity</text></g>
+<g class="ty-expl3"><title>str variable: a string or comma list, which expl3 keeps as token lists</title><rect x="385" y="172" width="105.600006" height="24" rx="4"/><text x="394" y="188">str variable</text></g>
+<g class="ty-expl3"><title>clist variable: a string or comma list, which expl3 keeps as token lists</title><rect x="385" y="204" width="120.200005" height="24" rx="4"/><text x="394" y="220">clist variable</text></g>
+<path d="M351 200C368 200,368 184,385 184"/><path d="M351 200C368 200,368 216,385 216"/><g class="ty-expl3"><title>tl variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)</title><rect x="252.70001" y="188" width="98.3" height="24" rx="4"/><text x="261.7" y="204">tl variable</text></g>
+<g class="ty-cs"><title>conditional: a conditional `\newif` defines, `\if⟨name⟩`</title><rect x="252.70001" y="236" width="98.3" height="24" rx="4"/><text x="261.7" y="252">conditional</text></g>
+<g class="ty-expl3"><title>seq variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)
+prop variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)
+fp variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)
+bool variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)
+regex variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)
+coffin variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)
+flag variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)
+intarray variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)
+cctab variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)</title><rect x="252.70001" y="268" width="368.40002" height="81" rx="4"/><text x="261.7" y="284">seq variable · prop variable · fp variable</text><text x="261.7" y="303">bool variable · regex variable · coffin variable</text><text x="261.7" y="322">flag variable · intarray variable</text><text x="261.7" y="341">cctab variable</text></g>
+<path d="M218.70001 254.25C235.70001 254.25,235.70001 200,252.70001 200"/><path d="M218.70001 254.25C235.70001 254.25,235.70001 248,252.70001 248"/><path d="M218.70001 254.25C235.70001 254.25,235.70001 308.5,252.70001 308.5"/><g class="ty-cs"><title>control sequence: a control sequence an assignment defines</title><rect x="83.9" y="242.25" width="134.8" height="24" rx="4"/><text x="92.9" y="258.25">control sequence</text></g>
+<g class="ty-key"><title>label: a label a command defines or references
+citation key: a bibliography entry's key
+option key: an option or key a key list names
+pgf key: a key pgfkeys stores under its family's path
+environment name: an environment's name
+declared key: a key a document command declares and others read by its name
+index entry: a term an index or glossary program sorts
+color name: a color's name, which a `\csname` forms for its definition
+code language: a programming language a code listing highlights</title><rect x="473.5" y="357" width="346.5" height="62" rx="4"/><text x="482.5" y="373">label · citation key · option key · pgf key</text><text x="482.5" y="392">environment name · declared key · index entry</text><text x="482.5" y="411">color name · code language</text></g>
+<path d="M424.9 388C449.2 388,449.2 388,473.5 388"/><g class="ty-key"><title>key: a key of no known kind</title><rect x="385" y="376" width="39.9" height="24" rx="4"/><text x="394" y="392">key</text></g>
+<g class="ty-file"><title>TeX file (.tex): a file read as TeX source
+package (.sty): a package
+class (.cls): a document class
+bibliography database (.bib): a BibTeX database
+bibliography style (.bst): a BibTeX style
+biblatex bibliography style (.bbx): a biblatex bibliography style
+biblatex citation style (.cbx): a biblatex citation style
+theme (.sty): a package the code names by a prefix around the text
+graphic file: a figure, its extension decided by the run</title><rect x="473.5" y="427" width="361.1" height="119" rx="4"/><text x="482.5" y="443">TeX file (.tex) · package (.sty) · class (.cls)</text><text x="482.5" y="462">bibliography database (.bib)</text><text x="482.5" y="481">bibliography style (.bst)</text><text x="482.5" y="500">biblatex bibliography style (.bbx)</text><text x="482.5" y="519">biblatex citation style (.cbx) · theme (.sty)</text><text x="482.5" y="538">graphic file</text></g>
+<path d="M432.2 486.5C452.85 486.5,452.85 486.5,473.5 486.5"/><g class="ty-file"><title>file: a file of no known kind</title><rect x="385" y="474.5" width="47.2" height="24" rx="4"/><text x="394" y="490.5">file</text></g>
+<g class="ty-register"><title>counter: the name of a LaTeX counter, `c@⟨counter⟩`
+dimen name: the name of a register of that kind a `\csname` forms
+skip name: the name of a register of that kind a `\csname` forms
+muskip name: the name of a register of that kind a `\csname` forms
+toks name: the name of a register of that kind a `\csname` forms
+attribute name: the name of a register of that kind a `\csname` forms
+box name: the name of a register of that kind a `\csname` forms
+read name: the name of a register of that kind a `\csname` forms
+write name: the name of a register of that kind a `\csname` forms</title><rect x="385" y="554" width="375.7" height="62" rx="4"/><text x="394" y="570">counter · dimen name · skip name · muskip name</text><text x="394" y="589">toks name · attribute name · box name · read name</text><text x="394" y="608">write name</text></g>
+<path d="M299.90002 486.5C342.45 486.5,342.45 388,385 388"/><path d="M299.90002 486.5C342.45 486.5,342.45 486.5,385 486.5"/><path d="M299.90002 486.5C342.45 486.5,342.45 585,385 585"/><g class="ty-text"><title>name: characters forming a name</title><rect x="252.70001" y="474.5" width="47.2" height="24" rx="4"/><text x="261.7" y="490.5">name</text></g>
+<g class="ty-text"><title>date, at least: a release date a body compares with the one a file provides, read as a number
+definition body: a definition's replacement text, code
+overlay specification: text a command reads between `&lt;` and `&gt;`, beamer's overlay specification</title><rect x="252.70001" y="624" width="251.6" height="43" rx="4"/><text x="261.7" y="640">date, at least · definition body</text><text x="261.7" y="659">overlay specification</text></g>
+<path d="M131.1 566C191.90001 566,191.90001 486.5,252.70001 486.5"/><path d="M131.1 566C191.90001 566,191.90001 645.5,252.70001 645.5"/><g class="ty-text"><title>text: balanced text of any kind</title><rect x="83.9" y="554" width="47.2" height="24" rx="4"/><text x="92.9" y="570">text</text></g>
+<g class="ty-register"><title>register: a register of a kind the text does not fix, what a body assigns `#1` to
+toks register: the other registers an assignment names
+attribute register: the other registers an assignment names
+box register: the other registers an assignment names
+read register: the other registers an assignment names
+write register: the other registers an assignment names</title><rect x="83.9" y="675" width="346.5" height="43" rx="4"/><text x="92.9" y="691">register · toks register · attribute register</text><text x="92.9" y="710">box register · read register · write register</text></g>
+<g class="ty-key"><title>options: the key list a load takes in its optional argument</title><rect x="83.9" y="726" width="69.100006" height="24" rx="4"/><text x="92.9" y="742">options</text></g>
+<path d="M49.9 417C66.9 417,66.9 96,83.9 96"/><path d="M49.9 417C66.9 417,66.9 254.25,83.9 254.25"/><path d="M49.9 417C66.9 417,66.9 566,83.9 566"/><path d="M49.9 417C66.9 417,66.9 696.5,83.9 696.5"/><path d="M49.9 417C66.9 417,66.9 738,83.9 738"/><g class="ty-top"><title>any: no information, the join of unrelated types</title><rect x="10" y="405" width="39.9" height="24" rx="4"/><text x="19" y="421">any</text></g>
+</svg>

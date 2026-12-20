@@ -79,12 +79,13 @@ Other options:
 | Right, Enter | the next step, into a call |
 | Left | the step before |
 | `o`, `u` | over the call, out of it |
+| `i` | into the kernel and package steps a step stands for, and back |
 | Down, Up | the next line, the line before |
 | `g` | a line by its number |
 | `/`, then `f` and `F` | a command by its name, then the next and the previous one |
 | `?`, `q` | all keys, quit |
 
-`--lines`, `--from` and `--to` set the part to step through. `--include-internal` steps into packages, classes and the kernel too. With keys from a pipe, the steps are printed one by one instead.
+`--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere. With keys from a pipe, the steps are printed one by one instead.
 
 #### The state at each step
 
