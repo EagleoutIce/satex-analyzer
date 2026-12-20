@@ -822,10 +822,25 @@ fn uncited_entry(report: &mut Report) {
     if all || dbs.is_empty() {
         return;
     }
+    // a cited entry's `crossref` and `xdata` parents are read with it, and so are theirs: deleting one breaks the child
+    let mut parents: BTreeSet<&str> = BTreeSet::new();
+    loop {
+        let before = parents.len();
+        for e in dbs.iter().flat_map(|db| &db.entries) {
+            if keys.contains(e.key.as_str()) || parents.contains(e.key.as_str()) {
+                let named = ["crossref", "xdata"].into_iter().filter_map(|f| field(e, f));
+                parents.extend(named.flat_map(|v| v.split(',')).map(str::trim).filter(|k| !k.is_empty()));
+            }
+        }
+        if parents.len() == before {
+            break;
+        }
+    }
     // One finding per database: its entries all stand at the one load, where a site keeps one finding.
     for db in dbs {
         let Some(load) = at_load(loads, &db.path) else { continue };
-        let uncited: Vec<_> = db.entries.iter().filter(|e| !keys.contains(e.key.as_str())).collect();
+        let uncited: Vec<_> =
+            db.entries.iter().filter(|e| !keys.contains(e.key.as_str()) && !parents.contains(e.key.as_str())).collect();
         let Some(first) = uncited.first() else { continue };
         let editable = sources.editable(analysis, &db.path);
         let edits: Option<Vec<Edit>> = (uncited.iter())

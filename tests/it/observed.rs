@@ -184,6 +184,26 @@ fn an_unreadable_database_keeps_citations_unjudged() {
     cleanup("nodb");
 }
 
+/// Intuition: BibTeX reads a cited entry's `crossref` parent with it, so the parent is no unused entry, and deleting
+/// it breaks the child. An entry nothing reaches is still reported.
+#[test]
+fn a_crossref_parent_of_a_cited_entry_is_cited() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_in(
+        "bibxref",
+        "\\documentclass{article}\n\\begin{document}\n\\cite{paper}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}",
+        &[(
+            "refs.bib",
+            "@inproceedings{paper, author = {A. B}, title = {T}, crossref = {proc}}\n\n@proceedings{proc, title = {Proc}, year = 2020, booktitle = {Proc}}\n\n@misc{spare, title = {Never cited}}\n",
+        )],
+    );
+    let uncited = findings(&analysis, "uncited-bibliography-entry").into_iter().map(|(m, _)| m).collect::<Vec<_>>();
+    assert_eq!(uncited.len(), 1, "{uncited:?}");
+    assert!(uncited[0].contains("`spare`") && !uncited[0].contains("`proc`"), "{uncited:?}");
+}
+
 /// The databases against the style: a file loaded twice, one work under two keys in two
 /// files, a cited entry lacking a field its type requires, a constant neither an `@string`
 /// nor the style (plain.bst's `jul`, `cacm`) defines, the entries never cited.
