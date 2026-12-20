@@ -673,7 +673,7 @@ impl CodeTable {
 
 /// The primitives whose text goes to the PDF writer: pdfTeX's `\pdfliteral`
 /// and `\pdfobj` (pdfTeX manual, "PDF objects", "Literals"), LuaTeX's
-/// `\pdfextension` (LuaTeX manual, "PDF extensions") and `\special`, which
+/// `\pdfextension` (LuaTeX manual § 3.2.2) and `\special`, which
 /// dvipdfmx and XeTeX read as `pdf:` commands (dvipdfmx manual, "PDF
 /// specials").
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
@@ -992,23 +992,37 @@ pub fn category(p: Primitive) -> &'static str {
     }
 }
 
-/// Where a command is documented, by where it comes from: an engine
-/// primitive lives in tex.web, an eTeX extension in the eTeX manual, expl3
-/// names in interface3, and the LaTeX commands satex models in source2e.
-pub fn reference(p: Primitive) -> &'static str {
-    use Primitive as P;
-    match p {
-        // `\ifx` compares meanings, which is the chapter that defines them.
-        P::If(Cond::IfX) => "The TeXbook, chapter 20",
-        P::Lua(_) => "The LuaTeX reference manual",
-        P::Expr(_)
-        | P::Reinject
-        | P::Expanded
-        | P::Unless
-        | P::Prefix(Prefix::Protected)
-        | P::If(Cond::Defined | Cond::Csname) => "The eTeX manual",
-        P::Docstrip(_) => "The docstrip manual",
-        _ => "tex.web",
+pub const TEX: &str = "tex.web";
+pub const ETEX: &str = "The eTeX manual";
+pub const PDFTEX: &str = "The pdfTeX manual";
+pub const XETEX: &str = "The XeTeX reference";
+pub const LUATEX: &str = "The LuaTeX reference manual";
+pub const DOCSTRIP: &str = "The docstrip manual";
+
+/// The manual of a command satex models with a primitive of its own, where that is not the LaTeX sources.
+pub fn reference(p: Primitive) -> Option<&'static str> {
+    matches!(p, Primitive::Docstrip(_)).then_some(DOCSTRIP)
+}
+
+/// The manual of the primitive `name` under `engine`: Knuth's TeX or eTeX where it is theirs, else that engine's own,
+/// which describes what it took over from another.
+pub fn manual(name: &str, engine: Engine) -> &'static str {
+    match engine {
+        _ if ETEX_PRIMITIVES.contains(&name) => ETEX,
+        _ if primitive_names(Engine::Tex).contains_key(name) => TEX,
+        Engine::XeTeX => XETEX,
+        Engine::LuaTeX => LUATEX,
+        _ => PDFTEX,
+    }
+}
+
+/// The primitive `name` stands for: itself, or the one a `\let` copy has the meaning of. `None` for a command that is
+/// no engine's.
+pub fn primitive_of(name: &str, p: Primitive, engine: Engine) -> Option<&'static str> {
+    let names = primitive_names(engine);
+    match names.get_key_value(name) {
+        Some((own, q)) if *q == p => Some(own),
+        _ => names.iter().filter(|(_, q)| **q == p).map(|(n, _)| n.as_str()).min(),
     }
 }
 
@@ -1064,7 +1078,7 @@ pub fn gullet(p: Primitive) -> bool {
 /// models: the kernel is free to redefine the former, as latex.ltx does
 /// `\end`, and satex must not put it back.
 pub fn engine_primitive(p: Primitive) -> bool {
-    matches!(reference(p), "tex.web" | "The TeXbook, chapter 20" | "The eTeX manual" | "The LuaTeX reference manual")
+    reference(p).is_none()
 }
 
 pub fn expandable(p: Primitive) -> bool {

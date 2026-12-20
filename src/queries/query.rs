@@ -316,34 +316,34 @@ pub enum Query {
 }
 
 impl Query {
-    /// Sorted by name: `--list`, the wiki and the playground show this order.
+    /// By [`Query::group`]: `--list`, the wiki and the playground show this order.
     pub const ALL: [(&'static str, Query); 26] = [
-        ("calls", Query::Calls),
-        ("catcodes", Query::Catcodes),
         ("definitions", Query::Definitions),
-        ("dependencies", Query::Dependencies),
-        ("dependency-graph", Query::DependencyGraph),
-        ("diagnostics", Query::Diagnostics),
-        ("distribution", Query::Distribution),
-        ("expansions", Query::Expansions),
-        ("exports", Query::Exports),
-        ("files", Query::Files),
-        ("gaps", Query::Gaps),
         ("letters", Query::Letters),
-        ("library", Query::Library),
-        ("occurrences", Query::Occurrences),
         ("options", Query::Options),
         ("pgfkeys", Query::Pgfkeys),
-        ("plugins", Query::Plugins),
-        ("previews", Query::Previews),
-        ("produces", Query::Produces),
-        ("project", Query::Project),
+        ("exports", Query::Exports),
+        ("library", Query::Library),
+        ("trace", Query::Trace),
+        ("expansions", Query::Expansions),
+        ("calls", Query::Calls),
         ("recursion", Query::Recursion),
         ("side-effects", Query::SideEffects),
-        ("tagging", Query::Tagging),
-        ("trace", Query::Trace),
-        ("type-plugins", Query::TypePlugins),
+        ("catcodes", Query::Catcodes),
+        ("occurrences", Query::Occurrences),
+        ("produces", Query::Produces),
+        ("files", Query::Files),
+        ("dependencies", Query::Dependencies),
+        ("dependency-graph", Query::DependencyGraph),
+        ("project", Query::Project),
+        ("distribution", Query::Distribution),
         ("typeset", Query::Typeset),
+        ("previews", Query::Previews),
+        ("tagging", Query::Tagging),
+        ("diagnostics", Query::Diagnostics),
+        ("gaps", Query::Gaps),
+        ("plugins", Query::Plugins),
+        ("type-plugins", Query::TypePlugins),
     ];
 
     pub fn parse(name: &str) -> Option<Query> {
@@ -352,6 +352,28 @@ impl Query {
 
     pub fn name(self) -> &'static str {
         Self::ALL.iter().find(|(_, q)| *q == self).map(|(n, _)| *n).unwrap_or("query")
+    }
+
+    /// What the query is asked for, the heading it stands under in `--list` and the wiki.
+    pub fn group(self) -> &'static str {
+        match self {
+            Query::Definitions | Query::Letters | Query::Options | Query::Pgfkeys | Query::Exports | Query::Library => {
+                "Names"
+            }
+            Query::Trace
+            | Query::Expansions
+            | Query::Calls
+            | Query::Recursion
+            | Query::SideEffects
+            | Query::Catcodes
+            | Query::Occurrences
+            | Query::Produces => "What the run did",
+            Query::Files | Query::Dependencies | Query::DependencyGraph | Query::Project | Query::Distribution => {
+                "Files and setup"
+            }
+            Query::Typeset | Query::Previews | Query::Tagging => "The typeset result",
+            Query::Diagnostics | Query::Gaps | Query::Plugins | Query::TypePlugins => "What SaTeX itself decided",
+        }
     }
 
     /// The satex release that first had the query.
@@ -5905,6 +5927,7 @@ fn class_or_package(analysis: &Analysis, package: Option<Sym>, file: FileId) -> 
     }
 }
 
+/// The manual that documents `sym`, and its page. `file` is where it is defined, when the run saw that.
 fn documentation(
     analysis: &Analysis,
     sym: crate::engine::tex::Sym,
@@ -5912,29 +5935,103 @@ fn documentation(
     is_class: bool,
     meaning: &Meaning,
     kernel: bool,
+    file: Option<crate::engine::tex::FileId>,
 ) -> Option<(String, String)> {
     let name = analysis.interner.name(sym);
-    if name.contains(':') {
-        return Some(("interface3".into(), texdoc("interface3")));
-    }
+    let path = file.and_then(|f| analysis.files.get(usize::from(f))).map(|f| f.path.as_str());
     if let Some(pkg) = package {
         let what = if is_class { "class" } else { "package" };
-        return Some((format!("{what} {pkg}"), format!("https://ctan.org/pkg/{pkg}")));
+        return Some((format!("{what} {pkg}"), ctan(analysis, pkg, path)));
     }
-    if let Meaning::Primitive(p) = meaning {
-        let source = crate::engine::builtins::reference(*p);
-        // Every TeX primitive is named in lowercase (The TeXbook, chapter 3),
-        // so a mixed-case name is a kernel command satex happens to model
-        // with a primitive, and tex.web has no entry to point at.
-        if source == "tex.web" && name.chars().any(char::is_uppercase) {
-            return Some(("The LaTeX2e sources, source2e".into(), texdoc("source2e")));
+    let source2e = || ("The LaTeX2e sources, source2e".to_string(), texdoc("source2e"));
+    let engine = analysis.plugins.engine;
+    // the kernel's `\let\MessageBreak\relax` is the kernel's command, not the primitive
+    let renamed = kernel
+        && analysis.kernel_sites.contains_key(&sym)
+        && !crate::engine::builtins::primitive_names(engine).contains_key(name);
+    if let Meaning::Primitive(p) = meaning
+        && !renamed
+    {
+        let Some(primitive) = crate::engine::builtins::primitive_of(name, *p, engine) else {
+            // a kernel or docstrip command satex models with a primitive of its own
+            return Some(match crate::engine::builtins::reference(*p) {
+                Some(manual) => (manual.to_string(), reference_link(manual, name)),
+                None => source2e(),
+            });
+        };
+        let manual = crate::engine::builtins::manual(primitive, engine);
+        return Some((manual.to_string(), reference_link(manual, primitive)));
+    }
+    if !kernel {
+        return None;
+    }
+    // expl3's public names, its private ones (`__`), and the switches its code defines
+    let home = analysis.kernel_sites.get(&sym).and_then(|s| analysis.files.get(usize::from(s.file)));
+    let expl3 = home.is_some_and(|f| f.path.contains("expl3"));
+    if name.contains("__") && name.contains(':') {
+        return Some(("source3".into(), texdoc("source3")));
+    }
+    if name.contains(':') || expl3 {
+        return Some(("interface3".into(), texdoc("interface3")));
+    }
+    Some(match guides(analysis).get(name) {
+        Some(guide) => (guide.clone(), texdoc(guide)),
+        None => source2e(),
+    })
+}
+
+/// The LaTeX guide that declares each kernel command, from the guides the installation holds: a `decl` block of
+/// `usrguide`, `clsguide` and the others, a `function` block of a kernel module with a manual of its own (`lthooks`).
+fn guides(analysis: &Analysis) -> &'static HashMap<String, String> {
+    static GUIDES: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
+    GUIDES.get_or_init(|| {
+        let mut found = HashMap::default();
+        for root in &analysis.distribution.roots {
+            let doc = root.join("doc/latex/base");
+            let files = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            let mut all: Vec<std::path::PathBuf> = files(&doc);
+            all.extend::<Vec<_>>(files(&root.join("source/latex/base")));
+            all.sort();
+            for file in all {
+                let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+                let (guide, block) = match file.extension().and_then(|e| e.to_str()) {
+                    Some("tex") if stem.ends_with("guide") => (stem.to_string(), "decl"),
+                    Some("dtx") if doc.join(format!("{stem}-doc.pdf")).exists() => (format!("{stem}-doc"), "function"),
+                    _ => continue,
+                };
+                let Ok(text) = std::fs::read(&file) else { continue };
+                let text = String::from_utf8_lossy(&text);
+                for part in text.split(&format!("\\begin{{{block}}}")).skip(1) {
+                    // a `function` block names its commands in its argument, a `decl` block in its body
+                    let end = if block == "decl" { "\\end{decl}" } else { "}" };
+                    for word in part.split(end).next().unwrap_or_default().split('\\').skip(1) {
+                        let name: String = word.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '@').collect();
+                        if name.chars().any(char::is_uppercase) {
+                            found.entry(name).or_insert_with(|| guide.clone());
+                        }
+                    }
+                }
+            }
         }
-        return Some((source.to_string(), reference_link(source, name)));
-    }
-    if kernel {
-        return Some(("The LaTeX2e sources, source2e".into(), texdoc("source2e")));
-    }
-    None
+        found
+    })
+}
+
+/// The CTAN page of a package or class: its own where the file has a manual of its own (`array` in `tools/`), else that
+/// of the package it belongs to (`scrkbase` in `koma-script/`, `pgfsys` below `pgf/`). Without the manuals, a folder
+/// that holds no package of its name is taken for a bundle of packages with a page each.
+pub(crate) fn ctan(analysis: &Analysis, name: &str, path: Option<&str>) -> String {
+    let owner = path.and_then(|p| {
+        let whole = analysis.settings.depp.package_of(p)?;
+        let dir = Path::new(p).parent()?;
+        let manuals = std::path::PathBuf::from(dir.to_str()?.replacen("/tex/", "/doc/", 1));
+        let own = match manuals.is_dir() {
+            true => manuals.join(format!("{name}.pdf")).exists(),
+            false => dir.ends_with(&whole) && !["sty", "cls"].iter().any(|e| dir.join(format!("{whole}.{e}")).exists()),
+        };
+        (!own).then_some(whole)
+    });
+    format!("https://ctan.org/pkg/{}", owner.as_deref().unwrap_or(name))
 }
 
 /// One line per primitive and documented kernel command: what it is for.
@@ -5972,17 +6069,14 @@ fn document(
     record: &mut Record,
     analysis: &Analysis,
     sym: crate::engine::tex::Sym,
-    package: Option<&str>,
-    is_class: bool,
     meaning: &Meaning,
-    kernel: bool,
+    found: Option<(String, String)>,
 ) {
-    if let Some((doc, link)) = documentation(analysis, sym, package, is_class, meaning, kernel) {
-        record.insert("documentation".into(), json!(doc));
-        record.insert("reference".into(), json!(link));
-        if let Some(text) = describe_meaning(analysis, analysis.interner.name(sym), meaning) {
-            record.insert("does".into(), json!(text));
-        }
+    let Some((doc, link)) = found else { return };
+    record.insert("documentation".into(), json!(doc));
+    record.insert("reference".into(), json!(link));
+    if let Some(text) = describe_meaning(analysis, analysis.interner.name(sym), meaning) {
+        record.insert("does".into(), json!(text));
     }
 }
 
@@ -5991,19 +6085,26 @@ pub fn texdoc(name: &str) -> String {
     format!("https://texdoc.org/serve/{name}/0")
 }
 
-/// The page that documents a reference satex names, with the anchor for this
-/// command where the source has one per control sequence.
-fn reference_link(source: &str, name: &str) -> String {
-    match source {
-        // The TeX reference manual gives every primitive its own anchor.
-        "tex.web" => format!("https://www.tug.org/utilities/plain/cseq.html#{name}-rp"),
-        "The TeXbook, chapter 20" => "https://www.tug.org/texbook.html".into(),
-        "The eTeX manual" => texdoc("etex_man"),
-        "interface3" => texdoc("interface3"),
-        "The keyval and l3keys documentation" => texdoc("keyval"),
-        "The LuaTeX reference manual" => texdoc("luatex"),
-        "The docstrip manual" => texdoc("docstrip"),
-        _ => texdoc("source2e"),
+/// The page of `manual` that documents `name`, with an anchor where it has one per command.
+fn reference_link(manual: &str, name: &str) -> String {
+    use crate::engine::builtins as b;
+    match manual {
+        // The TeX reference manual gives every primitive its own anchor, the symbols one with their meaning.
+        b::TEX => {
+            let anchor = match name {
+                " " => "%5C]%20(control%20space)",
+                "/" => "/%20(italic%20correction)",
+                "-" => "-%20(discretionary%20hyphen)",
+                name => name,
+            };
+            format!("https://www.tug.org/utilities/plain/cseq.html#{anchor}-rp")
+        }
+        b::ETEX => texdoc("etex_man"),
+        b::PDFTEX => texdoc("pdftex"),
+        b::XETEX => texdoc("xetex-reference"),
+        b::LUATEX => texdoc("luatex"),
+        b::DOCSTRIP => texdoc("docstrip"),
+        other => unreachable!("a manual without a page: {other}"),
     }
 }
 
@@ -6209,8 +6310,11 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
     // A class is loaded the same way a package is (`def.package` names
     // either), but reads oddly as "package article" for a `\documentclass`;
     // the file it came from says which it really is.
-    let kind = class_or_package(analysis, def.package, def.span.file);
-    record.insert(kind.into(), symbol(analysis, def.package));
+    // What the format's file defines is the format's, whatever was being loaded when the run saw it.
+    let kernel = is_kernel_file(analysis, def.span.file);
+    let package = def.package.filter(|_| !kernel);
+    let kind = class_or_package(analysis, package, def.span.file);
+    record.insert(kind.into(), if kernel { json!("kernel") } else { symbol(analysis, package) });
     record.insert("arity".into(), json!(def.arity()));
     insert_call_shape(&mut record, analysis, def.name, def.mac.as_deref(), window.view(), true);
     record.insert("certain".into(), json!(def.certain));
@@ -6235,9 +6339,10 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
         insert_expands(&mut record, analysis, def.name, mac);
         insert_creates(&mut record, analysis, def.name);
     }
-    let package_name = def.package.map(|p| analysis.interner.name(p));
-    let kernel = is_kernel_file(analysis, def.span.file);
-    document(&mut record, analysis, def.name, package_name, kind == "class", &analysis.env.meaning(def.name), kernel);
+    let package_name = package.map(|p| analysis.interner.name(p));
+    let (name, meaning, file) = (def.name, analysis.env.meaning(def.name), Some(def.span.file));
+    let found = documentation(analysis, name, package_name, kind == "class", &meaning, kernel, file);
+    document(&mut record, analysis, name, &meaning, found);
     insert_said(&mut record, analysis, def);
     record
 }
@@ -6507,7 +6612,10 @@ fn record_for_meaning(analysis: &Analysis, sym: Sym, window: Window, meaning: Me
         insert_expands(&mut record, analysis, sym, mac);
         insert_creates(&mut record, analysis, sym);
     }
-    document(&mut record, analysis, sym, None, false, &meaning, true);
+    // a macro the document made in the kernel's place is not the kernel's
+    let kernel = meaning.as_macro().is_none() || analysis.kernel.as_ref().is_some_and(|k| k.meaning(sym) == meaning);
+    let found = documentation(analysis, sym, None, false, &meaning, kernel, None);
+    document(&mut record, analysis, sym, &meaning, found);
     Some(record)
 }
 

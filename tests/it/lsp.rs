@@ -1826,6 +1826,23 @@ fn citation_keys_come_from_the_databases() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Which argument names an entry is what the command does with it, not its name: natbib's `\citep`, never called yet,
+/// completes the keys, and `\citestyle`, which names a style, does not. Any defined name with "cite" in it did.
+#[test]
+fn a_style_command_named_after_citing_completes_no_keys() {
+    if !crate::support::installed_file_has("natbib.sty", "") {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{natbib}\n\\begin{document}\n\\citep{}\n\\citestyle{}\n\\bibliography{refs}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("citestyle", text);
+    std::fs::write(dir.join("refs.bib"), "@article{knuth84, author = {Donald E. Knuth}, title = {T}, year = 1984}\n")
+        .unwrap();
+    assert!(labels(&complete(&mut server, &uri, 3, 7)).contains(&"knuth84"));
+    assert!(!labels(&complete(&mut server, &uri, 4, 11)).contains(&"knuth84"));
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What an argument is comes with the command ([`satex::analysis::roles`]): a
 /// wrapper that hands its first argument to `\ref` behind a prefix
 /// completes labels there, without the prefix, and not in its second.
@@ -2087,7 +2104,7 @@ fn packages_complete_with_their_version_and_documentation() {
     let date =
         source.split("\\ProvidesPackage{amsmath}[").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("?");
     assert!(amsmath["detail"].as_str().is_some_and(|d| d.contains(date)), "{amsmath}");
-    assert!(amsmath["documentation"].to_string().contains("texdoc.org/pkg/amsmath"), "{amsmath}");
+    assert!(amsmath["documentation"].to_string().contains("ctan.org/pkg/amsmath"), "{amsmath}");
     assert!(!amsmath["detail"].to_string().contains("needs"), "{amsmath}");
     // fontspec says it "requires either XeTeX or LuaTeX": under pdfTeX it says so, and comes last
     // among the names that start with what was typed
@@ -7020,6 +7037,39 @@ fn overlay_hover_lists_the_slides_material_shows_on() {
     let steps = labels(&complete(&mut server, &uri, 12, col(SLIDES, 12, "<+->", 1))).join(" ");
     assert_eq!(steps, "1 1- 2 2-");
     // `<` that is no overlay: math
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The text's own look is no proof of a call: a heading in a skipped arm or in a listing, an image there, and a length
+/// the run set as words are text. Pins "Move section down" that swapped with a `\section` inside `\iffalse`, the image
+/// dialog on a figure in a listing, and the unit converter on "(5in)".
+#[test]
+fn widgets_open_only_on_what_ran() {
+    let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\section{One}\n(5in) wide.\n\\iffalse\n\\section{Off}\n\\includegraphics{example-image-a}\n\\fi\n\\section{Two}\n\\includegraphics{example-image-a}\n\\hspace{3cm}\n\\begin{verbatim}\n\\section{Verb}\n\\includegraphics{example-image-a}\n\\end{verbatim}\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("widgetsran", text, &[]);
+    let line = |what: &str, from: usize| from + text.lines().skip(from).position(|l| l.contains(what)).expect("a line");
+    let (two, shown) = (line("{Two}", 0), line("\\includegraphics", line("{Two}", 0)));
+    let acts = |server: &mut _, l: usize| at(server, &uri, "textDocument/codeAction", l as u32, 2).to_string();
+    let first = at(&mut server, &uri, "textDocument/codeAction", 3, 2);
+    let down = (first.as_array().unwrap().iter()).find(|a| a["title"] == "Move section down").expect("a move").clone();
+    let out = applied(text, &uri, &down["edit"], &[]);
+    assert!(out.find("{Two}") < out.find("{One}") && out.find("{One}") < out.find("{Off}"), "{out}");
+    assert!(!acts(&mut server, line("{Off}", 0)).contains("Move section"), "a skipped heading");
+    assert!(!acts(&mut server, line("{Verb}", 0)).contains("Move section"), "a listed heading");
+    assert!(acts(&mut server, two).contains("Move section up"));
+    let id = server.request("textDocument/codeLens", json!({ "textDocument": { "uri": uri } }));
+    let lenses = server.response(id)["result"].clone();
+    let figures: Vec<u64> = (lenses.as_array().unwrap().iter())
+        .filter_map(|l| l["range"]["start"]["line"].as_u64())
+        .filter(|l| text.lines().nth(*l as usize).is_some_and(|t| t.contains("includegraphics")))
+        .collect();
+    assert_eq!(figures, [shown as u64], "{lenses}");
+    let converter = |server: &mut _, l: usize, c: u32| {
+        at(server, &uri, "satex/view", l as u32, c).to_string().contains("\"converter\"")
+    };
+    assert!(converter(&mut server, line("hspace", 0), 10), "a length the run read");
+    assert!(!converter(&mut server, 4, 3), "a length in words");
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }

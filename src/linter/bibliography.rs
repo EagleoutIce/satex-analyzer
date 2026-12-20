@@ -48,7 +48,7 @@ and BibTeX stops with `I found no \\bibdata command`.
 The quick fix names the `.bib` files beside the main file: with biblatex
 `\\addbibresource` in the preamble and `\\printbibliography` at the end,
 else `\\bibliographystyle{plain}` and `\\bibliography` at the end.",
-        references: &[Ref { source: Source::Bibtex, at: "Using BibTeX" }],
+        references: &[],
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: missing_bibliography,
@@ -65,7 +65,7 @@ every citation resolves to the later one.  Two `.bib` entries with one key make
 BibTeX stop with `Repeated entry`.
 
 Fix by renaming or deleting one of them.",
-        references: &[Ref { source: Source::Bibtex, at: "Using BibTeX" }],
+        references: &[],
         fixes: &[],
         engines: &[],
         run: duplicate_bibliography_entry,
@@ -82,7 +82,7 @@ database only contributes what is cited, so its entries are not reported.
 `\\nocite{*}` cites everything.
 
 Fix by citing the entry, or by deleting it.",
-        references: &[Ref { source: Source::Bibtex, at: "Using BibTeX" }],
+        references: &[Ref { source: Source::Bibtex, at: "2.1" }],
         fixes: &[],
         engines: &[],
         run: unused_bibitem,
@@ -97,13 +97,13 @@ Fix by citing the entry, or by deleting it.",
 biblatex makes the commands of a BibTeX bibliography raise errors where it has
 its own: the style is its `style` option, not `\\bibliographystyle`, and the
 databases are named in the preamble with `\\addbibresource` and printed with
-`\\printbibliography`, not with `\\bibliography` (biblatex manual, §3.7.1 and
-§3.7.2).  Only a call the run reached and that raised the error is reported.
+`\\printbibliography`, not with `\\bibliography` (biblatex manual, §3.8.1 and
+§3.8.2).  Only a call the run reached and that raised the error is reported.
 
 Fix by deleting `\\bibliographystyle` (choose a style with
 `\\usepackage[style=…]{biblatex}`), and by writing `\\printbibliography` for
 `\\bibliography` with an `\\addbibresource` per database in the preamble.",
-        references: &[Ref { source: Source::Biblatex, at: "§3.7" }],
+        references: &[Ref { source: Source::Biblatex, at: "§3.8" }],
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: bibtex_command_under_biblatex,
@@ -206,7 +206,7 @@ fn bibliography(analysis: &Analysis) -> Bibliography {
     Bibliography { declared, complete }
 }
 
-/// `\nocite{*}` cites every entry (btxdoc, "Using BibTeX").
+/// `\nocite{*}` cites every entry (btxdoc § 2.1).
 const EVERY_ENTRY: &str = "*";
 
 fn undefined_citation(report: &mut Report) {

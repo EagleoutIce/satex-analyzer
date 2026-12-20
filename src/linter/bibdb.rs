@@ -298,7 +298,7 @@ A `.bib` file named twice (`\\bibliography{a,a}`, `\\addbibresource` twice, or
 every entry as a `Repeated entry`. biber warns about each duplicate key.
 
 Fix by dropping the second load.",
-        references: &[Ref { source: Source::Bibtex, at: "Using BibTeX" }],
+        references: &[],
         fixes: &[Applicability::Safe],
         engines: &[],
         run: duplicate_load,
@@ -315,7 +315,7 @@ keys, in one database or in two. Citing both prints it twice in the bibliography
 
 Fix by merging them: the entry with more fields stays, gains the fields only the
 other has, and the citations of the other key cite the kept one.",
-        references: &[Ref { source: Source::Bibtex, at: "Using BibTeX" }],
+        references: &[],
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: duplicate_work,
@@ -341,7 +341,7 @@ biber while the document declares a source map or inheritance rules of its own.
 Only cited entries are checked.
 
 Fix by adding the field.",
-        references: &[Ref { source: Source::Bibtex, at: "Using BibTeX" }, Ref { source: Source::Biblatex, at: "§2.1" }],
+        references: &[Ref { source: Source::Bibtex, at: "3.1" }, Ref { source: Source::Biblatex, at: "§2.1" }],
         fixes: &[],
         engines: &[],
         run: missing_field,
@@ -358,7 +358,7 @@ one the style predefines (`jan`). Any other is undefined: BibTeX warns `I don't
 have a string` and writes nothing for it.
 
 Fix by defining the constant, or by writing the value in braces.",
-        references: &[Ref { source: Source::Bibtex, at: "The database files" }],
+        references: &[Ref { source: Source::Bibtex, at: "2.1" }],
         fixes: &[],
         engines: &[],
         run: undefined_string,
@@ -374,7 +374,7 @@ An entry no `\\cite` names is left out of the bibliography. That is what a share
 database is for, so this is only a note. `\\nocite{*}` cites everything.
 
 Fix by citing the entry, or by deleting it.",
-        references: &[Ref { source: Source::Bibtex, at: "Using BibTeX" }],
+        references: &[Ref { source: Source::Bibtex, at: "2.1" }],
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: uncited_entry,
@@ -398,7 +398,7 @@ Every entry of a loaded database is checked, cited or not. The message names
 the line where the reader gives up, which may be after the slip.
 
 Fix by repairing the entry. The quick fix adds the comma after a lone key.",
-        references: &[Ref { source: Source::Bibtex, at: "The database files" }],
+        references: &[],
         fixes: &[Applicability::Safe],
         engines: &[],
         run: malformed_entry,
@@ -414,9 +414,9 @@ An entry that gives a field twice keeps one of the two. BibTeX reads the first
 and warns `I'm ignoring knuth84's extra \"title\" field`. biber reads the last
 and says nothing. A database moved between the two changes what is printed.
 
-Fix by deleting one. The quick fix deletes the one the document's reader does
-not read, so the output stays as it is.",
-        references: &[Ref { source: Source::Bibtex, at: "The database files" }],
+Fix by deleting one. The quick fix deletes the copy the chosen backend ignores,
+so the output stays the same.",
+        references: &[],
         fixes: &[Applicability::Safe],
         engines: &[],
         run: duplicate_field,

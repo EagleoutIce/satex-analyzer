@@ -121,7 +121,7 @@ fn link_href(link: &str) -> Option<&str> {
 /// - a bare source name with no section at all (only for a name in
 ///   [`Alias`] that is unambiguously a citation on its own, `always: true`):
 ///   `Source: the LuaTeX manual.`
-/// - a section mark with no source name of its own, read as citing
+/// - a section mark with no source name of its own and no other work's name right before it, read as citing
 ///   whichever source was last named, tex.web when none was: `hpack
 ///   (tex.web § 649) and vpack (§ 668)`. A link to anything but tex.web
 ///   names no source.
@@ -307,8 +307,14 @@ fn linkify_prose(text: &str, master: &Regex, aliases: &[Alias], last_url: &mut O
                 out.push_str(m.as_str());
             }
         } else if let Some(bare) = caps.name("bare") {
-            // A `§` with no source named before it is tex.web's.
-            if last_url.as_deref().is_none_or(|u| u == Source::TeXWeb.url()) {
+            // A `§` with no source named before it is tex.web's, whose sections are whole numbers. Right after a word
+            // it is that word's: a work without an alias (`booktabs § 2`, `PDF reference § 8.9`).
+            let before = text[..bare.start()].trim_end();
+            let word = before.rsplit(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
+            let owned = !word.is_empty() && !["and", "or", "see", "in", "of", "by", "to"].contains(&word);
+            if owned || last_url.is_none() && bare.as_str().contains('.') {
+                out.push_str(bare.as_str());
+            } else if last_url.as_deref().is_none_or(|u| u == Source::TeXWeb.url()) {
                 let rendered = tex_web_citation("", bare.as_str());
                 out.push_str(rendered.as_deref().unwrap_or(bare.as_str()));
             } else if let Some(url) = last_url.as_deref().filter(|u| !u.is_empty()) {

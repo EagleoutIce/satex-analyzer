@@ -2782,7 +2782,10 @@ fn files(analysis: &Analysis, kinds: impl Iterator<Item = Exts>, typed: &str) ->
                     let value = [
                         about.as_deref().map(prose),
                         version,
-                        Some(format!("[documentation](https://texdoc.org/pkg/{n})")),
+                        Some(format!(
+                            "[documentation]({})",
+                            crate::queries::query::ctan(analysis, &n, f.path.to_str())
+                        )),
                     ]
                     .into_iter()
                     .flatten()

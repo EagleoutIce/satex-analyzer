@@ -76,7 +76,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     // A package's manual explains code built on a primitive, and the macro the format puts in a
     // primitive's place is no primitive: the engine's manuals document only the primitive itself.
     let primitive = crate::engine::builtins::primitive_names(analysis.plugins.engine).contains_key(name);
-    let docs = analysis.settings.plugins.docs && !primitive;
     let engine = analysis.settings.plugins.docs && primitive && meaning.as_macro().is_none();
     let index = crate::plugins::docs::index(&analysis.settings.docs);
     let look = |file: &Path| if wait { index.lookup_now(file, name) } else { index.lookup(file, name) };
@@ -84,6 +83,17 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     let mut defs: Vec<&Definition> =
         run.defs.get(&sym).into_iter().flatten().map(|&i| &analysis.facts.defs[i]).collect();
     defs.sort_by_key(|d| (d.tag == "alias", d.node));
+    // the document's own definition is not what a manual says of its namesake
+    let own = defs
+        .iter()
+        .filter(|d| d.tag != "alias" && super::query::origin(analysis, d.span.file) == "document")
+        .any(|d| {
+            at.map_or_else(
+                || d.mac.as_ref().is_some_and(|m| meaning.as_macro() == Some(m)),
+                |(path, line)| d.span.line as usize == line && analysis.files[usize::from(d.span.file)].path == path,
+            )
+        });
+    let docs = analysis.settings.plugins.docs && !primitive && !own;
     let file = |f: crate::engine::tex::FileId| analysis.files.get(usize::from(f)).map(|f| PathBuf::from(&f.path));
     // The definers, first first: the format, each package that defines it, then those that only alias it.
     let mut sites: Vec<(PathBuf, String)> = Vec::new();
