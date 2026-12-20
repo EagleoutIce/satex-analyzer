@@ -143,7 +143,7 @@ satexViews.render(view, box, { apply: (edits) => vscode.postMessage({ edits }), 
 }
 
 /** The managers (`satex/view` without a position, each plugin with the `manage` feature) and what each lists. */
-export const MANAGERS: Record<string, string> = { glossary: 'glossary', bibliography: 'bibliography', index: 'index', theorem: 'theorem-like environments', tagging: 'accessibility' };
+export const MANAGERS: Record<string, string> = { glossary: 'glossary', bibliography: 'bibliography', index: 'index', theorem: 'theorem-like environments', tagging: 'accessibility', information: 'document information' };
 
 export async function manage(context: vscode.ExtensionContext, client: LanguageClient | undefined, pick?: string): Promise<void> {
     pick ??= (await vscode.window.showQuickPick(Object.entries(MANAGERS).map(([plugin, label]) => ({ label, plugin })), { placeHolder: 'Manage' }))?.plugin;

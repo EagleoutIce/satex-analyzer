@@ -226,7 +226,8 @@ export class Launcher {
             this.events.failedStart(problem, cap, cap !== 'plain');
         };
         child.on('error', error => end(null, null, error));
-        child.on('exit', (code, signal) => end(code, signal));
+        // `close` comes after the streams are read: on `exit` the last stderr line may still be in flight
+        child.on('close', (code, signal) => end(code, signal));
         return { child, cap };
     }
 }
