@@ -39,8 +39,9 @@ jobs:
       citations: ${{ steps.detect.outputs.citations }}
       tree: ${{ steps.detect.outputs.tree }}
     steps:
-      # A pull request checks out its merge commit, whose first parent is
-      # the base; a push is compared with the commit it replaced.
+      # A pull request checks out its merge commit, whose first parent is the base. A push is compared
+      # with the last commit of its branch that passed: the one it replaced may have failed or been
+      # cancelled, and what that one changed is still untested.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 2
@@ -48,13 +49,16 @@ jobs:
       - id: detect
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
         run: |
           base=
           case "$EVENT" in
             pull_request) base=HEAD^1 ;;
-            push) for i in 1 2 3; do git fetch --depth=1 origin "$BEFORE" && base=$BEFORE && break; sleep 5; done || true ;;
+            push)
+              passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f branch="$GITHUB_REF_NAME" \
+                -f event=push -f status=success -f per_page=1 --jq '.workflow_runs[0].head_sha // empty' || true)
+              echo "last passed: ${passed:-none known, everything runs}" >&2
+              [[ -z "$passed" ]] || for i in 1 2 3; do git fetch --depth=1 origin "$passed" && base=$passed && break; sleep 5; done ;;
           esac
           scripts/ci-changes.sh "$base" > changes
           # A tree a same-repository pull request already passed is not tested again.
@@ -67,7 +71,8 @@ jobs:
           fi
           if (( passed > 0 )); then
             echo "tree $tree already passed" >&2
-            printf 'rust=false\nlinks=false\ncitations=false\n' > changes
+            # its mark stands for the Rust jobs alone (job `passed`)
+            sed -i 's/^rust=.*/rust=false/' changes
           fi
           tee -a "$GITHUB_OUTPUT" < changes
 
@@ -643,11 +648,7 @@ jobs:
       # Links into this repository (a `main` blob link is checked against the checkout, see
       # lychee.toml): every page, offline, in seconds.
       - name: Repository links
-        run: |
-          lychee --config lychee.toml --offline --no-progress \
-            --remap "https://github\.com/EagleoutIce/satex-analyzer/blob/main/([^#]*)(#.*)? file://$PWD/\$1" \
-            --remap "https://eagleoutice\.github\.io/satex-analyzer/wiki/([a-z][a-z-]*)(#.*)? file://$PWD/doc/wiki/\$1.md" \
-            *.md doc/**/*.md
+        run: scripts/links.sh offline
 
       # Web links: a pull request checks the pages it changes, main and a manual run every page.
       # Ten minutes at most: a host that throttles the runner says nothing about the link, so
@@ -658,6 +659,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          shopt -s globstar
           pages=(*.md doc/**/*.md)
           if [[ -n "$BASE" ]]; then
             mapfile -t changed < <(git diff --name-only "$BASE"...HEAD -- '*.md')
@@ -666,11 +668,7 @@ jobs:
           if (( ${#pages[@]} == 0 )); then echo "no page changed"; exit 0; fi
           echo "checking ${#pages[@]} pages"
           status=0
-          timeout -s INT 600 lychee --config lychee.toml --cache --max-cache-age 1d --no-progress \
-            --remap "https://github\.com/EagleoutIce/satex-analyzer/blob/main/([^#]*)(#.*)? file://$PWD/\$1" \
-            --remap "https://eagleoutice\.github\.io/satex-analyzer/wiki/([a-z][a-z-]*)(#.*)? file://$PWD/doc/wiki/\$1.md" \
-            --remap '^https://mirrors\.ctan\.org/(.*)$ https://ctan.net/$1' \
-            "${pages[@]}" || status=$?
+          timeout -s INT 600 scripts/links.sh web "${pages[@]}" || status=$?
           if (( status == 124 )); then echo "::warning::the web link check ran out of its ten minutes: the rest is checked next run"; exit 0; fi
           exit $status
 

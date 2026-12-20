@@ -30,7 +30,7 @@ defaults:
 
 jobs:
   check:
-    name: Lint, compile, package
+    name: Lint, compile, test, package
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -43,6 +43,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run compile
+      - run: npm test
       - run: npx vsce package --no-dependencies --out satex-universal.vsix
 
   # The packaging step on Windows without the release builds: it broke there unseen (0.2.1, 0.2.2).
@@ -103,7 +104,7 @@ jobs:
         run: |
           DIR="bin/${{ matrix.vsce }}"
           mkdir -p "$DIR"
-          cp ../../target/${{ matrix.target }}/release/satex* "$DIR/" || true
+          cp ../../target/${{ matrix.target }}/release/satex* "$DIR/"
           rm -f "$DIR"/*.d "$DIR"/*.pdb
           ls "$DIR"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

@@ -39,6 +39,10 @@ done
 
 echo "pre-push: type-checking the site's scripts..."
 ./scripts/typecheck-site.sh
+if command -v esbuild >/dev/null; then node doc/site/views.test.mjs; else echo "pre-push: no esbuild, the site's unit tests are left to CI"; fi
+
+echo "pre-push: checking the documentation's links..."
+if command -v lychee >/dev/null; then ./scripts/links.sh offline; else echo "pre-push: no lychee, left to CI"; fi
 
 echo "pre-push: checking the formatting..."
 cargo fmt --all --check

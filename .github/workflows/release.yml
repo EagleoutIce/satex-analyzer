@@ -142,9 +142,9 @@ jobs:
           PACKAGE="satex-${VERSION}-${{ matrix.target }}"
           mkdir -p "$PACKAGE"
           cp "$BINARY" "$PACKAGE/"
-          cp README.md "$PACKAGE/" || true
-          cp SEMANTICS.md "$PACKAGE/" || true
-          cp LICENSE "$PACKAGE/" || true
+          cp README.md "$PACKAGE/"
+          cp SEMANTICS.md "$PACKAGE/"
+          cp LICENSE "$PACKAGE/"
           tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
           rm -rf "$PACKAGE"
 

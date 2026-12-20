@@ -28,7 +28,7 @@ while IFS= read -r f; do
     esac
     case "$f" in
         .github/workflows/ci.yml | scripts/ci-changes.sh) rust=true links=true citations=true ;;
-        .github/tools.sha256 | scripts/ci-fetch.sh) links=true ;;
+        .github/tools.sha256 | scripts/ci-fetch.sh | scripts/links.sh) links=true ;;
         SEMANTICS.md | doc/src/tex-web-*) citations=true ;;
     esac
     case "$f" in
