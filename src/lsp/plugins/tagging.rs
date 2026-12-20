@@ -75,7 +75,7 @@ impl TypePlugin for Tagged {
 
 /// The document: `\DocumentMetadata`'s keys as a form, written into its call, or a new call above
 /// `\documentclass`; the packages the status list marks, as a table.
-fn document(cx: &Cx, t: Option<&Tagging>, class: usize) -> Json {
+pub(super) fn document(cx: &Cx, t: Option<&Tagging>, class: usize) -> Json {
     let text = cx.doc.body();
     let call = page::calls(text, "DocumentMetadata", 0, class).into_iter().next();
     let node = match &call {

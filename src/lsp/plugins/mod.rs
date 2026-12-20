@@ -20,6 +20,7 @@ mod history;
 mod image;
 pub(super) mod incremental;
 mod index;
+mod information;
 mod keys;
 mod labelled;
 mod language;
@@ -176,6 +177,7 @@ pub(super) static PLUGINS: &[&dyn TypePlugin] = &[
     &font::Font,
     &pretty::Pretty,
     &tagging::Tagged,
+    &information::Information,
     &class::Class,
     &incremental::CommentEdit,
     &incremental::WhitespaceEdit,

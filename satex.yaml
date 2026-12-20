@@ -1051,6 +1051,11 @@ type_plugins:  # editor features by type, grouped by category: widget, hover, co
     enabled: true  # "Accessibility…": tagging, PDF standard, language and title, figures' alternative text, tables' header rows
       #! affects: output
       #! example: `enabled: false`: no accessibility lens or manager
+  information:  # the document's title page and PDF properties: \title, \author, \date, \hypersetup, \DocumentMetadata
+    #! category: widget
+    enabled: true  # "Document information…": title, author and date, the PDF's title, author, subject and keywords, its language and standard
+      #! affects: output
+      #! example: `enabled: false`: no document information lens or manager
   class:  # the class's options as its code declares them: \documentclass, the \usepackage of a style the project ships
     #! category: widget
     enabled: true  # "Class options…": every option the run read from the class, a template's common choices first, the header line to copy

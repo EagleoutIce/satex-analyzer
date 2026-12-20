@@ -9797,6 +9797,31 @@ fn snapshot_later_writes_the_text_before_its_probed_loads() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// The document information manager edits the title page and the PDF's properties in one place.
+/// A field edits the last call of its command, and a command the document lacks gets a new call before
+/// `\begin{document}`: here the date, and a `\hypersetup` that loads hyperref. The PDF properties left
+/// empty show what the run's metadata gives instead.
+#[test]
+fn information_manager_writes_the_title_page_and_the_pdf_properties() {
+    let text = "\\documentclass{article}\n\\title{Old}\n\\author{A. Name}\n\\begin{document}\n\\maketitle\nText\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("information", text, &[]);
+    let view = manager(&mut server, &uri, "information");
+    let page = record(&view, "Title page");
+    assert_eq!(field_of(&page["forms"][0], "title")["value"], "Old", "{page}");
+    let vars = [("title", "New"), ("author", "A. Name"), ("date", "\\today")];
+    let out = print_form(&mut server, text, &uri, &page["forms"][0]["print"], &vars);
+    assert!(out.contains("\\title{New}") && !out.contains("Old"), "{out}");
+    assert!(out.contains("\\date{\\today}\n\\begin{document}"), "{out}");
+    let pdf = record(&view, "PDF properties");
+    let out = print_form(&mut server, text, &uri, &pdf["forms"][0]["print"], &[("pdfsubject", "Static analysis")]);
+    assert!(
+        out.contains("\\usepackage{hyperref}") && out.contains("\\hypersetup{pdfsubject=Static analysis}"),
+        "{out}"
+    );
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// The accessibility manager's record of a graphic in a figure with acmart's `\Description`
 /// (`tests/fixtures/documents/acmart_description`): the description, whose text never reaches
 /// the tagged PDF, shows in the detail, and an action writes it as the call's `alt`. The figure

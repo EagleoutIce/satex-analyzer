@@ -922,6 +922,7 @@ pub struct TypePlugins {
     pub page: Switch,
     pub font: FontPlugin,
     pub tagging: Switch,
+    pub information: Switch,
     pub class: Switch,
     pub comment_edit: Switch,
     pub whitespace_edit: Switch,
