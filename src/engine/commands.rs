@@ -2650,7 +2650,7 @@ impl Machine<'_> {
                 let pdf = path.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
                 // A PDF file this run made through `\write18` is what the
                 // engine reads, not what was on disk before.
-                let produced = self.produced_page(&name);
+                let produced = self.produced_page(&crate::engine::source::file_name(&name));
                 // Logged, as every file the run reads (`crate::project::overlay::log`).
                 let read = |p: std::path::PathBuf| crate::project::overlay::read_bytes(&p).ok();
                 let size = match pdf {
@@ -2936,7 +2936,7 @@ impl Machine<'_> {
             }
             C::EscapeHex => {
                 let text = self.expanded_text();
-                text.map(|text| text.bytes().map(|b| format!("{b:02X}")).collect())
+                text.map(|text| crate::engine::source::encode(&text).iter().map(|b| format!("{b:02X}")).collect())
             }
             C::UnescapeHex => (|| {
                 let text = self.expanded_text()?;
@@ -2951,7 +2951,9 @@ impl Machine<'_> {
             C::EscapeString => (|| {
                 let text = self.expanded_text()?;
                 Some(
-                    text.bytes()
+                    crate::engine::source::encode(&text)
+                        .iter()
+                        .copied()
                         .map(|b| match b {
                             b'(' | b')' | b'\\' => format!("\\{}", b as char),
                             0x21..=0x7e => (b as char).to_string(),
@@ -2963,7 +2965,9 @@ impl Machine<'_> {
             C::EscapeName => (|| {
                 let text = self.expanded_text()?;
                 Some(
-                    text.bytes()
+                    crate::engine::source::encode(&text)
+                        .iter()
+                        .copied()
                         .filter(|b| *b != 0)
                         .map(|b| match b {
                             b'#' | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%' => {
@@ -2978,7 +2982,7 @@ impl Machine<'_> {
             C::FileSize | C::FileModDate => {
                 // web2c drops the quotes a name may carry, and a file the
                 // engine cannot find gives the empty string.
-                let name = self.expanded_text().map(|name| name.replace('"', ""));
+                let name = self.expanded_text().map(|name| crate::engine::source::file_name(&name).replace('"', ""));
                 // A file of the project is under edit: of its size the run knows only whether
                 // it is empty and how many digits it has (what `\\IfFileExists` asks, l3file's
                 // `\\file_full_name:n`), so an edit there leaves what the run read before the file itself standing.
@@ -3016,7 +3020,7 @@ impl Machine<'_> {
                 let offset = if self.scan_keyword("offset") { self.scan_int() } else { Some(0) };
                 let length = if self.scan_keyword("length") { self.scan_int() } else { Some(0) };
                 let name = self.expanded_text();
-                let bytes = name.and_then(|name| self.input_bytes(&name)).flatten();
+                let bytes = name.and_then(|name| self.input_bytes(&crate::engine::source::file_name(&name))).flatten();
                 match (bytes, offset, length) {
                     (Some(bytes), Some(offset), Some(length)) => {
                         let start = (offset.max(0) as usize).min(bytes.len());
@@ -3030,8 +3034,8 @@ impl Machine<'_> {
                 let file = self.scan_keyword("file");
                 let text = self.expanded_text();
                 let bytes = match text {
-                    Some(text) if file => self.input_bytes(&text).flatten(),
-                    Some(text) => Some(text.into_bytes()),
+                    Some(text) if file => self.input_bytes(&crate::engine::source::file_name(&text)).flatten(),
+                    Some(text) => Some(crate::engine::source::encode(&text).into_owned()),
                     None => None,
                 };
                 bytes.map(|b| {
@@ -3223,7 +3227,7 @@ impl Machine<'_> {
     /// when the run wrote it with what it holds unknown.
     pub(crate) fn input_bytes(&mut self, name: &str) -> Option<Option<Vec<u8>>> {
         match (self.written_text(name), self.locate_input(name)) {
-            (Some(Some(text)), _) => Some(Some(text.into_bytes())),
+            (Some(Some(text)), _) => Some(Some(crate::engine::source::encode(&text).into_owned())),
             (_, Some(path)) => {
                 if self.out.facts.found.len() < self.cfg.limits.facts {
                     self.out.facts.found.insert(path.display().to_string());

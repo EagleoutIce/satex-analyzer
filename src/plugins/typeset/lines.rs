@@ -34,7 +34,7 @@ pub fn of_paragraph(
         let cut = (at..end)
             .rev()
             .find(|&i| !shown[i as usize].is_empty())
-            .filter(|_| shown.get(end as usize).is_some_and(String::is_empty));
+            .filter(|_| shown.get(end as usize).is_some_and(String::is_empty) && !off(end as usize));
         let (mut line, mut head) = (String::new(), true);
         for i in (at..end).filter(|&i| !off(i as usize)) {
             let g = shown[i as usize].as_str();

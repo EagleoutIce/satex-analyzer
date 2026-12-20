@@ -905,8 +905,11 @@ impl Machine<'_> {
         let g = self.current_font();
         let base = match (q, g) {
             (Some(Some((c, span))), Some(g)) => {
-                if let Some(ch) = char::from_u32(c) {
-                    self.note_text(ch, span);
+                let at = self.out.facts.text.len();
+                self.note_char(c, span);
+                let text = &mut self.out.facts.text;
+                if text.len() > at {
+                    text.accents.push((at as u32, a as u16));
                 }
                 match self.char_metrics(g, c) {
                     Some(m) => Some(Some((g, c, m))),

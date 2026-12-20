@@ -74,6 +74,7 @@ pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
         .unwrap_or_default();
     let file = if name.ends_with(".bib") { name.to_string() } else { format!("{name}.bib") };
     let beside = base.join(&file);
+    crate::project::overlay::probed(&beside);
     if beside.is_file() || crate::project::overlay::holds(&beside) {
         return Some(beside);
     }
@@ -92,8 +93,33 @@ pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
         &analysis.settings.paths.bibinputs,
         &analysis.project.root,
     );
-    bibinputs.dirs.iter().map(|dir| dir.join(&file)).find(|path| path.is_file())
+    let there = |path: &PathBuf| {
+        crate::project::overlay::probed(path);
+        path.is_file()
+    };
+    bibinputs.dirs.iter().map(|dir| dir.join(&file)).find(there)
 }
+
+/// The entries of every database the document names, once per analysis.
+pub fn known(analysis: &Analysis) -> &[Entry] {
+    analysis.bib.get_or_init(|| {
+        let mut seen = std::collections::BTreeSet::new();
+        (analysis.facts.occurrences.iter())
+            .filter(|o| o.kind == crate::engine::builtins::OccKind::Bibliography)
+            .filter_map(|o| resolve(analysis, &o.key))
+            .filter(|path| seen.insert(path.clone()))
+            .filter_map(|path| Some((crate::project::overlay::read_to_string(&path).ok()?, path)))
+            .flat_map(|(text, path)| {
+                let file = path.to_string_lossy().into_owned();
+                entries(&text).into_iter().map(move |e| Entry { file: file.clone(), ..e })
+            })
+            .collect()
+    })
+}
+
+/// The fields whose value names entries: BibTeX's `crossref` (btxdoc § 3.2), and those of type
+/// entry key in biblatex's data model (biblatex manual § 2.2.3).
+pub const ENTRY_FIELDS: [&str; 5] = ["crossref", "xref", "xdata", "related", "entryset"];
 
 /// The entries of a `.bib` file, read as BibTeX reads them (bibtex.web, "Reading the
 /// database file(s)").  `@string`, `@preamble` and `@comment` declare no key; everything

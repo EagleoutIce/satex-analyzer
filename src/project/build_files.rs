@@ -92,6 +92,16 @@ impl Project {
         Project { root: root.to_path_buf(), files, l3build }
     }
 
+    /// Every file [`Self::discover_with`] may read for `root`, there or not.
+    pub fn places(root: &Path, l3build: &crate::project::config::L3buildConfig) -> Vec<PathBuf> {
+        let dir = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+        let above = dir.ancestors().flat_map(|a| l3build.files.iter().map(move |f| a.join(f)));
+        let mut places: Vec<PathBuf> = above.filter(|_| l3build.enabled).collect();
+        places.extend(BUILD_FILES.iter().map(|(name, _)| root.join(name)));
+        places.extend(crate::project::paths::home_dir().map(|home| home.join(".latexmkrc")));
+        places
+    }
+
     /// `variable`'s value from the project's build files: `latexmkrc`
     /// (`ensure_path`, `$ENV{…}`) outranks the Makefile (`export`, inline
     /// `VAR=value engine`) — the order latexmk itself would set the
@@ -370,7 +380,7 @@ mod tests {
 
     #[test]
     fn latexmkrc_selects_the_engine() {
-        let dir = std::env::temp_dir().join("satex-project-test");
+        let dir = std::env::temp_dir().join(format!("satex-project-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         std::fs::write(dir.join("latexmkrc"), "$pdf_mode = 4;\n$lualatex = 'lualatex %O %S';\n").unwrap();
         let project = Project::discover(&dir);

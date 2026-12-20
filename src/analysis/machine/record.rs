@@ -68,6 +68,16 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Character `c` of the current font set at `span`. A space in the text is glue, so slot 32 of
+    /// an 8-bit font, where one shows something, is the visible space.
+    pub(crate) fn note_char(&mut self, c: u32, span: Span) {
+        match char::from_u32(c) {
+            Some(' ') if !crate::engine::source::reads_unicode() => self.note_text('\u{2423}', span),
+            Some(c) => self.note_text(c, span),
+            None => {}
+        }
+    }
+
     /// A character typeset at `span`, kept when a trace range asks what its
     /// lines produce.
     pub(crate) fn note_text(&mut self, c: char, span: Span) {
@@ -560,10 +570,7 @@ impl<'a> Machine<'a> {
         context: &crate::analysis::observe::OccContext,
     ) -> NodeId {
         // a key an 8-bit engine read byte by byte is the one the file wrote (`\\cite{Härer2020}`)
-        let key = match crate::engine::source::as_written(&key) {
-            std::borrow::Cow::Owned(written) => written,
-            std::borrow::Cow::Borrowed(_) => key,
-        };
+        let key = crate::engine::source::as_written(&key).into_owned();
         let name = self.intern(&key);
         // A `\label` declares a key. A `\ref` or `\cite` uses one.
         let tag = match kind {

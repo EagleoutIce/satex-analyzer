@@ -1618,7 +1618,8 @@ pub struct Checkpoints<'a> {
     pub build_caching: std::time::Duration,
     /// Called after each run of a build that is followed by another run.
     pub between_runs: Option<BetweenRuns>,
-    /// A build an earlier process left between two runs: the next build goes on from it.
+    /// A build an earlier process left between two runs, or the files the last build kept: the next
+    /// build goes on from it.
     pub pending: Option<super::Unfinished>,
     /// What the next runs hand on early.
     pub hooks: RunHooks,
@@ -1638,7 +1639,40 @@ pub struct Checkpoints<'a> {
     pub(super) memo_carry: Option<Rc<super::calls::MemoCarry>>,
 }
 
+/// Build files in the overlay for as long as it lives.
+struct Placed(Vec<(PathBuf, Option<String>)>);
+
+impl Drop for Placed {
+    fn drop(&mut self) {
+        for (at, was) in self.0.drain(..) {
+            match was {
+                Some(text) => crate::project::overlay::set(&at, text),
+                None => crate::project::overlay::remove(&at),
+            }
+        }
+    }
+}
+
 impl<'a> Checkpoints<'a> {
+    /// The settings the runs are made under.
+    pub fn cfg(&self) -> &'a Config {
+        self.cfg
+    }
+
+    /// The last build's files put where its runs read them.
+    fn placed_files(&self) -> Placed {
+        let files = self.pending.iter().flat_map(|(_, build)| &build.files);
+        Placed(
+            files
+                .map(|(at, text)| {
+                    let was = crate::project::overlay::text(at);
+                    crate::project::overlay::set(at, text.clone());
+                    (at.clone(), was)
+                })
+                .collect(),
+        )
+    }
+
     /// Drops what the last run kept of the one before it ([`Checkpoints::defer_drops`]).
     pub fn rest(&mut self) {
         self.buried = None;
@@ -1649,6 +1683,7 @@ impl<'a> Checkpoints<'a> {
     /// every later one with it. What a run read is checked at its resume ([`reread`]).
     pub fn outside_changed(&mut self) {
         self.end = None;
+        let _files = self.placed_files();
         let Some(mut now) = self.list.first().map(|c| c.machine.resolver.fresh()) else { return };
         let mut holds = |c: &mut Checkpoint<'a>| {
             let base = c.machine.base.clone();
@@ -1667,6 +1702,7 @@ impl<'a> Checkpoints<'a> {
         'a: 'b,
     {
         let (first, last) = cfg.trace_lines?;
+        let _files = self.placed_files();
         let traced = |m: &Machine<'a>, f: crate::engine::tex::FileId| match &cfg.trace_file {
             Some(name) => {
                 m.out.files.get(usize::from(f)).is_some_and(|f| crate::project::config::names_file(&f.path, name))
@@ -2246,6 +2282,7 @@ impl<'a> Checkpoints<'a> {
             None => return false,
         };
         let (_run, _entered) = crate::analysis::budget::Run::start();
+        let _files = self.placed_files();
         // The checkpoints an edit on that line would leave standing: found with a text that differs there.
         let mut lines: Vec<&str> = was.split('\n').collect();
         let at = (line as usize).clamp(1, lines.len()) - 1;

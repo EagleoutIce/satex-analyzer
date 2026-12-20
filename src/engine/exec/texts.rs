@@ -779,7 +779,7 @@ impl Machine<'_> {
 
     /// `\jobname`: web2c quotes a name with a space, so `\input{\jobname.aux}` reads one file.
     pub(crate) fn job_name_text(&self) -> String {
-        let job = self.job_name();
+        let job = crate::engine::source::recode(&self.job_name()).into_owned();
         // LuaTeX prints it without the quotes the others put around a name with spaces.
         if job.contains(' ') && !self.out.plugins.engine.has_luatex() { format!("\"{job}\"") } else { job }
     }

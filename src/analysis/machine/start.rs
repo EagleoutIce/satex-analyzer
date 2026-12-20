@@ -609,9 +609,10 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::analyze_build`] from `checkpoints`. With `keep`, the build's
-    /// files stay in the overlay, so the next build of an edit starts from
-    /// them (the language server's).
+    /// [`Machine::analyze_build`] from `checkpoints`. With `keep`, they hold the build's
+    /// files, so the next build of an edit starts from them (the language server's).
+    /// The overlay has them only while the build goes: another document's run, or this file's once
+    /// it is no document, would read them as files of the project.
     pub fn build(
         checkpoints: &mut checkpoint::Checkpoints<'a>,
         source: &str,
@@ -645,13 +646,21 @@ impl<'a> Machine<'a> {
         // The last run that was not stopped by a budget, encoded ([`Report`]).
         let mut complete: Option<Report> = None;
         let mut history = Vec::new();
+        // The files of a finished build before this one, until run 1 says which it writes too.
+        let mut left: Vec<PathBuf> = Vec::new();
+        let mut leftovers = false;
         // A build an earlier process left between two runs goes on from there. One it finished
         // left its files, as latexmk finds the last build's on disk: run 1 reads them.
         if let Some((earlier, pending)) = checkpoints.pending.take() {
             run = (pending.run + 1).min(runs);
             for (at, text) in pending.files {
+                given.extend(crate::project::overlay::text(&at).map(|t| (at.clone(), t)));
                 crate::project::overlay::set(&at, text);
                 placed.push(at);
+            }
+            if pending.run == 0 {
+                left = placed.clone();
+                leftovers = !left.is_empty();
             }
             widened = pending.widened.into_iter().collect();
             written = pending.written.into_iter().map(|(at, texts)| (at, texts.into_iter().collect())).collect();
@@ -688,7 +697,12 @@ impl<'a> Machine<'a> {
                 }
             }
             crate::util::progress::phase("bibliography and index");
-            let gone = Machine::tool_files(&mut analysis, &base, path);
+            let mut gone = Machine::tool_files(&mut analysis, &base, path);
+            // One this document does not write any more is gone, as in a build from nothing.
+            let writes = |at: &PathBuf| analysis.written.iter().any(|(name, _)| base.join(name) == *at);
+            let dead = |at: &PathBuf| !analysis.stopped() && !writes(at) && !gone.contains(at);
+            let dead: Vec<PathBuf> = std::mem::take(&mut left).into_iter().filter(dead).collect();
+            gone.extend(dead);
             laps.lap("bibliography, index");
             history.push(analysis.written.clone());
             caches.get_or_insert_with(|| (analysis.package_caches.clone(), analysis.format.clone()));
@@ -773,6 +787,12 @@ impl<'a> Machine<'a> {
                         end > 0 && expanded.contains(&cs[..end])
                     })
             };
+            // A run on the files of the build before reports what it read there: those must set the
+            // same things in the same order, as a build from nothing reads this document's own.
+            let joined = |t: &str| t.chars().any(crate::engine::tex::written_join);
+            let others = |old: &str, new: &str| {
+                leftovers && run == first && !joined(old) && !old.lines().map(line_key).eq(new.lines().map(line_key))
+            };
             let matters = |old: &str, new: &str| {
                 let (old, new): (crate::fixed::HashSet<&str>, crate::fixed::HashSet<&str>) =
                     (old.lines().collect(), new.lines().collect());
@@ -801,7 +821,7 @@ impl<'a> Machine<'a> {
                     let again = text.as_ref().is_none_or(|new| {
                         let old = now.as_deref().unwrap_or_default();
                         looked.iter().any(|p| p.components().eq(at.components()))
-                            && (missing(&at) && !new.trim().is_empty() || matters(old, new))
+                            && (missing(&at) && !new.trim().is_empty() || others(old, new) || matters(old, new))
                     });
                     // A line a rerun changed again (a label's page that moves on),
                     // or anything before the last run, is read as the join of both
@@ -812,9 +832,7 @@ impl<'a> Machine<'a> {
                     // joined, so its text only grows. A file the build before left joined stays
                     // so: this build's first run read the join, and a text the join holds ends
                     // the build as it ended that one.
-                    let left_joined = || {
-                        run == first && now.as_deref().is_some_and(|t| t.chars().any(crate::engine::tex::written_join))
-                    };
+                    let left_joined = || run == first && now.as_deref().is_some_and(joined);
                     let changes = text.as_ref().map(|t| line_changes(now.as_deref().unwrap_or_default(), t));
                     let before = moved.insert(at.clone(), changes.clone().unwrap_or_default()).unwrap_or_default();
                     let widen = widened.contains(&at)
@@ -967,12 +985,14 @@ impl<'a> Machine<'a> {
         if !analysis.stopped() {
             analysis.build_files = Machine::build_files(&mut placed);
         }
-        if !keep {
-            placed.iter().for_each(|p| crate::project::overlay::remove(p));
-            given.into_iter().for_each(|(at, text)| crate::project::overlay::set(&at, text));
-            // the user's dependency file, not the one depp wrote during the build
-            analysis.plugins.depp = crate::plugins::depp::Depp::read(&analysis);
+        if keep {
+            let files = Machine::build_files(&mut placed);
+            checkpoints.pending = Some((None, BuildPending { files, ..Default::default() }));
         }
+        placed.iter().for_each(|p| crate::project::overlay::remove(p));
+        given.into_iter().for_each(|(at, text)| crate::project::overlay::set(&at, text));
+        // the user's dependency file, not the one depp wrote during the build
+        analysis.plugins.depp = crate::plugins::depp::Depp::read(&analysis);
         (analysis.package_caches, analysis.format) = caches.unwrap_or_default();
         analysis.written_runs = history;
         analysis
@@ -1356,8 +1376,9 @@ impl<'a> Machine<'a> {
         m.report_missing_end(source);
         // tex.web § 1054: `\end` ships out what is left, deferred writes too.
         m.ship_pending();
-        let mut written: Vec<(String, Option<String>)> =
-            m.outputs.iter().filter(|(n, _)| *n != ANY_OUTPUT).map(|(n, t)| (n.clone(), t.clone())).collect();
+        let mut written: Vec<(String, Option<String>)> = (m.outputs.iter().filter(|(n, _)| *n != ANY_OUTPUT))
+            .map(|(n, t)| (n.clone(), t.as_deref().map(|t| crate::engine::source::as_written(t).into_owned())))
+            .collect();
         written.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         m.out.written = written;
         // The document's own run only: nested runs read part of it.

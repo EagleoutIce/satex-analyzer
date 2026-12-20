@@ -8,6 +8,14 @@ impl Machine<'_> {
     /// The notes on a control sequence read to be run or expanded, before its meaning acts: the
     /// place in the user's text it stands for, and the call a file starts with it.
     pub(super) fn note_cs(&mut self, sym: Sym, span: Span) {
+        // An active byte of a letter (utf8.def) in what a call read is text, no call of its own. One
+        // read straight from a file is the document's, whatever call opened the file.
+        if self.last_file != Some(span.file)
+            && !self.within.is_empty()
+            && matches!(self.name(sym).as_bytes(), [1, b, ..] if !b.is_ascii())
+        {
+            return;
+        }
         // Written at `span`, not a name `\csname` built from the text there.
         let written = self.built_name != Some((sym, span));
         if self.own_file(span.file) && written {

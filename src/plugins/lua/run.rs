@@ -16,7 +16,6 @@
 //! memory limit, so it always ends.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use mlua::{
@@ -1616,6 +1615,9 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
         _ => LoadKind::Input,
     };
     let mut run = run.borrow_mut();
+    if let Some((whole, _)) = run.m.written_entry(&name) {
+        return ret(lua, crate::engine::source::as_written(&whole).into_owned());
+    }
     let base = run.m.base().to_path_buf();
     let path = run.m.resolver_mut().resolve(&name, kind, &base);
     ret(lua, path.map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string()))
@@ -1623,16 +1625,21 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
 
 /// `lfs.attributes(path [, name])`: size, modification time and mode.
 fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    let path = PathBuf::from(text(lua, &arg(&args, 0))?);
-    let path = run.borrow().m.base().join(path);
-    let Ok(meta) = std::fs::metadata(&path) else { return ret(lua, LV::Nil) };
-    let size = i64::try_from(meta.len()).ok();
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|d| i64::try_from(d.as_secs()).ok());
-    let mode = if meta.is_dir() { "directory" } else { "file" };
+    let name = text(lua, &arg(&args, 0))?;
+    let (size, modified, mode) = match run.borrow().m.written_entry(&name) {
+        // a file this run wrote, as `whole` names it: satex writes none to the disk
+        Some((whole, text)) if whole == name.strip_prefix("./").unwrap_or(&name) => {
+            (text.and_then(|t| i64::try_from(crate::engine::source::as_written(&t).len()).ok()), None, "file")
+        }
+        _ => {
+            let path = run.borrow().m.base().join(&name);
+            let Ok(meta) = std::fs::metadata(&path) else { return ret(lua, LV::Nil) };
+            let modified = (meta.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| i64::try_from(d.as_secs()).ok());
+            (i64::try_from(meta.len()).ok(), modified, if meta.is_dir() { "directory" } else { "file" })
+        }
+    };
     match arg(&args, 1) {
         LV::Nil => {
             let t = lua.create_table()?;
@@ -1656,6 +1663,14 @@ fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
 fn read_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let mut run = run.borrow_mut();
+    // a file this run wrote stands before the disk's of that name
+    match run.m.written_named(&name) {
+        Some(Some(text)) => {
+            return ret(lua, lua.create_string(crate::engine::source::as_written(&text).as_bytes())?);
+        }
+        Some(None) => return unknown(lua),
+        None => {}
+    }
     let base = run.m.base().to_path_buf();
     let given = std::path::Path::new(&name);
     let path = match given.file_name().and_then(|f| f.to_str()) {

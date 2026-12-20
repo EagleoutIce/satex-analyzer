@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::analysis::machine::WriteText;
+use crate::engine::tex::Shows;
+use crate::project::config::Engine;
 
 impl Machine<'_> {
     /// `\input⟨file name⟩` (tex.web § 537): the file is read next.
@@ -77,7 +79,13 @@ impl Machine<'_> {
         // tex.web § 1370: printed to the file, broken at `\newlinechar` (§ 59).
         let newlinechar = self.intern("newlinechar");
         let newline = self.env.value(newlinechar).as_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
-        let to = crate::engine::tex::Selector::File { newline };
+        let shows = match self.out.plugins.engine {
+            Engine::LuaTeX => Shows::All,
+            Engine::XeTeX => Shows::Unicode,
+            _ if self.building_kernel || self.out.format.is_some() => Shows::Bytes,
+            _ => Shows::Ascii,
+        };
+        let to = crate::engine::tex::Selector::File { newline, shows };
         let escape = self.escape_char();
         let file = self.as_written(&text);
         let line = crate::engine::tex::detokenize_in(&file, &self.out.interner, escape, &self.catcodes, to);
@@ -352,8 +360,13 @@ impl Machine<'_> {
         self.read_file_name_quoted().0
     }
 
-    /// File name and whether it has a `"` quoted part (for XeTeX `\font`).
+    /// File name, as the file's own text spells it, and whether it has a `"` quoted part (for XeTeX `\font`).
     pub(crate) fn read_file_name_quoted(&mut self) -> (String, bool) {
+        let (name, quoted) = self.scan_file_name();
+        (crate::engine::source::file_name(&name).into_owned(), quoted)
+    }
+
+    fn scan_file_name(&mut self) -> (String, bool) {
         self.skip_spaces();
         match self.peek() {
             // web2c's `scan_file_name_braced` (tex.ch): a braced name expands as `\edef`

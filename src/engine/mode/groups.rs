@@ -639,6 +639,14 @@ impl Machine<'_> {
                 && self.category_of(next) != Some(Catcode::Math)
             {
                 self.unread(next);
+                if !self.is_unknown(next) {
+                    self.diagnose(
+                        Severity::Warning,
+                        "display-half-closed",
+                        span,
+                        "Display math should end with $$".into(),
+                    );
+                }
             }
             if !display {
                 self.close_group(GroupKind::Math { display: false }, token);

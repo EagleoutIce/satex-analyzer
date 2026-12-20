@@ -485,6 +485,8 @@ fn splice_text(
         rules,
         align,
         math,
+        accents,
+        unskips,
         skips,
         just,
         indents,
@@ -521,6 +523,7 @@ fn splice_text(
         (offsets(&new.boxed, &at.boxed, boxed, lens), "text boxed"),
         (offsets(&new.rules, &at.rules, rules, lens), "text rules"), (offsets(&new.align, &at.align, align, lens), "text align"),
         (offsets(&new.math, &at.math, math, lens), "text math"), (offsets(&new.skips, &at.skips, skips, lens), "text skips"),
+        (offsets(&new.accents, &at.accents, accents, lens), "text accents"), (offsets(&new.unskips, &at.unskips, unskips, lens), "text unskips"),
         (offsets(&new.just, &at.just, just, lens), "text just"), (offsets(&new.pages, &at.pages, pages, lens), "text pages"),
         (offsets(&new.fills, &at.fills, fills, lens), "text fills"), (offsets(&new.frames, &at.frames, frames, lens), "text frames"),
         (offsets(&new.poses, &at.poses, poses, lens), "text poses"),
@@ -628,7 +631,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         joined_slots, memory_reported, untyped, package_caches, written, written_runs, build_runs, class_caches,
         cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _,
         role_sources: _, tagging: _, probed_roles: _, bib: _, scope_rows: _, said: _, build_pending: _, build_files: _ } = end;
-    let crate::analysis::facts::Facts { defs, written_files, absent, found, raw_read, shapes, types, length_fonts, vars,
+    let crate::analysis::facts::Facts { defs, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
         letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
         overfull, lines: line_reads, label_counters: _ } = facts;

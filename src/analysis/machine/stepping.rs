@@ -294,8 +294,8 @@ impl<'a> Machine<'a> {
                 {
                     self.unread(Token::new(Tok::Chr(c, Catcode::Active), token.span));
                 } else if !self.horizontal_material(token) {
-                    if let Some(c) = self.typeset_code(token).and_then(char::from_u32) {
-                        self.note_text(c, token.span);
+                    if let Some(c) = self.typeset_code(token) {
+                        self.note_char(c, token.span);
                     }
                     match (self.digit_chars(token), self.typeset_code(token)) {
                         (Some((c, count)), _) => self.append_chars(c, count),

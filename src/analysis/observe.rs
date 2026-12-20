@@ -746,7 +746,7 @@ pub fn warned(m: &mut Machine, text: &str, span: Span) {
     let Some(at) = text.find("Reference `") else { return };
     let rest = &text[at + "Reference `".len()..];
     let Some((key, tail)) = rest.split_once('\'') else { return };
-    if key.trim().is_empty() || !tail.contains("undefined") {
+    if !tail.contains("undefined") {
         return;
     }
     let at = m.own_site(span);
@@ -1264,6 +1264,59 @@ fn trace_back(m: &Machine, lines: &mut [WrittenLine], reads: &crate::fixed::Chun
     }
 }
 
+/// A name a call built from a key: what stands around the key, the key, the call, and where.
+type ShapedName = ((String, String), String, Sym, Span, OccContext);
+/// The family a key was declared in, the first place, and whether while the call ran.
+type Declared = (usize, (Span, bool));
+
+/// What tells apart the things one word names: the shapes of names that calls make or read of one
+/// key together (`c@step`, `cl@step`, `p@step`) are of one family, a label's `r@step` of another.
+/// Only a key declared while running may stand for two things, a counter and a label; for any other
+/// the family is 0.
+fn families(
+    m: &Machine,
+    names: &[ShapedName],
+    declared: &[(usize, String, usize)],
+    named: &[(usize, String, usize)],
+    shapes: &[Shape],
+    lines: &[WrittenLine],
+    reads: &crate::fixed::Chunked<NameRead>,
+) -> impl Fn(&str, &(String, String)) -> usize + use<> {
+    let own: crate::fixed::HashSet<String> = names.iter().map(|n| n.1.clone()).collect();
+    let mut known: crate::fixed::HashSet<(String, String)> = names.iter().map(|n| n.0.clone()).collect();
+    known.extend(shapes.iter().map(|s| (s.0.clone(), s.1.clone())));
+    let mut together: crate::fixed::HashMap<(Span, String), Vec<(String, String)>> = crate::fixed::HashMap::default();
+    let mut touch = |span: Span, key: &str, shape: (String, String)| {
+        together.entry((span, key.to_string())).or_default().push(shape);
+    };
+    for (shape, key, _, span, _) in names {
+        touch(*span, key, shape.clone());
+    }
+    for (at, key, i) in declared.iter().chain(named).filter(|d| own.contains(&d.1)) {
+        touch(lines[*i].span, key, (shapes[*at].0.clone(), shapes[*at].1.clone()));
+    }
+    for read in reads {
+        for part in read.parts.iter().filter(|part| own.contains(part.as_str())) {
+            let hit = within(m.name(read.name), std::slice::from_ref(part)).map(|(_, p, s)| (p, s));
+            if let Some(shape) = hit.filter(|shape| known.contains(shape)) {
+                touch(read.span, part, shape);
+            }
+        }
+    }
+    let mut of: crate::fixed::HashMap<(String, String), usize> = crate::fixed::HashMap::default();
+    for group in together.into_values() {
+        let new = of.len() + 1;
+        let into = group.iter().filter_map(|shape| of.get(shape)).min().copied().unwrap_or(new);
+        for shape in group {
+            let old = *of.entry(shape).or_insert(into);
+            if old != into {
+                of.values_mut().filter(|v| **v == old).for_each(|v| *v = into);
+            }
+        }
+    }
+    move |key, shape| if own.contains(key) { of.get(shape).copied().unwrap_or(usize::MAX) } else { 0 }
+}
+
 /// Relates what was written to what was read, once the run has ended. A
 /// name a written line defined (`\newlabel{k}` defines `\r@k`) is a key the
 /// writing call declares. A name of the same shape (`r@⟨key⟩`) a body call
@@ -1296,7 +1349,9 @@ pub fn relate(m: &mut Machine) {
     }
     // Two lines from one call (`\label` and cleveref's `\newlabel{⟨key⟩@cref}`)
     // each give a key: one inside the other is the key the document gave,
-    // and the rest a package's addition around it.
+    // and the rest a package's addition around it. Not so two the document spells at two places
+    // (an `align` writes all its labels at its end).
+    let spelled: Vec<Span> = declared.iter().map(|d| lines[d.2].at(&d.1).0).collect();
     let spans: Vec<Span> = declared.iter().map(|d| lines[d.2].span).collect();
     let mut at_span: crate::fixed::HashMap<Span, Vec<usize>> = crate::fixed::HashMap::default();
     for (k, span) in spans.iter().enumerate() {
@@ -1308,6 +1363,7 @@ pub fn relate(m: &mut Machine) {
                 .iter()
                 .copied()
                 .filter(|&k| declared[j].1.len() > declared[k].1.len())
+                .filter(|&k| spelled[j] == spelled[k] || spelled[j].file != spelled[k].file)
                 .map(|k| &declared[k].1)
                 .filter(|shorter| declared[j].1.contains(shorter.as_str()))
                 .min_by_key(|shorter| shorter.len())
@@ -1387,36 +1443,48 @@ pub fn relate(m: &mut Machine) {
             (shape, key, call, span, context)
         })
         .collect();
+    let family = families(m, &names, &declared, &named, &shapes, &lines, &reads);
+    let written_shape = |at: usize| (shapes[at].0.clone(), shapes[at].1.clone());
     // The first call to declare a key, written or while running, declares
     // it. A later one in another shape (`\ac{k}` marking `k` used) uses it,
     // and one in the same shape declares it again.
     let order = |s: &Span| (s.file != m.out.main_file, s.file, s.line, s.col);
-    let mut first: crate::fixed::HashMap<String, (Span, bool)> = crate::fixed::HashMap::default();
-    let written = declared.iter().map(|(_, k, i)| (k.clone(), lines[*i].span, false));
-    for (key, span, running) in written.chain(names.iter().map(|n| (n.1.clone(), n.3, true))) {
-        let at = first.entry(key).or_insert((span, running));
+    let mut declares: crate::fixed::HashMap<String, Vec<Declared>> = crate::fixed::HashMap::default();
+    let written = declared.iter().map(|(at, k, i)| (k, family(k, &written_shape(*at)), lines[*i].span, false));
+    for (key, of, span, running) in written.chain(names.iter().map(|n| (&n.1, family(&n.1, &n.0), n.3, true))) {
+        let all = declares.entry(key.clone()).or_default();
+        let k = all.iter().position(|d| d.0 == of).unwrap_or_else(|| {
+            all.push((of, (span, running)));
+            all.len() - 1
+        });
+        let at = &mut all[k].1;
         if order(&span) < order(&at.0) {
             *at = (span, running);
         } else if span == at.0 {
             at.1 &= running;
         }
     }
+    let first = |key: &str, shape: &(String, String)| {
+        let all = declares.get(key)?;
+        all.iter().find(|d| d.0 == family(key, shape)).map(|d| d.1)
+    };
     let mut first_shapes: crate::fixed::HashSet<(String, (String, String))> = crate::fixed::HashSet::default();
     for (at, key, i) in &declared {
-        if first.get(key).is_some_and(|f| f.0 == lines[*i].span) {
-            first_shapes.insert((key.clone(), (shapes[*at].0.clone(), shapes[*at].1.clone())));
+        if first(key, &written_shape(*at)).is_some_and(|f| f.0 == lines[*i].span) {
+            first_shapes.insert((key.clone(), written_shape(*at)));
         }
     }
     for n in &names {
-        if first.get(&n.1).is_some_and(|f| f.0 == n.3) {
+        if first(&n.1, &n.0).is_some_and(|f| f.0 == n.3) {
             first_shapes.insert((n.1.clone(), n.0.clone()));
         }
     }
-    let running = |key: &str| first.get(key).is_some_and(|f| f.1);
+    let running = |key: &str, shape: &(String, String)| first(key, shape).is_some_and(|f| f.1);
     // A key a call declared while running is an entry where a line names
     // it for another program (`\glossaryentry`), not a citation.
-    named.retain(|n| !running(&n.1));
-    let use_kind = |key: &str| if running(key) { OccKind::KeyUse } else { OccKind::Ref };
+    named.retain(|n| !running(&n.1, &written_shape(n.0)));
+    let use_kind =
+        |key: &str, shape: &(String, String)| if running(key, shape) { OccKind::KeyUse } else { OccKind::Ref };
     // A reference the kernel warned about is recorded already.
     let mut seen: crate::fixed::HashSet<(OccKind, String, Span, Option<Span>)> = m
         .out
@@ -1430,12 +1498,12 @@ pub fn relate(m: &mut Machine) {
         declared.iter().map(|(_, k, i)| (k.clone(), lines[*i].span)).collect();
     for (at, key, i) in declared {
         let line = &lines[i];
-        let shape = (shapes[at].0.clone(), shapes[at].1.clone());
-        let again = !running(&key) && first_shapes.contains(&(key.clone(), shape));
-        let kind = if again || first.get(&key).is_some_and(|f| f.0 == line.span) {
+        let shape = written_shape(at);
+        let again = !running(&key, &shape) && first_shapes.contains(&(key.clone(), shape.clone()));
+        let kind = if again || first(&key, &shape).is_some_and(|f| f.0 == line.span) {
             if shapes[at].3.is_some() { OccKind::BibItem } else { OccKind::Label }
         } else if line.parts.contains(&key) {
-            use_kind(&key)
+            use_kind(&key, &shape)
         } else {
             continue;
         };
@@ -1456,10 +1524,12 @@ pub fn relate(m: &mut Machine) {
     // that declares the key.
     let heads: crate::fixed::HashSet<&str> =
         shapes.iter().flat_map(|s| [s.2.as_deref(), s.3.as_deref()]).flatten().collect();
-    let mut every: Vec<(String, String, bool)> =
-        shapes.iter().filter(|s| s.2.is_some() && s.3.is_none()).map(|s| (s.0.clone(), s.1.clone(), false)).collect();
-    every.extend(names.iter().map(|n| (n.0.0.clone(), n.0.1.clone(), true)));
-    every.sort_by_key(|(p, s, _)| std::cmp::Reverse(p.len() + s.len()));
+    let mut every: Vec<((String, String), bool)> = (0..shapes.len())
+        .filter(|&at| shapes[at].2.is_some() && shapes[at].3.is_none())
+        .map(|at| (written_shape(at), false))
+        .collect();
+    every.extend(names.iter().map(|n| (n.0.clone(), true)));
+    every.sort_by_key(|((p, s), _)| std::cmp::Reverse(p.len() + s.len()));
     // One entry per shape: a later copy never matches where the first did not.
     let mut kept = crate::fixed::HashSet::default();
     every.retain(|e| kept.insert(e.clone()));
@@ -1469,30 +1539,26 @@ pub fn relate(m: &mut Machine) {
             continue;
         }
         let name = m.name(read.name);
-        let key = every.iter().find_map(|(p, s, run)| {
-            let key = name.strip_prefix(p.as_str())?.strip_suffix(s.as_str())?;
+        let key = every.iter().find_map(|(shape, run)| {
+            let key = name.strip_prefix(shape.0.as_str())?.strip_suffix(shape.1.as_str())?;
             // a declared key is told by the shape alone: a body that builds it (`\\ref{sec:#1}` in a macro
             // called `\\body{1}`) does not spell it in the file; an undeclared one must stand in the call
             // (only a key a written line declares, a label: one declared as the call runs is read by
             // code that walks them all, acro's `\\begin{document}`)
-            let told = first.get(key).is_some_and(|f| !f.1) || read.parts.iter().any(|part| part == key);
-            (!key.is_empty() && told).then(|| (key.to_string(), *run))
+            let told = first(key, shape).is_some_and(|f| !f.1) || read.parts.iter().any(|part| part == key);
+            (!key.is_empty() && told).then(|| (key.to_string(), first(key, shape), *run))
         });
-        let Some((key, run)) = key else { continue };
+        let Some((key, declared, run)) = key else { continue };
         // the declaring call's own read is no use, when the call declares the key as it runs (`\\newcounter`
         // reads `\\c@x`); a key a written line declares (`\\newlabel` in the `.aux`) is read there by a use,
         // even from the same call (`\\label{sec:#1} \\ref{sec:#1}` in one macro)
-        if first.get(&key).is_some_and(|f| f.1 && f.0 == read.span) {
+        if declared.is_some_and(|f| f.1 && f.0 == read.span) {
             continue;
         }
-        let kind = match first.get(&key) {
-            Some(_) => use_kind(&key),
-            None if run => OccKind::KeyUse,
-            None => OccKind::Ref,
-        };
+        let kind = if declared.map_or(run, |f| f.1) { OccKind::KeyUse } else { OccKind::Ref };
         // a use already seen there, or the declaration itself when the call declares as it runs; a key a
         // written line declares may be used at its own declaring site (one macro labels and refers)
-        let written = first.get(&key).is_some_and(|f| !f.1);
+        let written = declared.is_some_and(|f| !f.1);
         let related = [OccKind::Ref, OccKind::KeyUse, OccKind::Label, OccKind::BibItem, OccKind::Key]
             .iter()
             .filter(|k| !written || matches!(k, OccKind::Ref | OccKind::KeyUse))
@@ -1512,12 +1578,13 @@ pub fn relate(m: &mut Machine) {
         if written_at.contains(&(key.clone(), *span)) || related {
             continue;
         }
-        let kind =
-            if first_shapes.contains(&(key.clone(), shape.clone())) && first.get(key).is_some_and(|f| f.0 == *span) {
-                OccKind::Key
-            } else {
-                OccKind::KeyUse
-            };
+        let kind = if first_shapes.contains(&(key.clone(), shape.clone()))
+            && first(key, shape).is_some_and(|f| f.0 == *span)
+        {
+            OccKind::Key
+        } else {
+            OccKind::KeyUse
+        };
         if seen.insert((kind, key.clone(), *span, context.call.map(|c| c.1))) {
             let head = m.name(*call).to_string();
             m.occurrence_in(kind, key.clone(), Some(head), *span, context);
@@ -1615,7 +1682,8 @@ fn group_span(tokens: &[Token], start: usize) -> Option<(Vec<Token>, usize)> {
 pub fn placed_image(m: &mut Machine, name: &str, span: Span) -> Option<std::path::PathBuf> {
     let at = m.file_call.map_or(span, |(_, at)| at);
     let base = m.base().to_path_buf();
-    let path = m.resolver_mut().resolve(name, crate::engine::builtins::LoadKind::Input, &base);
+    let file = crate::engine::source::file_name(name);
+    let path = m.resolver_mut().resolve(&file, crate::engine::builtins::LoadKind::Input, &base);
     m.occurrence(OccKind::Graphics, name.to_string(), path.as_ref().map(|p| p.display().to_string()), at);
     path
 }
@@ -1795,8 +1863,8 @@ pub fn version_record(m: &mut Machine, name: &str, meaning: &crate::engine::tex:
     let Some(mac) = meaning.as_macro() else { return };
     let Some((_, span)) = m.file_call else { return };
     // A recorded path is a `PathBuf`'s text, whose separator is not `/` on every host.
-    let base = m.out.short_name(span.file).to_string();
-    if base != file {
+    let file = &*crate::engine::source::as_written(file);
+    if m.out.short_name(span.file) != file {
         return;
     }
     let seen = m.out.facts.occurrences.iter().any(|o| o.kind == OccKind::Identification && o.span == span);
@@ -2113,6 +2181,17 @@ pub fn typeset(m: &mut Machine, c: char, span: Span) {
         flush(m, run.take());
     }
     m.quantity.run = run;
+}
+
+/// An `\unskip` took the glue last on a horizontal list, which the text holds as a space.
+pub fn unskip(m: &mut Machine) {
+    if m.package().is_some() || m.reading_format() || !m.exact() {
+        return;
+    }
+    let text = &mut m.out.facts.text;
+    if text.chars.ends_with(' ') {
+        text.unskips.push(text.at.len() as u32);
+    }
 }
 
 /// A `\/` or a paragraph's end: the last character's overhang is taken

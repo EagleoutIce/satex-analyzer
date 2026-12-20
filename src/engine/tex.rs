@@ -1871,7 +1871,13 @@ impl Token {
 
 /// A token list as satex shows it: on the terminal (tex.web § 59).
 pub fn detokenize(toks: &[Token], it: &Interner) -> String {
-    detokenize_by(toks, it, Some('\\'), &|c: char| c.is_alphabetic(), Selector::File { newline: None })
+    detokenize_by(
+        toks,
+        it,
+        Some('\\'),
+        &|c: char| c.is_alphabetic(),
+        Selector::File { newline: None, shows: Shows::Ascii },
+    )
 }
 
 /// The prefix of a frozen copy of a primitive: the `\\relax` an `\\else` waits
@@ -1891,11 +1897,29 @@ fn is_internal(name: &str) -> bool {
     matches!(name.chars().next(), Some('\u{1}'..='\u{8}'))
 }
 
-/// tex.web § 49: whether the engine can show a character as itself, which
-/// is `' '` through `'~'`. A Unicode engine shows anything past 255 too.
-pub fn is_printable(c: char) -> bool {
-    let k = c as u32;
-    (0x20..=0x7e).contains(&k) || k > 0xff
+/// The characters an engine shows as themselves (tex.web § 49), each probed with `\write`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shows {
+    /// `' '` through `'~'`: pdfTeX without a format.
+    Ascii,
+    /// Tab, line feed, `^^K` and 128-255 too: pdfTeX's formats, built with `cp227.tcx`.
+    Bytes,
+    /// Anything from 160 up too: XeTeX.
+    Unicode,
+    /// LuaTeX.
+    All,
+}
+
+impl Shows {
+    fn shows(self, c: char) -> bool {
+        matches!(
+            (self, u32::from(c)),
+            (_, 0x20..=0x7e | 0x100..)
+                | (Self::All, _)
+                | (Self::Bytes, 0x09..=0x0b | 0x80..)
+                | (Self::Unicode, 0xa0..)
+        )
+    }
 }
 
 /// tex.web § 49: a character the engine cannot show prints as `^^X`, with
@@ -1903,7 +1927,7 @@ pub fn is_printable(c: char) -> bool {
 /// `^^` with two lowercase hex digits from 128 up.
 pub fn printable(c: char) -> String {
     let k = c as u32;
-    if is_printable(c) {
+    if Shows::Ascii.shows(c) {
         c.to_string()
     } else if k < 0x40 {
         format!("^^{}", char::from(k as u8 + 0x40))
@@ -1929,7 +1953,7 @@ pub enum Selector {
     NewString,
     /// A file or the terminal: `^^X` for what the engine cannot show, and a
     /// line break at `\newlinechar`, tested before that conversion.
-    File { newline: Option<char> },
+    File { newline: Option<char>, shows: Shows },
 }
 
 /// A token list as the engine prints it (tex.web § 292 `show_token_list`),
@@ -1950,8 +1974,8 @@ fn detokenize_by(
     // tex.web § 59: a string takes each character as it is; a file breaks
     // the line at `\newlinechar`, else shows what it cannot as `^^X` (§ 49).
     let put = |out: &mut String, c: char| match to {
-        Selector::File { newline } if newline == Some(c) => out.push('\n'),
-        Selector::File { .. } if !is_printable(c) => out.push_str(&printable(c)),
+        Selector::File { newline, .. } if newline == Some(c) => out.push('\n'),
+        Selector::File { shows, .. } if !shows.shows(c) => out.push_str(&printable(c)),
         _ => out.push(c),
     };
     for t in toks {

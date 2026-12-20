@@ -273,14 +273,11 @@ impl Machine<'_> {
                     lines.push('\n');
                 }
                 let eof: Rc<[Token]> = Rc::from(Vec::new());
-                // An open input file until its `\everyeof` is read (etex.ch). TeX Live
-                // caps open files at `max_in_open`.
-                let pseudo = self.pseudo_file;
-                let open = self.expanding.get(pseudo.0 as usize).copied().unwrap_or(0) as usize;
-                if open + usize::from(self.file_depth) >= MAX_IN_OPEN {
-                    return self.halt_capacity("text input levels");
+                // An open input file until its `\everyeof` is read (etex.ch).
+                if !self.input_level_free(span) {
+                    return;
                 }
-                self.bump_expanding(pseudo, 1);
+                self.bump_expanding(self.pseudo_file, 1);
                 let mouth = Box::new(crate::engine::tex::Mouth::new(&lines, span.file));
                 self.push_pseudo(mouth, span, eof);
             }

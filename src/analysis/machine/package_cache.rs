@@ -1962,6 +1962,7 @@ impl Machine<'_> {
             written_files: _,
             absent: _,
             found: _,
+            unread: _,
             raw_read: _,
             types: _,
             slots: _,

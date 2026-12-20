@@ -291,6 +291,8 @@ impl<'a> Machine<'a> {
         );
     }
 
+    /// The project's inputs the run should have come to and did not. A run that reached the end and
+    /// left out no text knows of none: what the files still name stands in skipped or typed text.
     pub(super) fn report_unread_inputs(&mut self) {
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         // Read as input: a file `\openin` only tested (an older `\IfFileExists`) was not.
@@ -307,7 +309,9 @@ impl<'a> Machine<'a> {
             .get(usize::from(self.out.main_file))
             .map(|f| crate::project::paths::dir_of(Path::new(&f.path)));
         let Some(main) = main else { return };
-        let mut unread = Vec::new();
+        let (mut unread, mut lost) = (Vec::new(), std::collections::BTreeSet::new());
+        let missed_end =
+            (self.out.facts.diagnostics.iter()).any(|d| matches!(d.code, "missing-end" | "analysis-ended-early"));
         let mut only = false;
         for id in 0..self.out.files.len() {
             let Ok(file) = FileId::try_from(id) else { break };
@@ -337,13 +341,29 @@ impl<'a> Machine<'a> {
                         if !read.contains(&real(&found)) {
                             let span = Span { file, line: n as u32 + 1, col: at as u32 + 1 };
                             unread.push((span, name.to_string()));
+                            lost.extend(missed_end.then(|| real(&found)));
                         }
                     }
                 }
             }
         }
+        self.out.facts.unread = lost;
         if self.cfg.verbose >= 4 {
             crate::util::progress::note!("satex: {} project inputs never read", unread.len());
+        }
+        let lost = ["limit-reached", "line-budget-cut", "region-skipped", "stalled-line-skipped", "call-summarized"];
+        let widened = ["recursion-widened", "site-forks-widened", "paths-widened", "nesting-widened"];
+        // an input it met and did not read (`load.inputs: false`, a depth limit, no right to read)
+        let met = |l: &crate::analysis::facts::Load| {
+            use crate::analysis::facts::LoadStatus::{NotFollowed, Skipped, TooDeep, Unreadable};
+            matches!(l.kind, LoadKind::Input | LoadKind::Include)
+                && matches!(l.status, NotFollowed | Skipped | TooDeep | Unreadable)
+        };
+        if !missed_end
+            && !self.out.facts.loads.iter().any(met)
+            && !self.out.facts.diagnostics.iter().any(|d| lost.contains(&d.code) || widened.contains(&d.code))
+        {
+            return;
         }
         for (span, name) in unread {
             self.diagnose(
@@ -982,6 +1002,29 @@ impl<'a> Machine<'a> {
                 opened.line
             ),
         );
+    }
+
+    /// tex.web § 328 `begin_file_reading`: whether one more file, or text read as one, can be open.
+    /// TeX Live caps them at `max_in_open`, the main file among them. If not, the run ends here.
+    pub(crate) fn input_level_free(&mut self, span: Span) -> bool {
+        let pseudo = self.expanding.get(self.pseudo_file.0 as usize).copied().unwrap_or(0) as usize;
+        let most = crate::engine::exec::MAX_IN_OPEN;
+        let free = 1 + usize::from(self.file_depth) + pseudo < most;
+        if !free && self.surely_run() {
+            let msg =
+                format!("TeX capacity exceeded, sorry [text input levels={most}]: TeX stops here, and so does satex");
+            self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+            self.halted = true;
+        } else if !free {
+            self.halt_capacity("text input levels");
+        }
+        free
+    }
+
+    /// Whether TeX runs the current command as this run does: on its own path, with no
+    /// approximation behind it.
+    pub(crate) fn surely_run(&self) -> bool {
+        self.exact() && !self.approximated && self.scratch.approximations == self.scratch.approximations_at_command
     }
 
     /// tex.web § 94 `overflow`: "TeX capacity exceeded", which ends the run.

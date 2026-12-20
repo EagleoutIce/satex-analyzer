@@ -8,9 +8,7 @@ impl Machine<'_> {
         match material {
             Material::Char => match self.scan_number().and_then(|c| self.char_num(Some(c), span)) {
                 Some(c) if c >= 0 => {
-                    if let Some(ch) = u32::try_from(c).ok().and_then(char::from_u32) {
-                        self.note_text(ch, span);
-                    }
+                    self.note_char(c as u32, span);
                     self.append_char(c as u32)
                 }
                 _ => self.append_item(Item::Unknown),

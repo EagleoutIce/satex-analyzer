@@ -86,14 +86,12 @@ impl<'a> Machine<'a> {
                     if !self.horizontal_material(Token::new(Tok::Cs(sym), span)) {
                         match self.env.value(sym).as_int().and_then(|c| u32::try_from(c).ok()) {
                             Some(c) => {
-                                if let Some(ch) = char::from_u32(c) {
-                                    // A name code built around the document's text (`\T1\textquotedbl`
-                                    // from the encoding it chose) sets a character of the code's, not
-                                    // one the document wrote: it is no part of the document's text.
-                                    match self.carried.foreign_names.contains(&(sym, span)) {
-                                        true => crate::analysis::observe::word_break(self),
-                                        false => self.note_text(ch, span),
-                                    }
+                                // A name code built around the document's text (`\T1\textquotedbl`
+                                // from the encoding it chose) sets a character of the code's, not
+                                // one the document wrote: it is no part of the document's text.
+                                match self.carried.foreign_names.contains(&(sym, span)) {
+                                    true => crate::analysis::observe::word_break(self),
+                                    false => self.note_char(c, span),
                                 }
                                 self.append_char(c)
                             }
@@ -1182,9 +1180,7 @@ impl<'a> Machine<'a> {
                 if nesting && stacked > u32::from(self.limits.widen_after) {
                     let msg = format!("TeX capacity exceeded, sorry (\\{} never returns)", self.name(sym));
                     // on TeX's own path, met with no approximation behind it, the run ends here as TeX's does
-                    let certain = self.exact()
-                        && !self.approximated
-                        && self.scratch.approximations == self.scratch.approximations_at_command;
+                    let certain = self.surely_run();
                     let msg = if certain { format!("{msg}: TeX stops here, and so does satex") } else { msg };
                     self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
                     self.cut_call(sym, span, key, true, reason);

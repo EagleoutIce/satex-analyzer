@@ -514,6 +514,12 @@ pub struct Text {
     /// For a character set in math mode: its index and the math code
     /// (`\mathcode`: class, family and slot) it was set with, ascending.
     pub math: Vec<(u32, u16)>,
+    /// For a character `\accent` set an accent over (tex.web § 1123): its index and the accent's
+    /// slot in the font, ascending.
+    pub accents: Vec<(u32, u16)>,
+    /// Where an `\unskip` took glue set as a space off the list (§ 1105): the number of characters
+    /// set before. Which spaces are gone: [`Text::taken`].
+    pub unskips: Vec<u32>,
     /// For the first character of a paragraph: the width of `\parskip` (sp)
     /// the run had there, when it was exactly one value.
     pub skips: Vec<(u32, crate::engine::value::Scaled)>,
@@ -727,6 +733,26 @@ impl Text {
             + self.poses.len()
             + self.breaks.len()
             + self.lines.len()
+            + self.accents.len()
+            + self.unskips.len()
+    }
+
+    /// The spaces an `\unskip` took off their list. One set again right there (the kernel does so
+    /// around an italic correction) is the space taken, at its own place.
+    pub fn taken(&self) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let (mut chars, mut seen) = (self.chars.chars(), 0);
+        for at in self.unskips.chunk_by(|a, b| a == b) {
+            let to = at[0];
+            // the spaces right before it, the last first
+            let before: Vec<char> = chars.by_ref().take((to - seen) as usize).collect();
+            seen = to;
+            let spaces = before.iter().rev().take_while(|c| **c == ' ').count() as u32;
+            let from = to - spaces.min(at.len() as u32);
+            let again = from < to && chars.clone().next() == Some(' ');
+            out.extend(from + u32::from(again)..to + u32::from(again));
+        }
+        out
     }
 
     pub fn is_empty(&self) -> bool {
@@ -913,6 +939,10 @@ pub struct Facts {
     /// The files `\openin` or `\pdffilesize` looked for and did not find:
     /// what an installation that has them would read.
     pub absent: std::collections::BTreeSet<String>,
+    /// The project's files the document names and a run that missed the document's end never read.
+    /// One that reached it left them out as the document says (`\iffalse`, `comment`).
+    #[serde(default)]
+    pub unread: std::collections::BTreeSet<std::path::PathBuf>,
     /// The paths they found: the run takes another path without them, so a
     /// copy of the installation (the playground's) must hold them too.
     #[serde(default)]

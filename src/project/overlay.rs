@@ -45,6 +45,11 @@ pub struct Read {
 }
 
 impl Read {
+    /// The file at `path` as it is now, there or not.
+    pub fn of(path: &Path) -> Read {
+        Read { path: path.to_path_buf(), probe: false, own: false, print: fingerprint(path) }
+    }
+
     /// What a run finds of the file now.
     fn found(&self) -> u64 {
         match (self.own, self.probe) {
@@ -74,6 +79,27 @@ pub fn log(on: bool) -> Vec<Read> {
 /// unless it is on already: whether it started.
 pub fn record() -> bool {
     OUTSIDE.with_borrow_mut(|log| log.is_none() && log.replace(Vec::new()).is_none())
+}
+
+/// [`record`] for as long as it lives: work that unwinds leaves no log on.
+pub struct Recorder(());
+
+impl Recorder {
+    /// `None` where something records already.
+    pub fn start() -> Option<Recorder> {
+        record().then_some(Recorder(()))
+    }
+
+    /// What was logged since the start.
+    pub fn reads(self) -> Vec<Read> {
+        recorded()
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        recorded();
+    }
 }
 
 /// Stops [`record`]: what it logged.

@@ -59,7 +59,7 @@ const MATH_CODE_MAX: i64 = 0x8000;
 const MAX_REGISTER: i64 = 32767;
 
 /// TeX Live's `max_in_open`: input files open at a time.
-const MAX_IN_OPEN: usize = 15;
+pub(crate) const MAX_IN_OPEN: usize = 15;
 
 /// What `\if` and `\ifcat` compare for a token whose meaning is unknown.
 const UNKNOWN_OPERAND: (u32, u8) = (u32::MAX, u8::MAX);

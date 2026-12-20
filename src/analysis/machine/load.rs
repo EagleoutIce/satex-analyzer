@@ -188,14 +188,20 @@ impl<'a> Machine<'a> {
             status = LoadStatus::NotFollowed;
         }
 
-        let mut invalid = 0;
+        // how many bytes are no UTF-8, and where the first stands
+        let mut invalid = None;
         let source =
             resolved.as_ref().filter(|_| written.is_none()).and_then(|path| match crate::project::overlay::read_bytes(
                 path,
             ) {
                 Ok(bytes) => {
                     let (text, bad) = crate::engine::source::decode_counted(&bytes);
-                    invalid = bad;
+                    if bad > 0 {
+                        let good = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);
+                        let before = String::from_utf8_lossy(&bytes[..good]);
+                        let line = before.rsplit('\n').next().unwrap_or_default();
+                        invalid = Some((bad, before.matches('\n').count() as u32 + 1, line.chars().count() as u32 + 1));
+                    }
                     // A `.dtx` read as an input is read the way docstrip reads it.
                     Some(match crate::project::literate::Literate::of(path) {
                         Some(crate::project::literate::Literate::Dtx) => {
@@ -218,19 +224,6 @@ impl<'a> Machine<'a> {
             }
             self.pick_text(site, span, text)
         });
-        // XeTeX reads a replacement character there, which satex does too;
-        // LuaTeX stops with "String contains an invalid utf-8 sequence",
-        // which satex cannot follow.
-        if invalid > 0 && self.out.plugins.engine == crate::project::config::Engine::LuaTeX {
-            self.diagnose(
-                Severity::Unsupported,
-                "invalid-utf8",
-                span,
-                format!(
-                    "{name} holds {invalid} bytes that are no UTF-8, which luatex stops on. Read as XeTeX reads them"
-                ),
-            );
-        }
         if source.is_some() {
             status = LoadStatus::Read;
         }
@@ -246,6 +239,24 @@ impl<'a> Machine<'a> {
             let display = path.display().to_string();
             self.register_file(display, kind)
         });
+        // XeTeX reads a replacement character there and says so in the log, which satex does too;
+        // LuaTeX stops with "String contains an invalid utf-8 sequence",
+        // which satex cannot follow.
+        if let Some((bytes, line, col)) = invalid {
+            let (severity, then) = match self.out.plugins.engine {
+                crate::project::config::Engine::LuaTeX => {
+                    (Severity::Unsupported, "which luatex stops on. Read as XeTeX reads them")
+                }
+                _ => (Severity::Warning, "which xetex replaces by U+FFFD"),
+            };
+            let at = file.filter(|&f| self.own_file(f)).map_or(span, |file| Span { file, line, col });
+            self.diagnose(
+                severity,
+                "invalid-utf8",
+                at,
+                format!("{name} holds bytes that are no UTF-8 ({bytes}), {then}"),
+            );
+        }
         // The file the run is about, loaded by the document made for it: the text it was
         // given, and no package to its own definitions.
         let about = self.alone.as_ref().map(|(text, _)| text.clone()).filter(|_| file == Some(self.out.main_file));
@@ -268,6 +279,9 @@ impl<'a> Machine<'a> {
         });
         let load = self.out.facts.loads.len() - 1;
         let (Some(source), Some(id)) = (source, file) else { return };
+        if about.is_none() && !self.input_level_free(span) {
+            return;
+        }
         // Where this file's definitions become visible, expressed in the main
         // file: the load site, or whatever made the loading file visible.
         let entry = if span.file == self.out.main_file {
@@ -417,7 +431,7 @@ impl<'a> Machine<'a> {
             let sym = self.out.interner.lookup(cs)?;
             let binding = self.env.slot(sym)?;
             let m = binding.meaning.as_macro()?;
-            Some(self.text_of(&m.replacement_text))
+            Some(crate::engine::source::as_written(&self.text_of(&m.replacement_text)).into_owned())
         };
         let file = name.trim_matches('"');
         let plain = || (file.to_string(), String::new(), kind, options.clone());
@@ -440,7 +454,7 @@ impl<'a> Machine<'a> {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .map_or(String::new(), |parent| format!("{}/", parent.display()));
-        let options = text(&format!("opt@{current}.{ext}"))
+        let options = text(&crate::engine::source::recode(&format!("opt@{current}.{ext}")))
             .map(|list| crate::engine::tex::comma_split(&list))
             .unwrap_or_default();
         (current, directory, kind, options)
@@ -452,23 +466,25 @@ impl<'a> Machine<'a> {
     /// and calls `\@tempa` lines later.
     pub(super) fn call_names_file(&self, sym: Sym, call: Span, name: &str) -> bool {
         let base = std::path::Path::new(name.trim_matches('"'));
-        let Some(stem) = base.file_stem().map(|s| s.to_string_lossy().into_owned()) else { return false };
+        let Some(stem) = base.file_stem().map(|s| s.to_string_lossy()) else { return false };
+        let stem = crate::engine::source::recode(&stem);
         let body = self.env.meaning(sym).as_macro().map(|m| self.text_of(&m.replacement_text));
-        if body.is_some_and(|body| body.contains(stem.as_str())) {
+        if body.is_some_and(|body| body.contains(&*stem)) {
             return true;
         }
         let text = self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } if mouth.file == call.file => Some(mouth.text_since(call.line, call.col)),
             _ => None,
         });
-        text.is_some_and(|text| text.contains(stem.as_str()))
+        text.is_some_and(|text| text.contains(&*stem))
     }
 
     /// The line the innermost file is reading, when its text so far names
     /// the file `name`: a call whose arguments a lookahead took from the
     /// file before it was read as a call.
     pub(super) fn line_naming_file(&self, name: &str) -> Option<Span> {
-        let stem = std::path::Path::new(name.trim_matches('"')).file_stem()?.to_string_lossy().into_owned();
+        let stem = std::path::Path::new(name.trim_matches('"')).file_stem()?.to_string_lossy();
+        let stem = crate::engine::source::recode(&stem);
         let mouth = self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } => Some(mouth),
             _ => None,
@@ -479,7 +495,7 @@ impl<'a> Machine<'a> {
         if line > 1 && mouth.text_since(line, 1).trim().is_empty() {
             line -= 1;
         }
-        mouth.text_since(line, 1).contains(stem.as_str()).then_some(Span { file: mouth.file, line, col: 1 })
+        mouth.text_since(line, 1).contains(&*stem).then_some(Span { file: mouth.file, line, col: 1 })
     }
 
     /// Whether the file read now holds `name`'s text from the line of `at`

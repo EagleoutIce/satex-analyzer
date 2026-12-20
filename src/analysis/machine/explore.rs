@@ -425,7 +425,8 @@ impl Machine<'_> {
     /// The same holds for a command that asked how full the page is
     /// ([`Machine::placing`]): its choices take the last arm, where its box fits.
     /// This is a named assumption, reported once per site. A site whose
-    /// assumed arm repeated a loop ([`Machine::flip_page_arm`]) takes the next arm.
+    /// assumed arm repeated a loop ([`Machine::flip_page_arm`]) takes the next arm, as does one that
+    /// assumed it `limits.heads_apart` times with nothing read: a loop whose values are new every round.
     fn page_arm(&mut self, span: Span, arms: usize) -> Option<usize> {
         if !self.assumes("assume_page_one_arm", |a| a.assume_page_one_arm) {
             return None;
@@ -455,7 +456,11 @@ impl Machine<'_> {
             Some((at, arm)) if at == span => arm,
             flip => {
                 self.scratch.page_flip = flip;
-                if building { 0 } else { arms - 1 }
+                let read = self.source_progress - self.lines_read;
+                let rounds = self.scratch.page_rounds.entry(span).or_default();
+                *rounds = (read, if rounds.0 == read { rounds.1 + 1 } else { 0 });
+                let turn = rounds.1 / usize::from(self.limits.heads_apart).max(1) % arms;
+                if building { turn } else { arms - 1 - turn }
             }
         };
         let next = if building { Some(arm + 1).filter(|&a| a < arms) } else { arm.checked_sub(1) };

@@ -354,6 +354,9 @@ impl Machine<'_> {
             return;
         }
         let horizontal = self.list_kind();
+        if removed == Removed::Glue && horizontal == Some(true) && matches!(n.tail[0], Last::Glue(w, ..) if w.lo > 0) {
+            crate::analysis::observe::unskip(self);
+        }
         self.kp_pop(&mut n.para.items, removed, n.tail[0]);
         let taken = match (removed, n.tail[0]) {
             // What the tail is is not known, so neither is what went. The

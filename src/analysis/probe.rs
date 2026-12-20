@@ -650,15 +650,12 @@ fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: 
     let cfg = sandbox_config(&analysis.settings);
     let watch = spent.run(|| {
         let mut machine = Machine::sandbox(&cfg, analysis, State::End)?;
-        if let Some(env) = context {
-            enter_environment(&mut machine, env);
-        }
         // A real `\item` alone in a document is never truly at EOF right after
         // it — something else always follows, even if only `\end{…}` — and a
         // lookahead such as `\@ifnextchar[` needs a real token to compare, not
         // an empty file, to take the branch a real call would. `.` is inert to
         // read as text and, in `catcode 12`, never a delimiter of its own.
-        Some(machine.run_probe(sym, "."))
+        Some(run_in(&mut machine, context, sym, "."))
     })?;
     if watch.exhausted {
         return None;
@@ -744,15 +741,24 @@ pub fn probe_contexts(analysis: &Analysis, sym: Sym) -> Vec<(Option<Sym>, Option
     found
 }
 
+/// `sym` run on `text`, inside `context` if there is one. Entering it counts as read.
+fn run_in(machine: &mut Machine, context: Option<Sym>, sym: Sym, text: &str) -> Watch {
+    let entered = context.map_or(0, |env| enter_environment(machine, env));
+    let mut watch = machine.run_probe(sym, text);
+    watch.steps += entered;
+    watch
+}
+
 /// Really `\begin{env}` in `machine`, for its side effects only: what a
 /// probe run afterwards sees. Reuses `run_probe`'s own plumbing — nothing
 /// follows `{name}` in the file it reads, so the main loop just runs the
 /// environment's begin-code to completion and then finds it at EOF.
-fn enter_environment(machine: &mut Machine, env: Sym) {
-    let Some(begin) = machine.out.interner.lookup("begin") else { return };
+/// The tokens it read.
+fn enter_environment(machine: &mut Machine, env: Sym) -> u64 {
+    let Some(begin) = machine.out.interner.lookup("begin") else { return 0 };
     let name = machine.out.interner.name(env).to_string();
     // a lookahead (`\@ifnextchar[` in `\@float`) needs a token to compare, as in `probe_bare_error`
-    machine.run_probe(begin, &format!("{{{name}}}\\relax "));
+    machine.run_probe(begin, &format!("{{{name}}}\\relax ")).steps
 }
 
 pub(crate) fn sandbox_config(base: &Config) -> Config {
@@ -804,10 +810,7 @@ impl Prober<'_, '_> {
                     .spent
                     .run(|| {
                         let mut machine = Machine::sandbox(self.cfg, self.analysis, self.at)?;
-                        if let Some(env) = self.context {
-                            enter_environment(&mut machine, env);
-                        }
-                        Some(machine.run_probe(self.sym, &text))
+                        Some(run_in(&mut machine, self.context, self.sym, &text))
                     })
                     .filter(|watch| !watch.exhausted)
                     .map(Rc::new);
@@ -1016,6 +1019,13 @@ impl Prober<'_, '_> {
                     .map(|(_, k)| k.clone())
                     .or_else(|| wants_cs(w, p).then(|| "cs".to_string()))
             };
+            // A scan the macro's own text began and that has all it needs: what TeX still looks for
+            // (`plus` after `\hskip 1pt`) is no argument. One that began in the call goes on there.
+            let begun = base == 0
+                && matches!(self.analysis.env.meaning(self.sym), crate::engine::tex::Meaning::Macro(_))
+                && demand.is_none()
+                && quantity(&plain, at).is_none()
+                && !plain.scanned.iter().any(|(p, k)| *p < at && k.ends_with("glue"));
             // Those tried after a quantity began here are its own (units,
             // `true`); those before it are the command's (`=`, `to`).
             let keywords: Vec<String> = plain
@@ -1049,7 +1059,8 @@ impl Prober<'_, '_> {
                     (value, text)
                 };
                 let (value, text) = valued(&word);
-                if adds(&text).is_some() {
+                // A unit still missing (`\dimen0=3`) is an error without it.
+                if adds(&text).is_some_and(|given| !begun || given.errors < plain.errors) {
                     // Keywords taken here are alternatives, each with its own
                     // quantity (`\font… at ⟨dimen⟩|scaled ⟨number⟩`).
                     let others: Vec<(String, Option<String>)> = plain

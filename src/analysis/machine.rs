@@ -2360,6 +2360,8 @@ pub(crate) struct Scratch {
     /// assumption takes another arm: the assumed one repeated a loop.
     pub(crate) page_assumed: Option<PageArm>,
     pub(crate) page_flip: Option<(Span, usize)>,
+    /// How often each site assumed an arm with nothing read in between: the input's progress then, and the count.
+    pub(crate) page_rounds: HashMap<Span, (u64, usize)>,
     /// Where the file stood as a command asked how full the page is.
     pub(crate) page_asked: Option<Span>,
     pub(crate) split_rests: HashMap<(Span, Tok), u16>,
@@ -4163,7 +4165,7 @@ type FileCall = (FileId, Option<(Sym, Span)>, usize);
 /// run goes on exactly as TeX does, and never widens for them. Each is
 /// raised as the error TeX prints (`raised-error`) and counts toward
 /// [`MAX_ERRORS`] (tex.web § 82).
-pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 17] = [
+pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 18] = [
     ("missing-endcsname", Some("Missing \\endcsname inserted")),
     ("missing-sharp", Some("Missing # inserted in alignment preamble")),
     ("extra-sharp", Some("Only one # is allowed per tab")),
@@ -4175,6 +4177,8 @@ pub(crate) const TEX_ERRORS: [(&str, Option<&str>); 17] = [
     ("extra-fi", Some("Extra \\fi")),
     ("too-many-braces", Some("Too many }'s")),
     ("script-outside-math", Some("Missing $ inserted")),
+    // tex.web § 1197
+    ("display-half-closed", Some("Display math should end with $$")),
     // tex.web § 1177: the message names the kind of script
     ("double-script", None),
     ("illegal-unit", None),

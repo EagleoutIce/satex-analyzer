@@ -97,18 +97,42 @@ pub fn recode(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Text an 8-bit engine read byte by byte (`H\u{c3}\u{a4}rer`) as the UTF-8 the file wrote
-/// (`Härer`): where every character is a byte and the bytes are UTF-8 with more than ASCII. A key
-/// compared with a `.bib` file, or shown to the author, is the written one.
+/// The bytes the engine writes for `text` it holds: the way back of [`decode`] and [`recode`].
+pub fn encode(text: &str) -> Cow<'_, [u8]> {
+    if reads_unicode() || text.is_ascii() {
+        return Cow::Borrowed(text.as_bytes());
+    }
+    let mut bytes = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match u8::try_from(c) {
+            Ok(byte) => bytes.push(byte),
+            Err(_) => bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    Cow::Owned(bytes)
+}
+
+/// [`encode`]d text as UTF-8, a byte that is none as `other` says.
+fn outside(text: &str, other: fn(u8) -> char) -> Cow<'_, str> {
+    let Cow::Owned(bytes) = encode(text) else { return Cow::Borrowed(text) };
+    let mut out = String::with_capacity(text.len());
+    for chunk in bytes.utf8_chunks() {
+        out.push_str(chunk.valid());
+        out.extend(chunk.invalid().iter().map(|&b| other(b)));
+    }
+    Cow::Owned(out)
+}
+
+/// Text an 8-bit engine read byte by byte (`H\u{c3}\u{a4}rer`) as the file wrote it (`Härer`). A key
+/// compared with a `.bib` file, or shown to the author, is the written one. A byte that is no
+/// UTF-8 is the Latin-1 character a file with such bytes is shown with.
 pub fn as_written(text: &str) -> Cow<'_, str> {
-    if text.is_ascii() || text.chars().any(|c| u32::from(c) > 0xFF) {
-        return Cow::Borrowed(text);
-    }
-    let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
-    match String::from_utf8(bytes) {
-        Ok(written) => Cow::Owned(written),
-        Err(_) => Cow::Borrowed(text),
-    }
+    outside(text, char::from)
+}
+
+/// The file the engine's `name` spells. A byte that is no UTF-8 fits no file satex can name.
+pub fn file_name(name: &str) -> Cow<'_, str> {
+    outside(name, |_| REPLACEMENT)
 }
 
 /// Each byte a character of its own, as an 8-bit engine reads it; only
@@ -184,12 +208,21 @@ pub fn columns(text: &str) -> usize {
 
 #[cfg(test)]
 mod written_tests {
-    /// An 8-bit engine's bytes of UTF-8 text are the text the file wrote; other text stays.
+    /// An 8-bit engine's bytes of UTF-8 text are the text the file wrote, and both ways back agree.
     #[test]
     fn bytes_of_utf8_read_back_as_written() {
-        assert_eq!(super::as_written("H\u{c3}\u{a4}rer"), "Härer");
-        assert_eq!(super::as_written("plain"), "plain");
-        assert_eq!(super::as_written("Härer"), "Härer");
-        assert_eq!(super::as_written("caf\u{e9}"), "caf\u{e9}");
+        use super::{Encoding, as_written, decode, encode, file_name, recode, with};
+        with(Encoding::Bytes, || {
+            assert_eq!(as_written("H\u{c3}\u{a4}rer"), "Härer");
+            assert_eq!(as_written("plain"), "plain");
+            assert_eq!(as_written("caf\u{e9} \u{c3}\u{a4}"), "café ä");
+            assert_eq!(file_name("caf\u{e9}"), "caf\u{fffd}");
+            for text in ["Härer", "u\u{308}", "★", "\u{10fffd}"] {
+                assert_eq!(as_written(&recode(text)), text);
+                assert_eq!(decode(&encode(&recode(text))), recode(text));
+            }
+        });
+        // A Unicode engine holds what the file wrote.
+        with(Encoding::Utf8, || assert_eq!(as_written("\u{c3}\u{a4}"), "\u{c3}\u{a4}"));
     }
 }

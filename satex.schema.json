@@ -7581,6 +7581,16 @@
     "lsp": {
       "description": "how satex lsp serves an editor",
       "properties": {
+        "ahead_ms": {
+          "default": 15000,
+          "description": "how long an idle server computes hovers ahead after a run, the most used names first. 0 computes none ahead",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`0`: a laptop on battery computes a hover only when asked for it"
+        },
         "client_check_ms": {
           "default": 2000,
           "description": "how often the server checks that its editor still runs, and exits when it is gone. 0 never checks",
@@ -7600,6 +7610,17 @@
             "speed"
           ],
           "x-example": "`1000`: fast typing triggers one run per pause, not per keystroke"
+        },
+        "files_check_ms": {
+          "default": 2000,
+          "description": "how often an idle server looks whether a file its findings stand on changed on disk. 0 only listens to the editor",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "soundness",
+            "speed"
+          ],
+          "x-example": "`0`: a file another program changes is seen once the editor tells of it, or at the next edit"
         },
         "host": {
           "default": "127.0.0.1",

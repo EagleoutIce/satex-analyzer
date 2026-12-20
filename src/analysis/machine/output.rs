@@ -36,6 +36,7 @@ impl<'a> Machine<'a> {
         use crate::project::config::ShellEscape;
         const RESTRICTED: &str = "bibtex bibtex8 extractbb gregorio kpsewhich l3sys-query latexminted makeindex \
             memoize-extract.pl memoize-extract.py repstopdf r-mpost texosquery-jre8";
+        let command = &*crate::engine::source::file_name(command);
         let mut words = command.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\''));
         let Some(program) = words.next() else { return };
         let runs = match self.out.plugins.shell_escape() {
@@ -205,12 +206,17 @@ impl<'a> Machine<'a> {
     /// [`Machine::written_text`] of a file the run surely made: not one a command that
     /// may write any file may have made.
     pub(crate) fn written_named(&self, name: &str) -> Option<Option<String>> {
+        self.written_entry(name).map(|(_, text)| text)
+    }
+
+    /// [`Machine::written_named`] with the file's whole name: `\\input{a}` reads `a.tex`.
+    pub(crate) fn written_entry(&self, name: &str) -> Option<(String, Option<String>)> {
         let name = name.trim();
         let name = name.strip_prefix("./").unwrap_or(name);
         [Self::output_name(name), name.to_string()]
             .into_iter()
-            .find_map(|n| self.outputs.get(&n).cloned())
-            .or_else(|| (name.strip_suffix(".log") == Some(&self.job_name())).then_some(None))
+            .find_map(|n| self.outputs.get(&n).cloned().map(|text| (n, text)))
+            .or_else(|| (name.strip_suffix(".log") == Some(&self.job_name())).then(|| (name.to_string(), None)))
     }
 
     /// Counts a read or write of the `\read` streams: a package cache

@@ -230,6 +230,38 @@ pub fn scan_with(root: &Path, threads: usize, cfg: &crate::project::config::Conf
     found
 }
 
+/// What [`scan_with`] and the rules that list folders depend on under `root`: the folders and
+/// files that may change it, there or not, and the names of the project's files, those a build
+/// or SaTeX itself writes (its cache may lie in the project) left out.
+pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let root = if root.as_os_str().is_empty() { Path::new(".") } else { root };
+    let mut watched = crate::project::build_files::Project::places(root, &cfg.l3build);
+    watched.extend(crate::project::config::Config::places(root));
+    let mut names = Vec::new();
+    let cache = crate::caches::format::enabled_cache_dir(cfg).and_then(|d| std::path::absolute(d).ok());
+    let cached = |path: &Path| {
+        cache.is_some() && std::path::absolute(path).ok().as_deref().and_then(Path::parent) == cache.as_deref()
+    };
+    let mut builder = ignore::WalkBuilder::new(root);
+    builder.max_depth(Some(MAX_DEPTH)).require_git(false);
+    for entry in builder.build().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            watched.extend([path.to_path_buf(), path.join(".gitignore"), path.join(".ignore")]);
+            continue;
+        }
+        let source = path.extension().is_some_and(|e| e == "tex" || e == "ltx" || e == "Rnw");
+        if source {
+            watched.push(path.to_path_buf());
+        }
+        if !cfg.load.is_build_file(path) && (source || !cached(path)) {
+            names.push(path.to_path_buf());
+        }
+    }
+    names.sort();
+    (watched, names)
+}
+
 /// The project files under `root` (the walk's depth and ignores) whose path `hit` accepts:
 /// read only when asked, so files a build writes never change what discovery found.
 pub fn files_where(root: &Path, hit: impl Fn(&Path) -> bool) -> Vec<PathBuf> {

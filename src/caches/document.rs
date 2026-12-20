@@ -360,9 +360,14 @@ pub(crate) fn reads_of(analysis: &Analysis, mut reads: Vec<Read>) -> Vec<Read> {
             reads.push(Read { path: path.to_path_buf(), probe: false, own: false, print });
         }
     }
+    distinct(&mut reads);
+    reads
+}
+
+/// Each read once.
+pub(crate) fn distinct(reads: &mut Vec<Read>) {
     reads.sort_by(|a, b| (&a.path, a.probe, a.print).cmp(&(&b.path, b.probe, b.print)));
     reads.dedup();
-    reads
 }
 
 impl Drop for Recording {

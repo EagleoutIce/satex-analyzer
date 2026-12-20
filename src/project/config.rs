@@ -868,6 +868,12 @@ pub struct LspConfig {
     /// `processId` it gave, else the parent process): a server whose editor is gone exits
     /// instead of holding its memory. 0 never checks.
     pub client_check_ms: u64,
+    /// How often an idle server looks whether a file its results stand on changed, came or went.
+    /// A client that tells of changed files is heard at once. 0 only listens to the client.
+    pub files_check_ms: u64,
+    /// How long an idle server computes hovers ahead after a run, the names used most first. The
+    /// others are computed when asked for. 0 computes none ahead.
+    pub ahead_ms: u64,
 }
 
 impl Default for LspConfig {
@@ -881,6 +887,8 @@ impl Default for LspConfig {
             provisional_after_ms: 2000,
             rows_per_message: 256,
             client_check_ms: 2000,
+            files_check_ms: 2000,
+            ahead_ms: 15_000,
         }
     }
 }
@@ -4119,6 +4127,12 @@ impl Config {
         Ok(())
     }
 
+    /// Every file [`Config::discover_layers`] may take settings from for `dir`, there or not.
+    pub fn places(dir: &Path) -> Vec<PathBuf> {
+        let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+        dir.ancestors().map(|a| a.join(FILE_NAME)).chain(global_config_file()).collect()
+    }
+
     /// [`Config::discover_layers`]'s config alone.
     pub fn discover(dir: &Path) -> Config {
         Self::discover_layers(dir).0
@@ -4246,6 +4260,7 @@ fn anchor_frozen(value: &mut serde_yaml_ng::Value, path: &Path) {
 
 /// A notice about a config or build file, said once per process: each run reads the files again.
 pub(crate) fn warn(notice: String) {
+    WARNED.with_borrow_mut(|w| w.iter_mut().for_each(|w| w.push(notice.clone())));
     static SAID: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if said.get_or_insert_default().insert(notice.clone()) {
@@ -4253,7 +4268,15 @@ pub(crate) fn warn(notice: String) {
     }
 }
 
+/// What `f` gives and every notice [`warn`] got meanwhile, also one said before.
+pub(crate) fn warned<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let outer = WARNED.replace(Some(Vec::new()));
+    let out = f();
+    (out, WARNED.replace(outer).unwrap_or_default())
+}
+
 thread_local! {
+    static WARNED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     static MARKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 const USER_ONLY: &str = "\0user only";
@@ -4552,6 +4575,22 @@ struct Documented {
     options: Vec<(String, String)>,
 }
 
+/// What serde `said` of a wrong type, with the type as someone writing YAML names it, not Rust.
+fn in_yaml_words(said: &str) -> String {
+    let Some((found, expected)) = said.rsplit_once(", expected ") else { return said.to_string() };
+    let name = match expected {
+        "a sequence" => "a list, like `[a, b]`",
+        "a boolean" => "`true` or `false`",
+        "a string" => "a text",
+        "parsable string" => "a size, like `8GiB`",
+        "f32" | "f64" => "a number",
+        "usize" | "u8" | "u16" | "u32" | "u64" => "a whole number, 0 or more",
+        "isize" | "i8" | "i16" | "i32" | "i64" => "a whole number",
+        _ => return said.to_string(),
+    };
+    format!("{found}, expected {name}")
+}
+
 /// The config `tree` holds, each value within the `#! range:` and among the `#! option:`s the reference `satex.yaml`
 /// gives its key: what the reference promises is what loads. `Err` says what the first other value must be.
 fn read_checked(tree: serde_yaml_ng::Value) -> Result<Config, String> {
@@ -4563,7 +4602,7 @@ fn read_checked(tree: serde_yaml_ng::Value) -> Result<Config, String> {
         bounds.sort_by(|a, b| a.0.cmp(&b.0));
         bounds
     });
-    let config: Config = serde_yaml_ng::from_value(tree).map_err(|e| e.to_string())?;
+    let config: Config = serde_yaml_ng::from_value(tree).map_err(|e| in_yaml_words(&e.to_string()))?;
     // a value's own spelling, whichever of them was read
     let read = serde_yaml_ng::to_value(&config).map_err(|e| e.to_string())?;
     for (path, doc) in BOUNDS.iter() {

@@ -836,6 +836,10 @@ impl Machine<'_> {
         let sym = self.env.identity(sym);
         let kind = match self.env.meaning(sym) {
             Meaning::Register(kind, _) => return Some((Some(sym), Some(self.storage(sym)), kind, None)),
+            // A parameter's value may be unknown, its kind never is.
+            Meaning::Primitive(Primitive::DimenParameter) => RegKind::Dimen,
+            Meaning::Primitive(Primitive::GlueParameter { mu: false }) => RegKind::Skip,
+            Meaning::Primitive(Primitive::GlueParameter { mu: true }) => RegKind::MuSkip,
             _ => match self.env.value(sym) {
                 Value::Dimen(_) => RegKind::Dimen,
                 Value::Glue(_) => RegKind::Skip,
