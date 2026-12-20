@@ -16,7 +16,7 @@ use crate::analysis::graph::EdgeKind;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::env::NodeId;
-use crate::engine::tex::{FileId, Meaning, Span, Sym, detokenize};
+use crate::engine::tex::{FileId, Meaning, Span, Sym, Tok, detokenize};
 
 pub type Record = Map<String, Json>;
 
@@ -5463,12 +5463,32 @@ pub fn signature(
 /// what the definition itself says is wanted: its ltcmd specification or
 /// its parameter text.  Otherwise the probe says what a call reads.  Either
 /// is written in one notation ([`crate::analysis::probe::raw_of`]).
+/// Whether a body ends in a command, which may read on past the call (`\sqrt␣` ends in `\sqrtsign`).
+fn hands_on(m: &crate::engine::tex::MacroDef) -> bool {
+    let last = m.replacement_text.iter().rev().find(|t| !t.is_space()).map(|t| t.tok);
+    matches!(last, Some(Tok::Cs(_) | Tok::Chr(_, crate::engine::tex::Catcode::Active)))
+}
+
+/// A robust command's inner command (`\sqrt` is `\protect\sqrt␣`): the one that reads its arguments.
+fn robust_inner(
+    analysis: &Analysis,
+    m: &crate::engine::tex::MacroDef,
+) -> Option<(Sym, std::rc::Rc<crate::engine::tex::MacroDef>)> {
+    let body: Vec<Tok> = m.replacement_text.iter().filter(|t| !t.is_space()).map(|t| t.tok).collect();
+    let [Tok::Cs(protect), Tok::Cs(inner)] = body[..] else { return None };
+    (analysis.interner.name(protect) == "protect").then_some(())?;
+    Some((inner, analysis.env.meaning(inner).as_macro()?.clone()))
+}
+
 fn probed(
     analysis: &Analysis,
     sym: crate::engine::tex::Sym,
     mac: Option<&crate::engine::tex::MacroDef>,
     view: Option<crate::analysis::probe::State>,
 ) -> Option<crate::analysis::probe::Probed> {
+    if let Some((inner, m)) = mac.and_then(|m| robust_inner(analysis, m)) {
+        return probed(analysis, inner, Some(&m), view);
+    }
     if let Some(spec) = mac.and_then(|m| m.arg_spec.as_ref()) {
         return Some(crate::analysis::probe::Probed {
             spec: spec.clone(),
@@ -5480,8 +5500,14 @@ fn probed(
     let own = mac
         .and_then(|m| crate::engine::tex::ArgSpec::from_parameter_text(&m.parameter_text, &analysis.interner))
         .map(|spec| crate::engine::tex::ArgSpec { raw: crate::analysis::probe::raw_of(&spec.items), ..spec });
+    let tail = mac.is_some_and(hands_on);
     let Some(at) = view else {
-        return own.map(|spec| crate::analysis::probe::Probed { spec, complete: true, error: None, forms: Vec::new() });
+        return own.map(|spec| crate::analysis::probe::Probed {
+            spec,
+            complete: !tail,
+            error: None,
+            forms: Vec::new(),
+        });
     };
     // A state the run did not keep: the end of the run's.
     let kept = match at {
@@ -5530,12 +5556,14 @@ fn takes_of(
                         matches!(i, A::Mandatory | A::Until(_) | A::Quantity(_) | A::Delimited { required: true, .. })
                     })
                     .count() as u8;
-                high = p.complete.then_some(arguments.count() as u8);
+                // nothing read, after an error or of a body that hands on: what it reads is unseen
+                let inner = robust_inner(analysis, mac);
+                let reader = inner.as_ref().map_or(mac, |(_, m)| &**m);
+                let seen = p.complete && !(p.spec.items.is_empty() && (p.error.is_some() || hands_on(reader)));
+                high = seen.then_some(arguments.count() as u8);
             }
-            None => {
-                low = mac.parameter_text.arity;
-                high = Some(low);
-            }
+            // what its body reads on is not known
+            None => (low, high) = (mac.parameter_text.arity, None),
         }
         // A call that was seen to read more than that settles it.
         if let Some((seen_low, seen_high)) = analysis.facts.shapes.get(&sym).map(|s| shape_bounds(s)) {

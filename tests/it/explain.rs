@@ -1383,3 +1383,15 @@ fn a_bare_active_character_is_the_active_one() {
     let accent = explain_one(&analysis, r"\~");
     assert_ne!(str_field(&accent, "name"), Some("~"), "{accent:?}");
 }
+
+/// Intuition: a count that reads as exact must be one. `\sqrt` goes on to a primitive that fails outside a formula, so
+/// the probe learns nothing, and "takes 0" was a claim nobody had checked.
+#[test]
+fn a_probe_that_learns_nothing_claims_no_exact_count() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_latex(r"\documentclass{article}\begin{document}$\sqrt{2}$\end{document}");
+    let record = explain_one(&analysis, "sqrt");
+    assert_ne!(record["takes"]["max"], json!(0), "{}", record["takes"]);
+}
