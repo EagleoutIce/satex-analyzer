@@ -473,6 +473,8 @@ pub enum OccKind {
     Section,
     BeginEnvironment,
     EndEnvironment,
+    /// The environment itself stepped the counter `\ref` names, no command in its body.
+    Numbered,
     PassedOption,
     Identification,
     Message,
@@ -521,6 +523,7 @@ impl OccKind {
             OccKind::KeyUse,
             OccKind::Entry,
             OccKind::EndEnvironment,
+            OccKind::Numbered,
             OccKind::PassedOption,
         ]
         .into_iter()
@@ -557,6 +560,7 @@ impl OccKind {
             OccKind::Section => "section",
             OccKind::BeginEnvironment => "begin-environment",
             OccKind::EndEnvironment => "end-environment",
+            OccKind::Numbered => "numbered-environment",
             OccKind::PassedOption => "passed-option",
             OccKind::Identification => "identification",
             OccKind::Message => "message",

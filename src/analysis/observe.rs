@@ -197,14 +197,25 @@ pub fn color_def(m: &mut Machine, name: &str, meaning: &crate::engine::tex::Mean
     });
 }
 
-/// `\@currentlabel` was just defined: under a document `\item`, by the
-/// `\refstepcounter` of its list (source2e, ltlists.dtx `\@item`).
-pub fn list_item(m: &mut Machine, name: &str, meaning: &Meaning) {
-    if name != "@currentlabel" || m.out.facts.items.len() >= m.cfg.limits.facts {
+/// `\@currentlabel` was just defined by a `\refstepcounter`: of the environment itself while its
+/// `\begin` or `\end` runs or in its display, of a list under a document `\item` (source2e,
+/// ltlists.dtx `\@item`), else of a command in a body (`\section` in `multicols`).
+pub fn numbered(m: &mut Machine, name: &str, meaning: &Meaning) {
+    if name != "@currentlabel" {
         return;
     }
     let Some((call, span)) = m.file_call else { return };
-    if m.name(call) != "item" || !m.own_file(span.file) {
+    if !m.own_file(span.file) {
+        return;
+    }
+    let call = m.name(call).to_string();
+    if (matches!(&*call, "begin" | "end") || m.mode.within(crate::engine::mode::Modes::DISPLAY_MATH))
+        && let Some(&env) = m.env_stack.last()
+    {
+        let env = m.name(env).to_string();
+        m.occurrence(OccKind::Numbered, env, None, span);
+    }
+    if call != "item" || m.out.facts.items.len() >= m.cfg.limits.facts {
         return;
     }
     let Some(mac) = meaning.as_macro() else { return };

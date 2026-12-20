@@ -1312,6 +1312,23 @@ fn an_unreferenced_equation_is_reported_once() {
     assert!(labels.is_empty(), "{labels:?}");
 }
 
+/// Only what numbers itself is a numbered display: a `\section` or `\footnote` in `multicols` steps
+/// a counter of its own. Pins "multicols stepped a counter" with the fix `multicols*`, another layout.
+/// Every display that does is still one: `align` (its rows) and `eqnarray`.
+#[test]
+fn a_number_stepped_in_a_body_is_not_the_environments() {
+    let columns = "\\begin{multicols}{2}\n\\section{A} x\\footnote{y}\n\\end{multicols}\n";
+    let source = format!(
+        "\\documentclass{{article}}\n\\usepackage{{multicol}}\n\\begin{{document}}\n{columns}\\end{{document}}\n"
+    );
+    let Some(doc) = on_disk("number-in-body", &source, true) else { return };
+    assert_eq!(findings(&doc.analysis, "unreferenced-numbered-display"), Vec::<String>::new());
+    let rows = "\\begin{align}\n  x &= 1 \\\\\n  y &= 2\n\\end{align}\n\\begin{eqnarray}\n  a &=& b\n\\end{eqnarray}\n";
+    let Some(doc) = display("number-rows", rows) else { return };
+    let found = findings(&doc.analysis, "unreferenced-numbered-display");
+    assert!(found.len() == 2 && found[0].contains("align") && found[1].contains("eqnarray"), "{found:?}");
+}
+
 /// A numbered display with no label at all can never be referenced.
 #[test]
 fn an_unlabelled_numbered_equation_is_reported() {

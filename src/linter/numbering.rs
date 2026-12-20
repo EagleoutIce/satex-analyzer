@@ -116,20 +116,16 @@ struct Body {
 
 fn unreferenced_numbered_display(report: &mut Report) {
     let analysis = report.analysis();
-    // clsguide § counters: `\refstepcounter` redefines `\@currentlabel`, so
-    // an environment whose body redefined it stepped a counter.  `\@captype`
-    // and `\@listctr` say the kernel gave that number to a caption or an
-    // item inside, not to the environment itself.
-    let mut numbered: HashSet<&str> = HashSet::default();
+    // `\@captype` and `\@listctr` say the kernel gave the number to a caption or an item inside,
+    // not to the environment itself.
+    let numbered: HashSet<&str> =
+        analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Numbered).map(|o| o.key.as_str()).collect();
     let mut inner: HashSet<&str> = HashSet::default();
     for def in &analysis.facts.defs {
         let Some(env) = def.context.last() else { continue };
-        let set = match analysis.interner.name(def.name) {
-            "@currentlabel" => &mut numbered,
-            "@captype" | "@listctr" => &mut inner,
-            _ => continue,
-        };
-        set.insert(analysis.interner.name(*env));
+        if matches!(analysis.interner.name(def.name), "@captype" | "@listctr") {
+            inner.insert(analysis.interner.name(*env));
+        }
     }
     let referenced: HashSet<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Ref).map(|o| o.key.as_str()).collect();
